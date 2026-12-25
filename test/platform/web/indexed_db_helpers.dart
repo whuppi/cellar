@@ -13,6 +13,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/damageable_store.dart';
+
 /// Opens [databaseName] through the browser, runs [body] and closes it.
 Future<T> _withDb<T>(
   String databaseName,
@@ -127,6 +129,23 @@ Future<Map<String, Object?>?> rawObjectRecord(
   if (value == null) return null;
   return (value.dartify()! as Map).cast<String, Object?>();
 }
+
+/// An IndexedDB store whose records a test can damage.
+DamageableStore damageableIndexedDb(String databaseName) => (
+  backend: IndexedDbBackend(databaseName: databaseName),
+  damage: (key, how) async {
+    final record = (await rawObjectRecord(databaseName, key))!;
+    await rawPut(
+      databaseName,
+      'objects',
+      key.toJS,
+      how == RecordDamage.whole
+          ? 'not a record'.toJS
+          : (record..remove('partCount')).jsify()!,
+    );
+  },
+  partsHeld: () async => (await rawPartRows(databaseName)).length,
+);
 
 /// Every part row key of [databaseName] as `[key, generation, index]`, in key
 /// order.

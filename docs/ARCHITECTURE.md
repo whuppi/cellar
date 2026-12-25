@@ -2345,6 +2345,36 @@ The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionK
 
 ---
 
+### A damaged object
+
+An object whose record cannot be read harms nothing but itself, on every
+backend and layer. The promises are the "a damaged object" checks of
+`StorageBackendConformance` (`lib/src/testing/storage_backend/damaged_object_law.dart`),
+and nowhere else: every conformance run in `test/` passes the harness's
+`damageObject`, and `test/batteries/damaged_record_battery.dart` runs the same
+checks for each kind of damage and adds only what they cannot see.
+
+- **A change that needs nothing of the old record never reads it as a whole.**
+  Each store has a tolerant reader beside its strict one: `StandingPartRecord`,
+  `StandingObjectRow`, `StandingOldObject` for the 1.0.0 rows of IndexedDB, and
+  `UpgradeView.standing`. A write, a delete, a copy or a move onto the key takes
+  the tolerant one; a read, a metadata change and a condition on the etag take
+  `whole`, which throws the read's error.
+- **Which errors count** is `isUnreadableInfo` in
+  `lib/src/contract/list_page.dart`. A record that a newer build wrote is one of
+  them for a listing only: a change refuses it with `IncompatibleStoreError`.
+- **The old parts.** IndexedDB frees them by the generation the row still names,
+  and sweeps every unnamed generation when it names none (a page with no Web
+  Locks has no sweep, so there such parts stay, through a clear too, until a
+  page that has them opens the store). The part store
+  leaves them to its sweep, since the damage may have taken the mark that
+  another record shares them. A record that stands and names no generation stops
+  that sweep: any part could be its own.
+- **On the filesystem** a metadata file with garbage in it is no damage: the
+  object reads as one without metadata. One the system does not let be read is.
+  A write over it keeps no `previous` entry, so a crash between its two renames
+  leaves the old body without metadata.
+
 ## Capabilities
 
 What a backend can do beyond the contract is a value, `BackendCapabilities`
@@ -3375,6 +3405,11 @@ bucket under its limit. The larger bucket cost one walk: the first write
 counted it, and the pass that followed evicted down to the target while the
 writes went on, so it removed more than a tenth, and the rest of the 2,000
 writes fit in the room.
+
+*An object the listing could not read* (an entry with a null `info`) is never
+judged by its entry, whose size and time may be unknown (0 and 1970). The pass
+reads its head: when that fails, the object is kept, reported once for the pass
+and skipped for the rest of it.
 
 *An eviction* looks at the object again first. An object that is gone is not
 announced and no longer counts. An object whose `lastModified` is not the

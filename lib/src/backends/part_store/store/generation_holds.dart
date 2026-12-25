@@ -199,7 +199,9 @@ final class GenerationHolds {
   /// has committed. A record that [old] shares with another removes nothing,
   /// and neither does the generation [keep] that the change names. A reader of
   /// this instance, or an exclusive hold another instance keeps, leaves the
-  /// parts to that reader's cleanup or the sweep.
+  /// parts to that reader's cleanup or the sweep. The parts of a damaged record
+  /// (a null [old]) are left to the sweep, which reads what every record names:
+  /// the damage may have taken the mark that another record shares them.
   Future<void> afterSwapRemove(
     MayChange leave,
     String key,

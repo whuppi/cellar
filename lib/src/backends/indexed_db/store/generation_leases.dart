@@ -88,7 +88,10 @@ final class GenerationLeases {
   /// is whole and its token never used again, so no writer fills it. Nothing is
   /// left to do when the page ends after the commit. A generation this page
   /// reads is owed to that read's release, and one with a kept row stays.
-  void removeUnnamedIn(WriteTx tx, String key, String generation) {
+  ///
+  /// A damaged row may not tell its [generation]: then nothing is removed.
+  void removeUnnamedIn(WriteTx tx, String key, String? generation) {
+    if (generation == null) return;
     if (_oweIfHeld(key, generation)) return;
     tx.read(
       tx
@@ -328,6 +331,12 @@ final class GenerationLeases {
       await release();
     }
   }
+
+  /// Frees the parts of the row that a committed change of [key] replaced or
+  /// removed. A damaged row may not tell its [generation]: every generation
+  /// that no row names is swept then.
+  Future<void> sweepReplaced(String key, String? generation) =>
+      generation == null ? sweepGenerations() : sweep(key, generation);
 
   /// What `IndexedDbStore.sweepGenerations` does.
   Future<void> sweepGenerations() async {

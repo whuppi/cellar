@@ -5,6 +5,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/src/testing/storage_backend/storage_backend_conformance.dart';
 import 'package:test/test.dart';
 
+import '../harness/damageable_store.dart';
 import '../harness/kit_time.dart';
 import '../harness/timeouts.dart';
 
@@ -19,16 +20,20 @@ import '../harness/timeouts.dart';
 /// [supportsMaterialize] gates the platform-handle check: an in-memory store
 /// and a bare part-store engine have no filesystem path or Blob URL to hand
 /// out, so they pass `false`; where it is `true`, a backend that hands out no
-/// handle fails.
+/// handle fails. A backend that [damageObject] of the harness cannot damage
+/// fails the checks about a damaged object; [canDamage] is false only where the
+/// platform gives a test no way to do it.
 void runStorageBackendConformance(
   String label, {
   required StorageBackend Function() create,
   bool supportsMaterialize = false,
+  bool canDamage = true,
 }) {
   group('StorageBackend conformance — $label', () {
     final suite = StorageBackendConformance(
       create: create,
       timeFactor: kitTimeFactor,
+      damageObject: canDamage ? damageObject : null,
     );
     for (final check in suite.checks) {
       final isMaterialize = tagOf(check) == materializeTag;
