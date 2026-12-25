@@ -1,7 +1,10 @@
 import 'dart:io' show FileSystemException;
 
+import 'package:cellar/src/backends/file_system/file_system_paths.dart'
+    show nameOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
+import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 
 /// What a copy reads of a tree: its files with their facts, and its folders,
 /// each by its path below the tree.
@@ -52,6 +55,19 @@ bool sameVolumeTreeFacts(VolumeTreeFacts a, VolumeTreeFacts b) {
         other.modified != value.modified) {
       return false;
     }
+  }
+  return true;
+}
+
+/// Whether [wrapper], a folder named as a volume that holds no marker, is what
+/// a cut `create` or an engine that made its old path again leaves: nothing, or
+/// the folder `data` alone, empty or with what the engine wrote in it. Anything
+/// else beside `data` is not cellar's to delete: an earlier version let a caller
+/// store an object there.
+Future<bool> isVolumeRemains(StoreContext context, String wrapper) async {
+  final data = nameOf(StorePaths.volumeDataOf(wrapper));
+  await for (final entry in context.os.listFolder(wrapper, recursive: false)) {
+    if (entry.isFile || nameOf(entry.path) != data) return false;
   }
   return true;
 }

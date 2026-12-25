@@ -22,6 +22,9 @@ ci.secrets
 secrets.config
 test-results/
 
+# What `make verify-example` compiles.
+build/
+
 # Secret and credential files, as the root .gitignore names them: a root
 # .pubignore replaces that file for the archive, so they are declared again.
 .env

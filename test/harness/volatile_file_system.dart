@@ -1502,7 +1502,10 @@ class VolatileFileSystem implements FileSystemOs {
   }
 
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     await eventLoopTurn();
     _alive();
   }
