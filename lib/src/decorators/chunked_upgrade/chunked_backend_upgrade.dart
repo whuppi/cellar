@@ -68,9 +68,10 @@ import 'package:meta/meta.dart';
 /// version).
 ///
 /// Keep this layer in the stack for as long as anything of yours holds an etag
-/// from before the drain. When you take it out, each object the drain moved
-/// shows a new etag once, with nothing written; a call with the old etag fails
-/// with `PreconditionFailedError` and changes nothing.
+/// from before the drain. While the layer is in the stack, an object the drain
+/// moved keeps the etag it had. When you take the layer out, that object shows
+/// the etag its new store gives it, with nothing written; a call with the old
+/// etag fails with `PreconditionFailedError` and changes nothing.
 final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   /// Serves and drains the old chunk records of `oldStore` into `current`.
   ChunkedBackendUpgrade({
