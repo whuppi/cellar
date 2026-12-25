@@ -2,14 +2,16 @@
 # Read by test/guards/needs_guard_test.dart, which fails when a public member
 # of lib/cellar.dart is in no row or in two, when a row names no member, when
 # a not_for use names no row, when a call member's doc comment misses its
-# not_for line, when the README's "Which call do I use" table differs from
-# this file, or when a cost claim that states a number names no test.
+# not_for line, when a README chooser or the later list differs from this file,
+# or when a cost claim that states a number names no test.
 #
 # A row is one need. `members` are the public names it owns, exactly as
 # lib/cellar.dart exports them, including a named parameter as
 # `Cellar.write(ifAbsent)` when that parameter is a need of its own. A row
-# marked `ruled: true` is the design's promise, not built yet; the README table
-# leaves it out. A shorthand row points at the row it stands for.
+# marked `ruled: true` is the design's promise, not built yet; the README's
+# later block lists it, and no chooser names it. A shorthand row points at the
+# row it stands for. A row named by readme_choices is a choice of the README:
+# `say` is the sentence a reader gets beside its call.
 
 shapes:
   S1: "takes bytes in memory — a JSON decoder, an image decoder, a small config"
@@ -23,9 +25,18 @@ shapes:
   P2: "produces a stream to store"
   P3: "stores a body slowly, or may be interrupted and resume later"
 
+# The rows each README chooser lists, in the README's order. The block
+# `later` is not here: it lists the rows marked `ruled`.
+readme_choices:
+  write: [W1, W2, W4]
+  read: [R1, R3, R2, R5]
+  list: [L1, L2, L3, L4, L5, L7]
+  delete: [C1, C2, C3]
+
 rows:
   - row: W1
-    need: store bytes I hold
+    need: store bytes that I hold in memory
+    say: "The whole object is in memory."
     shapes: [P1]
     members: [Cellar.write]
     call: "write(key, bytes, {contentType, metadata, encrypt, ifAbsent, ifMatch})"
@@ -39,6 +50,7 @@ rows:
 
   - row: W2
     need: store what a stream produces
+    say: "One piece at a time, whatever the size."
     shapes: [P2]
     members: [Cellar.writeStream]
     call: "writeStream(key, stream, {contentType, metadata, encrypt, ifAbsent, ifMatch})"
@@ -53,7 +65,7 @@ rows:
 
   - row: W3
     ruled: true
-    need: a write that survives the app's restart
+    need: a write that continues after your app restarts
     shapes: [P3]
     members: [Cellar.createWriteSession, Cellar.resumeWriteSession, Cellar.listWriteSessions, WriteSession, WriteSession.append, WriteSession.complete, WriteSession.abort, WriteSession.close]
     call: "createWriteSession(key), resumeWriteSession(id), listWriteSessions(prefix), WriteSession.append, complete, abort, close"
@@ -66,7 +78,8 @@ rows:
         use: W2
 
   - row: W4
-    need: change an object's metadata, not its bytes
+    need: change the metadata of an object and keep its bytes
+    say: "The bytes are not read. `patchMetadata` changes some entries. `replaceMetadata` replaces them all."
     members: [Cellar.replaceMetadata, Cellar.patchMetadata]
     call: "replaceMetadata(key, {contentType, metadata, ifMatch}); patchMetadata(key, {set, remove, ifMatch})"
     promise: a new etag; the body is not read
@@ -80,7 +93,8 @@ rows:
         use: W2
 
   - row: R1
-    need: the whole object in memory
+    need: read a whole object into memory
+    say: "The whole object is in memory."
     shapes: [S1]
     shorthand_of: R4
     members: [Cellar.read]
@@ -96,7 +110,8 @@ rows:
         use: R4
 
   - row: R2
-    need: one part in memory
+    need: read one range of bytes
+    say: "Only the range is in memory."
     shapes: [S1]
     shorthand_of: R4
     members: [Cellar.readRange]
@@ -110,7 +125,8 @@ rows:
         use: R4
 
   - row: R3
-    need: the whole object, in order, with bounded memory
+    need: read a whole object in order, with bounded memory
+    say: "One piece at a time. You cannot seek."
     shapes: [S2]
     shorthand_of: R4
     members: [Cellar.readStream]
@@ -125,7 +141,7 @@ rows:
 
   - row: R4
     ruled: true
-    need: many ranges of one unchanging version
+    need: a reader for many ranges of one version of an object
     shapes: [S3]
     members: [Cellar.openReader, ObjectReader, ObjectReader.info, ObjectReader.readStream, ObjectReader.readRange, ObjectReader.close]
     call: "openReader(key) -> ObjectReader: info, readStream, readRange, close"
@@ -140,7 +156,8 @@ rows:
         use: R6
 
   - row: R5
-    need: a whole local file or URL for a consumer that only takes a whole file
+    need: give a whole file or a URL to code that is not Dart
+    say: "See [Give other code a file path or a URL](#give-other-code-a-file-path-or-a-url)."
     shapes: [S4]
     members: [Cellar.materialize, MaterializedObject, MaterializedObject.uri, MaterializedObject.isSnapshot, MaterializedObject.key, MaterializedObject.dispose, MaterializedFile, MaterializedFile.path, MaterializedFile.uri, MaterializedUri, MaterializedUri.uri]
     call: "materialize(key, {decrypt, privateCopy}) -> MaterializedFile, MaterializedUri"
@@ -158,7 +175,7 @@ rows:
 
   - row: R6
     ruled: true
-    need: a URL that answers ranges of one version
+    need: a URL that a video or audio player can read in ranges
     shapes: [S5]
     members: [Cellar.serve, ServedObject, ServedObject.uri, ServedObject.close, Cellar.serveAvailability, ServeReach, ServeReach.loopback, ServeUnavailableError]
     call: "serve(reader, {reach}) -> ServedObject; serveAvailability()"
@@ -172,7 +189,7 @@ rows:
 
   - row: R7
     ruled: true
-    need: the same URL reachable by another device
+    need: the same URL for another device on your network
     shapes: [S6]
     members: [ServeReach.network]
     call: "serve(reader, reach: ServeReach.network(address:, expiresIn:, allowedClient:))"
@@ -185,7 +202,8 @@ rows:
         use: R6
 
   - row: L1
-    need: is there an object
+    need: know whether an object exists
+    say: "No metadata is read."
     shorthand_of: L2
     members: [Cellar.exists]
     call: "exists(key)"
@@ -195,7 +213,8 @@ rows:
         use: L2
 
   - row: L2
-    need: one object's facts
+    need: get the facts of one object
+    say: "Size, content type, metadata, date, etag. No bytes of the object are read."
     members: [Cellar.head, ObjectInfo, ObjectInfo.key, ObjectInfo.size, ObjectInfo.storedBytes, ObjectInfo.lastModified, ObjectInfo.etag, ObjectInfo.contentType, ObjectInfo.metadata, ObjectInfo.encrypted, ObjectInfo.agedFrom]
     call: "head(key) -> ObjectInfo"
     promise: the size is the plaintext size; no body is read
@@ -209,7 +228,8 @@ rows:
         use: L4
 
   - row: L3
-    need: everything under a prefix, at once
+    need: get everything under a prefix at once
+    say: "The whole result is in memory, sorted by key."
     shorthand_of: L4
     members: [Cellar.list, Cellar.listKeys]
     call: "list(prefix) -> List<ObjectInfo>; listKeys(prefix) -> List<String>"
@@ -223,6 +243,7 @@ rows:
 
   - row: L4
     need: go through a large bucket
+    say: "One object at a time, in no promised order."
     members: [Cellar.walk]
     call: "walk(prefix, {withInfo})"
     promise: each object present throughout, once; bounded memory; in no promised order
@@ -234,7 +255,8 @@ rows:
         use: L3
 
   - row: L5
-    need: one page, with nothing kept between calls
+    need: get one page, and keep nothing between calls
+    say: "You get a page and a cursor. A null cursor means the end."
     shorthand_of: L4
     members: [Cellar.listPage, ListPage, ListPage.cursor, ListPage.entries, ObjectEntry, ObjectEntry.key, ObjectEntry.storedBytes, ObjectEntry.lastModified, ObjectEntry.info]
     call: "listPage(prefix, {cursor, limit, withInfo}) -> ListPage"
@@ -256,7 +278,8 @@ rows:
       encrypted: "reads the body"
 
   - row: L7
-    need: how much is stored
+    need: know how much is stored
+    say: "For a bucket, or for a prefix."
     members: [Cellar.storedBytes]
     call: "storedBytes({bucket, prefix})"
     promise: stored bytes, sessions included
@@ -286,12 +309,14 @@ rows:
 
   - row: C1
     need: delete one object
+    say: "A missing key is not an error."
     members: [Cellar.delete]
     call: "delete(key, {ifMatch})"
     promise: a missing key deletes nothing and is not an error
 
   - row: C2
-    need: delete all under a prefix
+    need: delete everything under a prefix
+    say: "Objects only: volumes stay. Only the data of this `keyPrefix`."
     members: [Cellar.deletePrefix]
     call: "deletePrefix(prefix)"
     promise: the objects, and the volumes under the prefix
@@ -300,7 +325,8 @@ rows:
         use: C3
 
   - row: C3
-    need: clear a bucket
+    need: clear a whole bucket
+    say: "Objects and volumes, for every `keyPrefix`."
     members: [Cellar.clearBucket]
     call: "clearBucket(bucket)"
     promise: objects, volumes and cellar's own state of that bucket
