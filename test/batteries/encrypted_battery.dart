@@ -1393,8 +1393,8 @@ void runEncryptedBattery() {
 
     group('copy key-resolution matrix', () {
       // copy() of an encrypted object behaves per how the resolver covers
-      // the two sides: both → re-encrypt; neither → locked byte copy;
-      // exactly one → throw (a byte copy would mis-key the destination).
+      // the two sides: both → re-encrypt; one or neither → throw (a byte
+      // copy could leave a destination its own key cannot decrypt).
       final plain = Uint8List.fromList(
         List<int>.generate(300, (i) => i & 0xFF),
       );
@@ -1420,20 +1420,18 @@ void runEncryptedBattery() {
         expect(await inner.read('dst'), isNot(equals(await inner.read('src'))));
       });
 
-      test(
-        'neither side resolves: locked byte copy, still ciphertext',
-        () async {
-          final backend = await seeded(const MapKeyResolver({}));
-          await backend.copy('src', 'dst');
-          expect(await inner.read('dst'), equals(await inner.read('src')));
-          // The copy is intact but locked — reading it without a key throws
-          // rather than leaking ciphertext.
-          expect(
-            backend.read('dst'),
-            throwsA(isA<EncryptionKeyMissingError>()),
-          );
-        },
-      );
+      test('neither side resolves: throws, and nothing is copied', () async {
+        final backend = await seeded(const MapKeyResolver({}));
+        final cipher = await inner.read('src');
+        await expectLater(
+          backend.copy('src', 'dst'),
+          throwsA(
+            isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'src'),
+          ),
+        );
+        expect(await inner.exists('dst'), isFalse);
+        expect(await inner.read('src'), cipher);
+      });
 
       test('only source resolves: throws for the destination', () async {
         final backend = await seeded(const MapKeyResolver({'src': 'test-key'}));
@@ -1462,9 +1460,8 @@ void runEncryptedBattery() {
 
     group('move key-resolution matrix', () {
       // A move renames the inner object when the object is not encrypted,
-      // when neither side resolves a key (a locked byte copy), or when both
-      // resolve the same key; it re-encrypts and deletes when the keys differ,
-      // and refuses when exactly one side resolves.
+      // or when both sides resolve the same key; it re-encrypts and deletes
+      // when the keys differ, and refuses when a side does not resolve.
       final plain = Uint8List.fromList(
         List<int>.generate(300, (i) => i & 0xFF),
       );
@@ -1521,24 +1518,19 @@ void runEncryptedBattery() {
         expect(await backend.exists('src'), isFalse);
       });
 
-      test(
-        'neither side resolves: the inner rename, still ciphertext',
-        () async {
-          final backend = await seeded(const MapKeyResolver({}));
-          final cipher = await counting.read('src');
-          await backend.capabilities.mover!.move('src', 'dst');
-          expect(counting.calls, ['move']);
-          expect(await counting.read('dst'), cipher);
-          expect(await counting.exists('src'), isFalse);
-          expect(
-            backend.read('dst'),
-            throwsA(isA<EncryptionKeyMissingError>()),
-          );
-          final info = (await backend.head('dst'))!;
-          expect(info.encrypted, isTrue);
-          expect(info.contentType, 'c/t');
-        },
-      );
+      test('neither side resolves: throws, and nothing is moved', () async {
+        final backend = await seeded(const MapKeyResolver({}));
+        final cipher = await counting.read('src');
+        await expectLater(
+          backend.capabilities.mover!.move('src', 'dst'),
+          throwsA(
+            isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'src'),
+          ),
+        );
+        expect(counting.calls, isNot(contains('move')));
+        expect(await counting.exists('dst'), isFalse);
+        expect(await counting.read('src'), cipher);
+      });
 
       test('both sides resolve the same key: the inner rename, dest '
           'readable', () async {
@@ -1664,14 +1656,17 @@ void runEncryptedBattery() {
 
         test('neither side resolves a key', () async {
           final backend = await seeded(const MapKeyResolver({}));
-          final cipher = await counting.read('src');
-          await writeDuringMove(
-            backend,
-            counting.holdNextMove(),
-            options: const WriteOptions(encryptionKey: 'test-key'),
+          final move = expectLater(
+            backend.capabilities.mover!.move('src', 'dst'),
+            throwsA(isA<EncryptionKeyMissingError>()),
           );
-          expect(await counting.read('dst'), cipher);
-          expect((await backend.head('dst'))!.size, plain.length);
+          await backend.write(
+            'src',
+            newer,
+            const WriteOptions(encryptionKey: 'test-key'),
+          );
+          await move;
+          expect(await counting.exists('dst'), isFalse);
           expect((await backend.head('src'))!.size, newer.length);
         });
 

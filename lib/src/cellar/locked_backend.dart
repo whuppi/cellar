@@ -1,0 +1,278 @@
+import 'dart:typed_data';
+
+import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/object_materializer.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart';
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
+    show readEncryptedFormatMark;
+import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
+    show encryptedLayerNames, isEncryptedRecord;
+import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
+
+/// A store that an encryption layer wrote to, opened with none: the stored
+/// bytes of an encrypted object are never handed out as its content.
+///
+/// A read of an object whose record says it is encrypted throws
+/// [EncryptionKeyMissingError], and so do [copy] and a move, since the keys of
+/// the two places may differ and the destination could then never be decrypted.
+/// `head` and the listings answer with [ObjectInfo.encrypted] true and the
+/// stored size. A delete, a write over the key and a materialize with
+/// `decrypt: false` work, as does every call on a plain object.
+///
+/// Each read costs one `head` more than a read of [inner]. The record is the
+/// one the head found, so an object that another instance replaces between the
+/// head and the read is judged by the version before.
+final class LockedBackend extends ForwardingBackend
+    implements ObjectMaterializer {
+  /// Guards [inner], a store whose encryption mark says it was born at the
+  /// format [_storeBorn].
+  LockedBackend(super.inner, {required this._storeBorn});
+
+  /// The birth the store's encryption mark states: it says whether the bare
+  /// name of the older layout marks an encrypted object.
+  final int _storeBorn;
+
+  /// [raw], or a guard over it when it holds the encryption layer's mark: what
+  /// a cellar with no encryption opens [bucket] on. The mark is read once, here.
+  ///
+  /// A mark that cannot be read does not fail the open: the guard then reads
+  /// both layouts' names, which refuses the most. A stack that brings its own
+  /// encryption layer decrypts by itself and is left as it is.
+  static Future<StorageBackend> over(
+    StorageBackend raw, {
+    required String bucket,
+    required void Function(String message)? onNotice,
+  }) async {
+    if (_decrypts(raw)) return raw;
+    int born;
+    String notice;
+    try {
+      final mark = await readEncryptedFormatMark(raw);
+      if (!mark.present) return raw;
+      born = mark.born;
+      notice =
+          'cellar: the bucket "$bucket" was opened with encryption before, and '
+          'this cellar has none: a read of an object that is stored encrypted '
+          'throws EncryptionKeyMissingError';
+    } on StorageError catch (error) {
+      born = 1;
+      notice =
+          'cellar: the encryption mark of the bucket "$bucket" cannot be read, '
+          'and this cellar has no encryption: a read of an object that is '
+          'stored encrypted throws EncryptionKeyMissingError. The mark: $error';
+    }
+    if (onNotice != null) tell(() => onNotice(notice));
+    return LockedBackend(raw, storeBorn: born);
+  }
+
+  static bool _decrypts(StorageBackend backend) => switch (backend) {
+    EncryptedBackend() => true,
+    ForwardingBackend(:final inner) => _decrypts(inner),
+    _ => false,
+  };
+
+  @override
+  String get disposeLabel => 'LockedBackend';
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = () {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: of.volumes,
+      mover: switch (of.mover) {
+        final mover? => _LockedMover(this, mover),
+        null => null,
+      },
+      storedBytes: of.storedBytes,
+      conditions: of.conditions,
+      otherWriters: of.otherWriters,
+      verifier: of.verifier,
+      materializer: of.materializer == null ? null : this,
+      persistence: of.persistence,
+      leftovers: of.leftovers,
+      ageStamps: of.ageStamps,
+      clearer: of.clearer,
+      keyLocks: of.keyLocks,
+      storeAccess: of.storeAccess,
+    );
+  }();
+
+  bool _isEncrypted(ObjectInfo info) =>
+      info.encrypted || isEncryptedRecord(info.metadata, _storeBorn);
+
+  /// Throws unless the object at [key] may be read or copied as it is stored.
+  Future<void> _refuseEncrypted(String key) async {
+    if (isStateKey(key)) return;
+    final info = await inner.head(key);
+    if (info == null) throw ObjectNotFoundError(key);
+    if (_isEncrypted(info)) throw EncryptionKeyMissingError(key);
+  }
+
+  @override
+  Future<Uint8List> read(String key) async {
+    checkNotDisposed();
+    await _refuseEncrypted(key);
+    return inner.read(key);
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) {
+    checkNotDisposed();
+    return _readStream(key);
+  }
+
+  Stream<List<int>> _readStream(String key) async* {
+    await _refuseEncrypted(key);
+    yield* inner.readStream(key);
+  }
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    checkNotDisposed();
+    await _refuseEncrypted(key);
+    return inner.readRange(key, start: start, length: length);
+  }
+
+  ObjectInfo _seen(ObjectInfo info) =>
+      _isEncrypted(info) ? info.copyWith(encrypted: true) : info;
+
+  ObjectEntry _seenEntry(ObjectEntry entry) => switch (entry.info) {
+    final info? => ObjectEntry(
+      key: entry.key,
+      storedBytes: entry.storedBytes,
+      lastModified: entry.lastModified,
+      info: _seen(info),
+    ),
+    null => entry,
+  };
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    checkNotDisposed();
+    final info = await inner.head(key);
+    return info == null ? null : _seen(info);
+  }
+
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
+    checkNotDisposed();
+    final entries = inner.walk(prefix, withInfo: withInfo);
+    return withInfo ? entries.map(_seenEntry) : entries;
+  }
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    bool withInfo = false,
+  }) async {
+    checkNotDisposed();
+    final page = await inner.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
+    if (!withInfo) return page;
+    return ListPage(
+      entries: [for (final entry in page.entries) _seenEntry(entry)],
+      cursor: page.cursor,
+    );
+  }
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) async {
+    checkNotDisposed();
+    await _refuseEncrypted(sourceKey);
+    return inner.copy(sourceKey, destKey);
+  }
+
+  /// How often a metadata change without a condition starts over when the
+  /// object changes under it.
+  static const int _replaceAttempts = 3;
+
+  /// Replaces the metadata and keeps the names the encryption layer wrote:
+  /// without them the object would pass for a plain one afterwards.
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) async {
+    checkNotDisposed();
+    for (var attempt = 1; ; attempt++) {
+      final info = await inner.head(key);
+      final locked = info != null && _isEncrypted(info);
+      try {
+        return await inner.replaceMetadata(
+          key,
+          contentType: contentType,
+          metadata: {
+            ...metadata,
+            if (locked) ...encryptedLayerNames(info.metadata, _storeBorn),
+          },
+          ifMatch:
+              ifMatch ?? (inner.capabilities.conditions ? info?.etag : null),
+        );
+      } on PreconditionFailedError catch (error, stack) {
+        if (ifMatch != null || attempt >= _replaceAttempts) {
+          Error.throwWithStackTrace(error, stack);
+        }
+      }
+    }
+  }
+
+  @override
+  Future<MaterializedObject> materialize(
+    String key, {
+    bool decrypt = true,
+    bool privateCopy = false,
+  }) async {
+    checkNotDisposed();
+    if (decrypt) await _refuseEncrypted(key);
+    return inner.capabilities.materializer!.materialize(
+      key,
+      decrypt: decrypt,
+      privateCopy: privateCopy,
+    );
+  }
+
+  @override
+  Future<MaterializedObject> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) async {
+    checkNotDisposed();
+    return inner.capabilities.materializer!.materializeStream(stream, key: key);
+  }
+}
+
+final class _LockedMover implements ObjectMover {
+  _LockedMover(this._backend, this._inner);
+
+  final LockedBackend _backend;
+  final ObjectMover _inner;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    _backend.checkNotDisposed();
+    await _backend._refuseEncrypted(sourceKey);
+    return _inner.move(sourceKey, destKey);
+  }
+}

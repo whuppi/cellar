@@ -106,7 +106,8 @@ import 'package:meta/meta.dart';
 // 3. copy() re-encrypts an encrypted object whenever its source and
 //    destination keys both resolve, even when they are the same key: the copy
 //    then takes a new time and a new etag. A raw byte copy is made only for an
-//    object that is not encrypted, or when neither key resolves.
+//    object that is not encrypted: when a key does not resolve, nothing says
+//    whether the destination could be decrypted, and the copy is refused.
 final class EncryptedBackend
     with DisposeGuard
     implements StorageBackend, ObjectMaterializer {

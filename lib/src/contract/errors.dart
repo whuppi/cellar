@@ -48,7 +48,9 @@ final class ObjectNotFoundError extends StorageError {
 /// No key could be resolved for an object that must be encrypted or decrypted.
 ///
 /// Thrown by a write that encrypts, by a read of an encrypted object, and by a
-/// copy or a move of one when a key resolves for only one of the two places.
+/// copy or a move of an encrypted object when a key does not resolve for either
+/// of the two places. A cellar with no encryption throws it for a read, a copy
+/// or a move of an object that a cellar with encryption stored encrypted.
 final class EncryptionKeyMissingError extends StorageError {
   /// [key] is the object whose encryption key failed to resolve.
   const EncryptionKeyMissingError(String key)

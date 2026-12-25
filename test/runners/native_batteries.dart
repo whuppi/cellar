@@ -34,6 +34,7 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
+import '../batteries/locked_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
@@ -238,6 +239,7 @@ void registerNativeBatteries() {
   );
   runCellarBattery();
   runEncryptionMarkClearBattery();
+  registerLockedTests();
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();
   runChangesBattery();

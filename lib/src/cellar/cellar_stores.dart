@@ -8,6 +8,7 @@ import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/persistence_notice.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
@@ -138,7 +139,7 @@ final class CellarStores {
               String bucket,
               BucketConfig config,
               StorageBackend backend,
-              StorageScope scope,
+              String? purgeableBucket,
             })
           >[];
       for (final entry in _buckets.entries) {
@@ -179,16 +180,11 @@ final class CellarStores {
             plaintextMaterializer: plaintext,
           );
         }
-        final scope = scopes[bucketName] = StorageScope(
-          backend,
-          keyPrefix: keyPrefix,
-          purgeableBucket: placedInCacheRoot ? bucketName : null,
-        );
         built.add((
           bucket: bucketName,
           config: cfg,
           backend: backend,
-          scope: scope,
+          purgeableBucket: placedInCacheRoot ? bucketName : null,
         ));
       }
 
@@ -204,12 +200,28 @@ final class CellarStores {
       for (final item in built) {
         // The encryption layer's opening step runs its rung and writes its
         // own mark before the bucket is handed out.
-        if (item.backend case final EncryptedBackend encrypted) {
+        var backend = item.backend;
+        if (backend case final EncryptedBackend encrypted) {
           await _untilDisposed(encrypted.openingDone);
+        } else {
+          // No encryption: the encrypted objects an earlier open left are never
+          // read as content.
+          backend = await _untilDisposed(
+            LockedBackend.over(
+              backend,
+              bucket: item.bucket,
+              onNotice: onNotice,
+            ),
+          );
         }
+        final scope = scopes[item.bucket] = StorageScope(
+          backend,
+          keyPrefix: keyPrefix,
+          purgeableBucket: item.purgeableBucket,
+        );
 
         if ((item.config.lifecycle?.enforceOnWrite ?? false) &&
-            item.scope.storedBytes == null) {
+            scope.storedBytes == null) {
           throw CapabilityMissingError(
             capability: 'storedBytes',
             backend: item.backend.runtimeType.toString(),
@@ -219,7 +231,7 @@ final class CellarStores {
                 'enforce the limit on as writes happen',
           );
         }
-        runner.register(item.bucket, item.scope, item.config.lifecycle);
+        runner.register(item.bucket, scope, item.config.lifecycle);
       }
 
       // Scratch buckets clear before we hand out the cellar.

@@ -101,6 +101,7 @@ import '../platform/native/key_locks_battery.dart';
 import '../platform/native/key_names_battery.dart';
 import '../platform/native/later_minor_file_system_battery.dart';
 import '../platform/native/list_not_found_battery.dart';
+import '../platform/native/locked_files_battery.dart';
 import '../platform/native/materialize_behavior_battery.dart';
 import '../platform/native/names_rung_battery.dart';
 import '../platform/native/native_io_battery.dart';
@@ -226,6 +227,7 @@ void main() {
   registerFileSystemLongNamesTests();
   registerBucketFolderTests();
   registerBucketPlaceTests();
+  registerLockedFilesTests();
   registerKeyLengthFileSystemTests();
   registerWindowsApiPathTests();
   registerPathTooLongTests();

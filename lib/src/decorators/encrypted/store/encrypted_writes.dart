@@ -175,17 +175,10 @@ final class EncryptedWrites {
     final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
     final destEncKey = await _keyResolver?.resolveKey(destKey);
 
-    if (sourceEncKey == null && destEncKey == null) {
-      // Locked copy — neither side resolves (e.g. a locked profile).
-      // A byte copy keeps the object intact and still encrypted with its
-      // original key: nothing is exposed, nothing is mis-keyed.
-      await _inner.copy(sourceKey, destKey);
-      return null;
-    }
     if (sourceEncKey == null || destEncKey == null) {
-      // Exactly one side resolves. A byte copy here would stamp the
-      // destination with ciphertext its own key can't decrypt (MAC
-      // failures later, far from the cause); re-keying silently is worse.
+      // A byte copy here could stamp the destination with ciphertext its own
+      // key can't decrypt (MAC failures later, far from the cause), and while
+      // a side does not resolve nothing says whether the two keys are one.
       throw EncryptionKeyMissingError(
         sourceEncKey == null ? sourceKey : destKey,
       );
@@ -246,10 +239,10 @@ final class EncryptedWrites {
   }
 
   /// Moves the object the way [copy] decides to copy it, by the encryption
-  /// keys the two keys resolve to: an object that is not encrypted, two
-  /// locked keys and the same key on both sides are the inner backend's move
-  /// ([inner]), since the ciphertext does not depend on the storage key;
-  /// exactly one key throws `EncryptionKeyMissingError`, and two different
+  /// keys the two keys resolve to: an object that is not encrypted and the
+  /// same key on both sides are the inner backend's move ([inner]), since the
+  /// ciphertext does not depend on the storage key; a key that does not resolve
+  /// on either side throws `EncryptionKeyMissingError`, and two different
   /// keys re-encrypt the object into the destination, then delete the source.
   /// The inner moves keep the time the object was written; the re-encrypting
   /// move writes new bytes, so the destination takes a new time. It is the one
@@ -281,9 +274,6 @@ final class EncryptedWrites {
     }
     final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
     final destEncKey = await _keyResolver?.resolveKey(destKey);
-    if (sourceEncKey == null && destEncKey == null) {
-      return inner.move(sourceKey, destKey);
-    }
     if (sourceEncKey == null || destEncKey == null) {
       throw EncryptionKeyMissingError(
         sourceEncKey == null ? sourceKey : destKey,
