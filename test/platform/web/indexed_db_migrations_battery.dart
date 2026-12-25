@@ -23,6 +23,8 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
         indexedDbSchemaRungLog,
         indexedDbSchemaRungVersions,
         indexedDbSchemaVersion;
+import 'package:cellar/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart'
+    show IndexedDbFrom1Reader;
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart'
     show OldObject, OldObjectReader, OldTx;
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
@@ -337,6 +339,99 @@ final class _RefuseWrites {
 }
 
 /// Runs the walls of the IndexedDB 1.0.0 data rung.
+/// An [OldTx] over one raw IndexedDB transaction, for a test that drives a
+/// reader's method directly.
+final class _RawOldTx implements OldTx {
+  _RawOldTx(this.tx);
+
+  final web.IDBTransaction tx;
+
+  @override
+  web.IDBObjectStore store(String name) => tx.objectStore(name);
+
+  @override
+  void put(String store, JSAny? value, JSAny key) {
+    tx.objectStore(store).put(value, key);
+  }
+
+  @override
+  void delete(String store, JSAny key) {
+    tx.objectStore(store).delete(key);
+  }
+
+  @override
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range) {
+    tx.objectStore(store).delete(range);
+  }
+
+  @override
+  void clear(String store) {
+    tx.objectStore(store).clear();
+  }
+
+  @override
+  void deleteAt(String store, web.IDBCursorWithValue cursor) {
+    cursor.delete();
+  }
+
+  @override
+  void read(web.IDBRequest request, void Function(JSAny? value) then) {
+    request.onsuccess = ((web.Event _) {
+      then(request.result);
+    }).toJS;
+    request.onerror = ((web.Event _) {
+      tx.abort();
+    }).toJS;
+  }
+
+  @override
+  void fail(Object error) => tx.abort();
+}
+
+/// Runs [IndexedDbFrom1Reader.reapIn] for [key] in one read-write transaction
+/// on `files`, and returns once the transaction has committed.
+Future<void> _reapInRaw(web.IDBDatabase db, String key) {
+  final done = Completer<void>();
+  final tx = db.transaction('files'.toJS, 'readwrite');
+  tx.oncomplete = ((web.Event _) {
+    done.complete();
+  }).toJS;
+  tx.onabort = ((web.Event _) {
+    done.completeError(StateError('the reap transaction aborted'));
+  }).toJS;
+  const IndexedDbFrom1Reader().reapIn(_RawOldTx(tx), key);
+  return done.future;
+}
+
+/// Test seam: the reads of [key] in `files` numbered [nths] answer nothing, as
+/// an absent key answers; every other read is real. Undone by [_restorePatches].
+void _answerNothingOnGet(String key, List<int> nths) {
+  globalContext.setProperty('__nothingKey'.toJS, key.toJS);
+  globalContext.setProperty('__nothingNths'.toJS, nths.jsify());
+  globalContext.setProperty('__nothingSeen'.toJS, 0.toJS);
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        r'''return function (key) {
+          if (this.name === 'files' && String(key) === window.__nothingKey) {
+            window.__nothingSeen = window.__nothingSeen + 1;
+            if (window.__nothingNths.indexOf(window.__nothingSeen) >= 0) {
+              return original.call(this, '__no_such_key__');
+            }
+          }
+          return original.apply(this, arguments); };'''
+            .toJS,
+      );
+  final store = _prototype('IDBObjectStore');
+  _patch(
+    store,
+    'get',
+    factory.callAsFunction(null, store.getProperty<JSFunction>('get'.toJS))!
+        as JSFunction,
+  );
+}
+
 void runIndexedDbMigrationsBattery() {
   setUpAll(loadOldStores);
   tearDown(() {
@@ -909,6 +1004,229 @@ void runIndexedDbMigrationsBattery() {
       }, timeout: t(30));
     },
   );
+
+  group('a reap of a live object whose manifest answers nothing once', () {
+    final bytes = Uint8List.fromList(
+      List.generate(3 * 64 * 1024, (i) => i % 251),
+    );
+
+    test('reapIn keeps the chunks of the live object (the manifest answers '
+        'nothing once)', () async {
+      final name = _name('reap_nothing');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', bytes);
+      final db = await _openDb(name);
+      try {
+        _answerNothingOnGet('big__manifest', [1]);
+        await _reapInRaw(db, 'big');
+      } finally {
+        _restorePatches();
+        db.close();
+      }
+      expect(
+        await rawAllKeys(name, 'files'),
+        hasLength(4),
+        reason: 'the reap deleted the live chunks',
+      );
+    }, timeout: t(30));
+
+    test(
+      'reapIn keeps the chunks of a live object (control, no fault)',
+      () async {
+        final name = _name('reap_control');
+        await makeOldStore(name);
+        await plantOldChunkedObject(name, 'big', bytes);
+        final db = await _openDb(name);
+        try {
+          await _reapInRaw(db, 'big');
+        } finally {
+          db.close();
+        }
+        expect(await rawAllKeys(name, 'files'), hasLength(4));
+      },
+      timeout: t(30),
+    );
+  });
+
+  group('a get that answers nothing for a row that is there (part 20)', () {
+    final bytes = Uint8List.fromList(
+      List.generate(3 * 64 * 1024, (i) => i % 251),
+    );
+
+    test(
+      'readStream delivers every byte when chunk 1 answers nothing once',
+      () async {
+        final name = _name('p20_stream_once');
+        await makeOldStore(name);
+        await plantOldChunkedObject(name, 'big', bytes);
+        final hold = await _holdLeases(name, ['big']);
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.exists('__probe__'), isFalse);
+          _answerNothingOnGet('big__g0__c1', [1]);
+          final out = <int>[];
+          await for (final piece in backend.readStream('big')) {
+            out.addAll(piece);
+          }
+          expect(sha256Hex(Uint8List.fromList(out)), sha256Hex(bytes));
+        } finally {
+          _restorePatches();
+          for (final release in hold) {
+            await release();
+          }
+          await backend.dispose();
+        }
+      },
+      timeout: t(30),
+    );
+
+    test(
+      'readStream fails with ReadError when chunk 1 answers nothing twice, and '
+      'a later read is whole',
+      () async {
+        final name = _name('p20_stream_twice');
+        await makeOldStore(name);
+        await plantOldChunkedObject(name, 'big', bytes);
+        final hold = await _holdLeases(name, ['big']);
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.exists('__probe__'), isFalse);
+          _answerNothingOnGet('big__g0__c1', [1, 2]);
+          await expectLater(() async {
+            await for (final _ in backend.readStream('big')) {}
+          }(), throwsA(isA<ReadError>()));
+          _restorePatches();
+          expect(await rawAllKeys(name, 'files'), hasLength(4));
+          expect(sha256Hex(await backend.read('big')), sha256Hex(bytes));
+        } finally {
+          _restorePatches();
+          for (final release in hold) {
+            await release();
+          }
+          await backend.dispose();
+        }
+      },
+      timeout: t(30),
+    );
+
+    test('a chunk row truly deleted is still CorruptedObjectError (Missing chunk 1)', () async {
+      final name = _name('p20_missing');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', bytes);
+      await rawDelete(name, 'files', 'big__g0__c1'.toJS);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await expectLater(
+          () async {
+            await for (final _ in backend.readStream('big')) {}
+          }(),
+          throwsA(
+            isA<CorruptedObjectError>().having(
+              (error) => error.cause,
+              'cause',
+              contains('Missing chunk 1'),
+            ),
+          ),
+        );
+      } finally {
+        for (final release in hold) {
+          await release();
+        }
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+
+    test('exists and head of a live object are true when its manifest answers '
+        'nothing once', () async {
+      final name = _name('p20_exists');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', bytes);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        _answerNothingOnGet('big__manifest', [1]);
+        expect(await backend.exists('big'), isTrue, reason: 'exists');
+        _restorePatches();
+        _answerNothingOnGet('big__manifest', [1]);
+        expect(await backend.head('big'), isNotNull, reason: 'head');
+      } finally {
+        _restorePatches();
+        for (final release in hold) {
+          await release();
+        }
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+
+    test(
+      'a write and a delete of the chunk key big__g0__c0 leave big whole when '
+      'its manifest answers nothing once',
+      () async {
+        for (final op in ['write', 'delete']) {
+          final name = _name('p20_chunkkey_$op');
+          await makeOldStore(name);
+          await plantOldChunkedObject(name, 'big', bytes);
+          final hold = await _holdLeases(name, ['big']);
+          final backend = IndexedDbBackend(databaseName: name);
+          try {
+            expect(await backend.exists('__probe__'), isFalse);
+            _answerNothingOnGet('big__manifest', [1]);
+            if (op == 'write') {
+              await backend.write('big__g0__c0', Uint8List.fromList([9]));
+            } else {
+              await backend.delete('big__g0__c0');
+            }
+            _restorePatches();
+            expect(
+              sha256Hex(await backend.read('big')),
+              sha256Hex(bytes),
+              reason: op,
+            );
+          } finally {
+            _restorePatches();
+            for (final release in hold) {
+              await release();
+            }
+            await backend.dispose();
+          }
+        }
+      },
+      timeout: t(60),
+    );
+
+    test(
+      'the drain leaves an object whole and old when a chunk answers nothing '
+      'twice, and the next open moves it',
+      () async {
+        final name = _name('p20_drain_twice');
+        await makeOldStore(name);
+        await plantOldChunkedObject(name, 'big', bytes);
+        _answerNothingOnGet('big__g0__c1', [1, 2]);
+        final first = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await first.exists('__probe__'), isFalse);
+          await indexedDbBackendSettled(first);
+          expect(await rawAllKeys(name, 'files'), hasLength(4));
+          expect(await rawObjectKeys(name), isEmpty);
+        } finally {
+          _restorePatches();
+          await first.dispose();
+        }
+        final second = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await second.exists('__probe__'), isFalse);
+          await waitForOldStoreDrained(name, second);
+          expect(sha256Hex(await second.read('big')), sha256Hex(bytes));
+        } finally {
+          await second.dispose();
+        }
+      },
+      timeout: t(60),
+    );
+  });
 
   group('a generation collision', () {
     test('moveNow leaves the old object unmoved and writes nothing', () async {
