@@ -14,6 +14,7 @@ import 'package:cellar/testing.dart' show MemoryPartStore;
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
+import '../batteries/callbacks_battery.dart';
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/cellar_dispose_open_battery.dart';
@@ -162,6 +163,7 @@ void registerNativeBatteries() {
   runListPageKeysBattery();
   runFakeTimeBattery();
   runCoreBattery();
+  runCallbacksBattery();
   runEventLoopBattery();
   runRethrowBattery();
   runWholeNumberBattery();
