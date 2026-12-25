@@ -38,6 +38,7 @@ import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_types_battery.dart';
 import '../batteries/cipher_suite_battery.dart';
+import '../batteries/seal_format_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/header_read_battery.dart';
 import '../batteries/locked_battery.dart';
@@ -262,6 +263,7 @@ void runWebBatteries() {
   runObjectEncryptorBattery();
   runEncryptionTypesBattery();
   runCipherSuiteBattery();
+  runSealFormatBattery();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
     () => (store: InMemoryBackend(), close: () async {}),

@@ -3,6 +3,11 @@
 # guard beside this file says what to do instead).
 
 AgeStamper	Future<void> stamp(String key, {required DateTime agedFrom, required String ifMatch});
+CipherSuite	FutureOr<SuiteKey> importKey(Uint8List keyBytes);
+CipherSuite	FutureOr<Uint8List> open(SuiteKey suiteKey, Uint8List nonce, Uint8List sealed, Uint8List associatedData);
+CipherSuite	FutureOr<Uint8List> seal(SuiteKey suiteKey, Uint8List nonce, Uint8List plaintext, Uint8List associatedData);
+CipherSuite	int get id;
+CipherSuite	int get nonceLength;
 EncryptionKeyResolver	Future<Object?> resolveKey(String storageKey);
 EncryptionKeyResolver	void clearCache();
 KeyLock	Future<void> release();
@@ -61,6 +66,7 @@ StoreAccessReporter	StoreAccess get access;
 StoreAccessReporter	Stream<StoreAccess> get changes;
 StoreClearer	Future<void> clear();
 StoredBytesReporter	void Function() listen(void Function(StoredBytesReport report) onReport);
+SuiteKey	void dispose();
 VolumeHost	Future<List<String>> keys(String prefix);
 VolumeHost	Future<Set<VolumeForm>> forms();
 VolumeHost	Future<Volume> create(String key, {VolumeForm? form});
@@ -68,3 +74,7 @@ VolumeHost	Future<int> size(String key);
 VolumeHost	Future<void> copyTo(String key, VolumeHost dest, String destKey);
 VolumeHost	Future<void> delete(String key);
 VolumeHost	Future<void> moveTo(String key, VolumeHost dest, String destKey);
+WrappingKeys	FutureOr<WrappingKey?> current(ObjectPlace place);
+WrappingKeys	FutureOr<WrappingKey?> withId(String id, ObjectPlace place);
+WrappingKeys	factory WrappingKeys.ring({required WrappingKey current, Iterable<WrappingKey> retired}) = _WrappingKeyRing;
+WrappingKeys	factory WrappingKeys.single(WrappingKey wrappingKey) = _SingleWrappingKey;
