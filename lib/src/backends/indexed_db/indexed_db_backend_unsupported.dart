@@ -20,6 +20,27 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/foundation/clock.dart';
+import 'package:meta/meta.dart';
+
+/// The stub of [indexedDbBackendWithSeams] of the browser library: it throws
+/// what the constructor throws, since no clock is observable here.
+@visibleForTesting
+IndexedDbBackend indexedDbBackendWithSeams({
+  required String databaseName,
+  Durability durability = Durability.relaxed,
+  bool checksum = false,
+  bool verifyReads = false,
+  void Function(String message)? onNotice,
+  Clock? clock,
+  Duration? heldStoreWait = const Duration(seconds: 10),
+}) => IndexedDbBackend(
+  databaseName: databaseName,
+  durability: durability,
+  checksum: checksum,
+  verifyReads: verifyReads,
+  onNotice: onNotice,
+  heldStoreWait: heldStoreWait,
+);
 
 /// Native stub for the web-only IndexedDB backend — constructor throws.
 class IndexedDbBackend
@@ -36,14 +57,12 @@ class IndexedDbBackend
     bool checksum = false,
     bool verifyReads = false,
     void Function(String message)? onNotice,
-    Clock? clock,
     Duration? heldStoreWait = const Duration(seconds: 10),
   }) {
     throw UnsupportedError(
       'IndexedDbBackend("$databaseName", durability: ${durability.name}, '
       'checksum: $checksum, verifyReads: $verifyReads, '
       'onNotice: ${onNotice == null ? 'none' : 'set'}, '
-      'clock: ${clock == null ? 'none' : 'set'}, '
       'heldStoreWait: $heldStoreWait) requires dart:js_interop and is web-only. '
       'On native, construct a Cellar with the default constructor — it '
       'selects the correct backend automatically — or use FileSystemBackend '

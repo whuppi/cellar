@@ -15,7 +15,10 @@ import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.da
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendCanCreateWritable, indexedDbBackendSettled;
+    show
+        indexedDbBackendCanCreateWritable,
+        indexedDbBackendSettled,
+        indexedDbBackendWithSeams;
 import 'package:cellar/src/backends/indexed_db/store/volume_host.dart'
     show volumeCopyBeforeCommit;
 import 'package:cellar/src/foundation/clock.dart';
@@ -1381,7 +1384,7 @@ void runVolumesBattery() {
           _shadowLocks();
           addTearDown(_restoreLocks);
           expect(globalLockManager(), isNull);
-          final ahead = IndexedDbBackend(
+          final ahead = indexedDbBackendWithSeams(
             databaseName: databaseName,
             clock: _DeviceClock(DateTime.utc(2030, 1, 1)),
           );
@@ -1441,7 +1444,7 @@ void runVolumesBattery() {
         _shadowLocks();
         addTearDown(_restoreLocks);
         expect(globalLockManager(), isNull);
-        final ahead = IndexedDbBackend(
+        final ahead = indexedDbBackendWithSeams(
           databaseName: databaseName,
           clock: _DeviceClock(today.add(const Duration(days: 1460))),
         );

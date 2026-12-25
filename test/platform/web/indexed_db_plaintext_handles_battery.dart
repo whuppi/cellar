@@ -16,7 +16,10 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     as web_backend
-    show IndexedDbBackend, indexedDbBackendCanCreateWritable;
+    show
+        IndexedDbBackend,
+        indexedDbBackendCanCreateWritable,
+        indexedDbBackendWithSeams;
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -86,8 +89,11 @@ Future<List<String>> _handleFiles(String databaseName) async {
 final class _Layer {
   _Layer(String name, {Clock? clock, void Function(String message)? onNotice})
     : plainName = '$name-plain',
-      inner = web_backend.IndexedDbBackend(databaseName: name, clock: clock),
-      plain = web_backend.IndexedDbBackend(
+      inner = web_backend.indexedDbBackendWithSeams(
+        databaseName: name,
+        clock: clock,
+      ),
+      plain = web_backend.indexedDbBackendWithSeams(
         databaseName: '$name-plain',
         clock: clock,
         onNotice: onNotice,
