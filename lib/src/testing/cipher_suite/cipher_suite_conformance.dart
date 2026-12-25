@@ -1,0 +1,556 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/testing/cipher_suite/cipher_suite_known_answers.dart';
+import 'package:cellar/src/testing/kit/contract_check.dart';
+import 'package:cellar/src/testing/kit/expect.dart';
+import 'package:cellar/src/testing/kit/report.dart';
+import 'package:cellar/src/testing/kit/suite.dart';
+
+/// The `CipherSuite` contract, for a cipher suite of the application's own.
+///
+/// Run it before the suite seals an object that matters: a suite that breaks a
+/// promise here writes objects that cannot be read, or reads objects that were
+/// changed. The checks need no backend and store nothing.
+///
+/// The checks prove that the suite answers as cellar expects, and, for suites
+/// 1 to 3, that it is the cipher of that number. They cannot prove that a
+/// cipher is secure.
+final class CipherSuiteConformance {
+  /// The checks over the cipher suites [create] makes, one for each check.
+  const CipherSuiteConformance({
+    required this.create,
+    this.checkBound = defaultCheckBound,
+    this.timeFactor = 1,
+  });
+
+  /// How long one check may run before it fails, at a desk.
+  final Duration checkBound;
+
+  /// Multiplies [checkBound], for a machine slower than a desk.
+  final double timeFactor;
+
+  /// The cipher suite of one check.
+  final FutureOr<CipherSuite> Function() create;
+
+  /// Every check, in order.
+  List<ContractCheck> get checks => collectChecks(
+    (suite) => cipherSuiteChecks(suite, create),
+    bound: checkBound * timeFactor,
+  );
+
+  /// Runs every check and reports; asserts nothing.
+  Future<ConformanceReport> run() => reportOf('cipher suite', checks);
+}
+
+/// The length of the tag of every suite.
+const _tagLength = 16;
+
+/// The plaintext bytes of a chunk of the seal format, by its default.
+const _chunkSize = 65536;
+
+/// [length] bytes that differ from place to place, and from another [seed]'s.
+Uint8List _bytes(int length, int seed) {
+  final bytes = Uint8List(length);
+  for (var i = 0; i < length; i++) {
+    bytes[i] = (i * 31 + (i >> 8) + seed) & 0xFF;
+  }
+  return bytes;
+}
+
+/// A copy of [bytes] with one bit of the byte at [index] changed.
+Uint8List _flipped(Uint8List bytes, int index) =>
+    Uint8List.fromList(bytes)..[index] ^= 1;
+
+/// The same bytes as [bytes], as a view into a larger buffer.
+Uint8List _viewOf(Uint8List bytes) {
+  final larger = Uint8List(bytes.length + 12)
+    ..fillRange(0, bytes.length + 12, 0xA5)
+    ..setAll(5, bytes);
+  return Uint8List.sublistView(larger, 5, 5 + bytes.length);
+}
+
+/// Declares every check of the cipher suite contract on [s].
+void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
+  late CipherSuite suite;
+  late Uint8List nonce;
+
+  s.setUp(() async {
+    suite = await create();
+    nonce = _bytes(suite.nonceLength, 7);
+  });
+
+  final keyBytes = _bytes(32, 1);
+  final plain = _bytes(33, 3);
+  final data = _bytes(5, 11);
+  final nothing = Uint8List(0);
+
+  /// The key of [bytes], disposed when the check ends. The suite gets a list
+  /// of its own, so it cannot hold one that a check reads.
+  Future<SuiteKey> imported([Uint8List? bytes]) async {
+    final key = await suite.importKey(Uint8List.fromList(bytes ?? keyBytes));
+    s.addCleanup(key.dispose);
+    return key;
+  }
+
+  /// `open` refuses, with a [SealAuthenticationError] and nothing else.
+  Future<void> expectRefused(
+    SuiteKey key,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+    String what,
+  ) async {
+    final Uint8List got;
+    try {
+      got = await suite.open(key, nonce, sealed, associatedData);
+    } on SealAuthenticationError {
+      return;
+    } on Object catch (error) {
+      fail(
+        'open of $what threw a ${error.runtimeType} ($error), and must throw '
+        'a SealAuthenticationError',
+      );
+    }
+    fail('open of $what was accepted, and gave ${got.length} bytes');
+  }
+
+  /// [call] ends with an [ArgumentError].
+  Future<void> expectArgumentError(
+    FutureOr<Object?> Function() call,
+    String what,
+  ) async {
+    try {
+      await call();
+    } on ArgumentError {
+      return;
+    } on Object catch (error) {
+      fail(
+        '$what threw a ${error.runtimeType} ($error), and must throw an '
+        'ArgumentError',
+      );
+    }
+    fail('$what was accepted, and must throw an ArgumentError');
+  }
+
+  s.check('id and nonceLength are ones that cellar takes', () {
+    final id = suite.id;
+    expect(
+      (id >= 1 && id <= 3) || (id >= 128 && id <= 255),
+      true,
+      reason:
+          'id is $id; it is 1, 2 or 3, or 128 to 255 for a suite of your own',
+    );
+    expect(suite.nonceLength, switch (id) {
+      1 || 2 => 12,
+      3 => 24,
+      _ => anyOf([12, 24]),
+    }, reason: 'nonceLength of suite $id');
+  });
+
+  s.check('seal answers the ciphertext and a tag of 16 bytes, and open gives '
+      'the plaintext back', () async {
+    final key = await imported();
+    for (final size in [
+      0,
+      1,
+      15,
+      16,
+      17,
+      4095,
+      4096,
+      _chunkSize - 1,
+      _chunkSize,
+      _chunkSize + 1,
+    ]) {
+      final text = _bytes(size, 3);
+      for (final associatedData in [nothing, data]) {
+        final what =
+            '$size bytes with ${associatedData.length} bytes of associated '
+            'data';
+        final sealed = await suite.seal(key, nonce, text, associatedData);
+        expect(sealed, hasLength(size + _tagLength), reason: 'seal of $what');
+        // A text of one byte can be its own ciphertext by chance.
+        if (size >= 15) {
+          expect(
+            sealed.sublist(0, size),
+            isNot(equals(text)),
+            reason: 'the ciphertext of $what',
+          );
+        }
+        expect(
+          await suite.open(key, nonce, sealed, associatedData),
+          equals(text),
+          reason: 'open of $what',
+        );
+      }
+    }
+  });
+
+  s.check('an empty plaintext with no associated data is a tag, which another '
+      'nonce or a changed bit refuses', () async {
+    final key = await imported();
+    final sealed = await suite.seal(key, nonce, nothing, nothing);
+    expect(sealed, hasLength(_tagLength), reason: 'seal of nothing');
+    expect(
+      await suite.open(key, nonce, sealed, nothing),
+      hasLength(0),
+      reason: 'open of nothing',
+    );
+    for (var at = 0; at < sealed.length; at++) {
+      await expectRefused(
+        key,
+        nonce,
+        _flipped(sealed, at),
+        nothing,
+        'nothing, with byte $at of the tag changed,',
+      );
+    }
+    await expectRefused(
+      key,
+      _flipped(nonce, nonce.length - 1),
+      sealed,
+      nothing,
+      'nothing under another nonce',
+    );
+  });
+
+  s.check('the same call gives the same bytes', () async {
+    final sealed = await suite.seal(await imported(), nonce, plain, data);
+    final key = await imported();
+    for (final time in ['first', 'second']) {
+      expect(
+        await suite.seal(key, nonce, plain, data),
+        equals(sealed),
+        reason: 'the $time seal under another key of the same bytes',
+      );
+    }
+  });
+
+  s.group('open refuses', () {
+    late SuiteKey key;
+    late Uint8List sealed;
+
+    s.setUp(() async {
+      key = await imported();
+      sealed = await suite.seal(key, nonce, plain, data);
+    });
+
+    s.check('a ciphertext with a bit of any byte changed', () async {
+      for (var at = 0; at < plain.length; at++) {
+        await expectRefused(
+          key,
+          nonce,
+          _flipped(sealed, at),
+          data,
+          'a ciphertext with byte $at changed',
+        );
+      }
+    });
+
+    s.check('a tag with a bit of any byte changed', () async {
+      for (var at = 0; at < _tagLength; at++) {
+        await expectRefused(
+          key,
+          nonce,
+          _flipped(sealed, plain.length + at),
+          data,
+          'a tag with byte $at changed',
+        );
+      }
+    });
+
+    s.check('a nonce with a bit of any byte changed', () async {
+      for (var at = 0; at < nonce.length; at++) {
+        await expectRefused(
+          key,
+          _flipped(nonce, at),
+          sealed,
+          data,
+          'a ciphertext under a nonce with byte $at changed',
+        );
+      }
+    });
+
+    s.check(
+      'associated data that was changed, cut, made longer or left out',
+      () async {
+        for (final MapEntry(key: what, value: other) in {
+          for (var at = 0; at < data.length; at++)
+            'with byte $at changed': _flipped(data, at),
+          'cut by one byte': data.sublist(0, data.length - 1),
+          'longer by one byte': Uint8List.fromList([...data, 0]),
+          'left out': nothing,
+        }.entries) {
+          await expectRefused(
+            key,
+            nonce,
+            sealed,
+            other,
+            'a ciphertext, its associated data $what,',
+          );
+        }
+      },
+    );
+
+    s.check('a key with a bit of any byte changed', () async {
+      for (var at = 0; at < keyBytes.length; at++) {
+        await expectRefused(
+          await imported(_flipped(keyBytes, at)),
+          nonce,
+          sealed,
+          data,
+          'a ciphertext under a key with byte $at changed',
+        );
+      }
+    });
+
+    s.check('a ciphertext that was cut or made longer', () async {
+      for (final MapEntry(key: what, value: other) in {
+        'nothing at all': nothing,
+        '15 bytes, less than a tag,': sealed.sublist(0, 15),
+        'a tag alone': sealed.sublist(plain.length),
+        'a ciphertext without its first byte': sealed.sublist(1),
+        'a ciphertext without its last byte': sealed.sublist(
+          0,
+          sealed.length - 1,
+        ),
+        'a ciphertext with a byte added': Uint8List.fromList([...sealed, 0]),
+      }.entries) {
+        await expectRefused(key, nonce, other, data, what);
+      }
+    });
+  });
+
+  s.check('importKey copies the bytes it is given', () async {
+    final given = Uint8List.fromList(keyBytes);
+    final key = await suite.importKey(given);
+    s.addCleanup(key.dispose);
+    final before = await suite.seal(key, nonce, plain, data);
+    given.fillRange(0, given.length, 0);
+    expect(
+      await suite.seal(key, nonce, plain, data),
+      equals(before),
+      reason: 'seal after the caller overwrote the bytes of the key',
+    );
+    expect(
+      await suite.open(key, nonce, before, data),
+      equals(plain),
+      reason: 'open after the caller overwrote the bytes of the key',
+    );
+  });
+
+  s.check('seal and open change none of their inputs, and answer a list that '
+      'shares no memory with an input or with another answer', () async {
+    final key = await imported();
+    final givenNonce = Uint8List.fromList(nonce);
+    final givenPlain = Uint8List.fromList(plain);
+    final givenData = Uint8List.fromList(data);
+    void expectInputs(String when) {
+      expect(givenNonce, equals(nonce), reason: 'the nonce after $when');
+      expect(givenPlain, equals(plain), reason: 'the plaintext after $when');
+      expect(givenData, equals(data), reason: 'the data after $when');
+    }
+
+    final sealed = await suite.seal(key, givenNonce, givenPlain, givenData);
+    expectInputs('a seal');
+    final kept = Uint8List.fromList(sealed);
+    final other = await suite.seal(
+      key,
+      _flipped(nonce, 0),
+      _bytes(plain.length, 90),
+      data,
+    );
+    expect(sealed, equals(kept), reason: 'a ciphertext after another seal');
+    final keptOther = Uint8List.fromList(other);
+
+    final opened = await suite.open(key, givenNonce, sealed, givenData);
+    expectInputs('an open');
+    expect(sealed, equals(kept), reason: 'the ciphertext after open');
+    final again = await suite.open(
+      key,
+      _flipped(nonce, 0),
+      Uint8List.fromList(keptOther),
+      data,
+    );
+    expect(opened, equals(plain), reason: 'a plaintext after another open');
+
+    // A list that shares memory shows the bytes written to the other one.
+    other.fillRange(0, other.length, 0);
+    again.fillRange(0, again.length, 0);
+    expect(sealed, equals(kept), reason: 'a ciphertext, another one cleared');
+    expect(opened, equals(plain), reason: 'a plaintext, another one cleared');
+    givenPlain.fillRange(0, givenPlain.length, 0);
+    expect(sealed, equals(kept), reason: 'a ciphertext, its text cleared');
+    sealed.fillRange(0, sealed.length, 0);
+    expect(opened, equals(plain), reason: 'a plaintext, its source cleared');
+    opened.fillRange(0, opened.length, 0);
+    expect(givenNonce, equals(nonce), reason: 'the nonce, the answers cleared');
+    expect(givenData, equals(data), reason: 'the data, the answers cleared');
+  });
+
+  s.check('an input that is a view into a larger buffer gives what a copy of '
+      'it gives', () async {
+    final key = await imported();
+    final sealed = await suite.seal(key, nonce, plain, data);
+    final viewed = await suite.importKey(_viewOf(keyBytes));
+    s.addCleanup(viewed.dispose);
+    for (final MapEntry(key: name, value: (k, n, p, a)) in {
+      'key': (viewed, nonce, plain, data),
+      'nonce': (key, _viewOf(nonce), plain, data),
+      'plaintext': (key, nonce, _viewOf(plain), data),
+      'associated data': (key, nonce, plain, _viewOf(data)),
+    }.entries) {
+      expect(
+        await suite.seal(k, n, p, a),
+        equals(sealed),
+        reason: 'seal with a view as the $name',
+      );
+    }
+    for (final MapEntry(key: name, value: (n, c, a)) in {
+      'nonce': (_viewOf(nonce), sealed, data),
+      'ciphertext': (nonce, _viewOf(sealed), data),
+      'associated data': (nonce, sealed, _viewOf(data)),
+    }.entries) {
+      expect(
+        await suite.open(key, n, c, a),
+        equals(plain),
+        reason: 'open with a view as the $name',
+      );
+    }
+  });
+
+  s.check('a key that is not 32 bytes and a nonce of another length are an '
+      'ArgumentError', () async {
+    for (final length in [0, 16, 24, 31, 33, 64]) {
+      await expectArgumentError(
+        () => suite.importKey(_bytes(length, 1)),
+        'importKey of $length bytes',
+      );
+    }
+    final key = await imported();
+    final sealed = await suite.seal(key, nonce, plain, data);
+    for (final length in [
+      0,
+      suite.nonceLength - 1,
+      suite.nonceLength + 1,
+      2 * suite.nonceLength,
+    ]) {
+      final wrong = _bytes(length, 7);
+      await expectArgumentError(
+        () => suite.seal(key, wrong, plain, data),
+        'seal with a nonce of $length bytes',
+      );
+      await expectArgumentError(
+        () => suite.open(key, wrong, sealed, data),
+        'open with a nonce of $length bytes',
+      );
+    }
+  });
+
+  s.check('two streams of chunks under two keys, in turn and all at once, are '
+      'what each is alone', () async {
+    const chunks = 8;
+    final keys = [await imported(), await imported(_bytes(32, 2))];
+    Uint8List nonceOf(int chunk) => Uint8List.fromList(nonce)..[1] = chunk;
+    Uint8List textOf(int stream, int chunk) =>
+        _bytes(200 + 50 * chunk, 100 * stream + chunk);
+    FutureOr<Uint8List> sealOf(int stream, int chunk) =>
+        suite.seal(keys[stream], nonceOf(chunk), textOf(stream, chunk), data);
+
+    final alone = [
+      for (var stream = 0; stream < 2; stream++)
+        [
+          for (var chunk = 0; chunk < chunks; chunk++)
+            await sealOf(stream, chunk),
+        ],
+    ];
+    FutureOr<Uint8List> openOf(int stream, int chunk) =>
+        suite.open(keys[stream], nonceOf(chunk), alone[stream][chunk], data);
+
+    for (var chunk = 0; chunk < chunks; chunk++) {
+      for (var stream = 0; stream < 2; stream++) {
+        expect(
+          await sealOf(stream, chunk),
+          equals(alone[stream][chunk]),
+          reason: 'seal of chunk $chunk of stream $stream, in turn',
+        );
+        expect(
+          await openOf(1 - stream, chunk),
+          equals(textOf(1 - stream, chunk)),
+          reason: 'open of chunk $chunk of stream ${1 - stream}, in turn',
+        );
+      }
+    }
+
+    // Every call begins before the first answer is waited for.
+    final sealing = [
+      for (var chunk = 0; chunk < chunks; chunk++)
+        for (var stream = 0; stream < 2; stream++)
+          Future.sync(() => sealOf(stream, chunk)),
+    ];
+    final opening = [
+      for (var chunk = 0; chunk < chunks; chunk++)
+        for (var stream = 0; stream < 2; stream++)
+          Future.sync(() => openOf(stream, chunk)),
+    ];
+    final answers = await Future.wait([...sealing, ...opening]);
+    for (var at = 0; at < 2 * chunks; at++) {
+      final chunk = at >> 1;
+      final stream = at & 1;
+      expect(
+        answers[at],
+        equals(alone[stream][chunk]),
+        reason: 'seal of chunk $chunk of stream $stream, all at once',
+      );
+      expect(
+        answers[2 * chunks + at],
+        equals(textOf(stream, chunk)),
+        reason: 'open of chunk $chunk of stream $stream, all at once',
+      );
+    }
+  });
+
+  s.check('dispose of a key takes a second call, and another key of the same '
+      'bytes goes on working', () async {
+    final gone = await suite.importKey(Uint8List.fromList(keyBytes));
+    final kept = await imported();
+    final sealed = await suite.seal(gone, nonce, plain, data);
+    gone
+      ..dispose()
+      ..dispose();
+    expect(
+      await suite.open(kept, nonce, sealed, data),
+      equals(plain),
+      reason: 'open under another key of the same bytes',
+    );
+  });
+
+  s.check('a suite that cellar numbers gives the published answers', () async {
+    final answers = [
+      for (final answer in cipherSuiteKnownAnswers)
+        if (answer.suiteId == suite.id) answer,
+    ];
+    if (answers.isEmpty) {
+      s.notApplicable('suite ${suite.id} is not one that cellar numbers');
+    }
+    for (final answer in answers) {
+      final key = await imported(bytesOfHex(answer.key));
+      final answerNonce = bytesOfHex(answer.nonce);
+      final associatedData = bytesOfHex(answer.associatedData);
+      final sealed = bytesOfHex(answer.sealed);
+      final text = bytesOfHex(answer.plaintext);
+      expect(
+        await suite.seal(key, answerNonce, text, associatedData),
+        equals(sealed),
+        reason: 'seal of ${answer.source}',
+      );
+      expect(
+        await suite.open(key, answerNonce, sealed, associatedData),
+        equals(text),
+        reason: 'open of ${answer.source}',
+      );
+    }
+  });
+}

@@ -4166,8 +4166,9 @@ IndexedDB) run in the rows of `checks.yml`.
 `package:cellar/testing.dart` ships the checks a backend of the
 application's own must pass: `StorageBackendConformance`,
 `ConditionsConformance`, `KeyLocksConformance`, `SameKeyConformance` and
-`IdentityConformance`; and the checks an encryptor of its own must pass,
-`ObjectEncryptorConformance`. Each is a list of
+`IdentityConformance`; the checks an encryptor of its own must pass,
+`ObjectEncryptorConformance`; and those of a cipher suite,
+`CipherSuiteConformance`. Each is a list of
 `ContractCheck` (a name, an optional bound, a `run()`) and a `run()` that
 reports. A suite asserts nothing; the caller decides what to require, by the
 report or by one test per check.
