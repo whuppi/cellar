@@ -16,6 +16,8 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:test/test.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show mayChangeForTesting;
 
 import '../../harness/host_win32_calls.dart';
 import '../../harness/temp_dir.dart';
@@ -139,7 +141,9 @@ void registerFileSystemVanishTests() {
         folder: '/store',
         durability: Durability.relaxed,
       );
-      await rung.renameAll();
+      await rung.renameAll(
+        mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: '/store')),
+      );
       expect(rung.vanished, isTrue);
     });
 
@@ -174,7 +178,9 @@ void registerFileSystemVanishTests() {
         folder: '/store',
         durability: Durability.relaxed,
       );
-      await rung.renameAll();
+      await rung.renameAll(
+        mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: '/store')),
+      );
       expect(rung.failures, 0);
     });
 
@@ -256,7 +262,9 @@ void registerFileSystemVanishTests() {
         folder: '/store',
         durability: Durability.relaxed,
       );
-      await rung.renameAll();
+      await rung.renameAll(
+        mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: '/store')),
+      );
       expect(rung.failures, greaterThan(0));
       expect(await disk.folderExists('/store/Photos'), isTrue);
       expect(await disk.fileExists('/store/Photos/IMG_1.JPG'), isTrue);
@@ -275,14 +283,14 @@ void registerFileSystemVanishTests() {
         folder: '/store',
         durability: Durability.relaxed,
       );
-      expect(await first.renameAll(), greaterThan(0));
+      expect(await first.renameAll(mayChangeForTesting(os)), greaterThan(0));
       expect(first.vanished, isFalse);
       final second = FileSystemNamesRung(
         os: os,
         folder: '/store',
         durability: Durability.relaxed,
       );
-      expect(await second.renameAll(), 0);
+      expect(await second.renameAll(mayChangeForTesting(os)), 0);
       expect(second.vanished, isFalse);
     });
 

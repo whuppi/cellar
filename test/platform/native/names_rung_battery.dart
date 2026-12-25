@@ -30,6 +30,8 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show mayChangeForTesting;
 
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
@@ -310,11 +312,13 @@ Future<void> _rungAct(VolatileFileSystem disk) async {
     folder: _root,
     durability: Durability.relaxed,
   );
-  await rung.renameAll();
+  await rung.renameAll(
+    mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
+  );
 
   await disk.createFolder('$_root/.cellar');
   await writeFileSystemFormatMark(
-    SpecCheckedFileSystemOs(disk, base: _root),
+    mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
     '$_root/.cellar',
     version: fileSystemFormatVersion,
     born: 1,
@@ -1674,14 +1678,24 @@ void _namesRungTests() {
           onNotice: notices.add,
           noticeEvery: 3,
         );
-        expect(await rung.renameAll(), 7);
+        expect(
+          await rung.renameAll(
+            mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
+          ),
+          7,
+        );
         expect(notices, [
           'cellar: renaming 7 names an earlier build wrote plain',
           'cellar: renamed 3 of 7 names',
           'cellar: renamed 6 of 7 names',
           'cellar: renamed 7 names',
         ]);
-        expect(await rung.renameAll(), 0);
+        expect(
+          await rung.renameAll(
+            mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
+          ),
+          0,
+        );
         expect(notices, hasLength(4));
       });
 

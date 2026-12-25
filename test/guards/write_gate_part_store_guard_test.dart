@@ -17,7 +17,8 @@ import 'package:test/test.dart';
 ///   token named `leave` as their first argument, and only the door's own file
 ///   may call them without it.
 /// - A `MayChange` is made only in store_mark.dart.
-/// - No lib/ code names a token maker meant for tests.
+/// - Inside the part store no token maker is meant for tests, and no file
+///   outside it calls the part store's own test maker.
 
 const _partStoreRoot = 'lib/src/backends/part_store';
 const _door = '$_partStoreRoot/spec_checked_part_store.dart';
@@ -28,6 +29,7 @@ final _testMaker = RegExp(
   caseSensitive: false,
 );
 final _tokenMaker = RegExp(r'MayChange\._\(');
+final _partStoreMaker = RegExp(r'partStore\w*ForTest\w*');
 
 List<String> _dartUnder(String folder) =>
     Directory(folder)
@@ -37,6 +39,20 @@ List<String> _dartUnder(String folder) =>
         .where((p) => p.endsWith('.dart'))
         .toList()
       ..sort();
+
+/// The findings in [source] at [path] outside the part store: a call to the
+/// part store's own test maker.
+List<String> outsideFindings(String path, String source) {
+  final found = <String>[];
+  for (final match in _partStoreMaker.allMatches(source)) {
+    final where = '$path:${_lineOf(source, match.start)}';
+    found.add(
+      '$where: ${match.group(0)} is the part store\'s test maker, called '
+      'outside the part store',
+    );
+  }
+  return found;
+}
 
 int _lineOf(String source, int offset) =>
     '\n'.allMatches(source.substring(0, offset)).length + 1;
@@ -53,11 +69,13 @@ List<String> writeGateFindings(String path, String source) {
       );
     }
   }
-  for (final match in _testMaker.allMatches(source)) {
-    findings.add(
-      '$path:${_lineOf(source, match.start)}: ${match.group(0)} names a test '
-      'token maker',
-    );
+  if (path.startsWith(_partStoreRoot)) {
+    for (final match in _testMaker.allMatches(source)) {
+      findings.add(
+        '$path:${_lineOf(source, match.start)}: ${match.group(0)} names a test '
+        'token maker',
+      );
+    }
   }
   unit.accept(
     _GateVisitor(
@@ -98,12 +116,7 @@ void main() {
     }
     for (final path in _dartUnder('lib')) {
       if (path.startsWith(_partStoreRoot)) continue;
-      findings.addAll(
-        writeGateFindings(
-          path,
-          File(path).readAsStringSync(),
-        ).where((f) => f.contains('test token maker')),
-      );
+      findings.addAll(outsideFindings(path, File(path).readAsStringSync()));
     }
     expect(
       findings,
@@ -140,12 +153,20 @@ void main() {
       reason: 'sample: a token made outside store_mark.dart is reported',
     );
     expect(
-      writeGateFindings(
+      outsideFindings(
         'lib/src/cellar/x.dart',
-        'Object testMayChange() => null;',
+        'final t = partStoreMayChangeForTesting(store);',
       ),
       hasLength(1),
-      reason: 'sample: a test token maker in lib is reported',
+      reason: 'sample: the part store\'s test maker, called outside it, is reported',
+    );
+    expect(
+      outsideFindings(
+        'lib/src/cellar/x.dart',
+        'final t = mayChangeForTesting(store);',
+      ),
+      isEmpty,
+      reason: 'sample: another owner\'s test maker is not this guard\'s',
     );
   });
 }

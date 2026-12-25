@@ -3019,7 +3019,7 @@ final class _RefusingDeletes extends InMemoryBackend {
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
     deletes++;
-    throw const IncompatibleStoreError(
+    throw IncompatibleStoreError(
       found: 2,
       opensOldest: 1,
       opensNewest: 1,

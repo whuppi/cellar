@@ -137,7 +137,7 @@ import 'package:meta/meta.dart';
 /// until then, and a failed exclusion leaves it backed up. On Linux, Android
 /// and Windows there is no backup exclusion to apply, and `true` tells
 /// `onNotice` once.
-class FileSystemBackend
+final class FileSystemBackend
     with DisposeGuard
     implements
         StorageBackend,
@@ -202,8 +202,10 @@ class FileSystemBackend
     String Function()? tempName,
     String? ownerId,
     Duration lockWait = storeLockWait,
+    Duration disposeWait = const Duration(seconds: 5),
     void Function(String message)? onNotice,
   }) {
+    _disposeWait = disposeWait;
     final context = _context = StoreContext(
       port: port,
       baseDir: port.baseOf(baseDir),
@@ -213,15 +215,17 @@ class FileSystemBackend
       lockWait: lockWait,
       onNotice: onNotice,
       checkNotDisposed: checkNotDisposed,
+      checkNotStopped: _checkNotStopped,
       isDisposed: () => isDisposed,
-    );
-    final backup = BackupSetting(
-      context: context,
-      excludeFromBackup: excludeFromBackup,
     );
     final failures = _failures = FailureMapping(context: context);
     final paths = _paths = StorePaths(context: context);
     final gate = _gate = CommitGate(context: context, paths: paths);
+    final backup = BackupSetting(
+      context: context,
+      gate: gate,
+      excludeFromBackup: excludeFromBackup,
+    );
     final names = NamesUpgrade(context: context, gate: gate, paths: paths);
     final flusher = StoreFlush(context: context, paths: paths);
     final owners = _owners = Owners(
@@ -338,7 +342,6 @@ class FileSystemBackend
       flusher: flusher,
       gate: gate,
       opening: opening,
-      owners: owners,
       paths: paths,
       failures: failures,
       volumes: volumes,
@@ -450,7 +453,10 @@ class FileSystemBackend
   @override
   Future<void> sweep({DateTime? deletionNow}) async {
     checkNotDisposed();
-    await _failures.write('', () => _leftovers.sweep(atOpen: false));
+    await _failures.write(
+      '',
+      () => _leftovers.sweep(atOpen: false, deletionNow: deletionNow),
+    );
   }
 
   // ── Write ──
@@ -638,12 +644,32 @@ class FileSystemBackend
 
   // ── Lifecycle ──
 
+  /// How long [dispose] waits for the calls in flight before it gives the owner
+  /// file up for the sweep; five seconds, and a test seam only.
+  late final Duration _disposeWait;
+
+  /// Set when dispose's wait has ended: no commit point passes after it.
+  bool _stopped = false;
+
+  void _checkNotStopped() {
+    if (_stopped) throw StateError('FileSystemBackend has been disposed');
+  }
+
   @override
-  Future<void> dispose() async {
+  Future<void> dispose() => _disposing ??= _disposeOnce();
+
+  /// The one dispose: the backend is marked disposed, the calls in flight end
+  /// within [_disposeWait] or the owner file is left for the sweep, then the
+  /// owner lock and the helper are given up.
+  Future<void>? _disposing;
+
+  Future<void> _disposeOnce() async {
     markDisposed();
+    final idle = await _opening.waitIdle(_disposeWait);
+    _stopped = true;
     // A handle outlives this backend: the owner stays while one is live, and
     // the last handle's release gives it up (see _uncountHandle).
-    if (_handles.live == 0) await _owners.giveUp();
+    if (_handles.live == 0) await _owners.giveUp(keepFile: !idle);
     await helperIsolate.release();
   }
 }
@@ -710,6 +736,7 @@ FileSystemBackend fileSystemBackendWithSeams(
   String Function()? tempName,
   String? ownerId,
   void Function(String message)? onNotice,
+  Duration disposeWait = const Duration(seconds: 5),
 }) => FileSystemBackend._seamed(
   baseDir,
   excludeFromBackup: excludeFromBackup,
@@ -722,6 +749,7 @@ FileSystemBackend fileSystemBackendWithSeams(
   tempName: tempName,
   ownerId: ownerId,
   onNotice: onNotice,
+  disposeWait: disposeWait,
 );
 
 /// What a [FileSystemBackend]'s placement says about the system deleting its

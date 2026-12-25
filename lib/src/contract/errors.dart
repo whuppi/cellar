@@ -288,13 +288,26 @@ final class IncompatibleStoreError extends StorageError {
   /// [found] is the store's format version; this build opens versions
   /// [opensOldest] to [opensNewest]. [key] names the mark or key when one is
   /// known.
-  const IncompatibleStoreError({
+  IncompatibleStoreError({
     super.key,
     required this.found,
     required this.opensOldest,
     required this.opensNewest,
     this.readable = false,
-  }) : super('Store is newer than this build');
+    this.requiredMinor,
+    this.buildMinor,
+  }) : super(_messageOf(requiredMinor, readable));
+
+  /// The message of a store refusal: a newer major, or a `writer` or `reader`
+  /// gate that a newer build set.
+  static String _messageOf(int? requiredMinor, bool readable) {
+    if (requiredMinor == null) return 'Store is newer than this build';
+    return readable
+        ? 'A newer build has said that this build may read the store and must '
+              'not change it'
+        : 'A newer build has said that this build must not use the store for '
+              'now';
+  }
 
   /// The store's format version.
   final int found;
@@ -308,11 +321,23 @@ final class IncompatibleStoreError extends StorageError {
   /// True when this build may read the store and must not change it.
   final bool readable;
 
+  /// The minor a `writer` or `reader` gate of the store's mark asks for, when
+  /// a gate refused; null when the store's major is too new.
+  final int? requiredMinor;
+
+  /// This build's minor for the format, when [requiredMinor] is given.
+  final int? buildMinor;
+
   @override
-  String toString() =>
-      'IncompatibleStoreError${key != null ? '($key)' : ''}: the store is at '
-      'version $found, newer than $opensOldest..$opensNewest which this code '
-      'opens';
+  String toString() {
+    final head = 'IncompatibleStoreError${key != null ? '($key)' : ''}';
+    if (requiredMinor == null) {
+      return '$head: the store is at version $found, newer than '
+          '$opensOldest..$opensNewest which this code opens';
+    }
+    return '$head: $message, needs minor $requiredMinor, this build is '
+        '$buildMinor';
+  }
 }
 
 /// A change was made conditional on the state of an object, and the object

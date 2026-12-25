@@ -40,9 +40,14 @@ final class ObjectPairs {
 
   /// Copies [source] onto [temp]; a source that is gone by then is the
   /// missing key [sourceKey], decided by existence as a read is.
-  Future<void> copyBody(String source, String sourceKey, String temp) async {
+  Future<void> copyBody(
+    String source,
+    String sourceKey,
+    String temp,
+    Future<void> Function(String from, String to) copy,
+  ) async {
     try {
-      await _context.os.copyFile(source, temp);
+      await copy(source, temp);
     } on FileSystemException catch (error, stack) {
       if (!await _context.os.fileExists(source)) {
         throw ObjectNotFoundError(sourceKey);
@@ -97,6 +102,7 @@ final class ObjectPairs {
   /// a failure can remove it. When [bodyTemp] is given it is flushed in the
   /// same call as the sidecar's temp.
   Future<void> commitSidecar(
+    MayChange change,
     String sidecarPath,
     Sidecar sidecar,
     List<String> temps, {
@@ -106,7 +112,7 @@ final class ObjectPairs {
     await _owners.take();
     final temp = _owners.tempBeside(sidecarPath);
     temps.add(temp);
-    await _context.os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
+    await change.os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
     // The body temp and the sidecar temp must both be on disk before either
     // rename publishes them; one flush carries both so Windows spends one
     // device flush on the pair.
@@ -115,7 +121,7 @@ final class ObjectPairs {
       folders: const [],
       level: _context.durability,
     );
-    await _context.os.renameOver(temp, sidecarPath);
+    await change.os.renameOver(temp, sidecarPath);
     await _context.os.flush(
       files: const [],
       folders: folders,
@@ -123,11 +129,13 @@ final class ObjectPairs {
     );
   }
 
-  /// Removes the temps of a commit that failed.
-  Future<void> removeTemps(List<String> temps) async {
+  /// Removes the temps of a commit that failed. A caller with no proof that
+  /// the store may change passes null, and the temps stay for the sweep.
+  Future<void> removeTemps(MayChange? change, List<String> temps) async {
+    if (change == null) return;
     for (final temp in temps) {
       try {
-        await _context.os.deleteFile(temp);
+        await change.os.deleteFile(temp);
       } on FileSystemException {
         // The failure being reported is the write's; a temp that cannot be
         // removed now is removed by the sweep at the next open.

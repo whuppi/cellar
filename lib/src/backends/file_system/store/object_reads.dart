@@ -223,11 +223,16 @@ final class ObjectReads {
   /// What `FileSystemBackend.head` does.
   Future<ObjectInfo?> head(String key) async {
     _context.checkNotDisposed();
-    return _opening.reading(
-      key,
-      () =>
-          _gate.readingPair(key, () => _headRounds(key), ifAbsent: () => null),
-    );
+    return _opening.reading(key, () async {
+      final info = await _gate.readingPair(
+        key,
+        () => _headRounds(key),
+        ifAbsent: () => null,
+      );
+      // A missing key is answered only under a mark this build may use.
+      if (info == null) await _gate.checkEpoch();
+      return info;
+    });
   }
 
   /// The information of [key] read in rounds without its stripe lock. The body

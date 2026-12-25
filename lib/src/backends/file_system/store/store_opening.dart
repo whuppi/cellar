@@ -82,6 +82,7 @@ final class StoreOpening {
     _names.ranThisOpen = false;
     try {
       await _failures.write('', () async {
+        await _gate.checkEpoch();
         await _runSchemaRungs();
         await _leftovers.sweep(atOpen: true);
         await _backup.applyAtOpen();
@@ -99,8 +100,12 @@ final class StoreOpening {
   /// it, and nothing is written.
   Future<void> _runSchemaRungs() async {
     if (!await _context.os.folderExists(_context.baseDir)) return;
+    // A build that may not change the store leaves its names as they are.
+    final change = await _gate.mayFillOrNull();
+    if (change == null) return;
     final rungs = await runFileSystemSchemaRungs(
       os: _context.os,
+      change: change,
       folder: _context.baseDir,
       reservedFolder: _paths.reservedFolder,
       namesRung: _names.renameAll,
@@ -129,7 +134,7 @@ final class StoreOpening {
   Future<bool> _markAfterNames() async {
     var marked = false;
     try {
-      await _gate.underStripes(
+      await _gate.changing(
         [for (var i = 0; i <= CommitGate.stripeCount; i++) i],
         (_) async {
           final mark = await readFileSystemFormatMark(
@@ -168,9 +173,10 @@ final class StoreOpening {
   /// an object calls it under the key's lock, before the object's first rename.
   /// A mark that cannot be written throws, and the commit fails with it.
   Future<void> ensureFormatMark() async {
+    final change = await _gate.mayFill();
     if (!formatMarked && !_rungsFailed) {
-      await _context.os.createFolder(_context.baseDir);
-      await _context.os.createFolder(_paths.reservedFolder);
+      await change.os.createFolder(_context.baseDir);
+      await change.os.createFolder(_paths.reservedFolder);
     }
     await _flusher.baseNames();
     if (_rungsFailed) return;
@@ -178,11 +184,26 @@ final class StoreOpening {
     // A name still under its old spelling is renamed by a later open: no mark
     // may say that every name is already in its format.
     if (!_context.kept.isEmpty) return;
+    // A mark another instance (or a newer build) wrote is read before a write
+    // could replace it: a present mark of this major and at least this minor is
+    // never rewritten, and this instance remembers what it found.
+    final present = await readFileSystemFormatMark(
+      _context.os,
+      _paths.reservedFolder,
+    );
+    if (present.present &&
+        present.version >= fileSystemFormatVersion &&
+        present.minor >= markMinor) {
+      storeMinor = present.minor;
+      storeCarried = present.carried;
+      formatMarked = true;
+      return;
+    }
     // The mark's temp carries this instance's id, so the owner file comes
     // first.
     await _owners.take();
     await writeFileSystemFormatMark(
-      _context.os,
+      change,
       _paths.reservedFolder,
       version: fileSystemFormatVersion,
       born: storeBorn ?? fileSystemFormatVersion,
@@ -197,17 +218,53 @@ final class StoreOpening {
   /// Runs [body], a write of the object (or prefix) [key]: a failed
   /// operation is a [StorageFullError] when the OS says the disk is full
   /// or over quota, else a [WriteError].
-  Future<T> writing<T>(String key, Future<T> Function() body) async {
-    await ready();
-    return _failures.write(key, body);
-  }
+  Future<T> writing<T>(String key, Future<T> Function() body) =>
+      _counted(() async {
+        await ready();
+        return _failures.write(key, body);
+      });
 
   /// Runs [body], a read of [key]: a failed operation is a [ReadError]. A
   /// missing key is the [ObjectNotFoundError] the body decides by existence,
   /// never this.
-  Future<T> reading<T>(String key, Future<T> Function() body) async {
-    await ready();
-    return _failures.read(key, body);
+  Future<T> reading<T>(String key, Future<T> Function() body) =>
+      _counted(() async {
+        await ready();
+        return _failures.read(key, body);
+      });
+
+  /// The calls of [writing] and [reading] that have not returned.
+  int _inFlight = 0;
+
+  /// Completes when [_inFlight] falls to zero; made by [waitIdle] and taken
+  /// away when it does.
+  Completer<void>? _idle;
+
+  /// Runs [run] as one call in flight.
+  Future<T> _counted<T>(Future<T> Function() run) async {
+    _inFlight++;
+    try {
+      return await run();
+    } finally {
+      _inFlight--;
+      if (_inFlight == 0) {
+        _idle?.complete();
+        _idle = null;
+      }
+    }
+  }
+
+  /// Waits until no call is in flight, or until [bound] has passed, and says
+  /// whether none was in flight when it returned.
+  Future<bool> waitIdle(Duration bound) async {
+    if (_inFlight == 0) return true;
+    final idle = _idle ??= Completer<void>();
+    final timer = Timer(bound, () {
+      if (!idle.isCompleted) idle.complete();
+    });
+    await idle.future;
+    timer.cancel();
+    return _inFlight == 0;
   }
 
   /// Starts the opening step before a stream-returning operation returns. A

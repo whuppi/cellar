@@ -84,6 +84,17 @@ Future<void> _checkAfterKill({
     isEmpty,
     reason: 'the open sweep after $at left a name whose owner is gone',
   );
+  // The bound: a sweep given a time 25 hours after the last change on the disk
+  // leaves no owner-named leftover, so a store never keeps one for ever.
+  final latest = await latestModified(left, _root);
+  if (latest != null) {
+    await fresh.sweep(deletionNow: latest.add(const Duration(hours: 25)));
+  }
+  expect(
+    await ownerNamedLeftovers(left, _root),
+    isEmpty,
+    reason: 'a sweep 25 hours on left a leftover of $at for ever',
+  );
 }
 
 /// Runs [act] once per mutation it performs, making that mutation throw
@@ -184,6 +195,8 @@ Future<void> forEveryCrashState({
   DateTime Function()? now,
   required Future<void> Function(FileSystemBackend backend) act,
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
+  Future<void> Function(VolatileFileSystem state, bool returned)? checkDisk,
+  bool oneOff = false,
 }) async {
   VolatileFileSystem newDisk() => VolatileFileSystem(
     now: now,
@@ -205,7 +218,8 @@ Future<void> forEveryCrashState({
   await act(probed);
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
-  for (final state in probe.crashStates()) {
+  for (final state in oneOff ? probe.oneOffStates() : probe.crashStates()) {
+    await checkDisk?.call(state, true);
     await _checkAfterKill(
       left: state,
       checksum: checksum,
@@ -231,7 +245,8 @@ Future<void> forEveryCrashState({
       throwsA(isA<SimulatedCrash>()),
       reason: 'act survived a kill at mutation $kill of $points',
     );
-    for (final state in disk.crashStates()) {
+    for (final state in oneOff ? disk.oneOffStates() : disk.crashStates()) {
+      await checkDisk?.call(state, false);
       await _checkAfterKill(
         left: state,
         checksum: checksum,

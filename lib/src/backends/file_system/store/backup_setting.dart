@@ -1,12 +1,18 @@
 import 'dart:async';
 
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 
 /// Whether the system's backup takes the bucket's folder.
 final class BackupSetting {
   /// Made once by the backend, after the parts it works with.
-  BackupSetting({required this._context, required this._excludeFromBackup});
+  BackupSetting({
+    required this._context,
+    required this._gate,
+    required this._excludeFromBackup,
+  });
   final StoreContext _context;
+  final CommitGate _gate;
 
   final bool _excludeFromBackup;
   bool _backupSettingApplied = false;
@@ -24,6 +30,10 @@ final class BackupSetting {
   /// notice names the failure and the folder stays excluded.
   Future<void> ensure() async {
     if (_backupSettingApplied) return;
+    // A build that may not change the store leaves the folder's attributes
+    // as they are, and the setting is applied by a build that may.
+    final change = await _gate.mayFillOrNull();
+    if (change == null) return;
 
     if (_excludeFromBackup) {
       var excluded = false;
@@ -31,8 +41,8 @@ final class BackupSetting {
       // tells the caller once.
       _backupSettingApplied = true;
       try {
-        await _context.os.createFolder(_context.baseDir);
-        excluded = await _context.os.excludeFromBackup(_context.baseDir);
+        await change.os.createFolder(_context.baseDir);
+        excluded = await change.os.excludeFromBackup(_context.baseDir);
       } catch (_) {
         excluded = false;
       }
@@ -44,7 +54,7 @@ final class BackupSetting {
       }
     } else {
       try {
-        await _context.os.removeOwnExclusion(_context.baseDir);
+        await change.os.removeOwnExclusion(_context.baseDir);
         _backupSettingApplied = true;
       } catch (error) {
         _context.onNotice?.call(
