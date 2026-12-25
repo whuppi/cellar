@@ -1579,6 +1579,15 @@ engine, the capped fake that refuses a value above N bytes, and F3/F4) and
 `test/platform/native/chunk_upgrade_battery.dart` (the 1.0.0 fixtures, the
 reader, a fault at every write, a fresh store runs no reader).
 
+A move writes the copy, reads it back against the old object's bytes, and only
+then removes the old object. A crash in between leaves both. The next move of
+the key tells the copy by the old object's etag in its `cellar.carriedEtag`,
+and checks it before the old object goes: a copy that does not match is
+deleted, and the object moves again. A metadata change of such a copy checks it
+first. A current object without that etag is a user's write: it is not read, and
+the old object goes. Held by `test/batteries/chunk_unchecked_copy_battery.dart`
+and `test/platform/native/chunked_crash_battery.dart`.
+
 Removing an old object is three steps, in the decorator's engine (`chunked_removal.dart`):
 the manifest object's metadata becomes `cellar.removed` with the value `1` and
 an empty body (the removal record; `ifMatch` on the manifest's etag where the
