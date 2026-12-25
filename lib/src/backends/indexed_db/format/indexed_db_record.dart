@@ -3,7 +3,7 @@
 /// with no `rev`, and every field the row does not know, kept on a rewrite.
 library;
 
-import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart'
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
 import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
 import 'package:cellar/src/format/record_check.dart';

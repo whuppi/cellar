@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:meta/meta.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';

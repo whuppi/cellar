@@ -19,7 +19,7 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
-import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart'
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart'
     show inlinePartLimit;

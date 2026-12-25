@@ -22,11 +22,6 @@ String newIncarnation() => [
 
 final Random _incarnationRandom = Random.secure();
 
-/// The fixed size of one stored part: 4 MiB. Measured on the web bench:
-/// 16 MiB wrote small objects three times slower in the first prototype, and
-/// 4 MiB is the default the design was proven at.
-const int bodyPartSize = 4 * 1024 * 1024;
-
 /// One generation's shared Web Lock, counted across the handles and reads of
 /// this backend object that hold it.
 final class _Lease {
@@ -112,9 +107,9 @@ final class GenerationLeases {
               if (record.generation == generation) return;
             }
             tx.read(
-              tx.store(indexedDbReservedStore).get(
-                '$indexedDbKeptPrefix$generation'.toJS,
-              ),
+              tx
+                  .store(indexedDbReservedStore)
+                  .get('$indexedDbKeptPrefix$generation'.toJS),
               (kept) {
                 if (kept != null) return;
                 tx.deleteGeneration(
