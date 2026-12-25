@@ -80,6 +80,11 @@ abstract interface class PartStore {
   /// With [ifRev] it takes effect only when the record's revision is [ifRev].
   /// A condition that does not hold throws `PreconditionFailedError` naming
   /// [key] and changes nothing.
+  ///
+  /// A call that throws anything other than `PreconditionFailedError` may or
+  /// may not have taken effect, and one that throws it may have met the result
+  /// of its own first attempt; the engine reads the record again before it
+  /// removes a part.
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
@@ -90,6 +95,11 @@ abstract interface class PartStore {
   /// Deletes the record at [key]. With [ifRev] it takes effect only when the
   /// record's revision is [ifRev]; a missing record or another revision
   /// throws `PreconditionFailedError` naming [key] and changes nothing.
+  ///
+  /// A call that throws anything other than `PreconditionFailedError` may or
+  /// may not have taken effect, and one that throws it may have met the result
+  /// of its own first attempt; the engine reads the record again before it
+  /// removes a part.
   Future<void> deleteRecord(String key, {String? ifRev});
 
   /// Up to [limit] record keys that begin with [prefix], after [cursor], and

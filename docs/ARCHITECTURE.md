@@ -1564,7 +1564,12 @@ removes every record, every part and the mark.
   Before any part is put, `PartRecords.checkProjectedRecord` refuses metadata whose
   largest record would not fit `maxValueBytes` (`WriteError` naming the key),
   so a store never fills with parts of an object that could not commit. A
-  failed write removes the parts it put.
+  store can fail a record write that took effect (a lost answer, or its own
+  retry that met its first attempt), so a failed write reads the record again.
+  When the record names the write's generation, the write has landed. When the
+  key is unchanged, the parts it put are removed. When neither can be told, they
+  are left to the sweep. A failed move, metadata change and delete are read
+  again the same way. Held by `test/batteries/part_store_faults_battery.dart`.
 - **A replace, a metadata change and a delete** change only the record; the
   parts of the generation it named are removed afterwards, or by the sweep. A
   `move` writes the destination's record and deletes the source's and copies

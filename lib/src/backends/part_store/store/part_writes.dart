@@ -131,6 +131,13 @@ final class PartWrites {
   }
 
   /// Writes a body part by part under a new generation, then the record.
+  ///
+  /// A store can fail a record write that took effect: the answer was lost, or
+  /// the store's own retry met what its first attempt wrote. So the record is
+  /// read again after every failure. A generation belongs to one fill, so a
+  /// record that names this one is this write's commit. The parts are deleted
+  /// only when the write did not land; when that cannot be told they are left
+  /// to the sweep, which never removes a generation that a record names.
   Future<void> writeChunkedStream(
     MayChange leave,
     String key, {
@@ -159,7 +166,7 @@ final class PartWrites {
       key,
       () => _holds.holdFill(key),
     );
-    var landed = false;
+    var keepParts = false;
     try {
       final written = await fill(token, (index, bytes) async {
         try {
@@ -169,8 +176,8 @@ final class PartWrites {
         }
       });
       await _queue.run(key, () async {
+        var replaced = await _records.read(key);
         for (var round = 0; round < 32; round++) {
-          final replaced = await _records.read(key);
           _records.checkCaller(
             key,
             replaced,
@@ -203,18 +210,34 @@ final class PartWrites {
             } else {
               await _store.writeRecord(leave, key, bytes);
             }
-          } on PreconditionFailedError catch (error, stack) {
-            _reports.changed(key, before: before, after: before);
-            if (error.key != key) Error.throwWithStackTrace(error, stack);
-            continue;
-          } on StorageError catch (error) {
-            _reports.changed(key, before: before, after: before);
-            throw rekeyed(error, key);
           } on Object catch (error, stack) {
-            _reports.changed(key, before: before, after: before);
-            Error.throwWithStackTrace(error, stack);
+            final StoredPartRecord? now;
+            try {
+              now = await _records.read(key);
+            } on Object {
+              keepParts = true;
+              _reports.unknown(key);
+              Error.throwWithStackTrace(_named(error, key), stack);
+            }
+            if (now?.generation != token) {
+              final lostRace =
+                  error is PreconditionFailedError && error.key == key;
+              if (lostRace || now?.rev == replaced?.rev) {
+                _reports.changed(key, before: before, after: before);
+              } else {
+                // Another writer has changed the key since, perhaps after this
+                // write landed: a move of it would name these parts elsewhere.
+                keepParts = true;
+                _reports.unknown(key);
+              }
+              if (!lostRace) {
+                Error.throwWithStackTrace(_named(error, key), stack);
+              }
+              replaced = now;
+              continue;
+            }
           }
-          landed = true;
+          keepParts = true;
           _reports.changed(key, before: before, after: written.size);
           await _holds.afterSwapRemove(leave, key, replaced, keep: token);
           return;
@@ -222,7 +245,7 @@ final class PartWrites {
         throw WriteError(key, cause: 'the object kept changing');
       });
     } finally {
-      if (!landed) {
+      if (!keepParts) {
         try {
           await _store.deleteParts(leave, token);
         } on Object {
@@ -232,4 +255,8 @@ final class PartWrites {
       await release();
     }
   }
+
+  /// [error] under [key] when it is a store's error, else [error] itself.
+  static Object _named(Object error, String key) =>
+      error is StorageError ? rekeyed(error, key) : error;
 }
