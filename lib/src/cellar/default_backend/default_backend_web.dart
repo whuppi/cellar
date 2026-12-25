@@ -2,6 +2,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Create a web (IndexedDB) [StorageBackend] for one bucket.
 ///
@@ -37,9 +38,11 @@ Future<StorageBackend> initBackendForBucket({
   Duration? heldStoreWait,
 }) async {
   if (excludeFromBackup) {
-    onNotice?.call(
-      'cellar: a browser cannot keep the bucket ${name}__$bucket out of the '
-      'device backup, so the system may back it up',
+    tell(
+      () => onNotice?.call(
+        'cellar: a browser cannot keep the bucket ${name}__$bucket out of the '
+        'device backup, so the system may back it up',
+      ),
     );
   }
   return IndexedDbBackend(

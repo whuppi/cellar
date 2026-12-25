@@ -7,6 +7,7 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// Encrypts and decrypts bodies as streams.
@@ -38,7 +39,7 @@ final class StreamCipher {
     var plainBytes = 0;
     final countingStream = byteStream.map((chunk) {
       plainBytes += chunk.length;
-      options.onProgress?.call(plainBytes, null);
+      tell(() => options.onProgress?.call(plainBytes, null));
       return chunk;
     });
 

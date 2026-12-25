@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
@@ -121,7 +122,7 @@ final class PartWrites {
             totalSize += take;
             if (buffer.length == partSize) await flush();
           }
-          options.onProgress?.call(totalSize, null);
+          tell(() => options.onProgress?.call(totalSize, null));
         }
         await flush();
         return (partCount: index, size: totalSize, crc32: crc?.value);

@@ -12,6 +12,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_view.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 import 'package:meta/meta.dart';
@@ -221,7 +222,7 @@ final class UpgradeWrites {
     final builder = BytesBuilder();
     await for (final chunk in byteStream) {
       builder.add(chunk);
-      options.onProgress?.call(builder.length, null);
+      tell(() => options.onProgress?.call(builder.length, null));
     }
     return builder.takeBytes();
   }

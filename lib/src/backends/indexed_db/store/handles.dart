@@ -10,6 +10,7 @@ import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:web/web.dart' as web;
 
@@ -199,16 +200,14 @@ final class Handles {
 
   void _useBlobHandles() {
     _handlesAreFiles = false;
-    try {
-      _onNotice?.call(
+    tell(
+      () => _onNotice?.call(
         'The origin private file system or Web Locks are not available '
         'here: a materialized object of the database "${_raw.databaseName}" is a '
         'Blob in memory, which may not be readable above a few hundred '
         'megabytes.',
-      );
-    } catch (_) {
-      // A notice is told, never a reason to fail a materialize.
-    }
+      ),
+    );
   }
 
   /// Removes the handle folders of instances that are gone.

@@ -20,6 +20,7 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart' show Carried;
+import 'package:cellar/src/foundation/callbacks.dart';
 
 /// The opening step every operation waits for, and the format mark.
 final class StoreOpening {
@@ -136,8 +137,10 @@ final class StoreOpening {
       // The names are in their format: the mark is only a record of it, and a
       // later open or write writes it. A volume that cannot take it still
       // opens.
-      _context.onNotice?.call(
-        'cellar: could not write the format mark: $error',
+      tell(
+        () => _context.onNotice?.call(
+          'cellar: could not write the format mark: $error',
+        ),
       );
     }
     return marked;

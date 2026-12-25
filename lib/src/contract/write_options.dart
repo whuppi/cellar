@@ -135,6 +135,9 @@ final class WriteOptions {
   ///
   /// Only meaningful for `StorageBackend.writeStream`.
   /// Ignored for `StorageBackend.write` (single buffer, no progress).
+  ///
+  /// It only hears: a throw goes to the zone's uncaught-error handler and does
+  /// not stop the write. To stop a write, end its source stream with an error.
   final void Function(int bytesWritten, int? totalBytes)? onProgress;
 
   /// The time the object ages from, in UTC, stored with the object as its

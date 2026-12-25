@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Whether the system's backup takes the bucket's folder.
 final class BackupSetting {
@@ -47,9 +48,11 @@ final class BackupSetting {
         excluded = false;
       }
       if (!excluded) {
-        _context.onNotice?.call(
-          'cellar: this system cannot keep the bucket at ${_context.os.systemPath(_context.baseDir)} out of its '
-          'backup, so the system may back it up',
+        tell(
+          () => _context.onNotice?.call(
+            'cellar: this system cannot keep the bucket at ${_context.os.systemPath(_context.baseDir)} out of its '
+            'backup, so the system may back it up',
+          ),
         );
       }
     } else {
@@ -57,9 +60,11 @@ final class BackupSetting {
         await change.os.removeOwnExclusion(_context.baseDir);
         _backupSettingApplied = true;
       } catch (error) {
-        _context.onNotice?.call(
-          'cellar: could not return the bucket at ${_context.os.systemPath(_context.baseDir)} to the system\'s '
-          'backup: $error',
+        tell(
+          () => _context.onNotice?.call(
+            'cellar: could not return the bucket at ${_context.os.systemPath(_context.baseDir)} to the system\'s '
+            'backup: $error',
+          ),
         );
       }
     }
