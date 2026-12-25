@@ -392,14 +392,28 @@ class XorEncryptor implements ObjectEncryptor {
     ]);
   }
 
-  // The checksum covers the chunk's place and whether it is the last one, so a
-  // ciphertext that was cut between two chunks fails.
-  Uint8List _mac(int chunkIndex, List<int> bytes, {required bool last}) {
-    var sum = chunkIndex * 2 + (last ? 1 : 0);
-    for (final b in bytes) {
-      sum = (sum + b) & 0xFFFFFFFF;
+  // The MAC of a chunk covers the key, the whole header, the chunk's place,
+  // whether it is the last one, and its bytes. So a chunk that was changed,
+  // moved, cut off or put into another object fails.
+  Uint8List _mac(
+    Object key,
+    Uint8List header,
+    int chunkIndex,
+    List<int> bytes, {
+    required bool last,
+  }) {
+    var hash = 17;
+    for (final part in [
+      utf8.encode(key.toString()),
+      header,
+      [chunkIndex, last ? 1 : 0],
+      bytes,
+    ]) {
+      for (final byte in part) {
+        hash = (hash * 65599 + byte + 1) & 0xFFFFFFFF;
+      }
     }
-    return Uint8List(4)..buffer.asByteData().setUint32(0, sum);
+    return Uint8List(4)..buffer.asByteData().setUint32(0, hash);
   }
 
   Uint8List _header(int originalSize, int chunkSize) {
@@ -416,7 +430,8 @@ class XorEncryptor implements ObjectEncryptor {
     Object key, {
     int chunkSize = ObjectEncryptor.defaultChunkSize,
   }) async {
-    final out = BytesBuilder()..add(_header(plaintext.length, chunkSize));
+    final header = _header(plaintext.length, chunkSize);
+    final out = BytesBuilder()..add(header);
     var index = 0;
     for (var at = 0; at < plaintext.length || index == 0; at += chunkSize) {
       final end = at + chunkSize < plaintext.length
@@ -425,7 +440,9 @@ class XorEncryptor implements ObjectEncryptor {
       final sealed = _xor(plaintext.sublist(at, end), key);
       out
         ..add(sealed)
-        ..add(_mac(index++, sealed, last: end == plaintext.length));
+        ..add(
+          _mac(key, header, index++, sealed, last: end == plaintext.length),
+        );
     }
     return out.takeBytes();
   }
@@ -438,12 +455,13 @@ class XorEncryptor implements ObjectEncryptor {
   }) async* {
     // The size is unknown until the stream ends, so the header says 0.
     // cellar works the size out from the stored length and the chunk size.
-    yield _header(0, chunkSize);
+    final header = _header(0, chunkSize);
+    yield header;
     final pending = BytesBuilder();
     var index = 0;
     List<int> seal(List<int> chunk, {required bool last}) {
       final sealed = _xor(chunk, key);
-      return [...sealed, ..._mac(index++, sealed, last: last)];
+      return [...sealed, ..._mac(key, header, index++, sealed, last: last)];
     }
 
     await for (final piece in plaintext) {
@@ -469,7 +487,9 @@ class XorEncryptor implements ObjectEncryptor {
     return EncryptionHeader(
       chunkSize: chunkSize,
       originalSize: originalSize,
-      nonce: Uint8List(16),
+      // cellar hands these bytes to decryptChunk. With the whole header, the
+      // MAC can cover it.
+      nonce: Uint8List.fromList(headerBytes.sublist(0, headerSize)),
       headerSize: headerSize,
       chunkCount: (originalSize + chunkSize - 1) ~/ chunkSize,
     );
@@ -495,7 +515,7 @@ class XorEncryptor implements ObjectEncryptor {
       chunkWithMac,
       chunkWithMac.length - chunkMacSize,
     );
-    final expected = _mac(chunkIndex, body, last: isFinalChunk);
+    final expected = _mac(key, nonce, chunkIndex, body, last: isFinalChunk);
     for (var i = 0; i < chunkMacSize; i++) {
       if (mac[i] != expected[i]) {
         throw ChunkVerificationError('(unknown)', chunkIndex);
@@ -519,36 +539,36 @@ class XorEncryptor implements ObjectEncryptor {
     Object key,
   ) async* {
     final pending = BytesBuilder();
-    int? frame;
+    Uint8List? header;
+    var frame = 0;
     var index = 0;
     await for (final piece in ciphertext) {
       pending.add(piece);
-      if (frame == null && pending.length >= headerSize) {
+      if (header == null && pending.length >= headerSize) {
         final all = pending.takeBytes();
-        frame =
-            parseHeader(Uint8List.sublistView(all, 0, headerSize)).chunkSize +
-            chunkMacSize;
+        header = all.sublist(0, headerSize);
+        frame = parseHeader(header).chunkSize + chunkMacSize;
         pending.add(all.sublist(headerSize));
       }
-      while (frame != null && pending.length > frame) {
+      while (header != null && pending.length > frame) {
         final all = pending.takeBytes();
         yield await decryptChunk(
           Uint8List.fromList(all.sublist(0, frame)),
           key,
-          Uint8List(16),
+          header,
           index++,
           isFinalChunk: false,
         );
         pending.add(all.sublist(frame));
       }
     }
-    if (frame == null) {
+    if (header == null) {
       throw InvalidHeaderError('(unknown)', cause: 'not an XOR! header');
     }
     yield await decryptChunk(
       pending.takeBytes(),
       key,
-      Uint8List(16),
+      header,
       index,
       isFinalChunk: true,
     );

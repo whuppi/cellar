@@ -25,6 +25,9 @@ String _cutToHeader(String form) =>
     '$form makes a ciphertext that is refused when it was cut to its header';
 String _cutAtEdge(String form) =>
     '$form makes a ciphertext that is refused when it was cut at a chunk edge';
+String _editedHeader(String form) =>
+    '$form makes a ciphertext that is refused when a byte of its header was '
+    'changed';
 const _sizes = 'headerSize and chunkMacSize are above 0';
 const _noHeader = 'bytes that are no header are not taken for one';
 const _forms = ['encryptBytes', 'encryptStream'];
@@ -37,7 +40,8 @@ enum _Fault {
   namesAnotherError,
   claimsNoMac,
   losesAByte,
-  throwsAnError;
+  throwsAnError,
+  ignoresTheHeader;
 
   Set<String> get fails => switch (this) {
     headerAloneForEmpty => {for (final form in _forms) _frames(form)},
@@ -46,6 +50,7 @@ enum _Fault {
     namesAnotherError => {_noHeader},
     claimsNoMac => {_sizes},
     losesAByte => {for (final form in _forms) _roundTrip(form)},
+    ignoresTheHeader => {for (final form in _forms) _editedHeader(form)},
     throwsAnError => {
       for (final form in _forms) ...[_cutToHeader(form), _cutAtEdge(form)],
     },
@@ -89,6 +94,25 @@ final class _Broken extends FakeEncryptor {
   }
 
   @override
+  Uint8List macOf({
+    required Object key,
+    required Uint8List header,
+    required int index,
+    required bool last,
+    required Uint8List body,
+  }) => super.macOf(
+    key: key,
+    header: switch (fault) {
+      // Only the 16 bytes of its nonce are covered.
+      _Fault.ignoresTheHeader => Uint8List.sublistView(header, 16),
+      _ => header,
+    },
+    index: index,
+    last: fault != _Fault.ignoresFinality && last,
+    body: body,
+  );
+
+  @override
   Future<Uint8List> decryptChunk(
     Uint8List chunkWithMac,
     Object key,
@@ -103,13 +127,6 @@ final class _Broken extends FakeEncryptor {
       chunkIndex,
       isFinalChunk: last,
     );
-    if (fault == _Fault.ignoresFinality) {
-      try {
-        return await as(last: isFinalChunk);
-      } on ChunkVerificationError {
-        return as(last: !isFinalChunk);
-      }
-    }
     if (fault == _Fault.throwsAnError) {
       try {
         return await as(last: isFinalChunk);
@@ -164,13 +181,15 @@ void runObjectEncryptorBattery() {
       }
     }
 
-    test('the encryptor of the compat runs keeps every promise but the last '
-        'chunk\'s, which its 1.0.0 bytes do not mark', () async {
+    test('the encryptor of the compat runs keeps every promise but those its '
+        '1.0.0 bytes cannot keep', () async {
       final report = await const ObjectEncryptorConformance(
         create: TestObjectEncryptorV2.new,
         key: testEncryptionKey,
       ).run();
-      expect(_failedOf(report), {for (final form in _forms) _cutAtEdge(form)});
+      expect(_failedOf(report), {
+        for (final form in _forms) ...[_cutAtEdge(form), _editedHeader(form)],
+      });
     }, timeout: t(30));
 
     for (final fault in _Fault.values) {

@@ -281,6 +281,27 @@ void objectEncryptorChecks(
           chunk: 2,
         );
       });
+
+      s.check('makes a ciphertext that is refused when a byte of its header '
+          'was changed', () async {
+        final cipher = await encrypt(_plain(100));
+        for (var at = 0; at < encryptor.headerSize; at++) {
+          final changed = Uint8List.fromList(cipher);
+          changed[at] ^= 1;
+          for (final MapEntry(key: name, value: read) in {
+            'decryptChunk': byChunks,
+            ...readersOf(form),
+          }.entries) {
+            await expectRefused(
+              read,
+              changed,
+              'by $name, a ciphertext with byte $at of its header changed',
+              chunk: 0,
+              orHeader: true,
+            );
+          }
+        }
+      });
     });
   }
 

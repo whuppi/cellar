@@ -49,6 +49,11 @@ final class EncryptionHeader {
 /// [header][chunk0 + mac][chunk1 + mac]...[final chunk + mac]
 /// ```
 ///
+/// The MAC of every chunk authenticates the whole header: when one byte of the
+/// header was changed, the first chunk that is decrypted fails. cellar reads
+/// the chunk size and the plaintext size from the header, so a header that is
+/// not authenticated lets a person choose which bytes a range read returns.
+///
 /// Each chunk carries its own MAC. That's what makes the rest work:
 /// - **Streaming encrypt**: emit one chunk at a time; never buffer more.
 /// - **Streaming decrypt**: read and verify one chunk at a time.
