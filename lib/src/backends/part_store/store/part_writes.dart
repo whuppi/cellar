@@ -196,6 +196,7 @@ final class PartWrites {
             agedFrom: agedFrom,
             crc32: written.crc32,
           );
+          await _requireParts(key, token, written.partCount);
           final before = replaced?.size ?? 0;
           _reports.changing(key, before: before);
           try {
@@ -254,6 +255,28 @@ final class PartWrites {
       }
       await release();
     }
+  }
+
+  /// Refuses to commit [generation] once its parts were removed. Over a store
+  /// without holds, another instance's clear, or its sweep by another clock, can
+  /// remove them. A removal takes every part, so the first one answers for all
+  /// that were there. An object of one part puts it just before the commit, so a
+  /// read of it would prove nothing more.
+  Future<void> _requireParts(
+    String key,
+    String generation,
+    int partCount,
+  ) async {
+    if (partCount < 2 || _store.holds != null) return;
+    try {
+      if (await _store.readPart(generation, 0) != null) return;
+    } on StorageError catch (error) {
+      throw rekeyed(error, key);
+    }
+    throw WriteError(
+      key,
+      cause: 'the parts of the object were removed before it was committed',
+    );
   }
 
   /// [error] under [key] when it is a store's error, else [error] itself.

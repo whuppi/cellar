@@ -173,6 +173,9 @@ abstract interface class StorageBackend {
   /// `PreconditionFailedError` and changes nothing. Without it, a missing key
   /// is a silent success. A backend whose `capabilities.conditions` is false
   /// throws `CapabilityMissingError` when [ifMatch] is given.
+  ///
+  /// When the delete completes while a streamed write of [key] is still filling,
+  /// the write then commits as a write of a missing key does.
   Future<void> delete(String key, {String? ifMatch});
 
   /// Delete every object whose key starts with [prefix] (batch delete).
@@ -182,6 +185,10 @@ abstract interface class StorageBackend {
   /// `photos_old/b` AND `photos2`; end the prefix with `/` to scope to a
   /// pseudo-directory: `deletePrefix('photos/')` removes only `photos/*`.
   /// The empty prefix deletes every object. Volumes stay.
+  ///
+  /// A streamed write under [prefix] that is still filling commits after the
+  /// delete, or fails with `WriteError` and stores nothing. The filesystem can
+  /// fail it; IndexedDB and a part store commit it.
   Future<void> deletePrefix(String prefix);
 
   // ── List ──

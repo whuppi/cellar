@@ -14,6 +14,10 @@ abstract interface class StoreClearer {
   /// beside the objects on the filesystem stays when its name cannot be a
   /// key's.
   ///
+  /// A streamed write that is still filling commits after the clear, or fails
+  /// with `WriteError` and stores nothing. The filesystem can fail it, and so can
+  /// a part store without holds when another instance clears it.
+  ///
   /// A volume an engine holds open on a store that cannot remove it throws
   /// `VolumeInUseError` naming it, having removed everything else and left
   /// that volume as it was.

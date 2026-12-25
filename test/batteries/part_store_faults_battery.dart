@@ -1,13 +1,18 @@
 /// What the part store engine keeps when a change of a record takes effect and
-/// the store then says it failed: over a memory store, platform-blind.
+/// the store then says it failed, and when a clear or another instance's sweep
+/// meets a write that is still filling: over a memory store, platform-blind.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/part_store/part_store_backend.dart'
+    show partStoreSettled;
 import 'package:test/test.dart';
 
+import '../harness/failing_part_store.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/timeouts.dart';
 
@@ -98,6 +103,28 @@ final class _LostAnswerStore extends ForwardingPartStore {
     final fault = _take(key, delete: true);
     await super.deleteRecord(key, ifRev: ifRev);
     if (fault != null) throw fault;
+  }
+}
+
+/// A store that runs a hook once, before it lists generations.
+final class _ListingStore extends ForwardingPartStore {
+  _ListingStore({required this.holdless}) : super.memory();
+
+  final bool holdless;
+  Future<void> Function()? beforeGenerations;
+
+  @override
+  PartHolds? get holds => holdless ? null : memory;
+
+  @override
+  Future<PartKeyPage> listGenerations({
+    String? cursor,
+    required int limit,
+  }) async {
+    final hook = beforeGenerations;
+    beforeGenerations = null;
+    await hook?.call();
+    return super.listGenerations(cursor: cursor, limit: limit);
   }
 }
 
@@ -297,6 +324,126 @@ void registerPartStoreFaultsBattery() {
         const StoredBytesChanging('k', before: 200),
         const StoredBytesUnknown('k'),
       ]);
+    }, timeout: t(10));
+  });
+
+  group('part store: a clear beside a write that is filling', () {
+    for (final other in [false, true]) {
+      test('the write lands whole after a clear by '
+          '${other ? 'another' : 'the same'} instance', () async {
+        final store = ForwardingPartStore.memory();
+        final writer = _engine(store);
+        final clearer = other ? _engine(store) : writer;
+        await writer.write('old', _bytes(200, 3));
+        final data = _bytes(5 * _partSize + 9, 4);
+        const cut = 3 * _partSize;
+        final started = Completer<void>();
+        final go = Completer<void>();
+        Stream<List<int>> body() async* {
+          yield Uint8List.sublistView(data, 0, cut);
+          started.complete();
+          await go.future;
+          yield Uint8List.sublistView(data, cut);
+        }
+
+        final writing = writer.writeStream('k', body());
+        await started.future;
+        expect(store.partCount, greaterThan(4), reason: 'the fill has parts');
+        await clearer.capabilities.clearer!.clear();
+        expect(await writer.exists('old'), isFalse);
+        go.complete();
+        await writing;
+
+        expect(await writer.read('k'), data);
+        expect(await clearer.read('k'), data);
+        await _expectEveryNamedPart(store);
+        expect(store.partGenerations, hasLength(1), reason: 'only k is left');
+      }, timeout: t(10));
+    }
+
+    /// Streams `k` in two halves, runs [between] after the first, and answers
+    /// what the write threw, or null.
+    Future<Object?> streamedAround(
+      PartStoreBackend writer,
+      Future<void> Function() between,
+    ) async {
+      final started = Completer<void>();
+      final go = Completer<void>();
+      Stream<List<int>> body() async* {
+        yield _bytes(3 * _partSize, 4);
+        started.complete();
+        await go.future;
+        yield _bytes(100, 5);
+      }
+
+      final thrown = _thrownBy(() => writer.writeStream('k', body()));
+      await started.future;
+      await between();
+      go.complete();
+      return thrown;
+    }
+
+    final removers = <String, Future<void> Function(PartStoreBackend)>{
+      'clears': (other) => other.capabilities.clearer!.clear(),
+      'sweeps by a clock a day ahead': (other) => other.capabilities.leftovers!
+          .sweep(deletionNow: DateTime.now().add(const Duration(hours: 25))),
+    };
+    for (final MapEntry(key: what, value: remove) in removers.entries) {
+      test('without holds, a write whose parts another instance $what fails '
+          'and stores nothing', () async {
+        final store = FailingPartStore(holdless: true);
+        final writer = _engine(store);
+        final other = _engine(store);
+        final thrown = await streamedAround(writer, () => remove(other));
+        expect(await writer.exists('k'), isFalse);
+        expect(
+          thrown,
+          isA<WriteError>()
+              .having((e) => e.key, 'key', 'k')
+              .having(
+                (e) => e.cause,
+                'cause',
+                'the parts of the object were removed before it was committed',
+              ),
+        );
+        expect(store.partCount, 0);
+      }, timeout: t(10));
+    }
+
+    for (final holdless in [false, true]) {
+      test('an object another instance commits while the clear removes parts '
+          'keeps its own, ${holdless ? 'without' : 'with'} holds', () async {
+        final store = _ListingStore(holdless: holdless);
+        final clearer = _engine(store);
+        final writer = _engine(store);
+        await clearer.write('old', _bytes(200, 3));
+        final data = _bytes(300, 6);
+        store.beforeGenerations = () => writer.write('k', data);
+        await clearer.capabilities.clearer!.clear();
+        expect(await writer.read('k'), data);
+        expect(await writer.exists('old'), isFalse);
+        expect(store.partGenerations, hasLength(1), reason: 'only k is left');
+      }, timeout: t(10));
+    }
+
+    test('a read that is open keeps its parts, and they go as it '
+        'ends', () async {
+      final store = ForwardingPartStore.memory();
+      final backend = _engine(store);
+      final data = _bytes(5 * _partSize, 7);
+      await backend.write('k', data);
+      final seen = <int>[];
+      var cleared = false;
+      await for (final piece in backend.readStream('k')) {
+        seen.addAll(piece);
+        if (cleared) continue;
+        cleared = true;
+        await backend.capabilities.clearer!.clear();
+        expect(await backend.exists('k'), isFalse);
+      }
+      expect(seen, data);
+      await partStoreSettled(backend);
+      expect(store.partCount, 0);
     }, timeout: t(10));
   });
 }

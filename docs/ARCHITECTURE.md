@@ -1542,9 +1542,9 @@ put may carry, `conditions` saying whether the record space checks `ifRev` and
 `ifAbsent` in its own write and delete, and `holds` (a `PartHolds`, or null)
 when instances on the store must see each other's readers and fillers. A
 record is read, conditionally written and conditionally deleted by its key
-(`PartRecord`, `listRecords` by key page); a part is put, read and deleted by
-generation and index (`putPart`, `readPart`, `deletePart`, `listGenerations`
-by page). `PartStoreBackend` (`lib/src/backends/part_store/part_store_backend.dart`)
+(`PartRecord`, `listRecords` by key page); a part is put and read by generation
+and index, and the parts of a generation are deleted together (`putPart`,
+`readPart`, `deleteParts`, `listGenerations` by page). `PartStoreBackend` (`lib/src/backends/part_store/part_store_backend.dart`)
 turns one into a whole `StorageBackend`.
 
 Each object is one record in the record space and the parts of one random
@@ -1556,8 +1556,9 @@ a later build adds is kept through a rewrite (F3). The store's format mark is
 the reserved record `.cellar/format`, a map named by `lib/src/format/specs/part_store/format_1_0.dart`; a differently keyed
 or unreadable mark is `CorruptedMetadataError`, a mark above this build's
 version refuses the store with `IncompatibleStoreError` and changes nothing;
-`deletePrefix('')` leaves the mark, and `clear()` (`capabilities.clearer`)
-removes every record, every part and the mark.
+`deletePrefix('')` leaves the mark, and so does `clear()`
+(`capabilities.clearer`), which removes every other record and every part that no
+write is filling and no read holds.
 
 - **A write** puts the parts of a fresh random generation (32 lower-case hex
   characters), then commits the record naming it in one conditional write.
@@ -1582,12 +1583,21 @@ removes every record, every part and the mark.
   Web Locks named `cellar-gen:<database>:<lease>` in
   `lib/src/backends/indexed_db/browser/web_locks_coordination.dart`, and none when a
   store offers no holds, in which case one instance's own queue still
-  serialises its calls). A delete or a prefix delete of a key under a fill
-  removes the record, and the fill's commit fails with `WriteError`.
+  serialises its calls). A delete, a prefix delete or a clear under a fill
+  removes the record and leaves the fill its parts; the fill then commits as a
+  write after the delete does, and with `ifMatch` it fails with
+  `PreconditionFailedError`.
+- **The proof before a commit.** Over a store without holds, one instance's clear
+  or sweep can take the parts another is filling. So there a write of more than
+  one part reads its first part again just before it writes the record, and fails
+  with `WriteError` when that part is gone: a removal takes every part of a
+  generation. The time from that read to the record write stays open, since a
+  part store has no transaction over the two. Held by
+  `test/batteries/part_store_faults_battery.dart`.
 - **The sweep** (`capabilities.leftovers`) walks `listGenerations` in pages,
   skips a generation any record names or a writer holds, holds the rest
-  exclusively and deletes their parts from index 0 up to the first absent
-  part.
+  exclusively, reads the records again, and deletes the parts of each one that
+  still has no record in one call. A clear ends with the same pass.
 - **Checksums.** With `checksum: true` each record keeps the CRC-32 of its
   bytes (`crc32`, eight lower-case hex digits); `verify` walks the parts and
   compares it; `verifyReads` checks every whole and streamed read. A record

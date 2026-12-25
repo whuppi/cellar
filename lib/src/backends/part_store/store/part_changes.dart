@@ -5,6 +5,7 @@ import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/backends/part_store/store/generation_holds.dart';
 import 'package:cellar/src/backends/part_store/store/part_reads.dart';
 import 'package:cellar/src/backends/part_store/store/part_records.dart';
+import 'package:cellar/src/backends/part_store/store/part_sweep.dart';
 import 'package:cellar/src/backends/part_store/store/part_writes.dart';
 import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
@@ -22,6 +23,7 @@ final class PartChanges {
     required this._mark,
     required this._reader,
     required this._records,
+    required this._sweeper,
     required this._writes,
     required this.checkNotDisposed,
     required this._conditional,
@@ -33,6 +35,7 @@ final class PartChanges {
   final StoreMark _mark;
   final PartReads _reader;
   final PartRecords _records;
+  final PartSweep _sweeper;
   final PartWrites _writes;
 
   /// Throws a [StateError] once the backend is disposed.
@@ -76,7 +79,7 @@ final class PartChanges {
           return;
         } on StorageError catch (error, stack) {
           // The change landed when the record has the revision made for it.
-          if ((await _afterFailure(key)).rec?.rev == rev) return;
+          if ((await _recordNow(key)).rec?.rev == rev) return;
           if (error is! PreconditionFailedError) throw rekeyed(error, key);
           if (error.key != key) Error.throwWithStackTrace(error, stack);
         }
@@ -85,11 +88,8 @@ final class PartChanges {
     });
   }
 
-  /// The record at [key] after a change of it failed; `known` is false when it
-  /// cannot be read.
-  Future<({bool known, StoredPartRecord? rec})> _afterFailure(
-    String key,
-  ) async {
+  /// The record at [key] now; `known` is false when it cannot be read.
+  Future<({bool known, StoredPartRecord? rec})> _recordNow(String key) async {
     try {
       return (known: true, rec: await _records.read(key));
     } on Object {
@@ -101,7 +101,7 @@ final class PartChanges {
   /// store holds there now. Answers whether the record is gone; a record that
   /// cannot be read is not.
   Future<bool> _goneAfterFailure(StoredPartRecord rec) async {
-    final now = await _afterFailure(rec.key);
+    final now = await _recordNow(rec.key);
     if (now.known && now.rec == null) {
       _reports.changed(rec.key, before: rec.size, after: 0);
       return true;
@@ -183,6 +183,10 @@ final class PartChanges {
   }
 
   /// What `PartStoreBackend.clear` does.
+  ///
+  /// A write that is filling holds its generation, and its parts stay: it
+  /// commits after the clear, as any later write does. Parts under a read go
+  /// when the read ends, or with the sweep.
   Future<void> clear() async {
     checkNotDisposed();
     final leave = await _mark.mayChange(create: false);
@@ -194,29 +198,24 @@ final class PartChanges {
           final page = await _store.listRecords('', cursor: cursor, limit: 256);
           for (final key in page.keys) {
             if (key == partStoreFormatMarkKey) continue;
+            // A read of this instance removes the parts it holds as it ends.
+            final read = _holds.states.containsKey(key)
+                ? (await _recordNow(key)).rec
+                : null;
             try {
               await _store.deleteRecord(leave, key, reserved: true);
             } on StorageError catch (error) {
               throw rekeyed(error, '');
             }
+            await _holds.afterSwapRemove(leave, key, read);
           }
           cursor = page.cursor;
         } while (cursor != null);
-        cursor = null;
-        do {
-          final page = await _store.listGenerations(cursor: cursor, limit: 256);
-          for (final generation in page.keys) {
-            await _store.deleteParts(leave, generation);
-          }
-          cursor = page.cursor;
-        } while (cursor != null);
+        await _sweeper.removeUnnamed(leave);
       });
     } finally {
       _reports.unknown('');
     }
-    _holds.states.clear();
-    _holds.filling.clear();
-    _holds.readers.clear();
   }
 
   /// What `PartStoreBackend.copy` does.
@@ -302,7 +301,7 @@ final class PartChanges {
           }
         } on Object catch (error, stack) {
           // The write landed when the record has the revision made for it.
-          final now = await _afterFailure(destKey);
+          final now = await _recordNow(destKey);
           if (now.rec?.rev != rev) {
             _reports.changed(
               sourceKey,
