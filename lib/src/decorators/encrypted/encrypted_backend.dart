@@ -450,6 +450,9 @@ final class _EncryptedMover implements AgeKeepingMover {
   final ObjectMover _inner;
 
   @override
+  bool get keepsTimeOfSealed => _inner is MetadataRewritingMover;
+
+  @override
   Future<void> move(String sourceKey, String destKey) =>
       moveKeepingAge(sourceKey, destKey, (source) => source.agedFrom);
 
