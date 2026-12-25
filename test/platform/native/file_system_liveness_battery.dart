@@ -106,16 +106,17 @@ void registerFileSystemLivenessTests() {
         'during a run, and the next open removes its folder', () async {
       var clock = DateTime.utc(2026, 12, 16);
       final d = VolatileFileSystem(now: () => clock)..lockSupported = false;
+      // The sweeping backend opens first: the opening removes other instances'
+      // folders where locks are unsupported, so the folder is planted after it.
+      final sweeper = fileSystemBackendWithSeams('/s', os: d);
+      await sweeper.exists('nothing');
       final holder = fileSystemBackendWithSeams('/s', os: d);
       await holder.write('k', _text('held'));
       final handle = await holder.materialize('k');
       final folder = handle.path.substring(0, handle.path.lastIndexOf('/0/'));
 
       clock = DateTime.utc(2027, 12, 16);
-      await fileSystemBackendWithSeams(
-        '/s',
-        os: d,
-      ).capabilities.leftovers!.sweep();
+      await sweeper.capabilities.leftovers!.sweep();
       expect(
         await d.folderExists(folder),
         isTrue,
