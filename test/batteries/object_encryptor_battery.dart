@@ -31,6 +31,17 @@ String _editedHeader(String form) =>
 String _fresh(String form) =>
     '$form makes another header and another ciphertext each time, of the same '
     'bytes';
+String _changedChunk(String form) =>
+    '$form makes a ciphertext that is refused when a chunk was changed, moved '
+    'or taken out';
+String _otherObject(String form) =>
+    '$form makes a ciphertext whose chunks are refused in another ciphertext '
+    'of the same encryption key';
+String _otherKey(String form) =>
+    '$form makes a ciphertext that is refused with another encryption key';
+String _nothingMore(String form) =>
+    '$form makes a ciphertext of which decryptStream gives no byte from the '
+    'first refused chunk on';
 const _sizes = 'headerSize and chunkMacSize are above 0';
 const _noHeader = 'bytes that are no header are not taken for one';
 const _forms = ['encryptBytes', 'encryptStream'];
@@ -45,7 +56,13 @@ enum _Fault {
   losesAByte,
   throwsAnError,
   ignoresTheHeader,
-  repeatsTheNonce;
+  repeatsTheNonce,
+  ignoresTheKey,
+  ignoresTheNonce,
+  ignoresThePlace,
+  ignoresTheBytes,
+  ignoresTheOrder,
+  yieldsTooEarly;
 
   Set<String> get fails => switch (this) {
     headerAloneForEmpty => {for (final form in _forms) _frames(form)},
@@ -54,6 +71,12 @@ enum _Fault {
     namesAnotherError => {_noHeader},
     claimsNoMac => {_sizes},
     losesAByte => {for (final form in _forms) _roundTrip(form)},
+    ignoresTheKey => {for (final form in _forms) _otherKey(form)},
+    ignoresTheNonce => {for (final form in _forms) _otherObject(form)},
+    ignoresThePlace ||
+    ignoresTheBytes ||
+    ignoresTheOrder => {for (final form in _forms) _changedChunk(form)},
+    yieldsTooEarly => {for (final form in _forms) _nothingMore(form)},
     repeatsTheNonce => {for (final form in _forms) _fresh(form)},
     ignoresTheHeader => {for (final form in _forms) _editedHeader(form)},
     throwsAnError => {
@@ -110,16 +133,34 @@ final class _Broken extends FakeEncryptor {
     required bool last,
     required Uint8List body,
   }) => super.macOf(
-    key: key,
+    key: fault == _Fault.ignoresTheKey ? '' : key,
     header: switch (fault) {
       // Only the 16 bytes of its nonce are covered.
       _Fault.ignoresTheHeader => Uint8List.sublistView(header, 16),
+      _Fault.ignoresTheNonce => Uint8List.sublistView(header, 0, 16),
       _ => header,
     },
-    index: index,
+    index: fault == _Fault.ignoresThePlace ? 0 : index,
     last: fault != _Fault.ignoresFinality && last,
-    body: body,
+    body: switch (fault) {
+      _Fault.ignoresTheBytes => Uint8List(0),
+      _Fault.ignoresTheOrder => Uint8List.fromList(body)..sort(),
+      _ => body,
+    },
   );
+
+  @override
+  Stream<List<int>> decryptStream(
+    Stream<List<int>> ciphertext,
+    Object key,
+  ) async* {
+    final all = BytesBuilder();
+    await ciphertext.forEach(all.add);
+    final cipher = all.takeBytes();
+    // Hands the bytes out before it has checked them.
+    if (fault == _Fault.yieldsTooEarly) yield cipher;
+    yield await decryptBytes(cipher, key);
+  }
 
   @override
   Future<Uint8List> decryptChunk(
@@ -184,7 +225,8 @@ void runObjectEncryptorBattery() {
     for (final MapEntry(key: name, value: create) in encryptors.entries) {
       for (final check in ObjectEncryptorConformance(
         create: create,
-        key: 'key',
+        encryptionKey: 'key',
+        otherEncryptionKey: 'other',
       ).checks) {
         test('$name: ${check.name}', check.run, timeout: t(30));
       }
@@ -194,13 +236,17 @@ void runObjectEncryptorBattery() {
         '1.0.0 bytes cannot keep', () async {
       final report = await const ObjectEncryptorConformance(
         create: TestObjectEncryptorV2.new,
-        key: testEncryptionKey,
+        encryptionKey: testEncryptionKey,
+        otherEncryptionKey: 'other',
       ).run();
       expect(_failedOf(report), {
         for (final form in _forms) ...[
           _cutAtEdge(form),
           _editedHeader(form),
           _fresh(form),
+          _changedChunk(form),
+          _otherObject(form),
+          _otherKey(form),
         ],
       });
     }, timeout: t(30));
@@ -211,7 +257,8 @@ void runObjectEncryptorBattery() {
         () async {
           final report = await ObjectEncryptorConformance(
             create: () => _Broken(fault),
-            key: 'key',
+            encryptionKey: 'key',
+            otherEncryptionKey: 'other',
           ).run();
           expect(_failedOf(report), containsAll(fault.fails));
           expect(report.passed, isFalse);

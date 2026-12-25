@@ -264,7 +264,8 @@ EncryptionHeader parseHeader(Uint8List headerBytes) {
 ```dart after:encryptorConformance
 final report = await ObjectEncryptorConformance(
   create: () => myEncryptor,
-  key: 'an encryption key that your encryptor takes',
+  encryptionKey: 'an encryption key that your encryptor takes',
+  otherEncryptionKey: 'another one',
 ).run();
 if (!report.passed) throw StateError(report.toString());
 ```

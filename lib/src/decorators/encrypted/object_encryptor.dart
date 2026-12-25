@@ -53,7 +53,11 @@ final class EncryptionHeader {
 /// [header][chunk0 + mac][chunk1 + mac]...[final chunk + mac]
 /// ```
 ///
-/// The MAC of every chunk authenticates the whole header: when one byte of the
+/// The MAC of every chunk authenticates the chunk's bytes, its place, whether it
+/// is the last one, and the encryption key. A chunk that was changed, moved or
+/// taken from another object is refused, and so is another encryption key.
+///
+/// The MAC of every chunk also authenticates the whole header: when one byte of the
 /// header was changed, the first chunk that is decrypted fails. cellar reads
 /// the chunk size and the plaintext size from the header, so a header that is
 /// not authenticated lets a person choose which bytes a range read returns.
@@ -147,7 +151,8 @@ abstract interface class ObjectEncryptor {
   /// not verify, and for a chunk shorter than its MAC. cellar knows that type: a
   /// range read that meets it looks whether the object was replaced meanwhile,
   /// and then reads the new one. Any other error reaches the caller of the read
-  /// as it is.
+  /// as it is. An application may log what a read throws, so an error holds no
+  /// encryption key and no plaintext.
   Future<Uint8List> decryptChunk(
     Uint8List chunkWithMac,
     Object key,
