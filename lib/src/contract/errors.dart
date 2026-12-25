@@ -267,11 +267,11 @@ final class StoreOpenError extends StorageError {
 /// database; a call that waited [waited] gave up and changed nothing. The open
 /// goes on until the older tab lets go, so a later call works then.
 final class StoreHeldError extends StorageError {
-  /// [waited] is the time since the hold was proven, when the call gave up.
+  /// [waited] is the time the open had been pending when the call gave up.
   const StoreHeldError({super.key, required this.waited})
     : super('Store is held by an older build of this application');
 
-  /// The time the open request had been pending when the call gave up.
+  /// The time the open had been pending when the call gave up.
   final Duration waited;
 
   @override
