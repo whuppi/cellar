@@ -23,6 +23,8 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
         indexedDbSchemaRungLog,
         indexedDbSchemaRungVersions,
         indexedDbSchemaVersion;
+import 'package:cellar/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart'
+    show IndexedDbFrom1Reader;
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart'
     show OldObject, OldObjectReader, OldTx;
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
@@ -337,6 +339,98 @@ final class _RefuseWrites {
 }
 
 /// Runs the walls of the IndexedDB 1.0.0 data rung.
+/// An [OldTx] over one raw IndexedDB transaction, for a test that drives a
+/// reader's method directly.
+final class _RawOldTx implements OldTx {
+  _RawOldTx(this.tx);
+
+  final web.IDBTransaction tx;
+
+  @override
+  web.IDBObjectStore store(String name) => tx.objectStore(name);
+
+  @override
+  void put(String store, JSAny? value, JSAny key) {
+    tx.objectStore(store).put(value, key);
+  }
+
+  @override
+  void delete(String store, JSAny key) {
+    tx.objectStore(store).delete(key);
+  }
+
+  @override
+  void deletePrefix(String store, String prefix, web.IDBKeyRange range) {
+    tx.objectStore(store).delete(range);
+  }
+
+  @override
+  void clear(String store) {
+    tx.objectStore(store).clear();
+  }
+
+  @override
+  void deleteAt(String store, web.IDBCursorWithValue cursor) {
+    cursor.delete();
+  }
+
+  @override
+  void read(web.IDBRequest request, void Function(JSAny? value) then) {
+    request.onsuccess = ((web.Event _) {
+      then(request.result);
+    }).toJS;
+    request.onerror = ((web.Event _) {
+      tx.abort();
+    }).toJS;
+  }
+
+  @override
+  void fail(Object error) => tx.abort();
+}
+
+/// Runs [IndexedDbFrom1Reader.reapIn] for [key] in one read-write transaction
+/// on `files`, and returns once the transaction has committed.
+Future<void> _reapInRaw(web.IDBDatabase db, String key) {
+  final done = Completer<void>();
+  final tx = db.transaction('files'.toJS, 'readwrite');
+  tx.oncomplete = ((web.Event _) {
+    done.complete();
+  }).toJS;
+  tx.onabort = ((web.Event _) {
+    done.completeError(StateError('the reap transaction aborted'));
+  }).toJS;
+  const IndexedDbFrom1Reader().reapIn(_RawOldTx(tx), key);
+  return done.future;
+}
+
+/// Test seam: the reads of [key] in `files` numbered [nths] answer nothing, as
+/// an absent key answers; every other read is real. Undone by [_restorePatches].
+void _answerNothingOnGet(String key, List<int> nths) {
+  globalContext.setProperty('__nothingKey'.toJS, key.toJS);
+  globalContext.setProperty('__nothingNths'.toJS, nths.jsify());
+  globalContext.setProperty('__nothingSeen'.toJS, 0.toJS);
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        r'''return function (key) {
+          if (this.name === 'files' && String(key) === window.__nothingKey) {
+            window.__nothingSeen = window.__nothingSeen + 1;
+            if (window.__nothingNths.indexOf(window.__nothingSeen) >= 0) {
+              return original.call(this, '__no_such_key__');
+            }
+          }
+          return original.apply(this, arguments); };'''
+            .toJS,
+      );
+  final store = _prototype('IDBObjectStore');
+  _patch(
+    store,
+    'get',
+    factory.callAsFunction(null, store.getProperty<JSFunction>('get'.toJS))! as JSFunction,
+  );
+}
+
 void runIndexedDbMigrationsBattery() {
   setUpAll(loadOldStores);
   tearDown(() {
@@ -909,6 +1003,43 @@ void runIndexedDbMigrationsBattery() {
       }, timeout: t(30));
     },
   );
+
+  group('a reap of a live object whose manifest answers nothing once', () {
+    final bytes = Uint8List.fromList(List.generate(3 * 64 * 1024, (i) => i % 251));
+
+    test('reapIn keeps the chunks of the live object (the manifest answers '
+        'nothing once)', () async {
+      final name = _name('reap_nothing');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', bytes);
+      final db = await _openDb(name);
+      try {
+        _answerNothingOnGet('big__manifest', [1]);
+        await _reapInRaw(db, 'big');
+      } finally {
+        _restorePatches();
+        db.close();
+      }
+      expect(
+        await rawAllKeys(name, 'files'),
+        hasLength(4),
+        reason: 'the reap deleted the live chunks',
+      );
+    }, timeout: t(30));
+
+    test('reapIn keeps the chunks of a live object (control, no fault)', () async {
+      final name = _name('reap_control');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', bytes);
+      final db = await _openDb(name);
+      try {
+        await _reapInRaw(db, 'big');
+      } finally {
+        db.close();
+      }
+      expect(await rawAllKeys(name, 'files'), hasLength(4));
+    }, timeout: t(30));
+  });
 
   group('a generation collision', () {
     test('moveNow leaves the old object unmoved and writes nothing', () async {
