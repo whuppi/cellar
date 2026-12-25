@@ -139,11 +139,17 @@ void runTransferredObjects(
       for (final MapEntry(:key, value: content) in plain.entries) {
         final etag = (await layer.head(key))!.etag;
         if (etag != null) {
-          await layer.capabilities.ageStamps?.stamp(
-            key,
-            agedFrom: DateTime.utc(2026),
-            ifMatch: etag,
-          );
+          try {
+            await layer.capabilities.ageStamps?.stamp(
+              key,
+              agedFrom: DateTime.utc(2026),
+              ifMatch: etag,
+            );
+          } on PreconditionFailedError {
+            // An object still in the old layout takes no stamp, and a pass skips
+            // it as one that changed.
+            expect(store.drain, isNotNull, reason: key);
+          }
         }
         await expectPlain(key, content);
         final mover = layer.capabilities.mover;

@@ -4,6 +4,8 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:meta/meta.dart';
 
 /// Why the lifecycle runner deleted an object.
+///
+/// A minor version may add a value; switch with a default.
 enum EvictionReason {
   /// The object was older than [Lifecycle.maxAge].
   maxAge,
@@ -19,6 +21,8 @@ enum EvictionReason {
 /// The order in which a pass that must free bytes picks the objects to evict.
 /// It never changes `Lifecycle.maxAge`, which evicts an object that is too old
 /// whether it was read or not.
+///
+/// A minor version may add a value; switch with a default.
 enum EvictionOrder {
   /// The oldest written object goes first, read or not. An image shown every
   /// day goes before one fetched once yesterday, once it was written first.
@@ -146,7 +150,8 @@ final class Lifecycle {
        );
 
   /// Scratch-style lifecycle. Clears the bucket every time `Cellar.open`
-  /// runs. For in-progress work that should never survive an app restart.
+  /// runs. For what can be made again at any moment, since every open clears it,
+  /// another instance's included (see [clearOnOpen]).
   const Lifecycle.scratch({this.purgeable = true})
     : maxBytes = null,
       maxAge = null,
@@ -162,6 +167,16 @@ final class Lifecycle {
   /// counts its stored size, not the length a read returns). When exceeded,
   /// oldest items are evicted until the bucket holds at most [evictTo]. Null
   /// means no size cap.
+  ///
+  /// The size is the promise, and the order is by the best date cellar has. With
+  /// a `trustedNow`, an object written after the device's clock was set back
+  /// between two answers of that source can be taken for older than it is, until
+  /// a pass dates it.
+  ///
+  /// A pass goes past an object it may not delete, one [canEvict] keeps or one
+  /// the store refuses, and evicts newer ones in its place. After eight objects
+  /// in a row that the store refused it stops, and the next pass goes on after
+  /// them. What cannot be deleted still counts toward the size.
   ///
   /// Without [enforceOnWrite] the cap is met at the end of a pass: shortly
   /// after `Cellar.open`, on the timer, or when the application calls
@@ -239,7 +254,8 @@ final class Lifecycle {
   /// Null means no age cap. With a `trustedNow`, `lastModified` is never used:
   /// a pass gives an object without a stamp the trusted time as its stamp (256
   /// objects a pass), and the object ages from there. On a backend that keeps
-  /// no age stamps, such an object is then never evicted by age.
+  /// no age stamps, such an object is then never evicted by age, and
+  /// `Cellar.open` tells `onNotice` so.
   ///
   /// A `maxAge` rule is a deletion rule on a clock: the device's, or the
   /// `trustedNow` of a cellar that has one. Cellar keeps these promises about
@@ -258,10 +274,16 @@ final class Lifecycle {
   ///   and objects age less, never more.
   /// - A clock put right undoes its claim. A saved time ahead of the clock is
   ///   replaced by the clock at once.
+  /// - With a `trustedNow`, a write takes its age from the last answer plus the
+  ///   time the device measured since. When the device's two clocks disagree
+  ///   about that time, because it slept or its clock was set, the write is not
+  ///   dated until the next pass that hears an answer, and ages from there. A
+  ///   sleep and a clock set back by the same length, within five seconds, are
+  ///   not seen.
   /// - Late is allowed, early is not. With a `trustedNow`, an object written
   ///   while the cellar had one is never deleted before its `maxAge` has passed
-  ///   since the trusted time of its write, or of the first pass that saw it
-  ///   without a stamp. A stamp written while the cellar had no `trustedNow` is
+  ///   since the trusted time of its write, or since the answer of the first
+  ///   pass that heard one and saw it without a stamp. A stamp written while the cellar had no `trustedNow` is
   ///   believed as it is.
   ///   Without one, an object is never deleted earlier than the device's own
   ///   dates say; a date written while the device's clock was wrong is
@@ -281,6 +303,9 @@ final class Lifecycle {
 
   /// Clear the whole bucket when `Cellar.open` runs. Useful for
   /// scratch / temp buckets that should never survive an app restart.
+  ///
+  /// Every open clears it, whoever else has the store open: a second instance (a
+  /// tab, a process) deletes what the first one wrote.
   final bool clearOnOpen;
 
   /// How often the lifecycle runner checks the bucket. Default: 1 hour.
@@ -313,7 +338,8 @@ final class Lifecycle {
   /// objects on every pass, so the answer should be cheap. A call that
   /// throws, or has not answered after 3 seconds, keeps the object:
   /// `Cellar.onEvictionError` hears of it with the object's key, and the pass
-  /// goes on.
+  /// goes on. An object it keeps never ends a pass, however many there are: the
+  /// pass goes past each and evicts newer ones.
   final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
 
   /// Called once for each object the runner deleted, after the delete, with

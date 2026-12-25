@@ -433,6 +433,91 @@ void runTrustedNowBattery() {
       expect(await store.exists('old'), isFalse);
     }, timeout: t(10));
 
+    test('law 11: a pass with no answer of its own gives no stamp: an object '
+        'written while the source is silent is not deleted when it answers '
+        'again', () async {
+      final store = InMemoryBackend();
+      final t0 = DateTime.utc(2026, 12, 1);
+      final clock = _DeviceClock(t0);
+      // A run that hears t0 and saves it.
+      await _run(
+        store,
+        clock,
+        lifecycle: lifecycle,
+        trustedNow: () async => t0,
+      );
+
+      // Twenty days later the source is silent, and an object is written.
+      clock.wall = t0.add(const Duration(days: 20));
+      final offline = LifecycleRunner(
+        clock: clock,
+        now: () => clock.wall,
+        trustedNow: () async => null,
+      );
+      final scope = StorageScope(store);
+      offline.register('b', scope, lifecycle);
+      await offline.loadStates();
+      await scope.write('fresh', _bytes(10));
+      await offline.passesIdle;
+      await offline.evaluate('b');
+      await offline.dispose();
+      expect(
+        store.agedFromOf('fresh'),
+        isNull,
+        reason: 'the only time the pass had is an answer of twenty days ago',
+      );
+
+      // An hour later the source answers.
+      final later = t0.add(const Duration(days: 20, hours: 1));
+      clock.wall = later;
+      await _run(
+        store,
+        clock,
+        lifecycle: lifecycle,
+        trustedNow: () async => later,
+      );
+      expect(
+        await store.exists('fresh'),
+        isTrue,
+        reason: 'it was written an hour ago',
+      );
+      expect(store.agedFromOf('fresh'), later);
+    }, timeout: t(10));
+
+    test('law 12: a pass with no answer of its own leaves a stamp later than '
+        'the saved time as it is', () async {
+      final store = InMemoryBackend();
+      final scope = StorageScope(store);
+      final t0 = DateTime.utc(2026, 12, 1);
+      final clock = _DeviceClock(t0);
+      await _run(
+        store,
+        clock,
+        lifecycle: lifecycle,
+        trustedNow: () async => t0,
+      );
+      // Written two hours after the answer, in the run that heard it.
+      final written = t0.add(const Duration(hours: 2));
+      await _put(scope, store, 'later', written);
+
+      await _run(
+        store,
+        clock,
+        lifecycle: lifecycle,
+        trustedNow: () async => null,
+      );
+      expect(store.agedFromOf('later'), written);
+
+      // A pass that hears an answer still resets a stamp later than it.
+      await _run(
+        store,
+        clock,
+        lifecycle: lifecycle,
+        trustedNow: () async => t0.add(const Duration(hours: 1)),
+      );
+      expect(store.agedFromOf('later'), t0.add(const Duration(hours: 1)));
+    }, timeout: t(10));
+
     test('law 9: a source removed leaves the age rule\'s thirty-short-runs rule running from the witnessed time', () async {
       final base = DateTime.utc(2026, 1, 1);
       final store = InMemoryBackend();

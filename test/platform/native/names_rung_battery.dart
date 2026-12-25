@@ -1674,6 +1674,20 @@ void _namesRungTests() {
         expect(await disk.readFile('$_root/.DS_Store'), _bytes('stranger'));
       });
 
+      test('a folder named like a record is a stranger: a record is a '
+          'file', () async {
+        await _writeOldStore(disk);
+        final inside = '$_root/.cellar-old/Photo.JPG';
+        await disk.createFolder('$_root/.cellar-old');
+        await disk.writeFile(inside, _bytes('stranger'));
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+        addTearDown(backend.dispose);
+        expect(await backend.exists('a'), isFalse);
+        expect(await disk.readFile(inside), _bytes('stranger'));
+        await backend.capabilities.clearer!.clear();
+        expect(await disk.readFile(inside), _bytes('stranger'));
+      });
+
       test(
         'a rung whose mark write fails leaves the names renamed and no mark, '
         'and the next open finishes and marks',

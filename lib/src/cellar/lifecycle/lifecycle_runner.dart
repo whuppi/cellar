@@ -60,6 +60,8 @@ import 'package:meta/meta.dart';
 /// Eviction goes on past a victim that fails to delete: it is reported
 /// via [onEvictionError] and SKIPPED for the rest of the pass —
 /// one stuck object must not shield everything newer from the size cap.
+/// After eight failures of the store in a row the pass stops, and the next one
+/// passes over those objects (see `RefusalRun`).
 ///
 /// ## One pass at a time
 ///
@@ -254,6 +256,13 @@ class LifecycleRunner {
         final estimate = bucket.estimate;
         if (estimate != null) bucket.estimate = estimate + change;
         bucket.walk?.changed(report);
+        if ((bucket.estimate ?? 0) < 0 || (bucket.known ?? 0) < 0) {
+          // No store holds fewer than no bytes: another instance wrote what
+          // this one was not told of, so the count is wrong.
+          bucket.known = null;
+          bucket.estimate = null;
+          bucket.walk?.spoiled = true;
+        }
         if (change != 0) _records.changed(bucket);
         if (change > 0) _enforce(bucket);
       case StoredBytesChanging():
@@ -548,7 +557,7 @@ class LifecycleRunner {
     LeftoverSweeper leftovers,
   ) async {
     try {
-      final deletionNow = await _time.of(bucket);
+      final deletionNow = (await _time.of(bucket)).time;
       // A dispose that began while the time was asked ends the sweep here.
       if (_disposing) return;
       await leftovers.sweep(deletionNow: deletionNow);

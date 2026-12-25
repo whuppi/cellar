@@ -71,7 +71,9 @@ final class EncryptedWrites {
 
     final encKey = await _cipher.resolveKey(key, options);
     final encrypted = await _encryptor.encryptBytes(bytes, encKey);
-    _cipher.refuseUnframed(key, encrypted.length);
+    _cipher
+      ..refuseUnframed(key, encrypted.length)
+      ..headerToStore(key, encrypted);
 
     final encOptions = WriteOptions(
       contentType: options.contentType,
@@ -153,10 +155,12 @@ final class EncryptedWrites {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
     await _opening.refuseWrite(destKey);
-    await _queue.run(destKey, () => _copy(sourceKey, destKey));
+    // The source too: whether it is encrypted decides how it is copied, so no
+    // buffered write may change it in between.
+    await _queue.runAll([sourceKey, destKey], () => _copy(sourceKey, destKey));
   }
 
-  /// [copy], for a caller that holds [destKey]. Answers the etag the
+  /// [copy], for a caller that holds both keys. Answers the etag the
   /// source had before it was copied, or null on a backend that keeps none: a
   /// move deletes the source only while it still has it. With
   /// [ageToKeep] a re-encrypted destination gets the age stamp it answers for

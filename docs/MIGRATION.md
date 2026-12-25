@@ -204,6 +204,20 @@ Future<Uint8List> decryptChunk(
 }
 ```
 
+**What each chunk must authenticate.** 1.0.0 did not say what the MAC of a chunk covers. Now the interface does: the chunk's bytes, its place, whether it is the last one, the encryption key, and the whole header. `parseHeader` can return the whole header as `nonce`; cellar gives those bytes to `decryptChunk` unchanged. Each encryption also draws a new random nonce, and a chunk that is refused throws `ChunkVerificationError`. `ObjectEncryptorConformance` checks all of it.
+
+An encryptor that does not mark the last chunk cannot find every cut. A person can cut an object and write the smaller size into its header, and then the two agree. That is why the interface asks for the mark, and why the check fails without it.
+
+If the format of your 1.0.0 encryptor does not do this, give the new format other first bytes in its header, with the same `headerSize`:
+
+- `isEncrypted` and `parseHeader` accept both formats.
+- `encryptBytes` and `encryptStream` write only the new one.
+- `decryptChunk` looks at the `nonce` it gets, which is the header, and checks the chunk by the rules of that format.
+
+Your old objects stay readable. The check looks only at what your encryptor writes now.
+
+A header also names a chunk size of at most `ObjectEncryptor.maxChunkSize`, 64 MiB. cellar never asked your encryptor for more than 256 KiB, so this concerns you only if your encryptor uses a larger size of its own. A write with a larger chunk throws a `WriteError`, and a read throws a `CorruptedObjectError`. Read such objects with 1.0.0 and write them with a smaller chunk size before you update.
+
 **`ObjectEncryptor.parseHeader`** — It returns an `EncryptionHeader` instead of the record that 1.0.0's `parseHeader` returned. The record had five named fields, `chunkSize`, `originalSize`, `nonce`, `headerSize` and `chunkCount`, and `EncryptionHeader` has the same five. An encryptor of your own that declares the record as its return type no longer compiles: change the return type to `EncryptionHeader`, and keep the values. Code that only calls `parseHeader` and reads its fields needs no change.
 
 Bytes that are no header of your encryptor must now throw an `InvalidHeaderError`. 1.0.0 named no error type, so an encryptor could throw any. The compiler does not point at this:
@@ -264,12 +278,13 @@ EncryptionHeader parseHeader(Uint8List headerBytes) {
 ```dart after:encryptorConformance
 final report = await ObjectEncryptorConformance(
   create: () => myEncryptor,
-  key: 'an encryption key that your encryptor takes',
+  encryptionKey: 'an encryption key that your encryptor takes',
+  otherEncryptionKey: 'another one',
 ).run();
 if (!report.passed) throw StateError(report.toString());
 ```
 
-The check also asks that `headerSize` and `chunkMacSize` are greater than 0. With a size of 0, cellar throws an `ArgumentError` when it opens.
+The check also asks that `headerSize` and `chunkMacSize` are greater than 0, and that every header has the size `headerSize`. A write whose header has another size throws a `WriteError`. With a size of 0, cellar throws an `ArgumentError` when it opens.
 
 Empty objects that 1.0.0 stored stay readable. That is true for a header alone, and also for a header with one final chunk, which 1.0.0 stored but could not read.
 
@@ -500,6 +515,7 @@ When you pass one backend object as both `oldStore` and `current`, the old chunk
 - An object that the upgrade moves keeps the etag it had, for as long as `ChunkedBackendUpgrade` is in your stack.
 - A change waits while another instance moves or changes the same object. After 30 seconds it fails with `WriteError`. Nothing is changed, and you can try again.
 - While a stream reads an old object, the bytes of that object stay on the disk until the stream ends, also when you delete the object.
+- With a `trustedNow`, `maxAge` counts an old object from the first check after its move. An object that cannot be moved stays in the old layout and is never deleted by age then: one whose key has a reserved shape when one backend object is both stores, and one whose key is also a folder of other objects.
 
 Before:
 ```dart before:chunkedBackend
@@ -648,7 +664,9 @@ abstract class MyRemoteBackend implements StorageBackend {
 
 **Conditions** — `delete` and `replaceMetadata` of `StorageBackend` take a new optional named parameter, `ifMatch`, and `WriteOptions` carries `ifAbsent` and `ifMatch` for a write. The `conditions` field of `BackendCapabilities` is true when the backend checks a condition as part of the change itself, so that no other change of the key lands between the check and the change, and gives every `ObjectInfo` an `etag`; false otherwise. A backend that has no conditions answers `conditions: false`, returns null etags, and must throw `CapabilityMissingError` (with `capability: 'conditions'` and the key) when a call carries `ifAbsent` or `ifMatch`, before it changes anything. It must never do the call without the condition. A backend that has them throws `PreconditionFailedError` (the `key`, the etag `expected`, the etag `actual` or null for no object) when the condition does not hold, also for `delete` and `replaceMetadata` of a key that holds no object, and changes nothing. A wrapper passes the three through to its inner backend and answers the inner backend's `conditions`. `CapabilityMissingError` is an `Error`, not a `StorageError`: it is a mistake of the calling code, so `on StorageError` does not catch it, and a caller who needs conditions asks `capabilities.conditions` first.
 
-**A store that caps one value: the part-store kit** — A backend for a store that cannot hold a large value implements `PartStore` instead: `maxValueBytes`, `conditions` (true when its record space checks `ifRev` and `ifAbsent` in its own write and delete), a record space (`readRecord`, `writeRecord`, `deleteRecord`, `listRecords` paged by key) and a part space (`putPart`, `readPart`, `deleteParts`, `listGenerations` paged), and `holds` (a `PartHolds`: `holdRead` and `tryExclusive` per generation), which is null for a store that has none. `PartStoreBackend(store: store, partSize: ..., checksum: ..., verifyReads: ...)` turns one into a whole `StorageBackend`; `MemoryPartStore` in `package:cellar/testing.dart` is an in-memory one for tests. A hand-built 1.0.0 chunk stack opens through `ChunkedBackendUpgrade(oldStore:, current:)`.
+**Keys that are cellar's** — A backend also holds cellar's own records, under keys whose last segment begins with `.cellar-` (`.cellar-state`, `user/u1/.cellar-state`). Such a key is never an application's. Store it, list it and delete it as any other key; cellar's layers hide it from the application. A backend that you use directly accepts such a name too: do not write one.
+
+**A store that caps one value: the part-store kit** — A backend for a store that cannot hold a large value implements `PartStore` instead: `maxValueBytes`, `conditions` (true when its record space checks `ifRev` and `ifAbsent` in its own write and delete), a record space (`readRecord`, `writeRecord`, `deleteRecord`, `listRecords` paged by key) and a part space (`putPart`, `readPart`, `deleteParts`, `listGenerations` paged), and `holds` (a `PartHolds`: `holdRead` and `tryExclusive` per generation), which is null for a store that has none. `PartStoreBackend(store: store, partSize: ..., checksum: ..., verifyReads: ...)` turns one into a whole `StorageBackend`; `MemoryPartStore` in `package:cellar/testing.dart` is an in-memory one for tests. The content type and the metadata of an object must fit in one record, and each record keeps 256 bytes free for the fields of a later 2.x version. A store needs a `maxValueBytes` of at least 545 to take an object with neither, and 598 for an encrypted object of 100 bytes. One metadata entry with a one-letter name can hold 473 ASCII characters at a limit of 1,024 bytes, 3,545 at 4,096 and 64,985 at 65,536. A hand-built 1.0.0 chunk stack opens through `ChunkedBackendUpgrade(oldStore:, current:)`.
 
 Before:
 ```dart before:conditions
@@ -819,7 +837,7 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 
 **`dispose` ends the calls in flight first.** `Cellar.dispose()` ends an `open()` that is running, which then throws `StateError`. It waits at most five seconds for each running lifecycle pass (and throws `LifecycleStopTimeoutError` if one does not stop), then disposes each backend that the cellar built. The backends you gave to `Cellar.withBackends` are yours to dispose. A file system backend waits at most five seconds for its calls in flight. An IndexedDB backend does not wait for calls in flight. Once `dispose` has begun, a call on the cellar throws `StateError`. On Windows, a store's folder cannot be deleted or moved until every backend you built is disposed.
 
-**Enums can grow.** A minor version may add a value to an enum. Give every `switch` over one a `default` branch.
+**Enums, volumes and change events can grow.** A minor version may add a value to an enum, a subtype to `Volume` and a subtype to `CellarChange`. Give every `switch` over one a `default` or `_` branch. When a `switch` names every value of today, the analyzer reports that branch as unreachable: name only the values you treat in their own way, or use `is` tests and end with the refusal. `MaterializedObject` and `StoredBytesReport` are closed, and a `switch` over them can name every subtype.
 
 **Among objects of equal age no order is promised** for an eviction pass, and an object's age counts from the moment its write was called, not from its commit.
 

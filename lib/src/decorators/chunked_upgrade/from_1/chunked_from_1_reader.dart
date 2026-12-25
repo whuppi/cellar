@@ -149,25 +149,30 @@ final class ChunkedFrom1Reader implements OldChunkReader {
       builder.add(await _chunk(store, object, i));
     }
     final bytes = builder.takeBytes();
-    if (bytes.length != object.size) {
-      throw CorruptedObjectError(
-        object.key,
-        cause:
-            'the chunks hold ${bytes.length} bytes, the manifest says '
-            '${object.size}',
-      );
-    }
+    _checkSize(object, bytes.length);
     return bytes;
   }
 
+  /// Refuses a body of [length] bytes when the manifest names another size.
+  void _checkSize(OldChunkObject object, int length) {
+    if (length == object.size) return;
+    throw CorruptedObjectError(
+      object.key,
+      cause: 'the chunks hold $length bytes, the manifest says ${object.size}',
+    );
+  }
+
   /// The chunks of [object]'s body, each read as a stream, so a chunk is never
-  /// read whole through the store's whole-body call.
+  /// read whole through the store's whole-body call. A body that is not as long
+  /// as the manifest says ends in the error [read] throws.
   @override
   Stream<Uint8List> body(StorageBackend store, OldChunkObject object) async* {
+    var length = 0;
     for (var i = 0; i < object.chunkCount; i++) {
       final key = chunkKey(object.key, object.generation, i);
       try {
         await for (final piece in store.readStream(key)) {
+          length += piece.length;
           yield piece is Uint8List ? piece : Uint8List.fromList(piece);
         }
       } on ObjectNotFoundError {
@@ -180,6 +185,7 @@ final class ChunkedFrom1Reader implements OldChunkReader {
         );
       }
     }
+    _checkSize(object, length);
   }
 
   @override

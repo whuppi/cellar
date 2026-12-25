@@ -18,10 +18,14 @@ final class EncryptionHeader {
   /// The plaintext size, 0 while a streamed object's header is provisional.
   final int originalSize;
 
-  /// The base nonce of the stream.
+  /// The bytes that [ObjectEncryptor.decryptChunk] gets as its `nonce`, as
+  /// [ObjectEncryptor.parseHeader] answered them. cellar never reads or changes
+  /// them. An encryptor returns the whole header here, so that `decryptChunk`
+  /// can check the header with each chunk's MAC.
   final Uint8List nonce;
 
-  /// The size of the header in bytes.
+  /// The size of the header in bytes: [ObjectEncryptor.headerSize], for every
+  /// object.
   final int headerSize;
 
   /// The number of chunks, 0 while a streamed object's header is provisional.
@@ -49,6 +53,15 @@ final class EncryptionHeader {
 /// [header][chunk0 + mac][chunk1 + mac]...[final chunk + mac]
 /// ```
 ///
+/// The MAC of every chunk authenticates the chunk's bytes, its place, whether it
+/// is the last one, and the encryption key. A chunk that was changed, moved or
+/// taken from another object is refused, and so is another encryption key.
+///
+/// The MAC of every chunk also authenticates the whole header: when one byte of the
+/// header was changed, the first chunk that is decrypted fails. cellar reads
+/// the chunk size and the plaintext size from the header, so a header that is
+/// not authenticated lets a person choose which bytes a range read returns.
+///
 /// Each chunk carries its own MAC. That's what makes the rest work:
 /// - **Streaming encrypt**: emit one chunk at a time; never buffer more.
 /// - **Streaming decrypt**: read and verify one chunk at a time.
@@ -56,6 +69,9 @@ final class EncryptionHeader {
 ///   the requested byte range.
 /// - **Early corruption detection**: a bad chunk surfaces at read time,
 ///   not after the whole file has been loaded.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 //
 // DESIGN NOTE — interface, not implementation.
 //
@@ -68,7 +84,15 @@ abstract interface class ObjectEncryptor {
   /// overhead against memory per chunk in flight.
   static const int defaultChunkSize = 256 * 1024;
 
-  /// Size of the file header in bytes, greater than 0.
+  /// The largest chunk size a header may name: 64 MiB. A read holds one chunk in
+  /// memory, so a header that was damaged could otherwise ask for a whole object
+  /// at once. `EncryptedBackend` refuses to store an object with a larger one,
+  /// and a read of one throws a `CorruptedObjectError`.
+  static const int maxChunkSize = 64 * 1024 * 1024;
+
+  /// Size of the file header in bytes, greater than 0, and the same for every
+  /// object: each [EncryptionHeader.headerSize] equals it. `EncryptedBackend`
+  /// refuses to store an object whose header names another size.
   int get headerSize;
 
   /// Size of per-chunk MAC in bytes (appended after each encrypted chunk),
@@ -86,6 +110,11 @@ abstract interface class ObjectEncryptor {
   /// only its MAC. A ciphertext is never a header alone: `EncryptedBackend`
   /// refuses to store one.
   ///
+  /// Each call draws a new nonce from a secure random source and writes it into
+  /// the header. So two encryptions of the same bytes with the same encryption
+  /// key give different headers and different chunks. With most ciphers a nonce
+  /// that is used twice shows the plaintext.
+  ///
   /// [chunkSize] is the plaintext chunk size in bytes (default 256KB) that
   /// `EncryptedBackend` asks for. An implementation may choose its own: the
   /// chunk size stored with a streamed object is the one the emitted header
@@ -102,7 +131,7 @@ abstract interface class ObjectEncryptor {
   /// the result. For large files, use [encryptStream] directly.
   ///
   /// An empty plaintext is encrypted to a header and one final chunk that holds
-  /// only its MAC, as in [encryptStream].
+  /// only its MAC, and each call draws a new nonce, as in [encryptStream].
   Future<Uint8List> encryptBytes(
     Uint8List plaintext,
     Object key, {
@@ -114,19 +143,25 @@ abstract interface class ObjectEncryptor {
   /// Takes the raw ciphertext stream (header + encrypted chunks with MACs),
   /// yields plaintext chunks. Each chunk's MAC is verified before yielding.
   ///
-  /// Throws if any chunk fails MAC verification (tampered data).
+  /// Throws the errors of [decryptChunk] and [parseHeader].
   Stream<List<int>> decryptStream(Stream<List<int>> ciphertext, Object key);
 
   /// Decrypt a single chunk and verify its MAC.
   ///
   /// [chunkWithMac] contains the encrypted data followed by the MAC.
-  /// [nonce] is the base nonce from the file header.
+  /// [nonce] is what [parseHeader] answered as [EncryptionHeader.nonce], byte
+  /// for byte.
   /// [chunkIndex] is the 0-based chunk position (for counter derivation).
   /// [isFinalChunk] says whether this is the file's last chunk. The
   /// implementation must authenticate that the chunk is or is not the last: a
   /// ciphertext cut at a chunk edge, or cut to its header, must fail.
   ///
-  /// Throws if MAC verification fails.
+  /// Throws a `ChunkVerificationError` that names [chunkIndex] when the MAC does
+  /// not verify, and for a chunk shorter than its MAC. cellar knows that type: a
+  /// range read that meets it looks whether the object was replaced meanwhile,
+  /// and then reads the new one. Any other error reaches the caller of the read
+  /// as it is. An application may log what a read throws, so an error holds no
+  /// encryption key and no plaintext.
   Future<Uint8List> decryptChunk(
     Uint8List chunkWithMac,
     Object key,
@@ -139,6 +174,8 @@ abstract interface class ObjectEncryptor {
   ///
   /// Reads header, decrypts all chunks, verifies all MACs, returns plaintext.
   /// For large files, use [decryptStream] instead.
+  ///
+  /// Throws the errors of [decryptChunk] and [parseHeader].
   Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key);
 
   /// Parse the file header.

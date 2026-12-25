@@ -248,13 +248,37 @@ final class CellarStores {
     _scopes = scopes;
     this.runner = runner;
     _opened = true;
-    await _noticeBestEffort();
+    _noticeUndatedAge();
+    // Not awaited: it asks the permission of a backend that may be the
+    // caller's own, and one that never answers must hold neither the open nor
+    // the dispose that waits for the open.
+    unawaited(_noticeBestEffort());
+  }
+
+  /// Tells [onNotice], once for each bucket, of a `maxAge` that cannot reach
+  /// every object: with a [trustedNow] an object ages from its stamp alone, and
+  /// a backend that keeps none leaves an object that was written without one
+  /// undated for good.
+  void _noticeUndatedAge() {
+    final notice = onNotice;
+    if (notice == null || trustedNow == null) return;
+    for (final MapEntry(key: bucket, value: scope) in _scopes!.entries) {
+      if (_buckets[bucket]!.lifecycle?.maxAge == null) continue;
+      if (scope.ageStamps != null) continue;
+      tell(
+        () => notice(
+          'The maxAge of bucket "$bucket" cannot delete every object: with a '
+          'trustedNow it needs age stamps, and the backend of this bucket '
+          'keeps none (BackendCapabilities.ageStamps).',
+        ),
+      );
+    }
   }
 
   /// Tells [onNotice], once, that the system may delete the storage on its
   /// own, when a bucket meant to last (no lifecycle, or one outside the cache
   /// root) lives where it may. A notice that throws goes to the zone once; it
-  /// never fails an open.
+  /// never fails an open, and none is told once the dispose has begun.
   Future<void> _noticeBestEffort() async {
     final notice = onNotice;
     if (notice == null) return;
@@ -265,7 +289,7 @@ final class CellarStores {
           permission: entry.value.persistence,
         ),
     ];
-    if (!await lastingStorageIsBestEffort(buckets)) return;
+    if (!await lastingStorageIsBestEffort(buckets) || _closing) return;
     tell(
       () => notice(
         'The system may delete the storage of this cellar without asking, '

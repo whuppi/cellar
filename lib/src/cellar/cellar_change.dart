@@ -6,7 +6,10 @@ import 'package:cellar/src/contract/errors.dart';
 /// An event means the key or prefix may have changed. A call that fails after
 /// it began to change the store announces too. The event arrives after the
 /// backend call returned, so a listener that re-reads the key sees the new
-/// bytes. Closed: no minor adds a subtype.
+/// bytes.
+///
+/// A minor version may add a subtype: let a switch take one it does not name. A
+/// listener that asks only whether a key changed uses [touches].
 ///
 /// Keys and prefixes are spelled the way the caller spelled them, before
 /// `Cellar.keyPrefix` is applied. [bucket] is the resolved bucket name —
