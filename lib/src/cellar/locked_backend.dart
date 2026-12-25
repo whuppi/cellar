@@ -52,9 +52,12 @@ final class LockedBackend extends ForwardingBackend
   /// name of the older layout marks an encrypted object.
   final int _storeBorn;
 
-  /// A guard over [raw]: what a bucket with no encryption layer opens [bucket]
-  /// on, whether or not the store holds the layer's mark, which is read once,
-  /// here.
+  /// [raw], or a guard over it: what a bucket with no encryption layer opens
+  /// [bucket] on. A store that holds the layer's mark is guarded, and so is
+  /// every bucket of a cellar that seals others ([sealsOthers]). Any other
+  /// store is read as it is: nothing says that it holds a sealed object, and
+  /// a guard costs a look at the record before each read. The mark is read
+  /// once, here, so one that appears later counts from the next open.
   ///
   /// A mark that cannot be read does not fail the open: the guard then reads
   /// both layouts' names, which refuses the most. A stack that brings its own
@@ -63,15 +66,17 @@ final class LockedBackend extends ForwardingBackend
     StorageBackend raw, {
     required String bucket,
     required void Function(String message)? onNotice,
+    bool sealsOthers = false,
   }) async {
     if (raw.capabilities.encryption || _decrypts(raw)) return raw;
     int born;
     String notice;
     try {
       final mark = await readEncryptedFormatMark(raw);
-      // A store with no mark may still hold a sealed object, whose record says
-      // so; the bare names are the application's own there.
-      if (!mark.present) return LockedBackend(raw, storeBorn: 2);
+      // The bare names are the application's own in a store with no mark.
+      if (!mark.present) {
+        return sealsOthers ? LockedBackend(raw, storeBorn: 2) : raw;
+      }
       born = mark.born;
       notice =
           'cellar: the bucket "$bucket" was opened with encryption before, and '

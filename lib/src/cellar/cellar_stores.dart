@@ -213,6 +213,7 @@ final class CellarStores {
               backend,
               bucket: item.bucket,
               onNotice: onNotice,
+              sealsOthers: _encryption != null,
             ),
           );
         }
