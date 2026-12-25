@@ -299,7 +299,7 @@ class VolatileFileSystem implements FileSystemOs {
   }
 
   /// How many flushes, file and folder, have been called.
-  int get flushes => _flushes;
+  int get flushCount => _flushes;
 
   /// Make every read of the content of [path] throw [error]: [readFile],
   /// [readFileRange], [openRead] and, for a folder, [listFolder]. The file
