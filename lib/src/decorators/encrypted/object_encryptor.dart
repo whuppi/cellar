@@ -81,6 +81,12 @@ abstract interface class ObjectEncryptor {
   /// overhead against memory per chunk in flight.
   static const int defaultChunkSize = 256 * 1024;
 
+  /// The largest chunk size a header may name: 64 MiB. A read holds one chunk in
+  /// memory, so a header that was damaged could otherwise ask for a whole object
+  /// at once. `EncryptedBackend` refuses to store an object with a larger one,
+  /// and a read of one throws a `CorruptedObjectError`.
+  static const int maxChunkSize = 64 * 1024 * 1024;
+
   /// Size of the file header in bytes, greater than 0, and the same for every
   /// object: each [EncryptionHeader.headerSize] equals it. `EncryptedBackend`
   /// refuses to store an object whose header names another size.

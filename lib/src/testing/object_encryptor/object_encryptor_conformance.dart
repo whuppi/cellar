@@ -220,6 +220,11 @@ void objectEncryptorChecks(
           final header = headerOf(cipher);
           expect(header.headerSize, encryptor.headerSize, reason: 'headerSize');
           expect(
+            header.chunkSize <= ObjectEncryptor.maxChunkSize,
+            true,
+            reason: 'chunkSize is ${header.chunkSize}, at most maxChunkSize',
+          );
+          expect(
             header.originalSize == 0 || header.originalSize == size,
             true,
             reason:

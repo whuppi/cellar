@@ -120,7 +120,7 @@ final class StreamCipher {
 
   /// The header at the start of [cipher], which is about to be stored. A header
   /// that the encryptor itself refuses, or that names another size than the
-  /// encryptor, fails the write.
+  /// encryptor or too large a chunk, fails the write.
   EncryptionHeader headerToStore(String key, Uint8List cipher) {
     final EncryptionHeader header;
     try {
@@ -139,8 +139,15 @@ final class StreamCipher {
             'size ObjectEncryptor.headerSize',
       );
     }
+    if (header.chunkSize > ObjectEncryptor.maxChunkSize) {
+      throw WriteError(key, cause: _overLargestChunk(header.chunkSize));
+    }
     return header;
   }
+
+  String _overLargestChunk(int chunkSize) =>
+      'the header names a chunk size of $chunkSize bytes, above the largest '
+      'one, ObjectEncryptor.maxChunkSize (${ObjectEncryptor.maxChunkSize})';
 
   /// The bytes of [encrypted] up to and including its header, which may come
   /// in any number of events and together with data.
@@ -239,6 +246,12 @@ final class StreamCipher {
       );
       if (header.chunkSize <= 0) {
         throw InvalidHeaderError(key, cause: 'the chunk size is zero');
+      }
+      if (header.chunkSize > ObjectEncryptor.maxChunkSize) {
+        throw CorruptedObjectError(
+          key,
+          cause: _overLargestChunk(header.chunkSize),
+        );
       }
       final unit = header.chunkSize + _encryptor.chunkMacSize;
       // An object of an earlier version may have a longer header than the

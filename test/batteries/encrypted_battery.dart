@@ -88,6 +88,43 @@ Future<void> _cutToHeader(InMemoryBackend inner) async {
   );
 }
 
+/// A [FakeEncryptor] whose headers name [chunkSize].
+final class _NamesChunkSize extends FakeEncryptor {
+  _NamesChunkSize(this.chunkSize);
+
+  final int chunkSize;
+
+  @override
+  EncryptionHeader parseHeader(Uint8List headerBytes) {
+    final header = super.parseHeader(headerBytes);
+    return EncryptionHeader(
+      chunkSize: chunkSize,
+      originalSize: header.originalSize,
+      nonce: header.nonce,
+      headerSize: header.headerSize,
+      chunkCount: header.chunkCount,
+    );
+  }
+}
+
+/// A store that counts the bytes its [readStream] gave.
+final class _CountsStreamed extends ForwardingBackend {
+  _CountsStreamed(super.inner);
+
+  int bytes = 0;
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    await for (final piece in inner.readStream(key)) {
+      for (var at = 0; at < piece.length; at += 64) {
+        final end = at + 64 < piece.length ? at + 64 : piece.length;
+        bytes += end - at;
+        yield piece.sublist(at, end);
+      }
+    }
+  }
+}
+
 /// A [FakeEncryptor] that cannot read the headers it writes.
 final class _RefusesItsHeaders extends FakeEncryptor {
   @override
@@ -1010,6 +1047,67 @@ void runEncryptedBattery() {
         );
       }
       expect(await inner.exists('k'), isFalse);
+    });
+
+    test('a header with a chunk size above the largest one fails every write, '
+        'and stores nothing', () async {
+      EncryptedBackend naming(int chunkSize) => EncryptedBackend(
+        inner: inner,
+        encryptor: _NamesChunkSize(chunkSize),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final over = naming(ObjectEncryptor.maxChunkSize + 1);
+      final refused = throwsA(
+        isA<WriteError>().having(
+          (e) => '${e.cause}',
+          'cause',
+          contains('maxChunkSize'),
+        ),
+      );
+      await expectLater(over.write('k', seqBytes(10)), refused);
+      await expectLater(
+        over.writeStream('k', Stream.value(seqBytes(10))),
+        refused,
+      );
+      expect(await inner.exists('k'), isFalse);
+      await naming(ObjectEncryptor.maxChunkSize).write('k', seqBytes(10));
+      expect(await inner.exists('k'), isTrue);
+    });
+
+    test('a streamed read of a header with a chunk size above the largest one '
+        'is corrupt, and reads no body', () async {
+      final counting = _CountsStreamed(inner);
+      await EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      ).writeStream('k', Stream.value(Uint8List(200000)));
+      final enc = EncryptedBackend(
+        inner: counting,
+        encryptor: _NamesChunkSize(ObjectEncryptor.maxChunkSize + 1),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await expectLater(
+        enc.readStream('k').toList(),
+        throwsA(
+          isA<CorruptedObjectError>().having(
+            (e) => '${e.cause}',
+            'cause',
+            contains('maxChunkSize'),
+          ),
+        ),
+      );
+      expect(counting.bytes, lessThan(200));
+    });
+
+    test('a record that names a size below 0 names no size', () async {
+      final enc = over(framesEmpty: true);
+      await enc.write('k', seqBytes(10));
+      await inner.replaceMetadata(
+        'k',
+        metadata: {metaEncrypted: 'true', metaOriginalSize: '-5'},
+      );
+      expect((await enc.head('k'))!.size, 10);
     });
 
     test('an object already stored with a header of another size reads whole '
