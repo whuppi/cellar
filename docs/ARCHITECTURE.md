@@ -209,7 +209,8 @@ Each names the test, or says that none exists.
    ones to the caller. After `dispose`, every operation throws
    `StateError` (`DisposeGuard`, `lib/src/contract/dispose_guard.dart`). Held
    by the "dispose" group of `dispose_law.dart` and
-   `cellar_battery.dart`.
+   `cellar_battery.dart`. What a caller must do after `dispose` is in
+   [the guide](MIGRATION.md#behaviour-that-changes-without-a-compile-error).
 8. **No cryptography shipped.** Encryption is a seam: the app
    implements `ObjectEncryptor` + `EncryptionKeyResolver`, and the
    `EncryptedBackend` decorator applies them with streaming chunks and
@@ -712,7 +713,7 @@ cellar stores is the caller's to say" of
 | Flush | filesystem writes and deletes | A returned write is stored to the bucket's durability level, and a returned delete stays deleted. See the limits below. |
 | Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
 | Generation tags | IndexedDB parts | A replaced object's stale parts can't mix into a new read: parts are keyed `[key, generation, index]` and the `objects` record naming one generation lands last. See **The IndexedDB record shape**. |
-| Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `.cellar_tombstone.<random hex>` in the same folder (a rename works while every open handle shares delete access, which cellar's own streamed reads do) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. A streamed read that is open stops neither a delete nor an overwrite on any OS, and reads the object it opened to the end. On Windows a handle without delete sharing that a program opened on the key's own file refuses both: the change is tried again for a second and then fails with a `WriteError`. A shared `materialize` is a hard link, so a program that holds that path stops neither; it only keeps `dispose()` from removing the link, which the sweep removes later. POSIX pays nothing — plain `File.delete()`. |
+| Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `.cellar_tombstone.<random hex>` in the same folder (a rename works while every open handle shares delete access, which cellar's own streamed reads do) and removes the tombstone when possible; the sweep that a backend runs at its first operation retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. A streamed read that is open stops neither a delete nor an overwrite on any OS, and reads the object it opened to the end. On Windows a handle without delete sharing that a program opened on the key's own file refuses both: the change is tried again for a second and then fails with a `WriteError`. A shared `materialize` is a hard link, so a program that holds that path stops neither; it only keeps `dispose()` from removing the link, which the sweep removes later. POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedObjectError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS and macOS (raw `com.apple.metadata:com_apple_backup_excludeItem` with the value the system's property layer writes; read back through `kCFURLIsExcludedFromBackupKey`) | `BucketConfig(excludeFromBackup: true)` excludes the bucket root; the attribute inherits to everything under it. Applied through the OS seam as the bucket opens and on its first write; a folder cellar excluded carries a mark of its own, so turning `excludeFromBackup` back off takes off that exclusion and no other (an exclusion that is already on the folder when the bucket is opened with `true` becomes cellar's, and a later `false` takes it off; one that cellar has only met at opens with `false` is never touched), and a failed change is named to `onNotice` and retried at the next open, never failing the write. A failed exclusion leaves the folder backed up, and a failed removal leaves it excluded. The bucket's folder is cellar's: the only other party that could exclude it is the app, and it does that through `excludeFromBackup: true`. Where the seam cannot exclude a folder (Android, Linux, Windows; web for every bucket), `onNotice` says so once: Android's no-backup folder (`StorageRoots.noBackup`), when given, is the exclusion instead, and the bucket is placed there with no flag. `excludeFromBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `false`: user data lands in iCloud without the dev thinking about it. |
 
@@ -1533,7 +1534,7 @@ engine, the capped fake that refuses a value above N bytes, and F3/F4) and
 `test/platform/native/chunk_upgrade_battery.dart` (the 1.0.0 fixtures, the
 reader, a fault at every write, a fresh store runs no reader).
 
-Removing an old object is three steps, in the engine (`chunked_removal.dart`):
+Removing an old object is three steps, in the decorator's engine (`chunked_removal.dart`):
 the manifest object's metadata becomes `cellar.removed` with the value `1` and
 an empty body (the removal record; `ifMatch` on the manifest's etag where the
 store has conditions); every chunk under the key is deleted, unless a stream
@@ -1547,6 +1548,10 @@ move cannot land (a full store, a damaged copy), the stream replaces the old
 object at its commit, and an `ifMatch` then fails.
 
 ### Two instances while 1.0.0 objects are upgraded
+
+This section is about `ChunkedBackendUpgrade`, which moves a hand-built 1.0.0
+chunk stack over any backend. IndexedDB moves its own old objects; see [Old
+objects in IndexedDB](#old-objects-in-indexeddb).
 
 Two instances (isolates, processes or tabs) may share a store with old chunk
 objects while they are upgraded, when the store's backend offers `keyLocks` and
@@ -1590,16 +1595,6 @@ Without locks, one instance is safe as before, and two instances are not
 coordinated: a change in one can interleave with a move or a removal in the
 other. The layer says so while old objects remain.
 
-**Reaping the old rows (IndexedDB).** A 1.0.0 object is a manifest row and
-chunk rows under `<key>__g<generation>__c<index>`. A write, a move or a change
-of a key that has old rows removes, in the same transaction, the chunk rows of
-that key that its manifest does not name; with no manifest, every chunk row of
-the key goes (`reapIn`). A removal of an old object removes all its chunk rows
-in the transaction that removes its manifest (`reclaim`). A prefix delete
-removes the old rows under the prefix. A chunk-shaped row that no manifest names
-is read, replaced and deleted by its key and by a prefix delete. It is in no
-listing and a move does not carry it; listing it is open work after the tag.
-
 **Writing in the old layout.** When the current store cannot take a key, its
 write goes to the 1.0.0 layout. Its chunks have the size of the object it
 replaces (the length of that object's chunk 0, when it has more than one
@@ -1615,6 +1610,81 @@ Held by `test/platform/native/chunk_process_native.dart` (real processes on a
 real folder, one killed with SIGKILL at each point of a move and while it holds
 a stream), `test/batteries/chunk_pin_battery.dart` (the pins and the retry of a
 read, in one isolate) and `test/platform/native/chunk_two_instance_native.dart`.
+
+### Old objects in IndexedDB
+
+A 1.0.0 object in IndexedDB is a manifest row in the `files` store, under its
+key, and chunk rows under `<key>__g<generation>__c<index>`. The engine
+(`format/old_objects_engine.dart`) serves and drains those objects through the
+reader of their layout (`format/from_1/`). A write, a delete, or a copy or move onto the key never
+waits for a read: it writes the removal record over the manifest, and each read
+that holds the old object finishes on it.
+
+**The removal record.** A write, a delete, or a copy or move onto a key that
+holds an old object does three things in its own transaction. A manifest
+with chunks becomes the removal record: `cellar.removed` `1`, the old generation
+and chunk count, and an empty body, whose exact shape is in
+`lib/src/format/specs/indexed_db/format_2_0.dart`. A manifest with no chunks is
+deleted. The chunk rows that neither the manifest nor the record names are
+deleted, and the named chunks stay. From the commit on, the key holds no old
+object.
+
+**Who deletes the named chunks, and when.** The chunks a removal record names,
+and the record, are deleted under the object's exclusive lease. The lease is
+taken without waiting, and only when it is free (`reapRemoved`). Three callers
+try it: the change, after its commit; a read, when it closes its lease; and the
+drain of the next open, before it moves anything (`reapRemovedUnder`). A prefix
+delete writes a removal record over each old manifest under the prefix, deletes
+the chunk rows that no manifest names, and then makes the same try. A try that
+finds the lease held leaves the record, and the next try finishes the job.
+
+**Rows that no manifest names.** A chunk row under a key that has a manifest or
+a removal record, and that the record does not name, is deleted by the next
+change of the key, by the delete of the key, or by the drain's move of the
+object. A chunk row under a key with no manifest at all is left alone until the
+key is written or deleted: a write or a delete of the key deletes every such
+row. The drain does not look for them, and a listing never shows a chunk-shaped
+row that no manifest names. Such a row is read, replaced and deleted by its key
+and by a prefix delete, and a move does not carry it. Listing it is open work
+after the release tag.
+
+**Reads.** A read of an old object takes the shared lease of the object's
+generation when it opens, and gives the lease up when it closes (`OldRead`).
+Between the two it reads the object part by part from its chunk rows, so the
+bytes it returns are those of the object it opened, even when the key changes
+meanwhile. A read whose record has gone when it takes the lease fails with
+`ObjectNotFoundError`, and the caller looks the key up again.
+
+**The count rule.** A `get` that answers nothing for a row is believed only
+when a `count` of the same key, in the same transaction, answers 0. A count of
+1 asks for the row once more. If that answers nothing as well, the transaction
+fails with `ReadError` and changes nothing (`rowIn` in
+`format/from_1/indexed_db_from_1_rows.dart`).
+
+**The drain.** At the first operation that needs old objects, the engine drains
+each reader's objects, 64 at a time. A move that finds an object's lease held by
+another holder passes that object by. It is not counted, and the next open tries
+it. Any other object that is still old after its try is counted: a record that
+changed under the move, a move that failed, and the object that met a full
+store with every object after it. The drain ends with one notice,
+`this store held objects in an older layout; N were moved; M could not be moved`.
+Separately, it says once for each record in a shape it cannot read, and leaves
+that record as it is.
+
+**Moves and keys.** The engine's move (`moveNow`) runs in the drain, and for a
+user's call that needs the object current: a metadata change, or a move whose
+source is old (`makeCurrent`). Those calls wait for the readers of the object for
+the store's lock wait, and then throw `WriteError`. The move takes
+the old object's lease exclusively and keeps it from the copy to the commit. It takes no key queue. Its commit removes the old record and its rows in
+one transaction, since no reader holds the lease. The store's own copy and move
+hold no key while they copy parts into a new generation under their own writer
+lease. They take the store's key queue for the keys they touch at the commit
+only: a move reads its source again there and retries when the source's etag
+changed, and a copy of an old object reads it under `openRead`'s shared lease
+until its commit. The decorator (`ChunkedBackendUpgrade`) holds its keys
+differently; see [Two instances while 1.0.0 objects are upgraded](#two-instances-while-100-objects-are-upgraded).
+
+Held by `test/platform/web/indexed_db_migrations_battery.dart`.
 
 ### The IndexedDB record shape
 
@@ -1758,7 +1828,8 @@ The IndexedDB owner also has the old-object seam and engine:
 `format/old_objects.dart` is the add-only contract a reader implements,
 `format/old_objects_engine.dart` serves and moves through it, and
 `format/indexed_db_ladder.dart` lists the registered readers and is the only
-doorway from the main path to them. The chunk owner is the retired decorator
+doorway from the main path to them. How the engine reaps, reads and moves is in
+[Old objects in IndexedDB](#old-objects-in-indexeddb). The chunk owner is the retired decorator
 `decorators/chunked_upgrade/`; its public `ChunkedBackendUpgrade` is the
 engine, `chunked_old_objects.dart` is its seam, `chunked_ladder.dart` is its
 ladder, and `from_1/chunked_from_1_reader.dart` is its reader. The encryption
@@ -1769,17 +1840,6 @@ own folder, as its row in `tool/formats.yaml` allows. It never imports the
 current layout (wall 4 and wall 5), and the current code holds none of its
 words (wall 2) or its current store and field names in a second place (wall 3).
 It never writes an old space again, except to remove from it (F5).
-
-A change over a 1.0.0 object of IndexedDB does not wait for the streams that
-read it. In its own transaction it writes the removal record over the object's
-manifest, so the key holds no old object from the commit on; the record's exact
-shape is in `lib/src/format/specs/indexed_db/format_2_0.dart`. A stream reads
-the chunks by their keys and holds the generation's lease shared from its first
-byte to its close (`OldRead`), so it delivers the whole old object. The chunks
-and then the record are deleted under the exclusive lease, taken only when it
-is free: by the change after its commit, by the last reader's close, by a move
-that gave up, or by the drain of the next open. Held by the `P22` groups of
-`test/platform/web/indexed_db_migrations_battery.dart`.
 
 ### One table
 
