@@ -419,12 +419,13 @@ void runPersistenceBattery() {
       while (permission.states == 0) {
         await eventLoopTurn();
       }
-      final waited = Stopwatch()..start();
       final disposing = cellar.dispose();
       permission.answers.complete();
-      await opening;
-      await disposing;
-      expect(waited.elapsed, lessThan(const Duration(milliseconds: 900)));
+      // Less than the second an open waits for an answer.
+      await Future.wait([opening, disposing]).boundedStep(
+        const Duration(milliseconds: 900),
+        'the dispose ends the wait of the open',
+      );
       expect(notices, hasLength(1));
     });
 
