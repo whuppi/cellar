@@ -151,6 +151,26 @@ final class _MarkAppearsAfterLook extends ForwardingBackend {
   }
 }
 
+/// A store whose first streamed read runs [_once] after its first piece: the
+/// object is changed while a copy reads it.
+final class _ChangesAfterFirstPiece extends ForwardingBackend {
+  _ChangesAfterFirstPiece(super.inner, this._once);
+
+  final Future<void> Function() _once;
+  bool _ran = false;
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    await for (final piece in inner.readStream(key)) {
+      yield piece;
+      if (!_ran) {
+        _ran = true;
+        await _once();
+      }
+    }
+  }
+}
+
 /// A store that runs [_once] before its first delete, and whose own
 /// delete is the one a move of the layer makes.
 final class _RunsBeforeDelete extends InMemoryBackend {
@@ -493,6 +513,29 @@ void runEncryptedBattery() {
         'minor': 1,
         'future': 'keep',
       });
+      await enc.dispose();
+    });
+
+    test('a source changed during an encrypted copy gives the destination the '
+        'version the copy then reads, whole', () async {
+      final raw = InMemoryBackend();
+      final writer = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: const MapKeyResolver({'a': 'ka', 'b': 'kb'}),
+      );
+      await writer.write('a', Uint8List.fromList([1, 2, 3]));
+      final enc = EncryptedBackend(
+        inner: _ChangesAfterFirstPiece(
+          raw,
+          () => writer.write('a', Uint8List.fromList([7, 7, 7])),
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const MapKeyResolver({'a': 'ka', 'b': 'kb'}),
+      );
+      await enc.copy('a', 'b');
+      expect(await enc.read('b'), [7, 7, 7]);
+      await writer.dispose();
       await enc.dispose();
     });
 

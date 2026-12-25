@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
@@ -157,12 +158,50 @@ final class EncryptedWrites {
     }
 
     // Read-decrypt source → write-encrypt dest, carrying the caller's
-    // metadata across. writeStream adds this layer's own names for the
-    // destination.
-    final plainStream = _reads.readStream(sourceKey);
-    await _cipher.write(
+    // metadata across. A source that moves while it is read is read again, so
+    // the destination is one version of the source, never a mix.
+    var current = info;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        await _reencrypt(sourceKey, destKey, current, destEncKey);
+        return current.etag;
+      } on _SourceMoved {
+        if (attempt >= _copyAttempts) {
+          throw WriteError(
+            destKey,
+            cause: 'the source kept changing while it was copied',
+          );
+        }
+        current =
+            await _inner.head(sourceKey) ??
+            (throw ObjectNotFoundError(sourceKey));
+      }
+    }
+  }
+
+  /// How many times a re-encrypting copy starts over when its source changes.
+  static const int _copyAttempts = 3;
+
+  /// One re-encrypting copy of the object [info] describes. Its last piece is
+  /// followed by a check that the source still has [info]'s etag; the commit
+  /// comes after the check, so a moved source commits nothing.
+  Future<void> _reencrypt(
+    String sourceKey,
+    String destKey,
+    ObjectInfo info,
+    Object destEncKey,
+  ) {
+    Stream<List<int>> unchanged() async* {
+      yield* _reads.readStream(sourceKey);
+      final etag = info.etag;
+      if (etag != null && (await _inner.head(sourceKey))?.etag != etag) {
+        throw const _SourceMoved();
+      }
+    }
+
+    return _cipher.write(
       destKey,
-      plainStream,
+      unchanged(),
       WriteOptions(
         encrypt: true,
         encryptionKey: destEncKey,
@@ -170,7 +209,6 @@ final class EncryptedWrites {
         metadata: _seen.withoutOwnNames(info.metadata),
       ),
     );
-    return info.etag;
   }
 
   /// Moves the object the way [copy] decides to copy it, by the encryption
@@ -279,4 +317,9 @@ final class EncryptedWrites {
       }
     });
   }
+}
+
+/// The source of a re-encrypting copy changed while it was read.
+final class _SourceMoved implements Exception {
+  const _SourceMoved();
 }
