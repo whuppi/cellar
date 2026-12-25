@@ -3,10 +3,11 @@ import 'dart:async';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
-    show encryptedStoreVersion, readEncryptedFormatMark;
+    show readEncryptedFormatMark;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isDecryptedTempKey, runEncryptedOpening;
-import 'package:cellar/src/format/mark_law.dart' show encryptionOwner, mayWrite;
+import 'package:cellar/src/format/mark_law.dart'
+    show encryptionOwner, gateRefusal, mayWrite;
 import 'package:cellar/src/rules/key_validation.dart'
     show encryptedStateKey, isStateKey;
 
@@ -72,11 +73,12 @@ final class EncryptedOpening {
     if (_writeChecked) return;
     final mark = await readEncryptedFormatMark(_inner);
     if (!mayWrite(encryptionOwner, mark.writer)) {
-      throw IncompatibleStoreError(
+      throw gateRefusal(
+        owner: encryptionOwner,
         key: encryptedStateKey,
-        found: mark.version,
-        opensOldest: 1,
-        opensNewest: encryptedStoreVersion,
+        major: mark.version,
+        oldestMajor: 1,
+        requiredMinor: mark.writer ?? 0,
         readable: true,
       );
     }

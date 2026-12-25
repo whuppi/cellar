@@ -455,4 +455,51 @@ void main() {
       reason: 'a listed refusal site that no longer builds the error',
     );
   });
+
+  test('the one refusal shape: a call that names `readable` or `requiredMinor` '
+      'is made by mark_law.dart alone, and error_rekeying.dart copies one', () {
+    // A `writer` or `reader` gate refusal is built by gateRefusal, so every
+    // gate refusal has one shape. The rekeying copy takes an error another
+    // place built and adds none; errors.dart declares the class.
+    const allowed = {
+      'lib/src/format/mark_law.dart',
+      'lib/src/rules/error_rekeying.dart',
+    };
+    final found = <String>{};
+    for (final path in _dartFilesUnder('lib')) {
+      if (allowed.contains(path)) continue;
+      final text = File(path).readAsStringSync();
+      for (final args in _argumentsOf('IncompatibleStoreError(', text)) {
+        if (args.contains('readable:') || args.contains('requiredMinor:')) {
+          found.add(path);
+        }
+      }
+    }
+    expect(
+      found,
+      isEmpty,
+      reason: 'a gate refusal built outside gateRefusal in mark_law.dart',
+    );
+  });
+}
+
+/// The argument text of each call of [call] (its name and open parenthesis)
+/// in [text], from the open parenthesis to the one that closes it.
+List<String> _argumentsOf(String call, String text) {
+  final arguments = <String>[];
+  var at = text.indexOf(call);
+  while (at >= 0) {
+    final open = at + call.length - 1;
+    var depth = 0;
+    var close = open;
+    while (close < text.length) {
+      if (text[close] == '(') depth++;
+      if (text[close] == ')') depth--;
+      if (depth == 0) break;
+      close++;
+    }
+    arguments.add(text.substring(open + 1, close));
+    at = text.indexOf(call, close);
+  }
+  return arguments;
 }

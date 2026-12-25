@@ -2,12 +2,11 @@
 /// leftovers reader (`from_1/encrypted_from_1_leftovers.dart`).
 library;
 
-import 'package:cellar/src/contract/errors.dart' show IncompatibleStoreError;
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
 import 'package:cellar/src/decorators/encrypted/format/from_1/encrypted_from_1_leftovers.dart';
 import 'package:cellar/src/format/mark_law.dart'
-    show encryptionOwner, mayRead, mayWrite;
+    show encryptionOwner, gateRefusal, mayRead, mayWrite;
 import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 
 export 'encrypted_format.dart';
@@ -26,11 +25,13 @@ Future<bool> runEncryptedOpening({
 }) async {
   final mark = await readEncryptedFormatMark(inner);
   if (!mayRead(encryptionOwner, mark.reader)) {
-    throw IncompatibleStoreError(
+    throw gateRefusal(
+      owner: encryptionOwner,
       key: encryptedStateKey,
-      found: mark.version,
-      opensOldest: 1,
-      opensNewest: encryptedStoreVersion,
+      major: mark.version,
+      oldestMajor: 1,
+      requiredMinor: mark.reader ?? 0,
+      readable: false,
     );
   }
   if (mark.version >= encryptedStoreVersion) return true;

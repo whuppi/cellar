@@ -75,7 +75,9 @@ final class StoreMark {
   /// [check], then refuses every read when this build may not read the store.
   Future<void> checkRead() async {
     await check(create: false);
-    if (!readable) throw refusePartStoreMinor(readable: false);
+    if (!readable) {
+      throw refusePartStoreMinor(readable: false, requiredMinor: _reader);
+    }
   }
 
   /// The right to change the store, after the mark is read. A refusal is an
@@ -83,8 +85,12 @@ final class StoreMark {
   /// read the store, and false when it may not.
   Future<MayChange> mayChange({required bool create}) async {
     await check(create: create);
-    if (!readable) throw refusePartStoreMinor(readable: false);
-    if (!writable) throw refusePartStoreMinor(readable: true);
+    if (!readable) {
+      throw refusePartStoreMinor(readable: false, requiredMinor: _reader);
+    }
+    if (!writable) {
+      throw refusePartStoreMinor(readable: true, requiredMinor: _writer);
+    }
     return MayChange._(_store);
   }
 

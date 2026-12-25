@@ -12,7 +12,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
-import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+import 'package:cellar/src/format/mark_law.dart' show buildMinorOf, gateRefusal;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreFormatMark1_0;
@@ -127,15 +127,19 @@ void refuseNewerPartStoreMark({required int version, required String key}) {
 }
 
 /// The refusal of a store whose mark names a minor this build may not use or
-/// change: [readable] is true when the build may still read the store.
-IncompatibleStoreError refusePartStoreMinor({required bool readable}) =>
-    IncompatibleStoreError(
-      key: partStoreFormatMarkKey,
-      found: partStoreFormatVersion,
-      opensOldest: 1,
-      opensNewest: partStoreFormatVersion,
-      readable: readable,
-    );
+/// change: [readable] is true when the build may still read the store, and
+/// [requiredMinor] is the minor the mark's gate asks for.
+IncompatibleStoreError refusePartStoreMinor({
+  required bool readable,
+  required int requiredMinor,
+}) => gateRefusal(
+  owner: 'part_store',
+  key: partStoreFormatMarkKey,
+  major: partStoreFormatVersion,
+  oldestMajor: 1,
+  requiredMinor: requiredMinor,
+  readable: readable,
+);
 
 /// Refuses a record whose version is newer than this build knows.
 void refuseNewerPartStoreRecord(String key, Object? version) {
