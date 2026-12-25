@@ -37,8 +37,11 @@ import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
 
+import '../test/harness/fake_encryptor.dart' show FixedKeyResolver;
 import 'compat/api_2/adapter.dart';
+import 'compat/api_2/encryptor.dart';
 import 'compat/core/dump.dart';
+import 'compat/core/test_encryptor.dart';
 import 'compat/native/pack_io.dart';
 
 /// The path of [key]'s body in a store folder. 1.0.0 takes that path for the
@@ -53,10 +56,14 @@ Uint8List _bytes(int n, int salt) =>
     Uint8List.fromList([for (var i = 0; i < n; i++) (i * 7 + salt) % 251]);
 
 final class _Expected {
-  const _Expected(this.bytes, this.contentType, this.metadata);
+  const _Expected(this.bytes, this.contentType, this.metadata, {this.carried});
   final Uint8List bytes;
   final String? contentType;
   final Map<String, String> metadata;
+
+  /// The etag the object had before the drain, which the drain carried in its
+  /// record's `cellar.carriedEtag`, or null for an object the drain did not move.
+  final String? carried;
 }
 
 bool _sameBytes(Uint8List a, Uint8List b) {
@@ -65,6 +72,25 @@ bool _sameBytes(Uint8List a, Uint8List b) {
     if (a[i] != b[i]) return false;
   }
   return true;
+}
+
+/// The metadata 1.0.0 shows for [expected]. A drained object's carried etag is
+/// taken out of it, and must be the etag the object had before the drain.
+Map<String, Object?> _shownMeta(
+  Map<String, Object?> got,
+  _Expected expected,
+  String where,
+  List<String> failures,
+) {
+  final shown = Map<String, Object?>.of(got);
+  final carried = expected.carried;
+  if (carried != null && shown.remove('cellar.carriedEtag') != carried) {
+    failures.add(
+      '$where: the carried etag is not the one the object had before the drain, '
+      '$carried',
+    );
+  }
+  return shown;
 }
 
 bool _sameMeta(Map<String, Object?> a, Map<String, String> b) =>
@@ -97,22 +123,43 @@ Future<void> main(List<String> args) async {
     'data/deleted': _Expected(_bytes(9, 5), null, const {}),
   };
 
-  await _plainShape(
-    dart: dart,
-    oldDir: oldDir,
-    work: work,
-    objects: plainObjects,
-    deleteKey: 'data/deleted',
-    replaceKey: 'data/replaced',
-    prefixes: const ['photos/', 'data/'],
-    failures: failures,
-  );
-  await _chunkedFixtureShape(
-    dart: dart,
-    oldDir: oldDir,
-    work: work,
-    failures: failures,
-  );
+  final only = Platform.environment['DOWNGRADE_ONLY'];
+  if (only == null || only == 'plain') {
+    await _plainShape(
+      dart: dart,
+      oldDir: oldDir,
+      work: work,
+      objects: plainObjects,
+      deleteKey: 'data/deleted',
+      replaceKey: 'data/replaced',
+      prefixes: const ['photos/', 'data/'],
+      failures: failures,
+    );
+  }
+  if (only == null || only == 'chunked') {
+    await _chunkedFixtureShape(
+      dart: dart,
+      oldDir: oldDir,
+      work: work,
+      failures: failures,
+    );
+  }
+  if (only == null || only == 'born') {
+    await _bornShape(
+      dart: dart,
+      oldDir: oldDir,
+      work: work,
+      failures: failures,
+    );
+  }
+  if (only == null || only == 'conflict') {
+    await _conflictShape(
+      dart: dart,
+      oldDir: oldDir,
+      work: work,
+      failures: failures,
+    );
+  }
 
   if (failures.isEmpty) {
     stdout.writeln('downgrade law: PASS');
@@ -236,6 +283,10 @@ Future<void> _chunkedFixtureShape({
     oldStore: oldStore,
     current: currentStore,
   );
+  final etagsBefore = {
+    for (final entry in await upgrade.walk('', withInfo: true).toList())
+      entry.key: entry.info?.etag,
+  };
   try {
     await chunkedBackendUpgradeDrained(upgrade);
   } finally {
@@ -270,7 +321,12 @@ Future<void> _chunkedFixtureShape({
     for (final key in await store.listKeys('')) {
       final bytes = (await store.read(key))!;
       final facts = (await store.head(key))!;
-      objects[key] = _Expected(bytes, facts.contentType, facts.metadata);
+      objects[key] = _Expected(
+        bytes,
+        facts.contentType,
+        facts.metadata,
+        carried: etagsBefore[key],
+      );
     }
     await _writeVolume(cellar);
     await cellar.runLifecycle();
@@ -306,6 +362,327 @@ Future<void> _chunkedFixtureShape({
     prefixes: prefixes,
     failures: failures,
   );
+}
+
+/// Runs the 1.0.0 app over [root] with [plan], and answers its report, or null
+/// after a failure was recorded.
+Future<Map<String, Object?>?> _runOld({
+  required List<String> dart,
+  required String oldDir,
+  required Directory root,
+  required String label,
+  required Map<String, Object?> plan,
+  required List<String> failures,
+}) async {
+  final appRoot = Directory('${root.path}/app')..createSync(recursive: true);
+  final planFile = File('${root.path}-${_slug(label)}-plan.json')
+    ..writeAsStringSync(jsonEncode(plan));
+  final reportFile = File('${root.path}-${_slug(label)}-report.json');
+  final result = await Process.run(dart.first, [
+    ...dart.skip(1),
+    'run',
+    'bin/old_app.dart',
+    appRoot.path,
+    planFile.path,
+    reportFile.path,
+  ], workingDirectory: oldDir);
+  if (result.exitCode != 0) {
+    failures.add(
+      '$label: the 1.0.0 app failed (exit ${result.exitCode}): ${result.stderr}',
+    );
+    return null;
+  }
+  try {
+    return (jsonDecode(reportFile.readAsStringSync()) as Map)
+        .cast<String, Object?>();
+  } catch (error) {
+    failures.add('$label: the 1.0.0 app wrote no report: $error');
+    return null;
+  }
+}
+
+/// A 2.0.0 write over a key the current store cannot take, in the old layout.
+///
+/// 1.0.0 writes a two-chunk object under a key shaped like one of its chunk
+/// records, so the current store cannot take the key: 2.0.0 replaces the object
+/// in the old layout, in chunks of the size the object had (64 KiB), and 1.0.0
+/// must read the 200 KiB it wrote, whole and by ranges past 64 KiB. A range it
+/// cannot serve must be refused with a typed error, never answered with other
+/// bytes.
+Future<void> _conflictShape({
+  required List<String> dart,
+  required String oldDir,
+  required Directory work,
+  required List<String> failures,
+}) async {
+  const key = 'conflict__g0__c0';
+  const replacedLength = 204800;
+  final root = Directory('${work.path}/conflict')..createSync(recursive: true);
+  final first = _bytes(102400, 21);
+  final replaced = _bytes(replacedLength, 22);
+
+  final written = await _runOld(
+    dart: dart,
+    oldDir: oldDir,
+    root: root,
+    label: 'conflict: 1.0.0 writes',
+    plan: {
+      'read': const <String>[],
+      'listPrefixes': const <String>[],
+      'writes': [
+        {
+          'key': key,
+          'bytes': base64Encode(first),
+          'contentType': 'c/one',
+          'metadata': const <String, String>{},
+        },
+      ],
+      'deletes': const <String>[],
+      'ranges': const <Map<String, Object?>>[],
+      'chunked': true,
+      'readOnly': true,
+    },
+    failures: failures,
+  );
+  if (written == null) return;
+  final writes = (written['writes']! as Map).cast<String, Object?>();
+  if (writes[key] != 'ok') {
+    failures.add('conflict: 1.0.0 could not write $key: ${writes[key]}');
+    return;
+  }
+  final manifests = [
+    for (final file in root.listSync(recursive: true).whereType<File>())
+      if (file.path.endsWith('__manifest')) file,
+  ];
+  if (manifests.isEmpty) {
+    failures.add(
+      'conflict: 1.0.0 wrote no manifest for $key; the shape cannot express '
+      'a chunked 1.0.0 object here',
+    );
+    return;
+  }
+  final storeDir = manifests.single.parent;
+
+  final backend = FileSystemBackend(storeDir.path);
+  final upgrade = ChunkedBackendUpgrade(oldStore: backend, current: backend);
+  try {
+    await upgrade.write(
+      key,
+      replaced,
+      const WriteOptions(contentType: 'c/two'),
+    );
+    if (!_sameBytes(await upgrade.read(key), replaced)) {
+      failures.add('conflict: 2.0.0 reads back different bytes after its write');
+    }
+    final chunk0 = await backend.head('${key}__g1__c0');
+    if (chunk0 == null || chunk0.size != 65536) {
+      failures.add(
+        'conflict: 2.0.0 wrote chunk 0 of $key with ${chunk0?.size} bytes, '
+        'not 65536 (the size 1.0.0 reads a range by)',
+      );
+    }
+  } finally {
+    await upgrade.dispose();
+    await backend.dispose();
+  }
+
+  final read = await _runOld(
+    dart: dart,
+    oldDir: oldDir,
+    root: root,
+    label: 'conflict: 1.0.0 reads',
+    plan: {
+      'read': [key],
+      'listPrefixes': const <String>[],
+      'writes': const <Map<String, Object?>>[],
+      'deletes': const <String>[],
+      'chunked': true,
+      'readOnly': true,
+      'ranges': [
+        {'key': key, 'start': 65536 - 16, 'length': 64},
+        {'key': key, 'start': 100000, 'length': 5000},
+        {'key': key, 'start': replacedLength - 10, 'length': 100},
+      ],
+    },
+    failures: failures,
+  );
+  if (read == null) return;
+
+  final whole = ((read['read']! as Map)[key]! as Map).cast<String, Object?>();
+  if (whole['bytes'] != base64Encode(replaced)) {
+    failures.add(
+      'conflict: 1.0.0 read of $key is not the 200 KiB 2.0.0 wrote: '
+      '${whole['error'] ?? 'different bytes'}',
+    );
+  }
+  const ranges = [
+    (65536 - 16, 64),
+    (100000, 5000),
+    (replacedLength - 10, 100),
+  ];
+  final answers = (read['ranges']! as List).cast<Map<String, Object?>>();
+  for (var i = 0; i < ranges.length; i++) {
+    final (start, length) = ranges[i];
+    final end = start + length < replacedLength ? start + length : replacedLength;
+    final expected = replaced.sublist(start, end);
+    final answer = answers[i];
+    if (answer['error'] != null) {
+      final error = '${answer['error']}';
+      if (!error.contains('Error')) {
+        failures.add('conflict: 1.0.0 range $start+$length failed untyped: $error');
+      } else {
+        stdout.writeln('conflict: 1.0.0 refused range $start+$length cleanly: $error');
+      }
+    } else if (answer['bytes'] != base64Encode(expected)) {
+      failures.add(
+        'conflict: 1.0.0 range $start+$length returned other bytes than 2.0.0 wrote',
+      );
+    }
+  }
+
+  final again = FileSystemBackend(storeDir.path);
+  final reopened = ChunkedBackendUpgrade(oldStore: again, current: again);
+  try {
+    if (!_sameBytes(await reopened.read(key), replaced)) {
+      failures.add('conflict: 2.0.0 reads different bytes after 1.0.0 read the store');
+    }
+  } finally {
+    await reopened.dispose();
+    await again.dispose();
+  }
+}
+
+/// A store 2.0.0 is born with: its object is encrypted and named
+/// `cellar.encrypted` only, never the bare name. 1.0.0 opens it read-only and
+/// reads the object as its stored bytes, changing no byte; then 1.0.0 writes
+/// an encrypted object, which 2.0.0 hands out as the stored bytes it is, since
+/// the store's birth is 2 and the bare name is not the layer's there.
+Future<void> _bornShape({
+  required List<String> dart,
+  required String oldDir,
+  required Directory work,
+  required List<String> failures,
+}) async {
+  const secret = 'secret';
+  const fromOld = 'fromold';
+  final root = Directory('${work.path}/born')..createSync(recursive: true);
+  final appRoot = Directory('${root.path}/app')..createSync(recursive: true);
+  final storeDir = Directory('${appRoot.path}/default');
+  final plain = _bytes(3000, 31);
+  final newer = _bytes(2000, 32);
+
+  Cellar encrypted() => Cellar.withBackends(
+    {'default': FileSystemBackend(storeDir.path)},
+    defaultBucket: 'default',
+    encryption: const CellarEncryption(
+      encryptor: TestObjectEncryptorV2(),
+      keyResolver: FixedKeyResolver(testEncryptionKey),
+    ),
+  );
+
+  final born = encrypted();
+  await born.open();
+  try {
+    await born.write(secret, plain, contentType: 'c/s', metadata: {'k': 'v'});
+  } finally {
+    await born.dispose();
+  }
+  final raw = FileSystemBackend(storeDir.path);
+  final rawInfo = await raw.head(secret);
+  final stored = await raw.read(secret);
+  if (rawInfo == null ||
+      !rawInfo.metadata.containsKey('cellar.encrypted') ||
+      rawInfo.metadata.containsKey('encrypted')) {
+    failures.add(
+      'born: 2.0.0 wrote $secret with metadata ${rawInfo?.metadata}; a store '
+      'born at 2.0.0 writes cellar.encrypted and never the bare name',
+    );
+  }
+
+  final beforeRead = _treeDigest(_fileBytes(storeDir));
+  final readReport = await _runOld(
+    dart: dart,
+    oldDir: oldDir,
+    root: root,
+    label: 'born: 1.0.0 reads',
+    plan: {
+      'read': [secret],
+      'listPrefixes': const <String>[],
+      'writes': const <Map<String, Object?>>[],
+      'deletes': const <String>[],
+      'ranges': const <Map<String, Object?>>[],
+      'readOnly': true,
+    },
+    failures: failures,
+  );
+  if (readReport == null) return;
+  if (_treeDigest(_fileBytes(storeDir)) != beforeRead) {
+    failures.add('born: 1.0.0 reading $secret changed a byte of the store');
+  }
+  final got = ((readReport['read']! as Map)[secret]! as Map)
+      .cast<String, Object?>();
+  if (got['error'] != null) {
+    failures.add('born: 1.0.0 read of $secret threw: ${got['error']}');
+  } else {
+    if (got['bytes'] != base64Encode(stored)) {
+      failures.add('born: 1.0.0 read of $secret is not the stored bytes');
+    }
+    if (got['size'] != stored.length) {
+      failures.add(
+        'born: 1.0.0 reports $secret with size ${got['size']}, the stored size '
+        'is ${stored.length}',
+      );
+    }
+  }
+
+  final writeReport = await _runOld(
+    dart: dart,
+    oldDir: oldDir,
+    root: root,
+    label: 'born: 1.0.0 writes',
+    plan: {
+      'read': const <String>[],
+      'listPrefixes': const <String>[],
+      'writes': [
+        {
+          'key': fromOld,
+          'bytes': base64Encode(newer),
+          'contentType': 'c/old',
+          'metadata': const <String, String>{},
+        },
+      ],
+      'deletes': const <String>[],
+      'ranges': const <Map<String, Object?>>[],
+      'encrypt': true,
+      'readOnly': true,
+    },
+    failures: failures,
+  );
+  if (writeReport == null) return;
+  final writes = (writeReport['writes']! as Map).cast<String, Object?>();
+  if (writes[fromOld] != 'ok') {
+    failures.add('born: 1.0.0 could not write $fromOld: ${writes[fromOld]}');
+    return;
+  }
+  final oldStored = await raw.read(fromOld);
+  if (String.fromCharCodes(oldStored.take(4)) != 'DGX1') {
+    failures.add(
+      'born: 1.0.0 did not encrypt $fromOld: the stored bytes lack its magic',
+    );
+  }
+
+  final again = encrypted();
+  await again.open();
+  try {
+    final handed = await again.read(fromOld);
+    if (!_sameBytes(handed, oldStored)) {
+      failures.add(
+        'born: 2.0.0 handed out $fromOld as other bytes than 1.0.0 stored',
+      );
+    }
+  } finally {
+    await again.dispose();
+  }
 }
 
 /// Every file under [root] whose store-relative path starts with [prefix],
@@ -494,8 +871,12 @@ Future<void> _runShape({
           '${row['contentType']}, expected ${expected.contentType}',
         );
       }
-      final meta =
-          (row['metadata'] as Map?)?.cast<String, Object?>() ?? const {};
+      final meta = _shownMeta(
+        (row['metadata'] as Map?)?.cast<String, Object?>() ?? const {},
+        expected,
+        '$label: 1.0.0 list("$prefix") $key',
+        failures,
+      );
       if (!_sameMeta(meta, expected.metadata)) {
         failures.add(
           '$label: 1.0.0 list("$prefix") metadata of $key was $meta, '
@@ -554,8 +935,12 @@ Future<void> _runShape({
         '${entry.key}, expected ${expected.contentType}',
       );
     }
-    final gotMeta =
-        (got['metadata'] as Map?)?.cast<String, Object?>() ?? const {};
+    final gotMeta = _shownMeta(
+      (got['metadata'] as Map?)?.cast<String, Object?>() ?? const {},
+      expected,
+      '$label: 1.0.0 read of ${entry.key}',
+      failures,
+    );
     if (!_sameMeta(gotMeta, expected.metadata)) {
       failures.add(
         '$label: 1.0.0 read metadata $gotMeta for ${entry.key}, '
