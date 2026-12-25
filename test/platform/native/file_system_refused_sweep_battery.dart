@@ -38,10 +38,7 @@ void registerFileSystemRefusedSweepTests() {
     final mark = utf8.decode(await disk.readFile('$_root/.cellar/format'));
     final later = (jsonDecode(mark) as Map).cast<String, Object?>()
       ..['writer'] = 1;
-    await disk.writeFile(
-      '$_root/.cellar/format',
-      _bytes(jsonEncode(later)),
-    );
+    await disk.writeFile('$_root/.cellar/format', _bytes(jsonEncode(later)));
     // A leftover of a dead owner, which any sweep given a far time would remove.
     await disk.writeFile(_temp, _bytes('half'));
 

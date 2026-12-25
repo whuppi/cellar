@@ -8,7 +8,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
-import 'package:cellar/src/backends/file_system/os/file_system_os.dart' show FileFacts;
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
+    show FileFacts;
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -120,7 +121,9 @@ void registerFileSystemLostOwnerTests() {
     );
   });
 
-    test('a temp that changes between the sweep\'s stat and its delete is kept', () async {
+  test(
+    'a temp that changes between the sweep\'s stat and its delete is kept',
+    () async {
       final disk = _RewrittenAfterEveryStat(now: () => DateTime.utc(2026));
       const temp = '$_root/x.cellar_write.aaaaaaaaaaaaaaaa';
       await disk.createFolder(_root);
@@ -130,9 +133,20 @@ void registerFileSystemLostOwnerTests() {
 
       // The owner file of the temp is missing, and the time is far past its
       // grace: only the change between the two stats keeps the temp.
-      await b.sweep(deletionNow: DateTime.utc(2026).add(const Duration(days: 30)));
+      await b.sweep(
+        deletionNow: DateTime.utc(2026).add(const Duration(days: 30)),
+      );
 
-      expect(disk.statsOfWatched, greaterThanOrEqualTo(2), reason: 'the sweep stat once');
-      expect(await disk.fileExists(temp), isTrue, reason: 'a changed temp was removed');
-    });
+      expect(
+        disk.statsOfWatched,
+        greaterThanOrEqualTo(2),
+        reason: 'the sweep stat once',
+      );
+      expect(
+        await disk.fileExists(temp),
+        isTrue,
+        reason: 'a changed temp was removed',
+      );
+    },
+  );
 }
