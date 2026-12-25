@@ -184,6 +184,21 @@ final class StoreOpening {
     // A name still under its old spelling is renamed by a later open: no mark
     // may say that every name is already in its format.
     if (!_context.kept.isEmpty) return;
+    // A mark another instance (or a newer build) wrote is read before a write
+    // could replace it: a present mark of this major and at least this minor is
+    // never rewritten, and this instance remembers what it found.
+    final present = await readFileSystemFormatMark(
+      _context.os,
+      _paths.reservedFolder,
+    );
+    if (present.present &&
+        present.version >= fileSystemFormatVersion &&
+        present.minor >= markMinor) {
+      storeMinor = present.minor;
+      storeCarried = present.carried;
+      formatMarked = true;
+      return;
+    }
     // The mark's temp carries this instance's id, so the owner file comes
     // first.
     await _owners.take();

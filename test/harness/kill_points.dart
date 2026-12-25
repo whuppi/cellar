@@ -184,6 +184,8 @@ Future<void> forEveryCrashState({
   DateTime Function()? now,
   required Future<void> Function(FileSystemBackend backend) act,
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
+  Future<void> Function(VolatileFileSystem state, bool returned)? checkDisk,
+  bool oneOff = false,
 }) async {
   VolatileFileSystem newDisk() => VolatileFileSystem(
     now: now,
@@ -205,7 +207,8 @@ Future<void> forEveryCrashState({
   await act(probed);
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
-  for (final state in probe.crashStates()) {
+  for (final state in oneOff ? probe.oneOffStates() : probe.crashStates()) {
+    await checkDisk?.call(state, true);
     await _checkAfterKill(
       left: state,
       checksum: checksum,
@@ -231,7 +234,8 @@ Future<void> forEveryCrashState({
       throwsA(isA<SimulatedCrash>()),
       reason: 'act survived a kill at mutation $kill of $points',
     );
-    for (final state in disk.crashStates()) {
+    for (final state in oneOff ? disk.oneOffStates() : disk.crashStates()) {
+      await checkDisk?.call(state, false);
       await _checkAfterKill(
         left: state,
         checksum: checksum,
