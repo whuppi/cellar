@@ -28,7 +28,7 @@ None.
 
 ## Browser calls
 
-Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/foundation/event_loop`.
+Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/foundation/event_loop`, `lib/src/foundation/monotonic`.
 
 | Call | Data | chrome | chrome_android | firefox | safari | safari_ios | edge | opera | samsunginternet_android | webview_android | firefox_android | Note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -64,6 +64,8 @@ Every call the code makes outside the package, and the first version that has it
 | `member Blob.size` | `api.Blob.size` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
 | `member Blob.slice` | `api.Blob.slice` | 21 | 25 | 13 | 7 | 7 | 12 | 12 | 1.5 | 4.4 | 14 |  |
 | `member Blob.stream` | `api.Blob.stream` | 76 | 76 | 69 | 14.1 | 14.5 | 79 | 63 | 12.0 | 76 | 79 |  |
+| `member DOMException.message` | `api.DOMException.message` | 1 | 18 | 1 | 1 | 1 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
+| `member DOMException.name` | `api.DOMException.name` | 1 | 18 | 1 | 1 | 1 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
 | `member DOMStringList.contains` | `api.DOMStringList.contains` | 1 | 18 | 1.5 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
 | `member DOMStringList.item` | `api.DOMStringList.item` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
 | `member DOMStringList.length` | `api.DOMStringList.length` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
