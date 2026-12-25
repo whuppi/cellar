@@ -1432,6 +1432,18 @@ count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
 and its files in place. Held by
 `test/platform/native/file_system_reserved_folder_battery.dart`.
 
+**A sweep touches only names of the format.** A file manager's `.DS_Store`, or a
+file of an application, can lie in `.cellar`. Each sweep of a folder there lists
+it through `LeftoverSweep._ownEntries`, which asks the file-system spec about
+every name and passes over one that no rule lists: it is not deleted, not
+renamed, and nobody is told, since nobody has to act on it. A tombstone is asked
+the same way, by its whole name, and a file inside an engine's folder never is
+one. A sweep that skips the question fails: the checked port
+(`SpecCheckedFileSystemOs`), in every build, refuses to delete an unlisted name in
+`.cellar`. Only a clear of the whole bucket takes strangers away. Held by
+`test/platform/native/file_system_own_folders_battery.dart`, which reads the
+folders from the spec and plants strangers in each.
+
 **An object or a folder of objects, never both.** A store that keeps an object
 as a file at its key's path cannot hold `a` and `a/x`: one needs a file named
 `a`, the other a folder named `a`. Cellar keeps the body at that path, because
@@ -2983,12 +2995,12 @@ The one place the two backends genuinely differ.
 | where a volume lives | `<bucket>/.cellar/volumes/<key>/.v<16 hex>/`, a folder where no key can lie (a key segment starts with a letter or a digit). It holds the file `made`, whose presence makes it a volume, and the folder `data`, whose path the engine gets | a database `{bucket db}__volume__{16 hex}`, registered as a `volumes/<key>` row of the `reserved` store |
 | `create(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder with a `made` under the key, and make its `data` again if the engine removed it; else create `data`, then `made`, flush both with their folder chain, and look again. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
 | creates storage | the folder `data`; the engine names its files in it | no — the engine creates the database |
-| `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed. The key's `.v…` folders with no `made` go after it, and one that cannot go is left for the sweep | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
+| `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed. The key's `.v…` folders with no `made` that hold at most `data` go after it, and one that cannot go is left for the sweep | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
 | `move` to another bucket | the same rename; across filesystems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
 | `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
 | `size` | the bytes of the files under the incarnation, without `made` | a cursor walk over the records of the database, paid here and nowhere else |
-| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone. A `.v…` folder with no `made`, from a create that was cut or an engine that made its old path again, goes at the open with the key folders it empties | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
+| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone. A `.v…` folder with no `made` that holds at most `data`, from a create that was cut or an engine that made its old path again, goes at the open with the key folders it empties | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
 | time, commit count, stored-bytes report | none: a volume change is no object change | none: the registry writes count no commit |
 
 Rules that follow from the table:
@@ -3012,7 +3024,11 @@ Rules that follow from the table:
   and removes what it found under the volume lock, taken without waiting. Every
   `create` holds that lock from its first folder to its flush, and a copy or a
   move brings in only a folder that has its `made`, so under the lock such a
-  folder is no `create` in flight. A lock another instance holds, or an open file
+  folder is no `create` in flight. It goes only when it holds nothing, or the
+  folder `data` alone, empty or written: that is what a cut `create` and an
+  engine's own `mkdir` leave, and 1.0.0 could store an object elsewhere in it. So
+  an old folder in which the engine also wrote beside `data` is never cleaned up.
+  A lock another instance holds, or an open file
   on Windows, leaves the folder for a later open. Without file locks nothing
   proves it, so the folder goes only in a sweep that was given a deletion time,
   after 24 hours in which nothing in it changed. The opening has no such time.

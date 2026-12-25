@@ -38,7 +38,8 @@ final class ChangingOs {
       _os.renameFolder(fromPath, toPath);
 
   /// Removes the tombstones a Windows delete left under [baseDir].
-  Future<void> sweepTombstones(String baseDir) => _os.sweepTombstones(baseDir);
+  Future<void> sweepTombstones(String baseDir) =>
+      _os.sweepTombstones(baseDir, isTombstone: _os.isTombstone);
 
   /// Excludes the folder [directoryPath] from backup, answering whether it did.
   Future<bool> excludeFromBackup(String directoryPath) =>
