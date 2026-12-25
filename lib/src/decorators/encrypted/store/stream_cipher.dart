@@ -129,13 +129,21 @@ final class StreamCipher {
 
   /// Decrypts the inner object's [source], which is read once.
   ///
-  /// The first [ObjectEncryptor.headerSize] bytes say what the object is: an
-  /// object that does not start with the encryption header, or that ends
-  /// before it, is plaintext and passes through as it comes. Otherwise the
+  /// Without [recorded], the first [ObjectEncryptor.headerSize] bytes say what
+  /// the object is: an object that does not start with the encryption header,
+  /// or that ends before it, is plaintext and passes through as it comes.
+  /// Otherwise the
   /// rest is cut into pieces of one chunk and its MAC, with one piece of
   /// look-ahead: a piece is the final chunk when the stream ends after it.
   /// An object with no bytes after its header yields nothing.
-  Stream<List<int>> decrypting(String key, Stream<List<int>> source) async* {
+  ///
+  /// With [recorded], the object's record says it is encrypted: the bytes
+  /// must start with the header, or the read is [CorruptedObjectError].
+  Stream<List<int>> decrypting(
+    String key,
+    Stream<List<int>> source, {
+    bool recorded = false,
+  }) async* {
     final iterator = StreamIterator<List<int>>(source);
     try {
       var buffer = Uint8List(0);
@@ -153,6 +161,12 @@ final class StreamCipher {
         await more();
       }
       if (buffer.length < headerSize || !_encryptor.isEncrypted(buffer)) {
+        if (recorded) {
+          throw CorruptedObjectError(
+            key,
+            cause: 'the record says encrypted, and the bytes have no header',
+          );
+        }
         if (buffer.isNotEmpty) yield buffer;
         while (!ended && await iterator.moveNext()) {
           yield iterator.current;

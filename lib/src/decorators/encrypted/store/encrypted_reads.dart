@@ -44,8 +44,18 @@ final class EncryptedReads {
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
     await _opening.ready();
+    final info = await _inner.head(key);
+    if (info == null) throw ObjectNotFoundError(key);
     final raw = await _inner.read(key);
-    if (!_encryptor.isEncrypted(raw)) return raw;
+    // The record decides, never the bytes: a plain object is returned as it
+    // is stored, whatever its first bytes.
+    if (!_recorded(info)) return raw;
+    if (!_encryptor.isEncrypted(raw)) {
+      throw CorruptedObjectError(
+        key,
+        cause: 'the record says encrypted, and the bytes have no header',
+      );
+    }
 
     final encKey = await _keyResolver?.resolveKey(key);
     // The object is encrypted but no key resolved. Returning the ciphertext
@@ -61,11 +71,19 @@ final class EncryptedReads {
       return _encryptor.decryptBytes(raw, encKey);
     }
     final builder = BytesBuilder(copy: false);
-    await for (final chunk in _cipher.decrypting(key, Stream.value(raw))) {
+    await for (final chunk in _cipher.decrypting(
+      key,
+      Stream.value(raw),
+      recorded: true,
+    )) {
       builder.add(chunk);
     }
     return builder.takeBytes();
   }
+
+  /// Whether the record [info] says its object is encrypted: the one
+  /// authority on it.
+  bool _recorded(ObjectInfo info) => info.metadata[metaEncrypted] == 'true';
 
   /// What `EncryptedBackend.readStream` does.
   Stream<List<int>> readStream(String key) {
@@ -78,7 +96,13 @@ final class EncryptedReads {
   ) async* {
     checkNotDisposed();
     if (ready != null) await ready;
-    yield* _cipher.decrypting(key, _inner.readStream(key));
+    final info = await _inner.head(key);
+    if (info == null) throw ObjectNotFoundError(key);
+    if (!_recorded(info)) {
+      yield* _inner.readStream(key);
+      return;
+    }
+    yield* _cipher.decrypting(key, _inner.readStream(key), recorded: true);
   }
 
   /// How many times [readRange] starts over when the object changes under it.
@@ -158,6 +182,18 @@ final class EncryptedReads {
 
     final encKey = await _keyResolver?.resolveKey(key);
     if (encKey == null) throw EncryptionKeyMissingError(key);
+
+    final headerBytes = await _inner.readRange(
+      key,
+      start: 0,
+      length: _encryptor.headerSize,
+    );
+    if (!_encryptor.isEncrypted(headerBytes)) {
+      throw CorruptedObjectError(
+        key,
+        cause: 'the record says encrypted, and the bytes have no header',
+      );
+    }
 
     final g = await _seen.geometry(key, info);
 

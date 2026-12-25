@@ -232,6 +232,54 @@ void runEncryptedBattery() {
     });
   });
 
+  group('the record says whether an object is encrypted', () {
+    final magicPlain = Uint8List.fromList(utf8.encode('FAKE plain bytes'));
+
+    test('a plain object whose bytes begin with the header reads back as '
+        'stored, by read, readStream and readRange', () async {
+      final enc = EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await enc.write('p', magicPlain, const WriteOptions(encrypt: false));
+      expect(await enc.read('p'), magicPlain);
+      final got = BytesBuilder();
+      await enc.readStream('p').forEach(got.add);
+      expect(got.takeBytes(), magicPlain);
+      expect(
+        await enc.readRange('p', start: 0, length: magicPlain.length),
+        magicPlain,
+      );
+      await enc.dispose();
+    });
+
+    test('a record that says encrypted over bytes without the header is '
+        'CorruptedObjectError, by read, readStream and readRange', () async {
+      final inner = InMemoryBackend();
+      await inner.write(
+        'k',
+        Uint8List.fromList(utf8.encode('no header here, 1234567890')),
+        const WriteOptions(metadata: {'encrypted': 'true'}),
+      );
+      final enc = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await expectLater(enc.read('k'), throwsA(isA<CorruptedObjectError>()));
+      await expectLater(
+        enc.readStream('k').toList(),
+        throwsA(isA<CorruptedObjectError>()),
+      );
+      await expectLater(
+        enc.readRange('k', start: 0, length: 4),
+        throwsA(isA<CorruptedObjectError>()),
+      );
+      await enc.dispose();
+    });
+  });
+
   group('the stream is authenticated to its last chunk', () {
     // 12 plaintext bytes in 4-byte chunks: a 32-byte header, then three
     // chunks of 4 bytes and a 4-byte MAC, so the cut points are 32 (the
@@ -1264,15 +1312,18 @@ void runEncryptedBattery() {
         }
         expect(out.takeBytes(), plain);
         expect(pieces, 5);
-        expect(counting.reads, ['readStream']);
+        expect(counting.reads, ['head', 'readStream']);
       });
 
-      test('read of a streamed object makes one inner call', () async {
-        await small.writeStream('k', Stream<List<int>>.value(plain));
-        counting.reads.clear();
-        expect(await small.read('k'), plain);
-        expect(counting.reads, hasLength(1));
-      });
+      test(
+        'read of a streamed object makes one head and one inner read',
+        () async {
+          await small.writeStream('k', Stream<List<int>>.value(plain));
+          counting.reads.clear();
+          expect(await small.read('k'), plain);
+          expect(counting.reads, ['head', 'read']);
+        },
+      );
 
       test('an empty object reads as no bytes', () async {
         await small.write('k', Uint8List(0));
@@ -1288,7 +1339,7 @@ void runEncryptedBattery() {
       });
 
       test(
-        'a plaintext object is decided by its bytes, not its metadata',
+        'a plaintext object is decided by its record, not its bytes',
         () async {
           await small.write('p', plain, const WriteOptions(encrypt: false));
           counting.reads.clear();
@@ -1297,16 +1348,17 @@ void runEncryptedBattery() {
             out.add(piece);
           }
           expect(out.takeBytes(), plain);
-          expect(counting.reads, ['readStream']);
-          // An object stored encrypted whose metadata lost its flag still
-          // decrypts: the magic header says what it is.
+          expect(counting.reads, ['head', 'readStream']);
+          // An object stored encrypted whose record lost its flag is plain
+          // by its record: its stored bytes are returned as they are.
           await small.write('e', plain);
+          final stored = await counting.read('e');
           await counting.replaceMetadata('e', metadata: const {});
-          final decrypted = BytesBuilder();
+          final returned = BytesBuilder();
           await for (final piece in small.readStream('e')) {
-            decrypted.add(piece);
+            returned.add(piece);
           }
-          expect(decrypted.takeBytes(), plain);
+          expect(returned.takeBytes(), stored);
         },
       );
 
