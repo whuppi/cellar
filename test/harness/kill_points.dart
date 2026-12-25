@@ -181,12 +181,9 @@ Future<void> forEveryThrowPoint({
 /// [level] is the durability the backend runs at. Under `relaxed` the disk runs
 /// its barrier model ([FlushModel.barrier]), and under `strict` its durable one.
 ///
-/// A null [level] is the old behaviour kept for the batteries that have not
-/// been moved to a level yet: the backend runs at `relaxed`, its own default,
-/// but the disk runs the durable model, not the barrier one. So a null level
-/// is not the relaxed promise, and its results claim no more than the durable
-/// model shows. The batteries that still pass null are listed in the batch
-/// report, one decision each.
+/// A null [level] is `relaxed` as Linux and Android run it: the backend runs at
+/// `relaxed`, and the disk's flush is durable, since the port calls a real
+/// `fsync` there at both levels. `relaxed` on Apple systems is the barrier.
 Future<void> forEveryCrashState({
   bool checksum = false,
   Durability? level,
