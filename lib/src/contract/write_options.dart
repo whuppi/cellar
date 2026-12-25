@@ -138,6 +138,9 @@ final class WriteOptions {
   /// has one buffer and no progress to report: the filesystem and the part
   /// store do not call it there, and IndexedDB calls it once, with the whole
   /// size.
+  ///
+  /// It only hears: a throw goes to the zone's uncaught-error handler and does
+  /// not stop the write. To stop a write, end its source stream with an error.
   final void Function(int bytesWritten, int? totalBytes)? onProgress;
 
   /// The time the object ages from, in UTC, stored with the object as its

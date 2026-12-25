@@ -53,6 +53,7 @@ final class PartChanges {
     if (!_conditional) {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
+    _records.checkProjectedRecord(key, contentType, metadata);
     final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
@@ -194,6 +195,7 @@ final class PartChanges {
     final held = await _holds.holdRecord(sourceKey);
     try {
       final rec = held.rec;
+      _records.checkProjectedRecord(destKey, rec.contentType, rec.metadata);
       await _writes.writeChunkedStream(
         leave,
         destKey,
@@ -336,6 +338,7 @@ final class PartChanges {
         final bytes = _records.rewritten(rec, {
           fAgedFrom: agedFrom.toUtc().microsecondsSinceEpoch,
         });
+        _records.checkRecordSize(key, bytes.length);
         try {
           await _store.writeRecord(leave, key, bytes, ifRev: rec.storeRev);
           return;

@@ -57,14 +57,13 @@ class BucketState {
   /// The objects the runner's last walk met, or null before a walk.
   final int? objects;
 
-  /// The wall time the bucket's last pass saved at its end, or null before a
-  /// pass or in a record that predates it. A pass ages objects against the
-  /// earlier of this and the clock (see `LifecycleRunner`).
+  /// The time the bucket's last observation saved, or null before one or in a
+  /// record that predates it. The first pass of the next run ages objects
+  /// against the earlier of this and the clock (see `EvictionPass.run`).
   final DateTime? lastPassAt;
 
-  /// Whether [lastPassAt] is a trusted answer saved as witnessed (report
-  /// 54-3), rather than the device clock's reading. A record without it reads
-  /// as false.
+  /// Whether [lastPassAt] is a trusted answer saved as witnessed, rather than
+  /// the device clock's reading. A record without it reads as false.
   final bool witnessed;
 
   /// The highest time any pass has used as `deletionNow` without a trusted

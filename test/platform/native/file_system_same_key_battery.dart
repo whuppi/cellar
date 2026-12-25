@@ -48,6 +48,22 @@ final class _OpenTempsStayDisk extends VolatileFileSystem {
     }
     await super.deleteFolder(path, recursive: recursive);
   }
+
+  /// Refuses to rename a folder that holds an open file, as the documentation
+  /// of `FileSystemOs.renameFolder` says Windows does.
+  @override
+  Future<void> renameFolder(String fromPath, String toPath) async {
+    await for (final entry in listFolder(fromPath, recursive: true)) {
+      if (_isTemp(entry.path)) {
+        throw FileSystemException(
+          'in use',
+          fromPath,
+          const OSError('The file is in use by another process', 32),
+        );
+      }
+    }
+    await super.renameFolder(fromPath, toPath);
+  }
 }
 
 bool _bodyTempRename(String from, String to) =>

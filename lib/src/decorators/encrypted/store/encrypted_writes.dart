@@ -13,8 +13,6 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
-import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
-    show readEncryptedFormatMark;
 import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
     show encryptedName1_0;
 import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
@@ -58,7 +56,7 @@ final class EncryptedWrites {
   ]) async {
     checkNotDisposed();
     _opening.refuseTempKey(key);
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
@@ -98,7 +96,7 @@ final class EncryptedWrites {
   ]) async {
     checkNotDisposed();
     _opening.refuseTempKey(key);
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
@@ -130,37 +128,42 @@ final class EncryptedWrites {
   /// What `EncryptedBackend.delete` does.
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(key);
     return _queue.run(key, () => _inner.delete(key, ifMatch: ifMatch));
   }
 
   /// What `EncryptedBackend.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(prefix);
     // A delete that covers the layer's mark is a clear of the store as far as
     // the mark goes: the mark is owed with the facts it had, and written before
     // the delete returns, or the delete throws.
     if (!encryptedStateKey.startsWith(prefix)) {
       return _inner.deletePrefix(prefix);
     }
-    final mark = await readEncryptedFormatMark(_inner);
-    _opening.owe(mark.present ? mark : null);
+    await _opening.oweAsStored(prefix);
     await _inner.deletePrefix(prefix);
-    await _opening.ensureMark();
+    await _opening.ensureMark(prefix);
   }
 
   /// What `EncryptedBackend.copy` does.
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(destKey);
     await _queue.run(destKey, () => _copy(sourceKey, destKey));
   }
 
   /// [copy], for a caller that holds [destKey]. Answers the etag of the source
-  /// it copied, or null when the copy was the inner backend's own.
-  Future<String?> _copy(String sourceKey, String destKey) async {
+  /// it copied, or null when the copy was the inner backend's own. With
+  /// [ageToKeep] a re-encrypted destination gets the age stamp it answers for
+  /// the source, as a move does; a copy is a new object and carries none.
+  Future<String?> _copy(
+    String sourceKey,
+    String destKey, {
+    DateTime? Function(ObjectInfo source)? ageToKeep,
+  }) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
 
@@ -197,7 +200,13 @@ final class EncryptedWrites {
     var current = info;
     for (var attempt = 1; ; attempt++) {
       try {
-        await _reencrypt(sourceKey, destKey, current, destEncKey);
+        await _reencrypt(
+          sourceKey,
+          destKey,
+          current,
+          destEncKey,
+          agedFrom: ageToKeep?.call(current),
+        );
         return current.etag;
       } on _SourceMoved {
         if (attempt >= _copyAttempts) {
@@ -223,8 +232,9 @@ final class EncryptedWrites {
     String sourceKey,
     String destKey,
     ObjectInfo info,
-    Object destEncKey,
-  ) {
+    Object destEncKey, {
+    required DateTime? agedFrom,
+  }) {
     Stream<List<int>> unchanged() async* {
       yield* _reads.readStream(sourceKey);
       final etag = info.etag;
@@ -241,6 +251,7 @@ final class EncryptedWrites {
         encryptionKey: destEncKey,
         contentType: info.contentType,
         metadata: _seen.withoutOwnNames(info.metadata),
+        agedFrom: agedFrom,
       ),
     );
   }
@@ -252,20 +263,24 @@ final class EncryptedWrites {
   /// exactly one key throws `EncryptionKeyMissingError`, and two different
   /// keys re-encrypt the object into the destination, then delete the source.
   /// The inner moves keep the time the object was written; the re-encrypting
-  /// move writes new bytes, so the destination takes a new time. It is the one
-  /// move that does not keep it.
+  /// move writes new bytes, so the destination takes a new `lastModified`. It
+  /// is the one move that does not keep that date. Every move keeps the
+  /// object's age: the re-encrypted object gets the stamp [ageToKeep] answers
+  /// for the source, which is its own stamp or, for an object with none in a
+  /// cellar with no `trustedNow`, the date it was written.
   Future<void> moveObject(
     String sourceKey,
     String destKey,
     ObjectMover inner,
+    DateTime? Function(ObjectInfo source) ageToKeep,
   ) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(destKey);
     return _queue.runAll([
       sourceKey,
       destKey,
-    ], () => _moveHeld(sourceKey, destKey, inner));
+    ], () => _moveHeld(sourceKey, destKey, inner, ageToKeep));
   }
 
   /// [moveObject], for a caller that holds both keys.
@@ -273,6 +288,7 @@ final class EncryptedWrites {
     String sourceKey,
     String destKey,
     ObjectMover inner,
+    DateTime? Function(ObjectInfo source) ageToKeep,
   ) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
@@ -295,7 +311,7 @@ final class EncryptedWrites {
     // The source goes only if it is still the version that was copied: a
     // write that landed on it meanwhile is kept, and the move ends with the
     // conflict.
-    final copied = await _copy(sourceKey, destKey);
+    final copied = await _copy(sourceKey, destKey, ageToKeep: ageToKeep);
     await _inner.delete(
       sourceKey,
       ifMatch: _inner.capabilities.conditions ? copied : null,
@@ -310,7 +326,7 @@ final class EncryptedWrites {
     String? ifMatch,
   }) async {
     checkNotDisposed();
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, metadata);
     // Preserve the internal encryption names. metadata is REPLACED, not
     // merged, so passing only user metadata would strip

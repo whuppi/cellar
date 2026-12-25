@@ -122,6 +122,7 @@ final class ObjectTransfers {
               reportChanges: true,
               agedFrom: entry.agedFrom,
               incomingCarried: sourceCarried,
+              movedBody: entry.body,
             );
           },
         ),

@@ -131,7 +131,9 @@ abstract interface class ObjectEncryptor {
 
   /// Parse the file header.
   ///
-  /// Returns all fields needed for random-access chunk decryption.
+  /// Returns all fields needed for random-access chunk decryption. Bytes that
+  /// are no header of this encryptor throw an `InvalidHeaderError`: a listing
+  /// then keeps the object with no information, and any other error ends it.
   ///
   /// Streaming-write contract: `chunkSize` and `nonce` MUST be final the
   /// moment the header is emitted at stream start — only `originalSize`

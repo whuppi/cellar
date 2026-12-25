@@ -8,6 +8,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
@@ -72,6 +73,10 @@ enum Move {
 
   /// Another instance holds the key now.
   busy,
+
+  /// This instance has a streamed write of the key open over a store without
+  /// conditions (see [UpgradeDrain.openFill]).
+  writing,
 }
 
 /// The manifest changed between a delete's read and its step 1.
@@ -121,15 +126,38 @@ final class UpgradeDrain {
 
   /// What the last notice said was left old: a later run that moves nothing and
   /// leaves the same does not say it again.
-  ({int left, int busy}) _told = (left: 0, busy: 0);
+  ({int left, int busy, int writing}) _told = (left: 0, busy: 0, writing: 0);
+
+  /// How many streamed writes of each key this instance has open, over a store
+  /// that checks no conditions; empty over any other.
+  final Map<String, int> _filling = {};
+
+  /// Says that a streamed write of [key] fills from now on; the caller holds
+  /// the key's door. Over a store without conditions a move cannot tell its own
+  /// copy from the object such a write commits, so it leaves the key until
+  /// [closeFill].
+  void openFill(String key) {
+    if (_current.capabilities.conditions) return;
+    _filling[key] = (_filling[key] ?? 0) + 1;
+  }
+
+  /// Says that one streamed write of [key] committed or failed.
+  void closeFill(String key) {
+    final left = (_filling[key] ?? 0) - 1;
+    if (left > 0) {
+      _filling[key] = left;
+    } else {
+      _filling.remove(key);
+    }
+  }
 
   /// Moves one old object to the current backend, checks the copy, and removes
-  /// its old side. The caller holds the key's door, so the copy has no writer
-  /// but this instance; a mismatch is corruption.
+  /// its old side. The caller holds the key's door.
   ///
-  /// Only this instance writes the key while the door is held, so the bytes
-  /// read are the bytes copied; the copy is written only when no current
-  /// object exists, so it never replaces one a user wrote.
+  /// A streamed write holds no door while it fills and commits, so it can land
+  /// at any moment of the move. The copy is written only when no current object
+  /// exists, and it is checked and undone only as the version this move wrote.
+  /// A newer object at the key stands, and makes the old side garbage.
   Future<Move> moveNow(String key) async {
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       return Move.cannotMove;
@@ -142,6 +170,7 @@ final class UpgradeDrain {
       // removal of the old side): the old side is garbage.
       return _retireAfterCopy(key);
     }
+    if (_filling.containsKey(key)) return Move.writing;
     final read = await _oldSide.oldManifest(key);
     if (read == null) return Move.moved;
     if (read.generation != manifest.generation) return Move.stale;
@@ -206,6 +235,13 @@ final class UpgradeDrain {
       }
       Error.throwWithStackTrace(error, stack);
     }
+    // Whatever is at the key now is changed only as the copy: a streamed write
+    // may have replaced it.
+    final copy = await _current.head(key);
+    if (copy == null) return Move.stale;
+    if (copy.metadata[metaCarriedEtag] != _oldSide.oldEtag(manifest)) {
+      return _retireAfterCopy(key);
+    }
     final landed = Crc32();
     var landedBytes = 0;
     var readable = true;
@@ -216,13 +252,26 @@ final class UpgradeDrain {
       }
     } on CorruptedObjectError {
       readable = false;
+    } on ObjectNotFoundError {
+      readable = false;
     }
     if (!readable || landedBytes != sentBytes || landed.value != sent.value) {
       // Delete the bad copy, so the old object is the visible one. If this
       // delete fails too, the next open finds the bad copy current and takes it
       // for a finished move: the old side goes and the object reads the bad
-      // copy.
-      await _current.delete(key);
+      // copy. A copy that a user's write replaced since is no longer the version
+      // named here: the bytes that did not match were the user's, or the bad
+      // copy is gone.
+      try {
+        await _current.delete(
+          key,
+          ifMatch: _current.capabilities.conditions ? copy.etag : null,
+        );
+      } on PreconditionFailedError {
+        return await _current.head(key) == null
+            ? Move.stale
+            : _retireAfterCopy(key);
+      }
       throw CorruptedObjectError(
         key,
         cause: 'the moved copy did not match the bytes read',
@@ -314,6 +363,7 @@ final class UpgradeDrain {
     _sliceStart = systemClock.monotonic();
     var left = 0;
     var busy = 0;
+    var writing = 0;
     try {
       final skipped = <String>{};
       while (!closing) {
@@ -348,6 +398,12 @@ final class UpgradeDrain {
               skipped.add(key);
               drainSkipped = true;
               busy++;
+            } else if (answer == Move.writing) {
+              // The open write replaces the old object, or fails and leaves it
+              // to the next sweep or open.
+              skipped.add(key);
+              drainSkipped = true;
+              writing++;
             } else if (answer == Move.oldLeft) {
               // The copy stands and its old side waits: not tried again here,
               // but the next sweep or open does.
@@ -382,24 +438,31 @@ final class UpgradeDrain {
       _draining = false;
       final unsafe = _alone.unsafe && !_unsafeNoticed;
       if (unsafe) _unsafeNoticed = true;
-      final stays = (left: left, busy: busy);
-      final news = (left > 0 || busy > 0) && stays != _told;
+      final stays = (left: left, busy: busy, writing: writing);
+      final news = (left > 0 || busy > 0 || writing > 0) && stays != _told;
       _told = stays;
       if (_moved > 0 || news || unsafe) {
         final held =
             '$busy were held by another instance and are left to it or to a '
             'later open';
+        final written =
+            '$writing are being written now and are left to that write or to a '
+            'later open';
+        final waiting = [
+          if (busy > 0) held,
+          if (writing > 0) written,
+        ].join('; ');
         final tail = left > 0 ? '; $left could not be moved' : '';
-        final text = _moved == 0 && left == 0 && busy > 0
-            ? 'this store holds objects in an older layout; $held'
+        final text = _moved == 0 && left == 0 && waiting.isNotEmpty
+            ? 'this store holds objects in an older layout; $waiting'
             : 'this store held objects in an older layout; $_moved were moved'
-                  '$tail${busy > 0 ? '; $held' : ''}';
+                  '$tail${waiting.isEmpty ? '' : '; $waiting'}';
         final lockNote = unsafe
             ? '. This backend has no key locks: another instance on this store '
                   'is not kept out while old objects remain, so keep one '
                   'instance open until the store has no old objects'
             : '';
-        _onNotice?.call('$text$lockNote');
+        tell(() => _onNotice?.call('$text$lockNote'));
       }
     }
   }
@@ -415,7 +478,9 @@ final class UpgradeDrain {
 
   /// The drain's work on [key]: a live manifest moves, and a key with only a
   /// removal record is finished. Answers busy when the key's change lock is
-  /// held by another instance, and the key waits for the next run.
+  /// held by another instance, and writing when the object has to move while a
+  /// streamed write of it is open here over a store without conditions; the key
+  /// then waits for the next run.
   Future<Move> _drainKey(String key) async {
     final answer = await _alone.aloneNoWait(key, () => _drainInner(key));
     return answer ?? Move.busy;

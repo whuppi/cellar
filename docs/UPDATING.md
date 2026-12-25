@@ -172,10 +172,11 @@ object store cannot, and stays a plain backend.
    `head`, `list`, `listPage`, `delete`, `deletePrefix` or `copy` sees
    it, and no change of it raises the commit count `OtherWriters` reports.
 4. `delete`, `copyTo` and `moveTo` keep the contract: a delete or move
-   either succeeds and cuts an open engine off, or throws
-   `VolumeInUseError` having changed nothing. They never wait for the
-   engine. `copyTo` and `moveTo` throw `ObjectNotFoundError` for a source
-   with no volume and `KeyConflictError` for a destination that has one;
+   either succeeds, or throws `VolumeInUseError` having changed nothing. They
+   never wait for an engine and do not promise to see one. An engine still open
+   on the old place never touches a volume created later under the old key,
+   since the host never makes the name of the old place again. `copyTo` and `moveTo`
+   throw `ObjectNotFoundError` for a source with no volume and `KeyConflictError` for a destination that has one;
    they reach the destination through `dest` and throw `ArgumentError`
    when it belongs to another kind.
 5. Every step that a crash can cut leaves the old volume or the new one,

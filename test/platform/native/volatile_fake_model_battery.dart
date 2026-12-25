@@ -110,6 +110,26 @@ void registerVolatileFileSystemBattery() {
   }
 
   group('the barrier model', () {
+    test('a flush at strict is a full one: names and bytes are durable, and a '
+        'relaxed one leaves the names pending', () async {
+      for (final level in Durability.values) {
+        final disk = VolatileFileSystem(flushModel: FlushModel.barrier);
+        await disk.createFolder('/d');
+        disk.settle();
+        await disk.writeFile('/d/a', Uint8List.fromList([1, 2, 3, 4]));
+        await disk.flush(files: ['/d/a'], folders: ['/d'], level: level);
+        final whole = [
+          for (final state in disk.crashStates())
+            if ((await state.statFile('/d/a'))?.size == 4) state,
+        ];
+        expect(
+          whole.length == disk.crashStates().length,
+          level == Durability.strict,
+          reason: level.name,
+        );
+      }
+    });
+
     test('a flush makes no byte durable: a state keeps the name and loses the bytes', () async {
       final disk = await _folderDisk(FlushModel.barrier);
       await disk.writeFile('/d/a', _body);

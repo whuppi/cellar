@@ -424,6 +424,12 @@ final class LeftoverSweep {
         ))
           entry,
       ];
+      if (folder == _paths.trashFolder && entries.isNotEmpty) {
+        // An object folder in the trash may come from a delete that stopped
+        // before it flushed its rename. A power cut that lost the rename and
+        // kept a removal below would bring back a part of the folder.
+        await _flusher.foldersInFull({folder});
+      }
       for (final entry in entries) {
         if (_context.isDisposed) return;
         try {

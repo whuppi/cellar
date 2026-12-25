@@ -44,6 +44,12 @@ final class StorePaths {
     return pathOfNames(fsnames.pathOf(key));
   }
 
+  /// The name of a handle's own file for [key], see [fsnames.handleNameOf].
+  String handleNameOf(String key) {
+    keys.validateBackendKey(key);
+    return fsnames.handleNameOf(key);
+  }
+
   /// The path under the bucket of the names [names] (a folder chain, then the
   /// object's own file).
   String pathOfNames(List<String> names) =>
@@ -143,8 +149,9 @@ final class StorePaths {
   /// The folder of the bucket's volumes.
   String get volumesFolder => '$reservedFolder/$volumesFolderName';
 
-  /// Where a delete moves an incarnation, in one rename, before it removes
-  /// it, and where the sweep at open removes what a crash left.
+  /// Where a delete moves a volume's incarnation, and a prefix delete an object
+  /// folder, in one rename before it removes it, and where the sweep at open
+  /// removes what a crash left.
   String get trashFolder => '$reservedFolder/$_trashFolderName';
 
   /// Where a copy fills the new incarnation before it is renamed into place,

@@ -25,16 +25,20 @@ import 'package:meta/meta.dart';
 ///
 /// ## A pass
 ///
-/// A pass walks one bucket once and never holds more than the [maxCandidates]
-/// oldest objects it may evict, and the keys
-/// whose eviction failed in this pass. When the runner knows the bucket's
+/// A pass walks one bucket and holds at most the [maxCandidates]
+/// oldest objects it may evict, the keys whose eviction failed in this pass,
+/// the [maxTouched] keys that changed during the walk, and, with a
+/// `Lifecycle.canEvict`, the heads of the objects it asked about. When the
+/// runner knows the bucket's
 /// size before a walk, the candidates are also only as many as the pass
 /// needs to reach its target. Before it deletes an object it looks at it
 /// again: an object that was rewritten since the walk saw it is kept.
 /// A pass that finds the bucket over its byte limit evicts down to the
 /// target (`Lifecycle.evictTo`), and a walk that leaves the bucket above the
-/// target is followed by another walk. The pass ends when the bucket is at or
-/// under the target, or a whole walk deleted nothing.
+/// target is followed by another walk when it passed over objects that may
+/// still go. The pass ends when the bucket is at or
+/// under the target, when a whole walk deleted nothing, or when eight deletes
+/// in a row failed.
 ///
 /// ## Two numbers per bucket
 ///
@@ -147,8 +151,8 @@ class LifecycleRunner {
   /// [_trustedSource] stops waiting and goes on with what it heard before.
   final Completer<void> _stopped = Completer<void>();
 
-  /// Invoked once per eviction failure. Null = failures are silent
-  /// (still retried next tick).
+  /// Invoked once per failure of an eviction, a pass, a sweep or a saved
+  /// record. Null = failures are silent (still retried next tick).
   final EvictionErrorCallback? onEvictionError;
 
   /// Invoked once per object this runner deleted, before the bucket's own
@@ -196,7 +200,9 @@ class LifecycleRunner {
       (report) => _onReport(bucket, report),
     );
     bucket.writers = scope.otherWriters;
-    scope.writeStamp = () => _time.stampForWrite(bucket);
+    scope
+      ..writeStamp = (() => _time.stampForWrite(bucket))
+      ..agesByStoreDate = _trustedSource == null;
     _buckets[name] = bucket;
     _restartTimer();
   }
@@ -214,7 +220,8 @@ class LifecycleRunner {
   /// The stored bytes of the registered bucket [name] as far as the runner
   /// can tell, else null. Equal to [knownBytes] when that is not null. A
   /// walk that could not settle one deleted key leaves it off by at most that
-  /// key's size. It is null before the first walk, after a report that gives
+  /// key's size. It is null before the first walk when no saved record gave it,
+  /// after a report that gives
   /// no amount, and when the walk that last counted the bucket saw one
   /// arrive. A bucket whose backend reports nothing has none.
   int? estimatedBytes(String name) => _buckets[name]?.estimate;
@@ -275,9 +282,12 @@ class LifecycleRunner {
   /// Loads the saved record of every bucket that keeps one: the marks and the
   /// bytes evicted since their last turn as they were, and the size and the
   /// object count as the runner's estimate only, never as the known total.
-  /// A record that cannot be read or does not parse is treated as absent; the
-  /// bucket starts as if it had none, and a read that fails goes to
-  /// [onEvictionError]. Called by `Cellar.open` after the clears.
+  /// A record that does not parse is treated as absent: the bucket starts as if
+  /// it had none. A read that fails goes to [onEvictionError], and the next
+  /// pass reads the record again; only a store that another instance holds
+  /// ends the open with its error. Then it starts one pass for each bucket with
+  /// a rule, which the open does not wait for. Called by `Cellar.open` after
+  /// the clears.
   Future<void> loadStates() async {
     for (final bucket in _buckets.values.toList()) {
       if (!bucket.keepsState) continue;
@@ -416,7 +426,7 @@ class LifecycleRunner {
   /// Rethrows what fails the pass.
   ///
   /// [fromTimer] is set only by the interval timer; it is the one pass that may
-  /// move the bucket's stamp after a full interval (see `_pass`).
+  /// move the bucket's stamp after a full interval (see [EvictionPass.run]).
   Future<void> evaluate(String name, {bool fromTimer = false}) {
     if (_disposing) return Future<void>.error(_disposed());
     final bucket = _buckets[name];

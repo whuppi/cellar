@@ -145,6 +145,19 @@ String fileNameOf(String segment) {
       : encoded;
 }
 
+/// The name of a file of its own, in a folder of its own, for the object at
+/// [key]: the key's last segment as the caller wrote it, when the rule changes
+/// that segment for letter case only. No other file is in that folder, so no
+/// case of the name can meet another. A segment that the rule changes for any
+/// other reason (a device name, a dot at its end, a character a system refuses)
+/// or whose name is cut into pieces keeps the last name [pathOf] gives it.
+String handleNameOf(String key) {
+  final segment = key.substring(key.lastIndexOf(_keySeparator) + 1);
+  return segment.length <= _maxWholeName && _isKeptAsIs(segment.toLowerCase())
+      ? segment
+      : pathOf(key).last;
+}
+
 /// The folder and file names of [key], in order. The last name is the object's
 /// own file; every name before it is a folder. A record is its own one name.
 ///

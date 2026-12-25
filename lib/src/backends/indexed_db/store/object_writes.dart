@@ -18,6 +18,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
@@ -111,7 +112,7 @@ final class ObjectWrites {
           offset += take;
           if (fill == bodyPartSize) await flushPart();
         }
-        options.onProgress?.call(size, null);
+        tell(() => options.onProgress?.call(size, null));
       }
       if (fill > 0) await flushPart();
       final crc32 = crc == null ? null : Crc32.text(crc.value);

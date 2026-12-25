@@ -11,16 +11,25 @@ import 'package:cellar/src/contract/volume.dart';
 /// it is and rewrites as it goes. Cellar gives a volume a place and a
 /// lifetime and never reads or writes what the engine keeps in it. A volume
 /// key follows the rules of an object's key, and a volume and an object may
-/// have the same key: they are two spaces. No object operation reaches a
-/// volume, and no volume appears in an object listing, a count, a lifecycle
-/// pass or the stored-bytes total.
+/// have the same key: they are two spaces. No operation on one object reaches
+/// a volume, and no volume appears in an object listing, a count, a lifecycle
+/// pass or the stored-bytes total. Of the calls on many objects,
+/// `Cellar.copyPrefix`, `movePrefix`, `moveBucket` and `clearBucket` take the
+/// volumes along, as `Lifecycle.clearOnOpen` does, and `deletePrefix` leaves
+/// them alone.
 ///
-/// **A delete or a move of a volume an engine holds open either succeeds and
-/// cuts that engine off, or throws [VolumeInUseError] having changed nothing.
-/// It never damages a volume and it never waits on the engine.** On every
-/// platform, a delete is exact on safety, and makes no promise about loudness:
-/// an engine whose files are all open already may go on writing into a deleted
-/// volume until it closes them. Close the engine before a delete.
+/// **Close every engine on a volume before you move or delete it**; cellar does
+/// not coordinate with an engine that has the volume's files open. A delete or
+/// a move either succeeds, or throws [VolumeInUseError] having changed nothing,
+/// and it never waits on an engine. Where the system refuses to rename a folder
+/// with an open file, cellar refuses with [VolumeInUseError]. Elsewhere it does
+/// not promise to see the engine. After a move within one filesystem, the files
+/// the engine has open are the volume at its new key, and a file the engine
+/// creates by its old path fails. After a move to another filesystem the engine
+/// writes into files that are gone when it closes, and a volume copied while
+/// the engine wrote may be damaged. After a delete it writes into files that
+/// are gone when it closes. A volume created later under the old key is never
+/// touched by it. See [move] for a database store.
 ///
 /// What a bucket's settings mean for a volume: its location, its backup flag
 /// and the key prefix apply. Its size limit, eviction, durability, encryption,
@@ -42,10 +51,10 @@ final class Volumes {
   /// release. Asking makes the volume, so there is no `exists`.
   ///
   /// [form] is the form a new volume takes, or null for the store's default.
-  /// A key that has a volume answers it whatever [form] says, so a caller
+  /// A key that has a volume answers it in the form it was made in, so a caller
   /// that needs one form checks the answer's type. Ask [forms] first to learn
   /// what this store can host. A form the store cannot host throws
-  /// [CapabilityMissingError].
+  /// [CapabilityMissingError], also for a key that has a volume.
   ///
   /// Throws [ArgumentError] naming the bucket when the bucket is under the
   /// cache root, where the system may delete files one at a time.
@@ -102,10 +111,13 @@ final class Volumes {
           .copyVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
 
   /// Moves the volume at [from] to [to], in [toBucket] when it is given, with
-  /// the errors of [copy]. Where the volume is a folder the destination is a
-  /// new incarnation: an engine still open on the old place is cut off from
-  /// it. Within one bucket of a database store, only the key changes and the
-  /// volume keeps its database; ask `create` again for what the engine opens.
+  /// the errors of [copy]. On the filesystem the destination is a new
+  /// incarnation with a new path, and cellar never makes the old path again. An
+  /// engine that is still open keeps only the files it has open: the doc of
+  /// [Volumes] says what becomes of them. Within one bucket of a
+  /// database store, only the key changes and the
+  /// volume keeps its database or its folder, so an engine that has it open
+  /// goes on; ask `create` again for what the engine opens.
   Future<void> move(
     String from,
     String to, {

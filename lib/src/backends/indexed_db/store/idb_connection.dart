@@ -14,6 +14,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show gateRefusal, mayRead, mayWrite;
 import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
@@ -219,14 +220,21 @@ final class IdbConnection with DisposeGuard {
     final request = runOpenRequest(
       databaseName,
       (opening) => _requestDb(failed, opening),
-      notice: () => onNotice?.call(
-        _repairing
-            ? 'another tab of this application holds the store '
-                  '"$databaseName" open, so its repair waits; this open '
-                  'continues when that tab closes or reloads.'
-            : 'another tab of this application runs an older build and holds '
-                  'the store "$databaseName"; this open continues when that '
-                  'tab closes or reloads.',
+      // The browser's blocked event runs in the root zone, and so does what it
+      // starts: the notice is bound to the zone of this open, where the
+      // application hears a throw of its callback.
+      notice: Zone.current.bindCallback(
+        () => tell(
+          () => onNotice?.call(
+            _repairing
+                ? 'another tab of this application holds the store '
+                      '"$databaseName" open, so its repair waits; this open '
+                      'continues when that tab closes or reloads.'
+                : 'another tab of this application runs an older build and '
+                      'holds the store "$databaseName"; this open continues '
+                      'when that tab closes or reloads.',
+          ),
+        ),
       ),
       heldWait: heldStoreWait,
       clock: clock,

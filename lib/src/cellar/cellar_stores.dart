@@ -20,7 +20,7 @@ import 'package:cellar/src/foundation/callbacks.dart';
 /// The opened buckets of a cellar: how they are opened, asked for by name, and
 /// disposed.
 final class CellarStores {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by `Cellar`, after the parts it works with.
   CellarStores({
     required this._buckets,
     required this.trustedNow,
@@ -56,18 +56,19 @@ final class CellarStores {
   final void Function(String message)? onNotice;
   final String _defaultBucket;
 
-  /// Bucket scopes built by [open]. Null before open, non-null after.
+  /// Bucket scopes built by [open]. Null before open and after dispose.
   Map<String, StorageScope>? _scopes;
 
-  /// Raw backends (pre-encryption), built by [open]. Needed for
-  /// `clearBucket` which bypasses `keyPrefix`.
+  /// Raw backends (pre-encryption), built by [open]. Kept for [dispose], which
+  /// disposes those the cellar built.
   Map<String, StorageBackend>? _rawBackends;
 
   /// The stores encrypted buckets decrypt into for `materialize`, built by
   /// [open] and disposed with the raw backends.
   List<StorageBackend> _plaintextBackends = const [];
 
-  /// Lifecycle runner. Null if no bucket has rules, or before open.
+  /// Lifecycle runner, made by [open] whether a bucket has rules or not. Null
+  /// before open.
   LifecycleRunner? runner;
 
   /// Broadcast sink for [changes]. Closed by [dispose].
@@ -77,14 +78,15 @@ final class CellarStores {
   bool _opened = false;
 
   /// Set in the first synchronous step of [dispose], and never unset: from then
-  /// on the cellar is closed, and every call throws the disposed error.
+  /// on the cellar is closed, and every call that needs it open throws a
+  /// [StateError].
   bool _closing = false;
 
   /// The dispose in flight or done, shared by every [dispose] call.
   Future<void>? _disposing;
 
   /// In-flight [open] call, shared by concurrent callers so backends and
-  /// the lifecycle timer are only ever built once. Reset on failure so a
+  /// the lifecycle timer are only ever built once. Reset when it ends, so a
   /// failed open can be retried.
   Future<void>? _opening;
 

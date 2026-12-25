@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart' show VolumeHost;
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/step_log.dart';
@@ -40,6 +41,22 @@ Map<String, List<int>> _filesOf(Volume volume) {
         entity.path.substring(root.length).replaceAll(r'\', '/'): entity
             .readAsBytesSync(),
   };
+}
+
+/// The real disk, where a volume's folder cannot be renamed to another
+/// volume's place, as between two filesystems.
+final class _TwoFilesystems extends LinuxFileSystemOs {
+  @override
+  Future<void> renameFolder(String fromPath, String toPath) async {
+    if (fromPath.contains('/volumes/') && toPath.contains('/volumes/')) {
+      throw FileSystemException(
+        'cross-device',
+        fromPath,
+        const OSError('Invalid cross-device link', 18),
+      );
+    }
+    return super.renameFolder(fromPath, toPath);
+  }
 }
 
 void registerFileSystemVolumesTests({bool windowsStyle = false}) {
@@ -133,6 +150,65 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
         );
         expect(File('${first.path}/data').existsSync(), isFalse);
       });
+
+      // What the documented limit says of a system that lets a folder with an
+      // open file be renamed. Only the refusal of the rename is modelled for
+      // two filesystems: the folders, the copy and the descriptor are real.
+      for (final (name, otherBucket, crossing) in [
+        ('inside one bucket', false, false),
+        ('into another bucket', true, false),
+        ('to another filesystem', true, true),
+      ]) {
+        test(
+          'an engine that is open during a move $name '
+          '${crossing ? 'writes into a file that is gone' : 'goes on in the '
+                    'moved volume'}, and never into a new volume of the old key',
+          () async {
+            final os = crossing ? _TwoFilesystems() : null;
+            final a = fileSystemBackendWithSeams('${tempDir.path}/a', os: os);
+            final b = fileSystemBackendWithSeams('${tempDir.path}/b', os: os);
+            addTearDown(a.dispose);
+            addTearDown(b.dispose);
+            final from = hostOf(a);
+            final to = otherBucket ? hostOf(b) : from;
+            final old = await from.create('db/a') as VolumeDirectory;
+            await _engineWrites(old, 'data', [1, 2, 3]);
+            final engine = await File('${old.path}/data')
+                .open(mode: FileMode.append);
+
+            await from
+                .moveTo('db/a', to, 'db/b')
+                .boundedStep(_bound, 'the move finishes');
+            await engine.writeFrom([4, 5]);
+            await engine.flush();
+            await engine.close();
+
+            final moved = await to.create('db/b');
+            expect(_filesOf(moved), {
+              '/data': crossing ? [1, 2, 3] : [1, 2, 3, 4, 5],
+            });
+            // An engine makes files by path while it runs, a journal for one:
+            // the old folder is gone, and no later volume has its name.
+            Future<void> expectOldPathGone() async {
+              expect(Directory(old.path).existsSync(), isFalse);
+              await expectLater(
+                File('${old.path}/data-journal').create(),
+                throwsA(isA<FileSystemException>()),
+              );
+            }
+
+            await expectOldPathGone();
+            final fresh = await from.create('db/a') as VolumeDirectory;
+            expect(fresh.path, isNot(old.path));
+            await expectOldPathGone();
+            expect(_filesOf(fresh), isEmpty);
+          },
+          skip: Platform.isWindows
+              ? 'Windows refuses the move while a file is open'
+              : false,
+          timeout: t(20),
+        );
+      }
     });
 
     group('one incarnation', () {

@@ -757,14 +757,28 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   are still there. Each is gone whole, never corrupt. Only `strict`
   promises a returned write survives, and only on the operating systems
   where a flush reaches the media.
-- Apple documents `F_BARRIERFSYNC` by one line in the kernel header
-  (`fsync + issue barrier to drive`). The promise that a rename cannot reach
-  the disk before the data it names rests on that line and on the
-  behavior of the disk, which no test here can observe.
+- Apple documents `F_BARRIERFSYNC` in `man 2 fcntl`: what was flushed with
+  `fsync` before it is "guaranteed to be persisted before any other I/O that
+  would follow the barrier". Its developer page "Reducing disk writes" advises
+  the barrier for an app that needs data persisted "before subsequent
+  operations can proceed". The promise that a rename cannot reach the disk
+  before the data it names rests on these and on the behavior of the disk,
+  which no test here can observe.
+- Windows has no flush of a folder here, so the order of its renames rests on
+  the SDK. In the source of Dart 3.14.0, `File.rename` sets
+  `DWORD flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING;`
+  (`runtime/bin/file_win.cc`) and `Directory.rename` sets
+  `DWORD flags = MOVEFILE_WRITE_THROUGH;` (`runtime/bin/directory_win.cc`),
+  each for `MoveFileExW`. Microsoft documents the flag: "The function does not
+  return until the file is actually moved on the disk."
 - On a filesystem that has no barrier command (FAT, a network share),
-  `relaxed` on Apple platforms is a plain `fsync` there: the call after a
-  failed `F_BARRIERFSYNC` is made on any failure, whatever the error
-  number. A plain `fsync` orders nothing in the disk's cache.
+  `relaxed` on Apple platforms is a plain `fsync` there: the call is made
+  when `F_BARRIERFSYNC` fails with an error number that says it is not
+  supported (`barrierUnsupportedErrnos`). Any other failure fails the flush.
+  A plain `fsync` orders nothing in the disk's cache.
+- `F_FULLFSYNC` exists on HFS, FAT, UDF and APFS alone (`man 2 fcntl`). Where
+  the system refuses it, the full flush of a prefix delete and of the sweep
+  is a flush at the bucket's level at `relaxed`, and fails at `strict`.
 - `strict` fails rather than promise what the disk cannot do: a failed
   `F_FULLFSYNC` fails the flush, and the message says the disk could not
   make the write durable to the `strict` level and names the path.
@@ -847,7 +861,30 @@ its sidecar would be an object that lost its metadata, so the body goes
 first. `deletePrefix` removes the loose files it finds in two phases, every
 body and then every sidecar, with one flush of each folder after each
 phase, so the cost is two flushes per folder however many objects it
-removes. A prefix that ends with `/` removes a folder in one step.
+removes. A folder that the prefix covers whole goes in one rename into
+`.cellar/trash`. When all such folders are there, one flush of the trash and of
+the folders that held them makes the renames durable, in full at both levels
+(`StoreFlush.foldersInFull`), and only then are they deleted: one full flush per
+call, however many folders it takes. A power cut leaves each folder with every
+object whole, or removes it. The sweep removes what a cut leaves in the trash,
+after a full flush of its own, since a delete that was killed may not have
+flushed its rename. Two cases take a folder's files one by one, in the two
+phases above: a rename the system refuses (Windows, while a file in the folder
+is open), and a store that still holds names an earlier build wrote, whose
+folder can lie in two folders on the disk.
+
+What keeps a sidecar's removal from reaching the disk before its body's, in
+`delete`, for loose files and in those two cases:
+
+| System | Call between the two removals |
+|---|---|
+| Linux, Android | `fsync` of the folder, at both levels |
+| macOS, iOS | `fcntl` on the folder: `F_BARRIERFSYNC` at `relaxed`, `F_FULLFSYNC` at `strict` |
+| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused, the file is deleted directly, with no write-through |
+| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds: a power cut can leave an object without its metadata, or leave a deleted folder in place |
+
+Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
+`test/platform/native/names_rung_battery.dart`.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
@@ -959,7 +996,9 @@ the process ends.
 instance does: the queue and the clock still run in the process. The first
 commit tells the `onNotice` callback of the constructor once. No write fails
 because a lock is missing; instances on such a filesystem are not coordinated with
-each other. `Cellar` passes no callback. The browser is still one process.
+each other. `Cellar(name:)` passes its own `onNotice` to every backend it
+builds; a backend given to `Cellar.withBackends` keeps the one it was built
+with. The browser is still one process.
 
 Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
@@ -1168,8 +1207,10 @@ starts without holding the open.
 **Without Web Locks** (a page that is not a secure context, or an old browser)
 `IndexedDbBackend` coordinates one instance and nothing else, and tells
 `onNotice` once that two tabs on that store are not coordinated. The generation
-sweep walks and deletes nothing; the only generations removed are this
-instance's own replaced or deleted ones, under its own `_leases` check. A
+sweep walks and deletes nothing. A change of this page that un-names a
+generation removes its parts in the same transaction, or, when the page still
+reads it, at the release of the last read. A part that no record ever named may
+be another tab's unfinished write, and stays. A
 copy's tombstone is left alone until it is a day old, and a second tab's
 writer or reader is not seen.
 
@@ -1254,7 +1295,7 @@ sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
 
 A fifth name belongs to cellar on the filesystem: the folder `.cellar` at the
 root of a bucket, which holds the lock files and the clock (**The commit
-lock**), the volumes, their trash and staging, and the handles of
+lock**), the volumes, their staging, the trash, and the handles of
 `materialize`. No key can lie in it, for the same reason, and no walk, listing,
 count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
 and its files in place. Held by
@@ -1992,7 +2033,7 @@ law for every converter.
 |---|---|---|
 | F1 | Every record is a map of named fields; a binary form begins with a mark and a version byte. | `frozen: what lands on disk` (sidecar, part-store record, format marks), the IndexedDB objects row field-name pin, the format-rules guard |
 | F2 | Add only: a new field is optional and has a stated meaning when absent; a field's meaning and type never change; a name is never reused. | the F3 laws, the pinned stored names, the fixture lock |
-| F3 | Code that changes a record in place keeps the fields it does not know; a write over a key starts with none, a copy of an object starts with none, and a move carries the source's own (a format mark keeps `born` and its unknown fields). A volume row keeps its fields through a copy too, since a volume is copied whole: a field of the row must be true of any byte copy of the volume. Tombstones are only written and deleted; no build reads a field of one. | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
+| F3 | Code that changes a record in place keeps the fields it does not know; a write over a key starts with none, a copy of an object starts with none, and a move carries the source's own (a format mark keeps `born` and its unknown fields). A field inside a sidecar's `body` goes with that identity: it is kept while the body's size and time are unchanged, and it goes with the old identity when they change. A `previous` entry keeps its fields while it is there, and `replaceMetadata`, a stamp and a move drop or replace the entry whole. A volume row keeps its fields through a copy too, since a volume is copied whole: a field of the row must be true of any byte copy of the volume. Tombstones are only written and deleted; no build reads a field of one. | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
 | F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the encryption header carries its sizes and chunk size |
 | F5 | A new layout gets a new space; an old space is never written again, except to remove from it: the removal record (`cellar.removed`, written over a key's own old manifest), and a write of a key of an old reserved shape or of one that cannot move, which stay in the old layout. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
 | F6 | Cellar's own names live in a reserved space: the `cellar.` prefix for metadata, the `.cellar` reserved folder for files, the `reserved` IndexedDB store for rows that are not objects or parts. | the format-rules guard: reserved metadata names begin `cellar.` (or are the frozen 1.0.0 pair `encrypted`, `originalSize`) and are spelled only in `reserved_metadata.dart`; `reservedFolderName` is `.cellar`; the S3 guard keeps the names outside a reserved space closed |
@@ -2212,11 +2253,19 @@ generations; a crash before that step leaves the source whole and an orphan
 generation that the sweep removes, and after it the destination only. In a
 part-store engine a move writes the destination record naming the same parts
 generation and deletes the source record, copying no part. A move that
-re-encrypts (two different keys) writes new bytes and takes a new time.
+re-encrypts (two different keys) writes new bytes and takes a new
+`lastModified`; it keeps the object's age, as every move does.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
 offers one, and copies then deletes the source when not; both go through the
 scope's error wrapper, and `Cellar.move` announces the same keys either way.
+A move that copies or re-encrypts gives the destination the source's age stamp;
+an object with no stamp ages from its store date, which new bytes do not keep,
+so the destination gets that date as its stamp. With a trusted source such an
+object has no age yet: after the move it ages from the first trusted time it is
+given, at the move or at a later pass, and never from its store date. The scope
+hands this rule to the encryption layer's mover (`AgeKeepingMover`), which knows
+when it re-encrypts and stamps in that commit, so no move reads a head for it.
 `ObjectMover`'s promise: afterwards the destination holds the object with its
 content type, metadata and last-modified time and the source holds none (a move
 writes no bytes, so the time the object was written stays, as it does for a
@@ -2231,7 +2280,7 @@ and the same key on both sides are the inner backend's move, since the
 ciphertext does not depend on the storage key; exactly one resolved key throws
 `EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
 into the destination and then delete the source; that move writes new bytes,
-so it is the one move that takes a new time. Held by the "the mover
+so it is the one move that takes a new `lastModified`. Held by the "the mover
    capability" group of `move_law.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
 result whether the stack renames or copies), the "move key-resolution matrix"
@@ -2647,12 +2696,20 @@ small object and not the backend, since the backend's `delete` is an object's.
 of what it wraps, the same object, or null when that has none. `StorageScope`
 throws `CapabilityMissingError` for `volumes` on a null.
 
-**The contract, on every platform.** A delete or move of a volume an engine
-holds open either succeeds and cuts that engine off, or throws
-`VolumeInUseError` having changed nothing. It never damages a volume, and it
-never waits on the engine. It is exact on safety, and it makes no promise about loudness:
-an engine with every file already open may go on writing into a deleted
-volume until it closes them.
+**The contract.** A delete or move of a volume either succeeds, or throws
+`VolumeInUseError` having changed nothing. It never waits on an engine. Close
+every engine on a volume before you move or delete it; cellar does not
+coordinate with an engine that has the volume's files open. On Windows cellar
+refuses with `VolumeInUseError` while a file of the volume is open. On other
+systems it does not promise to see the engine. After a move within one
+filesystem, the files the engine has open are the volume at its new key, and a
+file the engine creates by its old path fails. After a move to another
+filesystem the engine writes into files that are gone when it closes, and a
+volume copied while the engine wrote may be damaged. After a delete it writes
+into files that are gone when it closes. A volume created later under the old
+key is never touched by it. What carries that last promise is the folder's name:
+each volume, and each move, gets a new random one, so cellar never makes the old
+name again.
 
 **Fencing by incarnation.** Each time a volume comes into being it gets a
 random incarnation id (16 hex digits from `Random.secure()`), which is part of
@@ -2746,9 +2803,11 @@ The one place the two backends genuinely differ.
 
 Rules that follow from the table:
 
-- **Close the engine before deleting its volume.** On Windows an open file
-  makes the delete throw. On POSIX the engine's open files keep working on a
-  folder that is gone from the volume space. On web the browser deletes the
+- **Close the engine before deleting or moving its volume.** On Windows an open
+  file makes the call throw. On POSIX the engine's open files stay open: after a
+  delete, or a move to another filesystem, they are gone when the engine closes
+  them, and after a move within one filesystem they are in the moved volume. A
+  file it creates by its old path fails. On web the browser deletes the
   database when the last connection closes, and a tab that closes first leaves
   a tombstone for the next sweep.
 - **`size` on web is a byte count, not the engine's notion of file size.** It
@@ -2915,7 +2974,8 @@ offers no `ageStamps` keeps none and ages by `lastModified`. With a
 `trustedNow`, a write is stamped with the source's latest answer plus the
 monotonic time since it came, or gets no stamp when the source has not
 answered in this run; a pass that has an answer T stamps an object with no
-stamp, or with a stamp later than T, with T and keeps it in that pass; a pass
+stamp, or with a stamp later than T, with T and keeps it in that pass; a stamp
+written while the cellar had no `trustedNow` is believed as it is; a pass
 with no answer leaves such an object alone; and `lastModified` is never read
 for age. Without a trusted source the
 bucket's record keeps `believed`, the highest time any pass has used as
@@ -3080,9 +3140,11 @@ it, and its bytes stay counted, so newer objects are evicted in its place; a
 pass in which every candidate fails ends after one walk. `canEvict` is asked
 before an object becomes a candidate or is evicted for age; a kept object
 still counts toward the limit, so a bucket whose objects all stay ends over
-the limit without an error, and a `canEvict` that throws fails the pass. A
-callback that throws is reported with the object's key and does not stop the
-pass. Held by the "the walk", "bounded memory and order" and "Lifecycle
+the limit without an error. A `canEvict` that throws, or gives no answer within
+three seconds, keeps its object, and the error goes to `onEvictionError` with
+the object's key. An `onEvicted` or an `onEvictionError` that throws fails
+nothing: the error goes once to the zone's uncaught-error handler, and the pass
+goes on. Held by the "the walk", "bounded memory and order" and "Lifecycle
 callbacks" groups of the lifecycle battery, which run over the in-memory
 backend, `PartStoreBackend` over `MemoryPartStore` and the encrypted layer.
 
@@ -3159,8 +3221,17 @@ the bucket then starts without one. `StorageScope.readState` and `writeState`
 are the only ways to it, and the write is unencrypted: it holds no object's
 bytes and no key. Its content is JSON, `{"v":1,"bits":N,"current":"<base64>",
 "previous":"<base64>","turnBytes":N,"estimate":N or null,"objects":N or
-null}`; a record that does not parse, holds another `v`, or gives sets that
-are not `bits` bits is ignored and replaced by the next save.
+null,"lastPassAt":N or null,"witnessed":true or false,"believed":N or null}`; a
+record that does not parse, or gives sets that are not `bits` bits, is ignored
+and replaced by the next save, and one with a higher `v` is ignored and left as
+it is.
+
+A field added to a bucket's record at `v: 1` must be one whose absence means a
+later deletion, never an earlier one, because a build that does not know the
+field drops it when it rewrites the record; a field whose absence could delete
+earlier needs a higher `v`, which older builds leave untouched and do not use.
+Held by the "a field a later build adds to the bucket's record" group of
+`test/batteries/later_minor_cellar_state_battery.dart`.
 
 `Cellar.open` loads it for each bucket that keeps one: the marks and
 `turnBytes` as they were, and `estimate` and `objects` as the runner's
@@ -3235,7 +3306,9 @@ whose `capabilities.materializer` is null (the in-memory backend, a
 
 On the filesystem a handle lives at `.cellar/handles/<instance>/<n>/<name>`:
 one instance folder per backend object, one folder per handle, the key's last
-segment as the name. A shared handle is a hard link; `privateCopy: true` is a
+segment as the name, letter case included, since no other file is in the
+folder. A segment the name rule changes for another reason (a device name, a dot
+at its end, a name cut into pieces) keeps its stored name. A shared handle is a hard link; `privateCopy: true` is a
 copy there. Neither takes a lock: a link names the old file or the new one,
 each whole. An instance folder is named by its object's owner (see Owners in
 the file system's leftovers), and the sweep of another object removes it, with
@@ -3326,8 +3399,11 @@ bucket:)` re-reads for itself. A lifecycle pass announces each key it
 evicted, on the timer's tick as well as `runLifecycle()`, so a pass
 that deletes nothing wakes nobody; the volume operations announce nothing,
 since a volume is no object and the facade never writes what an engine keeps
-there. A `deletePrefix`, `clearBucket` or `clearOnOpen` announces its prefix as
-before.
+there. A `deletePrefix` or `clearBucket` announces its prefix; `clearOnOpen` runs
+before the cellar is open and announces nothing. A call that fails announces the events of its success when one of its
+changes was made, or may have been: `ChangeSteps` (`cellar_change.dart`) follows
+each commit of the call, so a refusal at the first object of a `movePrefix`
+announces nothing and the same refusal at the second announces both prefixes.
 
 Intentionally NOT in the facade: per-key TTL (design key names so
 eviction can target by prefix), user-visible file storage (device_io's

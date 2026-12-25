@@ -100,7 +100,8 @@ final class ObjectPairs {
   /// flushed, renamed over, and [folders] flushed: the leaf for a body's
   /// commit, the chain for a metadata change. The temp joins [temps] so
   /// a failure can remove it. When [bodyTemp] is given it is flushed in the
-  /// same call as the sidecar's temp.
+  /// same call as the sidecar's temp. When [modified] is given the sidecar has
+  /// that time from the moment it is in place.
   Future<void> commitSidecar(
     MayChange change,
     String sidecarPath,
@@ -108,11 +109,13 @@ final class ObjectPairs {
     List<String> temps, {
     String? bodyTemp,
     required List<String> folders,
+    DateTime? modified,
   }) async {
     await _owners.take();
     final temp = _owners.tempBeside(sidecarPath);
     temps.add(temp);
     await change.os.writeFile(temp, Uint8List.fromList(sidecar.encode()));
+    if (modified != null) await change.os.setModified(temp, modified);
     // The body temp and the sidecar temp must both be on disk before either
     // rename publishes them; one flush carries both so Windows spends one
     // device flush on the pair.
@@ -144,11 +147,21 @@ final class ObjectPairs {
   }
 
   /// What a sidecar names a body with [facts] by.
-  BodyIdentity identityOf(FileFacts facts, {int? crc32}) => BodyIdentity(
-    size: facts.size,
-    modified: facts.modified.microsecondsSinceEpoch,
-    crc32: crc32,
-  );
+  ///
+  /// [was] is the identity the body had in the record this one replaces. While
+  /// it names the same body, by size and time, the fields of it that this build
+  /// does not know are kept; for another body they go with it.
+  BodyIdentity identityOf(FileFacts facts, {int? crc32, BodyIdentity? was}) {
+    final modified = facts.modified.microsecondsSinceEpoch;
+    return BodyIdentity(
+      size: facts.size,
+      modified: modified,
+      crc32: crc32,
+      carried: was != null && was.matches(facts.size, modified)
+          ? was.carried
+          : Carried.none,
+    );
+  }
 
   /// The CRC-32 the committed bytes of [entry]'s body have, whatever time the
   /// disk now gives that body. It answers "which checksum did the commit that

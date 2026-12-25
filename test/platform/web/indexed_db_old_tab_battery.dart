@@ -20,6 +20,7 @@ import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/fake_encryptor.dart';
+import '../../harness/heard_by_zone.dart';
 import '../../harness/real_time.dart';
 import '../../harness/sha256.dart';
 import '../../harness/step_log.dart';
@@ -840,6 +841,40 @@ void runIndexedDbOldTabBattery() {
         expect(notices, 1);
       },
     );
+
+    test('a notice of a held store that throws goes to the zone once, and the '
+        'open ends when the tab lets go', () async {
+      final name = 'cellar_old_tab_held_throws_${_databases++}';
+      final tab = await OldTabStandIn.open(name);
+      addTearDown(tab.terminate);
+      final heard = await heardByZone(() async {
+        final backend = IndexedDbBackend(
+          databaseName: name,
+          onNotice: heldNotice(() => throw StateError('held')),
+        );
+        addTearDown(backend.dispose);
+        final read = backend.exists('missing');
+        await givenTime(
+          const Duration(milliseconds: 1500),
+          stays: 'the open of the held store is still pending',
+        );
+        expect(
+          backend.capabilities.storeAccess!.access,
+          StoreAccess.heldByOlderBuild,
+        );
+        await tab.close();
+        expect(
+          await read.boundedStep(
+            const Duration(seconds: 20),
+            'the read finishes once the 1.0.0 tab lets go',
+          ),
+          isFalse,
+        );
+      });
+      expect(heard, [
+        isA<StateError>().having((error) => error.message, 'message', 'held'),
+      ]);
+    });
 
     test('a store nobody holds is never reported held', () async {
       final name = 'cellar_old_tab_fast_${_databases++}';

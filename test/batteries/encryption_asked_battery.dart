@@ -361,6 +361,122 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
       }
     });
 
+    group('what a refused transfer announces', () {
+      Future<(Cellar, List<CellarChange>)> open(
+        StorageBackend a,
+        StorageBackend b,
+      ) async {
+        final cellar = Cellar.withBackends({
+          'a': a,
+          'b': b,
+        }, defaultBucket: 'a');
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        return (cellar, <CellarChange>[]);
+      }
+
+      final bulk = <String, Future<void> Function(Cellar)>{
+        'copyPrefix': (c) => c.copyPrefix('p/', 'p/', toBucket: 'b'),
+        'movePrefix': (c) => c.movePrefix('p/', 'p/', toBucket: 'b'),
+        'moveBucket': (c) => c.moveBucket(fromBucket: 'a', toBucket: 'b'),
+      };
+      final every = <String, Future<void> Function(Cellar)>{
+        'copy': (c) => c.copy('p/5', 'p/5', toBucket: 'b'),
+        'move': (c) => c.move('p/5', 'p/5', toBucket: 'b'),
+        ...bulk,
+      };
+
+      for (final hasLayer in [false, true]) {
+        final why = hasLayer
+            ? 'its key resolver has no key'
+            : 'it has no layer';
+        StorageBackend destination() => hasLayer
+            ? layer(bare().backend, resolver: const _KeyResolverBut('p/5'))
+            : bare().backend;
+        final refusal = hasLayer ? _noKey('p/5') : _noEncryption('p/5');
+
+        for (final MapEntry(key: name, value: run) in bulk.entries) {
+          test('$name that ends at its fifth object, since $why, announces the '
+              'four before it', () async {
+            final (cellar, heard) = await open(
+              layer(bare().backend),
+              destination(),
+            );
+            for (var i = 1; i <= 5; i++) {
+              await cellar.write('p/$i', _bytes('$i'), encrypt: i == 5);
+            }
+            final subscription = cellar.changes.listen(heard.add);
+            addTearDown(subscription.cancel);
+
+            await expectLater(run(cellar), throwsA(refusal));
+
+            final announced = await announcedSoFar(cellar, heard);
+            for (var i = 1; i <= 4; i++) {
+              expect(await cellar.exists('p/$i', bucket: 'b'), isTrue);
+              expect(
+                announced.where((c) => c.touches('p/$i', bucket: 'b')),
+                hasLength(1),
+                reason: 'p/$i was stored before the call failed',
+              );
+            }
+            expect(await cellar.exists('p/5', bucket: 'b'), isFalse);
+            expect(await cellar.read('p/5'), _bytes('5'));
+          }, timeout: t(15));
+        }
+
+        for (final MapEntry(key: name, value: run) in every.entries) {
+          test('$name that is refused at its first object, since $why, '
+              'announces nothing', () async {
+            final (cellar, heard) = await open(
+              layer(bare().backend),
+              destination(),
+            );
+            await cellar.write('p/5', _bytes('5'), encrypt: true);
+            final subscription = cellar.changes.listen(heard.add);
+            addTearDown(subscription.cancel);
+
+            await expectLater(run(cellar), throwsA(refusal));
+
+            expect(await announcedSoFar(cellar, heard), isEmpty);
+          }, timeout: t(15));
+        }
+      }
+
+      for (final moves in [false, true]) {
+        final name = moves ? 'movePrefix' : 'copyPrefix';
+        test('$name inside one bucket that ends at a fifth key with no '
+            'encryption key announces the four before it', () async {
+          final (cellar, heard) = await open(
+            layer(bare().backend, resolver: const _KeyResolverBut('q/5')),
+            bare().backend,
+          );
+          for (var i = 1; i <= 5; i++) {
+            await cellar.write('p/$i', _bytes('$i'), encrypt: true);
+          }
+          final subscription = cellar.changes.listen(heard.add);
+          addTearDown(subscription.cancel);
+
+          await expectLater(
+            moves
+                ? cellar.movePrefix('p/', 'q/')
+                : cellar.copyPrefix('p/', 'q/'),
+            throwsA(_noKey('q/5')),
+          );
+
+          final announced = await announcedSoFar(cellar, heard);
+          for (var i = 1; i <= 4; i++) {
+            expect(await cellar.read('q/$i'), _bytes('$i'));
+            expect(
+              announced.where((c) => c.touches('q/$i', bucket: 'a')),
+              hasLength(1),
+            );
+          }
+          expect(await cellar.exists('q/5'), isFalse);
+          expect(await cellar.read('p/5'), _bytes('5'));
+        }, timeout: t(15));
+      }
+    });
+
     for (final moves in [false, true]) {
       final name = moves ? 'move' : 'copy';
       test('$name with ifAbsent inside one bucket keeps an encrypted object '

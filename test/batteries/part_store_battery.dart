@@ -708,6 +708,186 @@ void runPartStoreBattery() {
       expect(after.agedFrom, stamp);
     });
 
+    group('a record keeps room for an age stamp', () {
+      const limit = 420;
+      final stamp = DateTime.utc(2024, 5, 6);
+      late ForwardingPartStore small;
+      late PartStoreBackend tight;
+
+      setUp(() {
+        small = ForwardingPartStore.memory(maxValueBytes: limit);
+        tight = PartStoreBackend(store: small);
+        addTearDown(tight.dispose);
+      });
+
+      Map<String, String> metadata(int length) => {'m': 'x' * length};
+
+      /// The longest metadata [accept] takes: one character more is a
+      /// `WriteError`.
+      Future<int> longest(Future<void> Function(int length) accept) async {
+        for (var length = 1; length < limit; length++) {
+          try {
+            await accept(length);
+          } on WriteError {
+            return length - 1;
+          }
+        }
+        fail('no metadata was refused');
+      }
+
+      Future<void> expectStamped(String key) async {
+        final etag = (await tight.head(key))!.etag!;
+        await tight.stamp(key, agedFrom: stamp, ifMatch: etag);
+        expect((await tight.head(key))!.agedFrom, stamp);
+        expect(small.memory.largestValue, lessThanOrEqualTo(limit));
+      }
+
+      final body = seq(40000);
+      final writes = <String, Future<void> Function(String key, int length)>{
+        'write': (key, length) =>
+            tight.write(key, body, WriteOptions(metadata: metadata(length))),
+        'writeStream': (key, length) => tight.writeStream(
+          key,
+          Stream.value(body),
+          WriteOptions(metadata: metadata(length)),
+        ),
+      };
+      for (final MapEntry(key: name, value: write) in writes.entries) {
+        test('a $name with no room for one is refused and stores nothing; one '
+            'character less is written, and stamped', () async {
+          final most = await longest((length) => write('probe', length));
+          await tight.deletePrefix('');
+          await expectLater(
+            write('a', most + 1),
+            throwsA(isA<WriteError>().having((e) => e.key, 'key', 'a')),
+          );
+          expect(await tight.exists('a'), isFalse);
+          expect(small.memory.partCount, 0);
+          await write('a', most);
+          await expectStamped('a');
+        });
+      }
+
+      test('a metadata change with no room for one is refused and changes '
+          'nothing; one character less is made, and stamped', () async {
+        await tight.write('a', body);
+        final most = await longest(
+          (length) => tight.replaceMetadata('a', metadata: metadata(length)),
+        );
+        expect((await tight.head('a'))!.metadata, metadata(most));
+        await expectStamped('a');
+      });
+
+      test('the largest object is stamped, moved, stamped again and moved '
+          'back', () async {
+        await longest((length) => writes['write']!('a', length));
+        await expectStamped('a');
+        await tight.move('a', 'b');
+        await expectStamped('b');
+        await tight.move('b', 'a');
+        await expectStamped('a');
+      });
+
+      test('the largest object of an instance with checksums is copied by one '
+          'without, changed, stamped and moved', () async {
+        final summing = PartStoreBackend(store: small, checksum: true);
+        addTearDown(summing.dispose);
+        final most = await longest(
+          (length) => summing.write(
+            'a',
+            body,
+            WriteOptions(metadata: metadata(length)),
+          ),
+        );
+        final narrow = PartStoreBackend(store: small, partSize: 7);
+        addTearDown(narrow.dispose);
+        await narrow.copy('a', 'b');
+        await narrow.replaceMetadata('b', metadata: metadata(most));
+        expect((await tight.head('b'))!.metadata, metadata(most));
+        await expectStamped('b');
+        await narrow.move('b', 'c');
+        await expectStamped('c');
+      });
+
+      test(
+        'a write that carries a stamp is refused before a part is put',
+        () async {
+          final most = await longest((length) => writes['write']!('a', length));
+          await tight.deletePrefix('');
+          final parts = small.memory.partPuts;
+          for (final write in [
+            (WriteOptions options) => tight.write('a', body, options),
+            (WriteOptions options) =>
+                tight.writeStream('a', Stream.value(body), options),
+          ]) {
+            await expectLater(
+              write(
+                WriteOptions(metadata: metadata(most + 1), agedFrom: stamp),
+              ),
+              throwsA(isA<WriteError>()),
+            );
+          }
+          expect(small.memory.partPuts, parts);
+          await tight.write(
+            'a',
+            body,
+            WriteOptions(metadata: metadata(most), agedFrom: stamp),
+          );
+          expect((await tight.head('a'))!.agedFrom, stamp);
+        },
+      );
+
+      test('the room kept for a later version is 64 bytes beyond every field '
+          'this one writes', () async {
+        final most = await longest((length) => writes['write']!('a', length));
+        await expectStamped('a');
+        await tight.move('a', 'b');
+        await expectStamped('b');
+        final record = (await small.readRecord('b'))!;
+        // The room of a checksum, which this instance does not write, is there
+        // besides.
+        expect(record.value.length + 64 + 19, lessThanOrEqualTo(limit));
+        printOnFailure('$most characters of metadata at $limit bytes');
+      });
+
+      test('a copy of a record with no room for one is refused before a part '
+          'is put', () async {
+        await tight.write('a', body);
+        final record = (await small.readRecord('a'))!;
+        final known = (jsonDecode(utf8.decode(record.value)) as Map)
+            .cast<String, Object?>();
+        Uint8List of(int length) => Uint8List.fromList(
+          utf8.encode(jsonEncode({...known, 'metadata': metadata(length)})),
+        );
+        await small.writeRecord('a', of(limit - of(0).length));
+        final parts = small.memory.partPuts;
+        await expectLater(tight.copy('a', 'b'), throwsA(isA<WriteError>()));
+        expect(await tight.exists('b'), isFalse);
+        expect(small.memory.partPuts, parts);
+      });
+
+      test('a stamp of a record that a later build filled is a WriteError and '
+          'changes nothing', () async {
+        await tight.write('a', body);
+        final record = (await small.readRecord('a'))!;
+        final known = (jsonDecode(utf8.decode(record.value)) as Map)
+            .cast<String, Object?>();
+        Uint8List of(int length) => Uint8List.fromList(
+          utf8.encode(jsonEncode({...known, 'laterField': 'y' * length})),
+        );
+        await small.writeRecord('a', of(limit - of(0).length));
+        final before = (await tight.head('a'))!;
+        await expectLater(
+          tight.stamp('a', agedFrom: stamp, ifMatch: before.etag!),
+          throwsA(isA<WriteError>().having((e) => e.key, 'key', 'a')),
+        );
+        final after = (await tight.head('a'))!;
+        expect(after.agedFrom, isNull);
+        expect(after.etag, before.etag);
+        expect(small.memory.largestValue, lessThanOrEqualTo(limit));
+      });
+    });
+
     test('a restamped record reports its new written time at once', () async {
       await backend.write('a', seq(10));
       final when = DateTime.utc(2020, 1, 2, 3, 4, 5);

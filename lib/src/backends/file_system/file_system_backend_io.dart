@@ -94,10 +94,11 @@ import 'package:meta/meta.dart';
 ///
 /// [materialize] makes a hard link of the object's file, or a copy with
 /// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one
-/// instance folder per backend object, one folder per handle, and the name that
-/// the key's last segment has on the disk. A delete or a write of the key does
-/// not wait for a program that reads the handle, and the handle keeps the bytes
-/// it had; `dispose` removes the link.
+/// instance folder per backend object, one folder per handle, and the key's last
+/// segment as the name. A segment that the store's name rule changes for more
+/// than its letter case (a device name, a dot at its end) keeps its stored name.
+/// A delete or a write of the key does not wait for a program that reads the
+/// handle, and the handle keeps the bytes it had; `dispose` removes the link.
 ///
 /// Each instance keeps its handles in a folder named by its owner. The [sweep]
 /// of another instance removes that folder, with its links, once the owner's
@@ -169,7 +170,8 @@ final class FileSystemBackend
   /// reclaim it to free space; [capabilities].persistence answers `bestEffort`
   /// only when the system cleans that place file by file. [onNotice] hears,
   /// once, that the filesystem has no file locks, so instances on it are not
-  /// coordinated with each other.
+  /// coordinated with each other. A throw of [onNotice] goes once to the zone's
+  /// uncaught-error handler and fails nothing.
   FileSystemBackend(
     String baseDir, {
     bool excludeFromBackup = false,
@@ -265,6 +267,7 @@ final class FileSystemBackend
     );
     _handles = Handles(
       context: context,
+      failures: failures,
       gate: gate,
       opening: opening,
       owners: owners,
@@ -273,6 +276,7 @@ final class FileSystemBackend
     );
     final listing = _listing = ObjectListing(
       context: context,
+      failures: failures,
       gate: gate,
       opening: opening,
       pairs: pairs,
@@ -614,9 +618,9 @@ final class FileSystemBackend
   /// nothing. Conditional on [ifMatch]: a missing object or another etag is a
   /// [PreconditionFailedError] and changes nothing.
   ///
-  /// For an object with no rev, the sidecar's own modification time is put back
-  /// as it was (the epoch when the object had no sidecar), so it keeps the weak
-  /// etag it had before the stamp.
+  /// For an object with no rev, or one whose body was changed from outside, the
+  /// sidecar keeps its own modification time (the epoch when the object had no
+  /// sidecar), so the object keeps the weak etag it had before the stamp.
   @override
   Future<void> stamp(
     String key, {
@@ -641,9 +645,8 @@ final class FileSystemBackend
     bool privateCopy = false,
   }) => _handles.materialize(key, decrypt: decrypt, privateCopy: privateCopy);
 
-  /// Makes a handle of [stream] in a new folder of the handles folder, with the
-  /// name that the key's last segment has on the disk. A stream that fails
-  /// leaves no file.
+  /// Makes a handle of [stream] in a new folder of the handles folder, named as
+  /// [materialize] names one. A stream that fails leaves no file.
   @override
   Future<MaterializedFile> materializeStream(
     Stream<List<int>> stream, {
@@ -685,8 +688,13 @@ final class FileSystemBackend
     _stopped = true;
     // A handle outlives this backend: the owner stays while one is live, and
     // the last handle's release gives it up (see _uncountHandle).
-    if (_handles.live == 0) await _owners.giveUp(keepFile: !idle);
-    await helperIsolate.release();
+    try {
+      if (_handles.live == 0) {
+        await _failures.write('', () => _owners.giveUp(keepFile: !idle));
+      }
+    } finally {
+      await helperIsolate.release();
+    }
   }
 }
 

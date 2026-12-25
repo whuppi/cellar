@@ -21,8 +21,11 @@ import 'package:cellar/src/contract/errors.dart'
         IncompatibleStoreError,
         ObjectNotFoundError,
         WriteError;
+import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
+import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:test/test.dart';
 
+import '../../harness/fake_encryptor.dart';
 import '../../harness/volatile_file_system.dart';
 
 const String _mark = '/store/.cellar/$formatMarkName';
@@ -457,13 +460,95 @@ void registerFileSystemMigrationsTests() {
       await disk.writeFile(
         _mark,
         Uint8List.fromList(
-          utf8.encode(jsonEncode({'v': 2, 'born': 1, 'future': 'keep'})),
+          utf8.encode(
+            jsonEncode({'v': 1, 'born': 1, 'minor': 3, 'future': 'keep'}),
+          ),
         ),
       );
       final writer = fileSystemBackendWithSeams('/store', os: disk);
       await writer.write('k', _bytes(3));
       await writer.dispose();
-      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1, 'future': 'keep'});
+      expect(await _markOf(disk, _mark), {
+        'v': 2,
+        'born': 1,
+        'minor': 3,
+        'future': 'keep',
+      });
+    });
+
+    for (final name in ['aA', 'con']) {
+      test('an upgrade that renames $name keeps what the store was: born 1, '
+          'and the minor and unknown fields of an older mark', () async {
+        for (final (mark, expected) in [
+          (null, {'v': 2, 'born': 1, 'minor': 0}),
+          (
+            {'v': 1, 'born': 1, 'minor': 3, 'future': 'keep'},
+            {'v': 2, 'born': 1, 'minor': 3, 'future': 'keep'},
+          ),
+        ]) {
+          final disk = VolatileFileSystem();
+          await disk.createFolder('/store');
+          if (mark != null) {
+            await disk.createFolder('/store/.cellar');
+            await disk.writeFile(
+              _mark,
+              Uint8List.fromList(utf8.encode(jsonEncode(mark))),
+            );
+          }
+          await disk.writeFile('/store/$name', _bytes(3));
+
+          final backend = fileSystemBackendWithSeams('/store', os: disk);
+          expect(await backend.read(name), _bytes(3));
+          await backend.dispose();
+
+          expect(await disk.fileExists('/store/$name'), isFalse);
+          expect(await _markOf(disk, _mark), expected);
+        }
+      });
+    }
+
+    test('an encrypted 1.0.0 object under a name the upgrade renames reads as '
+        'plaintext', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      final encryptor = FakeEncryptor();
+      await disk.writeFile(
+        '/store/aA',
+        await encryptor.encryptBytes(_bytes(9), 'k'),
+      );
+      await disk.writeFile(
+        '/store/aA.meta.json',
+        Uint8List.fromList(
+          utf8.encode(
+            jsonEncode({
+              'contentType': 'c/t',
+              'metadata': {'encrypted': 'true', 'originalSize': '9'},
+            }),
+          ),
+        ),
+      );
+      final inner = fileSystemBackendWithSeams('/store', os: disk);
+      final layer = EncryptedBackend(
+        inner: inner,
+        encryptor: encryptor,
+        keyResolver: const FixedKeyResolver('k'),
+      );
+
+      expect(await layer.read('aA'), _bytes(9));
+      expect(await layer.readRange('aA', start: 0, length: 9), _bytes(9));
+      final streamed = await layer.readStream('aA').toList();
+      expect([for (final chunk in streamed) ...chunk], _bytes(9));
+      final info = (await layer.head('aA'))!;
+      expect(info.encrypted, isTrue);
+      expect(info.size, 9);
+      expect(
+        jsonDecode(utf8.decode(await inner.read(encryptedStateKey))),
+        containsPair('born', 1),
+        reason: 'the layer keeps a mark and a birth of its own',
+      );
+      expect(await disk.fileExists('/store/aA'), isFalse);
+      await layer.dispose();
+      await inner.dispose();
     });
 
     test('a mark of a newer version refuses the store, changes nothing, and '

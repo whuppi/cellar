@@ -6,6 +6,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
+import '../harness/heard_by_zone.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/memory_key_locks.dart';
 import '../harness/timeouts.dart';
@@ -39,8 +40,69 @@ Future<void> _turns([int count = 60]) async {
 
 /// The two proofs of the upgrade's background removals: a stream that ends
 /// after `dispose` began leaves the owed removal for the next open, and an
-/// error in a removal that is no storage error reaches the zone.
+/// error in a removal that is no storage error reaches the zone. Then its
+/// hearing callbacks: one that throws fails no upgrade and no write.
 void runChunkGuardBattery() {
+  group('a hearing callback of the upgrade that throws', () {
+    test(
+      'an onNotice goes to the zone once, and the upgrade is whole',
+      () async {
+        final old = InMemoryBackend(keyLocks: MemoryKeyLocks());
+        await writeOldTwoChunks(old, 'k', 0);
+        final current = InMemoryBackend();
+        final heard = await heardByZone(() async {
+          final up = ChunkedBackendUpgrade(
+            oldStore: old,
+            current: current,
+            onNotice: (message) => throw StateError(message),
+          );
+          await chunkedBackendUpgradeDrained(up);
+          expect(await up.read('k'), [1, 2, 3, 4]);
+          await up.dispose();
+        });
+        expect(heard, [
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('1 were moved'),
+          ),
+        ]);
+        expect(await current.read('k'), [1, 2, 3, 4]);
+        expect(await keysOf(old), isEmpty);
+      },
+      timeout: t(30),
+    );
+
+    test(
+      'an onProgress goes to the zone once for each call, and the write '
+      'over an old object whose key has an old record\'s shape lands',
+      () async {
+        final store = InMemoryBackend(keyLocks: MemoryKeyLocks());
+        // One store for both sides, so this object cannot move and is written
+        // where it is.
+        await writeOldTwoChunks(store, 'k__g0__c0', 0);
+        final up = ChunkedBackendUpgrade(oldStore: store, current: store);
+        addTearDown(up.dispose);
+        await chunkedBackendUpgradeDrained(up);
+        final heard = await heardByZone(
+          () => up.writeStream(
+            'k__g0__c0',
+            Stream.fromIterable([
+              [1, 2],
+              [3],
+            ]),
+            WriteOptions(
+              onProgress: (written, total) => throw StateError('no'),
+            ),
+          ),
+        );
+        expect(heard, hasLength(2));
+        expect(await up.read('k__g0__c0'), [1, 2, 3]);
+      },
+      timeout: t(30),
+    );
+  });
+
   group('background removals', () {
     test('a stream that ends after dispose began leaves the owed removal for '
         'the next open', () async {

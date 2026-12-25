@@ -19,6 +19,7 @@ import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/fake_encryptor.dart';
+import '../../harness/heard_by_zone.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -352,6 +353,34 @@ void runIndexedDbBlobBattery() {
         await second.dispose();
       },
     );
+
+    test('a notice of Blob handles that throws goes to the zone once, and the '
+        'handle is handed out', () async {
+      web_backend.IndexedDbBackend.handlesInBlobs = true;
+      addTearDown(() => web_backend.IndexedDbBackend.handlesInBlobs = false);
+      final heard = await heardByZone(() async {
+        final backend = IndexedDbBackend(
+          databaseName: 'cellar_blob_notice_throws',
+          onNotice: (message) => throw StateError(message),
+        );
+        addTearDown(backend.dispose);
+        final handle = await backend.capabilities.materializer!
+            .materializeStream(
+              Stream.value(Uint8List.fromList([1, 2, 3])),
+              key: 'k',
+            );
+        expect(handle.uri.scheme, 'blob');
+        expect(await _bytesOf(handle), [1, 2, 3]);
+        await handle.dispose();
+      });
+      expect(heard, [
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('Blob in memory'),
+        ),
+      ]);
+    });
 
     test('an encrypted object leaves no plaintext record while its handle is '
         'held', () async {
