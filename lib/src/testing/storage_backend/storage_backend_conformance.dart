@@ -7,6 +7,7 @@ import 'package:cellar/src/testing/kit/report.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/src/testing/storage_backend/capabilities_law.dart';
 import 'package:cellar/src/testing/storage_backend/copy_law.dart';
+import 'package:cellar/src/testing/storage_backend/damaged_object_law.dart';
 import 'package:cellar/src/testing/storage_backend/dispose_law.dart';
 import 'package:cellar/src/testing/storage_backend/encryption_asked_law.dart';
 import 'package:cellar/src/testing/storage_backend/key_shape_law.dart';
@@ -39,6 +40,7 @@ final class StorageBackendConformance {
     required this.create,
     this.checkBound = defaultCheckBound,
     this.timeFactor = 1,
+    this.damageObject,
   });
 
   /// A fresh, empty backend for each check.
@@ -50,6 +52,25 @@ final class StorageBackendConformance {
   /// Multiplies [checkBound], for a machine slower than a desk.
   final double timeFactor;
 
+  /// Damages the object at a key, for the checks about a damaged object.
+  ///
+  /// It must make the object at `key` unreadable in a way this kind of store
+  /// can really be damaged (a record overwritten with garbage, a file the
+  /// system refuses to read), past the backend, so that `head` of the key throws
+  /// a [StorageError] while the key is still listed and still exists. `backend`
+  /// is the one [create] made for the running check, and it holds an object at
+  /// `key`. It must leave every other object alone.
+  ///
+  /// The suite then checks that a listing keeps the entry with a null `info`
+  /// beside the others; that a delete, a prefix delete and a clear remove the
+  /// object; that a write, a copy and a move onto it replace it when they carry
+  /// no condition; that a call with a condition fails and leaves it; and that a
+  /// copy and a move of it fail and change nothing.
+  ///
+  /// Without it those checks answer [CheckOutcome.notApplicable].
+  final FutureOr<void> Function(StorageBackend backend, String key)?
+  damageObject;
+
   /// Every check, in order. The list is the same for every backend: a check
   /// that is about a capability answers [CheckOutcome.notApplicable] at run
   /// time.
@@ -59,7 +80,7 @@ final class StorageBackendConformance {
   /// backend. A check that a timeout gave up may still be using the backend
   /// `create` gave it.
   List<ContractCheck> get checks => collectChecks(
-    (suite) => storageBackendChecks(suite, create),
+    (suite) => storageBackendChecks(suite, create, damageObject: damageObject),
     bound: checkBound * timeFactor,
   );
 
@@ -72,9 +93,17 @@ final class StorageBackendConformance {
 /// hands one out must pass.
 const String materializeTag = 'materialize';
 
+/// The tag of the checks about a damaged object, which apply only to a suite
+/// that was given a `damageObject`.
+const String damagedObjectTag = 'damaged object';
+
 /// Declares every check of the contract on [s], law by law, in the order the
 /// checks have always run.
-void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
+void storageBackendChecks(
+  Suite s,
+  FutureOr<StorageBackend> Function() create, {
+  FutureOr<void> Function(StorageBackend backend, String key)? damageObject,
+}) {
   late StorageBackend backend;
   s.setUp(() async => backend = await create());
 
@@ -94,4 +123,8 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
   specialNamesLaw(s, () => backend);
   capabilitiesLaw(s, () => backend);
   encryptionAskedLaw(s, () => backend);
+  s.tagged(
+    damagedObjectTag,
+    () => damagedObjectLaw(s, () => backend, damageObject),
+  );
 }

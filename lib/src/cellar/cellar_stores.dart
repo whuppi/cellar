@@ -18,6 +18,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
 /// The opened buckets of a cellar: how they are opened, asked for by name, and
 /// disposed.
@@ -250,11 +251,19 @@ final class CellarStores {
     this.runner = runner;
     _opened = true;
     _noticeUndatedAge();
-    // Not awaited: it asks the permission of a backend that may be the
-    // caller's own, and one that never answers must hold neither the open nor
-    // the dispose that waits for the open.
-    unawaited(_noticeBestEffort());
+    // The permission may be of a backend of the caller's own. An answer is told
+    // before the open returns; one that takes longer than the wait, or that a
+    // dispose overtakes, is left to come and holds neither.
+    final noticing = _noticing = _noticeBestEffort();
+    await Future.any([noticing, _disposeSignal.future])
+        .timeout(_noticeWait, onTimeout: () {});
   }
+
+  /// How long an open waits for the answer that [_noticeBestEffort] asks for.
+  static const Duration _noticeWait = Duration(seconds: 1);
+
+  /// The notice [_noticeBestEffort] may still tell; null before an open.
+  Future<void>? _noticing;
 
   /// Tells [onNotice], once for each bucket, of a `maxAge` that cannot reach
   /// every object: with a [trustedNow] an object ages from its stamp alone, and
@@ -279,7 +288,8 @@ final class CellarStores {
   /// Tells [onNotice], once, that the system may delete the storage on its
   /// own, when a bucket meant to last (no lifecycle, or one outside the cache
   /// root) lives where it may. A notice that throws goes to the zone once; it
-  /// never fails an open, and none is told once the dispose has begun.
+  /// never fails an open. An answer that comes after the open, or during the
+  /// dispose, is told when it comes; none is told once the dispose has ended.
   Future<void> _noticeBestEffort() async {
     final notice = onNotice;
     if (notice == null) return;
@@ -290,7 +300,7 @@ final class CellarStores {
           permission: entry.value.persistence,
         ),
     ];
-    if (!await lastingStorageIsBestEffort(buckets) || _closing) return;
+    if (!await lastingStorageIsBestEffort(buckets) || _scopes == null) return;
     tell(
       () => notice(
         'The system may delete the storage of this cellar without asking, '
@@ -420,6 +430,11 @@ final class CellarStores {
         for (final backend in _plaintextBackends) {
           await step(backend.dispose);
         }
+      }
+      // An answer that has come is told before the dispose ends; one that has
+      // not is not waited for.
+      if (_noticing case final noticing?) {
+        await Future.any([noticing, eventLoopTurn()]);
       }
     } finally {
       _scopes = null;

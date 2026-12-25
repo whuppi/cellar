@@ -44,6 +44,17 @@ final class _Keys implements WrappingKeys {
       locked || id != 'k1' ? null : _key;
 }
 
+/// An old encryptor that names sizes of its own.
+final class _Sized extends FakeEncryptor {
+  _Sized(this.headerSize, this.chunkMacSize);
+
+  @override
+  final int headerSize;
+
+  @override
+  final int chunkMacSize;
+}
+
 /// An old encryptor that does not notice which chunk is the last.
 final class _Careless extends FakeEncryptor {
   _Careless() : super(streamChunkSize: 64);
@@ -686,6 +697,22 @@ void runSealedLayerBattery(
         );
       }
     });
+  });
+
+  test('an old encryptor with a headerSize or a chunkMacSize of 0 is '
+      'refused when it is given', () {
+    for (final (header, mac, name) in [
+      (0, 4, 'encryptor.headerSize'),
+      (32, 0, 'encryptor.chunkMacSize'),
+    ]) {
+      expect(
+        () => LegacyEncryption(
+          encryptor: _Sized(header, mac),
+          keyResolver: const FixedKeyResolver('old'),
+        ),
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', name)),
+      );
+    }
   });
 
   test('the settings refuse what they cannot use', () {

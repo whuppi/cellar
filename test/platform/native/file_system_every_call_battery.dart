@@ -224,9 +224,12 @@ final class _RefusingDisk extends VolatileFileSystem {
   }
 
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     _call('sweepTombstones');
-    return super.sweepTombstones(baseDir);
+    return super.sweepTombstones(baseDir, isTombstone: isTombstone);
   }
 
   @override

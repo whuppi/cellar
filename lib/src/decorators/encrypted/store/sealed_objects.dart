@@ -187,7 +187,9 @@ final class SealedObjects {
         }
         return;
       } on Exception catch (failure, stack) {
-        if (!_isBodyFailure(failure)) rethrow;
+        if (!_isBodyFailure(failure)) {
+          Error.throwWithStackTrace(failure, stack);
+        }
         final changed = await _changed(key, record, failure, stack);
         if (released || attempt == _attempts) {
           throw ReadError(key, cause: 'the object changed while it was read');
@@ -264,11 +266,11 @@ final class SealedObjects {
         }
       }
       return seal;
-    } catch (_) {
+    } catch (error, stack) {
       for (final chunkKey in keys) {
         chunkKey.dispose();
       }
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     } finally {
       _overwrite(prk);
     }
@@ -377,7 +379,7 @@ final class SealedObjects {
     } on Exception catch (failure, stack) {
       if (failure is! SealAuthenticationError &&
           failure is! SealCommitmentFailure) {
-        rethrow;
+        Error.throwWithStackTrace(failure, stack);
       }
       Error.throwWithStackTrace(EncryptionKeyRejectedError(key), stack);
     }
@@ -411,9 +413,9 @@ final class SealedObjects {
     final id = (key, etag, info.size, info.metadata[metaSeal]!);
     try {
       await _wrappingKeyOf(key, entry);
-    } on EncryptionKeyMissingError {
+    } on EncryptionKeyMissingError catch (error, stack) {
       _sessions.drop(id);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     return _sessions.use(id, () => _openFor(key, info), body);
   }
@@ -430,7 +432,9 @@ final class SealedObjects {
       try {
         return await attempt(info);
       } on Exception catch (failure, stack) {
-        if (!_isBodyFailure(failure)) rethrow;
+        if (!_isBodyFailure(failure)) {
+          Error.throwWithStackTrace(failure, stack);
+        }
         info = await _changed(key, info, failure, stack);
       }
     }

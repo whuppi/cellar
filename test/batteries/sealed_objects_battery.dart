@@ -8,7 +8,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/cellar.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
 import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
@@ -291,6 +290,56 @@ void runSealedObjectsBattery(
         }
       }, timeout: t(30));
     }
+
+    test('a stream in any shape stores what one buffer stores, and its '
+        'error stores nothing', () async {
+      final plaintext = _plaintext(9000);
+      List<List<int>> cut(int size) => [
+        for (var i = 0; i < plaintext.length; i += size)
+          plaintext.sublist(
+            i,
+            i + size < plaintext.length ? i + size : plaintext.length,
+          ),
+      ];
+      final shapes = {
+        'one buffer': [plaintext],
+        'one byte an event': cut(1),
+        'empty events between': [
+          <int>[],
+          for (final part in cut(700)) ...[part, <int>[]],
+        ],
+        'events above a chunk': cut(5000),
+        'events of a chunk': cut(4096),
+      };
+      for (final MapEntry(key: shape, value: events) in shapes.entries) {
+        // Fixed keys and salts are the codec's tests; here each write draws
+        // its own, so the frame and the plaintext are compared.
+        await sealed.write(
+          'a',
+          Stream.fromIterable(events),
+          const WriteOptions(),
+        );
+        expect((await made.store.head('a'))!.size, 9064, reason: shape);
+        expect(await sealed.read('a'), plaintext, reason: shape);
+      }
+      final before = await made.store.read('a');
+      for (final key in ['a', 'new']) {
+        for (final after in [0, 1, 5]) {
+          Stream<List<int>> broken() async* {
+            yield* Stream.fromIterable(cut(1000).take(after));
+            throw const FormatException('its own');
+          }
+
+          await expectLater(
+            sealed.write(key, broken(), const WriteOptions()),
+            throwsFormatException,
+            reason: '$key after $after events',
+          );
+        }
+      }
+      expect(await made.store.read('a'), before);
+      expect(await made.store.exists('new'), isFalse);
+    }, timeout: t(30));
 
     test('without a wrapping key a write stores nothing', () async {
       await write('a', 10);

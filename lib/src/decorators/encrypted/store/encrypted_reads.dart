@@ -126,6 +126,7 @@ final class EncryptedReads {
     if (raw.length < encryptor.headerSize) {
       throw CorruptedObjectError(key, cause: cutToHeader);
     }
+    final size = _seen.geometryIn(info, _headerOf(raw)).originalSize;
     final Uint8List plaintext;
     // A streamed write left a header with no size: such a body is cut into
     // chunks as a stream is.
@@ -136,7 +137,9 @@ final class EncryptedReads {
       await _oldStream(key, info, Stream.value(raw)).forEach(builder.add);
       plaintext = builder.takeBytes();
     }
-    _refuseOtherSize(info, plaintext.length);
+    if (plaintext.length != size) {
+      throw _otherLength(key, size, plaintext.length);
+    }
     return plaintext;
   }
 
@@ -152,16 +155,14 @@ final class EncryptedReads {
     namesEmpty: _seen.namesEmpty(info),
   );
 
-  /// Refuses a plaintext of [length] bytes when the record of [info] names
-  /// another size: an old encryptor may not notice a body cut between chunks.
-  void _refuseOtherSize(ObjectInfo info, int length) {
-    final named = _seen.namedSizeOf(info);
-    if (named == null || named == length) return;
-    throw CorruptedObjectError(
-      info.key,
-      cause: 'the record names $named bytes, and the body holds $length',
-    );
-  }
+  Uint8List _headerOf(Uint8List first) =>
+      Uint8List.sublistView(first, 0, _legacy!.encryptor.headerSize);
+
+  CorruptedObjectError _otherLength(String key, int size, int read) =>
+      CorruptedObjectError(
+        key,
+        cause: 'the object holds $size bytes, and the read gave $read',
+      );
 
   /// What `EncryptedBackend.readStream` does.
   Stream<List<int>> readStream(String key) =>
@@ -212,13 +213,22 @@ final class EncryptedReads {
           return;
         }
         _seen.refuseUnreadable(judged);
+        final size = first.length < wanted
+            ? null
+            : _seen.geometryIn(judged, _headerOf(first)).originalSize;
         var length = 0;
         await for (final chunk in _oldStream(key, judged, body)) {
           length += chunk.length;
           yield chunk;
         }
-        _refuseOtherSize(judged, length);
-        return;
+        // Another length than the sizes give is damage, unless the key holds
+        // another version by now.
+        if (size == null ||
+            length == size ||
+            !_isSame(info, await _inner.head(key))) {
+          return;
+        }
+        throw _otherLength(key, size, length);
       } finally {
         await pieces.cancel();
       }
@@ -333,31 +343,39 @@ final class EncryptedReads {
     }
 
     final g = await _seen.geometry(key, info);
-    // A start at or past the end answers no bytes, and no chunk of the body is
-    // read or decrypted for it.
-    if (start >= g.originalSize) return Uint8List(0);
-    final firstChunk = start ~/ g.chunkSize;
-    final lastChunk = (start + length - 1) ~/ g.chunkSize;
-    final buffer = BytesBuilder(copy: false);
-    for (var i = firstChunk; i <= lastChunk && i < g.chunkCount; i++) {
+    Future<Uint8List> chunk(int i) async {
       final isLastChunk = i == g.chunkCount - 1;
       final dataSize = isLastChunk
           ? g.originalSize - (i * g.chunkSize)
           : g.chunkSize;
-      final chunk = await _inner.readRange(
+      final stored = await _inner.readRange(
         key,
         start: g.headerSize + (i * (g.chunkSize + encryptor.chunkMacSize)),
         length: dataSize + encryptor.chunkMacSize,
       );
-      buffer.add(
-        await encryptor.decryptChunk(
-          chunk,
-          encKey,
-          g.nonce,
-          i,
-          isFinalChunk: isLastChunk,
-        ),
+      return encryptor.decryptChunk(
+        stored,
+        encKey,
+        g.nonce,
+        i,
+        isFinalChunk: isLastChunk,
       );
+    }
+
+    // A start at or past the end answers no bytes. Where the end is follows from
+    // the stored length, which nothing has verified, so the chunk that ends
+    // there must say that it is the last one: an object cut between two chunks
+    // would answer no bytes for the ones it lost. An object that is its header
+    // alone has no chunk.
+    if (start >= g.originalSize) {
+      if (length > 0 && info.size > g.headerSize) await chunk(g.chunkCount - 1);
+      return Uint8List(0);
+    }
+    final firstChunk = start ~/ g.chunkSize;
+    final lastChunk = (start + length - 1) ~/ g.chunkSize;
+    final buffer = BytesBuilder(copy: false);
+    for (var i = firstChunk; i <= lastChunk && i < g.chunkCount; i++) {
+      buffer.add(await chunk(i));
     }
 
     // The end is clamped, so a request past the end returns the available
@@ -396,7 +414,7 @@ final class EncryptedReads {
     await _opening.ready(key);
     if (isStateKey(key)) return _inner.head(key);
     for (var attempt = 1; attempt <= _attempts; attempt++) {
-      final before = await _seen.head(key);
+      final before = await _seen.head(key, ask: false);
       if (before == null) return null;
       if (!_seen.needsHeader(before)) return _seen.of(before);
       final seen = await _seen.seenInfoOf(before);
@@ -461,14 +479,6 @@ final class EncryptedReads {
     return ListPage(entries: entries, cursor: page.cursor);
   }
 
-  /// Whether [error] says that an object cannot be described: a listing keeps
-  /// its entry with no information, and `head` names the error.
-  static bool _isUndescribed(Object error) =>
-      error is CorruptedObjectError ||
-      error is CorruptedMetadataError ||
-      error is InvalidHeaderError ||
-      error is UnsupportedEncryptionError;
-
   /// [entry] with its information, as a listing gives it. The entry describes
   /// the version its information describes: the plaintext size of an old object
   /// whose metadata names none comes from a header read pinned to the listed
@@ -479,7 +489,7 @@ final class EncryptedReads {
     final listed = entry.info;
     if (listed == null) return entry;
     try {
-      final settled = _seen.judgedBySizes(listed);
+      final settled = _seen.judgedBySizes(listed, ask: false);
       if (settled == null) {
         final judged = await _seen.judgedByHeader(listed);
         if (judged != null) {
@@ -497,8 +507,10 @@ final class EncryptedReads {
     } on InvalidHeaderError {
       // The header is damaged, or a plain object replaced this one before its
       // header was read: head below tells which.
-    } on StorageError catch (error) {
-      if (!_isUndescribed(error)) rethrow;
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) {
+        Error.throwWithStackTrace(error, stack);
+      }
       return _seen.entryWith(entry, null);
     }
     try {
@@ -510,8 +522,10 @@ final class EncryptedReads {
         lastModified: now.lastModified,
         info: now,
       );
-    } on StorageError catch (error) {
-      if (!_isUndescribed(error)) rethrow;
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) {
+        Error.throwWithStackTrace(error, stack);
+      }
       return _seen.entryWith(entry, null);
     }
   }

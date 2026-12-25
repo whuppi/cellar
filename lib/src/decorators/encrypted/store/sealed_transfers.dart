@@ -72,7 +72,7 @@ final class SealedTransfers {
       _startingOver(sourceKey, destKey, (info) async {
         if (_isPlain(info)) {
           await _settle(info);
-          return _inner.copy(sourceKey, destKey);
+          return _copyPlain(sourceKey, destKey);
         }
         await _carry(info, destKey, agedFrom: null);
       });
@@ -88,14 +88,23 @@ final class SealedTransfers {
   ) => _startingOver(sourceKey, destKey, (info) async {
     if (_isPlain(info) && inner != null) {
       await _settle(info);
-      return inner.move(sourceKey, destKey);
+      if (inner is! MetadataRewritingMover) {
+        return inner.move(sourceKey, destKey);
+      }
+      // Another writer may have put a sealed object at the source since its
+      // record was read: its grant opens at that place alone. The record the
+      // store moves decides, not the one read before.
+      return inner.moveRewritingMetadata(sourceKey, destKey, (metadata) {
+        if (_hasSeal(metadata)) throw const _SourceMoved();
+        return metadata;
+      });
     }
     if (_seen.isSealed(info) && inner is MetadataRewritingMover) {
       return _moveSealed(info, destKey, inner);
     }
     if (_isPlain(info)) {
       await _settle(info);
-      await _inner.copy(sourceKey, destKey);
+      await _copyPlain(sourceKey, destKey);
     } else {
       await _carry(info, destKey, agedFrom: ageToKeep(info));
     }
@@ -106,6 +115,25 @@ final class SealedTransfers {
       ifMatch: _inner.capabilities.conditions ? info.etag : null,
     );
   });
+
+  /// Whether a record holds a name that the encryption layer alone writes.
+  static bool _hasSeal(Map<String, String> metadata) => metadata.keys.any(
+    (name) => isEncryptionFamilyName(name) && !isEncryptionHintName(name),
+  );
+
+  /// The inner copy of a plain object. A sealed one that replaced it since its
+  /// record was read arrives with the grant of its old place, which nobody
+  /// can open: it is deleted again, and the copy starts over.
+  Future<void> _copyPlain(String sourceKey, String destKey) async {
+    await _inner.copy(sourceKey, destKey);
+    final copied = await _inner.head(destKey);
+    if (copied == null || !_hasSeal(copied.metadata)) return;
+    await _inner.delete(
+      destKey,
+      ifMatch: _inner.capabilities.conditions ? copied.etag : null,
+    );
+    throw const _SourceMoved();
+  }
 
   bool _isPlain(ObjectInfo info) =>
       !_seen.isSealed(info) && !_seen.isOldEncrypted(info);
@@ -149,11 +177,11 @@ final class SealedTransfers {
             _inner.readRange(info.key, start: offset, length: length),
         proveLength: proveLength,
       );
-    } on StorageError {
+    } on StorageError catch (error, stack) {
       final now = await _inner.head(info.key);
       if (now?.metadata[metaSeal] == info.metadata[metaSeal] &&
           now?.size == info.size) {
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
       throw const _SourceMoved();
     }

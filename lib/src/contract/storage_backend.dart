@@ -132,6 +132,11 @@ abstract interface class StorageBackend {
   /// with its name; a backend with a limit counts it at that length whatever
   /// its present length, so that the object can always be moved.
   ///
+  /// An object that cannot be read is an object like any other here: a write
+  /// with no condition replaces it, `ifAbsent` finds it there, and `ifMatch`
+  /// fails, since its etag cannot be compared. The same holds for [delete], and
+  /// for a [copy] onto it.
+  ///
   /// Throws `KeyConflictError`, and writes nothing, when [key] is below an
   /// object (`a/x` while `a` is an object) or is the key of a folder of
   /// objects (`a` while `a/x` is an object). Every backend applies this rule,
@@ -179,7 +184,7 @@ abstract interface class StorageBackend {
   /// Returns null if the key does not exist.
   Future<ObjectInfo?> head(String key);
 
-  /// Check if a key exists. Convenience for `(await head(key)) != null`.
+  /// Whether [key] holds an object, one that [head] cannot read included.
   Future<bool> exists(String key);
 
   // ── Delete ──

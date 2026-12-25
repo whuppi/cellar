@@ -1404,7 +1404,11 @@ void _reports() {
   group('the reports', () {
     test('a backend that keeps every promise passes, and the total is the '
         'number of checks', () async {
-      final suite = StorageBackendConformance(create: InMemoryBackend.new);
+      final suite = StorageBackendConformance(
+        create: InMemoryBackend.new,
+        damageObject: (backend, key) =>
+            (backend as InMemoryBackend).damageObject(key),
+      );
 
       final report = await suite.run();
 

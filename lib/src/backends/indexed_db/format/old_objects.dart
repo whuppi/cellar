@@ -9,6 +9,7 @@ library;
 import 'dart:js_interop';
 import 'dart:typed_data';
 
+import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
 import 'package:web/web.dart' as web;
 
 /// A transaction of the engine's, limited to one reader's spaces.
@@ -52,7 +53,22 @@ final class OldObject {
     required this.etag,
     required this.proof,
     required this.lease,
-  });
+  }) : damage = null;
+
+  /// The object at [key] whose record stands and cannot be read, as [damage]
+  /// says. [size] is 0 and [writtenAt] the start of 1970 where the record does
+  /// not tell them. It has no proof and no lease: it is never read or moved,
+  /// only listed, removed or replaced.
+  const OldObject.damaged({
+    required this.key,
+    required this.size,
+    required this.writtenAt,
+    required CorruptedObjectError this.damage,
+  }) : contentType = null,
+       metadata = const {},
+       etag = '',
+       proof = '',
+       lease = '';
 
   /// The object's key.
   final String key;
@@ -78,6 +94,9 @@ final class OldObject {
   /// The opaque name of the lock that guards this record while it is read
   /// or moved.
   final String lease;
+
+  /// Why the record cannot be read, or null for one that was read.
+  final CorruptedObjectError? damage;
 }
 
 /// Frozen code that reads one old layout and never writes the current one.

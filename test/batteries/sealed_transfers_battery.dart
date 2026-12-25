@@ -16,6 +16,7 @@ import 'package:test/test.dart';
 
 import '../harness/forwarding_part_store.dart';
 import '../harness/test_cipher_suites.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'sealed_objects_battery.dart' show SealedStore;
 
@@ -26,19 +27,23 @@ Uint8List _bytes(int length, [int seed = 3]) =>
 
 /// The encryption layer over [inner] under one wrapping key named [id], as the
 /// bucket `box`.
-EncryptedBackend sealedBox(StorageBackend inner, {String id = 'k'}) =>
-    EncryptedBackend(
-      inner: inner,
-      bucket: 'box',
-      encryption: CellarEncryption(
-        suite: testAes256Gcm,
-        wrappingKeys: WrappingKeys.ring(
-          current: WrappingKey(id, _key),
-          retired: [if (id != 'k') WrappingKey('k', _key)],
-        ),
-        chunkSize: 4096,
-      ),
-    );
+EncryptedBackend sealedBox(
+  StorageBackend inner, {
+  String id = 'k',
+  EncryptionMode mode = EncryptionMode.required,
+}) => EncryptedBackend(
+  inner: inner,
+  bucket: 'box',
+  mode: mode,
+  encryption: CellarEncryption(
+    suite: testAes256Gcm,
+    wrappingKeys: WrappingKeys.ring(
+      current: WrappingKey(id, _key),
+      retired: [if (id != 'k') WrappingKey('k', _key)],
+    ),
+    chunkSize: 4096,
+  ),
+);
 
 /// A store whose mover runs a hook before each move that rewrites metadata, and
 /// that tells the bodies it was asked for.
@@ -46,6 +51,8 @@ final class _Hooked extends ForwardingBackend {
   _Hooked(super.inner);
 
   Future<void> Function()? beforeMove;
+  Future<void> Function()? beforeCopy;
+  int heads = 0;
   final List<String> bodies = [];
 
   @override
@@ -70,6 +77,18 @@ final class _Hooked extends ForwardingBackend {
   }
 
   @override
+  Future<ObjectInfo?> head(String key) {
+    heads++;
+    return super.head(key);
+  }
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) async {
+    await beforeCopy?.call();
+    return super.copy(sourceKey, destKey);
+  }
+
+  @override
   Stream<List<int>> readStream(String key) {
     bodies.add(key);
     return super.readStream(key);
@@ -83,8 +102,10 @@ final class _HookedMover implements MetadataRewritingMover {
   final MetadataRewritingMover _real;
 
   @override
-  Future<void> move(String sourceKey, String destKey) =>
-      _real.move(sourceKey, destKey);
+  Future<void> move(String sourceKey, String destKey) async {
+    await _of.beforeMove?.call();
+    return _real.move(sourceKey, destKey);
+  }
 
   @override
   Future<void> moveRewritingMetadata(
@@ -180,6 +201,72 @@ void runSealedTransfersBattery(
       expect(writes, 3);
       expect(await box.read('a'), _bytes(50, writes));
       expect(await box.read('b'), _bytes(20));
+    });
+
+    for (final moves in [true, false]) {
+      final how = moves ? 'a move' : 'a copy';
+
+      test('$how of a plain source that a sealed object replaces just before '
+          'it gives an object that opens', () async {
+        final mixed = sealedBox(store, mode: EncryptionMode.byDefault);
+        addTearDown(mixed.dispose);
+        await made.store.write('p', _bytes(30));
+        Future<void> replace() async {
+          store
+            ..beforeMove = null
+            ..beforeCopy = null;
+          await other.write('p', _bytes(5000, 9));
+        }
+
+        store
+          ..beforeMove = replace
+          ..beforeCopy = replace;
+        await (moves
+            ? mixed.capabilities.mover!.move('p', 'q')
+            : mixed.copy('p', 'q'));
+        expect(await mixed.read('q'), _bytes(5000, 9));
+        expect(await mixed.exists('p'), !moves);
+      });
+    }
+
+    test('a copy that met that race with no key for its place leaves no '
+        'object nobody can open', () async {
+      final keys = TestWrappingKeys()..missing.add('q');
+      final mixed = encryptedOver(
+        store,
+        encryption: testEncryption(wrappingKeys: keys),
+      );
+      addTearDown(mixed.dispose);
+      // Another process: this layer's own writes wait for its copy.
+      final writer = encryptedOver(made.store);
+      addTearDown(writer.dispose);
+      await made.store.write('p', _bytes(30));
+      store.beforeCopy = () async {
+        store.beforeCopy = null;
+        await writer.write('p', _bytes(40));
+      };
+      await expectLater(
+        mixed.copy('p', 'q'),
+        throwsA(isA<EncryptionKeyMissingError>()),
+      );
+      expect(await made.store.exists('q'), isFalse);
+      expect(await mixed.read('p'), _bytes(40));
+    });
+
+    test('a plain move takes one head', () async {
+      final mixed = sealedBox(store, mode: EncryptionMode.byDefault);
+      addTearDown(mixed.dispose);
+      await made.store.write(
+        'p',
+        _bytes(30),
+        const WriteOptions(metadata: {'t': '1'}),
+      );
+      // The first change of a layer looks at its mark, once.
+      await mixed.write('first', _bytes(1));
+      store.heads = 0;
+      await mixed.capabilities.mover!.move('p', 'q');
+      expect(store.heads, 1);
+      expect((await mixed.head('q'))!.metadata, {'t': '1'});
     });
 
     test("a rewrite of cellar's names outside the layer keeps the object "
