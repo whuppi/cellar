@@ -15,11 +15,17 @@ import 'package:cellar/src/contract/volume.dart';
 /// Volumes are outside encryption: the engine owns what it keeps, and an
 /// encrypting decorator offers the inner host untouched.
 ///
-/// **The contract, on every platform:** a delete or a move of a volume an
-/// engine holds open either succeeds and cuts that engine off, or throws
-/// `VolumeInUseError` having changed nothing. It never damages a volume and it
-/// never waits on the engine. A move within one IndexedDB bucket changes only
-/// the volume's key, so the engine stays on the volume.
+/// **The contract:** a delete or a move of a volume either succeeds, or throws
+/// `VolumeInUseError` having changed nothing. It never waits on an engine.
+///
+/// Close every engine on a volume before you move or delete it. On Windows
+/// cellar refuses with `VolumeInUseError` while a file of the volume is open.
+/// On other systems it cannot see an open engine: after a move within one
+/// filesystem the engine keeps writing into the volume at its new key; after a
+/// move to another filesystem, or a delete, it writes into files that are gone
+/// when it closes. A volume created later under the old key is never touched by
+/// it. A move within one IndexedDB bucket changes only the volume's key, so the
+/// engine stays on the volume.
 ///
 /// [StorageBackend]: package:cellar/src/contract/storage_backend.dart
 abstract interface class VolumeHost {

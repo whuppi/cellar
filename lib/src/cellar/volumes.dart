@@ -18,13 +18,15 @@ import 'package:cellar/src/contract/volume.dart';
 /// volumes along, as `Lifecycle.clearOnOpen` does, and `deletePrefix` leaves
 /// them alone.
 ///
-/// **A delete or a move of a volume an engine holds open either succeeds and
-/// cuts that engine off, or throws [VolumeInUseError] having changed nothing.
-/// It never damages a volume and it never waits on the engine.** One move
-/// cuts no engine off: see [move]. On every platform, a delete is exact on
-/// safety, and makes no promise about loudness:
-/// an engine whose files are all open already may go on writing into a deleted
-/// volume until it closes them. Close the engine before a delete.
+/// **Close every engine on a volume before you move or delete it.** A delete or
+/// a move either succeeds, or throws [VolumeInUseError] having changed nothing,
+/// and it never waits on an engine. Where the system refuses to rename a folder
+/// with an open file, cellar refuses with [VolumeInUseError]. Elsewhere it
+/// cannot see an open engine: after a move within one filesystem the engine
+/// keeps writing into the volume at its new key; after a move to another
+/// filesystem, or a delete, it writes into files that are gone when it closes.
+/// A volume created later under the old key is never touched by it. See [move]
+/// for a database store.
 ///
 /// What a bucket's settings mean for a volume: its location, its backup flag
 /// and the key prefix apply. Its size limit, eviction, durability, encryption,
@@ -106,9 +108,10 @@ final class Volumes {
           .copyVolumeToScope(from, _scopeFor(toBucket ?? bucket), to);
 
   /// Moves the volume at [from] to [to], in [toBucket] when it is given, with
-  /// the errors of [copy]. On the filesystem the destination is a
-  /// new incarnation: an engine still open on the old place is cut off from
-  /// it. Within one bucket of a database store, only the key changes and the
+  /// the errors of [copy]. On the filesystem the destination is a new
+  /// incarnation with a new path, and an engine that is still open keeps the
+  /// files it has open, as the doc of [Volumes] says. Within one bucket of a
+  /// database store, only the key changes and the
   /// volume keeps its database or its folder, so an engine that has it open
   /// goes on; ask `create` again for what the engine opens.
   Future<void> move(
