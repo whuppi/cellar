@@ -1463,6 +1463,103 @@ void runChunkUpgradeTests() {
     }
   });
 
+  group('the store after a drain, opened with and without the layer', () {
+    for (final encrypted in [false, true]) {
+      final stack = encrypted ? 'encrypted' : 'plain';
+
+      Cellar scopeOver(StorageBackend backend) => Cellar.withBackends(
+        {'default': backend},
+        defaultBucket: 'default',
+        encryption: encrypted
+            ? CellarEncryption(
+                encryptor: const TestObjectEncryptorV2(),
+                keyResolver: const FixedKeyResolver(testEncryptionKey),
+              )
+            : null,
+      );
+
+      test('$stack: opened without the layer, a conditional write on the etag '
+          'from before the drain fails and changes nothing', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        try {
+          final before = (await up.head('a'))!.etag!;
+          await chunkedBackendUpgradeDrained(up)
+              .boundedStep(_bound, 'the drain ends');
+          final plain = scopeOver(current);
+          await plain.open();
+          expect((await plain.head('a'))!.etag, isNot(before));
+          expect(
+            (await plain.head('a'))!.metadata.keys.where(
+              (k) => k.startsWith('cellar.'),
+            ),
+            isEmpty,
+          );
+          await expectLater(
+            plain.write('a', Uint8List.fromList([9]), ifMatch: before),
+            throwsA(isA<PreconditionFailedError>()),
+          );
+          expect(await plain.read('a'), [1, 2, 3, 4]);
+          await plain.dispose();
+        } finally {
+          await up.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      }, timeout: t(30));
+
+      test('$stack: a patchMetadata on a moved object gives a new etag and the '
+          'store no longer holds the carried name', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        final cellar = scopeOver(up);
+        try {
+          await cellar.open();
+          final before = (await cellar.head('a'))!.etag!;
+          await chunkedBackendUpgradeDrained(up)
+              .boundedStep(_bound, 'the drain ends');
+          await cellar.patchMetadata('a', set: {'m': '1'});
+          expect((await cellar.head('a'))!.etag, isNot(before));
+          expect(
+            (await current.head('a'))!.metadata.containsKey('cellar.carriedEtag'),
+            isFalse,
+          );
+        } finally {
+          await cellar.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      }, timeout: t(30));
+
+      test('$stack: through a scope, no metadata name begins with cellar.',
+          () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        final cellar = scopeOver(up);
+        try {
+          await cellar.open();
+          await chunkedBackendUpgradeDrained(up)
+              .boundedStep(_bound, 'the drain ends');
+          final info = await cellar.head('a');
+          expect(
+            info!.metadata.keys.where((k) => k.startsWith('cellar.')),
+            isEmpty,
+          );
+        } finally {
+          await cellar.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      }, timeout: t(30));
+    }
+  });
+
   group('a copy of an object the drain moved', () {
     test('keeps the etag the source had before the drain, and its bytes', () async {
       final old = InMemoryBackend();
