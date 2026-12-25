@@ -111,6 +111,12 @@ final class EncryptedBackend
   /// Wrap `inner` with transparent encryption via `encryptor`, resolving
   /// per-object keys through `keyResolver` (or explicit per-write keys).
   ///
+  /// `materialize` decrypts an object into a file that [plaintextMaterializer]
+  /// makes. Give one that no backup takes: a `FileSystemBackend` in a cache
+  /// folder, with `excludeFromBackup: true`. Without one, `inner` makes the file,
+  /// in the bucket's own folder. After a crash the file stays until the store it
+  /// is in is opened again.
+  ///
   /// Throws [ArgumentError] for a [plaintextMaterializer] whose
   /// `capabilities.materializer` is null: a decrypted handle is made by the
   /// store, so the store must be able to hand one out. Throws one as well for an
