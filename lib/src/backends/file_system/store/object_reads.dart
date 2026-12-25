@@ -159,12 +159,12 @@ final class ObjectReads {
           () => _verifyRounds(key, path),
           ifAbsent: () => throw ObjectNotFoundError(key),
         );
-      } on ObjectNotFoundError {
+      } on ObjectNotFoundError catch (error, stack) {
         await _gate.checkEpoch();
-        rethrow;
-      } on CorruptedObjectError {
+        Error.throwWithStackTrace(error, stack);
+      } on CorruptedObjectError catch (error, stack) {
         await _gate.checkEpoch();
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
     });
   }
