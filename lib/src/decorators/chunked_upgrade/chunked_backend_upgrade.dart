@@ -177,6 +177,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     mover: null,
     storedBytes: null,
     conditions: _current.capabilities.conditions,
+    encryption: _current.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: null,

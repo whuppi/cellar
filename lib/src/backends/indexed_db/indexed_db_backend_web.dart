@@ -226,6 +226,7 @@ final class IndexedDbBackend
     mover: _raw,
     storedBytes: _raw,
     conditions: true,
+    encryption: false,
     otherWriters: _raw,
     verifier: _raw,
     materializer: this,

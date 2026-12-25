@@ -5,6 +5,7 @@ import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 
 /// Copies and moves objects within a bucket and between two.
@@ -114,6 +115,10 @@ final class BucketTransfers {
   /// after the body's last chunk, before the destination commits, so a source
   /// that moved commits nothing. With [keepAge] the destination keeps the
   /// source's age stamp, as a move does.
+  ///
+  /// An encrypted object stays encrypted: the destination encrypts it under its
+  /// own key, or the call fails before the body is read. The destination's
+  /// default decides only for a source that is not encrypted.
   Future<String?> _copyAcrossBuckets({
     required String fromBucket,
     required String fromKey,
@@ -133,6 +138,15 @@ final class BucketTransfers {
     for (var attempt = 0; attempt < _copyAcrossBucketsAttempts; attempt++) {
       final head = await src.head(fromKey);
       if (head == null) throw ObjectNotFoundError(fromKey);
+      if (head.encrypted && !dst.backend.capabilities.encryption) {
+        throw encryptionMissing(
+          toKey,
+          dst.backend.runtimeType.toString(),
+          needed:
+              'the source object is encrypted, and a copy or a move keeps '
+              'it encrypted',
+        );
+      }
       if (ifAbsent && attempt == 0) {
         final existing = await dst.head(toKey);
         if (existing != null) {
@@ -149,6 +163,7 @@ final class BucketTransfers {
           toKey,
           _bodyWhileUnchanged(src, fromKey, etag),
           WriteOptions(
+            encrypt: head.encrypted ? true : null,
             contentType: head.contentType,
             metadata: head.metadata,
             agedFrom: keepAge ? head.agedFrom : null,

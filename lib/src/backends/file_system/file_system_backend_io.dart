@@ -400,6 +400,7 @@ final class FileSystemBackend
     mover: this,
     storedBytes: _context.reports,
     conditions: true,
+    encryption: false,
     otherWriters: this,
     verifier: this,
     materializer: this,

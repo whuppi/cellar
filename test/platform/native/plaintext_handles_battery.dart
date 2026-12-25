@@ -103,6 +103,7 @@ final class _FailOnceStore extends ForwardingBackend
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: this,

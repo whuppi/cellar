@@ -164,7 +164,11 @@ final class OldSide {
       await _old.write(
         _reader.chunkKey(key, generation, i),
         Uint8List.sublistView(bytes, start, end),
-        WriteOptions(contentType: options.contentType),
+        WriteOptions(
+          encrypt: options.encrypt,
+          encryptionKey: options.encryptionKey,
+          contentType: options.contentType,
+        ),
       );
       await breathe();
     }

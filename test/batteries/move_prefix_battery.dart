@@ -429,6 +429,7 @@ class _MoverSpyBackend extends ForwardingBackend {
       mover: mover == null ? null : _SpyMover(this, mover),
       storedBytes: innerCaps.storedBytes,
       conditions: innerCaps.conditions,
+      encryption: innerCaps.encryption,
       otherWriters: innerCaps.otherWriters,
       verifier: innerCaps.verifier,
       materializer: innerCaps.materializer,

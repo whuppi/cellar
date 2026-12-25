@@ -55,8 +55,9 @@ final class PrefixChanged extends CellarChange {
 /// may have begun to change the store. A failure that comes before the store
 /// is touched announces nothing: a bad argument, an invalid or too long key, a
 /// key conflict, a missing capability, a store that a newer build holds, a
-/// closed cellar, and a failed condition of a call that names one key
-/// ([singleKey]), whose condition is checked before its change.
+/// closed cellar, and, for a call that names one key ([singleKey]), a failed
+/// condition and a missing encryption layer, which are checked before its
+/// change.
 Future<void> announcingChange(
   Future<void> Function() change,
   List<CellarChange> events,
@@ -76,6 +77,11 @@ Future<void> announcingChange(
 
 bool _mayHaveChanged(Object error, {required bool singleKey}) {
   if (error is PreconditionFailedError) return !singleKey;
+  // A bulk call meets the first encrypted object it cannot carry after it has
+  // carried others.
+  if (error is CapabilityMissingError && error.capability == 'encryption') {
+    return !singleKey;
+  }
   return error is! ArgumentError &&
       error is! InvalidKeyError &&
       error is! KeyConflictError &&

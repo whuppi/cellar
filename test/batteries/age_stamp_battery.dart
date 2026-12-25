@@ -121,6 +121,7 @@ final class _RacingBackend extends ForwardingBackend {
       mover: c.mover,
       storedBytes: c.storedBytes,
       conditions: c.conditions,
+      encryption: c.encryption,
       otherWriters: c.otherWriters,
       verifier: c.verifier,
       materializer: c.materializer,

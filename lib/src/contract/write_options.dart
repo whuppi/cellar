@@ -102,8 +102,9 @@ final class WriteOptions {
 
   /// Whether to encrypt this object.
   ///
-  /// - `true`: always encrypt. Throws if no encryptor / key resolver is
-  ///   available.
+  /// - `true`: always encrypt. A stack with no encryption layer throws
+  ///   `CapabilityMissingError`, and a layer whose resolver has no key throws
+  ///   `EncryptionKeyMissingError`; nothing is stored.
   /// - `false`: always plaintext.
   /// - `null`: defer to the `EncryptedBackend`'s default policy. If no
   ///   `EncryptedBackend` is in the stack at all, this is plaintext.

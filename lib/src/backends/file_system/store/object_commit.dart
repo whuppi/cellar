@@ -22,6 +22,7 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:cellar/src/rules/write_conditions.dart';
 
@@ -590,6 +591,7 @@ final class ObjectCommit {
   ]) async {
     _context.checkNotDisposed();
     checkConditionsExclusive(options);
+    refuseEncryptionAsked(key, options, 'FileSystemBackend');
     final file = _paths.file(key);
 
     // The caller's stream is not the store: what it throws reaches the
@@ -664,6 +666,7 @@ final class ObjectCommit {
   ]) async {
     _context.checkNotDisposed();
     checkConditionsExclusive(options);
+    refuseEncryptionAsked(key, options, 'FileSystemBackend');
     final file = _paths.file(key);
     await _opening.writing(key, () async {
       await _gate.readingPair(

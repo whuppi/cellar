@@ -190,6 +190,7 @@ final class _ReportingBackend extends ForwardingBackend {
     mover: inner.capabilities.mover,
     storedBytes: inner.capabilities.storedBytes,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: inner.capabilities.otherWriters,
     verifier: inner.capabilities.verifier,
     materializer: inner.capabilities.materializer,
