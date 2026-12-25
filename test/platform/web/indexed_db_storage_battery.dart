@@ -687,11 +687,12 @@ void runIndexedDbStorageBattery() {
           .toList();
       expect(objectPuts, hasLength(1));
       final readwrite = opened.where((t) => t.mode == 'readwrite').toList();
-      expect(readwrite.where((t) => t.stores.contains('parts')), hasLength(2));
-      expect(
-        readwrite.where((t) => t.stores.contains('objects')),
-        hasLength(1),
-      );
+      // The commit holds the parts store too: it counts what it names.
+      expect(readwrite.map((t) => t.stores), [
+        ['parts'],
+        ['parts'],
+        ['objects', 'parts', 'reserved'],
+      ]);
       // The record's transaction is the last write transaction.
       expect(readwrite.last.stores, contains('objects'));
       expect(await backend.read('k'), data);

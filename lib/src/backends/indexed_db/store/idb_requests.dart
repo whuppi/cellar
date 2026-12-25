@@ -210,6 +210,23 @@ class WriteTx implements OldTx {
     _tx.objectStore(indexedDbPartsStore).delete(range);
   }
 
+  /// Deletes the rows of the parts store from [first] to [last], both keys as
+  /// this transaction read them. The names of the two are checked; the caller
+  /// has seen every row between them.
+  void deletePartRun(JSArray<JSAny?> first, JSArray<JSAny?> last) {
+    for (final end in [first, last]) {
+      checkIndexedDbWrite(
+        _database,
+        indexedDbPartsStore,
+        end.dartify(),
+        call: 'deletePartRun',
+      );
+    }
+    _tx
+        .objectStore(indexedDbPartsStore)
+        .delete(web.IDBKeyRange.bound(first, last));
+  }
+
   @override
   void read(web.IDBRequest request, void Function(JSAny? value) then) {
     request.onsuccess = (web.Event event) {
@@ -246,6 +263,10 @@ Future<JSAny?> readRequest(web.IDBRequest request, String key) {
   }).toJS;
   return completer.future;
 }
+
+/// The cause of a [ReadError] for a row that counts as present and whose read
+/// answered no value.
+const String noValueCause = 'the browser returned no value for a stored row';
 
 /// Runs [body], a read of [key], with an error of the browser typed as a
 /// [ReadError].

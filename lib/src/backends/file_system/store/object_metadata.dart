@@ -194,7 +194,11 @@ final class ObjectMetadata {
           current: SidecarEntry(
             contentType: contentType,
             metadata: metadata,
-            body: _pairs.identityOf(facts, crc32: _pairs.committedCrc(current)),
+            body: _pairs.identityOf(
+              facts,
+              crc32: _pairs.committedCrc(current),
+              was: current.body,
+            ),
             rev: newRev(),
             agedFrom: current.agedFrom,
             carried: read?.carried ?? Carried.none,

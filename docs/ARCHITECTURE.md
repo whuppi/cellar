@@ -757,14 +757,28 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   are still there. Each is gone whole, never corrupt. Only `strict`
   promises a returned write survives, and only on the operating systems
   where a flush reaches the media.
-- Apple documents `F_BARRIERFSYNC` by one line in the kernel header
-  (`fsync + issue barrier to drive`). The promise that a rename cannot reach
-  the disk before the data it names rests on that line and on the
-  behavior of the disk, which no test here can observe.
+- Apple documents `F_BARRIERFSYNC` in `man 2 fcntl`: what was flushed with
+  `fsync` before it is "guaranteed to be persisted before any other I/O that
+  would follow the barrier". Its developer page "Reducing disk writes" advises
+  the barrier for an app that needs data persisted "before subsequent
+  operations can proceed". The promise that a rename cannot reach the disk
+  before the data it names rests on these and on the behavior of the disk,
+  which no test here can observe.
+- Windows has no flush of a folder here, so the order of its renames rests on
+  the SDK. In the source of Dart 3.14.0, `File.rename` sets
+  `DWORD flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING;`
+  (`runtime/bin/file_win.cc`) and `Directory.rename` sets
+  `DWORD flags = MOVEFILE_WRITE_THROUGH;` (`runtime/bin/directory_win.cc`),
+  each for `MoveFileExW`. Microsoft documents the flag: "The function does not
+  return until the file is actually moved on the disk."
 - On a filesystem that has no barrier command (FAT, a network share),
-  `relaxed` on Apple platforms is a plain `fsync` there: the call after a
-  failed `F_BARRIERFSYNC` is made on any failure, whatever the error
-  number. A plain `fsync` orders nothing in the disk's cache.
+  `relaxed` on Apple platforms is a plain `fsync` there: the call is made
+  when `F_BARRIERFSYNC` fails with an error number that says it is not
+  supported (`barrierUnsupportedErrnos`). Any other failure fails the flush.
+  A plain `fsync` orders nothing in the disk's cache.
+- `F_FULLFSYNC` exists on HFS, FAT, UDF and APFS alone (`man 2 fcntl`). Where
+  the system refuses it, the full flush of a prefix delete and of the sweep
+  is a flush at the bucket's level at `relaxed`, and fails at `strict`.
 - `strict` fails rather than promise what the disk cannot do: a failed
   `F_FULLFSYNC` fails the flush, and the message says the disk could not
   make the write durable to the `strict` level and names the path.
@@ -878,7 +892,30 @@ its sidecar would be an object that lost its metadata, so the body goes
 first. `deletePrefix` removes the loose files it finds in two phases, every
 body and then every sidecar, with one flush of each folder after each
 phase, so the cost is two flushes per folder however many objects it
-removes. A prefix that ends with `/` removes a folder in one step.
+removes. A folder that the prefix covers whole goes in one rename into
+`.cellar/trash`. When all such folders are there, one flush of the trash and of
+the folders that held them makes the renames durable, in full at both levels
+(`StoreFlush.foldersInFull`), and only then are they deleted: one full flush per
+call, however many folders it takes. A power cut leaves each folder with every
+object whole, or removes it. The sweep removes what a cut leaves in the trash,
+after a full flush of its own, since a delete that was killed may not have
+flushed its rename. Two cases take a folder's files one by one, in the two
+phases above: a rename the system refuses (Windows, while a file in the folder
+is open), and a store that still holds names an earlier build wrote, whose
+folder can lie in two folders on the disk.
+
+What keeps a sidecar's removal from reaching the disk before its body's, in
+`delete`, for loose files and in those two cases:
+
+| System | Call between the two removals |
+|---|---|
+| Linux, Android | `fsync` of the folder, at both levels |
+| macOS, iOS | `fcntl` on the folder: `F_BARRIERFSYNC` at `relaxed`, `F_FULLFSYNC` at `strict` |
+| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused, the file is deleted directly, with no write-through |
+| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds: a power cut can leave an object without its metadata, or leave a deleted folder in place |
+
+Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
+`test/platform/native/names_rung_battery.dart`.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
@@ -1150,6 +1187,10 @@ the origin (`lib/src/backends/indexed_db/browser/web_locks_coordination.dart`):
   it reads its parts; and the sweep takes a generation exclusive with
   `ifAvailable` to delete parts no record names. A generation any reader or
   writer holds is left alone, and its parts go when a later sweep finds it free.
+  A commit does not trust the lock alone. The commit of a write, a copy or a
+  move counts the parts of its new generation in its own transaction. When
+  there are fewer than the record says, it fails with `WriteError` and changes
+  nothing (`partsKept`). Held by `test/platform/web/indexed_db_commit_proof_battery.dart`.
 - `cellar h <db> <instance>`, the handle lock. A backend object holds it
   exclusively from before its first materialized file is made until its last
   handle is released, so a sweep that is granted it knows the instance is gone.
@@ -1201,8 +1242,10 @@ starts without holding the open.
 **Without Web Locks** (a page that is not a secure context, or an old browser)
 `IndexedDbBackend` coordinates one instance and nothing else, and tells
 `onNotice` once that two tabs on that store are not coordinated. The generation
-sweep walks and deletes nothing; the only generations removed are this
-instance's own replaced or deleted ones, under its own `_leases` check. A
+sweep walks and deletes nothing. A change of this page that un-names a
+generation removes its parts in the same transaction, or, when the page still
+reads it, at the release of the last read. A part that no record ever named may
+be another tab's unfinished write, and stays. A
 copy's tombstone is left alone until it is a day old, and a second tab's
 writer or reader is not seen.
 
@@ -1287,7 +1330,7 @@ sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
 
 A fifth name belongs to cellar on the filesystem: the folder `.cellar` at the
 root of a bucket, which holds the lock files and the clock (**The commit
-lock**), the volumes, their trash and staging, and the handles of
+lock**), the volumes, their staging, the trash, and the handles of
 `materialize`. No key can lie in it, for the same reason, and no walk, listing,
 count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
 and its files in place. Held by
@@ -1688,19 +1731,32 @@ bytes it returns are those of the object it opened, even when the key changes
 meanwhile. A read whose record has gone when it takes the lease fails with
 `ObjectNotFoundError`, and the caller looks the key up again.
 
+**Who waits.** A change never waits for a reader, except a metadata change and a
+move of an old source, which wait up to 30 seconds. A read of an old object
+waits while another instance moves that object, and a read that arrives while
+such a change waits is served after it. The wait of a read has no limit: it
+ends when the other instance has moved the object, has failed to, or is gone.
+Giving that wait the same 30 seconds is open work after the release tag.
+
 **The count rule.** A `get` that answers nothing for a row is believed only
 when a `count` of the same key, in the same transaction, answers 0. A count of
 1 asks for the row once more. If that answers nothing as well, the transaction
 fails with `ReadError` and changes nothing (`rowIn` in
-`format/from_1/indexed_db_from_1_rows.dart`).
+`format/from_1/indexed_db_from_1_rows.dart`). A part of a current object that
+answers no value is counted in the same way: a count of 1 is a `ReadError`, and
+a count of 0 is a missing part. A value that is neither bytes nor a Blob is a
+`CorruptedObjectError`. Held by
+`test/platform/web/indexed_db_no_value_battery.dart`.
 
 **The drain.** At the first operation that needs old objects, the engine drains
 each reader's objects, 64 at a time. A move that finds an object's lease held by
-another holder passes that object by. It is not counted, and the next open tries
-it. Any other object that is still old after its try is counted: a record that
+another holder passes that object by, counts it apart as held, and leaves it to
+that holder or to the next open. Any other object that is still old after its try
+is counted as not moved: a record that
 changed under the move, a move that failed, and the object that met a full
 store with every object after it. The drain ends with one notice,
-`this store held objects in an older layout; N were moved; M could not be moved`.
+`this store held objects in an older layout; N were moved; M could not be moved`,
+and the number held, when there are any.
 Separately, it says once for each record in a shape it cannot read, and leaves
 that record as it is.
 
@@ -2025,7 +2081,7 @@ law for every converter.
 |---|---|---|
 | F1 | Every record is a map of named fields; a binary form begins with a mark and a version byte. | `frozen: what lands on disk` (sidecar, part-store record, format marks), the IndexedDB objects row field-name pin, the format-rules guard |
 | F2 | Add only: a new field is optional and has a stated meaning when absent; a field's meaning and type never change; a name is never reused. | the F3 laws, the pinned stored names, the fixture lock |
-| F3 | Code that changes a record in place keeps the fields it does not know; a write over a key starts with none, a copy of an object starts with none, and a move carries the source's own (a format mark keeps `born` and its unknown fields). A volume row keeps its fields through a copy too, since a volume is copied whole: a field of the row must be true of any byte copy of the volume. Tombstones are only written and deleted; no build reads a field of one. | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
+| F3 | Code that changes a record in place keeps the fields it does not know; a write over a key starts with none, a copy of an object starts with none, and a move carries the source's own (a format mark keeps `born` and its unknown fields). A field inside a sidecar's `body` goes with that identity: it is kept while the body's size and time are unchanged, and it goes with the old identity when they change. A `previous` entry keeps its fields while it is there, and `replaceMetadata`, a stamp and a move drop or replace the entry whole. A volume row keeps its fields through a copy too, since a volume is copied whole: a field of the row must be true of any byte copy of the volume. Tombstones are only written and deleted; no build reads a field of one. | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
 | F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the encryption header carries its sizes and chunk size |
 | F5 | A new layout gets a new space; an old space is never written again, except to remove from it: the removal record (`cellar.removed`, written over a key's own old manifest), and a write of a key of an old reserved shape or of one that cannot move, which stay in the old layout. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
 | F6 | Cellar's own names live in a reserved space: the `cellar.` prefix for metadata, the `.cellar` reserved folder for files, the `reserved` IndexedDB store for rows that are not objects or parts. | the format-rules guard: reserved metadata names begin `cellar.` (or are the frozen 1.0.0 pair `encrypted`, `originalSize`) and are spelled only in `reserved_metadata.dart`; `reservedFolderName` is `.cellar`; the S3 guard keeps the names outside a reserved space closed |

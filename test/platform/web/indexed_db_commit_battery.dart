@@ -1044,7 +1044,7 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['parts'],
-          ['objects', 'reserved'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
 
@@ -1201,7 +1201,7 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['parts'],
-          ['objects', 'reserved'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
 
@@ -1246,7 +1246,7 @@ void runIndexedDbCommitBattery() {
             final writes = opened.where((t) => t.mode == 'readwrite').toList();
             expect(writes.map((t) => t.stores), [
               ['parts'],
-              ['objects', 'reserved'],
+              ['objects', 'parts', 'reserved'],
               ['objects', 'parts', 'reserved'],
             ]);
             expect(await backend.read('b'), threeChunks);
@@ -1370,7 +1370,7 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['parts'],
-          ['objects', 'reserved'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
 

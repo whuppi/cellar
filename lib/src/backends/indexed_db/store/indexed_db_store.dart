@@ -227,7 +227,9 @@ class IndexedDbStore
 
   /// Removes the parts of every generation no record names, each under its
   /// exclusive lock taken with `ifAvailable`. With no Web Locks it does
-  /// nothing: no instance can prove another is gone.
+  /// nothing: no instance can prove another is gone. What a change of this page
+  /// un-names there goes with that change
+  /// ([GenerationLeases.removeUnnamedIn]).
   Future<void> sweepGenerations() => _leases.sweepGenerations();
 
   /// See [ObjectReads.pin].

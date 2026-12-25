@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_format.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
@@ -62,9 +63,14 @@ final class ObjectChanges {
       var deleted = false;
       var overOld = false;
       ParsedRecord? removed;
+      final bare = globalLockManager() == null;
       try {
         await _transactions.write(
-          [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+          [
+            indexedDbObjectsStore,
+            if (bare) ...[indexedDbPartsStore, indexedDbReservedStore],
+            if (rung != null) ...rung.spaces,
+          ],
           key,
           (tx) {
             final objects = tx.store(indexedDbObjectsStore);
@@ -81,6 +87,7 @@ final class ObjectChanges {
                 removed = now;
                 deleted = true;
                 tx.delete(indexedDbObjectsStore, key.toJS);
+                if (bare) _leases.removeUnnamedIn(tx, key, now.generation);
                 if (rung != null) rung.reapIn(tx, key);
                 return;
               }
@@ -128,21 +135,27 @@ final class ObjectChanges {
       }
       if (overOld) await _older.reapAfterChange(key);
       final gone = removed;
-      if (gone != null) await _leases.sweep(key, gone.generation);
+      if (gone != null && !bare) await _leases.sweep(key, gone.generation);
     });
   }
 
   /// What `IndexedDbStore.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     _connection.checkNotDisposed();
+    final bare = globalLockManager() == null;
     _records.reports.unknown(prefix);
     try {
       await _older.ensure();
       final rung = _older.engine;
       await _transactions.write(
-        [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+        [
+          indexedDbObjectsStore,
+          if (bare) ...[indexedDbPartsStore, indexedDbReservedStore],
+          if (rung != null) ...rung.spaces,
+        ],
         prefix,
         (tx) {
+          if (bare) _leases.removeAllUnnamedIn(tx, prefix);
           tx.deletePrefix(indexedDbObjectsStore, prefix, keysUnder(prefix));
           rung?.removeUnderIn(tx, prefix);
         },
@@ -151,7 +164,7 @@ final class ObjectChanges {
     } finally {
       _records.reports.unknown(prefix);
     }
-    await _leases.sweepGenerations();
+    if (!bare) await _leases.sweepGenerations();
   }
 
   /// What `IndexedDbStore.clearStore` does.
@@ -160,6 +173,7 @@ final class ObjectChanges {
     final leave = await _connection.mayChange(
       failed: (failure) => _transactions.writeFailed('', failure),
     );
+    final bare = globalLockManager() == null;
     _records.reports.unknown('');
     _connection.born = indexedDbFormatVersion;
     _connection.markCarried = Carried.none;
@@ -180,6 +194,7 @@ final class ObjectChanges {
           ],
           '',
           (tx) {
+            if (bare) _leases.removeAllUnnamedIn(tx, '', reservedCleared: true);
             tx.clear(indexedDbObjectsStore);
             // The commit counter is kept and counts this clear, so no instance
             // reads an older count again. Every other reserved row goes.
@@ -239,7 +254,7 @@ final class ObjectChanges {
     _connection.markCarried = Carried.none;
     _older.engine = null;
     _older.olderInit = null;
-    await _leases.sweepGenerations();
+    if (!bare) await _leases.sweepGenerations();
   }
 
   /// What `IndexedDbStore.replaceMetadata` does.

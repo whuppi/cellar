@@ -652,6 +652,7 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 | An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
 
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
+- A volume without a journal or a write barrier (FAT, exFAT, a network share) does not hold the power failure promise, at either level.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once.
 - An upgrade from 1.0.0 has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object with the key `data.meta.json` cannot be read after the upgrade.
 - The last row is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
@@ -665,6 +666,8 @@ cellar does these things by itself:
 - It keeps your data in IndexedDB. You set up nothing to store and read.
 - It coordinates the tabs of your app, so two tabs can use one store.
 - It upgrades the store when a newer version of your app opens it.
+
+On a page without Web Locks (not a secure context, or an old browser), cellar frees the storage of what you delete, replace or clear. It cannot free what another tab left half written, because it cannot know that the tab is gone. Serve the application over HTTPS.
 
 Only your app can do two things.
 

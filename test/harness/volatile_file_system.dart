@@ -61,6 +61,11 @@ enum FlushModel { durable, barrier }
 /// journaled filesystem: a crash state holds the old name or the new one,
 /// never both, and a flush of either parent makes it durable.
 ///
+/// A recursive delete of a folder is one call and one mutation, but each entry
+/// below the folder, and the folder's own name, is a removal that persists on
+/// its own: a crash state that keeps the folder may hold any subset of what was
+/// in it.
+///
 /// Each operation awaits [eventLoopTurn] first: otherwise a loop of operations
 /// never returns control to the event loop, so a timer of the test cannot fire
 /// and the loop is only stopped by the runner's own bound, with no name.
@@ -679,10 +684,10 @@ class VolatileFileSystem implements FileSystemOs {
 
   // ── Flushes ──
 
-  /// Flushes the pending data of the file at [path]: under [FlushModel.durable]
-  /// it becomes durable, under [FlushModel.barrier] only ordered. A barrier
+  /// Flushes the pending data of the file at [path]: under [FlushModel.durable],
+  /// and with [full], it becomes durable, else only ordered. A barrier
   /// flush that an injected fault fails marks the file dropped.
-  Future<void> flushFile(String path) async {
+  Future<void> flushFile(String path, {bool full = false}) async {
     await eventLoopTurn();
     if (flushModel == FlushModel.barrier &&
         !readOnly &&
@@ -695,28 +700,31 @@ class VolatileFileSystem implements FileSystemOs {
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
     if (node.dropped) return;
+    if (full || flushModel == FlushModel.durable) {
+      node
+        ..durable = node.pending ?? node.ordered ?? node.durable
+        ..ordered = null
+        ..pending = null;
+      return;
+    }
     final pending = node.pending;
     if (pending == null) return;
-    switch (flushModel) {
-      case FlushModel.durable:
-        node.durable = pending;
-      case FlushModel.barrier:
-        node.ordered = pending;
-    }
-    node.pending = null;
+    node
+      ..ordered = pending
+      ..pending = null;
   }
 
   /// Make the pending entry operations of the folder at [path] durable, in
-  /// order. Under [FlushModel.barrier] a folder flush orders nothing and makes
-  /// nothing durable: its operations stay pending.
-  Future<void> flushFolder(String path) async {
+  /// order. Under [FlushModel.barrier] a folder flush that is not [full] orders
+  /// nothing and makes nothing durable: its operations stay pending.
+  Future<void> flushFolder(String path, {bool full = false}) async {
     await eventLoopTurn();
     await beforeFlush?.call(path);
     _countFlush();
     _mutate();
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
-    if (flushModel == FlushModel.barrier) return;
+    if (flushModel == FlushModel.barrier && !full) return;
     for (final op in node.pending) {
       // An unlink that completes a rename makes its link durable first.
       if (op is _Unlink) {
@@ -867,8 +875,9 @@ class VolatileFileSystem implements FileSystemOs {
     return made;
   }
 
-  /// Flushes each file with [flushFile], then each folder with
-  /// [flushFolder]. [level] does not change what the fake makes durable.
+  /// Flushes each file with [flushFile], then each folder with [flushFolder].
+  /// At [Durability.strict] a flush makes its work durable under both models,
+  /// as a full flush does on a store that asks for barriers elsewhere.
   @override
   Future<void> flush({
     required List<String> files,
@@ -876,12 +885,13 @@ class VolatileFileSystem implements FileSystemOs {
     required Durability level,
   }) async {
     await eventLoopTurn();
+    final full = level == Durability.strict;
     for (final path in files) {
       flushLog.add(path);
-      await flushFile(path);
+      await flushFile(path, full: full);
     }
     for (final path in folders) {
-      await flushFolder(path);
+      await flushFolder(path, full: full);
     }
   }
 
@@ -1034,7 +1044,18 @@ class VolatileFileSystem implements FileSystemOs {
     if (!recursive && node.view().isNotEmpty) {
       throw FileSystemException('Directory not empty', path);
     }
+    if (recursive) _unlinkEntries(node);
     parent.pending.add(_Unlink(_nameOf(path)));
+  }
+
+  /// Adds the removal of every entry below [folder], depth first. No system
+  /// removes a tree in one step: each name goes by its own call, in an order
+  /// the caller does not choose, so a crash state keeps any subset of them.
+  void _unlinkEntries(_Folder folder) {
+    for (final MapEntry(key: name, value: node) in folder.view().entries) {
+      if (node is _Folder) _unlinkEntries(node);
+      folder.pending.add(_Unlink(name));
+    }
   }
 
   @override

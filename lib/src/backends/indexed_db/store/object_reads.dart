@@ -131,7 +131,15 @@ final class ObjectReads {
         for (var i = 0; i < dartKeys.length; i++) {
           final cells = (dartKeys[i]!.dartify()! as List).cast<Object?>();
           final index = wholeNumberOf(cells[2]) ?? (cells[2]! as num).toInt();
-          final part = PartBody.stored(dartVals[i]);
+          final value = dartVals[i];
+          if (value == null) {
+            // Believed only with a count of 0: a browser may answer no value
+            // for a row that is there.
+            final count = await readRequest(parts.count(dartKeys[i]), key);
+            if ((count! as JSNumber).toDartInt == 0) continue;
+            throw ReadError(key, cause: noValueCause);
+          }
+          final part = PartBody.stored(value);
           if (part == null) {
             throw CorruptedObjectError(
               key,

@@ -581,7 +581,7 @@ void runChunkDrainRaceBattery() {
 
     for (final MapEntry(key: name, value: makeStore) in plainStores.entries) {
       test(
-        'over $name: the drain counts the key as held, a metadata change '
+        'over $name: the drain says the key is being written, a metadata change '
         'keeps it old, and a stream that fails leaves it to the next run',
         () async {
           final old = InMemoryBackend();
@@ -597,7 +597,14 @@ void runChunkDrainRaceBattery() {
           await current.openStream(up);
           notices.clear();
           await up.capabilities.leftovers!.sweep();
-          expect(notices.single, contains('1 were held by another instance'));
+          expect(
+            notices.single,
+            startsWith(
+              'this store holds objects in an older layout; 1 are being '
+              'written now and are left to that write or to a later open',
+            ),
+          );
+          expect(notices.single, isNot(contains('held by another instance')));
           await up.replaceMetadata('k', metadata: {'a': 'b'});
           expect((await up.head('k'))!.metadata, {'a': 'b'});
           expect(await up.read('k'), [1, 2, 3, 4]);
@@ -614,6 +621,98 @@ void runChunkDrainRaceBattery() {
         },
         timeout: t(30),
       );
+
+      test(
+        'over $name: a write that the drain left its key to replaces the old '
+        'object, and no later run speaks of it',
+        () async {
+          final old = InMemoryBackend();
+          await writeOldTwoChunks(old, 'k', 0);
+          await writeOldTwoChunks(old, 'other', 0);
+          final current = GapStore(makeStore(), CopyGap.afterTheCopy);
+          final notices = <String>[];
+          final up = ChunkedBackendUpgrade(
+            oldStore: old,
+            current: current,
+            onNotice: notices.add,
+          );
+          await chunkedBackendUpgradeDrained(up);
+          await current.openStream(up, commitsInGap: false);
+          notices.clear();
+          await up.capabilities.leftovers!.sweep();
+          expect(
+            notices.single,
+            'this store held objects in an older layout; 1 were moved; 1 are '
+            'being written now and are left to that write or to a later open',
+          );
+          notices.clear();
+          await up.capabilities.leftovers!.sweep();
+          expect(notices, isEmpty, reason: 'the same state is told once');
+          await current.commit();
+          await current.written;
+          await up.capabilities.leftovers!.sweep();
+          expect(notices, isEmpty);
+          expect(await up.read('k'), GapStore.bytes);
+          expect(await up.read('other'), [1, 2, 3, 4]);
+          expect(await keysOf(old), isEmpty);
+          await up.dispose();
+        },
+        timeout: t(30),
+      );
+
+      test(
+        'over $name: while a write is open the drain still removes the old '
+        'side of an object that was replaced, and calls it no write',
+        () async {
+          final inner = InMemoryBackend();
+          await writeOldTwoChunks(inner, 'k', 0);
+          final store = makeStore();
+          await store.write('k', Uint8List.fromList([9]));
+          final old = FailingManifests(inner)..failing = true;
+          final current = GapStore(store, CopyGap.afterTheCopy);
+          final notices = <String>[];
+          final up = ChunkedBackendUpgrade(
+            oldStore: old,
+            current: current,
+            onNotice: notices.add,
+          );
+          await chunkedBackendUpgradeDrained(up);
+          expect(await keysOf(inner), isNotEmpty, reason: 'its removal failed');
+          await current.openStream(up);
+          old.failing = false;
+          notices.clear();
+          await up.capabilities.leftovers!.sweep();
+          expect(await keysOf(inner), isEmpty);
+          expect(notices.join(), isNot(contains('being written')));
+          expect(await up.read('k'), [9]);
+          await current.commit();
+          await current.written;
+          expect(await up.read('k'), GapStore.bytes);
+          await up.dispose();
+        },
+        timeout: t(30),
+      );
+
+      test('over $name: replaceMetadata while a write is open changes the old '
+          'object, and the write then replaces it', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'k', 0);
+        final current = GapStore(makeStore(), CopyGap.afterTheCopy);
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        await chunkedBackendUpgradeDrained(up);
+        await current.openStream(up);
+        await up.replaceMetadata('k', contentType: 'a/b', metadata: {'a': 'b'});
+        final info = (await up.head('k'))!;
+        expect(info.metadata, {'a': 'b'});
+        expect(info.contentType, 'a/b');
+        expect(await up.read('k'), [1, 2, 3, 4]);
+        await current.commit();
+        await current.written;
+        expect(await up.read('k'), GapStore.bytes);
+        expect((await up.head('k'))!.metadata, {'by': 'the user'});
+        expect(await keysOf(old), isEmpty);
+        await up.dispose();
+      }, timeout: t(30));
 
       // The documented limit of the layer: without `conditions` on both stores
       // it takes no locks and is safe for one instance only.
@@ -683,6 +782,7 @@ final class GapStore extends ForwardingBackend {
   final Completer<void> _committed = Completer<void>();
   bool _full = true;
   bool _copied = false;
+  bool _commitsInGap = true;
 
   /// The streamed write that [openStream] opened.
   late final Future<void> written;
@@ -692,7 +792,12 @@ final class GapStore extends ForwardingBackend {
 
   /// Opens a streamed write of `k` beside the old object, which finds no room,
   /// then makes room. [written] ends with the write.
-  Future<void> openStream(ChunkedBackendUpgrade up) async {
+  /// Without [commitsInGap] it commits only at [commit].
+  Future<void> openStream(
+    ChunkedBackendUpgrade up, {
+    bool commitsInGap = true,
+  }) async {
+    _commitsInGap = commitsInGap;
     written = up.writeStream(
       'k',
       _body.stream,
@@ -706,7 +811,7 @@ final class GapStore extends ForwardingBackend {
   }
 
   Future<void> _commitAt(CopyGap point) async {
-    if (point == gap && _copied) await commit();
+    if (point == gap && _copied && _commitsInGap) await commit();
   }
 
   /// Ends the opened stream and waits for its commit, once.
@@ -725,7 +830,7 @@ final class GapStore extends ForwardingBackend {
 
   Stream<List<int>> _untilWritten(Stream<List<int>> copy) async* {
     yield* copy;
-    if (gap == CopyGap.whileItIsWritten) await commit();
+    if (gap == CopyGap.whileItIsWritten && _commitsInGap) await commit();
   }
 
   @override

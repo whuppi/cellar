@@ -346,57 +346,216 @@ void runIndexedDbTwoInstancesBattery() {
       expect(await _partIds(kept), contains(orphanId));
     });
 
-    // What a store without Web Locks may sweep is not decided. These tests
-    // state what it does today: the parts stay until a page with locks sweeps.
     final removals = <String, Future<void> Function(StorageBackend backend)>{
       'clear': (backend) => backend.capabilities.clearer!.clear(),
       'deletePrefix': (backend) => backend.deletePrefix('a/'),
     };
+    final changes = {
+      'delete': (StorageBackend backend) => backend.delete('a/one'),
+      ...removals,
+    };
+    for (final MapEntry(key: name, value: change) in changes.entries) {
+      test('$name without Web Locks is one transaction, and a page that ends '
+          'after it leaves no part behind', () async {
+        _shadowLocks();
+        final databaseName = 'cellar_once_${_databases++}';
+        final bare = IndexedDbBackend(databaseName: databaseName);
+        addTearDown(bare.dispose);
+        await bare.write('a/one', Uint8List(300000));
+        if (name != 'delete') {
+          await bare.write('a/two', Uint8List(1000));
+          await bare.write('a/three', Uint8List(10));
+        }
+        await indexedDbBackendSettled(bare);
+        addTearDown(_restorePatches);
+        final opened = _endThePageAfterOneChange();
+        await change(bare);
+        _restorePatches();
+        expect(await rawPartRows(databaseName), isEmpty);
+        expect(opened(), 1, reason: 'read-write transactions asked for');
+      }, timeout: t(30));
+    }
+
+    test('a record this build cannot read fails neither a clear nor a '
+        'deletePrefix without Web Locks', () async {
+      for (final MapEntry(key: name, value: remove) in removals.entries) {
+        _shadowLocks();
+        final databaseName = 'cellar_damaged_${_databases++}';
+        final bare = IndexedDbBackend(databaseName: databaseName);
+        await bare.write('a/one', Uint8List(100));
+        await bare.write('a/two', Uint8List(100));
+        await rawPut(
+          databaseName,
+          'objects',
+          'a/damaged'.toJS,
+          JSObject()..setProperty('size'.toJS, 'many'.toJS),
+        );
+        await remove(bare);
+        expect(await rawPartRows(databaseName), isEmpty, reason: name);
+        expect(await bare.exists('a/damaged'), isFalse, reason: name);
+        await bare.dispose();
+      }
+    }, timeout: t(30));
+
+    test('a deletePrefix and a delete without Web Locks leave the parts of a '
+        'generation with a kept row', () async {
+      _shadowLocks();
+      final databaseName = 'cellar_kept_${_databases++}';
+      final bare = IndexedDbBackend(databaseName: databaseName);
+      addTearDown(bare.dispose);
+      for (final key in ['a/kept', 'a/gone', 'k']) {
+        await bare.write(key, Uint8List(100));
+      }
+      final generations = {
+        for (final [key, generation, _] in await rawPartRows(databaseName))
+          key! as String: generation! as String,
+      };
+      for (final key in ['a/kept', 'k']) {
+        await rawPut(
+          databaseName,
+          'reserved',
+          'kept/${generations[key]}'.toJS,
+          true.toJS,
+        );
+      }
+      await bare.deletePrefix('a/');
+      await bare.delete('k');
+      expect(await rawPartRows(databaseName), [
+        ['a/kept', generations['a/kept'], 0],
+        ['k', generations['k'], 0],
+      ]);
+    }, timeout: t(30));
+
     for (final MapEntry(key: name, value: remove) in removals.entries) {
+      test('$name without Web Locks frees the bytes of the objects it removed, '
+          'and leaves the parts no commit named', () async {
+        _shadowLocks();
+        final databaseName = await databaseWithGarbage('cellar_freed');
+        final bare = IndexedDbBackend(databaseName: databaseName);
+        addTearDown(bare.dispose);
+        await bare.write('a/one', Uint8List(300000));
+        await bare.write('a/two', Uint8List(1000));
+        await bare.write('a/none', Uint8List(0));
+        await bare.write('b', Uint8List(10));
+        // Parts that no record names lie between the ones that go: before and
+        // after an object's own, and under a key with no object.
+        const strays = ['0000000000000000', 'ffffffffffffffff'];
+        for (final generation in strays) {
+          for (final key in ['a/one', 'a/p']) {
+            await rawPutPart(databaseName, key, generation, 0, Uint8List(1));
+          }
+        }
+        await remove(bare);
+        expect(await _partIds(databaseName), [
+          for (final key in ['a/one', 'a/p'])
+            for (final generation in strays) '$key/$generation/0',
+          if (name == 'deletePrefix') startsWith('b/'),
+          orphanId,
+        ]);
+        expect(
+          (await bare.listPage('', limit: 10)).entries,
+          hasLength(name == 'clear' ? 0 : 1),
+        );
+      }, timeout: t(30));
+
+      test('$name without Web Locks leaves another instance\'s fill alone, and '
+          'its commit lands', () async {
+        _shadowLocks();
+        final databaseName = 'cellar_fill_${_databases++}';
+        final writer = IndexedDbBackend(databaseName: databaseName);
+        final remover = IndexedDbBackend(databaseName: databaseName);
+        addTearDown(writer.dispose);
+        addTearDown(remover.dispose);
+        await remover.write('a/k', Uint8List(100));
+        addTearDown(_restorePatches);
+        final partCommitted = Completer<void>();
+        _patchPartPutCompletions(() {
+          if (!partCommitted.isCompleted) partCommitted.complete();
+        });
+        final controller = StreamController<Uint8List>();
+        final written = writer.writeStream('a/k', controller.stream);
+        const total = 4 * 1024 * 1024;
+        controller.add(Uint8List(total));
+        await partCommitted.future.boundedStep(_bound, 'the part commits');
+        await remove(remover);
+        expect(await rawPartRows(databaseName), hasLength(1));
+        await controller.close();
+        await written.boundedStep(_bound, 'the write commits');
+        expect(await writer.read('a/k'), hasLength(total));
+      }, timeout: t(30));
+
       test(
-        '$name without Web Locks leaves the bytes of the objects it removed, '
-        'and a delete of one object frees its own',
+        '$name without Web Locks under an open stream of this page: the '
+        'stream ends whole, and its bytes go when the last reader closes',
         () async {
           _shadowLocks();
-          expect(globalLockManager(), isNull);
-          final databaseName = 'cellar_left_${_databases++}';
+          final databaseName = 'cellar_owed_${_databases++}';
           final bare = IndexedDbBackend(databaseName: databaseName);
-          Future<int> stored() async =>
-              [for (final part in await rawPartBlobs(databaseName)) part.size]
-                  .fold<int>(0, (total, size) => total + size);
-
-          await bare.write('a/one', Uint8List(300000));
-          await bare.delete('a/one');
-          await indexedDbBackendSettled(bare);
-          expect(await stored(), 0);
-
-          await bare.write('a/one', Uint8List(300000));
-          await bare.write('a/two', Uint8List(1000));
+          addTearDown(bare.dispose);
+          const total = 4 * 1024 * 1024 + 5;
+          await bare.write('a/k', Uint8List(total)..[total - 1] = 7);
+          final read = StreamIterator(bare.readStream('a/k'));
+          expect(await read.moveNext(), isTrue);
+          final got = BytesBuilder()..add(read.current);
+          final handle = await (bare as ObjectMaterializer).materialize('a/k');
           await remove(bare);
-          await indexedDbBackendSettled(bare);
-          expect((await bare.listPage('', limit: 10)).entries, isEmpty);
-          expect(await stored(), 301000);
-
-          await bare.capabilities.leftovers!.sweep(
-            deletionNow: DateTime.now().add(const Duration(days: 400)),
+          expect(await bare.exists('a/k'), isFalse);
+          expect(await rawPartRows(databaseName), hasLength(2));
+          while (await read.moveNext()) {
+            got.add(read.current);
+          }
+          final bytes = got.takeBytes();
+          expect(bytes, hasLength(total));
+          expect(bytes.last, 7);
+          expect(
+            await rawPartRows(databaseName),
+            hasLength(2),
+            reason: 'the handle still holds them',
           );
-          await bare.dispose();
-          final again = IndexedDbBackend(databaseName: databaseName);
-          expect(await again.exists('a/one'), isFalse);
-          await indexedDbBackendSettled(again);
-          expect(await stored(), 301000, reason: 'after a sweep and a reopen');
-          await again.dispose();
-
-          _restoreLocks();
-          final locked = IndexedDbBackend(databaseName: databaseName);
-          addTearDown(locked.dispose);
-          expect(await locked.exists('a/one'), isFalse);
-          await indexedDbBackendSettled(locked);
-          expect(await stored(), 0, reason: 'a page with locks sweeps them');
+          await handle.dispose();
+          expect(await rawPartRows(databaseName), isEmpty);
         },
         timeout: t(30),
       );
     }
+
+    test('a stream of another instance under a delete without Web Locks ends '
+        'whole', () async {
+      _shadowLocks();
+      final databaseName = 'cellar_under_${_databases++}';
+      final reader = IndexedDbBackend(databaseName: databaseName);
+      final remover = IndexedDbBackend(databaseName: databaseName);
+      addTearDown(reader.dispose);
+      addTearDown(remover.dispose);
+      const part = 4 * 1024 * 1024;
+      final whole = Uint8List(3 * part);
+      for (var i = 0; i < 3; i++) {
+        whole.fillRange(i * part, (i + 1) * part, i + 1);
+      }
+      await reader.write('k', whole);
+      final read = StreamIterator(reader.readStream('k'));
+      expect(await read.moveNext(), isTrue);
+      final got = BytesBuilder()..add(read.current);
+      await remover.delete('k');
+      expect(await rawPartRows(databaseName), isEmpty);
+      Object? failure;
+      try {
+        while (await read.moveNext()) {
+          got.add(read.current);
+        }
+      } catch (error) {
+        failure = error;
+      }
+      final bytes = got.takeBytes();
+      // The stream took every part as a Blob before the delete, and a Blob
+      // keeps its bytes when its row goes.
+      expect('${bytes.length} bytes, $failure', '${whole.length} bytes, null');
+      for (var i = 0; i < 3; i++) {
+        expect(bytes[i * part], i + 1);
+        expect(bytes[(i + 1) * part - 1], i + 1);
+      }
+      await expectLater(reader.read('k'), throwsA(isA<ObjectNotFoundError>()));
+    }, timeout: t(60));
   });
 }
 
@@ -480,6 +639,33 @@ void _patchPartPutCompletions(void Function() onCommit) {
       );
     }),
   );
+}
+
+/// Lets one read-write transaction open and refuses every later one, as when
+/// the page ends after the first has committed. Answers how many were asked
+/// for.
+int Function() _endThePageAfterOneChange() {
+  final proto = _prototype('IDBDatabase');
+  final original = proto.getProperty<JSFunction>('transaction'.toJS);
+  var asked = 0;
+  bool refuse() => ++asked > 1;
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        'refuse'.toJS,
+        'return function (stores, mode, options) {'
+                ' if (mode === "readwrite" && refuse()) {'
+                ' throw new DOMException("the page has ended", "InvalidStateError"); }'
+                ' return original.apply(this, arguments); };'
+            .toJS,
+      );
+  _patch(
+    proto,
+    'transaction',
+    factory.callAsFunction(null, original, refuse.toJS),
+  );
+  return () => asked;
 }
 
 /// Holds every `ifAvailable` Web Lock request before it reaches the browser,
