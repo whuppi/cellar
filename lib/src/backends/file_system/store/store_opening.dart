@@ -128,6 +128,11 @@ final class StoreOpening {
             _paths.reservedFolder,
           );
           if (mark.version < fileSystemFormatVersion) {
+            // The new mark says what the store was: the opening sets these only
+            // after its rungs, and this one writes before that.
+            storeBorn = mark.born;
+            storeMinor = mark.minor;
+            storeCarried = mark.carried;
             await ensureFormatMark(held: change);
           }
           marked = true;
