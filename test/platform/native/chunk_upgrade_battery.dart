@@ -15,6 +15,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
     show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
     show chunkedUpgradeRungLog;
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
@@ -331,6 +332,38 @@ final class _CorruptingWrites extends ForwardingBackend {
 
 const _bound = Duration(seconds: 20);
 
+/// Checks [store], a store below the layer or a fresh open of one, against
+/// [objs]. A drain leaves the name that carries an object's old etag in its
+/// metadata, which the layer hides above; below the layer it is data, and the
+/// etag is the store's own, so the fixture's etag is not compared here.
+Future<void> _expectRaw(StorageBackend store, List<ExpectedObject> objs) async {
+  final adjusted = <ExpectedObject>[];
+  for (final obj in objs) {
+    adjusted.add(await _rawLine(store, obj));
+  }
+  await expectStoreLine(store, adjusted);
+}
+
+/// [obj] as [store] holds it below the layer (see [_expectRaw]), for one object.
+Future<void> _expectRawLine(StorageBackend store, ExpectedObject obj) async {
+  await expectObjectLine(store, await _rawLine(store, obj));
+}
+
+Future<ExpectedObject> _rawLine(StorageBackend store, ExpectedObject obj) async {
+  final carried = (await store.head(obj.key))?.metadata[metaCarriedEtag];
+  return ExpectedObject(
+    key: obj.key,
+    size: obj.size,
+    sha256: obj.sha256,
+    contentType: obj.contentType,
+    metadata: {
+      ...obj.metadata,
+      if (carried != null) metaCarriedEtag: carried,
+    },
+    lastModified: obj.lastModified,
+  );
+}
+
 /// A volatile disk holding the old object `k`, two chunks of [1, 2, 3, 4], in
 /// `/store`, and the empty folder `/cur` for the current store.
 Future<VolatileFileSystem> _oldDisk() async {
@@ -418,7 +451,7 @@ void runChunkUpgradeTests() {
           );
           final fresh = FileSystemBackend(curDir.path);
           try {
-            await expectStoreLine(fresh, _chunkedObjects);
+            await _expectRaw(fresh, _chunkedObjects);
           } finally {
             await fresh.dispose();
           }
@@ -480,7 +513,7 @@ void runChunkUpgradeTests() {
         await expectStoreLine(upgrade, _chunkedObjects);
         final fresh = FileSystemBackend(storeDir.path);
         try {
-          await expectStoreLine(fresh, _chunkedObjects);
+          await _expectRaw(fresh, _chunkedObjects);
         } finally {
           await fresh.dispose();
         }
@@ -583,7 +616,7 @@ void runChunkUpgradeTests() {
           if (label == 'chunked') {
             for (final obj in _chunkedObjects) {
               await expectObjectLine(upgrade, obj);
-              await expectObjectLine(backend, obj);
+              await _expectRawLine(backend, obj);
             }
           }
         } finally {
@@ -834,10 +867,10 @@ void runChunkUpgradeTests() {
             for (final o in _chunkedObjects)
               if (o.key != 'b') o,
           ];
-          await expectStoreLine(reopened, remaining);
+          await _expectRaw(reopened, remaining);
           final fresh = FileSystemBackend(curDir.path);
           try {
-            await expectStoreLine(fresh, remaining);
+            await _expectRaw(fresh, remaining);
           } finally {
             await fresh.dispose();
           }
@@ -895,7 +928,7 @@ void runChunkUpgradeTests() {
           try {
             await chunkedBackendUpgradeDrained(reopened)
                 .boundedStep(_bound, 'the reopened drain');
-            await expectStoreLine(reopened, sweep);
+            await _expectRaw(reopened, sweep);
             // A write of each key is K's next write, which reclaims the old
             // chunk records its manifest does not name.
             for (final obj in sweep) {
@@ -910,7 +943,7 @@ void runChunkUpgradeTests() {
             }
             final fresh = fileSystemBackendWithSeams('/store', os: disk);
             try {
-              await expectStoreLine(fresh, sweep);
+              await _expectRaw(fresh, sweep);
             } finally {
               await fresh.dispose();
             }
@@ -1093,7 +1126,7 @@ void runChunkUpgradeTests() {
           await expectStoreLine(second, bodies);
           final fresh = FileSystemBackend(goodDir.path);
           try {
-            await expectStoreLine(fresh, bodies);
+            await _expectRaw(fresh, bodies);
           } finally {
             await fresh.dispose();
           }
@@ -1130,7 +1163,7 @@ void runChunkUpgradeTests() {
           ]);
           final fresh = FileSystemBackend('${folder.path}/s');
           try {
-            await expectStoreLine(fresh, _chunkedObjects);
+            await _expectRaw(fresh, _chunkedObjects);
           } finally {
             await fresh.dispose();
           }
