@@ -107,6 +107,24 @@ final class StoreFlush {
     }
   }
 
+  /// Flushes [folders] in full, whatever the bucket's level: what is removed
+  /// next must not outlive the names flushed here.
+  ///
+  /// Where the system says it has no full flush for the volume, a `relaxed`
+  /// bucket flushes at its own level, as its commits do there. A `strict` one
+  /// fails, since it promises what that volume cannot do.
+  Future<void> foldersInFull(Set<String> folders) async {
+    try {
+      await this.folders(folders, level: Durability.strict);
+    } on FileSystemException catch (error, stack) {
+      if (_context.durability == Durability.strict ||
+          !_context.os.isFlushRefusal(error)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      await this.folders(folders);
+    }
+  }
+
   /// Flushes [folders] at [level], by default the bucket's, skipping any that
   /// is gone: a folder a delete removed has no entries left to flush.
   Future<void> folders(Set<String> folders, {Durability? level}) async {

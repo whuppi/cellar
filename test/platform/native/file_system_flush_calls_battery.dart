@@ -251,7 +251,7 @@ void registerFileSystemFlushCallsTests() {
           'flush ${level.name} files=[] folders=[/store/.cellar]',
           // The rename of `a` into the trash: in full at both levels, before
           // the trash is emptied.
-          'flush strict files=[] folders=[/store, /store/.cellar/trash]',
+          'flush strict files=[] folders=[/store/.cellar/trash, /store]',
           // The emptied trash, at the store's level.
           'flush ${level.name} files=[] folders=[/store/.cellar/trash]',
         ]);
@@ -259,10 +259,36 @@ void registerFileSystemFlushCallsTests() {
         await backend.deletePrefix('b/');
         expect(disk.events, [
           // The rename of `b`, in full; the trash folder was there.
-          'flush strict files=[] folders=[/store, /store/.cellar/trash]',
+          'flush strict files=[] folders=[/store/.cellar/trash, /store]',
           // The emptied trash, at the store's level.
           'flush ${level.name} files=[] folders=[/store/.cellar/trash]',
         ]);
+      });
+
+      test('deletePrefix makes one full flush however many folders it takes, '
+          'and so does a clear', () async {
+        const renamed =
+            'flush strict files=[] folders=[/store/.cellar/trash, /store]';
+        final emptied =
+            'flush ${level.name} files=[] folders=[/store/.cellar/trash]';
+        Future<void> fill() async {
+          for (var i = 0; i < 10; i++) {
+            await backend.write('p$i/x', bytes('1'));
+          }
+          disk.events.clear();
+        }
+
+        await backend.write('q/x', bytes('1'));
+        await backend.deletePrefix('q/');
+        for (final prefix in ['p', '']) {
+          await fill();
+          await backend.deletePrefix(prefix);
+          expect(disk.events, [renamed, emptied], reason: 'prefix "$prefix"');
+        }
+        await fill();
+        await backend.clear();
+        expect(disk.events.take(2), [renamed, emptied]);
+        expect(disk.events.where((event) => event == renamed), hasLength(1));
       });
 
       test('deletePrefix of many objects with metadata flushes each folder '

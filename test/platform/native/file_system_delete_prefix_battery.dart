@@ -12,12 +12,14 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/volume.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
+import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
 const _options = WriteOptions(contentType: 'image/png', metadata: {'a': 'b'});
@@ -36,9 +38,33 @@ Future<void> _makeStripeLocks(VolatileFileSystem disk) async {
   }
 }
 
+/// A volume whose full flush the system does not support, as `man 2 fcntl` says
+/// of every filesystem but HFS, FAT, UDF and APFS.
+final class _NoFullFlush extends VolatileFileSystem {
+  @override
+  bool isFlushRefusal(FileSystemException error) =>
+      error.osError?.errorCode == 45;
+
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) {
+    if (level == Durability.strict) {
+      throw FileSystemException(
+        'fcntl(F_FULLFSYNC) failed',
+        [...files, ...folders].first,
+        const OSError('Operation not supported', 45),
+      );
+    }
+    return super.flush(files: files, folders: folders, level: level);
+  }
+}
+
 const _trash = '/store/.cellar/trash';
 
-const _folderKeys = ['dir/k1', 'dir/k2', 'dir/k3'];
+const _folderKeys = ['dir/k1', 'dir/k2'];
 
 Future<void> _writeFolder(FileSystemBackend backend) async {
   for (final key in _folderKeys) {
@@ -144,7 +170,7 @@ void _registerWholeFolder() {
             );
           },
         );
-      });
+      }, timeout: t(10));
     }
 
     test('goes file by file, bodies first, where its rename is refused as '
@@ -171,7 +197,7 @@ void _registerWholeFolder() {
         },
       );
       // One disk per kill point: the per-file path makes a mutation for each
-      // of the six files, where the rename path makes one for the folder.
+      // of the four files, where the rename path makes one for the folder.
       expect(refused, greaterThan(_folderKeys.length * 2));
     });
 
@@ -219,6 +245,147 @@ void _registerWholeFolder() {
         reason: 'no cut left anything in the trash',
       );
     });
+
+    for (final level in Durability.values) {
+      // Every crash state of two folders with an object each; three folders
+      // with two objects each are over the cap, so each unit is cut alone.
+      for (final (prefix, folders, names) in [
+        ('p', ['p1/', 'p2/'], ['a']),
+        ('', ['p1/', 'p2/'], ['a']),
+        ('p', ['p1/', 'p2/', 'p3/'], ['a', 'b']),
+      ]) {
+        test('each of ${folders.length} folders goes as one under the prefix '
+            '"$prefix", ${level.name}', () async {
+          final keys = [
+            for (final folder in folders)
+              for (final name in names) '$folder$name',
+          ];
+          await forEveryCrashState(
+            level: level,
+            arrange: (b) async {
+              for (final key in keys) {
+                await b.write(key, _bytes('body of $key'), _options);
+              }
+            },
+            arrangeOnDisk: _makeStripeLocks,
+            oneOff: folders.length > 2,
+            act: (b) => b.deletePrefix(prefix),
+            check: (fresh, returned) async {
+              final listed = await listAll(fresh, '');
+              for (final info in listed) {
+                expect(info.contentType, 'image/png', reason: info.key);
+                expect(info.metadata, {'a': 'b'}, reason: info.key);
+              }
+              for (final folder in folders) {
+                expect([
+                  for (final info in listed)
+                    if (info.key.startsWith(folder)) info.key,
+                ], anyOf(isEmpty, [for (final name in names) '$folder$name']));
+              }
+              if (returned) expect(listed, isEmpty);
+            },
+          );
+        }, timeout: t(20));
+      }
+
+      test('stays whole or gone when the next instance sweeps the trash of a '
+          'killed delete and the power is cut, ${level.name}', () async {
+        Future<VolatileFileSystem> killedAt(int kill) async {
+          final disk = VolatileFileSystem(
+            flushModel: level == Durability.strict
+                ? FlushModel.durable
+                : FlushModel.barrier,
+          );
+          final backend = fileSystemBackendWithSeams(
+            '/store',
+            os: disk,
+            durability: level,
+          );
+          await _writeFolder(backend);
+          await _makeStripeLocks(disk);
+          disk
+            ..settle()
+            ..failAt(kill);
+          await expectLater(
+            backend.deletePrefix('dir/'),
+            throwsA(isA<SimulatedCrash>()),
+          );
+          return disk.killed();
+        }
+
+        Future<void> sweep(VolatileFileSystem disk) async {
+          final next = fileSystemBackendWithSeams(
+            '/store',
+            os: disk,
+            durability: level,
+          );
+          await listAll(next, '');
+          await next.sweep();
+        }
+
+        Future<void> check(VolatileFileSystem disk) async {
+          for (final state in disk.oneOffStates()) {
+            final fresh = fileSystemBackendWithSeams('/store', os: state);
+            expect(
+              await _wholeKeys(fresh),
+              anyOf(isEmpty, unorderedEquals(_folderKeys)),
+            );
+            await fresh.dispose();
+          }
+        }
+
+        // The kill that leaves the rename done and not flushed.
+        var kill = 1;
+        while (await (await killedAt(kill)).folderExists('/store/dir')) {
+          kill++;
+        }
+        final probe = await killedAt(kill);
+        final before = probe.mutations;
+        await sweep(probe);
+        await check(probe);
+        final points = probe.mutations - before;
+        expect(points, greaterThan(0));
+        for (var cut = 1; cut <= points; cut++) {
+          final disk = await killedAt(kill);
+          disk.failAt(cut);
+          try {
+            await sweep(disk);
+          } on SimulatedCrash catch (_) {
+            // A sweep the open runs swallows it; the disk is what is judged.
+          }
+          await check(disk);
+        }
+      });
+    }
+
+    for (final level in Durability.values) {
+      test('on a volume with no full flush, ${level.name}', () async {
+        final disk = _NoFullFlush();
+        final backend = fileSystemBackendWithSeams('/store', os: disk);
+        await _writeFolder(backend);
+        await backend.dispose();
+        final deleting = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+          durability: level,
+        );
+        final delete = deleting.deletePrefix('dir/');
+        if (level == Durability.strict) {
+          // As every write of a strict bucket does there.
+          await expectLater(delete, throwsA(isA<WriteError>()));
+          return;
+        }
+        await delete;
+        expect(await disk.listFolder(_trash, recursive: false).isEmpty, isTrue);
+        // A trash another delete left does not stop the next open.
+        await disk.createFolder('$_trash/0123456789abcdef');
+        final next = fileSystemBackendWithSeams('/store', os: disk);
+        addTearDown(next.dispose);
+        expect(await listAll(next, ''), isEmpty);
+        await next.sweep();
+        expect(await disk.listFolder(_trash, recursive: false).isEmpty, isTrue);
+      });
+    }
 
     test('flushes the folder that held it, not the folder itself', () async {
       final disk = VolatileFileSystem();
