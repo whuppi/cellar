@@ -1,0 +1,287 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/rules/key_validation.dart' show stateKey;
+import 'package:test/test.dart';
+
+import '../harness/in_memory_backend.dart';
+import '../harness/test_cipher_suites.dart';
+import '../harness/test_encryption.dart';
+
+/// Opens a cellar over one store that stays between two calls, with these
+/// buckets and this encryption, or none.
+typedef OpenCellar = Future<Cellar> Function(
+  Map<String, BucketConfig> buckets,
+  CellarEncryption? encryption,
+);
+
+/// A platform's store, and a way to lose the record of an object in it, or null
+/// where a body has no record of its own to lose.
+typedef ClaimStore = ({
+  OpenCellar open,
+  Future<void> Function(String bucket, String key)? loseRecord,
+});
+
+const int _chunk = 4096;
+
+Uint8List _bytes(int length) =>
+    Uint8List.fromList([for (var i = 0; i < length; i++) i % 251]);
+
+WrappingKey _key(String id, int seed) =>
+    WrappingKey(id, Uint8List.fromList(List.filled(32, seed)));
+
+CellarEncryption _under(WrappingKeys keys) =>
+    CellarEncryption(suite: testAes256Gcm, wrappingKeys: keys);
+
+/// Passes a streamed body on and counts how much of it the layer above holds.
+final class _MeteredBackend extends ForwardingBackend {
+  _MeteredBackend(super.inner, this.meter);
+
+  final _Meter meter;
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) => super.writeStream(key, byteStream.map(meter.taken), options);
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    // Events of the size a file is read in, so that the count is the layer's.
+    await for (final event in super.readStream(key)) {
+      for (var at = 0; at < event.length; at += 1024) {
+        final end = min(at + 1024, event.length);
+        yield meter.given(Uint8List.sublistView(event as Uint8List, at, end));
+      }
+    }
+  }
+}
+
+/// The bytes given to the encryption layer and not yet taken from it.
+final class _Meter {
+  int _held = 0;
+  int most = 0;
+
+  List<int> given(List<int> event) {
+    _held += event.length;
+    most = max(most, _held);
+    return event;
+  }
+
+  List<int> taken(List<int> event) {
+    _held -= event.length;
+    return event;
+  }
+
+  void reset() => most = _held = 0;
+}
+
+/// What the README says of encryption and no other battery holds: each test is
+/// one of its sentences.
+void runReadmeEncryptionClaimsBattery(
+  String name,
+  Future<ClaimStore> Function() create,
+) {
+  group('README, encryption over $name', () {
+    test('each mode does what its row of the table says', () async {
+      final made = await create();
+      final cellar = await made.open({
+        'main': const BucketConfig(),
+        'by_default': const BucketConfig(
+          encryptionMode: EncryptionMode.byDefault,
+        ),
+        'on_request': const BucketConfig(
+          encryptionMode: EncryptionMode.onRequest,
+        ),
+        'none': const BucketConfig(encryptionMode: EncryptionMode.none),
+      }, testEncryption());
+      addTearDown(cellar.dispose);
+
+      Future<bool> encrypts(String bucket, bool? asked) async {
+        await cellar.write('k', _bytes(10), bucket: bucket, encrypt: asked);
+        expect(await cellar.read('k', bucket: bucket), _bytes(10));
+        return (await cellar.head('k', bucket: bucket))!.encrypted;
+      }
+
+      expect(await encrypts('main', null), isTrue);
+      await expectLater(encrypts('main', false), throwsArgumentError);
+      expect(await encrypts('by_default', null), isTrue);
+      expect(await encrypts('by_default', false), isFalse);
+      expect(await encrypts('on_request', null), isFalse);
+      expect(await encrypts('on_request', true), isTrue);
+      expect(await encrypts('none', null), isFalse);
+      await expectLater(
+        encrypts('none', true),
+        throwsA(isA<CapabilityMissingError>()),
+      );
+    });
+
+    test('a move and a copy give an object the current key, and an object that '
+        'stays keeps its old one', () async {
+      final made = await create();
+      const buckets = {'main': BucketConfig()};
+      final old = _key('2026', 1);
+      final now = _key('2027', 2);
+      final before = await made.open(buckets, _under(WrappingKeys.single(old)));
+      for (final key in ['stay', 'move', 'copy', 'write']) {
+        await before.write(key, _bytes(9000));
+      }
+      await before.dispose();
+
+      final ring = await made.open(
+        buckets,
+        _under(WrappingKeys.ring(current: now, retired: [old])),
+      );
+      expect(await ring.read('stay'), _bytes(9000));
+      await ring.move('move', 'moved');
+      await ring.copy('copy', 'copied');
+      await ring.write('write', _bytes(9000));
+      await ring.replaceMetadata('stay', metadata: {'title': 'x'});
+      await ring.dispose();
+
+      final after = await made.open(buckets, _under(WrappingKeys.single(now)));
+      addTearDown(after.dispose);
+      for (final key in ['moved', 'copied', 'write']) {
+        expect(await after.read(key), _bytes(9000), reason: key);
+      }
+      for (final key in ['stay', 'copy']) {
+        await expectLater(
+          after.read(key),
+          throwsA(isA<EncryptionKeyMissingError>()),
+          reason: key,
+        );
+      }
+    });
+
+    test(
+      'an encrypted object whose record is lost reads as its encrypted bytes '
+      'in a byDefault bucket, and is refused in a required one',
+      () async {
+        final made = await create();
+        final loseRecord = made.loseRecord;
+        if (loseRecord == null) {
+          markTestSkipped('the body and its record are one row here');
+          return;
+        }
+        Future<Cellar> as(EncryptionMode mode) => made.open({
+          'main': BucketConfig(encryptionMode: mode),
+        }, testEncryption());
+
+        final first = await as(EncryptionMode.required);
+        await first.write('a', _bytes(5000));
+        await first.dispose();
+        await loseRecord('main', 'a');
+
+        final mixed = await as(EncryptionMode.byDefault);
+        final seen = await mixed.read('a');
+        expect(seen, hasLength(5000 + 16 * 3));
+        expect(seen.sublist(0, 5000), isNot(_bytes(5000)));
+        expect((await mixed.head('a'))!.encrypted, isFalse);
+        await mixed.dispose();
+
+        final strict = await as(EncryptionMode.required);
+        addTearDown(strict.dispose);
+        await expectLater(strict.read('a'), throwsA(isA<PlainObjectError>()));
+      },
+    );
+  });
+}
+
+/// The sentences that need no platform: what the layer holds in memory, what a
+/// state record shows, and a record without its seal entry.
+void runReadmeEncryptionLayerClaims() {
+  test('README: a stream holds about one chunk, not the object', () async {
+    final meter = _Meter();
+    final layer = encryptedOver(
+      _MeteredBackend(InMemoryBackend(), meter),
+      encryption: testEncryption(chunkSize: _chunk),
+    );
+    const length = 100 * _chunk + 7;
+    // One chunk, its tag, the end mark and the event under way.
+    const bound = _chunk + 16 + 16 + 1024;
+
+    Stream<List<int>> source() async* {
+      final body = _bytes(length);
+      for (var at = 0; at < length; at += 1024) {
+        yield meter.given(
+          Uint8List.sublistView(body, at, min(at + 1024, length)),
+        );
+      }
+    }
+
+    await layer.writeStream('a', source());
+    expect(meter.most, inInclusiveRange(_chunk, bound));
+
+    meter.reset();
+    var read = 0;
+    await for (final event in layer.readStream('a')) {
+      meter.taken(event);
+      read += event.length;
+      // A tag of 16 bytes goes with every chunk and never comes out.
+      meter.taken(Uint8List(16));
+      await Future<void>.value();
+    }
+    expect(read, length);
+    expect(meter.most, inInclusiveRange(_chunk, bound + _chunk));
+  });
+
+  group('README: the state record of an encrypted bucket', () {
+    Future<Map<String, Object?>> recordOf(Lifecycle lifecycle) async {
+      final store = InMemoryBackend();
+      final cellar = Cellar.withBackends(
+        {'main': store},
+        defaultBucket: 'main',
+        lifecycles: {'main': lifecycle},
+        encryption: testEncryption(),
+      );
+      await cellar.open();
+      for (var i = 0; i < 3; i++) {
+        await cellar.write('secret/$i', _bytes(100));
+      }
+      await cellar.runLifecycle();
+      await cellar.read('secret/1');
+      await cellar.dispose();
+      final record = jsonDecode(utf8.decode(await store.read(stateKey))) as Map;
+      await store.dispose();
+      return record.cast();
+    }
+
+    test('shows the size, the number of objects and the time of the last work, '
+        'with no key', () async {
+      final record = await recordOf(const Lifecycle(maxAge: Duration(days: 1)));
+      expect(record['estimate'], 3 * (100 + 16 * 2));
+      expect(record['objects'], 3);
+      expect(record['lastPassAt'], isA<int>());
+      expect(record['bits'], 0, reason: 'oldestFirst keeps no marks');
+      expect('$record', isNot(contains('secret')));
+    });
+
+    test('has marks of what was read in an unreadFirst bucket', () async {
+      final record = await recordOf(
+        const Lifecycle(maxBytes: 100000, order: EvictionOrder.unreadFirst),
+      );
+      expect(record['bits'], greaterThan(0));
+      final marks = base64Decode(record['current']! as String);
+      expect(marks.any((byte) => byte != 0), isTrue);
+    });
+  });
+
+  test('README: a record without its seal entry is a plain object of the '
+      'encrypted bytes, outside a required bucket', () async {
+    final store = InMemoryBackend();
+    await encryptedOver(store)
+        .write('a', _bytes(5000), const WriteOptions(metadata: {'title': 'x'}));
+    final body = await store.read('a');
+    await store.replaceMetadata('a', metadata: {'title': 'x'});
+    expect(await encryptedOver(store).read('a'), body);
+    await expectLater(
+      encryptedOver(store, mode: EncryptionMode.required).read('a'),
+      throwsA(isA<PlainObjectError>()),
+    );
+  });
+}
