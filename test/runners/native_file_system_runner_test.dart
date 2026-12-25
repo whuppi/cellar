@@ -7,6 +7,7 @@ library;
 import '../platform/native/volatile_fake_model_battery.dart';
 import '../platform/native/ask_law_battery.dart';
 import '../platform/native/bucket_folder_battery.dart';
+import '../platform/native/bucket_place_battery.dart';
 import '../platform/native/cellar_at_path_battery.dart';
 import '../platform/native/chunk_process_native.dart';
 import '../platform/native/chunk_two_instance_native.dart';
@@ -224,6 +225,7 @@ void main() {
   registerFileSystemWriteTempTests();
   registerFileSystemLongNamesTests();
   registerBucketFolderTests();
+  registerBucketPlaceTests();
   registerKeyLengthFileSystemTests();
   registerWindowsApiPathTests();
   registerPathTooLongTests();
