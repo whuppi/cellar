@@ -235,8 +235,8 @@ StorageBackend _store(
 }) {
   final raw = _open(disk, folder, level);
   if (!encrypted) return raw;
-  return EncryptedBackend(
-    inner: raw,
+  return encryptedOver(
+    raw,
     bucket: folder.substring(1),
     encryption: testEncryption(wrappingKeys: const _KeyPerObject()),
   );

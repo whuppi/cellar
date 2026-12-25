@@ -106,6 +106,7 @@ void registerAskLawNativeTests() {
   _registerTrustedNowAsk();
   _registerDefaultConstructorAsks();
   _registerBucketConfigAsks();
+  _registerEncryptionModeAsk();
   _registerMaterializeAsks();
   _registerVerifyAsk();
   _registerVolumeParameterAsks();
@@ -508,6 +509,108 @@ void _registerBucketConfigAsks() {
       return AskSeen(outcome);
     }),
   );
+}
+
+/// What a bucket opened with [config] does in a cellar with encryption, over a
+/// store that already holds a plain and an encrypted object. A write is shown
+/// as the file it left, `plain` or `encrypted`; a call that fails as its error.
+Future<AskSeen> _encryptionModeSeen(BucketConfig config) =>
+    _inBase((base) async {
+      final body = Uint8List.fromList('the body'.codeUnits);
+      final before = await _openDefault(
+        base,
+        buckets: const {
+          'main': BucketConfig(encryptionMode: EncryptionMode.byDefault),
+        },
+        encryption: testEncryption(),
+      );
+      await before.write('was-plain', body, encrypt: false);
+      await before.write('was-encrypted', body, encrypt: true);
+      await before.dispose();
+
+      final cellar = await _openDefault(
+        base,
+        buckets: {'main': config},
+        encryption: testEncryption(),
+      );
+      File file(String key) => File('${base.path}/support/app/main/$key');
+      Future<String> written(String key, {bool? encrypt}) async {
+        try {
+          await cellar.write(key, body, encrypt: encrypt);
+        } on ArgumentError {
+          expect(file(key).existsSync(), isFalse);
+          return 'ArgumentError';
+        } on CapabilityMissingError {
+          expect(file(key).existsSync(), isFalse);
+          return 'CapabilityMissingError';
+        }
+        expect(await cellar.read(key), body);
+        final stored = String.fromCharCodes(file(key).readAsBytesSync());
+        return stored == 'the body' ? 'plain' : 'encrypted';
+      }
+
+      Future<String> read(String key) async {
+        try {
+          expect(await cellar.read(key), body);
+          return 'read';
+        } on PlainObjectError {
+          return 'PlainObjectError';
+        } on EncryptionKeyMissingError {
+          return 'EncryptionKeyMissingError';
+        }
+      }
+
+      final seen = [
+        'write: ${await written('untold')}',
+        'write as plain: ${await written('plain', encrypt: false)}',
+        'write encrypted: ${await written('encrypted', encrypt: true)}',
+        'plain object: ${await read('was-plain')}',
+        'encrypted object: ${await read('was-encrypted')}',
+      ];
+      await cellar.dispose();
+      return AskSeen(seen.join(', '));
+    });
+
+void _registerEncryptionModeAsk() {
+  test('ask: BucketConfig.encryptionMode', () async {
+    final seen = <EncryptionMode, Object?>{};
+    final outcome = await askLaw(
+      'ask: BucketConfig.encryptionMode',
+      values: EncryptionMode.values,
+      observe: (value) async {
+        final mode = value! as EncryptionMode;
+        final answer = await _encryptionModeSeen(
+          BucketConfig(encryptionMode: mode),
+        );
+        seen[mode] = answer.seen;
+        return answer;
+      },
+    );
+    expect(outcome, AskOutcome.kept);
+    expect(seen, {
+      EncryptionMode.required:
+          'write: encrypted, write as plain: ArgumentError, '
+          'write encrypted: encrypted, plain object: PlainObjectError, '
+          'encrypted object: read',
+      EncryptionMode.byDefault:
+          'write: encrypted, write as plain: plain, '
+          'write encrypted: encrypted, plain object: read, '
+          'encrypted object: read',
+      EncryptionMode.onRequest:
+          'write: plain, write as plain: plain, '
+          'write encrypted: encrypted, plain object: read, '
+          'encrypted object: read',
+      EncryptionMode.none:
+          'write: plain, write as plain: plain, '
+          'write encrypted: CapabilityMissingError, plain object: read, '
+          'encrypted object: EncryptionKeyMissingError',
+    });
+    expect(
+      (await _encryptionModeSeen(const BucketConfig())).seen,
+      seen[EncryptionMode.required],
+      reason: 'the default is required',
+    );
+  });
 }
 
 void _registerMaterializeAsks() {
