@@ -52,8 +52,9 @@ void _collectProviders(
   if (!seen.add(file)) return;
   if (_declaredIn(file, name) != null && !out.contains(file)) out.add(file);
   final dir = file.substring(0, file.lastIndexOf('/'));
-  for (final directive
-      in parsed(file).directives.whereType<ExportDirective>()) {
+  for (final directive in parsed(
+    file,
+  ).directives.whereType<ExportDirective>()) {
     if (!_reaches(directive, name)) continue;
     final uris = [
       directive.uri.stringValue!,

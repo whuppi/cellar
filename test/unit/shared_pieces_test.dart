@@ -18,26 +18,29 @@ void main() {
     expect(renamed.readable, isTrue);
   });
 
-  test('worseAccess ranks readOnlyByNewerBuild between held and superseded', () {
-    expect(
-      worseAccess(
-        StoreAccess.heldByOlderBuild,
+  test(
+    'worseAccess ranks readOnlyByNewerBuild between held and superseded',
+    () {
+      expect(
+        worseAccess(
+          StoreAccess.heldByOlderBuild,
+          StoreAccess.readOnlyByNewerBuild,
+        ),
         StoreAccess.readOnlyByNewerBuild,
-      ),
-      StoreAccess.readOnlyByNewerBuild,
-    );
-    expect(
-      worseAccess(
-        StoreAccess.readOnlyByNewerBuild,
+      );
+      expect(
+        worseAccess(
+          StoreAccess.readOnlyByNewerBuild,
+          StoreAccess.supersededByNewerBuild,
+        ),
         StoreAccess.supersededByNewerBuild,
-      ),
-      StoreAccess.supersededByNewerBuild,
-    );
-    expect(
-      worseAccess(StoreAccess.free, StoreAccess.readOnlyByNewerBuild),
-      StoreAccess.readOnlyByNewerBuild,
-    );
-  });
+      );
+      expect(
+        worseAccess(StoreAccess.free, StoreAccess.readOnlyByNewerBuild),
+        StoreAccess.readOnlyByNewerBuild,
+      );
+    },
+  );
 
   test('a generation token is 32 lower-case hex digits', () {
     final token = newGeneration(DateTime.utc(2026, 12, 25, 10, 30, 15, 123));
