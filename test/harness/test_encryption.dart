@@ -49,16 +49,19 @@ CellarEncryption testEncryption({
   legacy: legacy,
 );
 
-/// The encryption layer over [inner], as the bucket `test`. It reads plain
-/// objects too unless [mode] says otherwise: most tests store both kinds.
+/// The encryption layer over [inner], as the bucket [bucket]. It reads plain
+/// objects too unless [mode] says otherwise: most tests store both kinds. A
+/// layer that goes into a cellar is built for the name its bucket has there;
+/// the cellar refuses any other.
 EncryptedBackend encryptedOver(
   StorageBackend inner, {
+  String bucket = 'test',
   CellarEncryption? encryption,
   EncryptionMode mode = EncryptionMode.byDefault,
   StorageBackend? plaintextStore,
 }) => EncryptedBackend(
   inner: inner,
-  bucket: 'test',
+  bucket: bucket,
   encryption: encryption ?? testEncryption(),
   mode: mode,
   plaintextStore: plaintextStore,
