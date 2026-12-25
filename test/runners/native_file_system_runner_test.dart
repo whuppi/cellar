@@ -99,6 +99,8 @@ import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
 import '../platform/native/soak_oracle_battery.dart';
 import '../platform/native/volatile_file_system_battery.dart';
+import '../platform/native/win32_ffi/win32_structs_battery.dart';
+import '../platform/native/windows_refusals_battery.dart';
 import '../platform/native/windows_api_path_battery.dart';
 import '../platform/native/windows_names_battery.dart';
 import '../platform/native/windows_separators_battery.dart';
@@ -154,6 +156,8 @@ void main() {
   registerFileSystemMoveTests();
   registerFileSystemMoveCrashTests();
   registerFileSystemOsTests();
+  registerWin32StructTests();
+  registerWindowsRefusalTests();
   registerFileSystemOtherWritersTests();
   registerFileSystemPartialStateTests();
   registerFileSystemPersistenceTests();

@@ -38,3 +38,4 @@ tool/compat/native/cross_version.dart	timeout	1	the bound of a run of a release 
 tool/compat/native/cross_version.dart	delayed	1	the poll of a release run's process tree until none is alive: the processes send no event when they end
 test/platform/native/compat_cross_version_battery.dart	delayed	1	the poll for a spawned release run to start: the process sends no event when it starts
 test/harness/memory_key_locks.dart	timer	1	the bound of a waiting take in the test double: a hold that another instance never ends would hang the test
+test/platform/native/win32_ffi/windows_hold.dart	timer	1	a hold released after a set time: another program's handle sends no event

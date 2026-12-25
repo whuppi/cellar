@@ -91,8 +91,9 @@ import 'package:meta/meta.dart';
 /// [materialize] makes a hard link of the object's file, or a copy with
 /// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one
 /// instance folder per backend object, one folder per handle, the key's last
-/// segment as the name. A write, a delete or an eviction of the key leaves the
-/// link reading the bytes it had, and `dispose` removes it.
+/// segment as the name. A delete or a write of the key does not wait for a
+/// program that reads the handle, and the handle keeps the bytes it had;
+/// `dispose` removes the link.
 ///
 /// While any handle is held, the file `lease` in the instance folder is
 /// touched every ten minutes. The sweep ([sweep]) of another backend

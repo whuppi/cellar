@@ -19,11 +19,13 @@ abstract interface class Win32Calls {
   /// shares delete access.
   Stream<List<int>> openRead(String path);
 
-  /// Renames [fromPath] over [toPath] with POSIX semantics; false when Windows
-  /// refused the rename, which leaves both files as they were.
-  Future<bool> replaceWithPosixSemantics(String fromPath, String toPath);
+  /// Renames [fromPath] over [toPath] with POSIX semantics. A refusal throws a
+  /// `FileSystemException` with the system's code; it leaves both files as
+  /// they were.
+  Future<void> replaceWithPosixSemantics(String fromPath, String toPath);
 
-  /// Makes [linkPath] a second name of [existingPath]; false when Windows
-  /// refused the link.
-  Future<bool> createHardLink(String existingPath, String linkPath);
+  /// Makes [linkPath] a second name of [existingPath]. A source that is not
+  /// there throws a `PathNotFoundException`; any other refusal throws a
+  /// `FileSystemException` with the system's code.
+  Future<void> createHardLink(String existingPath, String linkPath);
 }

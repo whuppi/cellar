@@ -1,24 +1,27 @@
-/// Windows quirk: files can't be deleted (or replaced by a rename) while a
-/// handle is open — `ERROR_SHARING_VIOLATION`, where POSIX would
-/// succeed. Deletes rename to a tombstone first, then reap; leftovers are
-/// swept later. The rename to a tombstone is allowed only while every open
-/// handle shares delete access, and a handle `dart:io` opens does not: a
-/// file that a `dart:io` handle holds refuses the tombstone too, so each
-/// delete and rename is tried again for a bounded time ([retryWhileShared])
-/// when a handle from another program does not share delete access, and a
-/// handle held longer than that fails the change.
+/// Windows quirk: a file another program holds without delete sharing refuses
+/// an open, a rename over it and a delete. Every native open shares delete
+/// access and waits for [win32OpenRefusals] (a sharing violation, a locked
+/// range, a file in the middle of being deleted). A rename and a delete wait
+/// for [win32ChangeRefusals], which adds access denied: a holder of the target
+/// answers that, and it cannot be told from a permission failure. A wait lasts
+/// [WindowsFileSystemOs.refusalWait], and a refusal that outlasts it is thrown
+/// with the system's code.
 ///
-/// A rename over a file always replaces it in one step, so its name is never
-/// absent: a rename with POSIX semantics
-/// ([Win32Calls.replaceWithPosixSemantics]) first, and the SDK's rename only
-/// when the volume refuses that operation.
+/// A rename over a file replaces it in one step, so its name is never absent:
+/// a rename with POSIX semantics ([Win32Calls.replaceWithPosixSemantics]) first,
+/// and the SDK's rename only for the codes that say the volume does not take
+/// that flag: 87, 50 and 1.
 ///
-/// Flushing: a file's data is written from the cache by
-/// `NtFlushBuffersFileEx(..., FLUSH_FLAGS_NO_SYNC)`, and the device cache is
-/// flushed once per call by `FlushFileBuffers` on the last file the call
-/// names. Both durability levels make that one device flush. A folder flush
-/// is a no-op: the SDK renames with `MOVEFILE_WRITE_THROUGH`, so a rename has
-/// reached the disk when it returns, and a delete is a rename to a tombstone
+/// Deletes rename to a tombstone first, then reap; leftovers are swept later.
+/// The tombstone rename is allowed while every open handle shares delete
+/// access, and a handle `dart:io` opens does not, so a file that a `dart:io`
+/// handle holds refuses the tombstone too.
+///
+/// Flushing: a file's data is written from the cache by `NtFlushBuffersFileEx`
+/// with `FLUSH_FLAGS_NO_SYNC`, and the device is flushed once per call by a
+/// normal `NtFlushBuffersFileEx` on the last file the call names. A folder
+/// flush is a no-op: the SDK renames with `MOVEFILE_WRITE_THROUGH`, so a rename
+/// has reached the disk when it returns, and a delete is a rename to a tombstone
 /// first.
 library;
 
@@ -110,10 +113,23 @@ String _resolved(String path, {required int keep}) {
 class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   /// Creates the Windows port over `calls`, the Windows calls beyond `dart:io`:
   /// the real ones (`Win32FfiCalls`) where cellar runs on Windows, a test's own
-  /// elsewhere.
-  WindowsFileSystemOs({required this._calls});
+  /// elsewhere. [refusalWait] is how long a refusal that waits is tried again
+  /// before it is thrown: one second, the default, in a store.
+  WindowsFileSystemOs({
+    required this._calls,
+    this.refusalWait = const Duration(seconds: 1),
+  });
 
   final Win32Calls _calls;
+
+  /// How long a call that another program's refusal stops waits before it
+  /// throws the refusal.
+  final Duration refusalWait;
+
+  /// Set once Windows refuses the POSIX rename with a code that says the
+  /// volume does not take it: a rename over then goes through the SDK's rename
+  /// for the rest of this port's life.
+  bool _posixRenameRefused = false;
 
   /// What the name of a tombstone begins with; random hex follows, so two
   /// leftovers never have one name. A write refuses a key with a segment that
@@ -262,12 +278,19 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   // program that does not share delete access still uses [retryWhileShared].
 
   @override
-  Future<Uint8List> readFile(String path) =>
-      retryWhileShared(() => _calls.readBytes(path));
+  Future<Uint8List> readFile(String path) => retryWhileShared(
+    () => _calls.readBytes(path),
+    codes: win32OpenRefusals,
+    wait: refusalWait,
+  );
 
   @override
   Future<Uint8List> readFilePrefix(String path, {required int max}) =>
-      retryWhileShared(() => _calls.readBytes(path, length: max));
+      retryWhileShared(
+        () => _calls.readBytes(path, length: max),
+        codes: win32OpenRefusals,
+        wait: refusalWait,
+      );
 
   @override
   Stream<List<int>> openRead(String path) => _calls.openRead(path);
@@ -279,19 +302,21 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     required int length,
   }) => retryWhileShared(
     () => _calls.readBytes(path, start: start, length: length),
+    codes: win32OpenRefusals,
+    wait: refusalWait,
   );
 
   // A delete and a rename over a file are refused while another handle has
   // the file without delete sharing, which is every handle `dart:io` opens:
-  // a read of another process, a virus scanner. Windows answers that with a
-  // sharing violation, or with access denied. Each is tried again for as
-  // long as [retryWhileShared] waits, and a delete is tried again on both
-  // codes, as a rename over a file is.
+  // a read of another process, a virus scanner. Access denied is what a
+  // holder of the target answers too, and it cannot be told from a permission
+  // failure, so a rename and a delete wait for it: [win32ChangeRefusals].
 
   @override
   Future<void> deleteFile(String path) => retryWhileShared(
     () => _deleteFileOnce(path),
-    codes: const {windowsSharingViolation, windowsAccessDenied},
+    codes: win32ChangeRefusals,
+    wait: refusalWait,
   );
 
   Future<void> _deleteFileOnce(String path) async {
@@ -323,47 +348,45 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   @override
   Future<void> renameOver(String fromPath, String toPath) => retryWhileShared(
     () => _renameOverOnce(fromPath, toPath),
-    codes: const {windowsSharingViolation, windowsAccessDenied},
+    codes: win32ChangeRefusals,
+    wait: refusalWait,
   );
 
+  /// POSIX semantics replace the destination in one step, so its name is never
+  /// absent. The SDK's rename answers only for a volume that refuses that flag:
+  /// a refusal with 87, 50 or 1 says so, and the SDK's rename is used from then
+  /// on. Any other refusal is thrown to [retryWhileShared].
   Future<void> _renameOverOnce(String fromPath, String toPath) async {
-    // POSIX semantics replace the destination in one step, so its name is
-    // never absent. The SDK path is only for volumes that refuse the POSIX
-    // flag.
-    if (await _calls.replaceWithPosixSemantics(fromPath, toPath)) {
-      return;
-    }
-    try {
-      await File(fromPath).rename(toPath);
-    } on FileSystemException catch (error, stack) {
-      final code = error.osError?.errorCode;
-      if (code != windowsAccessDenied && code != windowsSharingViolation) {
-        Error.throwWithStackTrace(error, stack);
+    if (!_posixRenameRefused) {
+      try {
+        await _calls.replaceWithPosixSemantics(fromPath, toPath);
+        return;
+      } on FileSystemException catch (error, stack) {
+        if (!_posixRefusals.contains(error.osError?.errorCode)) {
+          Error.throwWithStackTrace(error, stack);
+        }
+        _posixRenameRefused = true;
       }
-      Error.throwWithStackTrace(error, stack);
     }
+    await File(fromPath).rename(toPath);
   }
 
-  /// The system's error code is not read: by the time a second call could
-  /// ask for it the runtime may have replaced it. Whether the source is
-  /// there tells the one failure a caller treats differently.
+  /// The codes that say a volume does not take the POSIX rename flag.
+  static const Set<int> _posixRefusals = {
+    winErrorInvalidParameter,
+    winErrorNotSupported,
+    winErrorInvalidFunction,
+  };
+
+  /// The link's refusals come from the native call with the system's code; a
+  /// sharing violation, a locked range or a file being deleted waits.
   @override
-  Future<void> hardLink(String existingPath, String linkPath) async {
-    final made = await _calls.createHardLink(existingPath, linkPath);
-    if (made) return;
-    if (!await File(existingPath).exists()) {
-      throw PathNotFoundException(
-        existingPath,
-        const OSError('CreateHardLinkW failed'),
-        'link failed',
+  Future<void> hardLink(String existingPath, String linkPath) =>
+      retryWhileShared(
+        () => _calls.createHardLink(existingPath, linkPath),
+        codes: win32OpenRefusals,
+        wait: refusalWait,
       );
-    }
-    throw FileSystemException(
-      'link failed',
-      linkPath,
-      const OSError('CreateHardLinkW failed'),
-    );
-  }
 
   @override
   Future<void> flush({
@@ -372,13 +395,22 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     required Durability level,
   }) async {
     // Every file but the last writes its cache without a device sync; the
-    // last file's FlushFileBuffers flushes the device once for the whole call.
+    // last file's flush of the device covers the whole call. Each is tried
+    // again while another program holds the file.
     for (var i = 0; i < files.length; i++) {
       final path = files[i];
       if (i == files.length - 1) {
-        await _calls.flushSync(path);
+        await retryWhileShared(
+          () => _calls.flushSync(path),
+          codes: win32OpenRefusals,
+          wait: refusalWait,
+        );
       } else {
-        await _calls.flushNoSync(path);
+        await retryWhileShared(
+          () => _calls.flushNoSync(path),
+          codes: win32OpenRefusals,
+          wait: refusalWait,
+        );
       }
     }
   }

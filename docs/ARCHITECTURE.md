@@ -390,7 +390,8 @@ lib/
                                        ← what one system alone does
           platform/windows/            ← Windows' rules (windows_file_system_os.dart), its
                                        Win32Calls (win32_calls.dart), the real calls through
-                                       dart:ffi (win32_ffi_calls.dart), its numbers and retry
+                                       dart:ffi (win32_ffi_calls.dart: NT calls that return
+                                       their status), its numbers and retry
           shared/dart_io/              ← the behaviour dart:io shares: DartIoFileSystemOs, and
                                        no_backup_exclusion.dart for a system with no backup exclusion
           shared/unix/                 ← the POSIX calls and UnixFileSystemOs (abstract)
