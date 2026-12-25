@@ -43,6 +43,7 @@ import '../platform/native/file_system_encrypted_one_commit_battery.dart';
 import '../platform/native/file_system_enforce_on_write_battery.dart';
 import '../platform/native/file_system_epoch_battery.dart';
 import '../platform/native/file_system_errors_battery.dart';
+import '../platform/native/file_system_every_call_battery.dart';
 import '../platform/native/file_system_flush_battery.dart';
 import '../platform/native/file_system_flush_calls_battery.dart';
 import '../platform/native/file_system_foreign_files_battery.dart';
@@ -150,6 +151,7 @@ void main() {
   registerFileSystemCopyTests();
   registerFileSystemMaterializeNameTests();
   registerFileSystemErrorsTests();
+  registerFileSystemEveryCallTests();
   registerFileSystemFlushTests();
   registerFileSystemFlushCallsTests();
   registerFileSystemChecksumTests();

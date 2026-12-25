@@ -21,6 +21,15 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 
+/// An error of the stream a caller handed to a write, carried through the
+/// mapping of [StoreOpening.writingFrom] so it reaches the caller unconverted.
+final class _CallerStreamFailure implements Exception {
+  _CallerStreamFailure(this.error, this.stack);
+
+  final Object error;
+  final StackTrace stack;
+}
+
 /// The opening step every operation waits for, and the format mark.
 final class StoreOpening {
   /// Made once by the backend, after the parts it works with.
@@ -213,6 +222,28 @@ final class StoreOpening {
         return _failures.write(key, body);
       });
 
+  /// [writing] for a [body] that fills a file from [source], the caller's own
+  /// stream. That stream is not the store: what it throws reaches the caller
+  /// as it is, even when it is a `FileSystemException` of the caller's own, so
+  /// it crosses the mapping inside a carrier.
+  Future<T> writingFrom<T>(
+    String key,
+    Stream<List<int>> source,
+    Future<T> Function(Stream<List<int>> carried) body,
+  ) async {
+    final carried = source.transform(
+      StreamTransformer<List<int>, List<int>>.fromHandlers(
+        handleError: (error, stack, sink) =>
+            sink.addError(_CallerStreamFailure(error, stack), stack),
+      ),
+    );
+    try {
+      return await writing(key, () => body(carried));
+    } on _CallerStreamFailure catch (failure) {
+      Error.throwWithStackTrace(failure.error, failure.stack);
+    }
+  }
+
   /// Runs [body], a read of [key]: a failed operation is a [ReadError]. A
   /// missing key is the [ObjectNotFoundError] the body decides by existence,
   /// never this.
@@ -260,11 +291,12 @@ final class StoreOpening {
 
   /// Starts the opening step before a stream-returning operation returns. A
   /// disposed backend answers null, and the stream reports the error when it
-  /// is listened to.
+  /// is listened to. A failed opening is reported there too, and only there: a
+  /// stream that is listened to late, or never, leaves no uncaught error.
   Future<void>? forStream() {
     try {
       _context.checkNotDisposed();
-      return ready();
+      return ready()..ignore();
     } catch (_) {
       return null;
     }

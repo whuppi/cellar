@@ -5,6 +5,7 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show nameOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
+import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
@@ -24,6 +25,7 @@ final class Handles {
   /// Made once by the backend, after the parts it works with.
   Handles({
     required this._context,
+    required this._failures,
     required this._gate,
     required this._opening,
     required this._owners,
@@ -31,6 +33,7 @@ final class Handles {
     required this._paths,
   });
   final StoreContext _context;
+  final FailureMapping _failures;
   final CommitGate _gate;
   final StoreOpening _opening;
   final Owners _owners;
@@ -45,14 +48,11 @@ final class Handles {
   }) async {
     _context.checkNotDisposed();
     final file = _paths.file(key);
-    final present = await _opening.reading(
-      key,
-      () => _context.os.fileExists(file),
-    );
-    if (!present) {
+    await _opening.reading(key, () async {
+      if (await _context.os.fileExists(file)) return;
       await _gate.checkEpoch();
       throw ObjectNotFoundError(key);
-    }
+    });
 
     // The handle is counted before anything is awaited, so the lease cannot
     // be removed between its creation and the handle's folder.
@@ -77,7 +77,7 @@ final class Handles {
       // Still counted here: a failure of the open reaches the catch below,
       // which uncounts the handle once.
       final held = await _holdDescriptor(key, file);
-      await _uncountHandle();
+      await _uncountHandle(key);
       if (held != null) {
         return MaterializedFile(
           path: _context.os.systemPath(held.path),
@@ -96,7 +96,7 @@ final class Handles {
         dispose: () async {},
       );
     } catch (error, stack) {
-      await _uncountHandle();
+      await _uncountHandle(key);
       Error.throwWithStackTrace(error, stack);
     }
   }
@@ -107,17 +107,29 @@ final class Handles {
     required String key,
   }) async {
     _context.checkNotDisposed();
-    await _opening.ready();
+    return _opening.writingFrom(
+      key,
+      stream,
+      (source) => _fillHandle(key, source),
+    );
+  }
+
+  /// A handle of a new file that [source] fills; a fill that fails leaves
+  /// neither the file nor its folder.
+  Future<MaterializedFile> _fillHandle(
+    String key,
+    Stream<List<int>> source,
+  ) async {
     live++;
     final folder = '$_handleFolder/${_handleCounter++}';
     final path = '$folder/${nameOf(_paths.file(key))}';
     try {
       await _holdHandles();
-      await _context.os.createFolder(folder);
       try {
+        await _context.os.createFolder(folder);
         final sink = await _context.os.openWrite(path);
         try {
-          await for (final chunk in stream) {
+          await for (final chunk in source) {
             await sink.add(chunk);
           }
           await sink.close();
@@ -136,15 +148,16 @@ final class Handles {
       }
       return _handle(key, folder, path);
     } catch (error, stack) {
-      await _uncountHandle();
+      await _uncountHandle(key);
       Error.throwWithStackTrace(error, stack);
     }
   }
 
-  /// Takes one handle off the count and lets the lease follow. A failure of
-  /// the lease here is not this handle's: with other handles still counted it
-  /// is the making of their lease, which their own call asks for again.
-  Future<void> _uncountHandle() async {
+  /// Takes one handle, of [key], off the count and lets the lease follow. A
+  /// failure of the lease here is not this handle's: with other handles still
+  /// counted it is the making of their lease, which their own call asks for
+  /// again.
+  Future<void> _uncountHandle(String key) async {
     live--;
     try {
       await _holdHandles();
@@ -153,7 +166,9 @@ final class Handles {
     }
     // The backend was disposed while this handle was live: its last handle
     // lets the owner go.
-    if (_context.isDisposed && live == 0) await _owners.giveUp();
+    if (_context.isDisposed && live == 0) {
+      await _failures.write(key, _owners.giveUp);
+    }
   }
 
   /// Hands out a copy of the object's file in the handle folder [folder]: a
@@ -216,7 +231,7 @@ final class Handles {
       isSnapshot: true,
       dispose: () async {
         await _removeHandle(folder, path);
-        await _uncountHandle();
+        await _uncountHandle(key);
       },
     );
   }

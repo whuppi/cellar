@@ -41,10 +41,11 @@ final class ObjectReads {
     _context.checkNotDisposed();
     if (ready != null) await ready;
     final file = _paths.file(key);
-    if (!await _opening.reading(key, () => _context.os.fileExists(file))) {
+    await _opening.reading(key, () async {
+      if (await _context.os.fileExists(file)) return;
       await _gate.checkEpoch();
       throw ObjectNotFoundError(key);
-    }
+    });
     final kept = _context.verifyReads
         ? await _opening.reading(key, () => _keptCrc(file))
         : null;
@@ -121,13 +122,15 @@ final class ObjectReads {
     int actual,
   ) async {
     if (_namedBy(kept.crcs, kept.facts.size, actual)) return;
-    final now = await _opening.reading(key, () => _context.os.statFile(path));
-    if (now == null || !_pairs.sameBody(now, kept.facts)) return;
-    await _gate.checkEpoch();
-    throw CorruptedObjectError(
-      key,
-      cause: _mismatch(kept.facts.size, actual, kept.crcs),
-    );
+    await _opening.reading(key, () async {
+      final now = await _context.os.statFile(path);
+      if (now == null || !_pairs.sameBody(now, kept.facts)) return;
+      await _gate.checkEpoch();
+      throw CorruptedObjectError(
+        key,
+        cause: _mismatch(kept.facts.size, actual, kept.crcs),
+      );
+    });
   }
 
   static String _mismatch(
