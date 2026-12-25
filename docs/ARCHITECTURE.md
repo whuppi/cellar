@@ -1661,6 +1661,13 @@ bytes it returns are those of the object it opened, even when the key changes
 meanwhile. A read whose record has gone when it takes the lease fails with
 `ObjectNotFoundError`, and the caller looks the key up again.
 
+**Who waits.** A change never waits for a reader, except a metadata change and a
+move of an old source, which wait up to 30 seconds. A read of an old object
+waits while another instance moves that object, and a read that arrives while
+such a change waits is served after it. The wait of a read has no limit: it
+ends when the other instance has moved the object, has failed to, or is gone.
+Giving that wait the same 30 seconds is open work after the release tag.
+
 **The count rule.** A `get` that answers nothing for a row is believed only
 when a `count` of the same key, in the same transaction, answers 0. A count of
 1 asks for the row once more. If that answers nothing as well, the transaction
@@ -1673,11 +1680,13 @@ a count of 0 is a missing part. A value that is neither bytes nor a Blob is a
 
 **The drain.** At the first operation that needs old objects, the engine drains
 each reader's objects, 64 at a time. A move that finds an object's lease held by
-another holder passes that object by. It is not counted, and the next open tries
-it. Any other object that is still old after its try is counted: a record that
+another holder passes that object by, counts it apart as held, and leaves it to
+that holder or to the next open. Any other object that is still old after its try
+is counted as not moved: a record that
 changed under the move, a move that failed, and the object that met a full
 store with every object after it. The drain ends with one notice,
-`this store held objects in an older layout; N were moved; M could not be moved`.
+`this store held objects in an older layout; N were moved; M could not be moved`,
+and the number held, when there are any.
 Separately, it says once for each record in a shape it cannot read, and leaves
 that record as it is.
 
