@@ -57,6 +57,12 @@ const _objectRecord = RecordSpec(
       absentMeans: 'the store keeps no checksum',
       pattern: r'^[0-9a-f]{8}$',
     ),
+    FieldSpec(
+      'shared',
+      types: {JsonType.boolean},
+      presence: Presence.optional,
+      absentMeans: 'the record alone names its generation',
+    ),
   ],
 );
 
@@ -91,5 +97,10 @@ const partStoreFormat1_0 = StoreSpec(
       record: _objectRecord,
     ),
     NameRule('part', pattern: _partSpaceName, nameClass: NameClass.owned),
+    NameRule(
+      'kept',
+      pattern: r'^\.cellar/kept/[0-9a-f]{32}$',
+      nameClass: NameClass.reserved,
+    ),
   ],
 );

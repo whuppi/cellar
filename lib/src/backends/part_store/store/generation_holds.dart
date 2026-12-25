@@ -4,6 +4,8 @@ import 'package:cellar/src/backends/part_store/part_store.dart';
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/backends/part_store/store/part_records.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/generation.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 
@@ -15,8 +17,8 @@ final class KeyState {
   /// The writes that fill a generation of the key.
   int fills = 0;
 
-  /// The generations to remove once no read holds them, with their part counts.
-  final Map<String, int> owedRemovals = {};
+  /// The generations to remove once no read holds them.
+  final Set<String> owedRemovals = {};
 
   /// Whether a removal waits for the reads to end.
   bool cleanupOwed = false;
@@ -106,15 +108,17 @@ final class GenerationHolds {
         _tidy(key);
       }
 
-      final PartRecord? againStored;
+      final StoredPartRecord? again;
       try {
-        againStored = await _store.readRecord(key);
+        final PartRecord? againStored = await _store.readRecord(key);
+        again = againStored == null ? null : _records.parse(key, againStored);
       } on StorageError catch (error) {
+        await release();
         throw rekeyed(error, key);
+      } on Object {
+        await release();
+        rethrow;
       }
-      final again = againStored == null
-          ? null
-          : _records.parse(key, againStored);
       if (again != null && again.generation == rec.generation) {
         return (rec: again, release: release);
       }
@@ -155,11 +159,11 @@ final class GenerationHolds {
   Future<void> _cleanupKey(String key) async {
     final state = states[key];
     if (closing || state == null || state.readers > 0) return;
-    final owed = Map<String, int>.of(state.owedRemovals);
+    final owed = Set<String>.of(state.owedRemovals);
     state.owedRemovals.clear();
     state.cleanupOwed = false;
-    for (final entry in owed.entries) {
-      await _tryRemoveGeneration(entry.key, entry.value);
+    for (final generation in owed) {
+      await _tryRemoveGeneration(generation);
     }
   }
 
@@ -171,7 +175,7 @@ final class GenerationHolds {
   }
 
   /// Removes the parts of [generation] when no reader and no filler holds it.
-  Future<bool> _tryRemoveGeneration(String generation, int partCount) async {
+  Future<bool> _tryRemoveGeneration(String generation) async {
     if (filling.contains(generation)) return false;
     if ((readers[generation] ?? 0) > 0) return false;
     final letGo = await tryExclusive(generation);
@@ -180,9 +184,7 @@ final class GenerationHolds {
       if ((readers[generation] ?? 0) > 0 || filling.contains(generation)) {
         return false;
       }
-      for (var i = 0; i < partCount; i++) {
-        await _store.deletePart(generation, i);
-      }
+      await _store.deleteParts(generation);
       return true;
     } finally {
       await letGo();
@@ -190,26 +192,32 @@ final class GenerationHolds {
   }
 
   /// Removes the parts of the generation [old] named after a change of [key]
-  /// has committed. A reader of this instance, or an exclusive hold another
-  /// instance keeps, leaves the parts to that reader's cleanup or the sweep.
-  Future<void> afterSwapRemove(String key, StoredPartRecord? old) async {
-    if (old == null) return;
+  /// has committed. A record that [old] shares with another removes nothing,
+  /// and neither does the generation [keep] that the change names. A reader of
+  /// this instance, or an exclusive hold another instance keeps, leaves the
+  /// parts to that reader's cleanup or the sweep.
+  Future<void> afterSwapRemove(
+    String key,
+    StoredPartRecord? old, {
+    String? keep,
+  }) async {
+    if (old == null || old.shared || old.generation == keep) return;
     final state = states[key];
     if (state != null && state.readers > 0) {
-      state.owedRemovals[old.generation] = old.partCount;
+      state.owedRemovals.add(old.generation);
       state.cleanupOwed = true;
       return;
     }
     try {
-      final removed = await _tryRemoveGeneration(old.generation, old.partCount);
+      final removed = await _tryRemoveGeneration(old.generation);
       if (!removed && state != null) {
-        state.owedRemovals[old.generation] = old.partCount;
+        state.owedRemovals.add(old.generation);
         state.cleanupOwed = true;
         _startCleanup(key);
       }
     } on StorageError {
       final held = states.putIfAbsent(key, KeyState.new);
-      held.owedRemovals[old.generation] = old.partCount;
+      held.owedRemovals.add(old.generation);
       held.cleanupOwed = true;
       _startCleanup(key);
     }
@@ -223,7 +231,7 @@ final class GenerationHolds {
     state.fills++;
     try {
       for (var draw = 0; draw < 8; draw++) {
-        final token = PartRecords.newToken();
+        final token = newGeneration(systemClock.now());
         if (filling.contains(token)) continue;
         filling.add(token);
         Future<void> Function()? held;

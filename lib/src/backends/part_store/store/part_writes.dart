@@ -54,7 +54,7 @@ final class PartWrites {
     checkNotDisposed();
     _records.checkWriteConditions(key, options);
     _records.checkProjectedRecord(key, options.contentType, options.metadata);
-    await _mark.check(create: true);
+    await _mark.checkWrite(create: true);
     final crc = checksum ? Crc32.of(bytes) : null;
     await writeChunkedStream(
       key,
@@ -86,7 +86,7 @@ final class PartWrites {
     checkNotDisposed();
     _records.checkWriteConditions(key, options);
     _records.checkProjectedRecord(key, options.contentType, options.metadata);
-    await _mark.check(create: true);
+    await _mark.checkWrite(create: true);
     await writeChunkedStream(
       key,
       contentType: options.contentType,
@@ -155,11 +155,9 @@ final class PartWrites {
       key,
       () => _holds.holdFill(key),
     );
-    final putIndexes = <int>[];
     var landed = false;
     try {
       final written = await fill(token, (index, bytes) async {
-        putIndexes.add(index);
         try {
           await _store.putPart(token, index, bytes);
         } on StorageError catch (error) {
@@ -213,19 +211,17 @@ final class PartWrites {
           }
           landed = true;
           _reports.changed(key, before: before, after: written.size);
-          await _holds.afterSwapRemove(key, replaced);
+          await _holds.afterSwapRemove(key, replaced, keep: token);
           return;
         }
         throw WriteError(key, cause: 'the object kept changing');
       });
     } finally {
       if (!landed) {
-        for (final index in putIndexes) {
-          try {
-            await _store.deletePart(token, index);
-          } on Object {
-            // Garbage, removed by the sweep.
-          }
+        try {
+          await _store.deleteParts(token);
+        } on Object {
+          // Garbage, removed by the sweep.
         }
       }
       await release();

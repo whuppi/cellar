@@ -28,6 +28,8 @@ const String partStoreFormatMarkKey = '.cellar/format';
 const String _versionField = 'v';
 const String _bornField = 'born';
 const String _minorField = 'minor';
+const String _writerField = 'writer';
+const String _readerField = 'reader';
 
 /// One part-store format mark as read from the record space.
 final class PartStoreFormatMark {
@@ -36,6 +38,8 @@ final class PartStoreFormatMark {
     required this.version,
     required this.born,
     required this.minor,
+    required this.writer,
+    required this.reader,
     required this.carried,
   });
 
@@ -47,6 +51,12 @@ final class PartStoreFormatMark {
 
   /// The highest minor a build wrote into the mark; 0 when the mark lacks it.
   final int minor;
+
+  /// The lowest minor that may change the store; 0 when the mark lacks it.
+  final int writer;
+
+  /// The lowest minor that may use the store; 0 when the mark lacks it.
+  final int reader;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Carried carried;
@@ -85,8 +95,23 @@ PartStoreFormatMark decodePartStoreFormatMark(
     version: version,
     born: born is int && born >= 1 ? born : 1,
     minor: minor is int ? minor : 0,
+    writer: _lowestMinor(raw, _writerField, key),
+    reader: _lowestMinor(raw, _readerField, key),
     carried: decodeRecord(partStoreFormatMark1_0, raw).carried,
   );
+}
+
+int _lowestMinor(Map<String, Object?> raw, String field, String key) {
+  final value = raw[field];
+  if (value == null) return 0;
+  if (value is! int || value < 0) {
+    throw CorruptedMetadataError(
+      key,
+      cause:
+          'the format mark has a $field that is not a whole number of 0 or more',
+    );
+  }
+  return value;
 }
 
 /// Refuses a format mark newer than this build knows.

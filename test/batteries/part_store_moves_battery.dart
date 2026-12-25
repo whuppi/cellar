@@ -7,8 +7,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/backends/part_store/part_store_backend.dart';
-import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/foundation/generation.dart';
 import 'package:test/test.dart';
 
@@ -17,14 +15,16 @@ import '../harness/failing_part_store.dart';
 const _partSize = 64;
 final _gen = 'ab' * 16;
 
-Uint8List _bytes(int length, [int salt = 0]) => Uint8List.fromList([
-  for (var i = 0; i < length; i++) (i * 7 + salt) % 251,
-]);
+Uint8List _bytes(int length, [int salt = 0]) =>
+    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
 
 Uint8List _encode(Map<String, Object?> map) =>
     Uint8List.fromList(utf8.encode(jsonEncode(map)));
 
-Future<Map<String, Object?>> _rawRecord(FailingPartStore store, String key) async =>
+Future<Map<String, Object?>> _rawRecord(
+  FailingPartStore store,
+  String key,
+) async =>
     (jsonDecode(utf8.decode((await store.readRecord(key))!.value)) as Map)
         .cast<String, Object?>();
 
@@ -41,10 +41,7 @@ void registerPartStoreMovesBattery() {
       final data = _bytes(200);
       await backend.write('a', data);
       store.failNextDeleteOf('a');
-      await expectLater(
-        backend.move('a', 'b'),
-        throwsA(isA<WriteError>()),
-      );
+      await expectLater(backend.move('a', 'b'), throwsA(isA<WriteError>()));
       expect(await backend.read('b'), data);
       await backend.move('a', 'b');
       expect(await backend.read('b'), data);
@@ -85,10 +82,7 @@ void registerPartStoreMovesBattery() {
       final data = _bytes(200);
       await backend.write('a', data);
       store.failNextDeleteOf('a');
-      await expectLater(
-        backend.move('a', 'b'),
-        throwsA(isA<WriteError>()),
-      );
+      await expectLater(backend.move('a', 'b'), throwsA(isA<WriteError>()));
       await backend.delete('a');
       expect(await backend.read('b'), data);
     });
@@ -152,7 +146,9 @@ void registerPartStoreMovesBattery() {
       final store = FailingPartStore();
       final backend = _engine(store);
       addTearDown(backend.dispose);
-      final mark = utf8.encode('{"future": "keep", "v": 1, "born": 1, "minor": 1}');
+      final mark = utf8.encode(
+        '{"future": "keep", "v": 1, "born": 1, "minor": 1}',
+      );
       await store.writeRecord('.cellar/format', Uint8List.fromList(mark));
       await backend.write('a', _bytes(10));
       await backend.clear();
@@ -215,32 +211,32 @@ void registerPartStoreMovesBattery() {
       );
     });
 
-    test('a key shaped like a part is refused before the store is called', () async {
-      final store = FailingPartStore();
-      final backend = _engine(store);
-      addTearDown(backend.dispose);
-      final shaped = 'part-space/$_gen/0';
-      final calls = <Future<Object?> Function()>[
-        () => backend.write(shaped, _bytes(4)),
-        () => backend.read(shaped),
-        () => backend.readRange(shaped, start: 0, length: 1),
-        () => backend.head(shaped),
-        () => backend.exists(shaped),
-        () => backend.delete(shaped),
-        () => backend.replaceMetadata(shaped, metadata: const {}),
-        () => backend.copy(shaped, 'x'),
-        () => backend.move('x', shaped),
-        () => backend.stamp(
-          shaped,
-          agedFrom: DateTime.utc(2024),
-          ifMatch: 'e',
-        ),
-      ];
-      for (final call in calls) {
-        await expectLater(call(), throwsA(isA<InvalidKeyError>()));
-      }
-      expect(store.touches, 0);
-    });
+    test(
+      'a key shaped like a part is refused before the store is called',
+      () async {
+        final store = FailingPartStore();
+        final backend = _engine(store);
+        addTearDown(backend.dispose);
+        final shaped = 'part-space/$_gen/0';
+        final calls = <Future<Object?> Function()>[
+          () => backend.write(shaped, _bytes(4)),
+          () => backend.read(shaped),
+          () => backend.readRange(shaped, start: 0, length: 1),
+          () => backend.head(shaped),
+          () => backend.exists(shaped),
+          () => backend.delete(shaped),
+          () => backend.replaceMetadata(shaped, metadata: const {}),
+          () => backend.copy(shaped, 'x'),
+          () => backend.move('x', shaped),
+          () =>
+              backend.stamp(shaped, agedFrom: DateTime.utc(2024), ifMatch: 'e'),
+        ];
+        for (final call in calls) {
+          await expectLater(call(), throwsA(isA<InvalidKeyError>()));
+        }
+        expect(store.touches, 0);
+      },
+    );
 
     test('a part one byte short is corrupted, not returned', () async {
       final store = FailingPartStore();
@@ -267,18 +263,21 @@ void registerPartStoreMovesBattery() {
       );
     });
 
-    test('a second record read that throws leaves the generation free', () async {
-      final store = FailingPartStore();
-      final backend = _engine(store);
-      addTearDown(backend.dispose);
-      await backend.write('k', _bytes(100));
-      final gen = (await _rawRecord(store, 'k'))['generation']! as String;
-      store.failSecondReadOf('k');
-      await expectLater(backend.read('k'), throwsA(isA<StateError>()));
-      final letGo = await store.tryExclusive(gen);
-      expect(letGo, isNotNull);
-      await letGo!();
-    });
+    test(
+      'a second record read that throws leaves the generation free',
+      () async {
+        final store = FailingPartStore();
+        final backend = _engine(store);
+        addTearDown(backend.dispose);
+        await backend.write('k', _bytes(100));
+        final gen = (await _rawRecord(store, 'k'))['generation']! as String;
+        store.failSecondReadOf('k');
+        await expectLater(backend.read('k'), throwsA(isA<StateError>()));
+        final letGo = await store.tryExclusive(gen);
+        expect(letGo, isNotNull);
+        await letGo!();
+      },
+    );
 
     test('a write\'s generation begins with the time it was written', () async {
       final store = FailingPartStore();
@@ -288,7 +287,10 @@ void registerPartStoreMovesBattery() {
       await backend.write('k', _bytes(100));
       final gen = (await _rawRecord(store, 'k'))['generation']! as String;
       final born = generationBorn(gen);
-      expect(born.isBefore(before.subtract(const Duration(seconds: 1))), isFalse);
+      expect(
+        born.isBefore(before.subtract(const Duration(seconds: 1))),
+        isFalse,
+      );
       expect(
         born.isAfter(DateTime.now().toUtc().add(const Duration(seconds: 1))),
         isFalse,

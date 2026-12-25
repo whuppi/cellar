@@ -208,9 +208,16 @@ class MemoryPartStore implements PartStore, PartHolds {
   }
 
   @override
-  Future<void> deletePart(String generation, int index) async {
-    partDeletes++;
-    _parts.remove(_partKey(generation, index));
+  Future<void> deleteParts(String generation) async {
+    final prefix = '$generation\u0000';
+    final keys = [
+      for (final key in _parts.keys)
+        if (key.startsWith(prefix)) key,
+    ];
+    for (final key in keys) {
+      partDeletes++;
+      _parts.remove(key);
+    }
   }
 
   @override

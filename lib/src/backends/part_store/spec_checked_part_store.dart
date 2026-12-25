@@ -72,13 +72,13 @@ final class SpecCheckedPartStore implements PartStore {
       _inner.readPart(generation, index);
 
   @override
-  Future<void> deletePart(String generation, int index) {
+  Future<void> deleteParts(String generation) {
     checkChangingName(
       partStoreFormat1_0,
-      'part-space/$generation/$index',
-      call: 'deletePart',
+      'part-space/$generation/0',
+      call: 'deleteParts',
     );
-    return _inner.deletePart(generation, index);
+    return _inner.deleteParts(generation);
   }
 
   @override

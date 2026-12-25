@@ -107,9 +107,9 @@ abstract interface class PartStore {
   /// The bytes of part [index] of [generation], or null when it is absent.
   Future<Uint8List?> readPart(String generation, int index);
 
-  /// Removes part [index] of [generation]; a part that is absent is not an
-  /// error.
-  Future<void> deletePart(String generation, int index);
+  /// Removes every part of [generation]. A generation with no part is not an
+  /// error. It may be called again after a failure.
+  Future<void> deleteParts(String generation);
 
   /// Up to [limit] generations that hold at least one part, after [cursor],
   /// and the cursor for the next page.

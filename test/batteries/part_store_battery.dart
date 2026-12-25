@@ -85,9 +85,9 @@ final class _CountingPartStore implements PartStore {
       _inner.readPart(generation, index);
 
   @override
-  Future<void> deletePart(String generation, int index) {
+  Future<void> deleteParts(String generation) {
     changes++;
-    return _inner.deletePart(generation, index);
+    return _inner.deleteParts(generation);
   }
 
   @override
@@ -156,9 +156,9 @@ final class _FaultyPartStore extends MemoryPartStore {
   }
 
   @override
-  Future<void> deletePart(String generation, int index) {
+  Future<void> deleteParts(String generation) {
     _tick();
-    return super.deletePart(generation, index);
+    return super.deleteParts(generation);
   }
 }
 
@@ -239,13 +239,13 @@ final class _SelfCleanupProbe extends MemoryPartStore {
   }
 
   @override
-  Future<void> deletePart(String generation, int index) async {
-    _note('deletePart $index');
-    if (gateDelete && index == 0) {
+  Future<void> deleteParts(String generation) async {
+    _note('deleteParts');
+    if (gateDelete) {
       gateDelete = false;
       await deleteGate.arrive();
     }
-    return super.deletePart(generation, index);
+    return super.deleteParts(generation);
   }
 }
 
@@ -338,12 +338,12 @@ final class _HoldSweepStore extends MemoryPartStore {
   bool held = false;
 
   @override
-  Future<void> deletePart(String generation, int index) async {
-    if (generation == this.generation && index == 0 && !held) {
+  Future<void> deleteParts(String generation) async {
+    if (generation == this.generation && !held) {
       held = true;
       await hold.arrive();
     }
-    return super.deletePart(generation, index);
+    return super.deleteParts(generation);
   }
 }
 
@@ -1207,7 +1207,7 @@ void runPartStoreBattery() {
         final record = await store.readRecord('k');
         final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
             .cast<String, Object?>();
-        await store.deletePart(raw['generation']! as String, 1);
+        await store.deleteParts(raw['generation']! as String);
         final error = throwsA(
           isA<CorruptedObjectError>()
               .having((e) => e.key, 'key', 'k')

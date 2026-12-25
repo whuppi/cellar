@@ -53,7 +53,7 @@ final class PartChanges {
     if (!_conditional) {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
-    await _mark.check(create: false);
+    await _mark.checkWrite(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
         final rec = await _records.read(key);
@@ -88,7 +88,7 @@ final class PartChanges {
     if (!_conditional) {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
-    await _mark.check(create: false);
+    await _mark.checkWrite(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
         final rec = await _records.read(key);
@@ -124,7 +124,7 @@ final class PartChanges {
   /// What `PartStoreBackend.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkWrite(create: false);
     _reports.unknown(prefix);
     try {
       await _queue.runPrefix(prefix, () async {
@@ -153,13 +153,7 @@ final class PartChanges {
   /// What `PartStoreBackend.clear` does.
   Future<void> clear() async {
     checkNotDisposed();
-    await _mark.check(create: false);
-    // The mark goes with the records; it is written back after them, with the
-    // minor and the fields a later build wrote into it.
-    final stored = await _store.readRecord(partStoreFormatMarkKey);
-    final existing = stored == null
-        ? null
-        : decodePartStoreFormatMark(stored.value);
+    await _mark.checkWrite(create: false);
     _reports.unknown('');
     try {
       await _queue.runPrefix('', () async {
@@ -167,6 +161,7 @@ final class PartChanges {
         do {
           final page = await _store.listRecords('', cursor: cursor, limit: 256);
           for (final key in page.keys) {
+            if (key == partStoreFormatMarkKey) continue;
             try {
               await _store.unchecked.deleteRecord(key);
             } on StorageError catch (error) {
@@ -179,11 +174,7 @@ final class PartChanges {
         do {
           final page = await _store.listGenerations(cursor: cursor, limit: 256);
           for (final generation in page.keys) {
-            for (var index = 0; ; index++) {
-              final part = await _store.readPart(generation, index);
-              if (part == null) break;
-              await _store.deletePart(generation, index);
-            }
+            await _store.deleteParts(generation);
           }
           cursor = page.cursor;
         } while (cursor != null);
@@ -194,23 +185,12 @@ final class PartChanges {
     _holds.states.clear();
     _holds.filling.clear();
     _holds.readers.clear();
-    _mark.markKnown = false;
-    _mark.markWritten = false;
-    if (existing != null) {
-      await _store.writeRecord(
-        partStoreFormatMarkKey,
-        encodePartStoreFormatMark(existing: existing),
-        ifAbsent: _conditional,
-      );
-      _mark.markKnown = true;
-      _mark.markWritten = true;
-    }
   }
 
   /// What `PartStoreBackend.copy` does.
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
-    await _mark.check(create: true);
+    await _mark.checkWrite(create: true);
     final held = await _holds.holdRecord(sourceKey);
     try {
       final rec = held.rec;
@@ -234,13 +214,38 @@ final class PartChanges {
   /// What `PartStoreBackend.move` does.
   Future<void> move(String sourceKey, String destKey) async {
     checkNotDisposed();
-    await _mark.check(create: true);
+    await _mark.checkWrite(create: true);
     await _queue.runAll([sourceKey, destKey], () async {
       for (var round = 0; round < 8; round++) {
         final source = await _records.read(sourceKey);
         if (source == null) throw ObjectNotFoundError(sourceKey);
         if (sourceKey == destKey) return;
         await _records.requireFreeKey(destKey);
+        if (!source.shared) {
+          // The source's parts are about to be named by two records, so the
+          // source is marked shared before the destination is written.
+          final marked = _records.rewritten(source, {
+            fRev: PartRecords.newRev(),
+            fShared: true,
+          });
+          _records.checkRecordSize(sourceKey, marked.length);
+          try {
+            if (_conditional) {
+              await _store.writeRecord(
+                sourceKey,
+                marked,
+                ifRev: source.storeRev,
+              );
+            } else {
+              await _store.writeRecord(sourceKey, marked);
+            }
+          } on PreconditionFailedError catch (error, stack) {
+            if (error.key != sourceKey) Error.throwWithStackTrace(error, stack);
+          } on StorageError catch (error) {
+            throw rekeyed(error, sourceKey);
+          }
+          continue;
+        }
         final destOld = await _records.read(destKey);
         final bytes = _records.rewritten(source, {fRev: PartRecords.newRev()});
         _records.checkRecordSize(destKey, bytes.length);
@@ -281,7 +286,11 @@ final class PartChanges {
         } on PreconditionFailedError {
           _reports.changed(sourceKey, before: source.size, after: source.size);
           _reports.changed(destKey, before: destBefore, after: source.size);
-          await _holds.afterSwapRemove(destKey, destOld);
+          await _holds.afterSwapRemove(
+            destKey,
+            destOld,
+            keep: source.generation,
+          );
           continue;
         } on StorageError catch (error) {
           _reports.changed(sourceKey, before: source.size, after: source.size);
@@ -290,7 +299,7 @@ final class PartChanges {
         }
         _reports.changed(sourceKey, before: source.size, after: 0);
         _reports.changed(destKey, before: destBefore, after: source.size);
-        await _holds.afterSwapRemove(destKey, destOld);
+        await _holds.afterSwapRemove(destKey, destOld, keep: source.generation);
         return;
       }
       throw WriteError(sourceKey, cause: 'the object kept changing');
@@ -304,7 +313,7 @@ final class PartChanges {
     required String ifMatch,
   }) async {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkWrite(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
         final rec = await _records.read(key);
