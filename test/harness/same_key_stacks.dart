@@ -134,8 +134,8 @@ void runPureSameKeyBatteries() {
     runSameKeyBattery(
       'EncryptedBackend over $name',
       () => encryptedSameKeyStack(inner()),
-      serialisesStreams: true,
-      holdsStreamEnd: true,
+      serialisesStreams: false,
+      holdsStreamEnd: false,
       holdsRangeRead: true,
       holdsPrefixDelete: holdsPrefixDelete,
       encrypts: true,

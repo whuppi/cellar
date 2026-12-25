@@ -144,17 +144,10 @@ class ReshapingEncryptor implements ObjectEncryptor {
       _fake.decryptBytes(ciphertext, key);
 
   @override
-  ({
-    int chunkSize,
-    int originalSize,
-    Uint8List nonce,
-    int headerSize,
-    int chunkCount,
-  })
-  parseHeader(Uint8List headerBytes) {
+  EncryptionHeader parseHeader(Uint8List headerBytes) {
     final header = _fake.parseHeader(headerBytes);
     if (!reportsZeroChunkSize) return header;
-    return (
+    return EncryptionHeader(
       chunkSize: 0,
       originalSize: header.originalSize,
       nonce: header.nonce,

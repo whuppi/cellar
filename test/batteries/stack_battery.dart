@@ -527,7 +527,7 @@ void _contendedMetadata() {
 void _patchValidatesSet() {
   const planted = 'cellar.later';
   group('patchMetadata validates set before it writes', () {
-    for (final name in [planted, 'encrypted']) {
+    for (final name in [planted, 'cellar.encrypted']) {
       test('a $name in set throws ArgumentError and writes nothing', () async {
         final store = InMemoryBackend();
         await store.write(
@@ -804,7 +804,7 @@ void _callerMetadata() {
 /// metadata map, so `generation`, `chunkCount` and `totalSize` are the
 /// caller's again.
 void _reservedNames() {
-  final applicationRefused = [...reservedMetadataNames, 'cellar.x'];
+  final applicationRefused = [...encryptedMetadataNames, 'cellar.x'];
   final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
   final stacks = <String, StorageBackend Function()>{
     ..._encryptedStacks,
@@ -947,7 +947,8 @@ void _reservedNames() {
       });
     }
 
-    test('a hand-built stack refuses the encryption names only', () async {
+    test('a hand-built stack refuses the layer\'s names, and takes the bare '
+        'names of 1.0.0 as the caller\'s', () async {
       final stack = EncryptedBackend(
         inner: partStoreBackend(),
         encryptor: FakeEncryptor(),
@@ -960,15 +961,12 @@ void _reservedNames() {
       );
       expect((await stack.head('a'))!.metadata, {'generation': '1'});
       await stack.delete('a');
-      await expectLater(
-        stack.write(
-          'a',
-          bytes,
-          const WriteOptions(metadata: {'encrypted': '1'}),
-        ),
-        throwsA(isA<ArgumentError>()),
+      await stack.write(
+        'a',
+        bytes,
+        const WriteOptions(metadata: {'encrypted': '1'}),
       );
-      expect(await stack.exists('a'), isFalse);
+      expect((await stack.head('a'))!.metadata, {'encrypted': '1'});
     });
   });
 }

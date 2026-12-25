@@ -36,6 +36,7 @@ Lifecycle	final
 CellarEncryption	final
 StorageRoots	final
 EncryptedBackend	final
+EncryptionHeader	final
 PartStoreBackend	final
 ChunkedBackendUpgrade	final
 FileSystemBackend	final

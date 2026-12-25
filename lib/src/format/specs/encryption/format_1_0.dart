@@ -8,6 +8,14 @@ library;
 
 import 'package:cellar/src/format/spec_types.dart';
 
+/// The stored names the layer wrote at 1.0.0 on an encrypted object: bare, beside
+/// the caller's own names. Only the 1.0.0 reader and the layer's one rule for
+/// old objects read them.
+const encryptedName1_0 = 'encrypted';
+
+/// The stored name of an old encrypted object's plaintext size.
+const originalSizeName1_0 = 'originalSize';
+
 /// The metadata an encrypted object holds under the layer's two names. A
 /// streamed write writes `encrypted` first and `originalSize` only at its end,
 /// so `originalSize` may be absent: the reader then takes the size from the

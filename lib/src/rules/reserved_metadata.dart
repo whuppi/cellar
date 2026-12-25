@@ -16,6 +16,9 @@ const String metaCrc32 = 'cellar.crc32';
 /// The name a removal record keeps in an old chunk manifest's place.
 const String metaRemoved = 'cellar.removed';
 
+/// The etag an object carried over from an older layout keeps, as a string.
+const String metaCarriedEtag = 'cellar.carriedEtag';
+
 /// The encryption layer's marker for an object it stored encrypted.
 const String metaEncrypted = encryptedName;
 
@@ -33,11 +36,9 @@ const Set<String> encryptedMetadataNames = {
   metaEncryptionChunkSize,
 };
 
-/// Every name a layer keeps. The application cannot use any of them.
-const Set<String> reservedMetadataNames = {...encryptedMetadataNames};
-
-/// A prefix reserved for names cellar adds in later versions. The
-/// application cannot use a name that begins with it.
+/// A prefix reserved for names cellar adds. The application cannot use a name
+/// that begins with it; the bare names an older build's layer wrote are the
+/// application's own now.
 const String reservedMetadataPrefix = 'cellar.';
 
 /// Whether [name] is one cellar keeps: it begins with [reservedMetadataPrefix],
@@ -46,7 +47,7 @@ bool isCellarName(String name) => name.startsWith(reservedMetadataPrefix);
 
 /// The names cellar keeps that this build writes or reads through a layer: the
 /// layer above finds its own facts under them.
-const Set<String> _knownCellarNames = {metaCrc32, metaRemoved};
+const Set<String> _knownCellarNames = {metaCrc32, metaRemoved, metaCarriedEtag};
 
 /// Whether [name] is one cellar keeps that this build does not know: a later
 /// build wrote it. A layer hides it from its caller and carries it. A name this

@@ -454,21 +454,14 @@ class _XorEncryptor implements ObjectEncryptor {
   }
 
   @override
-  ({
-    int chunkSize,
-    int originalSize,
-    Uint8List nonce,
-    int headerSize,
-    int chunkCount,
-  })
-  parseHeader(Uint8List headerBytes) {
+  EncryptionHeader parseHeader(Uint8List headerBytes) {
     if (!isEncrypted(headerBytes) || headerBytes.length < headerSize) {
       throw InvalidHeaderError('(unknown)', cause: 'not an XOR! header');
     }
     final view = ByteData.sublistView(headerBytes);
     final originalSize = view.getUint32(4, Endian.little);
     final chunkSize = view.getUint32(12, Endian.little);
-    return (
+    return EncryptionHeader(
       chunkSize: chunkSize,
       originalSize: originalSize,
       nonce: Uint8List(16),

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
@@ -12,6 +13,8 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
+    show encryptedName1_0;
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// Writes, copies, moves and changes objects.
@@ -52,14 +55,17 @@ final class EncryptedWrites {
   ]) async {
     checkNotDisposed();
     _opening.refuseTempKey(key);
-    await _opening.ready();
+    await _opening.refuseWrite();
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
     // Every change of a key waits for the one that holds it, so a write
     // never lands while a streamed write of the key fills.
     if (!shouldEncrypt) {
-      return _queue.run(key, () => _inner.write(key, bytes, options));
+      return _queue.run(
+        key,
+        () => _inner.write(key, bytes, _plainOptions(options)),
+      );
     }
 
     final encKey = await _cipher.resolveKey(key, options);
@@ -89,32 +95,46 @@ final class EncryptedWrites {
   ]) async {
     checkNotDisposed();
     _opening.refuseTempKey(key);
-    await _opening.ready();
+    await _opening.refuseWrite();
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
-    // The key is held until the caller's stream ends, so no other change of
-    // the key lands while the stream fills.
+    // No hold on the key: the inner backend commits once, when the stream
+    // ends, and the last commit wins as on every plain backend.
     if (!shouldEncrypt) {
-      return _queue.run(
-        key,
-        () => _inner.writeStream(key, byteStream, options),
-      );
+      return _inner.writeStream(key, byteStream, _plainOptions(options));
     }
-    return _queue.run(key, () => _cipher.write(key, byteStream, options));
+    return _cipher.write(key, byteStream, options);
+  }
+
+  /// [options] for a plain write. A caller's bare `encrypted` gets the marker
+  /// that says the object is not encrypted, so no store reads it as an old
+  /// encrypted object.
+  WriteOptions _plainOptions(WriteOptions options) {
+    if (!options.metadata.containsKey(encryptedName1_0)) return options;
+    return WriteOptions(
+      encrypt: options.encrypt,
+      encryptionKey: options.encryptionKey,
+      contentType: options.contentType,
+      metadata: {...options.metadata, metaEncrypted: 'false'},
+      onProgress: options.onProgress,
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
+      agedFrom: options.agedFrom,
+    );
   }
 
   /// What `EncryptedBackend.delete` does.
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.refuseWrite();
     return _queue.run(key, () => _inner.delete(key, ifMatch: ifMatch));
   }
 
   /// What `EncryptedBackend.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.refuseWrite();
     return _inner.deletePrefix(prefix);
   }
 
@@ -122,18 +142,20 @@ final class EncryptedWrites {
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
-    await _opening.ready();
-    return _queue.run(destKey, () => _copy(sourceKey, destKey));
+    await _opening.refuseWrite();
+    await _queue.run(destKey, () => _copy(sourceKey, destKey));
   }
 
-  /// [copy], for a caller that holds [destKey].
-  Future<void> _copy(String sourceKey, String destKey) async {
+  /// [copy], for a caller that holds [destKey]. Answers the etag of the source
+  /// it copied, or null when the copy was the inner backend's own.
+  Future<String?> _copy(String sourceKey, String destKey) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
 
-    if (info.metadata[metaEncrypted] != 'true') {
+    if (!_seen.isEncrypted(info)) {
       // Not encrypted — simple copy
-      return _inner.copy(sourceKey, destKey);
+      await _inner.copy(sourceKey, destKey);
+      return null;
     }
 
     // Encrypted — re-encrypt with the destination key
@@ -145,7 +167,8 @@ final class EncryptedWrites {
       // Locked copy — neither side resolves (e.g. a locked profile).
       // A byte copy keeps the object intact and still encrypted with its
       // original key: nothing is exposed, nothing is mis-keyed.
-      return _inner.copy(sourceKey, destKey);
+      await _inner.copy(sourceKey, destKey);
+      return null;
     }
     if (sourceEncKey == null || destEncKey == null) {
       // Exactly one side resolves. A byte copy here would stamp the
@@ -157,12 +180,50 @@ final class EncryptedWrites {
     }
 
     // Read-decrypt source → write-encrypt dest, carrying the caller's
-    // metadata across. writeStream adds this layer's own names for the
-    // destination.
-    final plainStream = _reads.readStream(sourceKey);
-    await _cipher.write(
+    // metadata across. A source that moves while it is read is read again, so
+    // the destination is one version of the source, never a mix.
+    var current = info;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        await _reencrypt(sourceKey, destKey, current, destEncKey);
+        return current.etag;
+      } on _SourceMoved {
+        if (attempt >= _copyAttempts) {
+          throw WriteError(
+            destKey,
+            cause: 'the source kept changing while it was copied',
+          );
+        }
+        current =
+            await _inner.head(sourceKey) ??
+            (throw ObjectNotFoundError(sourceKey));
+      }
+    }
+  }
+
+  /// How many times a re-encrypting copy starts over when its source changes.
+  static const int _copyAttempts = 3;
+
+  /// One re-encrypting copy of the object [info] describes. Its last piece is
+  /// followed by a check that the source still has [info]'s etag; the commit
+  /// comes after the check, so a moved source commits nothing.
+  Future<void> _reencrypt(
+    String sourceKey,
+    String destKey,
+    ObjectInfo info,
+    Object destEncKey,
+  ) {
+    Stream<List<int>> unchanged() async* {
+      yield* _reads.readStream(sourceKey);
+      final etag = info.etag;
+      if (etag != null && (await _inner.head(sourceKey))?.etag != etag) {
+        throw const _SourceMoved();
+      }
+    }
+
+    return _cipher.write(
       destKey,
-      plainStream,
+      unchanged(),
       WriteOptions(
         encrypt: true,
         encryptionKey: destEncKey,
@@ -188,7 +249,7 @@ final class EncryptedWrites {
   ) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
-    await _opening.ready();
+    await _opening.refuseWrite();
     return _queue.runAll([
       sourceKey,
       destKey,
@@ -203,7 +264,7 @@ final class EncryptedWrites {
   ) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
-    if (info.metadata[metaEncrypted] != 'true') {
+    if (!_seen.isEncrypted(info)) {
       return inner.move(sourceKey, destKey);
     }
     final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
@@ -219,8 +280,14 @@ final class EncryptedWrites {
     if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
       return inner.move(sourceKey, destKey);
     }
-    await _copy(sourceKey, destKey);
-    await _inner.delete(sourceKey);
+    // The source goes only if it is still the version that was copied: a
+    // write that landed on it meanwhile is kept, and the move ends with the
+    // conflict.
+    final copied = await _copy(sourceKey, destKey);
+    await _inner.delete(
+      sourceKey,
+      ifMatch: _inner.capabilities.conditions ? copied : null,
+    );
   }
 
   /// What `EncryptedBackend.replaceMetadata` does.
@@ -231,7 +298,7 @@ final class EncryptedWrites {
     String? ifMatch,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.refuseWrite();
     _seen.refuseOwnNames(key, metadata);
     // Preserve the internal encryption names. metadata is REPLACED, not
     // merged, so passing only user metadata would strip
@@ -241,26 +308,47 @@ final class EncryptedWrites {
     // The names cellar keeps that a caller does not see (a later build's) are
     // carried from the stored record too, encrypted or not.
     return _queue.run(key, () async {
-      final info = await _inner.head(key);
-      final kept = {
-        for (final entry
-            in (info?.metadata ?? const <String, String>{}).entries)
-          if (isLaterCellarName(entry.key)) entry.key: entry.value,
-      };
-      if (info == null || info.metadata[metaEncrypted] != 'true') {
-        return _inner.replaceMetadata(
-          key,
-          contentType: contentType,
-          metadata: {...metadata, ...kept},
-          ifMatch: ifMatch,
-        );
+      // Without a caller's condition, the head's etag is the condition: a
+      // replace of an object another writer changed in between names the
+      // encryption names of the object it saw, so it is tried again.
+      for (var attempt = 1; ; attempt++) {
+        final info = await _inner.head(key);
+        final kept = {
+          for (final entry
+              in (info?.metadata ?? const <String, String>{}).entries)
+            if (isLaterCellarName(entry.key)) entry.key: entry.value,
+        };
+        // An encrypted object keeps the layer's names; a plain one whose
+        // caller says the bare `encrypted` gets the marker that says it is not
+        // encrypted, so no store reads it as an old encrypted object.
+        final names = {
+          ...metadata,
+          ...kept,
+          if (info != null && _seen.isEncrypted(info))
+            ..._seen.layerNames(info.metadata)
+          else if (metadata.containsKey(encryptedName1_0))
+            metaEncrypted: 'false',
+        };
+        final condition =
+            ifMatch ?? (_inner.capabilities.conditions ? info?.etag : null);
+        try {
+          return await _inner.replaceMetadata(
+            key,
+            contentType: contentType,
+            metadata: names,
+            ifMatch: condition,
+          );
+        } on PreconditionFailedError catch (error, stack) {
+          if (ifMatch != null || attempt >= 3) {
+            Error.throwWithStackTrace(error, stack);
+          }
+        }
       }
-      return _inner.replaceMetadata(
-        key,
-        contentType: contentType,
-        metadata: {...metadata, ...kept, ..._seen.copiedNames(info.metadata)},
-        ifMatch: ifMatch,
-      );
     });
   }
+}
+
+/// The source of a re-encrypting copy changed while it was read.
+final class _SourceMoved implements Exception {
+  const _SourceMoved();
 }

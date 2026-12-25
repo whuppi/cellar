@@ -14,6 +14,8 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
+    show readEncryptedFormatMark, writeEncryptedFormatMark;
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
@@ -22,8 +24,7 @@ import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/shared_plaintext.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
-import 'package:cellar/src/rules/key_validation.dart'
-    show encryptedStateKey, isStateKey;
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:meta/meta.dart';
 
 /// Transparent encryption decorator for [StorageBackend].
@@ -50,13 +51,18 @@ import 'package:meta/meta.dart';
 /// ## Operations on one key at the same time
 ///
 /// Every change of one key runs inside a queue for the key: `write`,
-/// `writeStream` (the encrypted one is one call of the inner backend),
-/// `replaceMetadata`, `delete`, `copy` and `move`. A streamed write therefore
-/// holds its key until its stream ends, and every other change of the key
-/// waits for it. `deletePrefix` takes no queue, since it would wait for a
+/// `replaceMetadata`, `delete`, `copy` and `move`. A streamed write holds no
+/// key while its stream runs: it commits once, when the stream ends, and the
+/// last commit wins. `deletePrefix` takes no queue, since it would wait for a
 /// stream: a streamed write that a prefix delete crosses ends as the inner
 /// backend's own streamed write does (over the chunk layer, with a
 /// [WriteError]).
+///
+/// Open case, on purpose: a `read` whose record says encrypted, replaced between
+/// its head and its body by a plain object whose bytes are themselves a valid
+/// ciphertext, returns that ciphertext decrypted, once. The bytes and the
+/// record agree, so nothing detects it; a reader that answers the etag it read
+/// would close it, and the contract cannot yet say so.
 ///
 /// A read sees one object. `read` and `readStream` consume one read of the
 /// inner object, cut it into chunks and decide from its first bytes whether
@@ -91,10 +97,11 @@ import 'package:meta/meta.dart';
 //    supplementary (carries the size facts); it is not authoritative for
 //    the encrypted/plaintext decision.
 //
-// 3. copy() re-encrypts when source and destination resolve to
-//    different encryption keys (cross-tenant copies, key rotation).
-//    Same-key copies fall through to a raw byte copy.
-class EncryptedBackend
+// 3. copy() re-encrypts an encrypted object whenever its source and
+//    destination keys both resolve, even when they are the same key: the copy
+//    then takes a new time and a new etag. A raw byte copy is made only for an
+//    object that is not encrypted, or when neither key resolves.
+final class EncryptedBackend
     with DisposeGuard
     implements StorageBackend, ObjectMaterializer {
   /// Wrap `inner` with transparent encryption via `encryptor`, resolving
@@ -125,7 +132,11 @@ class EncryptedBackend
     inner: _inner,
     keyResolver: _keyResolver,
   );
-  late final SeenInfo _seen = SeenInfo(inner: _inner, encryptor: _encryptor);
+  late final SeenInfo _seen = SeenInfo(
+    inner: _inner,
+    encryptor: _encryptor,
+    storeBorn: () => _opening.storeBorn,
+  );
   late final EncryptedReads _reads = EncryptedReads(
     cipher: _cipher,
     opening: _opening,
@@ -402,8 +413,8 @@ Future<void> encryptedBackendQueued(Object backend, String key, int count) {
 }
 
 /// The mover [EncryptedBackend] offers over an inner backend that has one.
-/// Clears the inner store and removes the encryption layer's own mark, so a
-/// fresh opening runs the layer's rung again.
+/// Clears the inner store and writes the encryption layer's mark back with the
+/// facts it read, so the store keeps its birth format and its unknown fields.
 final class _EncryptedClearer implements StoreClearer {
   _EncryptedClearer(this._backend, this._inner);
 
@@ -412,13 +423,17 @@ final class _EncryptedClearer implements StoreClearer {
 
   @override
   Future<void> clear() async {
-    await _backend._opening.ready();
+    await _backend._opening.refuseWrite();
+    final mark = await readEncryptedFormatMark(_backend._inner);
     await _inner.clear();
-    if (await _backend._inner.exists(encryptedStateKey)) {
-      await _backend._inner.delete(encryptedStateKey);
+    if (mark.present) {
+      await writeEncryptedFormatMark(
+        _backend._inner,
+        existing: mark,
+        fresh: false,
+        afterClear: true,
+      );
     }
-    _backend._opening.opening = null;
-    _backend._opening.hidesOldTemps = false;
   }
 }
 

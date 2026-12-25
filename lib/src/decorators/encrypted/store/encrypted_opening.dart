@@ -2,9 +2,13 @@ import 'dart:async';
 
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
+    show encryptedStoreVersion, readEncryptedFormatMark;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isDecryptedTempKey, runEncryptedOpening;
-import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
+import 'package:cellar/src/format/mark_law.dart' show encryptionOwner, mayWrite;
+import 'package:cellar/src/rules/key_validation.dart'
+    show encryptedStateKey, isStateKey;
 
 /// The opening step of the layer: what an older build left in the stores is
 /// swept once.
@@ -35,16 +39,48 @@ final class EncryptedOpening {
   /// the step so the next operation tries again.
   Future<void> ready() => opening ??= _runOpening();
 
+  /// The format the store was born at: 1 for a store made before 2.0.0 (and for
+  /// one with no mark), 2 for a store 2.0.0 made. Set once the opening step has
+  /// run, and fixed for the store's life.
+  int? _storeBorn;
+
+  /// The store's birth; the opening step must have run.
+  int get storeBorn => _storeBorn!;
+
   Future<void> _runOpening() async {
     try {
       hidesOldTemps = !await runEncryptedOpening(
         inner: _inner,
         plaintext: _plaintextStore,
       );
+      _storeBorn = (await readEncryptedFormatMark(_inner)).born;
     } catch (error, stack) {
       opening = null;
       Error.throwWithStackTrace(error, stack);
     }
+  }
+
+  /// Whether the first change of this instance has read the mark and found
+  /// that this build may write the store.
+  bool _writeChecked = false;
+
+  /// Refuses a change when the mark says this build may not write: the change
+  /// is refused before it is made, and the mark is read at the first change
+  /// only, as the opening reads it.
+  Future<void> refuseWrite() async {
+    await ready();
+    if (_writeChecked) return;
+    final mark = await readEncryptedFormatMark(_inner);
+    if (!mayWrite(encryptionOwner, mark.writer)) {
+      throw IncompatibleStoreError(
+        key: encryptedStateKey,
+        found: mark.version,
+        opensOldest: 1,
+        opensNewest: encryptedStoreVersion,
+        readable: true,
+      );
+    }
+    _writeChecked = true;
   }
 
   /// Whether [key] is a name an older build left, which no caller sees.

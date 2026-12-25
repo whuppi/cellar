@@ -69,14 +69,16 @@ final class TestObjectEncryptorV2 implements ObjectEncryptor {
       testDecryptBytes(ciphertext, key);
 
   @override
-  ({
-    int chunkSize,
-    int originalSize,
-    Uint8List nonce,
-    int headerSize,
-    int chunkCount,
-  })
-  parseHeader(Uint8List headerBytes) => testParseHeader(headerBytes);
+  EncryptionHeader parseHeader(Uint8List headerBytes) {
+    final header = testParseHeader(headerBytes);
+    return EncryptionHeader(
+      chunkSize: header.chunkSize,
+      originalSize: header.originalSize,
+      nonce: header.nonce,
+      headerSize: header.headerSize,
+      chunkCount: header.chunkCount,
+    );
+  }
 
   @override
   bool isEncrypted(Uint8List bytes) => testIsEncrypted(bytes);

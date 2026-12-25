@@ -333,9 +333,10 @@ void registerLaterMinorOwner(
   required List<int> seeds,
   required Timeout timeout,
   bool clearApplies = true,
+  List<Stack> stacks = Stack.values,
 }) {
   group('a later minor on $name', () {
-    for (final stack in Stack.values) {
+    for (final stack in stacks) {
       for (final durability in durabilities) {
         for (final seed in seeds) {
           final level = durability == null ? '' : ' ${durability.name}';

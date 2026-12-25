@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
@@ -82,7 +85,563 @@ final class _ReplacesOnFirstRange extends ForwardingBackend {
   }
 }
 
+/// A store that runs [_once] between the head it answers and the caller's
+/// next call: the object is changed in that gap.
+final class _RunsAfterHead extends ForwardingBackend {
+  _RunsAfterHead(super.inner, this._once);
+
+  final Future<void> Function() _once;
+  bool _ran = false;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    if (!_ran) {
+      _ran = true;
+      await _once();
+    }
+    return info;
+  }
+}
+
+/// A store whose streamed write fails on the first chunk it receives, as a
+/// full disk does.
+final class _FailsOnFirstChunk extends ForwardingBackend {
+  _FailsOnFirstChunk(super.inner);
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await for (final _ in byteStream) {
+      throw StateError('the disk is full');
+    }
+  }
+}
+
+/// A store in which another writer creates the encryption mark between this
+/// instance's look for the mark and its own write.
+final class _MarkAppearsAfterLook extends ForwardingBackend {
+  _MarkAppearsAfterLook(super.inner, this._once);
+
+  final Future<void> Function() _once;
+  bool _ran = false;
+
+  Future<void> _afterLook(String key) async {
+    if (key == encryptedStateKey && !_ran) {
+      _ran = true;
+      await _once();
+    }
+  }
+
+  @override
+  Future<bool> exists(String key) async {
+    final found = await inner.exists(key);
+    await _afterLook(key);
+    return found;
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    await _afterLook(key);
+    return info;
+  }
+}
+
+/// A store whose first streamed read runs [_once] after its first piece: the
+/// object is changed while a copy reads it.
+final class _ChangesAfterFirstPiece extends ForwardingBackend {
+  _ChangesAfterFirstPiece(super.inner, this._once);
+
+  final Future<void> Function() _once;
+  bool _ran = false;
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    await for (final piece in inner.readStream(key)) {
+      yield piece;
+      if (!_ran) {
+        _ran = true;
+        await _once();
+      }
+    }
+  }
+}
+
+/// A store in which [_replace] runs after a head of [_key]: once, or after every
+/// head when [every] is set. The object is replaced in the gap between the
+/// head a read takes and the body it reads.
+final class _ReplacesAfterHead extends ForwardingBackend {
+  _ReplacesAfterHead(
+    super.inner,
+    this._key,
+    this._replace, {
+    this.every = false,
+  });
+
+  final String _key;
+  final Future<void> Function() _replace;
+  final bool every;
+  bool _ran = false;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    if (key == _key && (every || !_ran)) {
+      _ran = true;
+      await _replace();
+    }
+    return info;
+  }
+}
+
+/// A store that runs [_once] before its first delete, and whose own
+/// delete is the one a move of the layer makes.
+final class _RunsBeforeDelete extends InMemoryBackend {
+  _RunsBeforeDelete(this._once);
+
+  final Future<void> Function() _once;
+  bool _ran = false;
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    if (!_ran) {
+      _ran = true;
+      await _once();
+    }
+    return super.delete(key, ifMatch: ifMatch);
+  }
+}
+
 void runEncryptedBattery() {
+  group('the conditions of the layer', () {
+    test('a metadata change made on an object that another writer replaces '
+        'keeps the names of the object it changed', () async {
+      final raw = InMemoryBackend();
+      final writer = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await writer.write(
+        'k',
+        Uint8List.fromList([1, 2, 3]),
+        const WriteOptions(encrypt: false),
+      );
+      final enc = EncryptedBackend(
+        inner: _RunsAfterHead(
+          raw,
+          () => writer.write('k', Uint8List.fromList([9, 9, 9])),
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+
+      await enc.replaceMetadata('k', metadata: {'x': '1'});
+      expect(await enc.read('k'), [9, 9, 9]);
+      final info = await enc.head('k');
+      expect(info!.metadata, {'x': '1'});
+      expect(info.encrypted, isTrue);
+      await writer.dispose();
+      await enc.dispose();
+    });
+
+    test('a move between two keys keeps a write that lands on the source '
+        'meanwhile', () async {
+      late final EncryptedBackend writer;
+      final raw = _RunsBeforeDelete(
+        () => writer.write('a', Uint8List.fromList([7, 7, 7])),
+      );
+      const resolver = MapKeyResolver({'a': 'ka', 'b': 'kb'});
+      writer = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: resolver,
+      );
+      final enc = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: resolver,
+      );
+      await enc.write('a', Uint8List.fromList([1, 2, 3]));
+
+      await expectLater(
+        enc.capabilities.mover!.move('a', 'b'),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+      expect(await enc.read('a'), [7, 7, 7]);
+      expect(await enc.read('b'), [1, 2, 3]);
+      await writer.dispose();
+      await enc.dispose();
+    });
+  });
+
+  group('the names of the layer, by the store it was born in', () {
+    Future<void> bornAt(StorageBackend inner, int born) => inner.write(
+      encryptedStateKey,
+      Uint8List.fromList(
+        utf8.encode(jsonEncode({'v': 2, 'born': born, 'minor': 0})),
+      ),
+    );
+
+    EncryptedBackend layer(StorageBackend inner) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('k'),
+    );
+
+    final plain = Uint8List.fromList(utf8.encode('plain text here'));
+
+    test('a new encrypted object is named cellar.encrypted, with no bare '
+        'encrypted', () async {
+      final inner = InMemoryBackend();
+      await layer(inner).write('a', plain);
+      final stored = await inner.head('a');
+      expect(stored!.metadata['cellar.encrypted'], 'true');
+      expect(stored.metadata.containsKey('encrypted'), isFalse);
+    });
+
+    test('a caller may use the bare names encrypted and originalSize on a new '
+        'store, plain and encrypted', () async {
+      final inner = InMemoryBackend();
+      final enc = layer(inner);
+      const names = {'encrypted': 'x', 'originalSize': 'y'};
+      await enc.write(
+        'p',
+        plain,
+        const WriteOptions(encrypt: false, metadata: names),
+      );
+      await enc.write('e', plain, const WriteOptions(metadata: names));
+      expect((await enc.head('p'))!.metadata, names);
+      expect((await enc.head('e'))!.metadata, names);
+      expect(await enc.read('p'), plain);
+      expect(await enc.read('e'), plain);
+    });
+
+    test(
+      'a plain object whose caller metadata says encrypted is stored with '
+      'cellar.encrypted false, and reads as plain, in a store born at 1',
+      () async {
+        final inner = InMemoryBackend();
+        await bornAt(inner, 1);
+        final enc = layer(inner);
+        await enc.write(
+          'p',
+          plain,
+          const WriteOptions(encrypt: false, metadata: {'encrypted': 'true'}),
+        );
+        expect((await inner.head('p'))!.metadata['cellar.encrypted'], 'false');
+        expect(await enc.read('p'), plain);
+        expect((await enc.head('p'))!.encrypted, isFalse);
+      },
+    );
+
+    test('in a store born at 2 a bare encrypted true with no cellar name is '
+        'plain: read, readStream and head say so', () async {
+      final inner = InMemoryBackend();
+      await bornAt(inner, 2);
+      final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
+      await inner.write(
+        'a',
+        cipher,
+        const WriteOptions(
+          metadata: {'encrypted': 'true', 'originalSize': '3'},
+        ),
+      );
+      final enc = layer(inner);
+      expect(await enc.read('a'), cipher);
+      final got = BytesBuilder();
+      await enc.readStream('a').forEach(got.add);
+      expect(got.takeBytes(), cipher);
+      final info = await enc.head('a');
+      expect(info!.encrypted, isFalse);
+      expect(info.size, cipher.length);
+    });
+
+    test('in a store born at 1 a bare encrypted true with no cellar name is '
+        'encrypted, its size comes from the bare originalSize, and the bare names '
+        'are hidden', () async {
+      final inner = InMemoryBackend();
+      await bornAt(inner, 1);
+      final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
+      await inner.write(
+        'a',
+        cipher,
+        WriteOptions(
+          metadata: {'encrypted': 'true', 'originalSize': '${plain.length}'},
+        ),
+      );
+      final enc = layer(inner);
+      expect(await enc.read('a'), plain);
+      final info = await enc.head('a');
+      expect(info!.size, plain.length);
+      expect(info.metadata, isEmpty);
+    });
+
+    test('replacing the metadata of an object of a store born at 1 keeps it '
+        'encrypted, and names it cellar.encrypted', () async {
+      final inner = InMemoryBackend();
+      await bornAt(inner, 1);
+      final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
+      await inner.write(
+        'a',
+        cipher,
+        WriteOptions(
+          metadata: {'encrypted': 'true', 'originalSize': '${plain.length}'},
+        ),
+      );
+      final enc = layer(inner);
+      await enc.replaceMetadata('a', metadata: {'x': '1'});
+      final stored = await inner.head('a');
+      expect(stored!.metadata['cellar.encrypted'], 'true');
+      expect(stored.metadata.containsKey('encrypted'), isFalse);
+      expect(await enc.read('a'), plain);
+      expect((await enc.head('a'))!.metadata, {'x': '1'});
+    });
+  });
+
+  group('a read that meets a replacement of its object', () {
+    final oldPlain = Uint8List.fromList(
+      List<int>.generate(300, (i) => (i * 7) & 0xFF),
+    );
+    final secret = Uint8List.fromList(
+      List<int>.generate(300, (i) => (i * 13 + 5) & 0xFF),
+    );
+    final newPlain = Uint8List.fromList(
+      List<int>.generate(300, (i) => (i * 3 + 1) & 0xFF),
+    );
+
+    EncryptedBackend layer(StorageBackend inner) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('k'),
+    );
+
+    test('a plain object replaced by an encrypted one: read, readStream and '
+        'readRange answer the new plaintext', () async {
+      final raw = InMemoryBackend();
+      final writer = layer(raw);
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      final enc = layer(
+        _ReplacesAfterHead(raw, 'a', () => writer.write('a', secret)),
+      );
+      expect(await enc.read('a'), secret);
+
+      final again = layer(
+        _ReplacesAfterHead(raw, 'a', () => writer.write('a', secret)),
+      );
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      final got = BytesBuilder();
+      await again.readStream('a').forEach(got.add);
+      expect(got.takeBytes(), secret);
+
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      final ranged = layer(
+        _ReplacesAfterHead(raw, 'a', () => writer.write('a', secret)),
+      );
+      expect(
+        await ranged.readRange('a', start: 100, length: 50),
+        secret.sublist(100, 150),
+      );
+      await writer.dispose();
+    });
+
+    test('an encrypted object replaced by a plain one: read and readStream '
+        'answer the plain bytes, with no CorruptedObjectError', () async {
+      final raw = InMemoryBackend();
+      final writer = layer(raw);
+      await writer.write('a', secret);
+      final enc = layer(
+        _ReplacesAfterHead(
+          raw,
+          'a',
+          () => writer.write('a', newPlain, const WriteOptions(encrypt: false)),
+        ),
+      );
+      expect(await enc.read('a'), newPlain);
+
+      await writer.write('a', secret);
+      final again = layer(
+        _ReplacesAfterHead(
+          raw,
+          'a',
+          () => writer.write('a', newPlain, const WriteOptions(encrypt: false)),
+        ),
+      );
+      final got = BytesBuilder();
+      await again.readStream('a').forEach(got.add);
+      expect(got.takeBytes(), newPlain);
+      await writer.dispose();
+    });
+
+    test('a plain object that begins with the header is answered as stored, '
+        'with exactly one extra head', () async {
+      final counting = CountingMemory();
+      final enc = layer(counting);
+      final magic = Uint8List.fromList(utf8.encode('FAKE plain bytes'));
+      await enc.write('p', magic, const WriteOptions(encrypt: false));
+
+      counting.reads.clear();
+      expect(await enc.read('p'), magic);
+      expect(counting.reads, ['head', 'read', 'head']);
+
+      counting.reads.clear();
+      final got = BytesBuilder();
+      await enc.readStream('p').forEach(got.add);
+      expect(got.takeBytes(), magic);
+      expect(counting.reads, ['head', 'readStream', 'head']);
+      await enc.dispose();
+    });
+
+    test('ordinary plain and encrypted objects, read without a race, make one '
+        'head each', () async {
+      final counting = CountingMemory();
+      final enc = layer(counting);
+      await enc.write('p', oldPlain, const WriteOptions(encrypt: false));
+      await enc.write('e', secret);
+
+      for (final key in ['p', 'e']) {
+        counting.reads.clear();
+        await enc.read(key);
+        expect(counting.reads, ['head', 'read'], reason: 'read of $key');
+        counting.reads.clear();
+        await enc.readStream(key).toList();
+        expect(counting.reads, [
+          'head',
+          'readStream',
+        ], reason: 'readStream of $key');
+      }
+      await enc.dispose();
+    });
+
+    test('a replacement at every one of four attempts is a ReadError, and the '
+        'stream has given its listener no byte', () async {
+      final raw = InMemoryBackend();
+      final writer = layer(raw);
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      // Each head is followed by a change of kind, so a head shows one kind and
+      // the body the other: every attempt disagrees.
+      StorageBackend flipping() {
+        var encryptedNow = false;
+        return _ReplacesAfterHead(raw, 'a', () {
+          encryptedNow = !encryptedNow;
+          return encryptedNow
+              ? writer.write('a', secret)
+              : writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+        }, every: true);
+      }
+
+      final enc = layer(flipping());
+      await expectLater(enc.read('a'), throwsA(isA<ReadError>()));
+
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      final got = <int>[];
+      final again = layer(flipping());
+      await expectLater(
+        again.readStream('a').forEach(got.addAll),
+        throwsA(isA<ReadError>()),
+      );
+      expect(got, isEmpty);
+      await writer.dispose();
+      await enc.dispose();
+    });
+  });
+
+  group('the record says whether an object is encrypted', () {
+    final magicPlain = Uint8List.fromList(utf8.encode('FAKE plain bytes'));
+
+    test('a plain object whose bytes begin with the header reads back as '
+        'stored, by read, readStream and readRange', () async {
+      final enc = EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await enc.write('p', magicPlain, const WriteOptions(encrypt: false));
+      expect(await enc.read('p'), magicPlain);
+      final got = BytesBuilder();
+      await enc.readStream('p').forEach(got.add);
+      expect(got.takeBytes(), magicPlain);
+      expect(
+        await enc.readRange('p', start: 0, length: magicPlain.length),
+        magicPlain,
+      );
+      await enc.dispose();
+    });
+
+    test('a record that says encrypted over bytes without the header is '
+        'CorruptedObjectError, by read, readStream and readRange', () async {
+      final inner = InMemoryBackend();
+      await inner.write(
+        'k',
+        Uint8List.fromList(utf8.encode('no header here, 1234567890')),
+        const WriteOptions(metadata: {'encrypted': 'true'}),
+      );
+      final enc = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await expectLater(enc.read('k'), throwsA(isA<CorruptedObjectError>()));
+      await expectLater(
+        enc.readStream('k').toList(),
+        throwsA(isA<CorruptedObjectError>()),
+      );
+      await expectLater(
+        enc.readRange('k', start: 0, length: 4),
+        throwsA(isA<CorruptedObjectError>()),
+      );
+      await enc.dispose();
+    });
+  });
+
+  group('the stream is authenticated to its last chunk', () {
+    // 12 plaintext bytes in 4-byte chunks: a 32-byte header, then three
+    // chunks of 4 bytes and a 4-byte MAC, so the cut points are 32 (the
+    // header only) and 40 (after the first chunk).
+    Future<InMemoryBackend> storeCut(int keep) async {
+      final bytes = await FakeEncryptor(streamChunkSize: 4)
+          .encryptBytes(Uint8List.fromList(List.generate(12, (i) => i)), 'k');
+      final inner = InMemoryBackend();
+      await inner.write(
+        'k',
+        Uint8List.sublistView(bytes, 0, keep),
+        const WriteOptions(metadata: {'encrypted': 'true'}),
+      );
+      return inner;
+    }
+
+    EncryptedBackend over(InMemoryBackend inner) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(streamChunkSize: 4),
+      keyResolver: const FixedKeyResolver('k'),
+    );
+
+    test('a whole object of three chunks reads back', () async {
+      final got = BytesBuilder();
+      await over(await storeCut(56)).readStream('k').forEach(got.add);
+      expect(got.takeBytes(), List.generate(12, (i) => i));
+    });
+
+    test('a ciphertext cut after its first chunk fails to stream', () async {
+      final got = BytesBuilder();
+      await expectLater(
+        over(await storeCut(40)).readStream('k').forEach(got.add),
+        throwsA(isA<StorageError>()),
+      );
+    });
+
+    test('a ciphertext cut to its header fails to read', () async {
+      await expectLater(
+        over(await storeCut(32)).read('k'),
+        throwsA(isA<StorageError>()),
+      );
+    });
+  });
+
   group('the names of cellar that a layer above keeps', () {
     for (final name in [metaCrc32, metaRemoved]) {
       test(
@@ -108,6 +667,192 @@ void runEncryptedBattery() {
         },
       );
     }
+  });
+
+  group('the gates of the encryption mark', () {
+    Future<void> setMark(StorageBackend inner, Map<String, Object> mark) =>
+        inner.write(
+          encryptedStateKey,
+          Uint8List.fromList(utf8.encode(jsonEncode(mark))),
+        );
+
+    test('a mark whose writer is above this build reads and refuses every '
+        'change, and changes nothing', () async {
+      final inner = InMemoryBackend();
+      final first = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await first.write('a', Uint8List.fromList([1, 2, 3]));
+      await first.dispose();
+      await setMark(inner, {'v': 2, 'born': 2, 'minor': 0, 'writer': 1});
+      final before = await inner.read(encryptedStateKey);
+
+      final ahead = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      expect(await ahead.read('a'), [1, 2, 3]);
+      await expectLater(
+        ahead.write('b', Uint8List.fromList([4])),
+        throwsA(
+          isA<IncompatibleStoreError>().having(
+            (e) => e.readable,
+            'readable',
+            true,
+          ),
+        ),
+      );
+      await expectLater(
+        ahead.delete('a'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+      expect(await inner.exists('b'), isFalse);
+      expect(await inner.read(encryptedStateKey), before);
+      await ahead.dispose();
+    });
+
+    test('a mark whose reader is above this build refuses every call, '
+        'reads included', () async {
+      final inner = InMemoryBackend();
+      final first = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await first.write('a', Uint8List.fromList([1, 2, 3]));
+      await first.dispose();
+      await setMark(inner, {'v': 2, 'born': 2, 'minor': 0, 'reader': 1});
+
+      final behind = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await expectLater(
+        behind.read('a'),
+        throwsA(
+          isA<IncompatibleStoreError>().having(
+            (e) => e.readable,
+            'readable',
+            false,
+          ),
+        ),
+      );
+      await expectLater(
+        behind.write('b', Uint8List.fromList([4])),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+      await behind.dispose();
+    });
+
+    test('a streamed write that has not ended holds no key: a delete and a '
+        'write of the key complete', () async {
+      final enc = EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final controller = StreamController<List<int>>();
+      controller.add([1, 2, 3]);
+      final pending = enc.writeStream('k', controller.stream);
+
+      await enc.delete('k').timeout(const Duration(seconds: 2));
+      await enc
+          .write('k', Uint8List.fromList([9]))
+          .timeout(const Duration(seconds: 2));
+      await controller.close();
+      await pending.timeout(const Duration(seconds: 2));
+      expect(await enc.read('k'), [1, 2, 3]);
+      await enc.dispose();
+    });
+
+    test('a full disk on the first chunk of a streamed write fails it within a '
+        'second, while the source stalls', () async {
+      final enc = EncryptedBackend(
+        inner: _FailsOnFirstChunk(InMemoryBackend()),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final source = StreamController<List<int>>();
+      source.add(List<int>.filled(100, 7));
+      await expectLater(
+        enc.writeStream('k', source.stream).timeout(const Duration(seconds: 1)),
+        throwsA(isA<StateError>()),
+      );
+      unawaited(source.close());
+      await enc.dispose();
+    });
+
+    test('a mark that another writer creates after this one looked is not '
+        'overwritten', () async {
+      final raw = InMemoryBackend();
+      final enc = EncryptedBackend(
+        inner: _MarkAppearsAfterLook(
+          raw,
+          () => raw.write(
+            encryptedStateKey,
+            Uint8List.fromList(
+              utf8.encode(
+                jsonEncode({'v': 2, 'born': 2, 'minor': 1, 'future': 'keep'}),
+              ),
+            ),
+          ),
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await enc.write('a', Uint8List.fromList([1, 2, 3]));
+      expect(jsonDecode(utf8.decode(await raw.read(encryptedStateKey))), {
+        'v': 2,
+        'born': 2,
+        'minor': 1,
+        'future': 'keep',
+      });
+      await enc.dispose();
+    });
+
+    test('a source changed during an encrypted copy gives the destination the '
+        'version the copy then reads, whole', () async {
+      final raw = InMemoryBackend();
+      final writer = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: const MapKeyResolver({'a': 'ka', 'b': 'kb'}),
+      );
+      await writer.write('a', Uint8List.fromList([1, 2, 3]));
+      final enc = EncryptedBackend(
+        inner: _ChangesAfterFirstPiece(
+          raw,
+          () => writer.write('a', Uint8List.fromList([7, 7, 7])),
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const MapKeyResolver({'a': 'ka', 'b': 'kb'}),
+      );
+      await enc.copy('a', 'b');
+      expect(await enc.read('b'), [7, 7, 7]);
+      await writer.dispose();
+      await enc.dispose();
+    });
+
+    test('a clear keeps the mark, with the facts it read', () async {
+      final inner = PartStoreBackend(store: MemoryPartStore());
+      final enc = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await enc.write('a', Uint8List.fromList([1, 2, 3]));
+      await setMark(inner, {'v': 2, 'born': 2, 'minor': 1, 'future': 'keep'});
+
+      await enc.capabilities.clearer!.clear();
+      expect(await inner.exists('a'), isFalse, reason: 'the objects are gone');
+      final mark = jsonDecode(utf8.decode(await inner.read(encryptedStateKey)));
+      expect(mark, {'v': 2, 'born': 2, 'minor': 1, 'future': 'keep'});
+      await enc.dispose();
+    });
   });
 
   group('EncryptedBackend', () {
@@ -515,7 +1260,10 @@ void runEncryptedBattery() {
         await small.writeStream('s', Stream<List<int>>.value(plain));
         // Simulate the crash: keep only the flag — the exact state after
         // writeStream's byte write, before its metadata patch.
-        await inner.replaceMetadata('s', metadata: {'encrypted': 'true'});
+        await inner.replaceMetadata(
+          's',
+          metadata: {'cellar.encrypted': 'true'},
+        );
       });
 
       test('readStream yields the full plaintext', () async {
@@ -908,15 +1656,18 @@ void runEncryptedBattery() {
         }
         expect(out.takeBytes(), plain);
         expect(pieces, 5);
-        expect(counting.reads, ['readStream']);
+        expect(counting.reads, ['head', 'readStream']);
       });
 
-      test('read of a streamed object makes one inner call', () async {
-        await small.writeStream('k', Stream<List<int>>.value(plain));
-        counting.reads.clear();
-        expect(await small.read('k'), plain);
-        expect(counting.reads, hasLength(1));
-      });
+      test(
+        'read of a streamed object makes one head and one inner read',
+        () async {
+          await small.writeStream('k', Stream<List<int>>.value(plain));
+          counting.reads.clear();
+          expect(await small.read('k'), plain);
+          expect(counting.reads, ['head', 'read']);
+        },
+      );
 
       test('an empty object reads as no bytes', () async {
         await small.write('k', Uint8List(0));
@@ -932,7 +1683,7 @@ void runEncryptedBattery() {
       });
 
       test(
-        'a plaintext object is decided by its bytes, not its metadata',
+        'a plaintext object is decided by its record, not its bytes',
         () async {
           await small.write('p', plain, const WriteOptions(encrypt: false));
           counting.reads.clear();
@@ -941,16 +1692,17 @@ void runEncryptedBattery() {
             out.add(piece);
           }
           expect(out.takeBytes(), plain);
-          expect(counting.reads, ['readStream']);
-          // An object stored encrypted whose metadata lost its flag still
-          // decrypts: the magic header says what it is.
+          expect(counting.reads, ['head', 'readStream']);
+          // An object stored encrypted whose record lost its flag is plain
+          // by its record: its stored bytes are returned as they are.
           await small.write('e', plain);
+          final stored = await counting.read('e');
           await counting.replaceMetadata('e', metadata: const {});
-          final decrypted = BytesBuilder();
+          final returned = BytesBuilder();
           await for (final piece in small.readStream('e')) {
-            decrypted.add(piece);
+            returned.add(piece);
           }
-          expect(decrypted.takeBytes(), plain);
+          expect(returned.takeBytes(), stored);
         },
       );
 

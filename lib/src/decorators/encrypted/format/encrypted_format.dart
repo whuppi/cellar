@@ -14,7 +14,7 @@ import 'package:cellar/src/contract/errors.dart'
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/mark_law.dart'
-    show buildMinorOf, encryptionOwner;
+    show buildMinorOf, encryptionOwner, readerField, writerField;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptionStateMark2_0;
@@ -34,9 +34,15 @@ final class EncryptedFormatMark {
     required this.version,
     required this.born,
     required this.minor,
+    required this.writer,
+    required this.reader,
     required this.carried,
     required this.present,
+    this.etag,
   });
+
+  /// The etag of the mark as it was read; null when no mark was read.
+  final String? etag;
 
   /// The layout version the mark states; 1 when absent.
   final int version;
@@ -46,6 +52,12 @@ final class EncryptedFormatMark {
 
   /// The highest minor a build wrote into the mark; 0 when the mark lacks it.
   final int minor;
+
+  /// The lowest minor that may change the store, null when the mark lacks it.
+  final int? writer;
+
+  /// The lowest minor that may use the store, null when the mark lacks it.
+  final int? reader;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Carried carried;
@@ -58,6 +70,8 @@ const EncryptedFormatMark _absent = EncryptedFormatMark(
   version: 1,
   born: 1,
   minor: 0,
+  writer: null,
+  reader: null,
   carried: Carried.none,
   present: false,
 );
@@ -70,7 +84,8 @@ const EncryptedFormatMark _absent = EncryptedFormatMark(
 Future<EncryptedFormatMark> readEncryptedFormatMark(
   StorageBackend inner,
 ) async {
-  if (!await inner.exists(encryptedStateKey)) return _absent;
+  final info = await inner.head(encryptedStateKey);
+  if (info == null) return _absent;
   final bytes = await inner.read(encryptedStateKey);
   final Object? json;
   try {
@@ -99,6 +114,16 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
       cause: 'the mark has a minor that is not a whole number of 0 or more',
     );
   }
+  final writer = raw[writerField];
+  final reader = raw[readerField];
+  for (final gate in [writer, reader]) {
+    if (gate != null && (gate is! int || gate < 0)) {
+      throw CorruptedMetadataError(
+        encryptedStateKey,
+        cause: 'the mark has a gate that is not a whole number of 0 or more',
+      );
+    }
+  }
   if (version > encryptedStoreVersion) {
     throw IncompatibleStoreError(
       key: encryptedStateKey,
@@ -112,8 +137,11 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
     version: version,
     born: born is int && born >= 1 ? born : 1,
     minor: minor is int ? minor : 0,
+    writer: writer as int?,
+    reader: reader as int?,
     carried: decodeRecord(encryptionStateMark2_0, raw).carried,
     present: true,
+    etag: info.etag,
   );
 }
 
@@ -121,13 +149,23 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
 /// unknown fields, and its minor when that is higher than this build's; a new
 /// mark takes [born] when given, else the current format for a [fresh] store
 /// and 1 for an older store.
+///
+/// The write is conditional when the inner backend has conditions: a mark that
+/// was read is replaced only while it is the one read (`ifMatch` its etag), and
+/// a mark that was not read is created only where none stands (`ifAbsent`).
+/// [afterClear] says the store was cleared since the read, so the mark is
+/// absent and the write is a create. A write that loses the condition is
+/// dropped like a full disk: the other writer's mark stands.
 Future<void> writeEncryptedFormatMark(
   StorageBackend inner, {
   EncryptedFormatMark? existing,
   required bool fresh,
   int? born,
+  bool afterClear = false,
 }) async {
   final kept = existing != null && existing.present ? existing : null;
+  final conditional = inner.capabilities.conditions;
+  final replacesRead = !afterClear && kept?.etag != null;
   final chosenBorn = kept?.born ?? born ?? (fresh ? encryptedStoreVersion : 1);
   final buildMinor = buildMinorOf(encryptionOwner);
   final storeMinor = kept?.minor ?? 0;
@@ -140,7 +178,11 @@ Future<void> writeEncryptedFormatMark(
     await inner.write(
       encryptedStateKey,
       Uint8List.fromList(utf8.encode(jsonEncode(map))),
-      const WriteOptions(encrypt: false),
+      WriteOptions(
+        encrypt: false,
+        ifAbsent: conditional && !replacesRead,
+        ifMatch: conditional && replacesRead ? kept!.etag : null,
+      ),
     );
   } on StorageError {
     // No room for the mark: the rung is idempotent and runs again at the

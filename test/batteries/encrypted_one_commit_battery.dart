@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show validateMetadata;
+import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
@@ -239,6 +241,14 @@ void runEncryptedOneCommitBattery(
         ('a crash left only the flag', {'encrypted': 'true', 'm': '1'}),
       ]) {
         test('is read as before when $name', () async {
+          // A store an older version made: born at 1.0.0, so the bare names
+          // are the object's own.
+          await made.store.write(
+            encryptedStateKey,
+            Uint8List.fromList(
+              utf8.encode(jsonEncode({'v': 2, 'born': 1, 'minor': 0})),
+            ),
+          );
           await made.store.write(
             'old',
             await cipher(),
@@ -362,7 +372,7 @@ void runEncryptedOneCommitBattery(
             'bad',
             Uint8List(length),
             const WriteOptions(
-              metadata: {'encrypted': 'true', _chunkName: '64'},
+              metadata: {'cellar.encrypted': 'true', _chunkName: '64'},
             ),
           );
           await expectLater(
@@ -380,7 +390,7 @@ void runEncryptedOneCommitBattery(
             'bad',
             Uint8List(length),
             const WriteOptions(
-              metadata: {'encrypted': 'true', _chunkName: '64'},
+              metadata: {'cellar.encrypted': 'true', _chunkName: '64'},
             ),
           );
           // Two objects: 'bad' lists with no information, 'good' with its
@@ -490,8 +500,11 @@ void runEncryptedOneCommitBattery(
       // fewer bytes than its MAC.
       for (final extra in [1, 3]) {
         for (final (name, metadata) in <(String, Map<String, String>)>[
-          ('the chunk size link', {'encrypted': 'true', _chunkName: '64'}),
-          ('the header link', {'encrypted': 'true'}),
+          (
+            'the chunk size link',
+            {'cellar.encrypted': 'true', _chunkName: '64'},
+          ),
+          ('the header link', {'cellar.encrypted': 'true'}),
         ]) {
           test('is corruption on $name, $extra bytes into the unit', () async {
             final length = 32 + 68 + extra;
@@ -535,7 +548,7 @@ void runEncryptedOneCommitBattery(
         for (var size = 0; size <= most; size++) {
           await made.store.replaceMetadata(
             'edge-$size',
-            metadata: const {'encrypted': 'true'},
+            metadata: const {'cellar.encrypted': 'true'},
           );
           expect(
             (await small.head('edge-$size'))!.size,

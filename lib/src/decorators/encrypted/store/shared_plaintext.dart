@@ -5,9 +5,9 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
-import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// A decrypted handle one instance shares among the callers of one version of
 /// an object. [handle] completes when the fill does; [holds] counts the
@@ -71,7 +71,7 @@ final class PlaintextFiles {
     final info = await _inner.head(key);
     if (info == null) throw ObjectNotFoundError(key);
 
-    final isEncrypted = info.metadata[metaEncrypted] == 'true';
+    final isEncrypted = isEncryptedRecord(info.metadata, _opening.storeBorn);
 
     // Unencrypted or caller wants raw ciphertext — pass through.
     // `decrypt: false` on an encrypted file is a deliberate "give me the

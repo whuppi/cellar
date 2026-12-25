@@ -1,5 +1,33 @@
 import 'dart:typed_data';
 
+/// The fields of an encrypted object's header, as [ObjectEncryptor.parseHeader]
+/// reads them.
+final class EncryptionHeader {
+  /// The header's fields, as the encryptor read them.
+  const EncryptionHeader({
+    required this.chunkSize,
+    required this.originalSize,
+    required this.nonce,
+    required this.headerSize,
+    required this.chunkCount,
+  });
+
+  /// The plaintext chunk size of the stream.
+  final int chunkSize;
+
+  /// The plaintext size, 0 while a streamed object's header is provisional.
+  final int originalSize;
+
+  /// The base nonce of the stream.
+  final Uint8List nonce;
+
+  /// The size of the header in bytes.
+  final int headerSize;
+
+  /// The number of chunks, 0 while a streamed object's header is provisional.
+  final int chunkCount;
+}
+
 /// Bring-your-own encryption interface for `EncryptedBackend`.
 ///
 /// Cellar ships no encryption implementation — encryption is fully
@@ -7,6 +35,9 @@ import 'dart:typed_data';
 /// library of your choice (AES, libsodium, a Flutter crypto plugin, etc.)
 /// and pass the implementation in via
 /// `CellarEncryption`.
+///
+/// This interface is the STREAM construction: a header with a nonce, then
+/// chunks with a counter and a MAC each.
 ///
 /// ## File format the implementation must produce
 ///
@@ -79,9 +110,9 @@ abstract interface class ObjectEncryptor {
   /// [chunkWithMac] contains the encrypted data followed by the MAC.
   /// [nonce] is the base nonce from the file header.
   /// [chunkIndex] is the 0-based chunk position (for counter derivation).
-  /// [isFinalChunk] says whether this is the file's last chunk — an
-  /// implementation may authenticate finality (so truncation fails to
-  /// decrypt rather than reading as a short file).
+  /// [isFinalChunk] says whether this is the file's last chunk. The
+  /// implementation must authenticate that the chunk is or is not the last: a
+  /// ciphertext cut at a chunk edge, or cut to its header, must fail.
   ///
   /// Throws if MAC verification fails.
   Future<Uint8List> decryptChunk(
@@ -112,14 +143,7 @@ abstract interface class ObjectEncryptor {
   /// (and random access) wrong. The header is the first `headerSize` bytes
   /// of the encrypted stream, in any number of events: `EncryptedBackend`
   /// takes them before it starts the inner write.
-  ({
-    int chunkSize,
-    int originalSize,
-    Uint8List nonce,
-    int headerSize,
-    int chunkCount,
-  })
-  parseHeader(Uint8List headerBytes);
+  EncryptionHeader parseHeader(Uint8List headerBytes);
 
   /// Check if bytes start with the encryption magic header.
   bool isEncrypted(Uint8List bytes);

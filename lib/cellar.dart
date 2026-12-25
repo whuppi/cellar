@@ -102,7 +102,8 @@ export 'src/contract/capabilities/storage_persistence.dart'
 export 'src/contract/store_access.dart' show StoreAccess;
 
 // ── Bring-your-own interfaces (encryption is optional) ──────────────
-export 'src/decorators/encrypted/object_encryptor.dart' show ObjectEncryptor;
+export 'src/decorators/encrypted/object_encryptor.dart'
+    show EncryptionHeader, ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
 
