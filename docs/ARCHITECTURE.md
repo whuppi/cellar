@@ -3249,7 +3249,9 @@ whose `capabilities.materializer` is null (the in-memory backend, a
 
 On the filesystem a handle lives at `.cellar/handles/<instance>/<n>/<name>`:
 one instance folder per backend object, one folder per handle, the key's last
-segment as the name. A shared handle is a hard link; `privateCopy: true` is a
+segment as the name, letter case included, since no other file is in the
+folder. A segment the name rule changes for another reason (a device name, a dot
+at its end, a name cut into pieces) keeps its stored name. A shared handle is a hard link; `privateCopy: true` is a
 copy there. Neither takes a lock: a link names the old file or the new one,
 each whole. An instance folder is named by its object's owner (see Owners in
 the file system's leftovers), and the sweep of another object removes it, with

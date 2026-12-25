@@ -15,7 +15,6 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
@@ -48,6 +47,10 @@ final class _RefusingDisk extends VolatileFileSystem {
   /// The name of the call that was refused, or null when none was.
   String? refused;
 
+  /// The folder that lies on a disk of its own, so no rename crosses its edge;
+  /// null when there is one disk.
+  String? secondDevice;
+
   /// Refuses the [n]-th call from now with [error].
   void refuseCall(int n, FileSystemException error) {
     _at = portCalls + n;
@@ -76,6 +79,15 @@ final class _RefusingDisk extends VolatileFileSystem {
   @override
   Future<void> renameFolder(String fromPath, String toPath) async {
     _call('renameFolder $toPath');
+    final other = secondDevice;
+    if (other != null &&
+        fromPath.startsWith('$other/') != toPath.startsWith('$other/')) {
+      throw FileSystemException(
+        'Invalid cross-device link',
+        fromPath,
+        const OSError('Invalid cross-device link', 18),
+      );
+    }
     return super.renameFolder(fromPath, toPath);
   }
 
@@ -430,10 +442,58 @@ final _operations = <_Operation>[
   }),
   _Operation('materialize of an encrypted object, shared', (b) async {
     await (await _layer(b).materialize('e')).dispose();
-  }, keys: _layerKeys),
+  }, keys: {'e'}),
   _Operation('materialize of an encrypted object, a private copy', (b) async {
     await (await _layer(b).materialize('e', privateCopy: true)).dispose();
-  }, keys: _layerKeys),
+  }, keys: {'e'}),
+  _Operation('encrypted: read', (b) => _layer(b).read('e'), keys: {'e'}),
+  _Operation(
+    'encrypted: readStream',
+    (b) => _layer(b).readStream('e').drain<void>(),
+    keys: {'e'},
+  ),
+  _Operation(
+    'encrypted: readRange',
+    (b) => _layer(b).readRange('e', start: 1, length: 3),
+    keys: {'e'},
+  ),
+  _Operation('encrypted: head', (b) => _layer(b).head('e'), keys: {'e'}),
+  _Operation(
+    'encrypted: listPage',
+    (b) => _layer(b).listPage('d/', limit: 10, withInfo: true),
+    keys: {'d/'},
+  ),
+  _Operation(
+    'encrypted: write',
+    (b) => _layer(b).write('e', _body),
+    keys: {'e'},
+  ),
+  _Operation(
+    'encrypted: writeStream',
+    (b) => _layer(b).writeStream('e', _chunks()),
+    keys: {'e'},
+  ),
+  _Operation('encrypted: delete', (b) => _layer(b).delete('e'), keys: {'e'}),
+  _Operation(
+    'encrypted: deletePrefix',
+    (b) => _layer(b).deletePrefix(''),
+    keys: {''},
+  ),
+  _Operation(
+    'encrypted: copy',
+    (b) => _layer(b).copy('e', 'e2'),
+    keys: {'e', 'e2'},
+  ),
+  _Operation(
+    'encrypted: replaceMetadata',
+    (b) => _layer(b).replaceMetadata('e', metadata: {'a': '2'}),
+    keys: {'e'},
+  ),
+  _Operation(
+    'encrypted: clear',
+    (b) => _layer(b).capabilities.clearer!.clear(),
+    keys: {''},
+  ),
   _Operation('a handle that ends after its backend', (b) async {
     final handle = await b.materialize('k');
     await b.dispose();
@@ -443,10 +503,6 @@ final _operations = <_Operation>[
 ];
 
 late String _etag;
-
-/// The keys an encrypted object's failure may name: the object's own, or the
-/// layer's record, which its opening reads and which no object is the cause of.
-const _layerKeys = {'e', encryptedStateKey};
 
 /// A run: the disk, and the backend the operation is called on.
 typedef _Run = ({_RefusingDisk disk, FileSystemBackend backend});
@@ -572,12 +628,99 @@ void registerFileSystemEveryCallTests() {
       },
     );
 
+    for (final error in [_denied, _full]) {
+      test('volumes: moveTo a store on another disk, ${error.message}: the '
+          'volume is whole at one of its keys, and the sweep leaves no copy '
+          'and no trash', () async {
+        Future<({_RefusingDisk disk, VolumeHost from, VolumeHost to})>
+        arranged() async {
+          final disk = _RefusingDisk()..secondDevice = '/other';
+          final from = _volumes(fileSystemBackendWithSeams('/store', os: disk));
+          final to = _volumes(fileSystemBackendWithSeams('/other', os: disk));
+          final made = await from.create('v') as VolumeDirectory;
+          await disk.writeFile('${made.path}/data', _body);
+          await to.keys('');
+          return (disk: disk, from: from, to: to);
+        }
+
+        Future<List<String>> filesOf(_RefusingDisk disk, String part) async => [
+          for (final root in ['/store', '/other'])
+            await for (final entry in disk.listFolder(root, recursive: true))
+              if (entry.isFile && entry.path.contains('/.cellar/$part/'))
+                entry.path,
+        ];
+
+        final probe = await arranged();
+        final before = probe.disk.portCalls;
+        await probe.from.moveTo('v', probe.to, 'v2');
+        final calls = probe.disk.portCalls - before;
+        expect(await probe.from.keys(''), isEmpty);
+        expect(await probe.to.keys(''), ['v2']);
+
+        final cleaning = <String>{};
+        for (var n = 1; n <= calls; n++) {
+          final (:disk, :from, :to) = await arranged();
+          disk.refuseCall(n, error);
+          Object? failure;
+          try {
+            await from.moveTo('v', to, 'v2');
+          } on Object catch (caught) {
+            failure = caught;
+          }
+          final at = 'call $n of $calls (${disk.refused})';
+          if (failure == null) {
+            cleaning.add(disk.refused!.split(' ').first);
+            expect(await from.keys(''), isEmpty, reason: at);
+            expect(await to.keys(''), ['v2'], reason: at);
+          } else {
+            expect(
+              failure,
+              error == _full
+                  ? isA<StorageError>()
+                  : anyOf(isA<WriteError>(), isA<ReadError>()),
+              reason: at,
+            );
+            expect(
+              (failure as StorageError).key,
+              anyOf('v', 'v2', ''),
+              reason: at,
+            );
+          }
+          for (final root in ['/store', '/other']) {
+            final next = fileSystemBackendWithSeams(root, os: disk);
+            await next.sweep();
+            await next.dispose();
+          }
+          expect(await filesOf(disk, 'trash'), isEmpty, reason: at);
+          final whole = await filesOf(disk, 'volumes');
+          expect(whole, isNotEmpty, reason: at);
+          for (final path in whole) {
+            expect(await disk.readFile(path), _body, reason: at);
+          }
+        }
+        expect(
+          cleaning,
+          contains('readFile'),
+          reason:
+              'the look at the mark before the trash is removed was refused',
+        );
+      });
+    }
+
     for (final (name, start) in [
       (
         'readStream',
         (FileSystemBackend b) => b.readStream('k') as Stream<Object>,
       ),
       ('walk', (FileSystemBackend b) => b.walk('') as Stream<Object>),
+      (
+        'encrypted readStream',
+        (FileSystemBackend b) => _layer(b).readStream('k') as Stream<Object>,
+      ),
+      (
+        'encrypted walk',
+        (FileSystemBackend b) => _layer(b).walk('') as Stream<Object>,
+      ),
     ]) {
       test('$name of a store that does not open, listened to late, gives the '
           'error to its listener alone', () async {

@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart'
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/foundation/caller_stream.dart';
 import 'package:web/web.dart' as web;
 
 /// Deletes the database [name]. Only a [MayChange] of the store makes one.
@@ -259,6 +260,22 @@ Future<T> readTyped<T>(String key, Future<T> Function() body) async {
     Error.throwWithStackTrace(error, stack);
   } catch (error, stack) {
     Error.throwWithStackTrace(mapReadFailure(key, error), stack);
+  }
+}
+
+/// Runs [body], a write for [key], with an error of the browser typed as a
+/// [StorageFullError] or a [WriteError]. An error of the caller's own stream
+/// passes as it is.
+Future<T> writeTyped<T>(String key, Future<T> Function() body) async {
+  try {
+    return await body();
+  } catch (error, stack) {
+    Error.throwWithStackTrace(
+      error is StorageError || error is StateError || isOfCaller(error)
+          ? error
+          : mapWriteFailure(key, error),
+      stack,
+    );
   }
 }
 

@@ -8,11 +8,16 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
+import 'package:cellar/src/cellar/cellar.dart';
+import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/default_backend/default_backend_io.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
+import 'package:cellar/src/contract/errors.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
+import '../../harness/volatile_file_system.dart';
 
 const _encoded = {
   'con': '!!con',
@@ -191,6 +196,40 @@ void registerBucketFolderTests() {
         expect(await backend.read('k'), _bytes('v'));
         expect(_holdsFolder('$root/app/$bucket'), isTrue);
         expect(Directory('$root/app/$folder').existsSync(), isFalse);
+      });
+    }
+
+    for (final path in ['/root/app/!!con', '/root/app/con']) {
+      test('an open whose look at $path the system refuses is a StoreOpenError '
+          'naming the bucket, and the next open works', () async {
+        const refused = FileSystemException(
+          'Permission denied',
+          '/root/app',
+          OSError('Permission denied', 13),
+        );
+        final disk = VolatileFileSystem()
+          ..throwOnRead(path, refused, existence: true);
+        final cellar = Cellar(
+          name: 'app',
+          buckets: const {'con': BucketConfig()},
+          defaultBucket: 'con',
+          roots: const StorageRoots(persistent: '/root', purgeable: '/cache'),
+        );
+        addTearDown(cellar.dispose);
+
+        await expectLater(
+          withFileSystemOs(disk, cellar.open),
+          throwsA(
+            isA<StoreOpenError>()
+                .having((e) => e.key, 'key', 'con')
+                .having((e) => e.causeMessage, 'cause', '$refused'),
+          ),
+        );
+        expect(disk.mutations, 0, reason: 'nothing was made');
+
+        final healed = VolatileFileSystem();
+        await withFileSystemOs(healed, cellar.open);
+        expect(cellar.isOpen, isTrue);
       });
     }
 

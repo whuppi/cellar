@@ -56,7 +56,7 @@ final class PlaintextFiles {
     bool privateCopy = false,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(key);
     final innerMaterializer = _inner.capabilities.materializer;
     if (innerMaterializer == null) {
       throw CapabilityMissingError(
@@ -106,7 +106,7 @@ final class PlaintextFiles {
     required String key,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(key);
     final store = _plaintextMaterializer ?? _inner.capabilities.materializer;
     if (store == null) {
       throw CapabilityMissingError(

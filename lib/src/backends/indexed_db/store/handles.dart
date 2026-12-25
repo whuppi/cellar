@@ -8,9 +8,9 @@ import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
-import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/caller_stream.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:web/web.dart' as web;
 
@@ -36,9 +36,14 @@ final class Handles {
   }) async {
     checkNotDisposed();
     validateBackendKey(key);
-    final folder = await _takeHandleSlot();
-    if (folder == null) return _blobOfBytes(key, stream);
-    return _fileOfBytes(key, stream, folder);
+    return withCallerStream(
+      stream,
+      (source) => writeTyped(key, () async {
+        final folder = await _takeHandleSlot();
+        if (folder == null) return _blobOfBytes(key, source);
+        return _fileOfBytes(key, source, folder);
+      }),
+    );
   }
 
   Future<MaterializedUri> _blobOfBytes(
@@ -89,10 +94,6 @@ final class Handles {
     } catch (error, stack) {
       await _removeHandleFile(folder, name);
       await _giveBackHandleSlot();
-      if (error is! StorageError &&
-          jsErrorName(error) == 'QuotaExceededError') {
-        Error.throwWithStackTrace(mapWriteFailure(key, error), stack);
-      }
       Error.throwWithStackTrace(error, stack);
     }
     return MaterializedUri(
