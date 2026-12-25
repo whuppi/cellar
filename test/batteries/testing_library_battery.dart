@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart'
-    show EncryptedBackend, ForwardingBackend, PartStoreBackend, WriteOptions;
+import 'package:cellar/backend.dart' show EncryptedBackend, WriteOptions;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart' as kit;
