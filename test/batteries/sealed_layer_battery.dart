@@ -1020,6 +1020,40 @@ void runSealedLayerBattery(
     expect(await store.head('a'), before);
   });
 
+  test('a suite that answers another length after its self-test is a broken '
+      'suite: nothing is stored, and nothing is served', () async {
+    final suite = _BentSuite();
+    final store = InMemoryBackend();
+    EncryptedBackend open() => EncryptedBackend(
+      inner: store,
+      bucket: 'photos',
+      encryption: CellarEncryption(suite: suite, wrappingKeys: _Keys()),
+    );
+    final broken = throwsA(
+      isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        contains('cipher suite ${suite.id} '),
+      ),
+    );
+    await open().write('a', _bytes(10));
+    for (final by in [-1, 1]) {
+      // A grant, a chunk of ten bytes and the end mark.
+      for (final plain in [32, 10, 0]) {
+        if (plain + by < 0) continue;
+        final box = open();
+        expect(await box.read('a'), _bytes(10));
+        suite.bend = (sealing: false, plain: plain, by: by);
+        await expectLater(box.readStream('a').drain<void>(), broken);
+        suite.bend = (sealing: true, plain: plain, by: by);
+        await expectLater(box.write('b', _bytes(10)), broken);
+        suite.bend = null;
+        expect(await store.exists('b'), isFalse);
+        await box.dispose();
+      }
+    }
+  });
+
   test('an error names the backend the application gave, also behind the '
       'guard', () async {
     final store = InMemoryBackend(conditions: false);
@@ -1093,6 +1127,59 @@ void runSealedLayerBattery(
       throwsArgumentError,
     );
   });
+}
+
+/// AES-256-GCM that adds bytes to one kind of answer, or cuts it, when told to.
+final class _BentSuite implements CipherSuite {
+  /// Bends each answer for a plaintext of `plain` bytes by `by` bytes.
+  ({bool sealing, int plain, int by})? bend;
+
+  Future<Uint8List> _bent(
+    FutureOr<Uint8List> answer, {
+    required bool sealing,
+  }) async {
+    final bytes = await answer;
+    final how = bend;
+    if (how == null ||
+        how.sealing != sealing ||
+        bytes.length != how.plain + (sealing ? 16 : 0)) {
+      return bytes;
+    }
+    return Uint8List(bytes.length + how.by)
+      ..setRange(0, bytes.length + (how.by < 0 ? how.by : 0), bytes);
+  }
+
+  @override
+  int get id => testAes256Gcm.id;
+
+  @override
+  int get nonceLength => testAes256Gcm.nonceLength;
+
+  @override
+  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+      testAes256Gcm.importKey(keyBytes);
+
+  @override
+  Future<Uint8List> seal(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) => _bent(
+    testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData),
+    sealing: true,
+  );
+
+  @override
+  Future<Uint8List> open(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) => _bent(
+    testAes256Gcm.open(suiteKey, nonce, sealed, associatedData),
+    sealing: false,
+  );
 }
 
 /// A store whose mover can move and nothing more, as an application's own.

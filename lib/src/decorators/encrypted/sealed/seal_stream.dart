@@ -11,6 +11,7 @@ import 'seal_constants.dart';
 import 'seal_frame.dart';
 import 'seal_nonce.dart';
 import 'seal_problem.dart';
+import 'suite_answer.dart';
 
 final Uint8List _nothing = Uint8List(0);
 
@@ -39,7 +40,11 @@ Stream<Uint8List> sealStream(
   Future<Uint8List> seal(Uint8List bytes, {required bool last}) async {
     final nonce = sealNonce(suite.nonceLength, count, last: last);
     final answer = suite.seal(chunkKey, nonce, bytes, _nothing);
-    return answer is Future<Uint8List> ? await answer : answer;
+    return checkSuiteAnswer(
+      suite,
+      answer is Future<Uint8List> ? await answer : answer,
+      bytes.length + sealTagLength,
+    );
   }
 
   return _Pipe(
@@ -87,7 +92,11 @@ Future<Uint8List> openChunk({
   final nonce = sealNonce(suite.nonceLength, index, last: false);
   try {
     final answer = suite.open(chunkKey, nonce, sealed, _nothing);
-    return answer is Future<Uint8List> ? await answer : answer;
+    return checkSuiteAnswer(
+      suite,
+      answer is Future<Uint8List> ? await answer : answer,
+      sealed.length - sealTagLength,
+    );
   } on SealAuthenticationError {
     throw SealChunkFailure(index);
   }
@@ -105,7 +114,11 @@ Future<void> openEndMark({
   final nonce = sealNonce(suite.nonceLength, chunkCount, last: true);
   try {
     final answer = suite.open(chunkKey, nonce, sealed, _nothing);
-    if (answer is Future<Uint8List>) await answer;
+    checkSuiteAnswer(
+      suite,
+      answer is Future<Uint8List> ? await answer : answer,
+      0,
+    );
   } on SealAuthenticationError {
     throw const SealEndFailure();
   }
