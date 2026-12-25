@@ -319,25 +319,27 @@ final class LeftoverSweep {
     }
     for (final path in files) {
       if (_context.isDisposed) return;
-      if (_paths.isWriteTemp(path)) {
+      final isTemp = _paths.isWriteTemp(path);
+      if (!isTemp &&
+          (!path.endsWith(keys.sidecarSuffix) ||
+              files.contains(
+                path.substring(0, path.length - keys.sidecarSuffix.length),
+              ))) {
+        continue;
+      }
+      try {
         await _removeIfOld(
           change,
           deletionNow,
           path,
-          isMetadata: false,
+          isMetadata: !isTemp,
           atOpen: atOpen,
         );
-      } else if (path.endsWith(keys.sidecarSuffix) &&
-          !files.contains(
-            path.substring(0, path.length - keys.sidecarSuffix.length),
-          )) {
-        await _removeIfOld(
-          change,
-          deletionNow,
-          path,
-          isMetadata: true,
-          atOpen: atOpen,
-        );
+      } on FileSystemException {
+        // Left for the next sweep, and the owner's file with it: what cannot
+        // be removed stops no operation, since no read ever answers it.
+        final owner = isTemp ? Owners.ownerOf(path) : null;
+        if (owner != null) _owners.sweeping?.kept.add(owner);
       }
     }
   }

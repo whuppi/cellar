@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException, OSError;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
@@ -18,12 +19,32 @@ import '../../harness/volatile_file_system.dart';
 const _bound = Duration(seconds: 4);
 const _root = '/store';
 const _ownerA = 'aaaaaaaaaaaaaaaa';
+const _ownerB = 'bbbbbbbbbbbbbbbb';
 
 Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
 
 Future<void> _someTurns() async {
   for (var i = 0; i < 50; i++) {
     await eventLoopTurn();
+  }
+}
+
+/// A disk that refuses to delete one path.
+final class _KeepsOne extends VolatileFileSystem {
+  String? kept;
+  int refusals = 0;
+
+  @override
+  Future<void> deleteFile(String path) {
+    if (path == kept) {
+      refusals++;
+      throw FileSystemException(
+        'Cannot delete file',
+        path,
+        const OSError('Permission denied', 13),
+      );
+    }
+    return super.deleteFile(path);
   }
 }
 
@@ -104,5 +125,63 @@ void registerFileSystemNeighbourTests() {
     // One stripe and the commit counter for each write.
     expect(disk.asked, hasLength(200));
     expect(disk.asked, isNot(contains('$_root/.cellar/locks/10')));
+  });
+
+  test('a temp that cannot be deleted does not stop the opening, and a later '
+      'open asks for it again', () async {
+    final disk = _KeepsOne();
+    final seed = fileSystemBackendWithSeams(_root, os: disk, ownerId: _ownerB);
+    await seed.write('k', _bytes('one'));
+    await seed.dispose();
+    const temp = '$_root/.cellar_write.${_ownerA}0000000000000001';
+    await disk.createFolder('$_root/.cellar/owners');
+    await disk.writeFile('$_root/.cellar/owners/$_ownerA', Uint8List(0));
+    await disk.writeFile(temp, _bytes('half'));
+    disk.kept = temp;
+
+    final first = fileSystemBackendWithSeams(_root, os: disk);
+    expect((await first.head('k'))!.size, 3);
+    expect(disk.refusals, 1);
+    expect(await disk.fileExists('$_root/.cellar/owners/$_ownerA'), isTrue);
+
+    final second = fileSystemBackendWithSeams(_root, os: disk);
+    expect(await second.read('k'), _bytes('one'));
+    expect(disk.refusals, 2);
+
+    disk.kept = null;
+    final third = fileSystemBackendWithSeams(_root, os: disk);
+    expect(await third.read('k'), _bytes('one'));
+    expect(await disk.fileExists(temp), isFalse);
+    expect(await disk.fileExists('$_root/.cellar/owners/$_ownerA'), isFalse);
+  });
+
+  test('metadata without an object that cannot be read or deleted does not '
+      'stop the opening', () async {
+    final disk = _KeepsOne();
+    final seed = fileSystemBackendWithSeams(_root, os: disk);
+    await seed.write('k', _bytes('one'));
+    await seed.write('gone', _bytes('two'));
+    await seed.dispose();
+    await disk.deleteFile('$_root/gone');
+    const orphan = '$_root/gone.meta.json';
+    disk.kept = orphan;
+    final refused = fileSystemBackendWithSeams(_root, os: disk);
+    expect((await refused.head('k'))!.size, 3);
+    expect(disk.refusals, 1);
+    await refused.dispose();
+
+    disk
+      ..kept = null
+      ..throwOnRead(
+        orphan,
+        const FileSystemException(
+          'Cannot open file',
+          orphan,
+          OSError('Permission denied', 13),
+        ),
+      );
+    final unread = fileSystemBackendWithSeams(_root, os: disk);
+    expect((await unread.head('k'))!.size, 3);
+    expect(await disk.fileExists(orphan), isTrue);
   });
 }
