@@ -18,6 +18,12 @@ abstract interface class ObjectMaterializer {
   /// downloads, Web Workers). Either is LOCAL to this device — it
   /// MUST NOT be persisted, synced, or shared across devices.
   ///
+  /// On the filesystem the last part of `path` is the last part of the key as
+  /// the caller wrote it, with three exceptions. A part that is a Windows device
+  /// name, ends in a dot or is longer than 245 characters keeps its encoded
+  /// name. The path of an open descriptor ends in a number. The object's own
+  /// path, where the system makes no links, has the encoded name.
+  ///
   /// ## Parameters
   ///
   /// [decrypt] — if `true` and the underlying file is encrypted, the

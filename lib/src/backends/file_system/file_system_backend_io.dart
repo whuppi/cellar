@@ -96,7 +96,9 @@ import 'package:meta/meta.dart';
 /// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one
 /// instance folder per backend object, one folder per handle, and the key's last
 /// segment as the name. A segment that the store's name rule changes for more
-/// than its letter case (a device name, a dot at its end) keeps its stored name.
+/// than its letter case (a device name, a dot at its end, more than 245
+/// characters) keeps its stored name; of a segment that is stored in pieces,
+/// that is the last piece.
 /// A delete or a write of the key does not wait for a program that reads the
 /// handle, and the handle keeps the bytes it had; `dispose` removes the link.
 ///
