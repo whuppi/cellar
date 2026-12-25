@@ -146,7 +146,8 @@ final class Lifecycle {
        );
 
   /// Scratch-style lifecycle. Clears the bucket every time `Cellar.open`
-  /// runs. For in-progress work that should never survive an app restart.
+  /// runs. For what can be made again at any moment, since every open clears it,
+  /// another instance's included (see [clearOnOpen]).
   const Lifecycle.scratch({this.purgeable = true})
     : maxBytes = null,
       maxAge = null,
@@ -297,6 +298,9 @@ final class Lifecycle {
 
   /// Clear the whole bucket when `Cellar.open` runs. Useful for
   /// scratch / temp buckets that should never survive an app restart.
+  ///
+  /// Every open clears it, whoever else has the store open: a second instance (a
+  /// tab, a process) removes what the first one wrote.
   final bool clearOnOpen;
 
   /// How often the lifecycle runner checks the bucket. Default: 1 hour.

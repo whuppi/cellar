@@ -192,7 +192,7 @@ final cellar = Cellar(
       lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),       // at most 100 MB
       excludeFromBackup: true,                                       // not in the system's backup
     ),
-    'pending_uploads': BucketConfig(lifecycle: Lifecycle.scratch()), // cleared at every open()
+    'previews': BucketConfig(lifecycle: Lifecycle.scratch()), // cleared at every open()
   },
   defaultBucket: 'main',
 );
@@ -355,7 +355,7 @@ Stream<Uint8List> avatarOf(String userId) async* {
 ```
 
 - `KeyChanged` is for one key: a write, a delete, a copy onto it, an eviction.
-- `PrefixChanged` is for everything under a prefix: `deletePrefix`, `clearBucket`, `movePrefix`.
+- `PrefixChanged` is for everything under a prefix: `deletePrefix`, `clearBucket`, `copyPrefix`, `movePrefix`, `moveBucket`.
 - `changes` reports only what this `Cellar` object did. To see the changes of another tab or process, compare etags.
 
 ### Write only if nobody else did
@@ -441,7 +441,7 @@ final buckets = {
 | know which objects were evicted | `onEvicted`, your function |
 | check more often, or less often | `runInterval` |
 | leave free room after a check | `evictTo` |
-| start with an empty bucket at every `open()` | `Lifecycle.scratch()` |
+| start with an empty bucket at every `open()`, also when another tab or process has it open | `Lifecycle.scratch()` |
 | put the bucket in the cache folder, which the system may delete | `purgeable: true`. `Lifecycle.cache` sets it |
 
 If an eviction fails, cellar calls the `onEvictionError` function that you gave to `Cellar`, and continues.
