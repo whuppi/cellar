@@ -12,7 +12,8 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
-import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show mayChangeForTesting;
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show mayChangeForTesting;
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart'
     show
@@ -93,11 +94,19 @@ void registerFileSystemMigrationsTests() {
       Future<VolatileFileSystem> capitalStore() async {
         final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
         await disk.createFolder('/store');
-        await disk.writeFile('/store/aA', Uint8List.fromList(utf8.encode('upper')));
+        await disk.writeFile(
+          '/store/aA',
+          Uint8List.fromList(utf8.encode('upper')),
+        );
         await disk.writeFile(
           '/store/aA.meta.json',
           Uint8List.fromList(
-            utf8.encode(jsonEncode({'contentType': 'text/plain', 'metadata': {'a': '1'}})),
+            utf8.encode(
+              jsonEncode({
+                'contentType': 'text/plain',
+                'metadata': {'a': '1'},
+              }),
+            ),
           ),
         );
         return disk;
@@ -120,7 +129,10 @@ void registerFileSystemMigrationsTests() {
       // The last flush of the rung fails: the open must not write the mark.
       final disk = await capitalStore();
       final notices = <String>[];
-      disk.throwAtFlush(n, FileSystemException('injected flush failure', '/store'));
+      disk.throwAtFlush(
+        n,
+        FileSystemException('injected flush failure', '/store'),
+      );
       final backend = fileSystemBackendWithSeams(
         '/store',
         os: disk,
@@ -148,8 +160,14 @@ void registerFileSystemMigrationsTests() {
       // A failure at any earlier flush of the rung writes no mark either.
       for (var k = 1; k < n; k++) {
         final earlier = await capitalStore();
-        earlier.throwAtFlush(k, FileSystemException('injected flush failure', '/store'));
-        final earlierBackend = fileSystemBackendWithSeams('/store', os: earlier);
+        earlier.throwAtFlush(
+          k,
+          FileSystemException('injected flush failure', '/store'),
+        );
+        final earlierBackend = fileSystemBackendWithSeams(
+          '/store',
+          os: earlier,
+        );
         try {
           await earlierBackend.head('aA');
         } on Object {
@@ -158,7 +176,8 @@ void registerFileSystemMigrationsTests() {
         expect(
           await earlier.fileExists('/store/.cellar/format'),
           isFalse,
-          reason: 'a flush of the rung failed at $k of $n, and a mark was written',
+          reason:
+              'a flush of the rung failed at $k of $n, and a mark was written',
         );
       }
 

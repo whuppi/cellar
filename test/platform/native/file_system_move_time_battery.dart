@@ -20,7 +20,8 @@ VolatileFileSystem _disk({DateTime Function()? now}) =>
     VolatileFileSystem(now: now ?? () => DateTime.utc(2026));
 
 /// A time that is not a whole millisecond: what the Mac keeps.
-DateTime _microsecondTime() => DateTime.utc(2026).add(const Duration(microseconds: 123457));
+DateTime _microsecondTime() =>
+    DateTime.utc(2026).add(const Duration(microseconds: 123457));
 
 void registerFileSystemMoveTimeTests() {
   test(
@@ -94,6 +95,10 @@ void registerFileSystemMoveTimeTests() {
         changed.add('point $point of $points: $etag -> ${source.etag}');
       }
     }
-    expect(changed, isEmpty, reason: 'the failed move changed the source\'s etag');
+    expect(
+      changed,
+      isEmpty,
+      reason: 'the failed move changed the source\'s etag',
+    );
   });
 }
