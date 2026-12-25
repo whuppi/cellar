@@ -1,4 +1,18 @@
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
+
+/// A rename that moved the file and whose flush then failed. The names are
+/// changed, so the rename is not to be made again: a caller gives the failure up
+/// as it is, whatever its code.
+final class RenameNotFlushed extends FileSystemException {
+  /// The flush after the rename failed as [failure] says.
+  RenameNotFlushed(FileSystemException failure)
+    : super(
+        'the rename was made and its flush failed: ${failure.message}',
+        failure.path,
+        failure.osError,
+      );
+}
 
 /// The Windows calls a port makes beyond `dart:io`: the two flushes of a file,
 /// a read through a handle that shares delete access, the rename with POSIX
@@ -21,7 +35,8 @@ abstract interface class Win32Calls {
 
   /// Renames [fromPath] over [toPath] with POSIX semantics. A refusal throws a
   /// `FileSystemException` with the system's code; it leaves both files as
-  /// they were.
+  /// they were. A flush of the renamed file follows, and one that fails throws
+  /// [RenameNotFlushed].
   Future<void> replaceWithPosixSemantics(String fromPath, String toPath);
 
   /// Makes [linkPath] a second name of [existingPath]. A source that is not

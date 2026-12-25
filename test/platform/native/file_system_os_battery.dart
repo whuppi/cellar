@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_
 import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/retry_while_shared.dart';
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart' as io;
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_calls.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_status.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
@@ -182,6 +183,24 @@ class _ScriptedCalls extends DartIoWin32Calls {
   }
 }
 
+/// The Win32 calls of a system whose POSIX rename moves the file, and whose
+/// flush after it fails with [code] when one is set.
+class _RenamesThenFails extends DartIoWin32Calls {
+  int? code;
+  int renames = 0;
+
+  @override
+  Future<void> replaceWithPosixSemantics(String fromPath, String toPath) async {
+    renames++;
+    await File(fromPath).rename(toPath);
+    final failure = code;
+    if (failure == null) return;
+    throw RenameNotFlushed(
+      FileSystemException('flush failed', toPath, OSError('', failure)),
+    );
+  }
+}
+
 void registerAppleBackupEncodingTest() {
   final apple = Platform.isMacOS || Platform.isIOS;
   test(
@@ -265,6 +284,65 @@ void registerFileSystemOsTests() {
       );
       expect(calls, 1);
     });
+  });
+
+  group('WindowsFileSystemOs and the flush after a rename', () {
+    late Directory dir;
+    late _RenamesThenFails calls;
+
+    setUp(() async {
+      dir = await makeTempDir('win_rename_flush_');
+      calls = _RenamesThenFails();
+    });
+    tearDown(() => dir.delete(recursive: true));
+
+    // An error of the device, one the port waits for, and one that says the
+    // volume does not take the POSIX rename: the file has moved in each case.
+    for (final code in [1117, windowsAccessDenied, winErrorInvalidFunction]) {
+      test('a flush that fails with $code fails the rename at once, and the '
+          'rename is not made again', () async {
+        final os = WindowsFileSystemOs(calls: calls);
+        final from = File('${dir.path}/from')..writeAsStringSync('new');
+        calls.code = code;
+        await expectLater(
+          os.renameOver(from.path, '${dir.path}/to'),
+          throwsA(
+            isA<FileSystemException>().having(
+              (e) => e.osError?.errorCode,
+              'code',
+              code,
+            ),
+          ),
+        );
+        expect(calls.renames, 1);
+        expect(File('${dir.path}/to').readAsStringSync(), 'new');
+
+        // The volume still takes the POSIX rename.
+        calls.code = null;
+        File('${dir.path}/again').writeAsStringSync('again');
+        await os.renameOver('${dir.path}/again', '${dir.path}/to');
+        expect(calls.renames, 2);
+      });
+    }
+
+    for (final level in Durability.values) {
+      test('a write at ${level.name} whose rename is not flushed is a '
+          'WriteError', () async {
+        final backend = fileSystemBackendWithSeams(
+          '${dir.path}/bucket',
+          os: WindowsFileSystemOs(calls: calls),
+          durability: level,
+        );
+        await backend.write('k', Uint8List(3));
+        calls.code = 1117;
+        await expectLater(
+          backend.write('k', Uint8List(4)),
+          throwsA(isA<WriteError>()),
+        );
+        calls.code = null;
+        await backend.dispose();
+      });
+    }
   });
 
   group('WindowsFileSystemOs.deleteFile against refusals', () {

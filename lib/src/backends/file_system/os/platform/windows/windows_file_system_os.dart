@@ -20,9 +20,10 @@
 /// Flushing: a file's data is written from the cache by `NtFlushBuffersFileEx`
 /// with `FLUSH_FLAGS_NO_SYNC`, and the device is flushed once per call by a
 /// normal `NtFlushBuffersFileEx` on the last file the call names. A folder
-/// flush is a no-op: the SDK renames with `MOVEFILE_WRITE_THROUGH`, so a rename
-/// has reached the disk when it returns, and a delete is a rename to a tombstone
-/// first.
+/// flush is a no-op, since each rename is put on the disk by itself: the POSIX
+/// rename by a normal flush of the renamed file, whose failure fails the
+/// rename, and the SDK's by `MOVEFILE_WRITE_THROUGH`. A delete is an SDK rename
+/// to a tombstone first.
 library;
 
 import 'dart:io';
@@ -391,7 +392,8 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
         await _calls.replaceWithPosixSemantics(fromPath, toPath);
         return;
       } on FileSystemException catch (error, stack) {
-        if (!_posixRefusals.contains(error.osError?.errorCode)) {
+        if (error is RenameNotFlushed ||
+            !_posixRefusals.contains(error.osError?.errorCode)) {
           Error.throwWithStackTrace(error, stack);
         }
         _posixRenameRefused = true;

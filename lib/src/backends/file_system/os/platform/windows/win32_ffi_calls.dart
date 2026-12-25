@@ -162,8 +162,9 @@ void _flushNative(String path, int flags) {
 }
 
 /// Renames the file at [fromPath] over [toPath] with POSIX semantics, and
-/// flushes the renamed file. A refusal of the rename throws its status's code;
-/// the flush's status is ignored, as it always was.
+/// flushes the renamed file. A refusal of the rename throws its status's code,
+/// and a failed flush a [RenameNotFlushed]: nothing else puts the new name on
+/// the disk.
 void _replaceWithPosixSemanticsNative(String fromPath, String toPath) {
   final handle = _openNative(
     NtOperation.open,
@@ -182,13 +183,16 @@ void _replaceWithPosixSemanticsNative(String fromPath, String toPath) {
       replaceFlags: win32RenameReplaceIfExists | win32RenamePosixSemantics,
       operation: NtOperation.rename,
     );
-    _ntFlushBuffersFileEx(
+    final status = _ntFlushBuffersFileEx(
       handle,
       win32FlushFlagsNormal,
       nullptr,
       0,
       block.cast(),
     );
+    if (status < 0) {
+      throw RenameNotFlushed(ntFailure(NtOperation.flush, toPath, status));
+    }
   } finally {
     calloc.free(block);
     _closeNative(handle);

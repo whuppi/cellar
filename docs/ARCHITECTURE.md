@@ -513,9 +513,10 @@ on each file and folder, at both levels. macOS and iOS call `fsync` on each, and
 on the last path of each device `fcntl(F_BARRIERFSYNC)` at `relaxed` and
 `fcntl(F_FULLFSYNC)` at `strict` instead: one such call also covers what the
 same device was given by `fsync` before it (`man 2 fcntl`), so a list costs one
-device flush. Windows flushes each file, the last with `FlushFileBuffers` for
-the whole call, and does nothing for a folder, because the SDK renames with
-`MOVEFILE_WRITE_THROUGH`. The POSIX calls go through `dart:ffi`
+device flush. Windows flushes each file with `NtFlushBuffersFileEx`, the last with
+a sync of the device for the whole call, and does nothing for a folder, because
+each rename is put on the disk by itself (see
+[Limits of the durability promise](#limits-of-the-durability-promise)). The POSIX calls go through `dart:ffi`
 (`lib/src/backends/file_system/os/shared/unix/unix_sync.dart`), which blocks the
 isolate that makes them for a few milliseconds, so `flush` runs its whole list on
 the helper isolate (`os/helper_isolate.dart`), and the caller's isolate never
@@ -781,8 +782,14 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   keeping copies of its superblock that "hold the state of the container at past
   points in time" (Apple File System Reference). No test here can observe a real
   disk.
-- Windows has no flush of a folder here, so the order of its renames rests on
-  the SDK. In the source of Dart 3.14.0, `File.rename` sets
+- Windows has no flush of a folder here, so each rename has to reach the disk by
+  itself. A rename over a key goes through `NtSetInformationFile` with POSIX
+  semantics, then a normal `NtFlushBuffersFileEx` of the renamed file on the same
+  handle; a flush that fails fails the write, at both levels. No page of
+  Microsoft says that this flush carries the file's new name to the disk; it is
+  what cellar takes NTFS to do. A volume that refuses the POSIX rename, the
+  rename to a tombstone and the rename of a folder go through the SDK. In the
+  source of Dart 3.14.0, `File.rename` sets
   `DWORD flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING;`
   (`runtime/bin/file_win.cc`) and `Directory.rename` sets
   `DWORD flags = MOVEFILE_WRITE_THROUGH;` (`runtime/bin/directory_win.cc`),
