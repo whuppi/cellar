@@ -61,7 +61,7 @@ final class LockedBackend extends ForwardingBackend
     required String bucket,
     required void Function(String message)? onNotice,
   }) async {
-    if (_decrypts(raw)) return raw;
+    if (raw.capabilities.encryption || _decrypts(raw)) return raw;
     int born;
     String notice;
     try {
@@ -105,6 +105,7 @@ final class LockedBackend extends ForwardingBackend
       },
       storedBytes: of.storedBytes,
       conditions: of.conditions,
+      encryption: of.encryption,
       otherWriters: of.otherWriters,
       verifier: of.verifier,
       materializer: of.materializer == null ? null : this,

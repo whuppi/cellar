@@ -128,6 +128,7 @@ import '../platform/web/indexed_db_reserved_space_battery.dart';
 import '../platform/web/indexed_db_spec_battery.dart';
 import '../platform/web/indexed_db_storage_battery.dart';
 import '../platform/web/indexed_db_stranger_battery.dart';
+import '../platform/web/indexed_db_transferred_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/indexed_db_volume_key_path_battery.dart';
 import '../platform/web/support_probe_battery.dart';
@@ -259,6 +260,7 @@ void runWebBatteries() {
   runCellarBattery();
   runEncryptionMarkClearBattery();
   registerLockedTests();
+  registerIndexedDbTransferredTests();
   runHeaderReadBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();

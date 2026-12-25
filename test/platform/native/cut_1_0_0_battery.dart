@@ -119,16 +119,15 @@ void registerCut100Tests() {
         });
 
         for (final byDefault in [true, false]) {
-          test('a move to a bucket with encryption keeps it readable '
+          test('a move to a bucket with encryption keeps it readable, and an '
+              'encrypted one encrypted '
               '(encryptByDefault: $byDefault)', () async {
             final cellar = await opened(encryptByDefault: byDefault);
             await cellar.move('secret', 'secret', toBucket: 'other');
 
             await expectWhole(cellar, 'secret', bucket: 'other');
             expect(await cellar.exists('secret'), isFalse);
-            // With encryptByDefault off the copy between buckets decides whether
-            // it is stored encrypted, and has its own tests.
-            if (encrypted && byDefault) {
+            if (encrypted) {
               final info = await cellar.head('secret', bucket: 'other');
               expect(info!.encrypted, isTrue);
               final stored = File('$base/p/app/other/secret').readAsBytesSync();
