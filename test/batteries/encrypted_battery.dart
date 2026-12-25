@@ -202,6 +202,51 @@ void runEncryptedBattery() {
     });
   });
 
+  group('the stream is authenticated to its last chunk', () {
+    // 12 plaintext bytes in 4-byte chunks: a 32-byte header, then three
+    // chunks of 4 bytes and a 4-byte MAC, so the cut points are 32 (the
+    // header only) and 40 (after the first chunk).
+    Future<InMemoryBackend> storeCut(int keep) async {
+      final bytes = await FakeEncryptor(
+        streamChunkSize: 4,
+      ).encryptBytes(Uint8List.fromList(List.generate(12, (i) => i)), 'k');
+      final inner = InMemoryBackend();
+      await inner.write(
+        'k',
+        Uint8List.sublistView(bytes, 0, keep),
+        const WriteOptions(metadata: {'encrypted': 'true'}),
+      );
+      return inner;
+    }
+
+    EncryptedBackend over(InMemoryBackend inner) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(streamChunkSize: 4),
+      keyResolver: const FixedKeyResolver('k'),
+    );
+
+    test('a whole object of three chunks reads back', () async {
+      final got = BytesBuilder();
+      await over(await storeCut(56)).readStream('k').forEach(got.add);
+      expect(got.takeBytes(), List.generate(12, (i) => i));
+    });
+
+    test('a ciphertext cut after its first chunk fails to stream', () async {
+      final got = BytesBuilder();
+      await expectLater(
+        over(await storeCut(40)).readStream('k').forEach(got.add),
+        throwsA(isA<StorageError>()),
+      );
+    });
+
+    test('a ciphertext cut to its header fails to read', () async {
+      await expectLater(
+        over(await storeCut(32)).read('k'),
+        throwsA(isA<StorageError>()),
+      );
+    });
+  });
+
   group('the names of cellar that a layer above keeps', () {
     for (final name in [metaCrc32, metaRemoved]) {
       test(

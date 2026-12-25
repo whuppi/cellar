@@ -116,14 +116,7 @@ class _FakeObjectEncryptor implements ObjectEncryptor {
   }) async => Uint8List.sublistView(chunk, 0, chunk.length - _close.length);
 
   @override
-  ({
-    int chunkSize,
-    int originalSize,
-    Uint8List nonce,
-    int headerSize,
-    int chunkCount,
-  })
-  parseHeader(Uint8List headerBytes) => (
+  EncryptionHeader parseHeader(Uint8List headerBytes) => EncryptionHeader(
     originalSize: 0,
     chunkSize: 1 << 20,
     chunkCount: 0,

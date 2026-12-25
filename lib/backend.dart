@@ -101,7 +101,8 @@ export 'src/backends/indexed_db/indexed_db_backend.dart' show IndexedDbBackend;
 
 // Bring-your-own-crypto interfaces — implement these to plug encryption into
 // EncryptedBackend (cipher_kit, or any crypto lib, provides implementations).
-export 'src/decorators/encrypted/object_encryptor.dart' show ObjectEncryptor;
+export 'src/decorators/encrypted/object_encryptor.dart'
+    show EncryptionHeader, ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
 
