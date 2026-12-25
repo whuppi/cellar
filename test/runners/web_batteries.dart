@@ -38,6 +38,7 @@ import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_types_battery.dart';
 import '../batteries/seal_format_battery.dart';
+import '../batteries/sealed_objects_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/header_read_battery.dart';
 import '../batteries/locked_battery.dart';
@@ -262,6 +263,14 @@ void runWebBatteries() {
   runObjectEncryptorBattery();
   runEncryptionTypesBattery();
   runSealFormatBattery();
+  runSealedObjectsBattery(
+    'InMemoryBackend',
+    () => (store: InMemoryBackend(), close: () async {}),
+  );
+  runSealedObjectsBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => (store: partStoreBackend(partSize: 1024), close: () async {}),
+  );
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
     () => (store: InMemoryBackend(), close: () async {}),
@@ -554,6 +563,10 @@ void runWebBatteries() {
     holdsRangeRead: true,
     encrypts: true,
   );
+  runSealedObjectsBattery('IndexedDbBackend', () {
+    final idb = IndexedDbBackend(databaseName: 'cellar_sealed_${dbCounter++}');
+    return (store: idb, close: idb.dispose);
+  });
   runEncryptedOneCommitBattery('IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_one_commit_${dbCounter++}',

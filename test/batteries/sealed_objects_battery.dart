@@ -1,0 +1,617 @@
+/// Sealed objects over a store: every refusal of the format's section on
+/// reading, what each call reads, and what a change of the object under a read
+/// gives. Platform-blind: runs on the store it is given.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
+import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:test/test.dart';
+
+import '../harness/test_cipher_suites.dart';
+import '../harness/timeouts.dart';
+import '../vectors/seal_1.dart';
+
+/// A store under test, and how to release it.
+typedef SealedStore = ({StorageBackend store, Future<void> Function() close});
+
+typedef _Json = Map<String, Object?>;
+
+final _Json _refusals = jsonDecode(sealRefusalsJson) as _Json;
+
+final Uint8List _vectorKey = Uint8List.fromList([
+  for (var i = 0; i < 32; i++) 0x40 + i,
+]);
+
+Uint8List _plaintext(int length) =>
+    Uint8List.fromList([for (var i = 0; i < length; i++) i % 251]);
+
+/// The application's keys: a map a test changes, and the ids it was asked for.
+final class _Keys implements WrappingKeys {
+  WrappingKey? now = WrappingKey('k1', _vectorKey);
+  late Map<String, WrappingKey> byId = {'k1': now!};
+  final List<String> asked = [];
+
+  @override
+  WrappingKey? current(ObjectPlace place) => now;
+
+  @override
+  WrappingKey? withId(String id, ObjectPlace place) {
+    asked.add(id);
+    return byId[id];
+  }
+}
+
+/// Counts what the layer asks of the store, and can act before a body read.
+final class _Watched extends ForwardingBackend {
+  _Watched(super.inner);
+
+  final List<String> calls = [];
+
+  /// Runs once, before the next read of a body.
+  Future<void> Function()? beforeBody;
+
+  Future<void> _act() async {
+    final act = beforeBody;
+    beforeBody = null;
+    await act?.call();
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) {
+    calls.add('head');
+    return super.head(key);
+  }
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    calls.add('range $start+$length');
+    await _act();
+    return super.readRange(key, start: start, length: length);
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    calls.add('stream');
+    await _act();
+    yield* super.readStream(key);
+  }
+}
+
+/// Suite 1, counting its imports and its opens.
+final class _Counting implements CipherSuite {
+  int imports = 0;
+  int opens = 0;
+
+  @override
+  int get id => 1;
+
+  @override
+  int get nonceLength => 12;
+
+  @override
+  FutureOr<SuiteKey> importKey(Uint8List keyBytes) {
+    imports++;
+    return testAes256Gcm.importKey(keyBytes);
+  }
+
+  @override
+  FutureOr<Uint8List> seal(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) => testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData);
+
+  @override
+  FutureOr<Uint8List> open(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) {
+    opens++;
+    return testAes256Gcm.open(suiteKey, nonce, sealed, associatedData);
+  }
+}
+
+Matcher _unsupported(UnsupportedEncryptionReason reason, {int? found}) =>
+    isA<UnsupportedEncryptionError>()
+        .having((e) => e.reason, 'reason', reason)
+        .having((e) => e.found, 'found', found);
+
+final Matcher _corrupted = isA<CorruptedObjectError>();
+
+/// The error of a row's outcome, as the layer names it.
+Matcher _errorOf(_Json outcome) {
+  final found = outcome['found'] as int?;
+  return switch (outcome['outcome']) {
+    'frame' || 'badEntry' || 'end' => _corrupted,
+    'grant' || 'commitment' => isA<EncryptionKeyRejectedError>(),
+    'chunk' => isA<ChunkVerificationError>().having(
+      (e) => e.chunkIndex,
+      'chunkIndex',
+      outcome['index'],
+    ),
+    'unknownSuite' => _unsupported(
+      UnsupportedEncryptionReason.suiteNotGiven,
+      found: found,
+    ),
+    'laterVersion' ||
+    'unknownFlags' ||
+    'laterGrant' ||
+    'laterEntry' ||
+    'laterFamilyName' => _unsupported(
+      UnsupportedEncryptionReason.laterFormat,
+      found: found,
+    ),
+    final other => throw StateError('no error for $other'),
+  };
+}
+
+void runSealedObjectsBattery(
+  String label,
+  FutureOr<SealedStore> Function() create,
+) {
+  group('sealed objects: $label', () {
+    late SealedStore made;
+    late _Watched inner;
+    late _Keys keys;
+    late _Counting suite;
+    late SealedObjects sealed;
+
+    SealedObjects over({String bucket = 'photos', CipherSuite? writes}) =>
+        SealedObjects(
+          inner: inner,
+          bucket: bucket,
+          suite: writes ?? suite,
+          wrappingKeys: keys,
+          chunkExponent: 12,
+        );
+
+    setUp(() async {
+      made = await create();
+      inner = _Watched(made.store);
+      keys = _Keys();
+      suite = _Counting();
+      sealed = over();
+    });
+    tearDown(() async {
+      sealed.dispose();
+      await made.close();
+    });
+
+    Future<void> write(String key, int length) => sealed.write(
+      key,
+      Stream.value(_plaintext(length)),
+      const WriteOptions(contentType: 'image/jpeg', metadata: {'title': 'x'}),
+    );
+
+    /// Stores [body] with [metadata] as the inner store's object at [key].
+    Future<void> plant(
+      String key,
+      List<int> body,
+      Map<String, String> metadata,
+    ) => made.store.write(
+      key,
+      Uint8List.fromList(body),
+      WriteOptions(metadata: metadata),
+    );
+
+    Future<Uint8List> streamed(String key) async => Uint8List.fromList([
+      await for (final part in sealed.readStream(key)) ...part,
+    ]);
+
+    test('an object is what was written, by every read', () async {
+      for (final length in [0, 1, 4095, 4096, 4097, 9000]) {
+        final key = 'user/$length';
+        await write(key, length);
+        final plaintext = _plaintext(length);
+        expect(await sealed.read(key), plaintext);
+        expect(await streamed(key), plaintext);
+        for (final (start, count) in [
+          (0, 1),
+          (0, length + 10),
+          (4090, 10),
+          (4096, 1),
+          (length, 5),
+          (length + 100, 5),
+          (3, 0),
+        ]) {
+          final from = start < length ? start : length;
+          final to = from + count < length ? from + count : length;
+          expect(
+            await sealed.readRange(key, start: start, length: count),
+            start < length ? plaintext.sublist(from, to) : isEmpty,
+            reason: '$length: $start+$count',
+          );
+        }
+        final info = (await made.store.head(key))!;
+        expect(sealed.isSealed(info), isTrue);
+        final seen = sealed.describe(info);
+        expect(seen.size, length);
+        expect(seen.encrypted, isTrue);
+        expect(seen.metadata, {'title': 'x'});
+        expect(seen.contentType, 'image/jpeg');
+        expect(info.size, length + 16 * ((length + 4095) ~/ 4096 + 1));
+        expect(info.metadata.keys, unorderedEquals(['title', metaSeal]));
+      }
+    }, timeout: t(30));
+
+    for (final row in (_refusals['codec']! as List<Object?>).cast<_Json>()) {
+      test('refusal: ${row['name']}', () async {
+        final bases = _refusals['bases']! as _Json;
+        final base = bases[row['base']]! as _Json;
+        final body = base64.decode((row['body'] ?? base['body'])! as String);
+        final stored = row['storedLength']! as int;
+        if (body.length != stored) {
+          markTestSkipped('a store answers the length of what it holds');
+          return;
+        }
+        // The changed id names the same key, so the grant itself decides.
+        keys.byId['k2'] = WrappingKey('k2', _vectorKey);
+        final key = row['key']! as String;
+        await plant(
+          key,
+          body,
+          (row['metadata']! as _Json).cast<String, String>(),
+        );
+        final objects = over(bucket: row['bucket']! as String);
+        addTearDown(objects.dispose);
+
+        Future<void> check(Future<Object?> Function() read, _Json outcome) =>
+            outcome['outcome'] == 'opens'
+            ? read()
+            : expectLater(read(), throwsA(_errorOf(outcome)));
+        final whole = row['wholeRead']! as _Json;
+        await check(() => objects.read(key), whole);
+        await check(() => objects.readStream(key).drain<void>(), whole);
+        await check(
+          () => objects.readRange(key, start: 0, length: 1),
+          row['rangeRead']! as _Json,
+        );
+        final info = (await made.store.head(key))!;
+        const needsAKey = {'grant', 'commitment', 'chunk', 'end', 'opens'};
+        if (needsAKey.contains(whole['outcome'])) {
+          expect(objects.describe(info).encrypted, isTrue);
+        } else {
+          expect(() => objects.describe(info), throwsA(_errorOf(whole)));
+        }
+      }, timeout: t(30));
+    }
+
+    test('without a wrapping key a write stores nothing', () async {
+      await write('a', 10);
+      final before = await made.store.head('a');
+      keys.now = null;
+      for (final key in ['a', 'b']) {
+        await expectLater(
+          write(key, 20),
+          throwsA(isA<EncryptionKeyMissingError>()),
+        );
+      }
+      expect((await made.store.head('a'))?.etag, before?.etag);
+      expect(await made.store.head('b'), isNull);
+    });
+
+    test('a locked key: the size is known, and no body is read', () async {
+      await write('a', 5000);
+      expect(await sealed.readRange('a', start: 0, length: 1), [0]);
+      keys.byId = {};
+      inner.calls.clear();
+      for (final read in [
+        () => sealed.read('a'),
+        () => sealed.readStream('a').drain<void>(),
+        () => sealed.readRange('a', start: 0, length: 1),
+      ]) {
+        await expectLater(read(), throwsA(isA<EncryptionKeyMissingError>()));
+      }
+      expect(inner.calls, everyElement('head'));
+      expect(sealed.describe((await made.store.head('a'))!).size, 5000);
+      keys.byId = {'k1': keys.now!};
+      suite.imports = 0;
+      expect(await sealed.readRange('a', start: 4999, length: 9), [230]);
+      expect(suite.imports, 2, reason: 'the kept seal went with the key');
+    });
+
+    test('another key under the same id is rejected', () async {
+      await write('a', 10);
+      keys.byId = {'k1': WrappingKey('k1', Uint8List(32))};
+      await expectLater(
+        sealed.read('a'),
+        throwsA(isA<EncryptionKeyRejectedError>()),
+      );
+    });
+
+    test('a range reads its chunks in one read, and opens a grant '
+        'once', () async {
+      await write('a', 3 * 4096 + 100);
+      final kept = (await made.store.head('a'))!.etag != null;
+      inner.calls.clear();
+      suite.opens = 0;
+      expect(await sealed.readRange('a', start: 0, length: 2), [0, 1]);
+      expect(inner.calls, ['head', 'range 0+4112']);
+      expect(suite.opens, 2, reason: 'the grant and the chunk');
+
+      inner.calls.clear();
+      suite.opens = 0;
+      await sealed.readRange('a', start: 5000, length: 10);
+      expect(inner.calls, ['head', 'range 4112+4112']);
+      expect(suite.opens, kept ? 1 : 2);
+
+      inner.calls.clear();
+      suite.opens = 0;
+      await sealed.readRange('a', start: 3 * 4096, length: 1);
+      expect(inner.calls, ['head', 'range 12336+132']);
+      expect(suite.opens, kept ? 2 : 3, reason: 'the last chunk and the end');
+
+      if (!kept) return;
+      inner.calls.clear();
+      await sealed.readRange('a', start: 3 * 4096, length: 1);
+      expect(inner.calls, ['head', 'range 12336+116'], reason: 'proven');
+    });
+
+    test('ranges at once open one grant', () async {
+      await write('a', 8 * 4096);
+      final kept = (await made.store.head('a'))!.etag != null;
+      suite.imports = 0;
+      final parts = await Future.wait([
+        for (var i = 31; i >= 0; i--)
+          sealed.readRange('a', start: i * 1024, length: 3),
+      ]);
+      final plaintext = _plaintext(8 * 4096);
+      for (final (i, part) in parts.indexed) {
+        final start = (31 - i) * 1024;
+        expect(part, plaintext.sublist(start, start + 3));
+      }
+      if (kept) expect(suite.imports, 2, reason: 'a grant key, a chunk key');
+    }, timeout: t(30));
+
+    test('one grant key and one chunk key are imported for each object, '
+        'written and read', () async {
+      for (var i = 0; i < 10; i++) {
+        await write('small/$i', 20);
+      }
+      expect(suite.imports, 20);
+      for (var i = 0; i < 10; i++) {
+        await sealed.read('small/$i');
+      }
+      expect(suite.imports, 40);
+    });
+
+    test('an object replaced under a read is read whole, as one '
+        'version', () async {
+      Future<void> replace() async {
+        await over(writes: testAes256Gcm).write(
+          'a',
+          Stream.value(Uint8List(7000)..fillRange(0, 7000, 9)),
+          const WriteOptions(),
+        );
+      }
+
+      for (final read in [
+        () => sealed.read('a'),
+        () => streamed('a'),
+        () => sealed.readRange('a', start: 0, length: 9000),
+      ]) {
+        await write('a', 9000);
+        inner.beforeBody = replace;
+        expect(await read(), everyElement(9));
+      }
+    });
+
+    test('a streamed read never goes on with another version', () async {
+      final bases = _refusals['bases']! as _Json;
+      final runs = bases['runs A']! as _Json;
+      final body = base64.decode(runs['body']! as String);
+      const key = 'user/u1/a.jpg';
+      await plant(key, body, {metaSeal: runs['entry']! as String});
+      final released = <int>[];
+      // The store hands the new version's bytes after two chunks.
+      final torn = _Torn(made.store, body.sublist(0, 2 * 4112), () async {
+        await over(writes: testAes256Gcm)
+            .write(key, Stream.value(_plaintext(1)), const WriteOptions());
+      });
+      final objects = SealedObjects(
+        inner: torn,
+        bucket: 'photos',
+        suite: suite,
+        wrappingKeys: keys,
+        chunkExponent: 12,
+      );
+      await expectLater(
+        objects.readStream(key).forEach(released.addAll),
+        throwsA(isA<ReadError>()),
+      );
+      expect(released, _plaintext(8192));
+    });
+
+    test('an object whose body went bad is told from one that '
+        'changed', () async {
+      await write('a', 9000);
+      final info = (await made.store.head('a'))!;
+      final body = await made.store.read('a');
+      body[5000] ^= 1;
+      await plant('a', body, info.metadata);
+      final damaged = throwsA(
+        isA<ChunkVerificationError>().having((e) => e.chunkIndex, 'index', 1),
+      );
+      await expectLater(sealed.read('a'), damaged);
+      await expectLater(sealed.readStream('a').drain<void>(), damaged);
+      await expectLater(sealed.readRange('a', start: 4096, length: 1), damaged);
+      expect(await sealed.readRange('a', start: 0, length: 1), [0]);
+    });
+
+    test('a range past the end of a cut body fails', () async {
+      await write('a', 9000);
+      final info = (await made.store.head('a'))!;
+      final body = await made.store.read('a');
+      await plant('a', body.sublist(0, 4112 + 4112), info.metadata);
+      for (final start in [8192, 20000]) {
+        await expectLater(
+          sealed.readRange('a', start: start, length: 1),
+          throwsA(isA<ChunkVerificationError>()),
+        );
+      }
+      expect(await sealed.readRange('a', start: 0, length: 1), [0]);
+    });
+
+    test('an object that lost its entry is not served', () async {
+      await write('a', 10);
+      await plant('a', await made.store.read('a'), const {});
+      await expectLater(sealed.read('a'), throwsA(isA<NoLongerSealed>()));
+    });
+
+    test('an object with runs is read right', () async {
+      final bases = _refusals['bases']! as _Json;
+      final runs = bases['runs A']! as _Json;
+      const key = 'user/u1/a.jpg';
+      await plant(key, base64.decode(runs['body']! as String), {
+        metaSeal: runs['entry']! as String,
+      });
+      expect(await sealed.read(key), _plaintext(8193));
+      expect(
+        await sealed.readRange(key, start: 4000, length: 5000),
+        _plaintext(8193).sublist(4000),
+      );
+    });
+
+    test('a grant for another place opens there alone', () async {
+      await write('a', 5000);
+      final info = (await made.store.head('a'))!;
+      final seal = await sealed.open(
+        'a',
+        info,
+        (offset, length) =>
+            made.store.readRange('a', start: offset, length: length),
+        proveLength: true,
+      );
+      addTearDown(seal.dispose);
+      expect(seal.lengthProven, isTrue);
+      expect(seal.etag, info.etag);
+      final body = await made.store.read('a');
+      final entry = await sealed.entryFor(seal, 'b');
+      await plant('b', body, {metaSeal: entry});
+      expect(await sealed.read('b'), _plaintext(5000));
+      await plant('a', body, {metaSeal: entry});
+      await expectLater(
+        sealed.read('a'),
+        throwsA(isA<EncryptionKeyRejectedError>()),
+      );
+      expect(
+        SealEntry.of({metaSeal: entry})!.header.bytes,
+        seal.entry.header.bytes,
+      );
+      keys.now = null;
+      await expectLater(
+        sealed.entryFor(seal, 'c'),
+        throwsA(
+          isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'c'),
+        ),
+      );
+    });
+
+    test('the longest entry with no run table is 244 characters', () async {
+      keys.now = WrappingKey('k' * 40, _vectorKey);
+      await write('a', 1);
+      final entry = (await made.store.head('a'))!.metadata[metaSeal]!;
+      expect(entry, hasLength(244));
+    });
+
+    test('a suite that was not given names its number', () async {
+      await over(writes: testOwnSuite)
+          .write('a', Stream.value([1]), const WriteOptions());
+      await expectLater(
+        sealed.read('a'),
+        throwsA(
+          _unsupported(UnsupportedEncryptionReason.suiteNotGiven, found: 200),
+        ),
+      );
+      final both = SealedObjects(
+        inner: inner,
+        bucket: 'photos',
+        suite: suite,
+        wrappingKeys: keys,
+        chunkExponent: 12,
+        alsoReads: [testOwnSuite],
+      );
+      expect(await both.read('a'), [1]);
+    });
+
+    test('kept seals: 32, and each disposed once no call uses it', () async {
+      final sessions = SealSessions();
+      final disposed = <int>[];
+      Future<void> use(int i, [Future<void>? until]) => sessions.use(
+        ('$i', 'etag', 16, 'entry'),
+        () async => _sealOf(() => disposed.add(i)),
+        (_) async => until,
+      );
+      final held = Completer<void>();
+      final first = use(0, held.future);
+      for (var i = 1; i <= 32; i++) {
+        await use(i);
+      }
+      expect(disposed, isEmpty, reason: 'the first is out, and in use');
+      held.complete();
+      await first;
+      await null;
+      expect(disposed, [0]);
+      await use(1);
+      await use(33);
+      await null;
+      expect(disposed, [0, 2], reason: 'the least recently used goes');
+      sessions.clear();
+      await null;
+      expect(disposed, hasLength(34));
+    });
+  });
+}
+
+final class _TellingKey implements SuiteKey {
+  _TellingKey(this._tell);
+
+  final void Function() _tell;
+
+  @override
+  void dispose() => _tell();
+}
+
+OpenSeal _sealOf(void Function() onDispose) {
+  final base = (_refusals['bases']! as _Json)['N 4097']! as _Json;
+  return OpenSeal(
+    key: 'a',
+    entry: SealEntry.of({metaSeal: base['entry']! as String})!,
+    frame: sealFrame(storedLength: 16, chunkExponent: 12)!,
+    etag: 'etag',
+    suite: testAes256Gcm,
+    chunkKeys: [_TellingKey(onDispose)],
+    stored: (_, _) => throw UnimplementedError(),
+  );
+}
+
+/// A store whose next streamed read gives [_first], runs [_then], and gives no
+/// more.
+final class _Torn extends ForwardingBackend {
+  _Torn(super.inner, this._first, this._then);
+
+  final Uint8List _first;
+  final Future<void> Function() _then;
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    yield _first;
+    await _then();
+  }
+}

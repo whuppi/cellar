@@ -1,0 +1,243 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_keys.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
+import 'package:cellar/src/encryption/cipher_suite.dart';
+
+/// Stored bytes of one version of one object.
+typedef StoredBytes = Future<Uint8List> Function(int offset, int length);
+
+/// One version of a sealed object whose grant has opened: its chunk keys, and
+/// where its chunks lie.
+final class OpenSeal {
+  /// The seal of the object at [key], with a chunk key for each run.
+  OpenSeal({
+    required this.key,
+    required this.entry,
+    required this.frame,
+    required this.etag,
+    required this._suite,
+    required this._chunkKeys,
+    required this._stored,
+  });
+
+  /// The storage key the grant was opened for.
+  final String key;
+
+  /// The seal entry of this version.
+  final SealEntry entry;
+
+  /// Where the chunks lie. Its lengths are the store's claim until
+  /// [lengthProven].
+  final SealFrame frame;
+
+  /// The etag of the record the entry was read from, or null.
+  final String? etag;
+
+  final CipherSuite _suite;
+  final List<SuiteKey> _chunkKeys;
+  final StoredBytes _stored;
+
+  bool _lengthProven = false;
+
+  /// Whether the last chunk and the end mark have both opened.
+  bool get lengthProven => _lengthProven;
+
+  /// The header's commitment, which matched the data key.
+  Uint8List get commitment => entry.header.commitment;
+
+  /// The value that names this content and its runs.
+  Uint8List get sealId => sealIdOf(commitment, entry.runsBytes);
+
+  /// The key of chunk [index].
+  SuiteKey keyOf(int index) => _chunkKeys[entry.runOf(index)];
+
+  /// The key of the end mark.
+  SuiteKey get lastKey => _chunkKeys.last;
+
+  /// The plaintext of [body], the whole stored body of this version.
+  Stream<Uint8List> openWhole(Stream<List<int>> body) => openBody(
+    body,
+    suite: _suite,
+    keyOf: keyOf,
+    lastKey: lastKey,
+    frame: frame,
+  );
+
+  /// The plaintext from [start], at most [length] bytes and never past the end.
+  ///
+  /// It reads the chunks that cover the range, in one read. A range that
+  /// touches the last chunk or reaches the end proves the length too, unless
+  /// that is done. Throws what the codec throws; a store that answers fewer
+  /// bytes than asked is a [SealEndFailure].
+  Future<Uint8List> readRange({required int start, required int length}) async {
+    if (length <= 0) return Uint8List(0);
+    final total = frame.plaintextLength;
+    final reachesEnd = length >= total - start;
+    final end = reachesEnd ? total : start + length;
+    if (start >= total) {
+      await proveLength();
+      return Uint8List(0);
+    }
+    final first = frame.chunkOf(start);
+    final last = frame.chunkOf(end - 1);
+    final proves = !_lengthProven && last == frame.chunkCount - 1;
+    final chunks = await _open(first, last, withEnd: proves);
+    final out = Uint8List(end - start);
+    for (final (i, chunk) in chunks.indexed) {
+      final chunkStart = (first + i) * frame.chunkSize;
+      final from = start > chunkStart ? start - chunkStart : 0;
+      final to = end < chunkStart + chunk.length
+          ? end - chunkStart
+          : chunk.length;
+      out.setRange(
+        chunkStart + from - start,
+        chunkStart + to - start,
+        chunk,
+        from,
+      );
+      chunk.fillRange(0, chunk.length, 0);
+    }
+    return out;
+  }
+
+  /// Opens the last chunk and the end mark, unless that is done.
+  Future<void> proveLength() async {
+    if (_lengthProven) return;
+    final last = frame.chunkCount - 1;
+    for (final chunk in await _open(last < 0 ? 0 : last, last, withEnd: true)) {
+      chunk.fillRange(0, chunk.length, 0);
+    }
+  }
+
+  /// The plaintext of the chunks [first] to [last], and [withEnd] the end mark
+  /// checked, all from one read.
+  Future<List<Uint8List>> _open(
+    int first,
+    int last, {
+    required bool withEnd,
+  }) async {
+    final offset = first <= last
+        ? frame.chunkSpan(first).offset
+        : frame.endMarkOffset;
+    final int end;
+    if (withEnd) {
+      end = frame.storedLength;
+    } else {
+      final span = frame.chunkSpan(last);
+      end = span.offset + span.length;
+    }
+    final bytes = await _stored(offset, end - offset);
+    if (bytes.length != end - offset) throw const SealEndFailure();
+    final chunks = <Uint8List>[];
+    for (var i = first; i <= last; i++) {
+      final span = frame.chunkSpan(i);
+      chunks.add(
+        await openChunk(
+          suite: _suite,
+          chunkKey: keyOf(i),
+          index: i,
+          sealed: Uint8List.sublistView(
+            bytes,
+            span.offset - offset,
+            span.offset - offset + span.length,
+          ),
+        ),
+      );
+    }
+    if (withEnd) {
+      await openEndMark(
+        suite: _suite,
+        chunkKey: lastKey,
+        chunkCount: frame.chunkCount,
+        sealed: Uint8List.sublistView(bytes, bytes.length - sealTagLength),
+      );
+      _lengthProven = true;
+    }
+    return chunks;
+  }
+
+  /// Disposes the chunk keys.
+  void dispose() {
+    for (final key in _chunkKeys) {
+      key.dispose();
+    }
+  }
+}
+
+/// What names one opened version: the storage key, the etag, the stored length
+/// and the text of the seal entry.
+typedef SealSessionId = (String key, String etag, int length, String entry);
+
+final class _Session {
+  _Session(this.seal);
+
+  final Future<OpenSeal> seal;
+  int users = 0;
+  bool retired = false;
+}
+
+/// The seals opened last, so a run of range reads opens a grant once.
+///
+/// It holds chunk keys only. No data key and no wrapping key outlives the call
+/// that needed it: what has to seal a grant again opens the old one again. The
+/// caller asks the application for the wrapping key before each use, and calls
+/// [drop] when there is none.
+final class SealSessions {
+  /// The most seals kept.
+  static const int most = 32;
+
+  /// In order of use, the least recent first.
+  final Map<SealSessionId, _Session> _sessions = {};
+
+  /// What [body] answers for the seal of [id], opened by [open] unless it is
+  /// kept or being opened. The seal is not disposed while [body] runs.
+  Future<T> use<T>(
+    SealSessionId id,
+    Future<OpenSeal> Function() open,
+    Future<T> Function(OpenSeal seal) body,
+  ) async {
+    final session = _sessions.remove(id) ?? _Session(open());
+    _sessions[id] = session;
+    session.users++;
+    while (_sessions.length > most) {
+      _retire(_sessions.keys.first);
+    }
+    try {
+      final OpenSeal seal;
+      try {
+        seal = await session.seal;
+      } catch (_) {
+        if (identical(_sessions[id], session)) _sessions.remove(id);
+        rethrow;
+      }
+      return await body(seal);
+    } finally {
+      session.users--;
+      _disposeIfDone(session);
+    }
+  }
+
+  /// Forgets the seal of [id]; its keys are disposed once no call uses them.
+  void drop(SealSessionId id) {
+    if (_sessions.containsKey(id)) _retire(id);
+  }
+
+  /// Forgets every seal.
+  void clear() => _sessions.keys.toList().forEach(_retire);
+
+  void _retire(SealSessionId id) {
+    final session = _sessions.remove(id)!..retired = true;
+    _disposeIfDone(session);
+  }
+
+  void _disposeIfDone(_Session session) {
+    if (!session.retired || session.users > 0) return;
+    session.seal.then((seal) => seal.dispose()).ignore();
+  }
+}

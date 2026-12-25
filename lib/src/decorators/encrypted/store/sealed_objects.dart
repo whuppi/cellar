@@ -1,0 +1,496 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_header.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_keys.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_wrap.dart';
+import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
+import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/encryption/wrapping_keys.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart';
+
+/// The object a read began on is no sealed one any more: the caller judges
+/// the key again. Never leaves the encryption layer.
+final class NoLongerSealed implements Exception {
+  /// The record that was found has no seal entry.
+  const NoLongerSealed();
+}
+
+/// Writes and reads sealed objects over an inner backend: the seal format's
+/// sections on writing, reading and refusals.
+final class SealedObjects {
+  /// The sealed objects of a store, as the bucket of the given name. New ones
+  /// are sealed in `suite`, in chunks of 2^`chunkExponent` bytes; those of
+  /// [alsoReads] are opened too.
+  SealedObjects({
+    required this._inner,
+    required this._bucket,
+    required this._suite,
+    required this._wrappingKeys,
+    required this._chunkExponent,
+    List<CipherSuite> alsoReads = const [],
+  }) : _suites = {
+         for (final suite in alsoReads) suite.id: suite,
+         _suite.id: _suite,
+       };
+
+  final StorageBackend _inner;
+  final String _bucket;
+  final CipherSuite _suite;
+  final WrappingKeys _wrappingKeys;
+  final int _chunkExponent;
+  final Map<int, CipherSuite> _suites;
+  final SealSessions _sessions = SealSessions();
+
+  /// How often a read starts over when the object changes under it: the first
+  /// attempt and four more.
+  static const int _attempts = 5;
+
+  ObjectPlace _place(String key) => ObjectPlace(bucket: _bucket, key: key);
+
+  /// Whether [inner]'s record has a seal entry. Throws when the record holds a
+  /// name of the family that this build does not know.
+  bool isSealed(ObjectInfo inner) => _entryOf(inner) != null;
+
+  /// What a caller sees of the sealed object [inner]: the size by the frame,
+  /// and the metadata without cellar's names. Asks for no key and reads no
+  /// byte; the size is the store's claim.
+  ObjectInfo describe(ObjectInfo inner) {
+    final frame = _frameOf(inner, _required(inner));
+    return inner.copyWith(
+      size: frame.plaintextLength,
+      encrypted: true,
+      metadata: {
+        for (final MapEntry(:key, :value) in inner.metadata.entries)
+          if (!isLaterCellarName(key)) key: value,
+      },
+    );
+  }
+
+  /// Seals [plaintext] into the object at [key], as one commit of the inner
+  /// backend. Asks the application for the current wrapping key first; without
+  /// one nothing is stored.
+  Future<void> write(
+    String key,
+    Stream<List<int>> plaintext,
+    WriteOptions options,
+  ) async {
+    final wrappingKey = await _wrappingKeys.current(_place(key));
+    if (wrappingKey == null) throw EncryptionKeyMissingError(key);
+    final random = Random.secure();
+    final dataKey = _randomBytes(random, sealKeyLength);
+    final salt = _randomBytes(random, sealSaltLength);
+    final head8 = sealHead8(suiteId: _suite.id, chunkExponent: _chunkExponent);
+    final prk = sealPrk(dataKey, salt);
+    final chunkKeyBytes = sealChunkKeyBytes(prk, head8);
+    try {
+      final header = SealHeader(
+        suiteId: _suite.id,
+        chunkExponent: _chunkExponent,
+        salt: salt,
+        commitment: sealCommitment(prk, head8),
+      );
+      final grant = await sealDataKey(
+        suite: _suite,
+        wrappingKeyBytes: wrappingKey.keyBytes,
+        wrappingKeyId: wrappingKey.id,
+        dataKey: dataKey,
+        header: header,
+        place: _place(key),
+        random: random,
+      );
+      final chunkKey = await _suite.importKey(chunkKeyBytes);
+      try {
+        await _inner.writeStream(
+          key,
+          sealStream(
+            _counted(key, plaintext, options),
+            suite: _suite,
+            chunkKey: chunkKey,
+            chunkExponent: _chunkExponent,
+          ),
+          WriteOptions(
+            contentType: options.contentType,
+            metadata: {
+              ...options.metadata,
+              metaSeal: SealEntry(header: header, grant: grant).encode(),
+            },
+            ifAbsent: options.ifAbsent,
+            ifMatch: options.ifMatch,
+            agedFrom: options.agedFrom,
+          ),
+        );
+      } finally {
+        chunkKey.dispose();
+      }
+    } finally {
+      _overwrite(dataKey);
+      _overwrite(prk);
+      _overwrite(chunkKeyBytes);
+    }
+  }
+
+  /// [plaintext], its progress told in plaintext bytes, refused above the
+  /// format's limit.
+  Stream<List<int>> _counted(
+    String key,
+    Stream<List<int>> plaintext,
+    WriteOptions options,
+  ) {
+    var bytes = 0;
+    return plaintext.map((event) {
+      if (event.length > sealMaxPlaintext - bytes) {
+        throw WriteError(key, cause: 'a plaintext above 2^48 bytes');
+      }
+      bytes += event.length;
+      tell(() => options.onProgress?.call(bytes, null));
+      return event;
+    });
+  }
+
+  /// The plaintext of the object at [key], after its end is proven. [known] is
+  /// the inner record when the caller has just read it.
+  Future<Uint8List> read(String key, {ObjectInfo? known}) => _startingOver(
+    key,
+    known,
+    (info) => _withSeal(key, info, (seal) async {
+      final out = BytesBuilder(copy: false);
+      await seal.openWhole(_inner.readStream(key)).forEach(out.add);
+      return out.takeBytes();
+    }),
+  );
+
+  /// The plaintext of the object at [key], each chunk once it has opened. It
+  /// starts over when the object changes before the first byte is handed out,
+  /// and never after it.
+  Stream<List<int>> readStream(String key, {ObjectInfo? known}) async* {
+    var info = known ?? await _head(key);
+    for (var attempt = 1; ; attempt++) {
+      var released = false;
+      final record = info;
+      final seal = await _openFor(key, record);
+      try {
+        await for (final chunk in seal.openWhole(_inner.readStream(key))) {
+          released = true;
+          yield chunk;
+        }
+        return;
+      } on Exception catch (failure, stack) {
+        if (!_isBodyFailure(failure)) rethrow;
+        final changed = await _changed(key, record, failure, stack);
+        if (released || attempt == _attempts) {
+          throw ReadError(key, cause: 'the object changed while it was read');
+        }
+        info = changed;
+      } finally {
+        seal.dispose();
+      }
+    }
+  }
+
+  /// The plaintext of the object at [key] from [start], at most [length] bytes.
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+    ObjectInfo? known,
+  }) => _startingOver(
+    key,
+    known,
+    (info) => _withSeal(
+      key,
+      info,
+      (seal) => seal.readRange(start: start, length: length),
+    ),
+  );
+
+  /// Opens the grant of the object at [key] that [inner] describes, over its
+  /// [stored] bytes; [proveLength] opens its end too. The caller disposes it.
+  Future<OpenSeal> open(
+    String key,
+    ObjectInfo inner,
+    StoredBytes stored, {
+    bool proveLength = false,
+  }) async {
+    final entry = _required(inner);
+    final frame = _frameOf(inner, entry);
+    final dataKey = await _dataKeyOf(key, entry);
+    final prk = sealPrk(dataKey, entry.header.salt);
+    _overwrite(dataKey);
+    final suite = _suites[entry.header.suiteId]!;
+    final head8 = entry.header.head8;
+    final keys = <SuiteKey>[];
+    try {
+      for (var run = 0; run <= entry.runs.length; run++) {
+        final bytes = run == 0
+            ? sealChunkKeyBytes(prk, head8)
+            : sealChunkKeyBytes(
+                prk,
+                head8,
+                run: run,
+                runSalt: entry.runs[run - 1].salt,
+              );
+        try {
+          keys.add(await suite.importKey(bytes));
+        } finally {
+          _overwrite(bytes);
+        }
+      }
+      final seal = OpenSeal(
+        key: key,
+        entry: entry,
+        frame: frame,
+        etag: inner.etag,
+        suite: suite,
+        chunkKeys: keys,
+        stored: stored,
+      );
+      if (proveLength) {
+        try {
+          await seal.proveLength();
+        } on Exception catch (failure, stack) {
+          Error.throwWithStackTrace(sealErrorOf(key, failure), stack);
+        }
+      }
+      return seal;
+    } catch (_) {
+      for (final chunkKey in keys) {
+        chunkKey.dispose();
+      }
+      rethrow;
+    } finally {
+      _overwrite(prk);
+    }
+  }
+
+  /// The value of the seal entry for the same body at [destKey]: [seal]'s data
+  /// key, its grant opened again, sealed under the wrapping key the application
+  /// answers for that place.
+  Future<String> entryFor(OpenSeal seal, String destKey) async {
+    final wrappingKey = await _wrappingKeys.current(_place(destKey));
+    if (wrappingKey == null) throw EncryptionKeyMissingError(destKey);
+    final entry = seal.entry;
+    final dataKey = await _dataKeyOf(seal.key, entry);
+    try {
+      final grant = await sealDataKey(
+        suite: _suite,
+        wrappingKeyBytes: wrappingKey.keyBytes,
+        wrappingKeyId: wrappingKey.id,
+        dataKey: dataKey,
+        header: entry.header,
+        place: _place(destKey),
+        runs: entry.runs,
+        random: Random.secure(),
+      );
+      return SealEntry(
+        header: entry.header,
+        grant: grant,
+        runs: entry.runs,
+      ).encode();
+    } finally {
+      _overwrite(dataKey);
+    }
+  }
+
+  /// Forgets every opened seal.
+  void dispose() => _sessions.clear();
+
+  Future<ObjectInfo> _head(String key) async =>
+      await _inner.head(key) ?? (throw ObjectNotFoundError(key));
+
+  SealEntry? _entryOf(ObjectInfo inner) {
+    final SealEntry? entry;
+    try {
+      entry = SealEntry.of(inner.metadata);
+    } on SealProblem catch (problem, stack) {
+      Error.throwWithStackTrace(sealErrorOf(inner.key, problem), stack);
+    }
+    if (entry == null) return null;
+    for (final id in [entry.header.suiteId, entry.grant.suiteId]) {
+      if (!_suites.containsKey(id)) {
+        throw UnsupportedEncryptionError(
+          inner.key,
+          reason: UnsupportedEncryptionReason.suiteNotGiven,
+          found: id,
+        );
+      }
+    }
+    return entry;
+  }
+
+  SealEntry _required(ObjectInfo inner) =>
+      _entryOf(inner) ?? (throw const NoLongerSealed());
+
+  SealFrame _frameOf(ObjectInfo inner, SealEntry entry) {
+    final frame = sealFrame(
+      storedLength: inner.size,
+      chunkExponent: entry.header.chunkExponent,
+    );
+    if (frame == null) {
+      throw CorruptedObjectError(
+        inner.key,
+        cause: 'no sealed object is ${inner.size} bytes long',
+      );
+    }
+    if (entry.runs.isNotEmpty && entry.runs.last.start > frame.chunkCount) {
+      throw CorruptedObjectError(
+        inner.key,
+        cause: 'a run starts after the last chunk',
+      );
+    }
+    return frame;
+  }
+
+  /// The wrapping key of [entry]'s grant for the object at [key].
+  Future<WrappingKey> _wrappingKeyOf(String key, SealEntry entry) async =>
+      await _wrappingKeys.withId(entry.grant.wrappingKeyId, _place(key)) ??
+      (throw EncryptionKeyMissingError(key));
+
+  /// The data key of the object at [key]; the caller overwrites it.
+  Future<Uint8List> _dataKeyOf(String key, SealEntry entry) async {
+    final wrappingKey = await _wrappingKeyOf(key, entry);
+    try {
+      return await openDataKey(
+        suite: _suites[entry.grant.suiteId]!,
+        wrappingKeyBytes: wrappingKey.keyBytes,
+        grant: entry.grant,
+        header: entry.header,
+        place: _place(key),
+        runs: entry.runs,
+      );
+    } on Exception catch (failure, stack) {
+      if (failure is! SealAuthenticationError &&
+          failure is! SealCommitmentFailure) {
+        rethrow;
+      }
+      Error.throwWithStackTrace(EncryptionKeyRejectedError(key), stack);
+    }
+  }
+
+  Future<OpenSeal> _openFor(String key, ObjectInfo info) => open(
+    key,
+    info,
+    (offset, length) => _inner.readRange(key, start: offset, length: length),
+  );
+
+  /// [body] over the seal of [info]'s version, kept for the next read when the
+  /// version has an etag. The application is asked for the wrapping key at
+  /// every call, also when the seal is kept.
+  Future<T> _withSeal<T>(
+    String key,
+    ObjectInfo info,
+    Future<T> Function(OpenSeal seal) body,
+  ) async {
+    final etag = info.etag;
+    if (etag == null) {
+      final seal = await _openFor(key, info);
+      try {
+        return await body(seal);
+      } finally {
+        seal.dispose();
+      }
+    }
+    final entry = _required(info);
+    _frameOf(info, entry);
+    final id = (key, etag, info.size, info.metadata[metaSeal]!);
+    try {
+      await _wrappingKeyOf(key, entry);
+    } on EncryptionKeyMissingError {
+      _sessions.drop(id);
+      rethrow;
+    }
+    return _sessions.use(id, () => _openFor(key, info), body);
+  }
+
+  /// [attempt] on the record of [key], again with the new one when the body did
+  /// not open and the object has changed.
+  Future<T> _startingOver<T>(
+    String key,
+    ObjectInfo? known,
+    Future<T> Function(ObjectInfo info) attempt,
+  ) async {
+    var info = known ?? await _head(key);
+    for (var i = 1; i <= _attempts; i++) {
+      try {
+        return await attempt(info);
+      } on Exception catch (failure, stack) {
+        if (!_isBodyFailure(failure)) rethrow;
+        info = await _changed(key, info, failure, stack);
+      }
+    }
+    throw ReadError(key, cause: 'the object kept being replaced');
+  }
+
+  bool _isBodyFailure(Object failure) =>
+      failure is SealChunkFailure || failure is SealEndFailure;
+
+  /// The record of [key] when it is not the one of [read] any more. Throws the
+  /// error of [failure] when the seal entry and the length are the same.
+  Future<ObjectInfo> _changed(
+    String key,
+    ObjectInfo read,
+    Object failure,
+    StackTrace stack,
+  ) async {
+    final now = await _head(key);
+    if (now.size == read.size &&
+        now.metadata[metaSeal] == read.metadata[metaSeal]) {
+      Error.throwWithStackTrace(sealErrorOf(key, failure), stack);
+    }
+    return now;
+  }
+}
+
+/// The error a caller sees for [failure], what the codec threw about the object
+/// at [key]: the table of the format's section on reading.
+Object sealErrorOf(String key, Object failure) {
+  switch (failure) {
+    case SealProblem(:final kind, :final found):
+      return switch (kind) {
+        SealProblemKind.notASeal || SealProblemKind.badChunkExponent =>
+          InvalidHeaderError(key, cause: failure),
+        SealProblemKind.unknownSuite => UnsupportedEncryptionError(
+          key,
+          reason: UnsupportedEncryptionReason.suiteNotGiven,
+          found: found,
+        ),
+        SealProblemKind.badEntry => CorruptedObjectError(key, cause: failure),
+        SealProblemKind.laterVersion ||
+        SealProblemKind.unknownFlags ||
+        SealProblemKind.laterEntry ||
+        SealProblemKind.laterGrant ||
+        SealProblemKind.laterFamilyName => UnsupportedEncryptionError(
+          key,
+          reason: UnsupportedEncryptionReason.laterFormat,
+          found: found,
+        ),
+      };
+    case SealChunkFailure(:final index):
+      return ChunkVerificationError(key, index);
+    case SealEndFailure():
+      return CorruptedObjectError(key, cause: 'the object does not end here');
+    default:
+      return failure;
+  }
+}
+
+Uint8List _randomBytes(Random random, int length) {
+  final bytes = Uint8List(length);
+  for (var i = 0; i < length; i++) {
+    bytes[i] = random.nextInt(256);
+  }
+  return bytes;
+}
+
+void _overwrite(Uint8List bytes) => bytes.fillRange(0, bytes.length, 0);

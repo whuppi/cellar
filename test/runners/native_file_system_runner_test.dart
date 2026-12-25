@@ -42,6 +42,7 @@ import '../platform/native/file_system_lost_owner_battery.dart';
 import '../platform/native/file_system_copy_battery.dart';
 import '../platform/native/file_system_materialize_name_battery.dart';
 import '../platform/native/file_system_encrypted_one_commit_battery.dart';
+import '../platform/native/file_system_sealed_objects_battery.dart';
 import '../platform/native/file_system_enforce_on_write_battery.dart';
 import '../platform/native/file_system_epoch_battery.dart';
 import '../platform/native/file_system_errors_battery.dart';
@@ -146,6 +147,7 @@ void main() {
   registerFileSystemConformanceTests(windowsStyle: true);
   registerFileSystemDeletePrefixTests();
   registerFileSystemEncryptedOneCommitTests();
+  registerFileSystemSealedObjectsTests();
   registerFileSystemEnforceOnWriteTests();
   registerFileSystemEpochTests();
   registerFileSystemDisposeTests();
