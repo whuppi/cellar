@@ -161,10 +161,10 @@ final class ObjectReads {
     var size = 0;
     for (var i = 0; i < parts.length; i++) {
       size += parts[i].size;
-      if (i < parts.length - 1 && parts[i].size != bodyPartSize) {
+      if (i < parts.length - 1 && parts[i].size != record.partSize) {
         throw CorruptedObjectError(
           key,
-          cause: 'part $i has ${parts[i].size} bytes, not $bodyPartSize',
+          cause: 'part $i has ${parts[i].size} bytes, not ${record.partSize}',
         );
       }
     }
@@ -323,9 +323,10 @@ final class ObjectReads {
           final end = min(start + length, size);
           if (start >= size || end <= start) return Uint8List(0);
           final builder = BytesBuilder(copy: false);
-          for (var n = start ~/ bodyPartSize; n * bodyPartSize < end; n++) {
-            final partStart = n * bodyPartSize;
-            final partEnd = min(partStart + bodyPartSize, size);
+          final partSize = v.record.partSize;
+          for (var n = start ~/ partSize; n * partSize < end; n++) {
+            final partStart = n * partSize;
+            final partEnd = min(partStart + partSize, size);
             final lo = max(start, partStart) - partStart;
             final hi = min(end, partEnd) - partStart;
             if (n >= v.parts.length) {
