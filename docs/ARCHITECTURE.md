@@ -1544,8 +1544,8 @@ put may carry, `conditions` saying whether the record space checks `ifRev` and
 when instances on the store must see each other's readers and fillers. A
 record is read, conditionally written and conditionally deleted by its key
 (`PartRecord`, `listRecords` by key page); a part is put and read by generation
-and index, and the parts of a generation are deleted together (`putPart`,
-`readPart`, `deleteParts`, `listGenerations` by page). `PartStoreBackend` (`lib/src/backends/part_store/part_store_backend.dart`)
+and index, whole or a range of it, and the parts of a generation are deleted
+together (`putPart`, `readPart`, `deleteParts`, `listGenerations` by page). `PartStoreBackend` (`lib/src/backends/part_store/part_store_backend.dart`)
 turns one into a whole `StorageBackend`.
 
 Each object is one record in the record space and the parts of one random
@@ -1590,8 +1590,8 @@ write is filling and no read holds.
   `PreconditionFailedError`.
 - **The proof before a commit.** Over a store without holds, one instance's clear
   or sweep can take the parts another is filling. So there a write of more than
-  one part reads its first part again just before it writes the record, and fails
-  with `WriteError` when that part is gone: a removal takes every part of a
+  one part reads one byte of its first part just before it writes the record, and
+  fails with `WriteError` when that part is gone: a removal takes every part of a
   generation. The time from that read to the record write stays open, since a
   part store has no transaction over the two. Held by
   `test/batteries/part_store_faults_battery.dart`.

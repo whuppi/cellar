@@ -135,8 +135,20 @@ abstract interface class PartStore {
   /// Stores [bytes] as part [index] of [generation], replacing any part there.
   Future<void> putPart(String generation, int index, Uint8List bytes);
 
-  /// The bytes of part [index] of [generation], or null when it is absent.
-  Future<Uint8List?> readPart(String generation, int index);
+  /// The bytes of part [index] of [generation] from [start], [length] of them or
+  /// all that follow when it is null, or null when the part is absent.
+  ///
+  /// A range is answered as far as the part goes: a part that ends inside it gives
+  /// the bytes there are, and one that ends before it gives none, which is an
+  /// empty list and never null. Neither number is ever negative. A store that
+  /// cannot read a range reads the part and cuts it; one that can saves the caller
+  /// the rest of the part, since the engine asks only for the bytes a call needs.
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  });
 
   /// Removes every part of [generation]. A generation with no part is not an
   /// error. It may be called again after a failure.
@@ -150,11 +162,11 @@ abstract interface class PartStore {
   /// instance, or null when this instance sees no other.
   ///
   /// Without holds, a clear or a sweep by one instance can remove the parts of a
-  /// write that another is still filling. So the engine reads the first part of
-  /// an object of more than one part again just before it writes the record, and
-  /// the write fails with `WriteError` when that part is gone. Parts that go
-  /// between that read and the record write are not seen: the record then names
-  /// parts that are missing, and a read of the object throws
+  /// write that another is still filling. So the engine reads one byte of the
+  /// first part of an object of more than one part just before it writes the
+  /// record, and the write fails with `WriteError` when that part is gone. Parts
+  /// that go between that read and the record write are not seen: the record then
+  /// names parts that are missing, and a read of the object throws
   /// `CorruptedObjectError`. For an object of one part, that time runs from the
   /// put of the part.
   ///

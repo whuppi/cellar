@@ -399,12 +399,17 @@ final class _HoldingPartStore extends ForwardingPartStore {
   bool held = false;
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     if (index == 2 && !held && hold != null) {
       held = true;
       await hold!.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 

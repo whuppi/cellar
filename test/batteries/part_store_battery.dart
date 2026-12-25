@@ -81,8 +81,12 @@ final class _CountingPartStore implements PartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) =>
-      _inner.readPart(generation, index);
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) => _inner.readPart(generation, index, start: start, length: length);
 
   @override
   Future<void> deleteParts(String generation) {
@@ -174,12 +178,17 @@ final class _ReadHoldStore extends ForwardingPartStore {
   PartHolds? get holds => withHolds ? memory : null;
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     if (hold != null && index == 1 && !held) {
       held = true;
       await hold!.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 
@@ -229,13 +238,18 @@ final class _SelfCleanupProbe extends ForwardingPartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     _note('readPart $index');
     if (gateRead && index == 0) {
       gateRead = false;
       await readGate.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 
   @override
@@ -429,11 +443,16 @@ final class _FaultingCallStore extends ForwardingPartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) {
     if (failOn == 'readPart') {
       throw const ReadError(_row, cause: 'injected');
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 

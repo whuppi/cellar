@@ -89,9 +89,14 @@ final class SpecCheckedPartStore {
     return _inner.putPart(generation, index, bytes);
   }
 
-  /// The bytes of part [index] of [generation], or null when it is absent.
-  Future<Uint8List?> readPart(String generation, int index) =>
-      _inner.readPart(generation, index);
+  /// The bytes of part [index] of [generation] from [start], or null when it is
+  /// absent; see [PartStore.readPart].
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) => _inner.readPart(generation, index, start: start, length: length);
 
   /// Removes every part of [generation]; see [PartStore.deleteParts].
   Future<void> deleteParts(MayChange leave, String generation) {
