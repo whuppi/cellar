@@ -146,6 +146,22 @@ final class StorePaths {
   static const String _trashFolderName = 'trash';
   static const String _stagingFolderName = 'staging';
 
+  static final RegExp _volumeWrapperName = RegExp(r'^\.v[0-9a-f]{16}$');
+
+  /// Whether [name] is the name of a volume's folder: `.v` and 16 lower-case
+  /// hex digits. A key's name never starts with a dot, so no key's folder is
+  /// one. The name alone makes no volume, see [volumeMarkerOf].
+  static bool isVolumeWrapperName(String name) =>
+      _volumeWrapperName.hasMatch(name);
+
+  /// The file that makes [wrapper] a volume. Its presence is the whole test:
+  /// cellar writes it last, beside the engine's folder, where nothing an engine
+  /// makes by its own path can lie.
+  static String volumeMarkerOf(String wrapper) => '$wrapper/made';
+
+  /// The folder of the engine inside [wrapper].
+  static String volumeDataOf(String wrapper) => '$wrapper/data';
+
   /// The folder of the bucket's volumes.
   String get volumesFolder => '$reservedFolder/$volumesFolderName';
 

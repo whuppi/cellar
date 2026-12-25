@@ -217,10 +217,12 @@ void registerFileSystemVanishTests() {
           await a.capabilities.volumes!.create('db/v') as VolumeDirectory;
       await disk.writeFile('${volume.path}/f', _bytes(4));
       // The first listing of the source is the copy's look at it, the second
-      // is the copy's own; the file goes between that and its copy.
+      // is the copy's own; the file goes between that and its copy. A copy
+      // lists the volume's folder, which holds the engine's.
+      final wrapper = volume.path.substring(0, volume.path.lastIndexOf('/'));
       var listings = 0;
       disk.afterList = (path) async {
-        if (path == volume.path && ++listings == 2) {
+        if (path == wrapper && ++listings == 2) {
           await disk.deleteFile('${volume.path}/f');
         }
       };

@@ -29,7 +29,19 @@ import 'package:cellar/src/contract/volume.dart';
 /// writes into files that are gone when it closes, and a volume copied while
 /// the engine wrote may be damaged. After a delete it writes into files that
 /// are gone when it closes. A volume created later under the old key is never
-/// touched by it. See [move] for a database store.
+/// touched by it, and a folder it makes again at its old path is not a volume.
+/// See [move] for a database store.
+///
+/// On the filesystem the path [create] answers is a folder that cellar made
+/// inside the volume. Use the path you are given; do not keep it across a
+/// move, and do not make it yourself. Cellar deletes later what an engine makes
+/// again at an old path. To restore a volume from your own backup, call [create]
+/// and copy into the path it answers.
+///
+/// For example, on Windows some engines cannot open a path of more than 260
+/// characters. Give such an engine a short key: about 140 characters fit under
+/// a typical application folder, as a guide and not a promise. Cellar itself
+/// opens longer paths.
 ///
 /// What a bucket's settings mean for a volume: its location, its backup flag
 /// and the key prefix apply. Its size limit, eviction, durability, encryption,

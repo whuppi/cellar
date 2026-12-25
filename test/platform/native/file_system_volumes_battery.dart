@@ -202,6 +202,14 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
             expect(fresh.path, isNot(old.path));
             await expectOldPathGone();
             expect(_filesOf(fresh), isEmpty);
+
+            // An engine that makes its folder again makes no volume of it.
+            await File('${old.path}/data-journal').create(recursive: true);
+            expect(await from.create('db/a'), fresh);
+            expect(_filesOf(fresh), isEmpty);
+            await from.delete('db/a');
+            await File('${old.path}/data-journal').create(recursive: true);
+            expect(await from.keys(''), otherBucket ? isEmpty : ['db/b']);
           },
           skip: Platform.isWindows
               ? 'Windows refuses the move while a file is open'
@@ -613,7 +621,10 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           expect(volume.key, 'db/main');
           expect(
             (volume as VolumeDirectory).path,
-            contains(systemPath('/.cellar/volumes/user/u1/db/main/.v')),
+            allOf(
+              contains(systemPath('/.cellar/volumes/user/u1/db/main/.v')),
+              endsWith(systemPath('/data')),
+            ),
           );
           expect(await scoped.volumes.list(), ['db/main']);
           expect(await scoped.volumes.list(prefix: 'db/'), ['db/main']);
