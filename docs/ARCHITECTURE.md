@@ -714,7 +714,7 @@ cellar stores is the caller's to say" of
 | Transaction complete | IndexedDB writes | A returned write, delete, copy or metadata change is stored: the call returns on the transaction's `complete`, and a transaction that aborts fails the call. The transaction's `durability` option is the bucket's level. |
 | Generation tags | IndexedDB parts | A replaced object's stale parts can't mix into a new read: parts are keyed `[key, generation, index]` and the `objects` record naming one generation lands last. See **The IndexedDB record shape**. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `.cellar_tombstone.<random hex>` in the same folder (a rename works while every open handle shares delete access, which cellar's own streamed reads do) and removes the tombstone when possible; the sweep that a backend runs at its first operation retries leftovers. `list`/`head` skip tombstone paths, and a write refuses a key with a segment that contains the tombstone marker, so a tombstone cannot collide with an object written by this version. A streamed read that is open stops neither a delete nor an overwrite on any OS, and reads the object it opened to the end. On Windows a handle without delete sharing that a program opened on the key's own file refuses both: the change is tried again for a second and then fails with a `WriteError`. A shared `materialize` is a hard link, so a program that holds that path stops neither; it only keeps `dispose()` from removing the link, which the sweep removes later. POSIX pays nothing — plain `File.delete()`. |
-| Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. `onNotice` hears of it once per backend, and the backend's answer for the object is a `DamagedObjectInfo`, so a layer above knows that the record is lost and not absent: the encryption layer then lets the object's header decide, and a cellar without encryption over a store with the encryption mark refuses to read the object. An age stamp is not written over such a file, since it would hide the loss. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedObjectError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
+| Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap, and on the filesystem the sidecar is two generations long. See **The filesystem sidecar** below. An unparseable sidecar reads as no metadata and is left where it is; the next write replaces it. `onNotice` hears of it once per backend, and a layer above is told that the record is lost (see **A record that does not describe its body** below): a cellar without encryption over a store with the encryption mark refuses to read such an object. An age stamp is not written over such a file, since it would hide the loss. Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedObjectError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
 | Backup exclusion | iOS and macOS (raw `com.apple.metadata:com_apple_backup_excludeItem` with the value the system's property layer writes; read back through `kCFURLIsExcludedFromBackupKey`) | `BucketConfig(excludeFromBackup: true)` excludes the bucket root; the attribute inherits to everything under it. Applied through the OS seam as the bucket opens and on its first write; a folder cellar excluded carries a mark of its own, so turning `excludeFromBackup` back off takes off that exclusion and no other (an exclusion that is already on the folder when the bucket is opened with `true` becomes cellar's, and a later `false` takes it off; one that cellar has only met at opens with `false` is never touched), and a failed change is named to `onNotice` and retried at the next open, never failing the write. A failed exclusion leaves the folder backed up, and a failed removal leaves it excluded. The bucket's folder is cellar's: the only other party that could exclude it is the app, and it does that through `excludeFromBackup: true`. Where the seam cannot exclude a folder (Android, Linux, Windows; web for every bucket), `onNotice` says so once: Android's no-backup folder (`StorageRoots.noBackup`), when given, is the exclusion instead, and the bucket is placed there with no flag. `excludeFromBackup` lives on `BucketConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent bucket can be backup-excluded; a cache can be backed up). Default `false`: user data lands in iCloud without the dev thinking about it. |
 
 ### The folder chain
@@ -820,8 +820,8 @@ the disk keeps, at most two seconds, and fails when the disk keeps none.
 **The reader** (`head`, `list` and `copy` use it) stats the body, then:
 
 1. no sidecar, or one that is not a JSON object: no content type, no
-   metadata, and nothing deleted (the second is a `DamagedObjectInfo`: no
-   build of 2.0.0 leaves one, a cut under 1.0.0 can);
+   metadata, and nothing deleted (no build of 2.0.0 leaves the second, a cut
+   under 1.0.0 can);
 2. the body matches `previous`'s size and time and not the current
    identity: the previous content type and metadata;
 3. the body matches both and they differ in content type or metadata: when
@@ -829,6 +829,36 @@ the disk keeps, at most two seconds, and fails when the disk keeps none.
    current one if neither does;
 4. anything else, a body that matches neither included: the current
    content type and metadata.
+
+**A record that does not describe its body.** 1.0.0 stored a body and then its
+sidecar, with nothing that joins the two, so a write of 1.0.0 that was
+interrupted leaves a body with no sidecar, or with the sidecar of the object
+before it. 2.0.0 joins them: its sidecar has the mark `v` and names the size and
+the time of its body. A record describes its body when it names one of the size
+the body has. Every other record does not: there is no sidecar, it does not
+parse, it has no mark, or it names another size. The backend then answers an
+`UnboundObjectInfo`, and the encryption layer looks at the object's first bytes:
+a header that the encryptor accepts means an encrypted object, anything else a
+plain one, whatever the record says. One record keeps its word: a marked one that
+says encrypted, over bytes with no header, since the bytes may be a cut
+ciphertext. That is a `CorruptedObjectError`.
+
+- **The time is not asked, only the size.** The etag's test asks both (see
+  [Etags and conditions](#etags-and-conditions)). A restore from a backup keeps
+  sizes, and many tools do not keep times: of 700 objects, none kept its time
+  through `rsync -a` or a `ustar` archive on macOS. With the time in this test,
+  every object of a restored store would cost a header read, and a plain object
+  whose bytes begin like a ciphertext would be taken for one. What it gives up: a
+  marked record over another body of exactly the same stored size is believed.
+- **The cost.** `head` and a listing with information read the header's bytes of
+  each such object, until it is written again. The read calls have those bytes
+  already, except `readRange`. An object that 2.0.0 wrote costs nothing.
+- **Nothing is settled at the upgrade.** The names rung has no encryptor, a
+  rewritten sidecar would change an etag by cellar's own work, and a 1.0.0 build
+  that writes afterwards makes such objects again.
+- **`onNotice` hears once per backend** when such a record says one thing about
+  encryption and the bytes another: it is an earlier object's, and so may its
+  content type and metadata be.
 
 **The writer** (`write`, `writeStream`, `copy`) fills
 and flushes a body temp, then commits a sidecar describing both outcomes
@@ -2010,6 +2040,7 @@ law for every converter.
 
 - **The rev.** A change of the body, the content type or the metadata takes a new rev, on every backend; a stamp keeps it. Held by `test/batteries/rev_law_battery.dart`. So no derived field depends on `agedFrom`, and a `cellar.` metadata name is bound to the body or to nothing, never to the record: a decorator cannot see the inner rev before the commit.
 - **The counter.** The commit counter moves on every change of a truth and never goes down. A clear raises it and keeps it. A stamp, a part and a leftover count nothing. The sites that count none are listed in `test/guards/counts_guard_test.dart`.
+- **A later major of the encryption layer.** A later major that changes how a record says an object is encrypted also raises the major of the store's own format mark, so a build that cannot read the encryption mark cannot open the store.
 - **A later minor.** A file a live instance holds lives under `locks/` or the owners folder. Only a `volumes/` row names a resource outside the database. A new value in a known field is a format number. A fact needed to read stored bytes is a `cellar.` metadata name or a new format, never a carried record field.
 
 ### The walls

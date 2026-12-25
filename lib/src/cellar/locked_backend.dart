@@ -116,7 +116,7 @@ final class LockedBackend extends ForwardingBackend
 
   /// Throws when the record of [info] cannot be read.
   static void _refuseDamaged(ObjectInfo info) {
-    if (info is! DamagedObjectInfo) return;
+    if (info is! UnboundObjectInfo || !info.damaged) return;
     throw CorruptedMetadataError(
       info.key,
       cause:

@@ -217,7 +217,23 @@ final class ObjectPairs {
       sidecarListed: sidecarListed,
     );
     if (damaged) _tellOfDamage(key);
-    return (damaged ? DamagedObjectInfo.new : ObjectInfo.new)(
+    final etag = etagOf(stat, entry, sidecarModified);
+    // The record is of this body when it names one of this size. The time is
+    // not asked: a restore from a backup keeps sizes and may not keep times.
+    if (entry.body?.size == stat.size) {
+      return ObjectInfo(
+        key: key,
+        size: stat.size,
+        storedBytes: stat.size,
+        contentType: entry.contentType,
+        metadata: entry.metadata,
+        lastModified: stat.modified.toUtc(),
+        encrypted: false,
+        etag: etag,
+        agedFrom: entry.agedFrom,
+      );
+    }
+    return UnboundObjectInfo(
       key: key,
       size: stat.size,
       storedBytes: stat.size,
@@ -225,8 +241,31 @@ final class ObjectPairs {
       metadata: entry.metadata,
       lastModified: stat.modified.toUtc(),
       encrypted: false,
-      etag: etagOf(stat, entry, sidecarModified),
+      etag: etag,
       agedFrom: entry.agedFrom,
+      damaged: damaged,
+      namesAnotherBody: entry.body != null,
+      tellStale: () => _tellOfStale(key),
+    );
+  }
+
+  /// Whether [_tellOfStale] has told.
+  bool _toldOfStale = false;
+
+  /// Tells `onNotice`, once per instance, that the metadata of [key] is an
+  /// earlier object's.
+  void _tellOfStale(String key) {
+    final notice = _context.onNotice;
+    if (_toldOfStale || notice == null) return;
+    _toldOfStale = true;
+    tell(
+      () => notice(
+        'cellar: the metadata of "$key" in the bucket at '
+        '${_context.os.systemPath(_context.baseDir)} was written for an '
+        'earlier object (a write by an earlier build was interrupted): its '
+        "content type and metadata may be that object's, until the key is "
+        'written again. Other objects may be in the same state',
+      ),
     );
   }
 

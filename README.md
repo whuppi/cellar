@@ -527,7 +527,8 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 ```
 
 - cellar encrypts an object in chunks. So `readStream` and `readRange` work on an encrypted object too.
-- If your resolver has no key, a read throws `EncryptionKeyMissingError`. But a cellar that you open without `encryption:` returns the encrypted bytes, with no error.
+- If your resolver has no key, a read throws `EncryptionKeyMissingError`. Once a 2.0.0 cellar with encryption has opened a bucket, a cellar without encryption cannot read that bucket's encrypted objects by mistake: the read throws `EncryptionKeyMissingError`.
+- A cellar opened without `encryption:` cannot look at bytes. For an object with no metadata file it hands out the stored bytes; in a store that 1.0.0 wrote, that can be an encrypted object whose write was interrupted.
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
 - The [example](https://pub.dev/packages/cellar/example) has a complete `ObjectEncryptor`. Its cipher is not secure. It only shows how the class works.
 

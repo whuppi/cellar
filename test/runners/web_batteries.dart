@@ -33,6 +33,7 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
+import '../batteries/header_read_battery.dart';
 import '../batteries/locked_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
@@ -253,6 +254,7 @@ void runWebBatteries() {
   runCellarBattery();
   runEncryptionMarkClearBattery();
   registerLockedTests();
+  runHeaderReadBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();
   runChangesBattery();
@@ -308,6 +310,10 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runHeaderReadBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_header_reads_${dbCounter++}'),
+  );
   runKeyLengthBattery(
     'IndexedDbBackend',
     () async => keyLengthStackOf(

@@ -71,7 +71,8 @@ final class PlaintextFiles {
             'hand one out',
       );
     }
-    final info = await _seen.head(key);
+    // The stored bytes are handed out whatever the record says of them.
+    final info = await (decrypt ? _seen.head(key) : _inner.head(key));
     if (info == null) throw ObjectNotFoundError(key);
 
     final isEncrypted = isEncryptedRecord(info.metadata, _opening.storeBorn);

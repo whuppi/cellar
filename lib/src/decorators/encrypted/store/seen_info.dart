@@ -9,6 +9,8 @@ import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart';
 import 'package:cellar/src/format/record_check.dart' show buildRecord;
+import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
+    show encryptedName1_0;
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptedObjectMetadata2_0;
 import 'package:cellar/src/rules/metadata_validation.dart';
@@ -36,34 +38,89 @@ final class SeenInfo {
   static const int _headAttempts = 4;
 
   /// The inner backend's record of [key], or null when there is no object: what
-  /// every step of the layer judges the object by.
-  ///
-  /// A record the store holds and cannot read says nothing, so the bytes decide,
-  /// as they did for the build whose power cut can leave such a record: an
-  /// object that begins with a header the encryptor accepts is given the name
-  /// that says it is encrypted. A plain object that happens to begin with one is
-  /// then taken for encrypted, and its read fails. The etag and the bytes are of
-  /// one version.
+  /// every step of the layer judges the object by. A record that does not
+  /// describe its body is judged by the bytes ([judged]), with one read of the
+  /// header's length; the etag and the bytes are of one version.
   Future<ObjectInfo?> head(String key) async {
     for (var attempt = 0; attempt < _headAttempts; attempt++) {
       final info = await _inner.head(key);
-      if (info is! DamagedObjectInfo) return info;
-      final Uint8List first;
+      if (info is! UnboundObjectInfo) return info;
+      final seen = await judgedByHeader(info);
+      if (seen != null) return seen;
+    }
+    throw ReadError(key, cause: 'the object kept being replaced');
+  }
+
+  /// [info] judged by the header it reads, or null when the key holds another
+  /// version by then.
+  Future<ObjectInfo?> judgedByHeader(UnboundObjectInfo info) async {
+    var first = Uint8List(0);
+    if (info.size >= _encryptor.headerSize) {
       try {
         first = await _inner.readRange(
-          key,
+          info.key,
           start: 0,
           length: _encryptor.headerSize,
         );
       } on ObjectNotFoundError {
-        continue;
+        return null;
       }
-      if ((await _inner.head(key))?.etag != info.etag) continue;
-      return _encryptor.isEncrypted(first)
-          ? info.copyWith(metadata: const {metaEncrypted: 'true'})
-          : info;
+      if ((await _inner.head(info.key))?.etag != info.etag) return null;
     }
-    throw ReadError(key, cause: 'the object kept being replaced');
+    return judged(info, first);
+  }
+
+  /// [info], whose record does not describe its body, as the [first] bytes of
+  /// that body show it: bytes that begin with a header the encryptor accepts are
+  /// an encrypted object, any others a plain one, whatever the record says. A
+  /// plain object that happens to begin with a header is then taken for
+  /// encrypted, and its read fails.
+  ///
+  /// The answer's metadata holds the caller's names of the record, and the
+  /// layer's as the bytes give them: the plaintext size comes from the header
+  /// and the stored length. Only the question whether a header and nothing more
+  /// is an empty object is answered by the record.
+  ///
+  /// One record keeps its word over bytes with no header: one that names a body
+  /// of another size and says that body is encrypted. The bytes may be what is
+  /// left of the ciphertext, so the object stays an encrypted one, and its read
+  /// is the damage it is.
+  ObjectInfo judged(UnboundObjectInfo info, Uint8List first) {
+    // The bare names count whatever the store's birth: an earlier build writes
+    // them into a store of this one too.
+    final said = isEncryptedRecord(info.metadata, 1);
+    final caller = callerMetadata(info.metadata, 1, allCellarNames: false);
+    final encrypted =
+        first.length >= _encryptor.headerSize && _encryptor.isEncrypted(first);
+    if (!encrypted && info.namesAnotherBody && isEncrypted(info)) {
+      return info.copyWith(recordStands: true);
+    }
+    if (encrypted != said &&
+        (info.contentType != null || info.metadata.isNotEmpty)) {
+      info.tellStale?.call();
+    }
+    final standsInStore =
+        isEncryptedRecord(info.metadata, _storeBorn()) == encrypted;
+    if (!encrypted) {
+      return info.copyWith(
+        metadata: {
+          ...caller,
+          if (caller.containsKey(encryptedName1_0)) metaEncrypted: 'false',
+        },
+        recordStands: standsInStore,
+      );
+    }
+    final named = namedOriginalSize(info.metadata, 1);
+    final size = _geometryOf(
+      info.key,
+      first,
+      storedSize: info.size,
+      namesEmpty: _namedSizeOf(info, 1, strict: false) == 0,
+    ).originalSize;
+    return info.copyWith(
+      metadata: {...caller, metaEncrypted: 'true', metaOriginalSize: '$size'},
+      recordStands: standsInStore && (named == null || named == '$size'),
+    );
   }
 
   /// Whether [info] is an encrypted object, by its record.
@@ -115,8 +172,10 @@ final class SeenInfo {
   /// it names neither. A chunk size over a stored length shorter than its own
   /// framing throws [CorruptedObjectError] when [strict], and names nothing
   /// otherwise.
-  int? _namedSize(ObjectInfo info, {required bool strict}) {
-    final storeBorn = _storeBorn();
+  int? _namedSize(ObjectInfo info, {required bool strict}) =>
+      _namedSizeOf(info, _storeBorn(), strict: strict);
+
+  int? _namedSizeOf(ObjectInfo info, int storeBorn, {required bool strict}) {
     final size = namedOriginalSize(info.metadata, storeBorn);
     final chunk = info.metadata[metaEncryptionChunkSize];
     final named = namedEncryptedGeometrySize(
@@ -217,10 +276,32 @@ final class SeenInfo {
       start: 0,
       length: _encryptor.headerSize,
     );
+    return _geometryOf(
+      key,
+      headerBytes,
+      storedSize: info.size,
+      namesEmpty: namesEmpty(info),
+    );
+  }
+
+  /// [geometry] of an object of [storedSize] bytes from its [headerBytes].
+  ({
+    int originalSize,
+    int chunkCount,
+    int chunkSize,
+    int headerSize,
+    Uint8List nonce,
+  })
+  _geometryOf(
+    String key,
+    Uint8List headerBytes, {
+    required int storedSize,
+    required bool namesEmpty,
+  }) {
     final header = _encryptor.parseHeader(headerBytes);
     if (header.originalSize == 0 &&
-        info.size <= header.headerSize &&
-        !namesEmpty(info)) {
+        storedSize <= header.headerSize &&
+        !namesEmpty) {
       throw CorruptedObjectError(key, cause: cutToHeader);
     }
     final geometry = resolveEncryptedGeometry(
@@ -228,7 +309,7 @@ final class SeenInfo {
       headerChunkSize: header.chunkSize,
       headerChunkCount: header.chunkCount,
       headerSize: header.headerSize,
-      storedSize: info.size,
+      storedSize: storedSize,
       macSize: _encryptor.chunkMacSize,
     );
     if (geometry == null) {

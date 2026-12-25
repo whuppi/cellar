@@ -1,0 +1,489 @@
+/// Which objects of the file system the encryption layer judges by their
+/// record and which by their bytes, what that costs, and what a restore that
+/// loses file times changes. The stores of 1.0.0 are the ones the released
+/// package made (test/fixtures/cut_1_0_0).
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
+    show fileSystemBackendWithSeams;
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
+    show chunkedBackendUpgradeDrained;
+import 'package:test/test.dart';
+
+import '../../../tool/compat/api_2/encryptor.dart';
+import '../../harness/committed_chunked_store.dart';
+import '../../harness/fake_encryptor.dart';
+import '../../harness/header_reads.dart';
+import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
+import '../../harness/volatile_file_system.dart';
+
+Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
+
+const _encryptor = TestObjectEncryptorV2();
+final _secret = _bytes('the secret text');
+
+/// Copies the folder [from] to [to], which it makes, with new file times.
+void _copyFolder(String from, String to) {
+  Directory(to).createSync(recursive: true);
+  for (final entry in Directory(from).listSync()) {
+    final name = entry.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+    if (entry is Directory) {
+      _copyFolder(entry.path, '$to/$name');
+    } else {
+      File('$to/$name').writeAsBytesSync((entry as File).readAsBytesSync());
+    }
+  }
+}
+
+void registerRecordOfBodyTests() {
+  late String base;
+
+  setUp(() async {
+    final folder = await makeTempDir('cellar_record_');
+    addTearDown(() => folder.delete(recursive: true));
+    base = folder.path;
+  });
+
+  /// The bucket folder of a fresh copy of the 1.0.0 store [state].
+  String laid(String state) {
+    final folder = '$base/$state';
+    _copyFolder('test/fixtures/cut_1_0_0/$state', folder);
+    return folder;
+  }
+
+  Future<({Cellar cellar, HeaderReads reads, List<String> notices})> opened(
+    StorageBackend Function(void Function(String) onNotice) make,
+  ) async {
+    final notices = <String>[];
+    final reads = HeaderReads(make(notices.add), _encryptor.headerSize);
+    final cellar = Cellar.withBackends(
+      {'main': reads},
+      defaultBucket: 'main',
+      encryption: const CellarEncryption(
+        encryptor: _encryptor,
+        keyResolver: FixedKeyResolver('key'),
+      ),
+    );
+    await cellar.open();
+    addTearDown(cellar.dispose);
+    addTearDown(reads.inner.dispose);
+    reads.count = 0;
+    return (cellar: cellar, reads: reads, notices: notices);
+  }
+
+  Future<({Cellar cellar, HeaderReads reads, List<String> notices})> openedAt(
+    String folder,
+  ) => opened((notice) => FileSystemBackend(folder, onNotice: notice));
+
+  List<String> stale(List<String> notices) => [
+    for (final notice in notices)
+      if (notice.contains('earlier object')) notice,
+  ];
+
+  group('a record 1.0.0 left with another body', () {
+    test('new ciphertext under the old plain record is told once', () async {
+      final at = await openedAt(laid('stale'));
+
+      expect(await at.cellar.read('secret'), _secret);
+      final info = (await at.cellar.head('secret'))!;
+      await at.cellar.list('');
+
+      // The old record's content type stays: 1.0.0 stored no other.
+      expect(info.contentType, 'a/b');
+      expect(stale(at.notices), hasLength(1));
+      expect(stale(at.notices).single, contains('"secret"'));
+    });
+
+    test('a plain body under the old encrypted record shows none of its '
+        'names, and is told once', () async {
+      final at = await openedAt(laid('rev'));
+
+      expect(await at.cellar.read('secret'), _bytes('plain now'));
+      expect((await at.cellar.head('secret'))!.metadata, isEmpty);
+      expect((await at.cellar.list('')).single.metadata, isEmpty);
+      expect(stale(at.notices), hasLength(1));
+    });
+
+    test('a body with no metadata file is no earlier object\'s', () async {
+      final at = await openedAt(laid('write-kill'));
+
+      expect(await at.cellar.read('secret'), _secret);
+      await at.cellar.head('secret');
+
+      expect(stale(at.notices), isEmpty);
+    });
+
+    for (final state in ['write-kill', 'stale']) {
+      test('a metadata change settles the object ($state)', () async {
+        final folder = laid(state);
+        final at = await openedAt(folder);
+        await at.cellar.replaceMetadata('secret', metadata: {'m': '1'});
+
+        at.reads.count = 0;
+        final info = (await at.cellar.head('secret'))!;
+
+        expect(at.reads.count, 0);
+        expect(info.encrypted, isTrue);
+        expect(info.size, _secret.length);
+        expect(info.metadata, {'m': '1'});
+        expect(await at.cellar.read('secret'), _secret);
+        final record = jsonDecode(
+          File('$folder/secret.meta.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect(record['v'], 1);
+        expect((record['metadata']! as Map)['cellar.encrypted'], 'true');
+        expect((record['metadata']! as Map)['cellar.originalSize'], '15');
+      });
+    }
+
+    test('an old size is never used: new ciphertext under the record of an '
+        'older encrypted object', () async {
+      // What a kill leaves of an encrypted write over an encrypted object.
+      final folder = laid('write-kill');
+      File('$folder/secret.meta.json').writeAsStringSync(
+        '{"contentType":null,'
+        '"metadata":{"encrypted":"true","originalSize":"3"}}',
+      );
+      final at = await openedAt(folder);
+
+      expect((await at.cellar.head('secret'))!.size, _secret.length);
+      expect((await at.cellar.list('')).single.size, _secret.length);
+      await at.cellar.move('secret', 'moved');
+      expect((await at.cellar.head('moved'))!.size, _secret.length);
+      expect(await at.cellar.read('moved'), _secret);
+    });
+  });
+
+  group('whole objects of 1.0.0', () {
+    const encrypted = {
+      'enc',
+      'enc_meta',
+      'enc_stream',
+      'empty',
+      'empty_stream',
+    };
+    Uint8List content(String key) => key.startsWith('empty')
+        ? Uint8List(0)
+        : key.startsWith('enc')
+        ? _secret
+        : _bytes('plain bytes');
+    const keys = [...encrypted, 'plain', 'plain_meta'];
+
+    Future<void> expectWhole(Cellar cellar, String key, {String? as}) async {
+      final at = as ?? key;
+      expect(await cellar.read(at), content(key), reason: at);
+      final streamed = BytesBuilder();
+      await cellar.readStream(at).forEach(streamed.add);
+      expect(streamed.takeBytes(), content(key), reason: at);
+      final info = (await cellar.head(at))!;
+      expect(info.encrypted, encrypted.contains(key), reason: at);
+      expect(info.size, content(key).length, reason: at);
+      final typed = key.endsWith('_meta');
+      expect(info.contentType, typed ? 'a/b' : null, reason: at);
+      expect(info.metadata, typed ? {'m': '1'} : isEmpty, reason: at);
+    }
+
+    test('read, copy and move as before, with no notice', () async {
+      final at = await openedAt(laid('whole'));
+      for (final key in keys) {
+        await expectWhole(at.cellar, key);
+        await at.cellar.copy(key, 'copy_$key');
+        await expectWhole(at.cellar, key, as: 'copy_$key');
+        await at.cellar.move(key, 'move_$key');
+        await expectWhole(at.cellar, key, as: 'move_$key');
+        expect(await at.cellar.exists(key), isFalse);
+      }
+      expect(stale(at.notices), isEmpty);
+    });
+
+    test('head and a listing cost one header read for each, until it is '
+        'written', () async {
+      final at = await openedAt(laid('whole'));
+      for (final key in keys) {
+        at.reads.count = 0;
+        await at.cellar.head(key);
+        // A body shorter than a header is plain without a look.
+        expect(at.reads.count, encrypted.contains(key) ? 1 : 0, reason: key);
+      }
+      at.reads.count = 0;
+      await at.cellar.list('');
+      expect(at.reads.count, encrypted.length);
+
+      await at.cellar.write('enc', _secret);
+      at.reads.count = 0;
+      await at.cellar.head('enc');
+      expect(at.reads.count, 0);
+    });
+
+    test('an empty object that is a header and nothing more is empty while a '
+        'record names it so', () async {
+      final folder = laid('headerAlone');
+      final at = await openedAt(folder);
+      for (final key in ['empty', 'empty_stream']) {
+        expect(await at.cellar.read(key), isEmpty);
+        expect(await at.cellar.readStream(key).toList(), isEmpty);
+        expect((await at.cellar.head(key))!.size, 0);
+        expect((await at.cellar.head(key))!.encrypted, isTrue);
+      }
+
+      File('$folder/empty.meta.json').deleteSync();
+      File('$folder/empty_stream.meta.json').writeAsStringSync('{"conte');
+      final corrupt = throwsA(isA<CorruptedObjectError>());
+      for (final key in ['empty', 'empty_stream']) {
+        await expectLater(at.cellar.read(key), corrupt);
+        await expectLater(at.cellar.readStream(key).toList(), corrupt);
+        await expectLater(at.cellar.head(key), corrupt);
+      }
+    });
+
+    test('an encrypted object that 1.0.0 writes into a store of this build is '
+        'decrypted', () async {
+      final at = await openedAt(laid('later'));
+      for (final (key, content) in [
+        ('new', _bytes('of this build')),
+        ('secret', _secret),
+      ]) {
+        expect(await at.cellar.read(key), content);
+        expect((await at.cellar.head(key))!.encrypted, isTrue);
+        expect((await at.cellar.head(key))!.size, content.length);
+        expect((await at.cellar.head(key))!.metadata, isEmpty);
+      }
+      await at.cellar.move('secret', 'moved');
+      expect(await at.cellar.read('moved'), _secret);
+      expect((await at.cellar.head('moved'))!.encrypted, isTrue);
+    });
+  });
+
+  test('the old objects of a chunk store cost no header read', () async {
+    final folder = await committedBucket('chunkedEncrypted', 303);
+    final store = FileSystemBackend(folder);
+    addTearDown(store.dispose);
+    final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
+    addTearDown(upgrade.dispose);
+    final reads = HeaderReads(upgrade, _encryptor.headerSize);
+    final layer = EncryptedBackend(
+      inner: reads,
+      encryptor: _encryptor,
+      keyResolver: const FixedKeyResolver('key'),
+    );
+    Future<int> headsAndList() async {
+      final page = await layer.listPage('', limit: 1000, withInfo: true);
+      var encrypted = 0;
+      for (final entry in page.entries) {
+        final info = await layer.head(entry.key);
+        if (info?.encrypted ?? false) encrypted++;
+      }
+      return encrypted;
+    }
+
+    expect(await headsAndList(), greaterThan(0));
+    await chunkedBackendUpgradeDrained(upgrade);
+    expect(await headsAndList(), greaterThan(0));
+    expect(reads.count, 0);
+  }, timeout: t(60));
+
+  group('without encryption, over a store with a mark', () {
+    test('a body of 1.0.0 with no metadata file is handed out as it is '
+        'stored', () async {
+      final folder = laid('write-kill');
+      await (await openedAt(folder)).cellar.dispose();
+      final cellar = Cellar.withBackends({
+        'main': FileSystemBackend(folder),
+      }, defaultBucket: 'main');
+      await cellar.open();
+      addTearDown(cellar.dispose);
+
+      // No encryptor, so nothing here can tell: the README names the case.
+      expect(
+        await cellar.read('secret'),
+        File('$folder/secret').readAsBytesSync(),
+      );
+    });
+
+    test('a whole record of 1.0.0 that says encrypted is refused', () async {
+      final folder = laid('whole');
+      await (await openedAt(folder)).cellar.dispose();
+      final cellar = Cellar.withBackends({
+        'main': FileSystemBackend(folder),
+      }, defaultBucket: 'main');
+      await cellar.open();
+      addTearDown(cellar.dispose);
+
+      await expectLater(
+        cellar.read('enc'),
+        throwsA(isA<EncryptionKeyMissingError>()),
+      );
+      expect(await cellar.read('plain'), _bytes('plain bytes'));
+    });
+  });
+
+  group('a store of this build whose file times were lost', () {
+    /// `enc` encrypted, `like` a plain object that begins like a ciphertext, and
+    /// `cut` an encrypted object whose bytes are then replaced by as many that
+    /// hold no header.
+    Future<Uint8List> seed(StorageBackend raw) async {
+      final layer = EncryptedBackend(
+        inner: raw,
+        encryptor: _encryptor,
+        keyResolver: const FixedKeyResolver('key'),
+      );
+      final like = await _encryptor.encryptBytes(_bytes('not ours'), 'other');
+      await layer.write('enc', _secret);
+      await layer.write('enc_stream', _secret);
+      await layer.write('like', like, const WriteOptions(encrypt: false));
+      await layer.write('cut', _secret);
+      return like;
+    }
+
+    Future<void> expectAsBefore(
+      ({Cellar cellar, HeaderReads reads, List<String> notices}) at,
+      Uint8List like,
+    ) async {
+      for (final key in ['enc', 'enc_stream', 'like', 'cut']) {
+        await at.cellar.head(key);
+      }
+      await at.cellar.list('');
+      expect(at.reads.count, 0);
+      expect(await at.cellar.read('enc'), _secret);
+      expect(await at.cellar.read('enc_stream'), _secret);
+      expect((await at.cellar.head('enc'))!.encrypted, isTrue);
+      expect(await at.cellar.read('like'), like);
+      expect((await at.cellar.head('like'))!.encrypted, isFalse);
+      await expectLater(
+        at.cellar.read('cut'),
+        throwsA(isA<CorruptedObjectError>()),
+      );
+      expect(stale(at.notices), isEmpty);
+    }
+
+    test('is judged by its records (a disk that changes every time)', () async {
+      final disk = VolatileFileSystem();
+      const root = '/store';
+      final first = fileSystemBackendWithSeams(root, os: disk);
+      final like = await seed(first);
+      await first.dispose();
+      final size = (await disk.statFile('$root/cut'))!.size;
+      await disk.writeFile('$root/cut', Uint8List(size));
+      await for (final entry in disk.listFolder(root, recursive: true)) {
+        if (entry.isFile) {
+          await disk.setModified(entry.path, DateTime.utc(2031, 1, 1));
+        }
+      }
+
+      await expectAsBefore(
+        await opened(
+          (notice) =>
+              fileSystemBackendWithSeams(root, os: disk, onNotice: notice),
+        ),
+        like,
+      );
+    });
+
+    test('is judged by its records (a real copy)', () async {
+      final first = FileSystemBackend('$base/first');
+      final like = await seed(first);
+      await first.dispose();
+      final cut = File('$base/first/cut');
+      cut.writeAsBytesSync(Uint8List(cut.lengthSync()));
+      _copyFolder('$base/first', '$base/restored');
+
+      await expectAsBefore(await openedAt('$base/restored'), like);
+    });
+
+    for (final restored in [false, true]) {
+      test('a ciphertext cut below its header is damage, never a plain object '
+          '(${restored ? 'restored' : 'in place'})', () async {
+        final first = FileSystemBackend('$base/first');
+        await seed(first);
+        await first.dispose();
+        final cut = File('$base/first/enc');
+        cut.writeAsBytesSync(cut.readAsBytesSync().sublist(0, 9));
+        if (restored) _copyFolder('$base/first', '$base/restored');
+
+        final at = await openedAt('$base/${restored ? 'restored' : 'first'}');
+        final corrupt = throwsA(isA<CorruptedObjectError>());
+        await expectLater(at.cellar.read('enc'), corrupt);
+        await expectLater(at.cellar.readStream('enc').toList(), corrupt);
+        await expectLater(
+          at.cellar.readRange('enc', start: 0, length: 4),
+          corrupt,
+        );
+        expect((await at.cellar.head('enc'))!.encrypted, isTrue);
+      });
+    }
+
+    test('a record over another body of exactly the same stored size is '
+        'believed', () async {
+      // What the rule gives up: a size that is equal tells nothing, and the
+      // time cannot be asked, since a restore changes it. An interrupted write
+      // of an earlier build over an object of this one is caught by its size,
+      // unless it stores exactly as many bytes.
+      final raw = FileSystemBackend('$base/first');
+      final cipher = await _encryptor.encryptBytes(_secret, 'key');
+      await raw.write('k', Uint8List(cipher.length));
+      await raw.dispose();
+      final file = File('$base/first/k');
+      file.writeAsBytesSync(cipher);
+
+      final at = await openedAt('$base/first');
+      expect(await at.cellar.read('k'), cipher);
+      expect((await at.cellar.head('k'))!.encrypted, isFalse);
+
+      file.writeAsBytesSync(await _encryptor.encryptBytes(_bytes('x'), 'key'));
+      expect(await at.cellar.read('k'), _bytes('x'));
+    });
+
+    test('has new etags, and keeps its ages, checksums and metadata', () async {
+      final first = FileSystemBackend('$base/first', checksum: true);
+      await first.write(
+        'k',
+        _secret,
+        WriteOptions(metadata: const {'m': '1'}, agedFrom: DateTime.utc(2020)),
+      );
+      final before = (await first.head('k'))!;
+      await first.dispose();
+      _copyFolder('$base/first', '$base/restored');
+
+      final restored = FileSystemBackend('$base/restored', checksum: true);
+      addTearDown(restored.dispose);
+      final after = (await restored.head('k'))!;
+      expect(before.etag, startsWith('r'));
+      expect(after.etag, isNot(before.etag));
+      expect(after.etag, isNot(startsWith('r')));
+      expect(after.metadata, {'m': '1'});
+      expect(after.agedFrom, DateTime.utc(2020));
+      expect(after.lastModified, isNot(before.lastModified));
+
+      // An etag kept from before no longer holds; the one it has now does.
+      await expectLater(
+        restored.write('k', _secret, WriteOptions(ifMatch: before.etag)),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+      expect(
+        await restored.capabilities.verifier!.verify('k'),
+        VerifyOutcome.verified,
+      );
+      final file = File('$base/restored/k');
+      final damaged = file.readAsBytesSync()..[0] ^= 1;
+      file.writeAsBytesSync(damaged);
+      await expectLater(
+        restored.capabilities.verifier!.verify('k'),
+        throwsA(isA<CorruptedObjectError>()),
+      );
+      file.writeAsBytesSync(_secret);
+      await restored.write(
+        'k',
+        _secret,
+        WriteOptions(ifMatch: (await restored.head('k'))!.etag),
+      );
+      expect((await restored.head('k'))!.etag, startsWith('r'));
+    });
+  });
+}
