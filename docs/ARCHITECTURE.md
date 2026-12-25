@@ -2765,12 +2765,12 @@ store and `PartStoreBackend` and passed through by the encryption layer and
 `ForwardingBackend`) and `ageStamps` (an `AgeStamper`, which writes an object's
 age stamp ([The facade](#the-facade)), offered by the filesystem backend, the
 raw IndexedDB store and the part-store engine and passed through by the
-encryption layer and `ForwardingBackend`) and `clearer` (a `StoreClearer`,
+encryption layer) and `clearer` (a `StoreClearer`,
 `clear()`, which removes every object and the whole reserved space, strangers
 included, leaving an empty store a fresh open treats as new: offered by the
-filesystem backend, `IndexedDbBackend` and `PartStoreBackend`, passed through by
-`ForwardingBackend`, and by the encryption layer whose clearer also clears its
-own mark). The value is fixed for the life of the backend and built once, in its
+filesystem backend, `IndexedDbBackend` and `PartStoreBackend`, and by the
+encryption layer, whose clearer clears the inner store and writes the layer's own
+mark again). The value is fixed for the life of the backend and built once, in its
 constructor.
 
 `storeAccess` (a `StoreAccessReporter`, `lib/src/contract/store_access.dart`)
@@ -2815,7 +2815,7 @@ null for the rest of the table below.
 | `FileSystemBackend` (web stub) | null | null | null | false | false | null | null | null | null | null | null | null | null | null |
 | `IndexedDbBackend` | a host of its own | itself: records of a new generation, written time kept | its own reports | true | false | itself | itself | itself | its own: a `BrowserPersistence` over `navigator.storage` | itself | itself | itself | itself: a Web Lock per key and space; null where the page has no lock manager | its own |
 | `PartStoreBackend` | null | itself: the destination's record, no part copied | its own reports | the store's `conditions` | false | null | itself | null | null | itself | itself when `conditions`, else null | itself | null | null |
-| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | itself when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and its own mark | the inner backend's | the inner backend's |
+| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | itself when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and writes its own mark again | the inner backend's | the inner backend's |
 | `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | the inner backend's | the inner backend's | null, likewise | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise | null, likewise | the inner backend's |
 | `InMemoryBackend` (test helper) | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | false | null | null | null | null | null | itself | null | null | null |
 
@@ -2836,10 +2836,12 @@ generations; a crash before that step leaves the source whole and an orphan
 generation that the sweep removes, and after it the destination only. In a
 part-store engine a move writes the destination record naming the same parts
 generation and deletes the source record, copying no part. A move of a
-sealed object is the same move, with a new grant in the record that it writes.
-A move that writes new bytes (an object that 1.0.0 encrypted, or a sealed one
-over a mover that cannot rewrite metadata) takes a new `lastModified`; it keeps
-the object's age, as every move does.
+sealed object is the same move, with a new grant in the record that it writes,
+so it keeps the time too. Two moves of an encrypted object write it anew at its
+new place, and its time is then the move's: one over a store whose mover cannot
+rewrite a record within its move, as an application's own backend may be, and
+one of an object that 1.0.0 encrypted. The move of a plain object keeps the time
+over every mover, and every move keeps the object's age.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
 offers one, and copies then deletes the source when not; both go through the
@@ -2860,8 +2862,10 @@ object's bytes with another's metadata; a missing source throws
 `ObjectNotFoundError` naming it and changes nothing; the key rule of a write
 applies to the destination, and a refused move leaves the source as it was.
 `EncryptedBackend` opens the source's grant, seals the data key again for the
-destination, and hands both to the inner mover in one commit
-(`MetadataRewritingMover`), so the body is never opened. A place with no wrapping
+destination, and the store's own move writes the new grant inside its commit
+(`MetadataRewritingMover`, which every store of cellar's own offers), so no body
+is opened. Over any other mover the layer copies the stored bytes beside the new
+grant and then deletes the source. A place with no wrapping
 key throws `EncryptionKeyMissingError`, and nothing moves. A `copy` writes the
 stored bytes beside a grant of its own in the same way. A plain object is the
 inner backend's move, and an object that 1.0.0 encrypted is sealed at the

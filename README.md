@@ -609,7 +609,7 @@ await for (final object in cellar.walk('', withInfo: true)) {
 }
 ```
 
-- A copy writes the stored bytes again and does not decrypt them. The object starts a new age. A move onto the same key does nothing, so use `copy`.
+- A copy writes the stored bytes again and does not decrypt them. The object starts a new age. Use `copy` here: a move onto the same key leaves the object with its old key.
 - Run it for each bucket, with a cellar that has no `keyPrefix`. When it finds nothing more, and no other device or tab writes with the old key, you can delete that key. A backup from before the change still needs it.
 - A person who has the old key and an old copy of your files can still read that copy.
 
