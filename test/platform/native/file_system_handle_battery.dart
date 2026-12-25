@@ -152,15 +152,13 @@ void registerFileSystemHandleTests() {
       await cellar.open();
       addTearDown(cellar.dispose);
       await cellar.write('old', bytes('0123456789'));
-      File('${dir.path}/cache/old').setLastModifiedSync(DateTime.utc(2020));
-      await cellar.write('new', bytes('abcdefghij'));
       final handle = fileOf(await cellar.materialize('old'));
       addTearDown(handle.dispose);
 
-      await cellar.runLifecycle();
+      await cellar.shrinkTo(0);
 
       expect(evictionErrors, isEmpty, reason: 'the pass reported an error');
-      expect(await cellar.listKeys(''), ['new']);
+      expect(await cellar.listKeys(''), isEmpty);
       expect(await File(handle.path).readAsBytes(), bytes('0123456789'));
     });
 

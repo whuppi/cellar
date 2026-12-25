@@ -108,8 +108,16 @@ class BucketLedger {
   /// that a use of it started, or at its registration.
   Duration sweptAt = Duration.zero;
 
-  /// Whether a sweep of the bucket's leftovers runs now.
-  bool sweeping = false;
+  /// The sweep of the bucket's leftovers that runs now, or null.
+  Future<void>? sweeping;
+
+  /// The last age stamp a write of this bucket was given in this run, which
+  /// the next stamp is later than. Not saved.
+  DateTime? lastStamp;
+
+  /// The saved record is of a higher version than this build's: the bucket
+  /// runs without saved state, and saves none.
+  bool newerRecord = false;
 
   /// The stored bytes of the bucket when they are known exactly, else null.
   int? known;
