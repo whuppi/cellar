@@ -21,6 +21,7 @@ import 'package:cellar/src/format/mark_law.dart'
     show gateRefusal, mayRead, mayWrite;
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemClockLayout2_0;
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_hash.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 
@@ -395,14 +396,12 @@ final class CommitGate {
   void noticeMissingLocks() {
     if (_context.os.lockSupported || _noticed) return;
     _noticed = true;
-    try {
-      _context.onNotice?.call(
+    tell(
+      () => _context.onNotice?.call(
         'The filesystem of ${_context.os.systemPath(_context.baseDir)} has no file locks: other processes or '
         'isolates that write to it are not coordinated with this one.',
-      );
-    } catch (_) {
-      // A notice is told, never a reason to fail a write.
-    }
+      ),
+    );
   }
 
   /// Takes the stripe lock of [key] without waiting and answers its release,

@@ -276,7 +276,8 @@ void runIndexedDbTwoInstancesBattery() {
         expect(await throwing.read('k'), Uint8List(10));
         await throwing.dispose();
       }, (error, stack) => heard.add(error));
-      expect(heard, [isA<StateError>()]);
+      expect(heard, everyElement(isA<StateError>()));
+      expect(heard, hasLength(notices.length));
     });
 
     test(

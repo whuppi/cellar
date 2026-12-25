@@ -20,6 +20,7 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
@@ -630,7 +631,7 @@ final class ObjectCommit {
                 await sink.add(chunk);
                 crc?.add(chunk);
                 bytesWritten += chunk.length;
-                options.onProgress?.call(bytesWritten, null);
+                tell(() => options.onProgress?.call(bytesWritten, null));
               }
               await sink.close();
             } catch (error, stack) {

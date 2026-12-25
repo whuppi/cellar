@@ -131,7 +131,8 @@ final class Cellar {
   /// constructor. A held store is waited for by the `heldStoreWait` of the
   /// caller's own backend, such as `IndexedDbBackend(heldStoreWait:)`. A
   /// notice a backend sends goes to the backend's own `onNotice`, given when
-  /// you build it.
+  /// you build it. A throw of either goes once to the zone's uncaught-error
+  /// handler and fails nothing.
   ///
   /// `Cellar.dispose` does not dispose a backend you passed in. Dispose the
   /// cellar first, then each backend you built, a wrapper before the backend
