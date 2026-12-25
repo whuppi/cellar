@@ -115,9 +115,9 @@ final class GenerationHolds {
       } on StorageError catch (error) {
         await release();
         throw rekeyed(error, key);
-      } on Object {
+      } on Object catch (error, stack) {
         await release();
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
       if (again != null && again.generation == rec.generation) {
         return (rec: again, release: release);

@@ -126,6 +126,17 @@ void refuseNewerPartStoreMark({required int version, required String key}) {
   }
 }
 
+/// The refusal of a store whose mark names a minor this build may not use or
+/// change: [readable] is true when the build may still read the store.
+IncompatibleStoreError refusePartStoreMinor({required bool readable}) =>
+    IncompatibleStoreError(
+      key: partStoreFormatMarkKey,
+      found: partStoreFormatVersion,
+      opensOldest: 1,
+      opensNewest: partStoreFormatVersion,
+      readable: readable,
+    );
+
 /// Refuses a record whose version is newer than this build knows.
 void refuseNewerPartStoreRecord(String key, Object? version) {
   if (version is int && version > partStoreFormatVersion) {

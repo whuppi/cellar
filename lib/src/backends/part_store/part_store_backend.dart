@@ -39,7 +39,7 @@ export 'format/part_store_format.dart';
 /// record; the parts of the generation it named are removed afterwards, or by
 /// the sweep. A move writes the destination's record and deletes the source's,
 /// and copies no part.
-class PartStoreBackend
+final class PartStoreBackend
     with DisposeGuard
     implements
         StorageBackend,

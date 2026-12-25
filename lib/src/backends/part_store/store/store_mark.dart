@@ -74,11 +74,5 @@ final class StoreMark {
   }
 
   IncompatibleStoreError _refusal({required bool readable}) =>
-      IncompatibleStoreError(
-        key: partStoreFormatMarkKey,
-        found: partStoreFormatVersion,
-        opensOldest: 1,
-        opensNewest: partStoreFormatVersion,
-        readable: readable,
-      );
+      refusePartStoreMinor(readable: readable);
 }

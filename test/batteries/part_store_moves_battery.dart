@@ -97,7 +97,9 @@ void registerPartStoreMovesBattery() {
       final controller = StreamController<List<int>>();
       final pending = filler.writeStream('k', controller.stream);
       controller.add(_bytes(_partSize));
-      await pumpEventQueue(times: 200);
+      for (var i = 0; i < 200; i++) {
+        await Future<void>.value();
+      }
       expect(store.partGenerations, hasLength(1));
       final now = DateTime.now().toUtc();
       await sweeper.capabilities.leftovers!.sweep(
