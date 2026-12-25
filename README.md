@@ -674,6 +674,26 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 - An upgrade from 1.0.0 has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object with the key `data.meta.json` cannot be read after the upgrade.
 - The last row is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
 
+### What a later 2.x may change
+
+A later 2.x release can add:
+
+- methods, optional parameters and capabilities
+- error types under `StorageError`
+- values to an enum, and subtypes where the documentation of the type says so
+- checks to the test kit
+- notices
+
+It can also change the words of a notice or of an error message.
+
+So handle `StorageError` itself after the types you name, let a `switch` over a cellar enum take a value it does not name, and never read the text of a notice or of an error in code.
+
+A later 2.x release never does these:
+
+- It does not delete or rename anything public. A name that will go is marked as deprecated first, and stays until the next major version.
+- It does not add a member to an interface that you implement, or a parameter to a function that you pass.
+- It does not lose a store. A store that any earlier release wrote opens in every later 2.x release.
+
 ---
 
 ## On the web
@@ -788,6 +808,8 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 <!-- support:end readme -->
 
 On Android and iOS, use [`cellar_flutter`](https://github.com/whuppi/cellar_flutter): only the app itself can ask Android for its folders. [SUPPORT.md](docs/SUPPORT.md) lists every browser and every architecture.
+
+The floor of a platform can rise in a minor release, when Flutter, Dart or the maker of a browser stops its support for the old one. The changelog names it. Your stores do not change.
 
 ---
 

@@ -404,7 +404,9 @@ promised range.
 3. `call-above-floor` means a promised browser or system does not have the
    call. Choose one: do without the call; detect it and take another path,
    then state that as an entry of `exceptions` with the reason; or raise
-   the floor, which is a breaking change of what the README promises.
+   the floor. A minor version may do that only when Flutter, Dart or the
+   browser's maker no longer supports the old one (README, Where it runs),
+   and the changelog names it. Any other raise is a major version.
 4. A browser name the code reads as text has no type, so `names` says what
    it is, once.
 5. A system symbol the table of the shared CI lacks
