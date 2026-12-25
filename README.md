@@ -541,11 +541,12 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - Test your `ObjectEncryptor` with `ObjectEncryptorConformance` from `package:cellar/testing.dart` before you store anything with it. Give it your encryptor and two encryption keys.
 - The example's `ObjectEncryptor` passes this check, but its cipher is a toy and not secure. The check finds a wrong format. It cannot find a weak cipher.
 
-**What encryption protects.** cellar gives each object to your encryptor in chunks, and an encrypted object stays encrypted when you copy or move it. Use an encryptor with a sound cipher that also passes the check. Then a person who can read your stored files cannot read the bytes of an object. And a person who can change the files cannot change, reorder or mix the chunks of an object unseen: a read that needs a wrong chunk fails.
+**What encryption protects.** cellar gives each object to your encryptor in chunks, and an encrypted object stays encrypted when you copy or move it. Use an encryptor with a sound cipher that also passes the check. Then a person who can read your stored files cannot read the bytes of an object. And a person who can change the files cannot change, cut, reorder or mix the chunks of an object unseen: a read that needs a wrong or missing chunk fails.
 
 **What encryption does not protect.** cellar encrypts the bytes of an object and nothing else. These limits matter when another person or program can read or change your stored files:
 
-- The key name, the content type, the metadata and the size are stored as plain text, and nothing detects a change of them. The size from `head` and `list` can then be wrong, and an object can read as empty.
+- The key name, the content type, the metadata and the size are stored as plain text. `head` and `list` decrypt nothing. They work out the size from the metadata and the stored length, so a person who changes those can make them show a wrong size. A read finds that: it fails if the stored length and the size do not fit.
+- If an encrypted object lost its end, a read that reaches the end fails. A `readRange` of an earlier part can still give you that part.
 - A person can replace an encrypted object with plain bytes. `read` returns those bytes, with no error.
 - An encrypted object is not tied to its key name. If your resolver gives two objects the same encryption key, a person can put the encrypted bytes of one in the place of the other. `read` returns the wrong object, with no error.
 - A person can put back an older version of an object.

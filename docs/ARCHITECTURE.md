@@ -913,11 +913,23 @@ ciphertext. That is a `CorruptedObjectError`.
   is an earlier object's: a ciphertext under a record that says plain, or plain
   bytes under one that names a plaintext of another size. Its content type and
   metadata may be that object's.
-- **A header and nothing more** is an empty object when the record names a
-  plaintext of no bytes, or when it is a 1.0.0 record with the bare `encrypted`
-  and no size: 1.0.0 stored a streamed object's ciphertext first and its size in
-  a second commit. With no record, a damaged one or another size it is a cut
-  ciphertext, a `CorruptedObjectError`.
+- **A header and nothing more** is decided by the store's birth. This build
+  stores none, so in a store born at 2 it is a cut ciphertext, a
+  `CorruptedObjectError`. In a store born at 1, and under a 1.0.0 record, it is
+  an empty object when the record says encrypted and names the size 0, or neither
+  a size nor a chunk size: 1.0.0 stored a streamed object's ciphertext first and
+  its size in a second commit. The names may be the bare ones or `cellar.` ones,
+  since a metadata change writes them anew over the old bytes. With no record, a
+  damaged one or another size it is a cut ciphertext.
+- **A size that the stored length does not give is damage.** No 1.0.0 ciphertext
+  marks its last chunk, so one that was cut between two chunks decrypts without
+  an error. The layer compares three sizes: the one that follows from the stored
+  length and the chunk size, the header's when it is above 0, and the record's.
+  Two that differ are a `CorruptedObjectError` for every read, `copy` and `move`.
+  A record that does not describe its body may be an earlier object's, so its
+  size counts only where the bytes end between two chunks and are fewer than it
+  names. `head` and a listing read no header where the record names a size; they
+  refuse only a stored length with no room for it.
 
 **1.0.0's bare `encrypted` is a claim, on every backend.** 1.0.0 copied and moved
 encrypted objects into places that do not encrypt, stored them plain and kept
@@ -927,9 +939,12 @@ filesystem sidecar, an IndexedDB row or a chunk manifest, before the upgrade and
 after it.
 
 - **The sizes decide first, with no read.** The bare `originalSize` is the length
-  of the plaintext, and a ciphertext is longer by its header at least. An object
-  of exactly that size is plain. A longer one is taken as the name says. (A
-  record that does not describe its body asks the bytes there too.)
+  of the plaintext, and a ciphertext is longer by a header and a MAC at least. An
+  object of exactly that size is plain. One with room for both is taken as the
+  name says. (A record that does not describe its body asks the bytes there too.)
+  A ciphertext cut to exactly that length is told by its header, which names that
+  size too: every call that hands out bytes looks, with one header read for
+  `readRange`, `copy` and `move`. `head` and a listing do not.
 - **The bytes decide the rest:** a claim with no size, or with a larger one than
   the object, costs `head` one read of the header's length.
 - **A read finds out anyway:** it has the first bytes, and a claim over bytes with
@@ -3665,7 +3680,8 @@ whom the resolver answers an encryption key. The layer's own hidden
 mark (`.cellar-state-encrypted`, `lib/src/rules/key_validation.dart`) is left
 out of listings, stored totals and reports. A version 1.0.0 leftover in the
 bucket, a decrypted temp under the reserved marker with the source
-`decrypt-fresh`, is removed by the encryption layer's opening step
+`decrypt-fresh`, or with no metadata at all when a kill came before its metadata
+file, is removed by the encryption layer's opening step
 (`lib/src/decorators/encrypted/format/encrypted_ladder.dart`, through the frozen
 reader `format/from_1/encrypted_from_1_leftovers.dart`), which also clears the
 plaintext store once and writes the mark; later opens find the mark and walk

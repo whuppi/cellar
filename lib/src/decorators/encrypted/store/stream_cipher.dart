@@ -140,14 +140,10 @@ final class StreamCipher {
       );
     }
     if (header.chunkSize > ObjectEncryptor.maxChunkSize) {
-      throw WriteError(key, cause: _overLargestChunk(header.chunkSize));
+      throw WriteError(key, cause: overLargestChunk(header.chunkSize));
     }
     return header;
   }
-
-  String _overLargestChunk(int chunkSize) =>
-      'the header names a chunk size of $chunkSize bytes, above the largest '
-      'one, ObjectEncryptor.maxChunkSize (${ObjectEncryptor.maxChunkSize})';
 
   /// The bytes of [encrypted] up to and including its header, which may come
   /// in any number of events and together with data.
@@ -244,15 +240,7 @@ final class StreamCipher {
       final header = _encryptor.parseHeader(
         Uint8List.sublistView(buffer, 0, headerSize),
       );
-      if (header.chunkSize <= 0) {
-        throw InvalidHeaderError(key, cause: 'the chunk size is zero');
-      }
-      if (header.chunkSize > ObjectEncryptor.maxChunkSize) {
-        throw CorruptedObjectError(
-          key,
-          cause: _overLargestChunk(header.chunkSize),
-        );
-      }
+      checkChunkSize(key, header);
       final unit = header.chunkSize + _encryptor.chunkMacSize;
       // An object of an earlier version may have a longer header than the
       // encryptor names; its own size says where the first chunk begins.

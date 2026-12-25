@@ -47,29 +47,47 @@ final class EncryptedReads {
       var info = await _inner.head(key);
       if (info == null) throw ObjectNotFoundError(key);
       final raw = await _inner.read(key);
-      info = _seen.judgedBySizes(info) ?? _seen.judged(info, raw);
-      final recorded = _recorded(info);
-      // The record and the first bytes agree on a plain object without a
-      // header and on an encrypted one with it: nothing more is read.
-      if (recorded == _encryptor.isEncrypted(raw)) {
-        return recorded ? _decryptWhole(key, info, raw) : raw;
+      Object? damage;
+      StackTrace? damageStack;
+      try {
+        info = _seen.judgedBySizes(info) ?? _seen.judged(info, raw);
+        final recorded = _recorded(info);
+        // The record and the first bytes agree on a plain object without a
+        // header and on an encrypted one with it: nothing more is read.
+        if (recorded == _encryptor.isEncrypted(raw)) {
+          return recorded ? await _decryptWhole(key, info, raw) : raw;
+        }
+      } on StorageError catch (error, stack) {
+        damage = error;
+        damageStack = stack;
       }
       // They disagree: the object was replaced between the head and the body,
-      // or it is a plain object that begins like a ciphertext. The head again
-      // tells which: a new version starts the read over.
-      final after = await _inner.head(key);
-      if (after == null || after.etag != info.etag) {
+      // it is damaged, or it is a plain object that begins like a ciphertext.
+      // The head again tells which: a new version starts the read over.
+      if (await _changedSince(info!)) {
         if (attempt >= _replaceAttempts) {
           throw ReadError(key, cause: 'the object kept being replaced');
         }
         continue;
       }
-      if (!recorded || _seen.claims(info)) return raw;
+      if (damage != null) Error.throwWithStackTrace(damage, damageStack!);
+      if (!_recorded(info) || _seen.claims(info)) return raw;
       throw CorruptedObjectError(
         key,
         cause: 'the record says encrypted, and the bytes have no header',
       );
     }
+  }
+
+  /// Whether the key of [info] holds another version by now. The identity of a
+  /// version is its etag. A time and a size only stand in for it on a backend
+  /// that keeps no etags.
+  Future<bool> _changedSince(ObjectInfo info) async {
+    final now = await _inner.head(info.key);
+    if (now == null) return true;
+    return info.etag != null && now.etag != null
+        ? now.etag != info.etag
+        : now.size != info.size || now.lastModified != info.lastModified;
   }
 
   /// How many times a read starts over when its object is replaced under it:
@@ -91,12 +109,19 @@ final class EncryptedReads {
       throw CorruptedObjectError(key, cause: cutToHeader);
     }
 
+    final size = _seen.geometryIn(info, _headerOf(raw)).originalSize;
+    void checkSize(int read) {
+      if (read != size) throw _otherLength(key, size, read);
+    }
+
     // A streaming write leaves a provisional header (originalSize == 0); the
     // true size is not in the header. decryptBytes trusts only the header, so
     // for provisional headers cut the bytes already read into chunks the way
     // [readStream] does, without a second read of the inner object.
     if (_encryptor.parseHeader(raw).originalSize > 0) {
-      return _encryptor.decryptBytes(raw, encKey);
+      final plain = await _encryptor.decryptBytes(raw, encKey);
+      checkSize(plain.length);
+      return plain;
     }
     final builder = BytesBuilder(copy: false);
     await for (final chunk in _cipher.decrypting(
@@ -107,6 +132,7 @@ final class EncryptedReads {
     )) {
       builder.add(chunk);
     }
+    checkSize(builder.length);
     return builder.takeBytes();
   }
 
@@ -147,32 +173,39 @@ final class EncryptedReads {
         }
       }
 
+      var recorded = false;
+      var agree = false;
+      int? size;
+      Object? damage;
+      StackTrace? damageStack;
       try {
         info = _seen.judgedBySizes(info) ?? _seen.judged(info, first);
+        recorded = _recorded(info);
+        agree = recorded == _encryptor.isEncrypted(first);
+        if (recorded && agree && first.length >= _encryptor.headerSize) {
+          size = _seen.geometryIn(info, _headerOf(first)).originalSize;
+        }
+      } on StorageError catch (error, stack) {
+        damage = error;
+        damageStack = stack;
       } on Object catch (error, stack) {
         await pieces.cancel();
         Error.throwWithStackTrace(error, stack);
       }
-      final recorded = _recorded(info);
-      final namesEmpty = _seen.namesEmpty(info);
-      if (recorded == _encryptor.isEncrypted(first)) {
-        yield* recorded
-            ? _cipher.decrypting(
-                key,
-                whole(),
-                recorded: true,
-                namesEmpty: namesEmpty,
-              )
-            : whole();
+      if (agree && damage == null) {
+        yield* recorded ? _decrypted(info!, whole(), size) : whole();
         return;
       }
-      final after = await _inner.head(key);
-      if (after == null || after.etag != info.etag) {
+      if (await _changedSince(info!)) {
         await pieces.cancel();
         if (attempt >= _replaceAttempts) {
           throw ReadError(key, cause: 'the object kept being replaced');
         }
         continue;
+      }
+      if (damage != null) {
+        await pieces.cancel();
+        Error.throwWithStackTrace(damage, damageStack!);
       }
       if (!recorded || _seen.claims(info)) {
         yield* whole();
@@ -184,6 +217,37 @@ final class EncryptedReads {
         cause: 'the record says encrypted, and the bytes have no header',
       );
     }
+  }
+
+  Uint8List _headerOf(Uint8List first) =>
+      Uint8List.sublistView(first, 0, _encryptor.headerSize);
+
+  CorruptedObjectError _otherLength(String key, int size, int read) =>
+      CorruptedObjectError(
+        key,
+        cause: 'the object holds $size bytes, and the read gave $read',
+      );
+
+  /// The plaintext of the encrypted object [info] from its bytes [source]. A
+  /// stream that ends at another length than [size] is damage, unless the key
+  /// holds another version by then.
+  Stream<List<int>> _decrypted(
+    ObjectInfo info,
+    Stream<List<int>> source,
+    int? size,
+  ) async* {
+    var read = 0;
+    await for (final piece in _cipher.decrypting(
+      info.key,
+      source,
+      recorded: true,
+      namesEmpty: _seen.namesEmpty(info),
+    )) {
+      read += piece.length;
+      yield piece;
+    }
+    if (size == null || read == size || await _changedSince(info)) return;
+    throw _otherLength(info.key, size, read);
   }
 
   /// How many times [readRange] starts over when the object changes under it.
@@ -211,15 +275,7 @@ final class EncryptedReads {
         failure = error;
         failureStack = stack;
       }
-      final after = await _inner.head(key);
-      // The identity of a version is its etag. A time and a size only stand in
-      // for it on a backend that keeps no etags.
-      final unchanged =
-          after != null &&
-          (before.etag != null && after.etag != null
-              ? after.etag == before.etag
-              : after.size == before.size &&
-                    after.lastModified == before.lastModified);
+      final unchanged = !await _changedSince(before);
       if (failure == null) {
         if (unchanged) return result!;
         continue;
@@ -284,16 +340,7 @@ final class EncryptedReads {
     }
 
     final g = await _seen.geometry(key, info);
-    // A start at or past the end answers no bytes, and no chunk of the body is
-    // read or decrypted for it.
-    if (start >= g.originalSize) return Uint8List(0);
-
-    // Chunk-aware range read — only decrypt overlapping chunks
-    final firstChunk = start ~/ g.chunkSize;
-    final lastChunk = (start + length - 1) ~/ g.chunkSize;
-
-    final buffer = BytesBuilder(copy: false);
-    for (var i = firstChunk; i <= lastChunk && i < g.chunkCount; i++) {
+    Future<Uint8List> chunk(int i) async {
       final isLastChunk = i == g.chunkCount - 1;
       final dataSize = isLastChunk
           ? g.originalSize - (i * g.chunkSize)
@@ -308,14 +355,32 @@ final class EncryptedReads {
         length: chunkTotalSize,
       );
 
-      final decrypted = await _encryptor.decryptChunk(
+      return _encryptor.decryptChunk(
         chunkData,
         encKey,
         g.nonce,
         i,
         isFinalChunk: isLastChunk,
       );
-      buffer.add(decrypted);
+    }
+
+    // A start at or past the end answers no bytes. Where the end is follows from
+    // the stored length, which nothing has verified, so the chunk that ends
+    // there must say that it is the last one: an object cut between two chunks
+    // would answer no bytes for the ones it lost. An object that is its header
+    // alone has no chunk.
+    if (start >= g.originalSize) {
+      if (length > 0 && info.size > g.headerSize) await chunk(g.chunkCount - 1);
+      return Uint8List(0);
+    }
+
+    // Chunk-aware range read — only decrypt overlapping chunks
+    final firstChunk = start ~/ g.chunkSize;
+    final lastChunk = (start + length - 1) ~/ g.chunkSize;
+
+    final buffer = BytesBuilder(copy: false);
+    for (var i = firstChunk; i <= lastChunk && i < g.chunkCount; i++) {
+      buffer.add(await chunk(i));
     }
 
     // Slice to the exact requested range. Clamp the end so an over-length
@@ -344,7 +409,7 @@ final class EncryptedReads {
     checkNotDisposed();
     await _opening.ready(key);
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
-      final before = await _seen.head(key);
+      final before = await _seen.head(key, ask: false);
       if (before == null) return null;
       if (!_seen.needsHeader(before)) return _seen.of(before);
       final seen = await _seen.seenInfoOf(before);
@@ -420,7 +485,7 @@ final class EncryptedReads {
     final listed = entry.info;
     if (listed == null) return entry;
     try {
-      final settled = _seen.judgedBySizes(listed);
+      final settled = _seen.judgedBySizes(listed, ask: false);
       if (settled == null) {
         final judged = await _seen.judgedByHeader(listed);
         if (judged != null) {

@@ -243,6 +243,7 @@ void main() {
   registerBucketPlaceTests();
   registerLockedFilesTests();
   registerCut100Tests();
+  registerShortened100Tests();
   registerRecordOfBodyTests();
   registerTransferredFileTests();
   registerKeyLengthFileSystemTests();
