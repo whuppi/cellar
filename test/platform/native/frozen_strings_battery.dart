@@ -16,9 +16,9 @@ import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/forwarding_part_store.dart';
 
 /// Every string cellar persists, pinned.
@@ -211,11 +211,7 @@ void registerFrozenStringsTests() {
 
     test('the encrypted sidecar carries encrypted and originalSize', () async {
       final inner = InMemoryBackend();
-      final encrypted = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const _FixedKey(),
-      );
+      final encrypted = encryptedOver(inner);
       addTearDown(encrypted.dispose);
 
       await encrypted.write('secret', Uint8List.fromList([9, 9, 9, 9]));
@@ -359,14 +355,4 @@ String _read(String relativePath) {
   }
   // A checkout on Windows may end the lines in another way.
   return file.readAsStringSync().replaceAll('\r\n', '\n');
-}
-
-class _FixedKey implements EncryptionKeyResolver {
-  const _FixedKey();
-
-  @override
-  Future<Object?> resolveKey(String storageKey) async => 'k';
-
-  @override
-  void clearCache() {}
 }

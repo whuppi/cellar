@@ -1,7 +1,7 @@
 /// A cellar over the folder `path`, holding the form that replaces the removed
 /// `Cellar.atPath` in the native tests: a [FileSystemBackend] per bucket under
 /// `path/<bucket>`, and for an encrypted bucket an [EncryptedBackend] whose
-/// `plaintextMaterializer` is `path/.cellar-plaintext/<bucket>`.
+/// `plaintextStore` is `path/.cellar-plaintext/<bucket>`.
 ///
 /// A cellar does not dispose the backends its caller built (ruling 10). The
 /// helper builds them, so it records them, and [DisposeAtPath.disposeWithBackends]
@@ -63,7 +63,7 @@ Cellar cellarAtPath(
           );
     final lifecycle = config.lifecycle;
     if (lifecycle != null) lifecycles[bucket] = lifecycle;
-    if (encryption != null) {
+    if (encryption != null && config.encryptionMode != EncryptionMode.none) {
       final plaintext = FileSystemBackend(
         '$path/.cellar-plaintext/$bucket',
         excludeFromBackup: true,
@@ -71,10 +71,10 @@ Cellar cellarAtPath(
       );
       final wrapper = EncryptedBackend(
         inner: raw,
-        encryptor: encryption.encryptor,
-        keyResolver: encryption.keyResolver,
-        encryptByDefault: encryption.encryptByDefault,
-        plaintextMaterializer: plaintext,
+        bucket: bucket,
+        encryption: encryption,
+        mode: config.encryptionMode,
+        plaintextStore: plaintext,
       );
       built.addAll([wrapper, raw, plaintext]);
       backends[bucket] = wrapper;

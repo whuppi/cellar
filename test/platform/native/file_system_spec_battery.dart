@@ -16,7 +16,7 @@ import 'package:cellar/src/format/specs/file_system/format_2_0.dart';
 import 'package:test/test.dart';
 
 import '../../format/store_validator.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 
 /// The fields of [layout] that hold a constant, as their bytes must read.
 List<String> _layoutProblems(
@@ -184,11 +184,7 @@ void registerFileSystemSpecTests() {
       final root = await Directory.systemTemp.createTemp('cellar_spec_enc_');
       addTearDown(() => root.delete(recursive: true));
       final inner = FileSystemBackend(root.path);
-      final layer = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('key'),
-      );
+      final layer = encryptedOver(inner);
       await layer.write('k', Uint8List.fromList([1, 2, 3]));
       await layer.dispose();
       await inner.dispose();
