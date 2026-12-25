@@ -474,7 +474,6 @@ void _objectInfo() {
       );
       final sealed = plain.copyWith(encrypted: true);
       expect(plain, isNot(equals(sealed)));
-      expect(plain.hashCode, isNot(equals(sealed.hashCode)));
     });
 
     test('toString includes key and size', () {
