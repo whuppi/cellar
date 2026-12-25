@@ -51,7 +51,7 @@ final class EncryptedReads {
       // The record and the first bytes agree on a plain object without a
       // header and on an encrypted one with it: nothing more is read.
       if (recorded == _encryptor.isEncrypted(raw)) {
-        return recorded ? _decryptWhole(key, raw) : raw;
+        return recorded ? _decryptWhole(key, info, raw) : raw;
       }
       // They disagree: the object was replaced between the head and the body,
       // or it is a plain object that begins like a ciphertext. The head again
@@ -75,8 +75,12 @@ final class EncryptedReads {
   /// the first attempt and three more.
   static const int _replaceAttempts = 4;
 
-  /// The plaintext of [raw], an encrypted object's whole body.
-  Future<Uint8List> _decryptWhole(String key, Uint8List raw) async {
+  /// The plaintext of [raw], the whole body of the encrypted object [info].
+  Future<Uint8List> _decryptWhole(
+    String key,
+    ObjectInfo info,
+    Uint8List raw,
+  ) async {
     final encKey = await _keyResolver?.resolveKey(key);
     // The object is encrypted but no key resolved. Returning the ciphertext
     // here would hand a caller raw encrypted bytes as if they were plaintext —
@@ -95,6 +99,7 @@ final class EncryptedReads {
       key,
       Stream.value(raw),
       recorded: true,
+      namesEmpty: _seen.namesEmpty(info),
     )) {
       builder.add(chunk);
     }
@@ -141,7 +146,12 @@ final class EncryptedReads {
 
       if (recorded == _encryptor.isEncrypted(first)) {
         yield* recorded
-            ? _cipher.decrypting(key, whole(), recorded: true)
+            ? _cipher.decrypting(
+                key,
+                whole(),
+                recorded: true,
+                namesEmpty: _seen.namesEmpty(info),
+              )
             : whole();
         return;
       }

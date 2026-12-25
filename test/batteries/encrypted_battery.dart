@@ -65,6 +65,57 @@ final class _RefillsItsBuffer extends ForwardingBackend {
   }
 }
 
+/// The bytes 0, 1, 2 ... of [length].
+Uint8List seqBytes(int length) =>
+    Uint8List.fromList(List.generate(length, (i) => i));
+
+/// Cuts the stored object `k` to the header, its names kept.
+Future<void> _cutToHeader(InMemoryBackend inner) async {
+  final stored = (await inner.head('k'))!;
+  await inner.write(
+    'k',
+    Uint8List.sublistView(await inner.read('k'), 0, FakeEncryptor().headerSize),
+    WriteOptions(metadata: stored.metadata),
+  );
+}
+
+/// A [FakeEncryptor] of 4-byte chunks that writes an empty object as one empty
+/// final chunk, or, without [framesEmpty], as its header alone.
+final class _EmptyFraming extends FakeEncryptor {
+  _EmptyFraming({required this.framesEmpty}) : super(streamChunkSize: 4);
+
+  final bool framesEmpty;
+
+  @override
+  Future<Uint8List> encryptBytes(
+    Uint8List plaintext,
+    Object key, {
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
+  }) async {
+    final framed = await super.encryptBytes(plaintext, key);
+    if (framesEmpty || plaintext.isNotEmpty) return framed;
+    return Uint8List.sublistView(framed, 0, headerSize);
+  }
+
+  @override
+  Stream<List<int>> encryptStream(
+    Stream<List<int>> plaintext,
+    Object key, {
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
+  }) async* {
+    var plainBytes = 0;
+    final counted = plaintext.map((piece) {
+      plainBytes += piece.length;
+      return piece;
+    });
+    var header = true;
+    await for (final piece in super.encryptStream(counted, key)) {
+      if (header || framesEmpty || plainBytes > 0) yield piece;
+      header = false;
+    }
+  }
+}
+
 /// A store whose first [readRange] runs [_replace] before it reads: the
 /// object is replaced between a listing's first look at it and its header read.
 final class _ReplacesOnFirstRange extends ForwardingBackend {
@@ -719,6 +770,83 @@ void runEncryptedBattery() {
         throwsA(isA<StorageError>()),
       );
     });
+  });
+
+  group('a ciphertext cut to its header, and an empty object', () {
+    for (final framesEmpty in [true, false]) {
+      final kind = framesEmpty
+          ? 'an encryptor that frames an empty object'
+          : 'an encryptor that does not frame an empty object';
+      late InMemoryBackend inner;
+      late EncryptedBackend enc;
+
+      setUp(() {
+        inner = InMemoryBackend();
+        enc = EncryptedBackend(
+          inner: inner,
+          encryptor: _EmptyFraming(framesEmpty: framesEmpty),
+          keyResolver: const FixedKeyResolver('k'),
+        );
+      });
+
+      final reads = <String, Future<Object?> Function()>{
+        'read': () => enc.read('k'),
+        'readStream': () => enc.readStream('k').toList(),
+        'readRange': () => enc.readRange('k', start: 0, length: 4),
+      };
+
+      test('$kind: a streamed object cut to its header is corrupt for every '
+          'read, as for head', () async {
+        await enc.writeStream('k', Stream.value(seqBytes(12)));
+        await _cutToHeader(inner);
+        final corrupt = throwsA(isA<CorruptedObjectError>());
+        await expectLater(enc.head('k'), corrupt);
+        for (final MapEntry(key: name, value: read) in reads.entries) {
+          await expectLater(read(), corrupt, reason: name);
+        }
+      });
+
+      test(
+        '$kind: a buffered object cut to its header fails every read',
+        () async {
+          await enc.write('k', seqBytes(12));
+          await _cutToHeader(inner);
+          for (final MapEntry(key: name, value: read) in reads.entries) {
+            await expectLater(
+              read(),
+              throwsA(isA<StorageError>()),
+              reason: name,
+            );
+          }
+        },
+      );
+
+      test('$kind: an object of no bytes reads as empty, written whole or as a '
+          'stream', () async {
+        final writes = <String, Future<void> Function()>{
+          'write': () => enc.write('k', Uint8List(0)),
+          'writeStream of no event': () =>
+              enc.writeStream('k', const Stream.empty()),
+          'writeStream of an empty event': () =>
+              enc.writeStream('k', Stream.value(const [])),
+        };
+        for (final MapEntry(key: name, value: write) in writes.entries) {
+          await write();
+          expect((await enc.head('k'))!.size, 0, reason: name);
+          expect(await enc.read('k'), isEmpty, reason: name);
+          expect(
+            (await enc.readStream('k').toList()).expand((piece) => piece),
+            isEmpty,
+            reason: name,
+          );
+          expect(
+            await enc.readRange('k', start: 0, length: 4),
+            isEmpty,
+            reason: name,
+          );
+        }
+      });
+    }
   });
 
   group('the names of cellar that a layer above keeps', () {

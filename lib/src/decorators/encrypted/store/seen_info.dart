@@ -14,6 +14,9 @@ import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
 import 'package:cellar/src/rules/metadata_validation.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
+/// The cause of the error of a ciphertext with no whole final chunk.
+const String cutToHeader = 'ciphertext shorter than its own framing';
+
 /// What a caller sees of a stored object: its own metadata and the plaintext
 /// size.
 final class SeenInfo {
@@ -37,6 +40,11 @@ final class SeenInfo {
   /// encrypted object whose metadata names no size.
   bool needsHeader(ObjectInfo info) =>
       isEncrypted(info) && _namedSize(info, strict: true) == null;
+
+  /// Whether the metadata of the encrypted object [info] names a plaintext of
+  /// no bytes. Only such an object may end at its header: with no size named, a
+  /// header alone is a ciphertext that was cut.
+  bool namesEmpty(ObjectInfo info) => _namedSize(info, strict: false) == 0;
 
   /// The information of the version [listed] describes, its plaintext size read
   /// from the header. Both inner heads must name that version around the read,
@@ -88,10 +96,7 @@ final class SeenInfo {
     );
     if (named.originalSize != null) return named.originalSize;
     if (!named.invalidFraming || !strict) return null;
-    throw CorruptedObjectError(
-      info.key,
-      cause: 'ciphertext shorter than its own framing',
-    );
+    throw CorruptedObjectError(info.key, cause: cutToHeader);
   }
 
   /// [info] as a caller sees it: an encrypted object's metadata holds only
@@ -179,6 +184,11 @@ final class SeenInfo {
       length: _encryptor.headerSize,
     );
     final header = _encryptor.parseHeader(headerBytes);
+    if (header.originalSize == 0 &&
+        info.size <= header.headerSize &&
+        !namesEmpty(info)) {
+      throw CorruptedObjectError(key, cause: cutToHeader);
+    }
     final geometry = resolveEncryptedGeometry(
       headerOriginalSize: header.originalSize,
       headerChunkSize: header.chunkSize,
@@ -188,10 +198,7 @@ final class SeenInfo {
       macSize: _encryptor.chunkMacSize,
     );
     if (geometry == null) {
-      throw CorruptedObjectError(
-        key,
-        cause: 'ciphertext shorter than its own framing',
-      );
+      throw CorruptedObjectError(key, cause: cutToHeader);
     }
     return (
       originalSize: geometry.originalSize,
