@@ -140,6 +140,37 @@ void registerShortened100Tests() {
     });
   }
 
+  test('a decrypted copy that 1.0.0 was killed over, before its metadata file, '
+      'is removed when the bucket opens, and the object stays', () async {
+    final at = await folder();
+    for (final file in Directory(
+      'test/fixtures/cut_1_0_0/decryptedTemp',
+    ).listSync().cast<File>()) {
+      file.copySync('${at.path}/${file.uri.pathSegments.last}');
+    }
+    final inner = FileSystemBackend(at.path);
+    bool isCopy(String key) => key.contains('.__decrypted.');
+    expect(
+      [
+        await for (final entry in inner.walk(''))
+          if (isCopy(entry.key)) entry.key,
+      ],
+      hasLength(1),
+      reason: 'premise',
+    );
+    final layer = EncryptedBackend(
+      inner: inner,
+      encryptor: const TestObjectEncryptorV2(),
+      keyResolver: const _KeyPerName(),
+    );
+    expect([await for (final entry in layer.walk('')) entry.key], ['secret']);
+    expect(await layer.read('secret'), _bytes('the secret text'));
+    expect([
+      for (final file in at.listSync(recursive: true))
+        if (isCopy(file.path)) file.path,
+    ], isEmpty);
+  });
+
   test('an object of 1.0.0 cut to exactly the length of its plaintext is '
       'corrupt for every read and move, where its header names that length: it '
       'is no plain object', () async {

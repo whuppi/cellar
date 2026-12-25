@@ -17,7 +17,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart'
-    show ChunkedBackend, FileSystemBackend, StorageBackend;
+    show ChunkedBackend, EncryptedBackend, FileSystemBackend, StorageBackend;
 
 import 'api_1/encryptor.dart';
 import 'transfers.dart';
@@ -147,11 +147,16 @@ final class _CutFile implements File {
 }
 
 base class _Cuts extends IOOverrides {
-  _Cuts(this.how);
+  _Cuts(this.how, {this.cut = _ofSecret});
   final String how;
 
+  /// Whether the metadata file at a path is the one to cut.
+  final bool Function(String path) cut;
+
+  static bool _ofSecret(String path) => path.endsWith('/secret.meta.json');
+
   @override
-  File createFile(String path) => path.endsWith('/secret.meta.json')
+  File createFile(String path) => cut(path)
       ? _CutFile(super.createFile(path), how)
       : super.createFile(path);
 }
@@ -166,6 +171,18 @@ Future<void> main(List<String> args) async {
       final StorageBackend folder = FileSystemBackend('$root/p/app/$partition');
       return act == 'transferChunked' ? ChunkedBackend(backing: folder) : folder;
     }, layered: act == 'transferNoLayer');
+  }
+
+  if (act == 'decryptedTemp') {
+    final layer = EncryptedBackend(
+      inner: FileSystemBackend('$root/p/app/main'),
+      encryptor: const TestFileEncryptorV1(),
+      keyResolver: const OneKey(),
+    );
+    await layer.write('secret', _bytes('the secret text'));
+    return IOOverrides.runWithIOOverrides(() async {
+      await layer.materialize('secret');
+    }, _Cuts(args[2], cut: (path) => path.endsWith('.meta.json') && path.contains('.__decrypted.')));
   }
 
   Future<void> run() async {

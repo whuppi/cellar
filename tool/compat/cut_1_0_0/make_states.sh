@@ -64,6 +64,8 @@ done
 ./states "$out/read_chunks" readChunks | sed 's/^/chunks, cut to two: 1.0.0 /'
 ./states "$stores/copiedOver" copiedOver
 ./states "$stores/longName" longName
+# A materialize killed between the decrypted file and its metadata file.
+./states "$stores/decryptedTemp" decryptedTemp kill
 # A streamed write of no bytes, cut between its two metadata commits.
 for act in emptyStream emptyStreamHeaderAlone; do
   ./states "$stores/$act" "$act" killSecond
