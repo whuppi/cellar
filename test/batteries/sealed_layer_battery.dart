@@ -366,6 +366,86 @@ void runSealedLayerBattery(
       await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
     });
 
+    for (final rewrites in [true, false]) {
+      final by = rewrites ? 'its store alone' : 'a store that only moves';
+      test(
+        'a move by $by keeps the names of a later version, as a metadata '
+        'change does, and a copy of an encrypted object drops them',
+        () async {
+          const later = {'cellar.later': 'x'};
+          const hint = {'cellar.enc.hint.h': 'y'};
+          await plantOld('old', _bytes(30));
+          await plantOld('oldChanged', _bytes(30));
+          // Plain, under the names an earlier build left on it.
+          await store.write(
+            'claimChanged',
+            _bytes(30),
+            const WriteOptions(
+              metadata: {'encrypted': 'true', 'originalSize': '30'},
+            ),
+          );
+          final box = layer(
+            EncryptionMode.byDefault,
+            legacy: _legacy,
+            over: rewrites ? store : _OnlyMoves(store),
+          );
+          await box.write('sealed', _bytes(5000));
+          await box.write('plain', _bytes(5), const WriteOptions.plaintext());
+          for (final key in [
+            'sealed',
+            'plain',
+            'old',
+            'oldChanged',
+            'claimChanged',
+          ]) {
+            final record = (await store.head(key))!;
+            await store.replaceMetadata(
+              key,
+              metadata: {
+                ...record.metadata,
+                ...later,
+                if (key == 'sealed') ...hint,
+              },
+            );
+          }
+          for (final key in ['sealed', 'plain', 'old']) {
+            final plain = await box.read(key);
+            await box.copy(key, '$key-copy');
+            await box.capabilities.mover!.move(key, '$key-moved');
+            final copied = (await store.head('$key-copy'))!.metadata;
+            final moved = (await store.head('$key-moved'))!.metadata;
+            // A plain copy is the store's own, which takes the whole record.
+            if (key != 'plain') {
+              expect(copied.keys, isNot(contains('cellar.later')), reason: key);
+            }
+            expect(moved, containsPair('cellar.later', 'x'), reason: key);
+            if (key == 'sealed') {
+              expect(copied, containsPair('cellar.enc.hint.h', 'y'));
+              expect(moved, containsPair('cellar.enc.hint.h', 'y'));
+            }
+            if (key == 'old') expect(moved['title'], 'x');
+            expect(await box.read('$key-moved'), plain, reason: key);
+            expect(await box.read('$key-copy'), plain, reason: key);
+            expect(
+              (await box.head('$key-moved'))!.metadata.keys,
+              isNot(contains('cellar.later')),
+            );
+          }
+          await box.replaceMetadata('claimChanged', metadata: {'new': '1'});
+          expect((await store.head('claimChanged'))!.metadata, {
+            'new': '1',
+            ...later,
+          });
+          await box.replaceMetadata('oldChanged', metadata: {'new': '1'});
+          final changed = (await store.head('oldChanged'))!.metadata;
+          expect(
+            changed.keys,
+            unorderedEquals(['new', 'cellar.later', metaSeal]),
+          );
+        },
+      );
+    }
+
     test('an old body cut between chunks is not served', () async {
       final body = await plantOld('a', _bytes(200));
       final metadata = (await store.head('a'))!.metadata;
@@ -940,6 +1020,40 @@ void runSealedLayerBattery(
     expect(await store.head('a'), before);
   });
 
+  test('a suite that answers another length after its self-test is a broken '
+      'suite: nothing is stored, and nothing is served', () async {
+    final suite = _BentSuite();
+    final store = InMemoryBackend();
+    EncryptedBackend open() => EncryptedBackend(
+      inner: store,
+      bucket: 'photos',
+      encryption: CellarEncryption(suite: suite, wrappingKeys: _Keys()),
+    );
+    final broken = throwsA(
+      isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        contains('cipher suite ${suite.id} '),
+      ),
+    );
+    await open().write('a', _bytes(10));
+    for (final by in [-1, 1]) {
+      // A grant, a chunk of ten bytes and the end mark.
+      for (final plain in [32, 10, 0]) {
+        if (plain + by < 0) continue;
+        final box = open();
+        expect(await box.read('a'), _bytes(10));
+        suite.bend = (sealing: false, plain: plain, by: by);
+        await expectLater(box.readStream('a').drain<void>(), broken);
+        suite.bend = (sealing: true, plain: plain, by: by);
+        await expectLater(box.write('b', _bytes(10)), broken);
+        suite.bend = null;
+        expect(await store.exists('b'), isFalse);
+        await box.dispose();
+      }
+    }
+  });
+
   test('an error names the backend the application gave, also behind the '
       'guard', () async {
     final store = InMemoryBackend(conditions: false);
@@ -1013,6 +1127,89 @@ void runSealedLayerBattery(
       throwsArgumentError,
     );
   });
+}
+
+/// AES-256-GCM that adds bytes to one kind of answer, or cuts it, when told to.
+final class _BentSuite implements CipherSuite {
+  /// Bends each answer for a plaintext of `plain` bytes by `by` bytes.
+  ({bool sealing, int plain, int by})? bend;
+
+  Future<Uint8List> _bent(
+    FutureOr<Uint8List> answer, {
+    required bool sealing,
+  }) async {
+    final bytes = await answer;
+    final how = bend;
+    if (how == null ||
+        how.sealing != sealing ||
+        bytes.length != how.plain + (sealing ? 16 : 0)) {
+      return bytes;
+    }
+    return Uint8List(bytes.length + how.by)
+      ..setRange(0, bytes.length + (how.by < 0 ? how.by : 0), bytes);
+  }
+
+  @override
+  int get id => testAes256Gcm.id;
+
+  @override
+  int get nonceLength => testAes256Gcm.nonceLength;
+
+  @override
+  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+      testAes256Gcm.importKey(keyBytes);
+
+  @override
+  Future<Uint8List> seal(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) => _bent(
+    testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData),
+    sealing: true,
+  );
+
+  @override
+  Future<Uint8List> open(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) => _bent(
+    testAes256Gcm.open(suiteKey, nonce, sealed, associatedData),
+    sealing: false,
+  );
+}
+
+/// A store whose mover can move and nothing more, as an application's own.
+final class _OnlyMoves extends ForwardingBackend implements ObjectMover {
+  _OnlyMoves(super.inner);
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: null,
+      mover: this,
+      storedBytes: null,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: null,
+      verifier: null,
+      materializer: null,
+      persistence: null,
+      clearer: null,
+      keyLocks: null,
+      storeAccess: null,
+      leftovers: null,
+      ageStamps: of.ageStamps,
+    );
+  }
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      inner.capabilities.mover!.move(sourceKey, destKey);
 }
 
 /// A store whose object is another version at each look.

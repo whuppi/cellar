@@ -13,6 +13,7 @@ import 'seal_grant.dart';
 import 'seal_header.dart';
 import 'seal_keys.dart';
 import 'seal_problem.dart';
+import 'suite_answer.dart';
 
 /// A grant of [dataKey] for the object with [header] at [place], sealed in
 /// [suite] under a key derived from [wrappingKeyBytes] and a salt that is new
@@ -56,14 +57,17 @@ Future<SealGrant> sealDataKey({
     (key) =>
         suite.seal(key, Uint8List(suite.nonceLength), dataKey, associatedData),
   );
-  return grantOf(sealed);
+  return grantOf(
+    checkSuiteAnswer(suite, sealed, sealKeyLength + sealTagLength),
+  );
 }
 
 /// The data key, after the grant opened and the commitment matched.
 ///
 /// [suite] is the grant's. Throws [SealAuthenticationError] when the grant
 /// does not open, and [SealCommitmentFailure] when the commitment computed
-/// from the opened key is not [header]'s.
+/// from the opened key is not [header]'s. A grant that opens to another length
+/// than a key's is a [StateError]: the suite does not work.
 Future<Uint8List> openDataKey({
   required CipherSuite suite,
   required Uint8List wrappingKeyBytes,
@@ -92,9 +96,7 @@ Future<Uint8List> openDataKey({
       associatedData,
     ),
   );
-  if (dataKey.length != sealKeyLength) {
-    throw const SealProblem(SealProblemKind.badEntry);
-  }
+  checkSuiteAnswer(suite, dataKey, sealKeyLength);
   final prk = sealPrk(dataKey, header.salt);
   final matches = sealDigestsEqual(
     sealCommitment(prk, header.head8),
