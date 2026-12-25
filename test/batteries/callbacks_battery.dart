@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'dart:typed_data';
+
 import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/caller_stream.dart';
 import 'package:test/test.dart';
 
 /// The two kinds of callback: a telling one is never failed by its own throw, an
@@ -73,5 +76,21 @@ void runCallbacksBattery() {
         expect(reported.single, isA<StateError>());
       },
     );
+
+    test('a caller\'s stream may be of a narrower type', () async {
+      final seen = <int>[];
+      await withCallerStream(
+        Stream<Uint8List>.value(Uint8List.fromList([1, 2])),
+        (carried) => carried.forEach(seen.addAll),
+      );
+      expect(seen, [1, 2]);
+      await expectLater(
+        withCallerStream(
+          Stream<Uint8List>.error(const FormatException('its own')),
+          (carried) => carried.drain<void>(),
+        ),
+        throwsFormatException,
+      );
+    });
   });
 }
