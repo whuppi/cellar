@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:test/test.dart';
 
@@ -209,6 +210,144 @@ void _registerTwoClocks() {
   });
 }
 
+/// Writes [key] as the chunk layout of 1.0.0 kept it.
+Future<void> _writeOldLayout(StorageBackend old, String key) async {
+  await old.write('${key}__g0__c0', _bytes(10));
+  await old.write(
+    '${key}__manifest',
+    Uint8List(0),
+    const WriteOptions(
+      metadata: {'generation': '0', 'chunkCount': '1', 'totalSize': '10'},
+    ),
+  );
+}
+
+/// The layer over a 1.0.0 chunk store offers the stamps of its current store,
+/// so a `maxAge` ages every object behind it.
+void _registerChunkUpgrade() {
+  group('the age stamp: over a store of the 1.0.0 chunk layout', () {
+    for (final (name, twoStores) in [('one store', false), ('two', true)]) {
+      test('with a trustedNow the old object, one written before an answer and '
+          'one written after it are all aged, $name', () async {
+        final old = InMemoryBackend();
+        final current = twoStores ? InMemoryBackend() : old;
+        await _writeOldLayout(old, 'old');
+        final layer = ChunkedBackendUpgrade(oldStore: old, current: current);
+        addTearDown(layer.dispose);
+        await chunkedBackendUpgradeDrained(layer);
+        final etag = (await layer.head('old'))!.etag;
+        final scope = StorageScope(layer);
+        final clock = _DeviceClock(_today);
+        DateTime? answer;
+        final evicted = <String>[];
+        final errors = <(String, String?, Object)>[];
+        final runner = _runner(
+          scope,
+          clock: clock,
+          lifecycle: const Lifecycle(
+            maxAge: Duration(days: 7),
+            runInterval: Duration(days: 1),
+          ),
+          trustedNow: () async => answer,
+          evicted: evicted,
+          errors: errors,
+        );
+        addTearDown(runner.dispose);
+        await scope.write('before', _bytes(10));
+        answer = _today;
+        await runner.evaluate('b');
+        await scope.write('after', _bytes(10));
+        final dated = await scope.head('old');
+        expect(dated!.agedFrom, _today);
+        expect(dated.etag, etag, reason: 'a stamp changes no etag');
+
+        for (final (days, left) in [(6, 3), (8, 0)]) {
+          answer = _today.add(Duration(days: days));
+          await runner.evaluate('b');
+          expect(
+            await scope.listKeys(''),
+            hasLength(left),
+            reason: '$days days on, evicted: $evicted',
+          );
+        }
+        expect(evicted, unorderedEquals(['old', 'before', 'after']));
+        expect(errors, isEmpty);
+      }, timeout: t(10));
+    }
+
+    test('an object still in the old layout refuses a stamp as changed, and a '
+        'pass keeps it and reports nothing', () async {
+      final old = InMemoryBackend();
+      final current = InMemoryBackend();
+      await _writeOldLayout(old, 'a');
+      // The current store cannot hold `a` beside `a/x`: the drain leaves it.
+      await current.write('a/x', _bytes(10));
+      final layer = ChunkedBackendUpgrade(oldStore: old, current: current);
+      addTearDown(layer.dispose);
+      await chunkedBackendUpgradeDrained(layer);
+      final info = (await layer.head('a'))!;
+      await expectLater(
+        layer.capabilities.ageStamps!.stamp(
+          'a',
+          agedFrom: _today,
+          ifMatch: info.etag!,
+        ),
+        throwsA(
+          isA<PreconditionFailedError>().having(
+            (error) => error.expected,
+            'expected',
+            info.etag,
+          ),
+        ),
+      );
+
+      final errors = <(String, String?, Object)>[];
+      final runner = _runner(
+        StorageScope(layer),
+        clock: _DeviceClock(_today),
+        trustedNow: () async => _today,
+        errors: errors,
+      );
+      addTearDown(runner.dispose);
+      await runner.evaluate('b');
+      expect(errors, isEmpty);
+      expect(await layer.read('a'), _bytes(10));
+      expect((await layer.head('a/x'))!.agedFrom, _today);
+    }, timeout: t(10));
+
+    test('a stamp on another etag, or on no object, is refused in the '
+        "caller's terms", () async {
+      final store = InMemoryBackend();
+      final layer = ChunkedBackendUpgrade(oldStore: store, current: store);
+      addTearDown(layer.dispose);
+      await layer.write('k', _bytes(10));
+      for (final key in ['k', 'missing']) {
+        await expectLater(
+          layer.capabilities.ageStamps!.stamp(
+            key,
+            agedFrom: _today,
+            ifMatch: 'another',
+          ),
+          throwsA(
+            isA<PreconditionFailedError>()
+                .having((error) => error.key, 'key', key)
+                .having((error) => error.expected, 'expected', 'another'),
+          ),
+        );
+      }
+    }, timeout: t(10));
+
+    test('over a current store that keeps no stamps the layer offers none', () {
+      final layer = ChunkedBackendUpgrade(
+        oldStore: InMemoryBackend(),
+        current: ForwardingBackend(InMemoryBackend()),
+      );
+      addTearDown(layer.dispose);
+      expect(layer.capabilities.ageStamps, isNull);
+    });
+  });
+}
+
 /// A trusted source a test moves.
 final class _Source {
   _Source(this.now);
@@ -316,6 +455,7 @@ final class _StampsWithoutMover extends ForwardingBackend {
 
 void runAgeStampBattery() {
   _registerTwoClocks();
+  _registerChunkUpgrade();
 
   group('the age stamp: the age-stamp laws', () {
     test('law 1: source at today and device at 2020 at the write: the object is kept and goes maxAge of trusted time later', () async {

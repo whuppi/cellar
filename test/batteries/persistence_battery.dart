@@ -6,6 +6,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/indexed_db/browser/browser_persistence.dart';
 import 'package:cellar/src/cellar/persistence_notice.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/fakes/memory_part_store.dart';
 import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
@@ -396,6 +397,91 @@ void runPersistenceBattery() {
         ),
         contains('requestPersistence'),
       );
+    });
+  });
+
+  group('the notice about a maxAge that cannot be applied, at open', () {
+    const aging = Lifecycle(maxAge: Duration(days: 7));
+
+    /// What `onNotice` heard at the open of a cellar whose bucket `cache` lies
+    /// on [backend].
+    Future<List<String>> noticesOf(
+      StorageBackend backend, {
+      Lifecycle lifecycle = aging,
+      bool trusted = true,
+      void Function(String message)? onNotice,
+    }) async {
+      final notices = <String>[];
+      final cellar = Cellar.withBackends(
+        {'cache': backend, 'other': InMemoryBackend()},
+        defaultBucket: 'other',
+        lifecycles: {'cache': lifecycle},
+        trustedNow: trusted ? () async => DateTime.utc(2026) : null,
+        onNotice: onNotice ?? notices.add,
+      );
+      await cellar.open();
+      await cellar.write('k', Uint8List.fromList([1]), bucket: 'cache');
+      await cellar.dispose();
+      return notices;
+    }
+
+    final keepsNone = <String, StorageBackend Function()>{
+      'a layer that offers no stamps': () =>
+          ForwardingBackend(InMemoryBackend()),
+      'a part store without conditions': () =>
+          PartStoreBackend(store: MemoryPartStore(conditions: false)),
+    };
+    for (final MapEntry(key: name, value: build) in keepsNone.entries) {
+      test('$name: one notice that names the bucket and the rule', () async {
+        final notices = await noticesOf(build());
+        expect(notices, hasLength(1));
+        expect(
+          notices.single,
+          allOf(
+            contains('maxAge'),
+            contains('"cache"'),
+            contains('trustedNow'),
+            contains('BackendCapabilities.ageStamps'),
+          ),
+        );
+      });
+
+      test('$name: none without a trustedNow or without a maxAge', () async {
+        expect(await noticesOf(build(), trusted: false), isEmpty);
+        expect(
+          await noticesOf(build(), lifecycle: const Lifecycle(maxBytes: 100)),
+          isEmpty,
+        );
+      });
+    }
+
+    test('none where the backend keeps stamps', () async {
+      for (final backend in <StorageBackend>[
+        InMemoryBackend(),
+        PartStoreBackend(store: MemoryPartStore()),
+        ChunkedBackendUpgrade(
+          oldStore: InMemoryBackend(),
+          current: InMemoryBackend(),
+        ),
+      ]) {
+        expect(
+          await noticesOf(backend),
+          isEmpty,
+          reason: '${backend.runtimeType}',
+        );
+      }
+    });
+
+    test('one that throws fails no open', () async {
+      final heard = <Object>[];
+      await runZonedGuarded(
+        () => noticesOf(
+          ForwardingBackend(InMemoryBackend()),
+          onNotice: (message) => throw StateError('the app threw'),
+        ),
+        (error, stack) => heard.add(error),
+      );
+      expect(heard.whereType<StateError>(), hasLength(1));
     });
   });
 }
