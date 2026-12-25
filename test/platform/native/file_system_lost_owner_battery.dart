@@ -125,7 +125,7 @@ void registerFileSystemLostOwnerTests() {
     'a temp that changes between the sweep\'s stat and its delete is kept',
     () async {
       final disk = _RewrittenAfterEveryStat(now: () => DateTime.utc(2026));
-      const temp = '$_root/x.cellar_write.aaaaaaaaaaaaaaaa';
+      const temp = '$_root/x.cellar_write.aaaaaaaaaaaaaaaa0000000000000001';
       await disk.createFolder(_root);
       await disk.writeFile(temp, _bytes('half'));
       disk.watched = temp;
