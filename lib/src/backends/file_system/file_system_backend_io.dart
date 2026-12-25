@@ -614,9 +614,9 @@ final class FileSystemBackend
   /// nothing. Conditional on [ifMatch]: a missing object or another etag is a
   /// [PreconditionFailedError] and changes nothing.
   ///
-  /// For an object with no rev, the sidecar's own modification time is put back
-  /// as it was (the epoch when the object had no sidecar), so it keeps the weak
-  /// etag it had before the stamp.
+  /// For an object with no rev, or one whose body was changed from outside, the
+  /// sidecar keeps its own modification time (the epoch when the object had no
+  /// sidecar), so the object keeps the weak etag it had before the stamp.
   @override
   Future<void> stamp(
     String key, {

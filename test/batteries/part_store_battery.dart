@@ -708,6 +708,40 @@ void runPartStoreBattery() {
       expect(after.agedFrom, stamp);
     });
 
+    test('an age stamp that makes the record larger than the store takes is a '
+        'WriteError, and the store is given no such value', () async {
+      const limit = 420;
+      final small = ForwardingPartStore.memory(maxValueBytes: limit);
+      final tight = PartStoreBackend(store: small);
+      addTearDown(tight.dispose);
+      var refused = 0;
+      for (var length = 100; length < limit; length++) {
+        try {
+          await tight.write(
+            'a',
+            seq(40000),
+            WriteOptions(metadata: {'m': 'x' * length}),
+          );
+        } on WriteError {
+          break;
+        }
+        final before = (await tight.head('a'))!;
+        final stamp = DateTime.utc(2024, 5, 6);
+        try {
+          await tight.stamp('a', agedFrom: stamp, ifMatch: before.etag!);
+          expect((await tight.head('a'))!.agedFrom, stamp);
+        } on WriteError catch (error) {
+          refused++;
+          expect(error.key, 'a');
+          final after = (await tight.head('a'))!;
+          expect(after.agedFrom, isNull);
+          expect(after.etag, before.etag);
+        }
+      }
+      expect(refused, greaterThan(0), reason: 'no record reached the limit');
+      expect(small.memory.largestValue, lessThanOrEqualTo(limit));
+    });
+
     test('a restamped record reports its new written time at once', () async {
       await backend.write('a', seq(10));
       final when = DateTime.utc(2020, 1, 2, 3, 4, 5);

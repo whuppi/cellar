@@ -71,7 +71,8 @@ enum Move {
   /// has the shape of an old record.
   cannotMove,
 
-  /// Another instance holds the key now.
+  /// Another instance holds the key now, or this one has a streamed write of
+  /// it open over a store without conditions (see [UpgradeDrain.openFill]).
   busy,
 }
 
@@ -124,6 +125,29 @@ final class UpgradeDrain {
   /// leaves the same does not say it again.
   ({int left, int busy}) _told = (left: 0, busy: 0);
 
+  /// How many streamed writes of each key this instance has open, over a store
+  /// that checks no conditions; empty over any other.
+  final Map<String, int> _filling = {};
+
+  /// Says that a streamed write of [key] fills from now on; the caller holds
+  /// the key's door. Over a store without conditions a move cannot tell its own
+  /// copy from the object such a write commits, so it leaves the key until
+  /// [closeFill].
+  void openFill(String key) {
+    if (_current.capabilities.conditions) return;
+    _filling[key] = (_filling[key] ?? 0) + 1;
+  }
+
+  /// Says that one streamed write of [key] committed or failed.
+  void closeFill(String key) {
+    final left = (_filling[key] ?? 0) - 1;
+    if (left > 0) {
+      _filling[key] = left;
+    } else {
+      _filling.remove(key);
+    }
+  }
+
   /// Moves one old object to the current backend, checks the copy, and removes
   /// its old side. The caller holds the key's door.
   ///
@@ -143,6 +167,7 @@ final class UpgradeDrain {
       // removal of the old side): the old side is garbage.
       return _retireAfterCopy(key);
     }
+    if (_filling.containsKey(key)) return Move.busy;
     final read = await _oldSide.oldManifest(key);
     if (read == null) return Move.moved;
     if (read.generation != manifest.generation) return Move.stale;
@@ -436,7 +461,8 @@ final class UpgradeDrain {
 
   /// The drain's work on [key]: a live manifest moves, and a key with only a
   /// removal record is finished. Answers busy when the key's change lock is
-  /// held by another instance, and the key waits for the next run.
+  /// held by another instance, or a streamed write of it is open over a store
+  /// without conditions, and the key waits for the next run.
   Future<Move> _drainKey(String key) async {
     final answer = await _alone.aloneNoWait(key, () => _drainInner(key));
     return answer ?? Move.busy;

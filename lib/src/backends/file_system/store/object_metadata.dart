@@ -117,6 +117,16 @@ final class ObjectMetadata {
               );
             }
             final sidecarPath = _paths.sidecarOf(path);
+            // An etag that is no rev of this body is made of the two files'
+            // times, so the sidecar keeps the time it had: the object has no
+            // rev, or its rev is of a body that was changed from outside.
+            final revNamesBody =
+                entry.rev != null &&
+                (entry.body?.matches(
+                      facts.size,
+                      facts.modified.microsecondsSinceEpoch,
+                    ) ??
+                    false);
             final temps = <String>[];
             try {
               await _pairs.commitSidecar(
@@ -134,16 +144,13 @@ final class ObjectMetadata {
                 ),
                 temps,
                 folders: [parentOf(sidecarPath)],
+                modified: revNamesBody
+                    ? null
+                    : DateTime.fromMicrosecondsSinceEpoch(
+                        seen.sidecarModified ?? 0,
+                        isUtc: true,
+                      ),
               );
-              if (entry.rev == null) {
-                await change.os.setModified(
-                  sidecarPath,
-                  DateTime.fromMicrosecondsSinceEpoch(
-                    seen.sidecarModified ?? 0,
-                    isUtc: true,
-                  ),
-                );
-              }
             } catch (error, stack) {
               await _pairs.removeTemps(change, temps);
               Error.throwWithStackTrace(error, stack);

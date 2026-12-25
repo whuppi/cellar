@@ -70,23 +70,46 @@ final class StreamCipher {
       }
       // onProgress is deliberately absent: the counting stream above
       // already reports it in plaintext space.
-      await _inner.writeStream(
-        key,
-        _replayed(first, encrypted),
-        WriteOptions(
-          contentType: options.contentType,
-          metadata: {
-            ...options.metadata,
-            ..._seen.ownNames({
-              metaEncrypted: 'true',
-              if (chunkSize > 0) metaEncryptionChunkSize: chunkSize.toString(),
-            }),
-          },
-          ifAbsent: options.ifAbsent,
-          ifMatch: options.ifMatch,
-          agedFrom: options.agedFrom,
-        ),
+      WriteOptions stored({required bool empty}) => WriteOptions(
+        contentType: options.contentType,
+        metadata: {
+          ...options.metadata,
+          ..._seen.ownNames({
+            metaEncrypted: 'true',
+            if (empty) metaOriginalSize: '0',
+            if (chunkSize > 0) metaEncryptionChunkSize: chunkSize.toString(),
+          }),
+        },
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
+        agedFrom: options.agedFrom,
       );
+
+      // An encryptor may write an empty plaintext as its header alone, which
+      // looks like a ciphertext that was cut unless its size is named. That is
+      // known only when the stream ends, and a wait for it here would keep the
+      // store's own failure from a caller whose source stalls. So the stream
+      // fails at that point, before the store commits, and the header is
+      // written with the size: still one commit.
+      var endsAtHeader = false;
+      try {
+        await _inner.writeStream(
+          key,
+          _replayed(
+            first,
+            encrypted,
+            atEnd: (bytes) {
+              if (bytes > _encryptor.headerSize || plainBytes > 0) return;
+              endsAtHeader = true;
+              throw const _EndsAtHeader();
+            },
+          ),
+          stored(empty: false),
+        );
+      } on Object catch (error, stack) {
+        if (!endsAtHeader) Error.throwWithStackTrace(error, stack);
+        await _inner.write(key, first, stored(empty: true));
+      }
     } finally {
       // However the inner write ended, the encrypted stream, and through it
       // the caller's, is not left open.
@@ -114,16 +137,21 @@ final class StreamCipher {
   }
 
   /// [first], then the rest of [rest]; [rest] is cancelled when the listener
-  /// stops.
+  /// stops. [atEnd] gets the count of all bytes after the last one, and what it
+  /// throws ends the stream.
   Stream<List<int>> _replayed(
     Uint8List first,
-    StreamIterator<List<int>> rest,
-  ) async* {
+    StreamIterator<List<int>> rest, {
+    required void Function(int bytes) atEnd,
+  }) async* {
     try {
       yield first;
+      var bytes = first.length;
       while (await rest.moveNext()) {
+        bytes += rest.current.length;
         yield rest.current;
       }
+      atEnd(bytes);
     } finally {
       await rest.cancel();
     }
@@ -137,7 +165,9 @@ final class StreamCipher {
   /// Otherwise the
   /// rest is cut into pieces of one chunk and its MAC, with one piece of
   /// look-ahead: a piece is the final chunk when the stream ends after it.
-  /// An object with no bytes after its header yields nothing.
+  /// An object with no bytes after its header is one that was cut, and fails
+  /// with [CorruptedObjectError]; with [namesEmpty] its metadata names a
+  /// plaintext of no bytes, and it yields nothing.
   ///
   /// With [recorded], the object's record says it is encrypted: the bytes
   /// must start with the header, or the read is [CorruptedObjectError].
@@ -145,6 +175,7 @@ final class StreamCipher {
     String key,
     Stream<List<int>> source, {
     bool recorded = false,
+    bool namesEmpty = false,
   }) async* {
     final iterator = StreamIterator<List<int>>(source);
     try {
@@ -190,7 +221,10 @@ final class StreamCipher {
         while (buffer.length <= unit && !ended) {
           await more();
         }
-        if (buffer.isEmpty) return;
+        if (buffer.isEmpty) {
+          if (namesEmpty) return;
+          throw CorruptedObjectError(key, cause: cutToHeader);
+        }
         final isFinal = buffer.length <= unit;
         final piece = Uint8List.sublistView(
           buffer,
@@ -229,4 +263,9 @@ final class StreamCipher {
     }
     return encKey;
   }
+}
+
+/// The encryptor wrote an empty plaintext as its header alone.
+final class _EndsAtHeader implements Exception {
+  const _EndsAtHeader();
 }

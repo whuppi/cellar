@@ -51,7 +51,7 @@ final class EncryptedReads {
       // The record and the first bytes agree on a plain object without a
       // header and on an encrypted one with it: nothing more is read.
       if (recorded == _encryptor.isEncrypted(raw)) {
-        return recorded ? _decryptWhole(key, raw) : raw;
+        return recorded ? _decryptWhole(key, info, raw) : raw;
       }
       // They disagree: the object was replaced between the head and the body,
       // or it is a plain object that begins like a ciphertext. The head again
@@ -75,8 +75,12 @@ final class EncryptedReads {
   /// the first attempt and three more.
   static const int _replaceAttempts = 4;
 
-  /// The plaintext of [raw], an encrypted object's whole body.
-  Future<Uint8List> _decryptWhole(String key, Uint8List raw) async {
+  /// The plaintext of [raw], the whole body of the encrypted object [info].
+  Future<Uint8List> _decryptWhole(
+    String key,
+    ObjectInfo info,
+    Uint8List raw,
+  ) async {
     final encKey = await _keyResolver?.resolveKey(key);
     // The object is encrypted but no key resolved. Returning the ciphertext
     // here would hand a caller raw encrypted bytes as if they were plaintext —
@@ -95,6 +99,7 @@ final class EncryptedReads {
       key,
       Stream.value(raw),
       recorded: true,
+      namesEmpty: _seen.namesEmpty(info),
     )) {
       builder.add(chunk);
     }
@@ -141,7 +146,12 @@ final class EncryptedReads {
 
       if (recorded == _encryptor.isEncrypted(first)) {
         yield* recorded
-            ? _cipher.decrypting(key, whole(), recorded: true)
+            ? _cipher.decrypting(
+                key,
+                whole(),
+                recorded: true,
+                namesEmpty: _seen.namesEmpty(info),
+              )
             : whole();
         return;
       }
@@ -386,7 +396,8 @@ final class EncryptedReads {
   /// whose metadata names none comes from a header read pinned to the listed
   /// etag ([SeenInfo.seenInfoOf]). When the key holds another version by then,
   /// the whole entry is rebuilt from [head], and dropped when the key is gone.
-  /// A corrupt object is listed with a null info, and `head` names the error.
+  /// A corrupt object, or one whose header the encryptor refuses, is listed
+  /// with a null info, and `head` names the error.
   Future<ObjectEntry?> _listedEntry(ObjectEntry entry) async {
     final listed = entry.info;
     if (listed == null) return entry;
@@ -401,6 +412,9 @@ final class EncryptedReads {
     } on ObjectNotFoundError {
       // The object went between the listing and its header read: judged below
       // as a replacement, which head then answers.
+    } on InvalidHeaderError {
+      // The header is damaged, or a plain object replaced this one before its
+      // header was read: head below tells which.
     }
     try {
       final now = await head(entry.key);
@@ -412,6 +426,8 @@ final class EncryptedReads {
         info: now,
       );
     } on CorruptedObjectError {
+      return _seen.entryWith(entry, null);
+    } on InvalidHeaderError {
       return _seen.entryWith(entry, null);
     }
   }
