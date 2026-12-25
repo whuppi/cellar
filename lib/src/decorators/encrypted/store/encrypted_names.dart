@@ -7,7 +7,7 @@
 /// own, and the layer's names are read where they are.
 library;
 
-import 'package:cellar/src/decorators/encrypted/format/from_1/encrypted_from_1_names.dart'
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show bareOriginalSize, isBareEncrypted, isBareName;
 import 'package:cellar/src/rules/reserved_metadata.dart'
     show

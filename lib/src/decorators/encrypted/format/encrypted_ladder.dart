@@ -13,6 +13,8 @@ import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 export 'encrypted_format.dart';
 export 'from_1/encrypted_from_1_leftovers.dart'
     show decryptTempMarker, isDecryptedTempKey;
+export 'from_1/encrypted_from_1_names.dart'
+    show bareOriginalSize, isBareEncrypted, isBareName;
 
 /// Runs the encryption layer's rungs on [inner] and its [plaintext] store.
 /// Answers true when the store is marked current, and false when a leftover
