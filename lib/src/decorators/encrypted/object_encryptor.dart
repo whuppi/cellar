@@ -114,7 +114,7 @@ abstract interface class ObjectEncryptor {
   /// Takes the raw ciphertext stream (header + encrypted chunks with MACs),
   /// yields plaintext chunks. Each chunk's MAC is verified before yielding.
   ///
-  /// Throws if any chunk fails MAC verification (tampered data).
+  /// Throws the errors of [decryptChunk] and [parseHeader].
   Stream<List<int>> decryptStream(Stream<List<int>> ciphertext, Object key);
 
   /// Decrypt a single chunk and verify its MAC.
@@ -126,7 +126,11 @@ abstract interface class ObjectEncryptor {
   /// implementation must authenticate that the chunk is or is not the last: a
   /// ciphertext cut at a chunk edge, or cut to its header, must fail.
   ///
-  /// Throws if MAC verification fails.
+  /// Throws a `ChunkVerificationError` that names [chunkIndex] when the MAC does
+  /// not verify, and for a chunk shorter than its MAC. cellar knows that type: a
+  /// range read that meets it looks whether the object was replaced meanwhile,
+  /// and then reads the new one. Any other error reaches the caller of the read
+  /// as it is.
   Future<Uint8List> decryptChunk(
     Uint8List chunkWithMac,
     Object key,
@@ -139,6 +143,8 @@ abstract interface class ObjectEncryptor {
   ///
   /// Reads header, decrypts all chunks, verifies all MACs, returns plaintext.
   /// For large files, use [decryptStream] instead.
+  ///
+  /// Throws the errors of [decryptChunk] and [parseHeader].
   Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key);
 
   /// Parse the file header.

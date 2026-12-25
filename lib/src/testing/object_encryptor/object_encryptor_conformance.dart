@@ -130,16 +130,27 @@ void objectEncryptorChecks(
         _collected(encryptor.decryptStream(_pieces(cipher, 9973), key)),
   };
 
+  /// [read] of [cipher] throws a [ChunkVerificationError], which names [chunk].
+  /// With [orHeader], an [InvalidHeaderError] is as good.
   Future<void> expectRefused(
     Future<Uint8List> Function(Uint8List cipher) read,
     Uint8List cipher,
-    String what,
-  ) async {
+    String what, {
+    required int chunk,
+    bool orHeader = false,
+  }) async {
     final Uint8List got;
     try {
       got = await read(cipher);
-    } on Object {
+    } on ChunkVerificationError catch (error) {
+      expect(error.chunkIndex, chunk, reason: 'the chunk that $what failed at');
       return;
+    } on Object catch (error) {
+      if (orHeader && error is InvalidHeaderError) return;
+      fail(
+        '$what threw a ${error.runtimeType} ($error), and must throw a '
+        'ChunkVerificationError',
+      );
     }
     fail('$what was accepted, and gave ${got.length} bytes');
   }
@@ -230,6 +241,7 @@ void objectEncryptorChecks(
               read,
               cut,
               'by $name, a header alone, of $size bytes,',
+              chunk: 0,
             );
           }
         }
@@ -249,6 +261,7 @@ void objectEncryptorChecks(
             read,
             cut,
             'by $name, a ciphertext cut after its first chunk',
+            chunk: 0,
           );
         }
         final header = headerOf(cipher);
@@ -265,6 +278,7 @@ void objectEncryptorChecks(
             encryptor.headerSize + 2 * (chunkSize + encryptor.chunkMacSize),
           ),
           'by decryptChunk, the last chunk as one that is not the last',
+          chunk: 2,
         );
       });
     });

@@ -197,7 +197,7 @@ class FakeEncryptor implements ObjectEncryptor {
     final macStart = chunkWithMac.length - chunkMacSize;
     // macStart == 0 is the empty final chunk of a zero-byte file.
     if (macStart < 0) {
-      throw const ChunkVerificationError('(unknown)', 0);
+      throw ChunkVerificationError('(unknown)', chunkIndex);
     }
     final body = Uint8List.sublistView(chunkWithMac, 0, macStart);
     final mac = Uint8List.sublistView(chunkWithMac, macStart);

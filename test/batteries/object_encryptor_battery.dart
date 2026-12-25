@@ -36,7 +36,8 @@ enum _Fault {
   acceptsAHeaderAlone,
   namesAnotherError,
   claimsNoMac,
-  losesAByte;
+  losesAByte,
+  throwsAnError;
 
   Set<String> get fails => switch (this) {
     headerAloneForEmpty => {for (final form in _forms) _frames(form)},
@@ -45,6 +46,9 @@ enum _Fault {
     namesAnotherError => {_noHeader},
     claimsNoMac => {_sizes},
     losesAByte => {for (final form in _forms) _roundTrip(form)},
+    throwsAnError => {
+      for (final form in _forms) ...[_cutToHeader(form), _cutAtEdge(form)],
+    },
   };
 }
 
@@ -104,6 +108,13 @@ final class _Broken extends FakeEncryptor {
         return await as(last: isFinalChunk);
       } on ChunkVerificationError {
         return as(last: !isFinalChunk);
+      }
+    }
+    if (fault == _Fault.throwsAnError) {
+      try {
+        return await as(last: isFinalChunk);
+      } on ChunkVerificationError {
+        throw const FormatException('the chunk does not verify');
       }
     }
     final plain = await as(last: isFinalChunk);
