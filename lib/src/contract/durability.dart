@@ -20,9 +20,12 @@ enum Durability {
   /// write that returned a moment before the cut can leave the old object,
   /// or no object, and a delete that returned can leave the object back.
   ///
-  /// On Apple systems this level orders each step after the one before it on
-  /// the same disk and does not put it on the media. On Linux, Android and
-  /// Windows each step is on the disk before the next.
+  /// It needs each step of a change to reach the disk after the one before it,
+  /// not to be there when the call returns.
+  ///
+  /// For example, on Apple systems this level orders each step after the one
+  /// before it on the same disk and does not put it on the media. On Linux,
+  /// Android and Windows each step is on the disk before the next.
   relaxed,
 
   /// Also survives a power cut after the call returned: a write that has
