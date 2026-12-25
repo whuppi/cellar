@@ -52,12 +52,12 @@ final class ObjectTransfers {
         await _opening.writing(destKey, () async {
           await _commits.replace(
             dest,
-            FilledBody((temp, {required wantCrc}) async {
+            FilledBody((fill, temp, {required wantCrc}) async {
               await _pairs.copyBody(
                 source,
                 sourceKey,
                 temp,
-                (await _gate.mayFill()).os.copyFile,
+                fill.os.copyFile,
               );
               final now = await _context.os.statFile(source);
               if (now == null) throw ObjectNotFoundError(sourceKey);

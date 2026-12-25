@@ -32,8 +32,15 @@ final class FilledBody {
 
   /// Writes the temp, and answers the CRC-32 of the bytes it wrote, or null
   /// when the operating system copied them or `wantCrc` is false: no sidecar
-  /// will hold a checksum, so the bytes are not walked for one.
-  final Future<int?> Function(String tempPath, {required bool wantCrc}) fill;
+  /// will hold a checksum, so the bytes are not walked for one. [fill] is the
+  /// one fill permission of this write: the closure writes through its `os`,
+  /// and asks no permission of its own.
+  final Future<int?> Function(
+    MayChange fill,
+    String tempPath, {
+    required bool wantCrc,
+  })
+  fill;
 }
 
 /// An error of the stream a caller handed to [ObjectCommit.writeStream],
@@ -167,13 +174,16 @@ final class ObjectCommit {
     required bool ifAbsent,
     required String? ifMatch,
   }) async {
+    // One fill permission for the whole fill: the mark, the folder and the
+    // body's temp use it, so a fill asks the clock once before its first temp.
+    final fill = await _gate.mayFill();
     // The format mark is durable before the object's first byte: a store that
     // holds an object always holds its mark, and no mark means format 1.
-    await _opening.ensureFormatMark();
-    if (await createFolderOf(path)) {
+    await _opening.ensureFormatMark(held: fill);
+    if (await createFolderOf(path, held: fill)) {
       _opening.forget();
       await _owners.forget();
-      await _opening.ensureFormatMark();
+      await _opening.ensureFormatMark(held: fill);
     }
     final temps = <String>[];
     await _owners.take();
@@ -189,7 +199,7 @@ final class ObjectCommit {
       // CRC to tell two bodies apart is computed by the commit.
       final wantCrc =
           _context.checksum || contentType != null || metadata.isNotEmpty;
-      crc = await body.fill(bodyPath, wantCrc: wantCrc);
+      crc = await body.fill(fill, bodyPath, wantCrc: wantCrc);
     } catch (error, stack) {
       await _pairs.removeTemps(await _gate.mayFillOrNull(), temps);
       Error.throwWithStackTrace(error, stack);
@@ -611,8 +621,8 @@ final class ObjectCommit {
         // upload would otherwise be served as complete.
         await replace(
           file,
-          FilledBody((temp, {required wantCrc}) async {
-            final sink = await (await _gate.mayFill()).os.openWrite(temp);
+          FilledBody((fill, temp, {required wantCrc}) async {
+            final sink = await fill.os.openWrite(temp);
             final crc = wantCrc ? Crc32() : null;
             var bytesWritten = 0;
             try {
@@ -668,8 +678,8 @@ final class ObjectCommit {
       await _backup.ensure();
       await replace(
         file,
-        FilledBody((temp, {required wantCrc}) async {
-          await (await _gate.mayFill()).os.writeFile(temp, bytes);
+        FilledBody((fill, temp, {required wantCrc}) async {
+          await fill.os.writeFile(temp, bytes);
           return wantCrc ? Crc32.of(bytes) : null;
         }),
         contentType: options.contentType,
