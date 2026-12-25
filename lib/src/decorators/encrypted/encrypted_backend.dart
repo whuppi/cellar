@@ -58,6 +58,12 @@ import 'package:meta/meta.dart';
 /// backend's own streamed write does (over the chunk layer, with a
 /// [WriteError]).
 ///
+/// Open case, on purpose: a `read` whose record says encrypted, replaced between
+/// its head and its body by a plain object whose bytes are themselves a valid
+/// ciphertext, returns that ciphertext decrypted, once. The bytes and the
+/// record agree, so nothing detects it; a reader that answers the etag it read
+/// would close it, and the contract cannot yet say so.
+///
 /// A read sees one object. `read` and `readStream` consume one read of the
 /// inner object, cut it into chunks and decide from its first bytes whether
 /// it is encrypted. `readRange` needs several inner calls, so it compares

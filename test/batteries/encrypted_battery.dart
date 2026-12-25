@@ -171,6 +171,33 @@ final class _ChangesAfterFirstPiece extends ForwardingBackend {
   }
 }
 
+/// A store in which [_replace] runs after a head of [_key]: once, or after every
+/// head when [every] is set. The object is replaced in the gap between the
+/// head a read takes and the body it reads.
+final class _ReplacesAfterHead extends ForwardingBackend {
+  _ReplacesAfterHead(
+    super.inner,
+    this._key,
+    this._replace, {
+    this.every = false,
+  });
+
+  final String _key;
+  final Future<void> Function() _replace;
+  final bool every;
+  bool _ran = false;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    if (key == _key && (every || !_ran)) {
+      _ran = true;
+      await _replace();
+    }
+    return info;
+  }
+}
+
 /// A store that runs [_once] before its first delete, and whose own
 /// delete is the one a move of the layer makes.
 final class _RunsBeforeDelete extends InMemoryBackend {
@@ -373,6 +400,153 @@ void runEncryptedBattery() {
       expect(stored.metadata.containsKey('encrypted'), isFalse);
       expect(await enc.read('a'), plain);
       expect((await enc.head('a'))!.metadata, {'x': '1'});
+    });
+  });
+
+  group('a read that meets a replacement of its object', () {
+    final oldPlain = Uint8List.fromList(
+      List<int>.generate(300, (i) => (i * 7) & 0xFF),
+    );
+    final secret = Uint8List.fromList(
+      List<int>.generate(300, (i) => (i * 13 + 5) & 0xFF),
+    );
+    final newPlain = Uint8List.fromList(
+      List<int>.generate(300, (i) => (i * 3 + 1) & 0xFF),
+    );
+
+    EncryptedBackend layer(StorageBackend inner) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('k'),
+    );
+
+    test('a plain object replaced by an encrypted one: read, readStream and '
+        'readRange answer the new plaintext', () async {
+      final raw = InMemoryBackend();
+      final writer = layer(raw);
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      final enc = layer(
+        _ReplacesAfterHead(raw, 'a', () => writer.write('a', secret)),
+      );
+      expect(await enc.read('a'), secret);
+
+      final again = layer(
+        _ReplacesAfterHead(raw, 'a', () => writer.write('a', secret)),
+      );
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      final got = BytesBuilder();
+      await again.readStream('a').forEach(got.add);
+      expect(got.takeBytes(), secret);
+
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      final ranged = layer(
+        _ReplacesAfterHead(raw, 'a', () => writer.write('a', secret)),
+      );
+      expect(
+        await ranged.readRange('a', start: 100, length: 50),
+        secret.sublist(100, 150),
+      );
+      await writer.dispose();
+    });
+
+    test('an encrypted object replaced by a plain one: read and readStream '
+        'answer the plain bytes, with no CorruptedObjectError', () async {
+      final raw = InMemoryBackend();
+      final writer = layer(raw);
+      await writer.write('a', secret);
+      final enc = layer(
+        _ReplacesAfterHead(
+          raw,
+          'a',
+          () => writer.write('a', newPlain, const WriteOptions(encrypt: false)),
+        ),
+      );
+      expect(await enc.read('a'), newPlain);
+
+      await writer.write('a', secret);
+      final again = layer(
+        _ReplacesAfterHead(
+          raw,
+          'a',
+          () => writer.write('a', newPlain, const WriteOptions(encrypt: false)),
+        ),
+      );
+      final got = BytesBuilder();
+      await again.readStream('a').forEach(got.add);
+      expect(got.takeBytes(), newPlain);
+      await writer.dispose();
+    });
+
+    test('a plain object that begins with the header is answered as stored, '
+        'with exactly one extra head', () async {
+      final counting = CountingMemory();
+      final enc = layer(counting);
+      final magic = Uint8List.fromList(utf8.encode('FAKE plain bytes'));
+      await enc.write('p', magic, const WriteOptions(encrypt: false));
+
+      counting.reads.clear();
+      expect(await enc.read('p'), magic);
+      expect(counting.reads, ['head', 'read', 'head']);
+
+      counting.reads.clear();
+      final got = BytesBuilder();
+      await enc.readStream('p').forEach(got.add);
+      expect(got.takeBytes(), magic);
+      expect(counting.reads, ['head', 'readStream', 'head']);
+      await enc.dispose();
+    });
+
+    test('ordinary plain and encrypted objects, read without a race, make one '
+        'head each', () async {
+      final counting = CountingMemory();
+      final enc = layer(counting);
+      await enc.write('p', oldPlain, const WriteOptions(encrypt: false));
+      await enc.write('e', secret);
+
+      for (final key in ['p', 'e']) {
+        counting.reads.clear();
+        await enc.read(key);
+        expect(counting.reads, ['head', 'read'], reason: 'read of $key');
+        counting.reads.clear();
+        await enc.readStream(key).toList();
+        expect(counting.reads, [
+          'head',
+          'readStream',
+        ], reason: 'readStream of $key');
+      }
+      await enc.dispose();
+    });
+
+    test('a replacement at every one of four attempts is a ReadError, and the '
+        'stream has given its listener no byte', () async {
+      final raw = InMemoryBackend();
+      final writer = layer(raw);
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      // Each head is followed by a change of kind, so a head shows one kind and
+      // the body the other: every attempt disagrees.
+      StorageBackend flipping() {
+        var encryptedNow = false;
+        return _ReplacesAfterHead(raw, 'a', () {
+          encryptedNow = !encryptedNow;
+          return encryptedNow
+              ? writer.write('a', secret)
+              : writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+        }, every: true);
+      }
+
+      final enc = layer(flipping());
+      await expectLater(enc.read('a'), throwsA(isA<ReadError>()));
+
+      await writer.write('a', oldPlain, const WriteOptions(encrypt: false));
+      final got = <int>[];
+      final again = layer(flipping());
+      await expectLater(
+        again.readStream('a').forEach(got.addAll),
+        throwsA(isA<ReadError>()),
+      );
+      expect(got, isEmpty);
+      await writer.dispose();
+      await enc.dispose();
     });
   });
 

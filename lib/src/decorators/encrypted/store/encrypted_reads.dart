@@ -43,19 +43,40 @@ final class EncryptedReads {
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
     await _opening.ready();
-    final info = await _inner.head(key);
-    if (info == null) throw ObjectNotFoundError(key);
-    final raw = await _inner.read(key);
-    // The record decides, never the bytes: a plain object is returned as it
-    // is stored, whatever its first bytes.
-    if (!_recorded(info)) return raw;
-    if (!_encryptor.isEncrypted(raw)) {
+    for (var attempt = 1; ; attempt++) {
+      final info = await _inner.head(key);
+      if (info == null) throw ObjectNotFoundError(key);
+      final raw = await _inner.read(key);
+      final recorded = _recorded(info);
+      // The record and the first bytes agree on a plain object without a
+      // header and on an encrypted one with it: nothing more is read.
+      if (recorded == _encryptor.isEncrypted(raw)) {
+        return recorded ? _decryptWhole(key, raw) : raw;
+      }
+      // They disagree: the object was replaced between the head and the body,
+      // or it is a plain object that begins like a ciphertext. The head again
+      // tells which: a new version starts the read over.
+      final after = await _inner.head(key);
+      if (after == null || after.etag != info.etag) {
+        if (attempt >= _replaceAttempts) {
+          throw ReadError(key, cause: 'the object kept being replaced');
+        }
+        continue;
+      }
+      if (!recorded) return raw;
       throw CorruptedObjectError(
         key,
         cause: 'the record says encrypted, and the bytes have no header',
       );
     }
+  }
 
+  /// How many times a read starts over when its object is replaced under it:
+  /// the first attempt and three more.
+  static const int _replaceAttempts = 4;
+
+  /// The plaintext of [raw], an encrypted object's whole body.
+  Future<Uint8List> _decryptWhole(String key, Uint8List raw) async {
     final encKey = await _keyResolver?.resolveKey(key);
     // The object is encrypted but no key resolved. Returning the ciphertext
     // here would hand a caller raw encrypted bytes as if they were plaintext —
@@ -95,13 +116,53 @@ final class EncryptedReads {
   ) async* {
     checkNotDisposed();
     if (ready != null) await ready;
-    final info = await _inner.head(key);
-    if (info == null) throw ObjectNotFoundError(key);
-    if (!_recorded(info)) {
-      yield* _inner.readStream(key);
-      return;
+    for (var attempt = 1; ; attempt++) {
+      final info = await _inner.head(key);
+      if (info == null) throw ObjectNotFoundError(key);
+      final recorded = _recorded(info);
+      // The first bytes are held until the record and they agree, so nothing
+      // reaches the listener that a restart would take back.
+      final pieces = StreamIterator<List<int>>(_inner.readStream(key));
+      final held = BytesBuilder(copy: false);
+      while (held.length < _encryptor.headerSize && await pieces.moveNext()) {
+        held.add(pieces.current);
+      }
+      final first = held.takeBytes();
+      Stream<List<int>> whole() async* {
+        try {
+          if (first.isNotEmpty) yield first;
+          while (await pieces.moveNext()) {
+            yield pieces.current;
+          }
+        } finally {
+          await pieces.cancel();
+        }
+      }
+
+      if (recorded == _encryptor.isEncrypted(first)) {
+        yield* recorded
+            ? _cipher.decrypting(key, whole(), recorded: true)
+            : whole();
+        return;
+      }
+      final after = await _inner.head(key);
+      if (after == null || after.etag != info.etag) {
+        await pieces.cancel();
+        if (attempt >= _replaceAttempts) {
+          throw ReadError(key, cause: 'the object kept being replaced');
+        }
+        continue;
+      }
+      if (!recorded) {
+        yield* whole();
+        return;
+      }
+      await pieces.cancel();
+      throw CorruptedObjectError(
+        key,
+        cause: 'the record says encrypted, and the bytes have no header',
+      );
     }
-    yield* _cipher.decrypting(key, _inner.readStream(key), recorded: true);
   }
 
   /// How many times [readRange] starts over when the object changes under it.
