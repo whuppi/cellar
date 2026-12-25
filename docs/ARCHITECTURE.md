@@ -3050,7 +3050,12 @@ measures below.
 the filesystem's sidecar, the IndexedDB record, the part-store record) and
 `AgeStamper.stamp` writes it at a pass without changing the object's etag,
 rev, `lastModified`, bytes, metadata or stored-bytes reports; a backend that
-offers no `ageStamps` keeps none and ages by `lastModified`. With a
+offers no `ageStamps` keeps none and ages by `lastModified`; with a
+`trustedNow` it leaves an object without a stamp alone, and `Cellar.open` says
+so once through `onNotice`, naming the bucket. The layer over a 1.0.0 chunk
+store offers the stamps of its current store, on the etag a caller sees; it
+refuses one for an object still in the old layout, which the drain moves and a
+later pass stamps. With a
 `trustedNow`, a write is stamped with the source's latest answer plus the time
 since it came: the larger of what the monotonic clock and the wall clock say. A
 stamp is an upper bound of its write's time, or absent. So a write gets no stamp

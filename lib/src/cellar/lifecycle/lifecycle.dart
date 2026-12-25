@@ -250,7 +250,8 @@ final class Lifecycle {
   /// Null means no age cap. With a `trustedNow`, `lastModified` is never used:
   /// a pass gives an object without a stamp the trusted time as its stamp (256
   /// objects a pass), and the object ages from there. On a backend that keeps
-  /// no age stamps, such an object is then never evicted by age.
+  /// no age stamps, such an object is then never evicted by age, and
+  /// `Cellar.open` tells `onNotice` so.
   ///
   /// A `maxAge` rule is a deletion rule on a clock: the device's, or the
   /// `trustedNow` of a cellar that has one. Cellar keeps these promises about

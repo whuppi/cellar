@@ -515,6 +515,7 @@ When you pass one backend object as both `oldStore` and `current`, the old chunk
 - An object that the upgrade moves keeps the etag it had, for as long as `ChunkedBackendUpgrade` is in your stack.
 - A change waits while another instance moves or changes the same object. After 30 seconds it fails with `WriteError`. Nothing is changed, and you can try again.
 - While a stream reads an old object, the bytes of that object stay on the disk until the stream ends, also when you delete the object.
+- With a `trustedNow`, `maxAge` counts an old object from the first check after its move. An object that cannot be moved stays in the old layout and is never deleted by age then: one whose key has a reserved shape when one backend object is both stores, and one whose key is also a folder of other objects.
 
 Before:
 ```dart before:chunkedBackend
