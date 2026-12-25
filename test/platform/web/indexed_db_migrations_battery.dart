@@ -53,6 +53,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart'
     show openingTimerKey;
 import 'package:cellar/src/backends/indexed_db/store/object_changes.dart'
     show debugAfterDeleteLookup;
+import 'package:cellar/src/backends/indexed_db/store/object_transfers.dart'
+    show debugBeforeCopyLease;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
@@ -1937,6 +1939,41 @@ void runIndexedDbMigrationsBattery() {
         await backend.dispose();
       }
     }, timeout: t(30));
+
+    for (final (label, change)
+        in <(String, Future<void> Function(IndexedDbBackend))>[
+          ('delete', (b) => b.delete('k')),
+          ('write', (b) => b.write('k', fresh)),
+        ]) {
+      test('a $label while a plain old object of three parts streams, or is '
+          'copied: every byte is of the old object', () async {
+        final name = _name('p22_plain_$label');
+        await makeOldStore(name);
+        await plantPlainOldRecord(name, 'k', bytes);
+        final hold = await _holdLeases(name, ['k']);
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.exists('__probe__'), isFalse);
+          await indexedDbBackendSettled(backend);
+          final out = await streamAcross(backend, () => change(backend));
+          expect(sha256Hex(out), sha256Hex(bytes));
+          expect(await rawStringKeys(name, 'files'), isEmpty);
+
+          await plantPlainOldRecord(name, 'k', bytes);
+          await backend.delete('k');
+          await plantPlainOldRecord(name, 'k', bytes);
+          debugBeforeCopyLease = () => change(backend);
+          await backend.copy('k', 'copied');
+          expect(sha256Hex(await backend.read('copied')), sha256Hex(bytes));
+        } finally {
+          debugBeforeCopyLease = null;
+          for (final release in hold) {
+            await release();
+          }
+          await backend.dispose();
+        }
+      }, timeout: t(60));
+    }
 
     test('3 a write and then a delete while a stream is open: the key never '
         'exists again', () async {

@@ -67,6 +67,11 @@ final class From1Record {
   String get etag => 't${writtenAt.millisecondsSinceEpoch}';
 
   /// The object as the engine of the older objects sees it.
+  ///
+  /// The key and the generation name one object for certain. Nothing in 2.0.0
+  /// writes an object into `files`: this reader reads, deletes, and turns a
+  /// manifest into a removal record. A 1.0.0 tab cannot open the database at
+  /// version 2000. So an old object can only stay or go.
   OldObject object() => OldObject(
     key: key,
     size: size,

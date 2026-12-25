@@ -9,6 +9,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_objects_engine_host.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_read.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_tx_views.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/contract/errors.dart';
@@ -17,6 +19,8 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
+
+export 'package:cellar/src/backends/indexed_db/format/old_objects_engine_host.dart';
 
 /// Test hook: awaited by a read of an old object after it has chosen the
 /// object's record and before it takes the object's lease. Null outside tests.
@@ -75,107 +79,6 @@ enum OldMove {
   /// Another holder kept the object's lease for the whole wait, or the move
   /// was not asked to wait.
   held,
-}
-
-/// The main path's side of the engine: the current layout's store, parts,
-/// locks and record builder. No reader sees this interface.
-abstract interface class OldObjectsHost {
-  /// The open connection, opening it when closed; [key] names a failure.
-  Future<web.IDBDatabase> rungDatabase(String key);
-
-  /// Whether a drain may move objects now: false, in silence, when the mark
-  /// forbids a change.
-  Future<bool> mayDrain();
-
-  /// Runs [body] in one read-write transaction over [stores] and completes
-  /// when it has committed; [key] names a failure.
-  Future<T> rungWrite<T>(
-    List<String> stores,
-    String key,
-    T Function(OldTx tx) body, {
-    bool counts = false,
-  });
-
-  /// The connection count now, once the store is open: a write notes it before
-  /// its first part.
-  Future<int> noteConnection(String key);
-
-  /// Runs [proceed] inside a commit's transaction, counting the parts of
-  /// [generation] first when the store was reopened since [noted]; fewer than
-  /// [partCount] fails the transaction.
-  void partsKept(
-    OldTx tx,
-    String key,
-    String generation,
-    int partCount,
-    int noted,
-    void Function() proceed,
-  );
-
-  /// A fresh random generation token.
-  String newToken();
-
-  /// The fixed size of one stored part in the current format.
-  int get partSize;
-
-  /// Whether the current store keeps a checksum of every object it commits.
-  bool get keepsChecksums;
-
-  /// Takes the exclusive lock of generation [token] when it is free and
-  /// answers the release, or null when a token collision holds it.
-  Future<Future<void> Function()?> lockGeneration(String token);
-
-  /// Takes the exclusive lock of [lease] answering its release, or null when
-  /// it is held: at once when not [wait], else after waiting for the holders
-  /// to let go, and null when that wait runs out.
-  Future<Future<void> Function()?> takeExclusive(
-    String lease, {
-    required bool wait,
-  });
-
-  /// Takes the shared lock of [lease] and answers the release.
-  Future<Future<void> Function()> holdShared(String lease);
-
-  /// Stores [pieces], [size] bytes in all, as part [index] of generation
-  /// [token] of [key], one part per transaction.
-  Future<void> putPart(
-    String key,
-    String token,
-    int index,
-    List<Uint8List> pieces,
-    int size,
-  );
-
-  /// The size and the CRC-32 of the parts of generation [token] of [key], in
-  /// order, read one part at a time; [onPart] is told the length of each part
-  /// as it is read.
-  Future<({int size, int crc})> readParts(
-    String key,
-    String token,
-    int partCount,
-    void Function(int length) onPart,
-  );
-
-  /// Deletes the parts of generation [generation] of [key] when its lock is
-  /// free.
-  Future<void> sweepGeneration(String key, String generation);
-
-  /// The current format's record, with no rev when [rev] is null (its etag
-  /// is then the one its written time gives).
-  JSObject currentRecord({
-    required int size,
-    required String? contentType,
-    required Map<String, String> metadata,
-    required DateTime writtenAt,
-    required DateTime? agedFrom,
-    required String generation,
-    required int partCount,
-    required String? crc32,
-    required String? rev,
-  });
-
-  /// Tells the application's notice once what the engine did.
-  void notice(String message);
 }
 
 /// Serves and drains every old object the present readers hold, and moves
@@ -466,14 +369,12 @@ final class OldObjectsEngine {
   /// taken here and given up by the handle's close, so every part read under the
   /// handle is of the one object the handle opened.
   ///
-  /// Why one generation identifies a 1.0.0 object for certain: nothing in 2.0.0
-  /// writes an object into `files` (it only reads, deletes, and turns a
-  /// manifest into a removal record), and a 1.0.0 tab cannot open the database
-  /// at version 2000. So an old object can only stay or go, and no other object
-  /// is ever at its generation. A drain passes the key by while the lease is
-  /// held. A change of the key does not wait: it leaves the object's rows to
-  /// the readers that hold them (see [reapRemoved]).
-  Future<OldRead> openRead(String key) async {
+  /// One lease identifies an old object for certain: no build that can open
+  /// this store writes an object into an old space, so an old object can only
+  /// stay or go. A drain passes the key by while the lease is held. A change of
+  /// the key does not wait: it leaves the object's rows to the readers that hold
+  /// them (see [reapRemoved]). The read begins at [start].
+  Future<OldRead> openRead(String key, {int start = 0}) async {
     final found = await _find(key);
     if (found == null) throw ObjectNotFoundError(key);
     final first = found.object;
@@ -482,12 +383,22 @@ final class OldObjectsEngine {
     await debugBeforeOldLease?.call(key);
     final release = await _host.holdShared(first.lease);
     await debugOldLeaseHeld?.call(key);
-    final read = OldRead._(this, reader, db, key, first, release);
+    final read = OldRead(
+      first,
+      (from) => reader.body(db, first, start: from, end: first.size),
+      (body) => _checkedAgainst(reader, key, first, body),
+      () async {
+        await release();
+        // A change under this read left the object's rows to it.
+        await reapRemoved(key);
+      },
+    );
     try {
       await _sameRecord(reader, key, first);
-    } catch (_) {
+      await read.begin(start);
+    } catch (error, stack) {
       await read.close();
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     return read;
   }
@@ -534,7 +445,7 @@ final class OldObjectsEngine {
     required int start,
     required int length,
   }) async {
-    final read = await openRead(key);
+    final read = await openRead(key, start: start);
     try {
       return await read.part(start, length);
     } finally {
@@ -760,61 +671,5 @@ final class OldObjectsEngine {
         );
       }
     }
-  }
-}
-
-/// A read of one 1.0.0 object under the shared lease that the engine's openRead
-/// took. The parts are read by the keys the object's manifest named, and those
-/// rows stay while the lease is held, so a read that has started finishes on
-/// the object it started on, even when its key is changed meanwhile. [close]
-/// gives the lease up.
-final class OldRead {
-  OldRead._(
-    this._engine,
-    this._reader,
-    this._db,
-    this._key,
-    this.object,
-    this._release,
-  );
-
-  final OldObjectsEngine _engine;
-  final OldObjectReader _reader;
-  final web.IDBDatabase _db;
-  final String _key;
-
-  /// The object the read is of, as it was when the lease was taken.
-  final OldObject object;
-  final Future<void> Function() _release;
-  bool _closed = false;
-
-  /// The bytes `[start, start+length)` of the object.
-  Future<Uint8List> part(int start, int length) async {
-    if (_closed) throw StateError('the read of $_key is closed');
-    if (object.size == 0 || start >= object.size || length <= 0) {
-      return Uint8List(0);
-    }
-    final end = min(start + length, object.size);
-    return _engine._checkedAgainst(_reader, _key, object, () async {
-      final builder = BytesBuilder(copy: false);
-      await for (final piece in _reader.body(
-        _db,
-        object,
-        start: start,
-        end: end,
-      )) {
-        builder.add(piece);
-      }
-      return builder.takeBytes();
-    });
-  }
-
-  /// Gives the lease up, and takes the object's rows when it was removed under
-  /// this read and no other reader holds them. Idempotent.
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
-    await _release();
-    await _engine.reapRemoved(_key);
   }
 }
