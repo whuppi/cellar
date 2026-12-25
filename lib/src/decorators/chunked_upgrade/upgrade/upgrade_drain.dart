@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
@@ -278,7 +279,10 @@ final class UpgradeDrain {
   ) async {
     final options = WriteOptions(
       contentType: manifest.contentType,
-      metadata: manifest.metadata,
+      metadata: {
+        ...manifest.metadata,
+        metaCarriedEtag: _oldSide.oldEtag(manifest),
+      },
     );
     if (_current.capabilities.conditions) {
       await _current.writeStream(

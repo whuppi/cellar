@@ -9,6 +9,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/store_access.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_ladder.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
@@ -182,14 +183,64 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) => _writes.write(key, bytes, options);
+  ]) async => _writes.write(key, bytes, await _storeOptions(key, options));
 
   @override
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
-  ]) => _writes.writeStream(key, byteStream, options);
+  ]) async =>
+      _writes.writeStream(key, byteStream, await _storeOptions(key, options));
+
+  /// The etag a condition on [key] names in the store below. An object a drain
+  /// moved carries its old etag, and a condition with that etag is passed down
+  /// with the etag the store holds.
+  Future<String?> _storeEtag(String key, String? ifMatch) async {
+    if (ifMatch == null) return null;
+    final info = await _view.visibleInfo(key);
+    if (info != null && info.metadata[metaCarriedEtag] == ifMatch) {
+      return info.etag ?? ifMatch;
+    }
+    return ifMatch;
+  }
+
+  Future<WriteOptions> _storeOptions(String key, WriteOptions options) async {
+    final ifMatch = await _storeEtag(key, options.ifMatch);
+    if (ifMatch == options.ifMatch) return options;
+    return WriteOptions(
+      encrypt: options.encrypt,
+      encryptionKey: options.encryptionKey,
+      contentType: options.contentType,
+      metadata: options.metadata,
+      onProgress: options.onProgress,
+      ifAbsent: options.ifAbsent,
+      ifMatch: ifMatch,
+      agedFrom: options.agedFrom,
+    );
+  }
+
+  /// The object as a caller sees it: an etag a drain carried is its etag, and
+  /// the name that carries it is not in its metadata.
+  ObjectInfo? _seen(ObjectInfo? info) {
+    if (info == null) return null;
+    final carried = info.metadata[metaCarriedEtag];
+    if (carried == null) return info;
+    return ObjectInfo(
+      key: info.key,
+      size: info.size,
+      storedBytes: info.storedBytes,
+      lastModified: info.lastModified,
+      encrypted: info.encrypted,
+      contentType: info.contentType,
+      metadata: {
+        for (final entry in info.metadata.entries)
+          if (entry.key != metaCarriedEtag) entry.key: entry.value,
+      },
+      etag: carried,
+      agedFrom: info.agedFrom,
+    );
+  }
 
   /// Reads [key] under its pin, so no chunk of the manifest that is read can
   /// go while the read runs. A read takes no door: a pin is what another
@@ -209,7 +260,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }) => _view.readRange(key, start: start, length: length);
 
   @override
-  Future<ObjectInfo?> head(String key) => _view.head(key);
+  Future<ObjectInfo?> head(String key) async => _seen(await _view.head(key));
 
   @override
   Future<bool> exists(String key) async {
@@ -218,8 +269,8 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }
 
   @override
-  Future<void> delete(String key, {String? ifMatch}) =>
-      _writes.delete(key, ifMatch: ifMatch);
+  Future<void> delete(String key, {String? ifMatch}) async =>
+      _writes.delete(key, ifMatch: await _storeEtag(key, ifMatch));
 
   @override
   Future<void> deletePrefix(String prefix) => _writes.deletePrefix(prefix);
@@ -230,8 +281,26 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     String? cursor,
     required int limit,
     bool withInfo = false,
-  }) =>
-      _view.listPage(prefix, cursor: cursor, limit: limit, withInfo: withInfo);
+  }) async {
+    final page = await _view.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
+    return ListPage(
+      cursor: page.cursor,
+      entries: [
+        for (final entry in page.entries)
+          ObjectEntry(
+            key: entry.key,
+            storedBytes: entry.storedBytes,
+            lastModified: entry.lastModified,
+            info: _seen(entry.info),
+          ),
+      ],
+    );
+  }
 
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
@@ -261,11 +330,11 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  }) => _writes.replaceMetadata(
+  }) async => _writes.replaceMetadata(
     key,
     contentType: contentType,
     metadata: metadata,
-    ifMatch: ifMatch,
+    ifMatch: await _storeEtag(key, ifMatch),
   );
 
   @override

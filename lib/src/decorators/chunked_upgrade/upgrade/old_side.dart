@@ -62,10 +62,14 @@ final class OldSide {
     metadata: manifest.metadata,
     lastModified: manifest.lastModified,
     encrypted: false,
-    etag:
-        't${manifest.lastModified.millisecondsSinceEpoch}g${manifest.generation}',
+    etag: oldEtag(manifest),
     agedFrom: null,
   );
+
+  /// The etag an object has in the old layout: the time and generation its
+  /// manifest names.
+  String oldEtag(OldChunkObject manifest) =>
+      't${manifest.lastModified.millisecondsSinceEpoch}g${manifest.generation}';
 
   /// Whether [recordKey], a key of the current store, is one of the old layer's
   /// records. A reserved old shape is hidden when the old store holds a record
