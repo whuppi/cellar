@@ -13,11 +13,7 @@ const Set<String> _layerNames = {
   indexedDbFrom1GenerationField,
   indexedDbFrom1ChunkCountField,
   indexedDbFrom1TotalSizeField,
-  indexedDbFrom1CrcField,
 };
-
-/// How 1.0.0 wrote a CRC-32: eight lower-case hex characters.
-final RegExp from1CrcText = RegExp(indexedDbFrom1CrcPattern);
 
 /// One object 1.0.0 stored, with what its records say of it.
 final class From1Record {
@@ -31,7 +27,6 @@ final class From1Record {
     required this.metadata,
     required this.writtenAt,
     required this.signature,
-    this.crc32,
     this.body,
   });
 
@@ -58,9 +53,6 @@ final class From1Record {
 
   /// What tells this version of the object from another.
   final String signature;
-
-  /// The checksum kept with it, or null.
-  final String? crc32;
 
   /// The body, for a plain record.
   final Uint8List? body;
@@ -115,8 +107,6 @@ From1Record parseOld(String key, JSAny raw) {
   final chunkCount =
       int.tryParse(metadata[indexedDbFrom1ChunkCountField] ?? '') ?? 0;
   final size = int.tryParse(metadata[indexedDbFrom1TotalSizeField] ?? '') ?? 0;
-  final crcRaw = metadata[indexedDbFrom1CrcField];
-  final crc32 = crcRaw != null && from1CrcText.hasMatch(crcRaw) ? crcRaw : null;
   final userMetadata = {
     for (final entry in metadata.entries)
       if (!_layerNames.contains(entry.key)) entry.key: entry.value,
@@ -131,7 +121,7 @@ From1Record parseOld(String key, JSAny raw) {
       '${entry.key}\u0001${entry.value}',
   ]..sort();
   final signature =
-      '$writtenMs|$generation|$chunkCount|$size|${crc32 ?? ''}|'
+      '$writtenMs|$generation|$chunkCount|$size|'
       '${contentType ?? '\u0000'}|${metaKey.join('\u0002')}';
   return From1Record(
     key: key,
@@ -142,7 +132,6 @@ From1Record parseOld(String key, JSAny raw) {
     metadata: userMetadata,
     writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
     signature: signature,
-    crc32: crc32,
   );
 }
 
@@ -188,8 +177,6 @@ From1Record parsePlain(String key, JSAny raw) {
   final rec = raw as _V1Record;
   final bytes = bodyOf(key, raw);
   final rawMeta = _textOf(key, rec);
-  final crcRaw = rawMeta[indexedDbFrom1CrcField];
-  final crc32 = crcRaw != null && from1CrcText.hasMatch(crcRaw) ? crcRaw : null;
   final metadata = {
     for (final entry in rawMeta.entries)
       if (!_layerNames.contains(entry.key)) entry.key: entry.value,
@@ -212,9 +199,8 @@ From1Record parsePlain(String key, JSAny raw) {
     metadata: metadata,
     writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
     signature:
-        'p|$writtenMs|${bytes.length}|${crc32 ?? ''}|'
+        'p|$writtenMs|${bytes.length}|'
         '${contentType ?? '\u0000'}|${metaKey.join('\u0002')}',
-    crc32: crc32,
     body: bytes,
   );
 }
@@ -229,42 +215,4 @@ int? wholeNumberOf(Object? value) {
   }
   if (value is int) return value;
   return null;
-}
-
-/// The CRC-32 of 1.0.0, a frozen copy: a reader of a format imports no code
-/// that may change.
-final class From1Crc32 {
-  static final Uint32List _table = _buildTable();
-
-  static Uint32List _buildTable() {
-    final table = Uint32List(256);
-    for (var n = 0; n < 256; n++) {
-      var c = n;
-      for (var k = 0; k < 8; k++) {
-        c = c & 1 == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-      }
-      table[n] = c;
-    }
-    return table;
-  }
-
-  /// [value] as 1.0.0 wrote it.
-  static String text(int value) => value.toRadixString(16).padLeft(8, '0');
-
-  /// The CRC-32 of [bytes].
-  static int of(List<int> bytes) => (From1Crc32()..add(bytes)).value;
-
-  int _state = 0xFFFFFFFF;
-
-  /// Adds [bytes].
-  void add(List<int> bytes) {
-    var c = _state;
-    for (final byte in bytes) {
-      c = _table[(c ^ byte) & 0xFF] ^ (c >> 8);
-    }
-    _state = c;
-  }
-
-  /// The CRC-32 of the bytes added so far.
-  int get value => (_state ^ 0xFFFFFFFF) & 0xFFFFFFFF;
 }

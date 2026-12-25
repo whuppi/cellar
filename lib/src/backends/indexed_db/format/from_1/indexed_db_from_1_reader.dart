@@ -275,7 +275,6 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
       final bytes = rec.body!;
       if (whole) {
-        _checkCrc(object.key, rec.crc32, From1Crc32.of(bytes));
         yield bytes;
         return;
       }
@@ -285,25 +284,19 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     }
 
     final manifest = _manifestProof(object);
-    if (manifest.chunkCount == 0) {
-      if (whole) _checkCrc(object.key, manifest.crc32, 0);
-      return;
-    }
+    if (manifest.chunkCount == 0) return;
     final chunkZero = await _readChunk(db, object.key, manifest.generation, 0);
     final chunkSize = chunkZero.length;
     if (whole) {
-      final crc = From1Crc32();
       var i = 0;
       while (i < manifest.chunkCount) {
         final bytes = i == 0
             ? chunkZero
             : await _readChunk(db, object.key, manifest.generation, i);
-        crc.add(bytes);
         yield bytes;
         if (chunkSize == 0) break;
         i++;
       }
-      _checkCrc(object.key, manifest.crc32, crc.value);
       return;
     }
     if (chunkSize == 0 || start >= object.size || stop <= start) return;
@@ -449,29 +442,12 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   }
 }
 
-({int generation, int chunkCount, String? crc32}) _manifestProof(
-  OldObject object,
-) {
+({int generation, int chunkCount}) _manifestProof(OldObject object) {
   final parts = object.proof.split('|');
-  if (parts.length < 5) {
+  if (parts.length < 3) {
     throw StateError('manifest proof has no generation and chunk count');
   }
-  final crc = parts[4];
-  return (
-    generation: int.parse(parts[1]),
-    chunkCount: int.parse(parts[2]),
-    crc32: crc.isNotEmpty && from1CrcText.hasMatch(crc) ? crc : null,
-  );
-}
-
-void _checkCrc(String key, String? kept, int actual) {
-  if (kept == null || From1Crc32.text(actual) == kept) return;
-  throw CorruptedObjectError(
-    key,
-    cause:
-        'the stored bytes have CRC-32 ${From1Crc32.text(actual)}, but the checksum '
-        'kept with the object is $kept',
-  );
+  return (generation: int.parse(parts[1]), chunkCount: int.parse(parts[2]));
 }
 
 /// Calls [step] with each record of the cursor [request] opens, until it

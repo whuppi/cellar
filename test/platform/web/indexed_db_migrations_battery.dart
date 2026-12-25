@@ -45,7 +45,6 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart'
     show openingTimerKey;
 import 'package:cellar/src/backends/indexed_db/store/object_changes.dart'
     show debugAfterDeleteLookup;
-import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
@@ -112,70 +111,6 @@ StoreFixture _oneOfEachKind(StoreFixture store) {
 }
 
 final _chunkKey = RegExp(r'__g\d+__c\d+$');
-
-/// A 1.0.0 record holding [body] in a manifest's chunk or in the row itself,
-/// with [stored] as the bytes on disk and [crc] as the checksum kept.
-StoreFixture _checksumFixture({
-  required Uint8List body,
-  required Uint8List stored,
-  required String crc,
-  required bool plain,
-}) {
-  const writtenAt = 1000;
-  final object = ObjectFixture(
-    key: 'checked',
-    size: body.length,
-    sha256: sha256Hex(body),
-    contentType: null,
-    metadata: <String, String>{},
-    lastModified: writtenAt,
-    etag: 't$writtenAt',
-  );
-  if (plain) {
-    return StoreFixture.inline(
-      name: 'checked',
-      version: 1,
-      stores: ['files'],
-      records: [
-        RecordFixture(
-          key: 'checked',
-          bodyBase64: base64Encode(stored),
-          contentType: null,
-          metadata: {'cellar.crc32': crc},
-          writtenAt: writtenAt,
-        ),
-      ],
-      objects: [object],
-    );
-  }
-  return StoreFixture.inline(
-    name: 'checked',
-    version: 1,
-    stores: ['files'],
-    records: [
-      RecordFixture(
-        key: 'checked__g0__c0',
-        bodyBase64: base64Encode(stored),
-        contentType: null,
-        metadata: <String, String>{},
-        writtenAt: writtenAt,
-      ),
-      RecordFixture(
-        key: 'checked__manifest',
-        bodyBase64: '',
-        contentType: null,
-        metadata: {
-          'generation': '0',
-          'chunkCount': '1',
-          'totalSize': '${body.length}',
-          'cellar.crc32': crc,
-        },
-        writtenAt: writtenAt,
-      ),
-    ],
-    objects: [object],
-  );
-}
 
 ExpectedObject _expected(ObjectFixture obj) => ExpectedObject(
   key: obj.key,
@@ -947,93 +882,33 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
   });
 
-  group('a checksum kept in the 1.0.0 record', () {
-    final body = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
-    final crc = Crc32.text(Crc32.of(body));
-
-    for (final plain in [false, true]) {
-      final shape = plain ? 'plain' : 'chunked';
-      test('carries a $shape record\'s checksum into the current record, '
-          'and verify passes', () async {
-        final name = _name('crc_$shape');
-        await loadStoreFixture(
+  group(
+    'P48: 1.0.0 never wrote cellar.crc32, so the name is the caller\'s',
+    () {
+      test('a manifest with a caller\'s cellar.crc32 reads its bytes, and the '
+          'drain carries the name into the 2.0 record', () async {
+        final name = _name('p48_crc');
+        await makeOldStore(name);
+        final bytes = _bytesOf('bytes under a caller checksum name');
+        await plantOldChunkedObject(
           name,
-          _checksumFixture(body: body, stored: body, crc: crc, plain: plain),
+          'k',
+          bytes,
+          metadata: {'cellar.crc32': 'deadbeef'},
         );
-        final backend = IndexedDbBackend(databaseName: name, checksum: true);
+        final backend = IndexedDbBackend(databaseName: name);
         try {
-          await backend.exists('__probe__');
-          await indexedDbBackendSettled(backend);
-          expect(await backend.read('checked'), body);
-          final record = await rawObjectRecord(name, 'checked');
-          expect(record!['crc32'], crc);
-          expect(
-            await backend.capabilities.verifier!.verify('checked'),
-            VerifyOutcome.verified,
-          );
-          expect(await rawAllKeys(name, 'files'), isEmpty);
+          expect(await backend.exists('__probe__'), isFalse);
+          expect(await backend.read('k'), bytes);
+          await waitForOldStoreDrained(name, backend);
         } finally {
           await backend.dispose();
         }
-      }, timeout: t(20));
-
-      test(
-        'refuses a $shape record whose bytes changed, never moves it',
-        () async {
-          final name = _name('crc_bad_$shape');
-          final changed = Uint8List.fromList(body)..[3] ^= 0xff;
-          await loadStoreFixture(
-            name,
-            _checksumFixture(
-              body: body,
-              stored: changed,
-              crc: crc,
-              plain: plain,
-            ),
-          );
-          final backend = IndexedDbBackend(databaseName: name, checksum: true);
-          try {
-            await backend.exists('__probe__');
-            await indexedDbBackendSettled(backend);
-            final oldKey = plain ? 'checked' : 'checked__manifest';
-            expect(await rawGet(name, 'files', oldKey.toJS), isNotNull);
-            expect(await rawGet(name, 'objects', 'checked'.toJS), isNull);
-            await expectLater(
-              backend.replaceMetadata('checked', contentType: 'text/plain'),
-              throwsA(isA<CorruptedObjectError>()),
-            );
-            expect(await rawGet(name, 'files', oldKey.toJS), isNotNull);
-            expect(await rawGet(name, 'objects', 'checked'.toJS), isNull);
-          } finally {
-            await backend.dispose();
-          }
-        },
-        timeout: t(20),
-      );
-    }
-
-    test('without a checksum bucket, the moved record keeps none', () async {
-      final name = _name('crc_none');
-      await loadStoreFixture(
-        name,
-        _checksumFixture(body: body, stored: body, crc: crc, plain: false),
-      );
-      final backend = IndexedDbBackend(databaseName: name);
-      try {
-        await backend.exists('__probe__');
-        await indexedDbBackendSettled(backend);
-        expect(await backend.read('checked'), body);
-        final record = await rawObjectRecord(name, 'checked');
-        expect(record!['crc32'], isNull);
-        expect(
-          await backend.capabilities.verifier!.verify('checked'),
-          VerifyOutcome.noChecksum,
-        );
-      } finally {
-        await backend.dispose();
-      }
-    }, timeout: t(20));
-  });
+        final record = await rawObjectRecord(name, 'k');
+        expect((record!['metadata']! as Map)['cellar.crc32'], 'deadbeef');
+      }, timeout: t(30));
+    },
+  );
 
   group('a generation collision', () {
     test('moveNow leaves the old object unmoved and writes nothing', () async {
@@ -1321,48 +1196,6 @@ void runIndexedDbMigrationsBattery() {
         );
       }
     }
-  });
-
-  group('a damaged old object', () {
-    test('the drain leaves it, moves the objects after it, and one notice '
-        'counts both', () async {
-      final name = _name('damaged');
-      await makeOldStore(name);
-      final crc = Crc32.text(Crc32.of(Uint8List.fromList([9, 9, 9, 9])));
-      await rawPut(
-        name,
-        'files',
-        'bad'.toJS,
-        _oldRecord(Uint8List.fromList([1, 2, 3, 4]), {
-          'cellar.crc32': crc,
-        }, DateTime.utc(2024, 5, 6)),
-      );
-      await plantPlainOldRecord(name, 'g1', _bytesOf('good one'));
-      await plantPlainOldRecord(name, 'g2', _bytesOf('good two'));
-      final notices = <String>[];
-      final backend = IndexedDbBackend(
-        databaseName: name,
-        onNotice: notices.add,
-      );
-      try {
-        expect(await backend.exists('__probe__'), isFalse);
-        await indexedDbBackendSettled(backend);
-        expect(
-          [
-            for (final key in await rawAllKeys(name, 'files'))
-              (key! as JSString).toDart,
-          ],
-          ['bad'],
-        );
-        expect(await backend.read('g1'), _bytesOf('good one'));
-        expect(await backend.read('g2'), _bytesOf('good two'));
-        expect(notices.where((m) => m.contains('older layout')).toList(), [
-          'this store held objects in an older layout; 2 were moved; 1 could not be moved',
-        ]);
-      } finally {
-        await backend.dispose();
-      }
-    }, timeout: t(30));
   });
 
   group('an old record that cannot be parsed', () {
