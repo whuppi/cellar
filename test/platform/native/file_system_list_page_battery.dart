@@ -266,8 +266,14 @@ void _listPageTests() {
         // sidecar's and the clock's.
         expect(disk.calls['statFile'], 1);
         expect(disk.calls['readFilePrefix'], 1);
-        expect(disk.readPaths.where((p) => p.endsWith('.meta.json')), hasLength(1));
-        expect(disk.readPaths.where((p) => p.endsWith('/.cellar/clock')), hasLength(1));
+        expect(
+          disk.readPaths.where((p) => p.endsWith('.meta.json')),
+          hasLength(1),
+        );
+        expect(
+          disk.readPaths.where((p) => p.endsWith('/.cellar/clock')),
+          hasLength(1),
+        );
         expect(disk.calls['readFile'], 2);
       });
 
@@ -322,32 +328,29 @@ void _listPageTests() {
         ]);
       });
 
-      test(
-        'a resumed page at the end lists only the folders on the path to its '
-        'cursor and the ones it fills from',
-        () async {
-          // The page before the last ends at g09/s08/o9.
-          final cursor = 'kg09/s08/o9';
-          final page = await backend.listPage('', cursor: cursor, limit: 10);
+      test('a resumed page at the end lists only the folders on the path to its '
+          'cursor and the ones it fills from', () async {
+        // The page before the last ends at g09/s08/o9.
+        final cursor = 'kg09/s08/o9';
+        final page = await backend.listPage('', cursor: cursor, limit: 10);
 
-          expect(page.entries.map((entry) => entry.key), keys.skip(990));
-          expect(page.cursor, isNull);
-          // The bound: the root, each folder on the path to the cursor (g09 and
-          // g09/s08), and each folder entered after it to fill the page
-          // (g09/s09). The 98 folders before the cursor are never listed.
-          expect(disk.listings.map((listing) => listing.path), [
-            '$_store/',
-            '$_store/g09',
-            '$_store/g09/s08',
-            '$_store/g09/s09',
-          ]);
-          expect(disk.calls['statFile'], 10);
-          // The page's one whole-file read is the clock, at its end (the table's
-          // one per page); no sidecar is read.
-          expect(disk.readPaths, everyElement(endsWith('/.cellar/clock')));
-          expect(disk.readPaths, hasLength(1));
-        },
-      );
+        expect(page.entries.map((entry) => entry.key), keys.skip(990));
+        expect(page.cursor, isNull);
+        // The bound: the root, each folder on the path to the cursor (g09 and
+        // g09/s08), and each folder entered after it to fill the page
+        // (g09/s09). The 98 folders before the cursor are never listed.
+        expect(disk.listings.map((listing) => listing.path), [
+          '$_store/',
+          '$_store/g09',
+          '$_store/g09/s08',
+          '$_store/g09/s09',
+        ]);
+        expect(disk.calls['statFile'], 10);
+        // The page's one whole-file read is the clock, at its end (the table's
+        // one per page); no sidecar is read.
+        expect(disk.readPaths, everyElement(endsWith('/.cellar/clock')));
+        expect(disk.readPaths, hasLength(1));
+      });
 
       test(
         'a whole walk stats each object once and never lists recursively',
