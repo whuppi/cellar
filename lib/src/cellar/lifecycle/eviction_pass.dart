@@ -7,7 +7,10 @@ import 'package:cellar/src/cellar/lifecycle/bucket_records.dart';
 import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
+import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
 import 'package:cellar/src/cellar/lifecycle/walk_tracker.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
@@ -20,43 +23,10 @@ import 'package:meta/meta.dart';
 /// before it deletes on that etag. Null outside tests.
 @visibleForTesting
 Future<void> Function(String key)? debugBeforeEvictionDelete;
-/// The heads read before `canEvict` was asked in one pass, by key. A delete
-/// takes its head from here when there is one, so it is made on the etag the
-/// question was asked about, and a head is taken once.
-final class _HeadsSeen {
-  final Map<String, ObjectInfo?> _heads = {};
-
-  /// The head read for [key], or null when none was read; a read that found
-  /// the object gone is a null head.
-  ObjectInfo? remove(String key) => _heads.remove(key);
-
-  void operator []=(String key, ObjectInfo? head) => _heads[key] = head;
-}
 
 /// What an eviction of one object did: a delete it made, an object already
 /// gone, or an object kept (changed since it was judged, or refused).
 enum _Outcome { deleted, gone, kept }
-
-/// What one pass enforces: a stored-bytes limit with the reason its victims
-/// carry, the size a pass that finds the bucket over the limit evicts down to
-/// (the limit when [target] is null), and an age limit.
-class EvictionRules {
-  /// The rules of one pass. [target] is where a pass over the byte limit stops.
-  EvictionRules(this.byteLimit, this.maxAge, this.byteReason, {int? target})
-    : target = target ?? byteLimit;
-
-  /// The most bytes the bucket may hold, or null.
-  final int? byteLimit;
-
-  /// The bytes a pass over the limit goes down to.
-  final int? target;
-
-  /// The oldest an object may get, or null.
-  final Duration? maxAge;
-
-  /// The reason told for an object that goes for its bytes.
-  final EvictionReason byteReason;
-}
 
 /// One pass over a bucket: counts it, stamps ages, and evicts what the rules
 /// say.
@@ -260,18 +230,6 @@ final class EvictionPass {
   /// stamp is never aged.
   static const int _ageStampsPerPass = 256;
 
-  /// How many deletes in a row may fail before a pass stops. A store where
-  /// every delete is refused would otherwise be asked once per object, each a
-  /// refusal of a second; after this many the pass stops, and the next pass
-  /// starts again from the oldest object.
-  static const int refusalsThatStopAPass = 8;
-
-  /// The refusals in a row after one more call of [_evict]: an outcome that
-  /// removed or found no object clears them, a failure adds one, and a kept
-  /// object that did not fail leaves them.
-  static int _nextRefusals(int refusals, _Outcome outcome, bool failed) =>
-      outcome != _Outcome.kept ? 0 : (failed ? refusals + 1 : refusals);
-
   /// The later of [time] and [stamp], which is [time] when [stamp] is null.
   static DateTime _later(DateTime time, DateTime? stamp) =>
       stamp != null && stamp.isAfter(time) ? stamp : time;
@@ -294,8 +252,8 @@ final class EvictionPass {
       }
     }
     final failed = <String>{};
-    var refusals = 0;
-    final heads = _HeadsSeen();
+    final refusals = RefusalRun();
+    final heads = HeadsSeen();
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null || ageNow == null
         ? null
@@ -430,12 +388,11 @@ final class EvictionPass {
               trusted: trusted,
               walk: reports ? walk : null,
             );
-            refusals = _nextRefusals(
-              refusals,
-              outcome,
-              failed.contains(judged.key),
+            refusals.record(
+              cleared: outcome != _Outcome.kept,
+              failed: failed.contains(judged.key),
             );
-            if (refusals == refusalsThatStopAPass) return current();
+            if (refusals.stopped) return current();
             if (outcome != _Outcome.kept) {
               // With reports the delete's own report takes it off the sum.
               if (!reports) walk.sum -= judged.storedBytes;
@@ -496,12 +453,11 @@ final class EvictionPass {
           cutoff: null,
           trusted: trusted,
         );
-        refusals = _nextRefusals(
-          refusals,
-          outcome,
-          failed.contains(victim.key),
+        refusals.record(
+          cleared: outcome != _Outcome.kept,
+          failed: failed.contains(victim.key),
         );
-        if (refusals == refusalsThatStopAPass) return current();
+        if (refusals.stopped) return current();
         if (outcome != _Outcome.kept) {
           estimate -= victim.storedBytes;
           removed = true;
@@ -574,7 +530,7 @@ final class EvictionPass {
   Future<bool> _mayEvict(
     BucketLedger bucket,
     ObjectEntry entry,
-    _HeadsSeen heads, {
+    HeadsSeen heads, {
     DateTime? cutoff,
     required bool trusted,
   }) async {
@@ -669,7 +625,7 @@ final class EvictionPass {
     ObjectEntry entry,
     EvictionReason reason,
     Set<String> failed, {
-    required _HeadsSeen heads,
+    required HeadsSeen heads,
     required DateTime? cutoff,
     required bool trusted,
     WalkTracker? walk,
