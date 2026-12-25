@@ -1,5 +1,7 @@
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show AgeKeepingMover;
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/src/testing/kit/real_time.dart';
@@ -90,17 +92,33 @@ void moveLaw(Suite s, StorageBackend Function() backend) {
       });
     });
 
+    // A plain object keeps its time over every mover. An encrypted one keeps it
+    // where the encryption layer says that the store below can; elsewhere it is
+    // written again, and may take the time of the move.
     s.check('keeps the time the object was written', () async {
       await run((mover) async {
-        await backend().write('from', bytes('x'));
-        final written = (await backend().head('from'))!.lastModified;
-        // Long enough that a copy would be stamped later.
-        await clockMovesOn(
-          const Duration(milliseconds: 25),
-          so: 'a copy stamped later would carry a later time',
-        );
-        await mover.move('from', 'to');
-        expect((await backend().head('to'))!.lastModified, written);
+        final keepsSealed =
+            mover is! AgeKeepingMover || mover.keepsTimeOfSealed;
+        for (final (from, to, options) in [
+          ('from', 'to', const WriteOptions()),
+          if (backend().capabilities.encryption)
+            ('sealed', 'moved', const WriteOptions(encrypt: true)),
+        ]) {
+          await backend().write(from, bytes('x'), options);
+          final before = (await backend().head(from))!;
+          // Long enough that a copy would be stamped later.
+          await clockMovesOn(
+            const Duration(milliseconds: 25),
+            so: 'a copy stamped later would carry a later time',
+          );
+          await mover.move(from, to);
+          final after = (await backend().head(to))!.lastModified;
+          if (before.encrypted && !keepsSealed) {
+            expect(after.isBefore(before.lastModified), isFalse);
+          } else {
+            expect(after, before.lastModified);
+          }
+        }
       });
     });
 
