@@ -85,7 +85,7 @@ import 'package:meta/meta.dart';
 /// namespaces alive at once, open multiple cellars.
 ///
 /// See `docs/ARCHITECTURE.md` for the full model.
-class Cellar {
+final class Cellar {
   /// Standard constructor — the store this platform opens by default.
   ///
   /// For example, a folder under the application's support folder on a
