@@ -17,6 +17,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
     show chunkedUpgradeRungLog;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_pass.dart'
+    show debugBeforeEvictionDelete;
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_writes.dart'
     show debugBeforeConditionLock;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
@@ -349,9 +351,31 @@ Future<void> _expectRaw(StorageBackend store, List<ExpectedObject> objs) async {
   await expectStoreLine(store, adjusted);
 }
 
-/// [obj] as [store] holds it below the layer (see [_expectRaw]), for one object.
-Future<void> _expectRawLine(StorageBackend store, ExpectedObject obj) async {
-  await expectObjectLine(store, await _rawLine(store, obj));
+/// [obj] as [store] holds it below the layer, for one object the drain moved.
+/// The name that carries its etag must hold [carriedEtag], the etag the object
+/// had before the drain, exactly: its presence alone is not checked.
+Future<void> _expectRawLine(
+  StorageBackend store,
+  ExpectedObject obj,
+  String carriedEtag,
+) async {
+  final stored = (await store.head(obj.key))?.metadata[metaCarriedEtag];
+  expect(
+    stored,
+    carriedEtag,
+    reason: '${obj.key}: the record carries the etag it had before the drain',
+  );
+  await expectObjectLine(
+    store,
+    ExpectedObject(
+      key: obj.key,
+      size: obj.size,
+      sha256: obj.sha256,
+      contentType: obj.contentType,
+      metadata: {...obj.metadata, metaCarriedEtag: carriedEtag},
+      lastModified: obj.lastModified,
+    ),
+  );
 }
 
 Future<ExpectedObject> _rawLine(
@@ -605,6 +629,11 @@ void runChunkUpgradeTests() {
           oldStore: backend,
           current: backend,
         );
+        final etagsBefore = {
+          if (label == 'chunked')
+            for (final obj in _chunkedObjects)
+              obj.key: (await upgrade.head(obj.key))!.etag!,
+        };
         try {
           await chunkedBackendUpgradeDrained(upgrade)
               .boundedStep(_bound, 'the drain ends: $label');
@@ -621,7 +650,7 @@ void runChunkUpgradeTests() {
           if (label == 'chunked') {
             for (final obj in _chunkedObjects) {
               await expectObjectLine(upgrade, obj);
-              await _expectRawLine(backend, obj);
+              await _expectRawLine(backend, obj, etagsBefore[obj.key]!);
             }
           }
         } finally {
@@ -1077,6 +1106,10 @@ void runChunkUpgradeTests() {
         final badBackend = FileSystemBackend(badDir.path);
         final bad = _CorruptingWrites(badBackend);
         final upgrade = ChunkedBackendUpgrade(oldStore: old, current: bad);
+        final etagsBefore = {
+          for (final o in _chunkedObjects)
+            o.key: (await upgrade.head(o.key))!.etag!,
+        };
         try {
           await chunkedBackendUpgradeDrained(upgrade)
               .boundedStep(_bound, 'the drain stops at the bad copy');
@@ -1138,7 +1171,7 @@ void runChunkUpgradeTests() {
           final inBad = FileSystemBackend(badDir.path);
           try {
             for (final o in empties) {
-              await expectObjectLine(inBad, o);
+              await _expectRawLine(inBad, o, etagsBefore[o.key]!);
             }
           } finally {
             await inBad.dispose();
@@ -1508,6 +1541,127 @@ void runChunkUpgradeTests() {
       );
     }
   });
+
+  group(
+    'the eviction and moveBucket callers on an etag read before a drain',
+    () {
+      Future<
+        ({
+          Cellar cellar,
+          ChunkedBackendUpgrade up,
+          InMemoryBackend old,
+          InMemoryBackend current,
+          InMemoryBackend other,
+        })
+      >
+      rig({required int maxBytes}) async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        final other = InMemoryBackend();
+        final cellar = Cellar.withBackends(
+          {'default': up, 'other': other},
+          defaultBucket: 'default',
+          lifecycles: {
+            'default': Lifecycle(
+              maxBytes: maxBytes,
+              runInterval: const Duration(days: 30),
+            ),
+          },
+        );
+        await cellar.open();
+        return (
+          cellar: cellar,
+          up: up,
+          old: old,
+          current: current,
+          other: other,
+        );
+      }
+
+      Future<void> close(
+        ({
+          Cellar cellar,
+          ChunkedBackendUpgrade up,
+          InMemoryBackend old,
+          InMemoryBackend current,
+          InMemoryBackend other,
+        })
+        r,
+      ) async {
+        debugBeforeEvictionDelete = null;
+        debugBeforeConditionLock = null;
+        await chunkedBackendUpgradeDrained(r.up)
+            .boundedStep(_bound, 'the background drain ends');
+        await r.cellar.dispose();
+        await r.old.dispose();
+        await r.current.dispose();
+        await r.other.dispose();
+      }
+
+      test('an eviction deletes on the etag read before a drain that moves the '
+          'object', () async {
+        final r = await rig(maxBytes: 1);
+        try {
+          final before = (await r.up.head('a'))!.etag!;
+          debugBeforeEvictionDelete = (_) =>
+              chunkedBackendUpgradeDrained(r.up)
+                  .boundedStep(_bound, 'the drain ends');
+          await r.cellar.runLifecycle();
+          expect(await r.up.exists('a'), isFalse, reason: 'etag $before');
+        } finally {
+          await close(r);
+        }
+      }, timeout: t(30));
+
+      test('an eviction after a real write keeps the write', () async {
+        final r = await rig(maxBytes: 1);
+        try {
+          debugBeforeEvictionDelete = (_) async {
+            debugBeforeEvictionDelete = null;
+            await r.up.write('a', Uint8List.fromList([9]));
+          };
+          await r.cellar.runLifecycle();
+          expect(await r.up.read('a'), [9]);
+        } finally {
+          await close(r);
+        }
+      }, timeout: t(30));
+
+      test('moveBucket deletes its source on the etag read before a drain that '
+          'moves the object', () async {
+        final r = await rig(maxBytes: 1 << 30);
+        try {
+          debugBeforeConditionLock = (_) =>
+              chunkedBackendUpgradeDrained(r.up)
+                  .boundedStep(_bound, 'the drain ends');
+          await r.cellar.moveBucket(fromBucket: 'default', toBucket: 'other');
+          expect(await r.up.exists('a'), isFalse);
+          expect(await r.other.exists('a'), isTrue);
+        } finally {
+          await close(r);
+        }
+      }, timeout: t(30));
+
+      test('moveBucket after a real write fails and keeps the write', () async {
+        final r = await rig(maxBytes: 1 << 30);
+        try {
+          debugBeforeConditionLock = (_) async {
+            debugBeforeConditionLock = null;
+            await r.up.write('a', Uint8List.fromList([9]));
+          };
+          await expectLater(
+            r.cellar.moveBucket(fromBucket: 'default', toBucket: 'other'),
+            throwsA(isA<PreconditionFailedError>()),
+          );
+          expect(await r.up.read('a'), [9]);
+        } finally {
+          await close(r);
+        }
+      }, timeout: t(30));
+    },
+  );
 
   group('the store after a drain, opened with and without the layer', () {
     for (final encrypted in [false, true]) {
