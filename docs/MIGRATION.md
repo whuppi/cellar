@@ -73,10 +73,10 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes two methods that a custom `ObjectEncryptor` implements, and changes what a failed read or write throws. Your stored data stays readable, except an object whose key names one of cellar's own files ([Keys](#keys)). On the filesystem the first open renames the files whose names hold a capital letter or are special to a system ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. These ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes two methods that a custom `ObjectEncryptor` implements and what it makes of an empty object, and changes what a failed read or write throws. Your stored data stays readable, except an object whose key names one of cellar's own files ([Keys](#keys)). On the filesystem the first open renames the files whose names hold a capital letter or are special to a system ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. These ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
-2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader` and throws `InvalidHeaderError`.
+2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader` and throws `InvalidHeaderError`. An empty object is encrypted to a header and one final chunk.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write whose metadata name begins `cellar.` throws.
@@ -252,6 +252,56 @@ EncryptionHeader parseHeader(Uint8List headerBytes) {
     headerSize: 32,
     chunkCount: fields.getUint32(12),
   );
+}
+```
+
+**`ObjectEncryptor.encryptBytes`** — An empty plaintext is encrypted to a header and one final chunk that holds only its MAC, here and in `encryptStream`. 1.0.0 did not say so, and an encryptor of your own may write a header alone. cellar cannot tell a header alone from an object that was cut, so it no longer stores one: a `write`, a `writeStream`, or a `copy` or `move` that encrypts again, throws a `WriteError` for an empty object, and nothing is stored. The code compiles unchanged, and the error comes only when your app stores its first empty object. Find out before you release:
+
+```dart after:encryptorConformance
+final report = await ObjectEncryptorConformance(
+  create: () => myEncryptor,
+  key: 'an encryption key that your encryptor takes',
+).run();
+if (!report.passed) throw StateError(report.toString());
+```
+
+The check also asks that `headerSize` and `chunkMacSize` are greater than 0. With a size of 0, cellar throws an `ArgumentError` when it opens.
+
+Empty objects that 1.0.0 stored stay readable. That is true for a header alone, and also for a header with one final chunk, which 1.0.0 stored but could not read.
+
+Before:
+```dart before:encryptBytes
+@override
+Future<Uint8List> encryptBytes(
+  Uint8List plaintext,
+  Object key, {
+  int chunkSize = FileEncryptor.defaultChunkSize,
+}) async {
+  final out = BytesBuilder()..add(myHeader(plaintext.length));
+  var index = 0;
+  for (var at = 0; at < plaintext.length; at += chunkSize) {
+    final end = (at + chunkSize).clamp(0, plaintext.length);
+    out.add(mySeal(plaintext.sublist(at, end), key, index++));
+  }
+  return out.takeBytes();
+}
+```
+After:
+```dart after:encryptBytes
+@override
+Future<Uint8List> encryptBytes(
+  Uint8List plaintext,
+  Object key, {
+  int chunkSize = ObjectEncryptor.defaultChunkSize,
+}) async {
+  final out = BytesBuilder()..add(myHeader(plaintext.length));
+  var index = 0;
+  // index == 0: an empty plaintext is one chunk with no bytes.
+  for (var at = 0; at < plaintext.length || index == 0; at += chunkSize) {
+    final end = (at + chunkSize).clamp(0, plaintext.length);
+    out.add(mySeal(plaintext.sublist(at, end), key, index++));
+  }
+  return out.takeBytes();
 }
 ```
 

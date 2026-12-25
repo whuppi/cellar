@@ -529,6 +529,8 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - cellar encrypts an object in chunks. So `readStream` and `readRange` work on an encrypted object too.
 - If your resolver has no key, a read throws `EncryptionKeyMissingError`. But a cellar that you open without `encryption:` returns the encrypted bytes, with no error.
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
+- An empty object is encrypted too: your `ObjectEncryptor` makes a header and one last chunk that holds only its MAC. If it makes a header alone, the write throws `WriteError` and stores nothing.
+- Test your `ObjectEncryptor` with `ObjectEncryptorConformance` from `package:cellar/testing.dart` before you store anything with it.
 - The [example](https://pub.dev/packages/cellar/example) has a complete `ObjectEncryptor`. Its cipher is not secure. It only shows how the class works.
 
 **What encryption does not protect.** cellar encrypts the bytes of an object and nothing else. These limits matter when another person or program can read or change your stored files:
