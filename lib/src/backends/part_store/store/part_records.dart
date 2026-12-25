@@ -304,13 +304,16 @@ final class PartRecords {
     return bytes;
   }
 
-  /// Refuses a write whose record with the largest numbers could not fit the
-  /// store, before any part is put.
+  /// Refuses a change whose record with the largest numbers and an age stamp
+  /// could not fit the store, before any part is put: an object the store takes
+  /// can always be stamped later. [checksummed] says the record keeps a
+  /// checksum.
   void checkProjectedRecord(
     String key,
     String? contentType,
-    Map<String, String> metadata,
-  ) {
+    Map<String, String> metadata, {
+    bool? checksummed,
+  }) {
     final bytes = _bytesOf(
       buildRecord(partStoreObjectRecord1_0, {
         _fVersion: partStoreFormatVersion,
@@ -322,7 +325,9 @@ final class PartRecords {
         fContentType: contentType,
         fMetadata: metadata,
         _fWrittenAt: 999999999999999,
-        if (checksum) _fCrc32: '00000000',
+        // Sixteen digits, and the largest whole number a browser keeps.
+        fAgedFrom: 9007199254740991,
+        if (checksummed ?? checksum) _fCrc32: '00000000',
       }),
     );
     if (bytes.length <= _store.maxValueBytes) return;

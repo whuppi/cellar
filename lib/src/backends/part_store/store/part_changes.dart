@@ -59,6 +59,12 @@ final class PartChanges {
         final rec = await _records.read(key);
         _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
         if (rec == null) throw ObjectNotFoundError(key);
+        _records.checkProjectedRecord(
+          key,
+          contentType,
+          metadata,
+          checksummed: rec.crc32 != null,
+        );
         final bytes = _records.rewritten(rec, {
           fRev: PartRecords.newRev(),
           fContentType: contentType,
@@ -194,6 +200,12 @@ final class PartChanges {
     final held = await _holds.holdRecord(sourceKey);
     try {
       final rec = held.rec;
+      _records.checkProjectedRecord(
+        destKey,
+        rec.contentType,
+        rec.metadata,
+        checksummed: rec.crc32 != null,
+      );
       await _writes.writeChunkedStream(
         leave,
         destKey,
