@@ -311,8 +311,10 @@ final class EncryptedWrites {
             metadata: names,
             ifMatch: condition,
           );
-        } on PreconditionFailedError {
-          if (ifMatch != null || attempt >= 3) rethrow;
+        } on PreconditionFailedError catch (error, stack) {
+          if (ifMatch != null || attempt >= 3) {
+            Error.throwWithStackTrace(error, stack);
+          }
         }
       }
     });

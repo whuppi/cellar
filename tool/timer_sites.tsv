@@ -22,6 +22,7 @@ lib/src/testing/same_key/deletes_law.dart	timeout	1	the bound of a step
 lib/src/testing/same_key/reads_law.dart	timeout	8	the bound of a step
 lib/src/testing/same_key/streamed_write.dart	timeout	3	the bound of a step
 lib/src/testing/same_key/writes_law.dart	timeout	3	the bound of a step
+test/batteries/encrypted_battery.dart	timeout	4	the bounds of the tests that must finish or fail within a second or two while a stream never ends
 test/harness/step_log.dart	timeout	1	the one bound behind boundedStep
 test/harness/no_timers.dart	timer	10	the recording zone names each timer it sees and forwards it
 test/harness/real_time.dart	delayed	2	the named real waits of the testing library
