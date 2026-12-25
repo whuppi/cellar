@@ -219,6 +219,10 @@ enum Fault {
   /// A write over an object keeps the old object's tail when it is longer.
   overwriteTears,
 
+  /// A write over an object stores its bytes with the content type of the
+  /// object it replaces.
+  overwriteKeepsContentType,
+
   /// A write whose condition fails still stores its bytes, then throws.
   failedConditionStillWrites,
 
@@ -589,6 +593,13 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
             ? Uint8List.fromList([...bytes, ...old.sublist(bytes.length)])
             : bytes;
         await _memory.write(key, torn, options);
+      case Fault.overwriteKeepsContentType:
+        final replaced = await _memory.head(key);
+        await _memory.write(
+          key,
+          bytes,
+          options.copyWith(contentType: replaced?.contentType),
+        );
       case Fault.keyRuleOff:
         if (await _conflicting(key)) {
           _memory.plant(key, bytes);
