@@ -178,6 +178,7 @@ final class EncryptedBackend
     checkNotDisposed: checkNotDisposed,
     inner: _inner,
     plaintextMaterializer: _plaintextMaterializer,
+    keyResolver: _keyResolver,
   );
 
   /// The store the layer decrypts handles into, or null without one.
