@@ -14,9 +14,13 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// promise here writes objects that cannot be read, or reads objects that were
 /// changed. The checks need no backend and store nothing.
 ///
-/// The checks prove that the suite answers as cellar expects, and, for suites
-/// 1 to 3, that it is the cipher of that number. They cannot prove that a
-/// cipher is secure.
+/// The checks cannot see where a suite puts its tag: for suites 1 to 3 the
+/// known answers hold the order "ciphertext, then tag", and for an
+/// application's own suite a sealed chunk is the suite's output, exactly 16
+/// bytes longer than its plaintext and opened by the same suite, whose inner
+/// layout is the suite's own.
+///
+/// They cannot prove that a cipher is secure.
 final class CipherSuiteConformance {
   /// The checks over the cipher suites [create] makes, one for each check.
   const CipherSuiteConformance({
@@ -149,8 +153,8 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
     }, reason: 'nonceLength of suite $id');
   });
 
-  s.check('seal answers the ciphertext and a tag of 16 bytes, and open gives '
-      'the plaintext back', () async {
+  s.check('seal answers exactly 16 bytes more than the plaintext, and open '
+      'gives the plaintext back', () async {
     final key = await imported();
     for (final size in [
       0,
@@ -308,8 +312,8 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
 
     s.check('a ciphertext that was cut or made longer', () async {
       for (final MapEntry(key: what, value: other) in {
-        'nothing at all': nothing,
-        '15 bytes, less than a tag,': sealed.sublist(0, 15),
+        for (var length = 0; length < _tagLength; length++)
+          '$length bytes, less than a tag,': sealed.sublist(0, length),
         'a tag alone': sealed.sublist(plain.length),
         'a ciphertext without its first byte': sealed.sublist(1),
         'a ciphertext without its last byte': sealed.sublist(
@@ -341,8 +345,9 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
     );
   });
 
-  s.check('seal and open change none of their inputs, and answer a list that '
-      'shares no memory with an input or with another answer', () async {
+  s.check('seal and open neither change nor keep a list they are given, and '
+      'answer a list that shares no memory with an input or with another '
+      'answer', () async {
     final key = await imported();
     final givenNonce = Uint8List.fromList(nonce);
     final givenPlain = Uint8List.fromList(plain);
@@ -388,6 +393,28 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
     opened.fillRange(0, opened.length, 0);
     expect(givenNonce, equals(nonce), reason: 'the nonce, the answers cleared');
     expect(givenData, equals(data), reason: 'the data, the answers cleared');
+
+    // The same lists with other bytes, as a caller that reuses a buffer has.
+    givenNonce.setAll(0, _flipped(nonce, 0));
+    givenPlain.setAll(0, _bytes(plain.length, 90));
+    givenData.setAll(0, _flipped(data, 0));
+    final fresh = await suite.seal(
+      key,
+      Uint8List.fromList(givenNonce),
+      Uint8List.fromList(givenPlain),
+      Uint8List.fromList(givenData),
+    );
+    expect(
+      await suite.seal(key, givenNonce, givenPlain, givenData),
+      equals(fresh),
+      reason: 'seal of lists it was given before, with other bytes in them',
+    );
+    sealed.setAll(0, fresh);
+    expect(
+      await suite.open(key, givenNonce, sealed, givenData),
+      equals(givenPlain),
+      reason: 'open of lists it was given before, with other bytes in them',
+    );
   });
 
   s.check('an input that is a view into a larger buffer gives what a copy of '
