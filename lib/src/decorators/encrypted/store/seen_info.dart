@@ -26,6 +26,23 @@ const String cutToHeader = 'ciphertext shorter than its own framing';
 String _otherSize(String who, int named, int framed) =>
     '$who names $named bytes, and the stored length gives $framed';
 
+/// The cause of the error of a header with a chunk size of [chunkSize], above
+/// the largest one.
+String overLargestChunk(int chunkSize) =>
+    'the header names a chunk size of $chunkSize bytes, above the largest one, '
+    'ObjectEncryptor.maxChunkSize (${ObjectEncryptor.maxChunkSize})';
+
+/// Refuses the [header] of the stored object [key] when no chunk can have the
+/// size it names, or when a chunk of it is more than a read holds in memory.
+void checkChunkSize(String key, EncryptionHeader header) {
+  if (header.chunkSize <= 0) {
+    throw InvalidHeaderError(key, cause: 'the chunk size is zero');
+  }
+  if (header.chunkSize > ObjectEncryptor.maxChunkSize) {
+    throw CorruptedObjectError(key, cause: overLargestChunk(header.chunkSize));
+  }
+}
+
 /// The numbers a read of a ciphertext works with.
 typedef ReadGeometry = ({
   int originalSize,
@@ -292,8 +309,8 @@ final class SeenInfo {
     final ReadGeometry geometry;
     try {
       geometry = await this.geometry(listed.key, before);
-    } on CorruptedObjectError catch (error, stack) {
-      // The header of another version does not fit the length of this one.
+    } on StorageError catch (error, stack) {
+      // The header of another version does not fit the record of this one.
       final after = await _inner.head(listed.key);
       if (after?.etag != listed.etag) return null;
       Error.throwWithStackTrace(error, stack);
@@ -448,6 +465,22 @@ final class SeenInfo {
     final key = info.key;
     final storedSize = info.size;
     final header = _encryptor.parseHeader(headerBytes);
+    checkChunkSize(key, header);
+    if (header.originalSize < 0 || header.chunkCount < 0) {
+      throw InvalidHeaderError(key, cause: 'a size below 0');
+    }
+    // A record that does not describe its body may name an earlier one's.
+    final chunk = int.tryParse(info.metadata[metaEncryptionChunkSize] ?? '');
+    if (chunk != null &&
+        chunk != header.chunkSize &&
+        info is! UnboundObjectInfo) {
+      throw InvalidHeaderError(
+        key,
+        cause:
+            'the header names a chunk size of ${header.chunkSize} bytes, and '
+            'the record one of $chunk',
+      );
+    }
     if (header.originalSize == 0 &&
         storedSize <= header.headerSize &&
         !namesEmpty) {

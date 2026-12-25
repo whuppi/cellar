@@ -57,7 +57,7 @@ final class EncryptedReads {
         if (recorded == _encryptor.isEncrypted(raw)) {
           return recorded ? await _decryptWhole(key, info, raw) : raw;
         }
-      } on CorruptedObjectError catch (error, stack) {
+      } on StorageError catch (error, stack) {
         damage = error;
         damageStack = stack;
       }
@@ -185,7 +185,7 @@ final class EncryptedReads {
         if (recorded && agree && first.length >= _encryptor.headerSize) {
           size = _seen.geometryIn(info, _headerOf(first)).originalSize;
         }
-      } on CorruptedObjectError catch (error, stack) {
+      } on StorageError catch (error, stack) {
         damage = error;
         damageStack = stack;
       } on Object catch (error, stack) {
