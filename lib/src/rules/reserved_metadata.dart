@@ -37,7 +37,7 @@ const Set<String> encryptedMetadataNames = {
 };
 
 /// A prefix reserved for names cellar adds. The application cannot use a name
-/// that begins with it; the bare names the layer wrote at 1.0.0 are the
+/// that begins with it; the bare names an older build's layer wrote are the
 /// application's own now.
 const String reservedMetadataPrefix = 'cellar.';
 
