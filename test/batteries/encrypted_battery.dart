@@ -89,6 +89,38 @@ Future<void> _cutToHeader(InMemoryBackend inner) async {
   );
 }
 
+/// A resolver that makes a new key object for each call.
+final class _NewKeys implements EncryptionKeyResolver {
+  const _NewKeys(this._make);
+
+  final Object Function(String storageKey) _make;
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => _make(storageKey);
+
+  @override
+  void clearCache() {}
+}
+
+/// An encryption key that is equal to another with the same [text].
+final class _EqualKey {
+  const _EqualKey(this.text, this.askedFor);
+
+  final String text;
+
+  /// The storage key it was made for, which its equality leaves out.
+  final String askedFor;
+
+  @override
+  bool operator ==(Object other) => other is _EqualKey && other.text == text;
+
+  @override
+  int get hashCode => text.hashCode;
+
+  @override
+  String toString() => text;
+}
+
 /// A store whose copies wait at [hold] before they copy anything.
 final class _HoldsCopy extends InMemoryBackend {
   final Hold hold = Hold();
@@ -2062,6 +2094,36 @@ void runEncryptedBattery() {
         },
       );
 
+      test(
+        'both sides resolve keys that are equal and not the same object: the '
+        'inner rename, and no chunk is decrypted',
+        () async {
+          final backend = await seeded(
+            _NewKeys((storageKey) => _EqualKey('test-key', storageKey)),
+          );
+          await backend.capabilities.mover!.move('src', 'dst');
+          expect(counting.calls, ['move']);
+          expect(counting.bodiesRead, isNot(contains('src')));
+          expect(await backend.read('dst'), plain);
+        },
+      );
+
+      test(
+        'both sides resolve equal bytes in two lists, which are not equal by '
+        '==: the object is encrypted again',
+        () async {
+          final backend = await seeded(
+            _NewKeys((_) => Uint8List.fromList(utf8.encode('test-key'))),
+          );
+          final cipher = await counting.read('src');
+          await backend.capabilities.mover!.move('src', 'dst');
+          expect(counting.calls, isNot(contains('move')));
+          expect(await counting.read('dst'), isNot(cipher));
+          expect(await backend.read('dst'), plain);
+          expect(await backend.exists('src'), isFalse);
+        },
+      );
+
       test('both sides resolve the same key: the inner rename, dest '
           'readable', () async {
         final backend = await seeded(
@@ -2500,6 +2562,9 @@ class CountingMemory extends InMemoryBackend {
   /// The reads that ran, by name: `read`, `readStream`, `readRange`, `head`.
   final List<String> reads = [];
 
+  /// The keys whose bytes were asked for, by any read.
+  final Set<String> bodiesRead = {};
+
   Hold? _moveHold;
   Hold? _deleteHold;
 
@@ -2514,6 +2579,7 @@ class CountingMemory extends InMemoryBackend {
 
   @override
   Future<Uint8List> read(String key) {
+    bodiesRead.add(key);
     if (_inside == 0) reads.add('read');
     return super.read(key);
   }
@@ -2521,6 +2587,7 @@ class CountingMemory extends InMemoryBackend {
   @override
   Stream<List<int>> readStream(String key) async* {
     reads.add('readStream');
+    bodiesRead.add(key);
     _inside++;
     try {
       yield* super.readStream(key);
@@ -2536,6 +2603,7 @@ class CountingMemory extends InMemoryBackend {
     required int length,
   }) async {
     reads.add('readRange');
+    bodiesRead.add(key);
     _inside++;
     try {
       return await super.readRange(key, start: start, length: length);
