@@ -25,11 +25,16 @@ const _releaseLibraries = [
 ];
 const _changelog = 'CHANGELOG.pre.md';
 
-/// The public names of the libraries that exist under [root].
+/// The public names of the libraries that exist under [root]: the names they
+/// declare and the members their classes inherit, without `@internal` ones.
 Set<String> _publicNames(String root, List<String> entries) => {
   for (final entry in entries)
-    if (File('$root/$entry').existsSync())
-      for (final name in exportedNames('$root/$entry')) name.full,
+    if (File('$root/$entry').existsSync()) ...[
+      for (final name in exportedNames('$root/$entry', includeInternal: false))
+        name.full,
+      for (final name in inheritedNames('$root/$entry', includeInternal: false))
+        name,
+    ],
 };
 
 /// The text of a name with its punctuation dropped, so `IndexedDbBackend(chunkSize:)`

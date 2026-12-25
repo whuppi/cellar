@@ -283,7 +283,7 @@ String caseProgram({
         "await cellar.write('thumb/abc', Uint8List.fromList('thumb/abc'.codeUnits));",
       ] else ...[
         "await backend.write('photos/a', Uint8List.fromList('photos/a'.codeUnits));",
-        "await backend.write('docs/report', Uint8List.fromList('docs/report'.codeUnits));",
+        "await backend.write('docs/report', Uint8List.fromList('docs/report'.codeUnits), const WriteOptions(metadata: {'owner': 'seed'}));",
         "await backend.write('thumb/abc', Uint8List.fromList('thumb/abc'.codeUnits));",
       ],
     ..._dump(mode, side),

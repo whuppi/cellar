@@ -201,15 +201,14 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol CFURLCopyResourcePropertyForKey` |  |  | 4.0 | 10.6 |  |  |  |
 | `symbol CFURLCreateFromFileSystemRepresentation` |  |  | 15.0 | 12.0 |  |  |  |
 | `symbol CFURLSetResourcePropertyForKey` |  |  | 4.0 | 10.6 |  |  |  |
-| `symbol CloseHandle` |  |  |  |  | 5.0 |  |  |
-| `symbol CreateFileW` |  |  |  |  | 5.1 |  |  |
-| `symbol CreateHardLinkW` |  |  |  |  | 5.1 |  |  |
-| `symbol FlushFileBuffers` |  |  |  |  | 5.1 |  |  |
-| `symbol GetFileSizeEx` |  |  |  |  | 5.1 |  |  |
+| `symbol GetFullPathNameW` |  |  |  |  | 5.1 |  |  |
+| `symbol NtClose` |  |  |  |  | 5.0 |  |  |
+| `symbol NtCreateFile` |  |  |  |  | 5.0 |  |  |
 | `symbol NtFlushBuffersFileEx` |  |  |  |  | 6.2 |  |  |
-| `symbol ReadFile` |  |  |  |  | 5.1 |  |  |
-| `symbol SetFileInformationByHandle` |  |  |  |  | 6.0 |  |  |
-| `symbol SetFilePointerEx` |  |  |  |  | 5.1 |  |  |
+| `symbol NtQueryInformationFile` |  |  |  |  | 5.0 |  |  |
+| `symbol NtReadFile` |  |  |  |  | 5.0 |  |  |
+| `symbol NtSetInformationFile` |  |  |  |  | 5.0 |  |  |
+| `symbol RtlNtStatusToDosError` |  |  |  |  | 5.1 |  |  |
 | `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |

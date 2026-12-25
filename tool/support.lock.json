@@ -187,7 +187,16 @@
       ]
     },
     {
-      "call": "native symbol CloseHandle",
+      "call": "native symbol GetFullPathNameW",
+      "since": {
+        "windows": "5.1"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
+      "call": "native symbol NtClose",
       "since": {
         "windows": "5.0"
       },
@@ -196,36 +205,9 @@
       ]
     },
     {
-      "call": "native symbol CreateFileW",
+      "call": "native symbol NtCreateFile",
       "since": {
-        "windows": "5.1"
-      },
-      "on": [
-        "windows"
-      ]
-    },
-    {
-      "call": "native symbol CreateHardLinkW",
-      "since": {
-        "windows": "5.1"
-      },
-      "on": [
-        "windows"
-      ]
-    },
-    {
-      "call": "native symbol FlushFileBuffers",
-      "since": {
-        "windows": "5.1"
-      },
-      "on": [
-        "windows"
-      ]
-    },
-    {
-      "call": "native symbol GetFileSizeEx",
-      "since": {
-        "windows": "5.1"
+        "windows": "5.0"
       },
       "on": [
         "windows"
@@ -241,25 +223,34 @@
       ]
     },
     {
-      "call": "native symbol ReadFile",
+      "call": "native symbol NtQueryInformationFile",
       "since": {
-        "windows": "5.1"
+        "windows": "5.0"
       },
       "on": [
         "windows"
       ]
     },
     {
-      "call": "native symbol SetFileInformationByHandle",
+      "call": "native symbol NtReadFile",
       "since": {
-        "windows": "6.0"
+        "windows": "5.0"
       },
       "on": [
         "windows"
       ]
     },
     {
-      "call": "native symbol SetFilePointerEx",
+      "call": "native symbol NtSetInformationFile",
+      "since": {
+        "windows": "5.0"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
+      "call": "native symbol RtlNtStatusToDosError",
       "since": {
         "windows": "5.1"
       },
@@ -276,7 +267,8 @@
         "android",
         "ios",
         "linux",
-        "macos"
+        "macos",
+        "windows"
       ]
     },
     {
@@ -288,7 +280,8 @@
         "android",
         "ios",
         "linux",
-        "macos"
+        "macos",
+        "windows"
       ]
     },
     {
@@ -298,9 +291,7 @@
         "macos": "12.0"
       },
       "on": [
-        "android",
         "ios",
-        "linux",
         "macos"
       ]
     },
@@ -328,9 +319,7 @@
         "linux": "2.17"
       },
       "on": [
-        "android",
         "ios",
-        "linux",
         "macos"
       ]
     },

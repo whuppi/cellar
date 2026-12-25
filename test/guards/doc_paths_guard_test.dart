@@ -1,5 +1,5 @@
 // A path a doc names in backticks exists. The docs are the guide, the other
-// docs and the example's README; a path is one under lib/, test/, tool/ or
+// docs, the example's README and the README; a path is one under lib/, test/, tool/ or
 // .github/, with its `:line` or `#anchor` cut off. A name with a wildcard, a
 // brace, a placeholder or a space is not a path and is not checked.
 library;
@@ -17,6 +17,7 @@ List<String> _docs() => [
   'CONTRIBUTING.md',
   'SECURITY.md',
   'example/README.md',
+  'README.md',
 ]..sort();
 
 /// The path a backticked span names, or null when the span names no path.

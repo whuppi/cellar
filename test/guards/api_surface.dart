@@ -59,7 +59,7 @@ Map<String, CompilationUnit> parsedTree(String root) {
 /// The public names a library entry file exports. Each export directive is
 /// read by its default URI, relative to the entry's folder, and filtered by its
 /// `show` and `hide` clauses. A name with a leading underscore is private.
-List<ApiName> exportedNames(String entry) {
+List<ApiName> exportedNames(String entry, {bool includeInternal = true}) {
   final dir = entry.substring(0, entry.lastIndexOf('/'));
   final names = <ApiName>[];
   for (final directive in parsed(
@@ -78,7 +78,7 @@ List<ApiName> exportedNames(String entry) {
       }
     }
     for (final declaration in parsed('$dir/$uri').declarations) {
-      for (final full in _publicNames(declaration)) {
+      for (final full in _publicNames(declaration, includeInternal)) {
         final owner = full.split('.').first.split('(').first;
         if (hasShow && !shown.contains(owner)) continue;
         if (hidden.contains(owner)) continue;
@@ -100,7 +100,11 @@ String _identifierOf(String full) {
 /// The public names one top-level declaration brings, as `Owner`,
 /// `Owner.member` and `Owner.member(param)`. A top-level function or variable
 /// is its own name.
-List<String> _publicNames(CompilationUnitMember declaration) {
+List<String> _publicNames(
+  CompilationUnitMember declaration,
+  bool includeInternal,
+) {
+  if (!includeInternal && _isInternal(declaration.metadata)) return const [];
   final out = <String>[];
   if (declaration is FunctionDeclaration) {
     final name = declaration.name.lexeme;
@@ -124,6 +128,7 @@ List<String> _publicNames(CompilationUnitMember declaration) {
     }
   }
   for (final member in _members(declaration)) {
+    if (!includeInternal && _isInternal(member.metadata)) continue;
     if (member is ConstructorDeclaration) {
       final name = member.name?.lexeme;
       if (name != null && name.startsWith('_')) continue;
@@ -187,3 +192,82 @@ String? _parameterName(FormalParameter p) => switch (p) {
   SuperFormalParameter() => p.name.lexeme,
   RegularFormalParameter() => p.name?.lexeme,
 };
+
+/// Whether a declaration is annotated `@internal` (package:meta), with or without
+/// its `meta.` prefix: it is not public surface for a user.
+bool _isInternal(NodeList<Annotation> metadata) =>
+    metadata.any((a) => a.name.name.split('.').last == 'internal');
+
+/// The public members a class the entry exports inherits from its supertypes in
+/// the same tree, as `Owner.member`, without the members it declares itself. A
+/// supertype outside the tree contributes nothing. With [includeInternal] false,
+/// `@internal` members of the supertypes are left out.
+List<String> inheritedNames(String entry, {bool includeInternal = true}) {
+  final dir = entry.substring(0, entry.lastIndexOf('/'));
+  final classes = <String, ClassDeclaration>{};
+  for (final unit in parsedTree(dir).values) {
+    for (final decl in unit.declarations.whereType<ClassDeclaration>()) {
+      classes[decl.namePart.typeName.lexeme] = decl;
+    }
+  }
+  final owners = {
+    for (final name in exportedNames(entry, includeInternal: includeInternal))
+      name.full.split(RegExp(r'[.(]')).first,
+  };
+  final out = <String>[];
+  for (final owner in owners) {
+    final decl = classes[owner];
+    if (decl == null) continue;
+    final own = _memberNames(decl, includeInternal);
+    final inherited = _inheritedMemberNames(decl, classes, includeInternal, {
+      owner,
+    });
+    for (final member in inherited.difference(own).toList()..sort()) {
+      out.add('$owner.$member');
+    }
+  }
+  return out;
+}
+
+/// The public method, getter, setter and field names a class declares itself.
+Set<String> _memberNames(ClassDeclaration decl, bool includeInternal) {
+  final out = <String>{};
+  final body = decl.body;
+  if (body is! BlockClassBody) return out;
+  for (final member in body.members) {
+    if (!includeInternal && _isInternal(member.metadata)) continue;
+    if (member is MethodDeclaration && !member.name.lexeme.startsWith('_')) {
+      out.add(member.name.lexeme);
+    } else if (member is FieldDeclaration) {
+      for (final v in member.fields.variables) {
+        if (!v.name.lexeme.startsWith('_')) out.add(v.name.lexeme);
+      }
+    }
+  }
+  return out;
+}
+
+/// The member names a class inherits from its supertypes, transitively, within
+/// [classes]. [seen] holds the classes already visited, so a cycle ends.
+Set<String> _inheritedMemberNames(
+  ClassDeclaration decl,
+  Map<String, ClassDeclaration> classes,
+  bool includeInternal,
+  Set<String> seen,
+) {
+  final out = <String>{};
+  for (final name in _supertypeNames(decl)) {
+    final sup = classes[name];
+    if (sup == null || !seen.add(name)) continue;
+    out.addAll(_memberNames(sup, includeInternal));
+    out.addAll(_inheritedMemberNames(sup, classes, includeInternal, seen));
+  }
+  return out;
+}
+
+/// The names of a class's direct supertypes: its superclass and its interfaces.
+List<String> _supertypeNames(ClassDeclaration decl) => [
+  if (decl.extendsClause != null) decl.extendsClause!.superclass.name.lexeme,
+  for (final i in decl.implementsClause?.interfaces ?? const <NamedType>[])
+    i.name.lexeme,
+];
