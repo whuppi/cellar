@@ -54,7 +54,9 @@ final class ObjectInfo {
   ///
   /// **Always non-null.** Universal — every backend reports byte counts.
   /// It is the size the caller wrote: for an encrypted object the plain
-  /// size, not what its ciphertext takes.
+  /// size, not what its ciphertext takes. That size is computed from the stored
+  /// length, so a person who can change the store can make it wrong. No read
+  /// trusts it.
   final int size;
 
   /// The bytes the store holds for the object: what `ObjectEntry.storedBytes`

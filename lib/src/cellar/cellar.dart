@@ -123,9 +123,13 @@ final class Cellar {
   /// Encryption and lifecycle are wrapped around your backends the same
   /// way the standard constructor does, except that the encryption layer gets
   /// no store for decrypted copies: a caller who passes an `EncryptedBackend`
-  /// gives it a `plaintextMaterializer` of their own. Without one, [materialize]
+  /// gives it a `plaintextStore` of their own. Without one, [materialize]
   /// makes the decrypted copy a handle of the bucket's own backend, in its
   /// handles folder, outside the bucket's objects.
+  ///
+  /// With `encryption:` here every bucket is `EncryptionMode.required`. For
+  /// another mode, pass an `EncryptedBackend` with that `mode`, and with the name
+  /// the bucket has in the map as its `bucket`, and leave `encryption:` out.
   ///
   /// [onNotice] is the cellar's own notice callback, as in the standard
   /// constructor. A held store is waited for by the `heldStoreWait` of the
@@ -738,11 +742,11 @@ final class Cellar {
   /// of the body, and after three attempts it throws
   /// [PreconditionFailedError] naming the key.
   ///
-  /// An encrypted object stays encrypted. The destination encrypts it under its
-  /// own key, or the call fails before a byte is stored and the source is
-  /// untouched. cellar never decrypts it on the way without being asked:
-  /// [CapabilityMissingError] when the destination has no encryption,
-  /// `EncryptionKeyMissingError` when its resolver has no key.
+  /// An encrypted object stays encrypted, or the call fails before a byte is
+  /// stored and the source is untouched: [CapabilityMissingError] when the
+  /// destination has no encryption, `EncryptionKeyMissingError` when the
+  /// application gives no wrapping key for one of the two places. Another bucket
+  /// encrypts the object again.
   ///
   /// With [ifAbsent] the copy lands only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,

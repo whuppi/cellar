@@ -614,9 +614,9 @@ final class StorageScope {
   ///
   /// A backend that offers `capabilities.mover` moves the object as one
   /// operation, which costs no copy of its bytes where the store can rename an
-  /// object, and the object keeps the time it was written. The exception is
-  /// an encryption layer whose two keys resolve to different encryption keys:
-  /// it writes the object again. Any other backend copies, then deletes the
+  /// object, and the object keeps the time it was written. The exceptions are
+  /// an encrypted object over a mover of an application's own, and one that an
+  /// earlier release encrypted: these are written again. Any other backend copies, then deletes the
   /// source, and a crash between the two steps leaves both: the copy's time is
   /// then its own. Either way a move keeps the object's age, as `Cellar.move`
   /// says. A write of the source that lands between the copy and the delete stays at the source,

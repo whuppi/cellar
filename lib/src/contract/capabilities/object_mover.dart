@@ -39,10 +39,11 @@ abstract interface class MetadataRewritingMover implements ObjectMover {
 ///
 /// The filesystem renames the object's file, and the part store writes a new
 /// record over the same parts, so neither copies the bytes. IndexedDB copies
-/// the parts and commits the move in one step. The encryption layer uses its
-/// inner backend's mover; when the two keys have different encryption keys, it
-/// encrypts the object again at the destination and then deletes the source. A
-/// backend that offers no mover is moved by `StorageScope.move`, which copies
+/// the parts and commits the move in one step. The encryption layer moves
+/// an encrypted object through its inner backend's mover, with its data key
+/// sealed for the new place, and keeps the time; over a mover of an
+/// application's own it copies the stored bytes and deletes the source, and the
+/// destination takes a new time. A backend that offers no mover is moved by `StorageScope.move`, which copies
 /// and deletes for it.
 ///
 /// Deliberately NOT part of `StorageBackend`: a backend offers its mover as

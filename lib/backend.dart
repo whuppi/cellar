@@ -14,7 +14,8 @@
 ///
 /// final mainBackend = EncryptedBackend(
 ///   inner: FileSystemBackend('/var/data/main'),
-///   encryptor: myEncryptor,
+///   bucket: 'main', // its name in the map below
+///   encryption: CellarEncryption.withKey(mySuite, wrappingKeyBytes),
 /// );
 ///
 /// final cellar = Cellar.withBackends(

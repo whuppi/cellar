@@ -126,6 +126,12 @@ abstract interface class StorageBackend {
   /// `capabilities.conditions` is false throws `CapabilityMissingError`
   /// for a write that carries one. Both together is an [ArgumentError].
   ///
+  /// A backend that limits an object's metadata refuses a write above the limit
+  /// with `WriteError` and stores nothing. For an encrypted object the
+  /// encryption layer adds one entry, `cellar.enc.seal`, of at most 259 bytes
+  /// with its name; a backend with a limit counts it at that length whatever
+  /// its present length, so that the object can always be moved.
+  ///
   /// Throws `KeyConflictError`, and writes nothing, when [key] is below an
   /// object (`a/x` while `a` is an object) or is the key of a folder of
   /// objects (`a` while `a/x` is an object). Every backend applies this rule,
@@ -257,10 +263,11 @@ abstract interface class StorageBackend {
 
   /// Copy an object, including its metadata.
   ///
-  /// Local: filesystem-level copy. Encrypted: re-encrypts whenever an
-  /// encryption key resolves for both places, also when it is the same key;
-  /// when none resolves for either, the stored bytes are copied as they are.
-  /// Remote: server-side `CopyObject`. The metadata travels with the body.
+  /// Local: filesystem-level copy. Remote: server-side `CopyObject`. The
+  /// metadata travels with the body. Encrypted: the copy stays encrypted, with
+  /// its data key sealed for the new place; it fails with
+  /// `EncryptionKeyMissingError` when the application gives no wrapping key for
+  /// one of the two places.
   Future<void> copy(String sourceKey, String destKey);
 
   // ── Metadata update ──
