@@ -2474,6 +2474,73 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
   });
 
+  group('P22 pins: a chunk-shaped row that no manifest names', () {
+    const keys = ['d__g0__c0', 'keep__g0__c0', 'orphan__g0__c0'];
+
+    test('is read, replaced and deleted by its key, is in no listing and no '
+        'total, and the drain leaves it', () async {
+      final name = _name('p22_pin_unnamed');
+      await makeOldStore(name);
+      for (final key in keys) {
+        await plantPlainOldRecord(name, key, _bytesOf('1.0.0 $key'));
+      }
+      await plantPlainOldRecord(name, 'seen', _bytesOf('four'));
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await _listedKeys(backend, ''), ['seen']);
+        expect(await _listedKeys(backend, 'orphan'), isEmpty);
+        expect(await _listedTotal(backend), 4);
+        await indexedDbBackendSettled(backend);
+        expect(await rawStringKeys(name, 'files'), keys);
+        for (final key in keys) {
+          expect(await backend.read(key), _bytesOf('1.0.0 $key'));
+        }
+        expect(await _listedKeys(backend, ''), ['seen']);
+        expect(await _listedTotal(backend), 4);
+
+        await backend.write('d__g0__c0', _bytesOf('new'));
+        expect(await backend.read('d__g0__c0'), _bytesOf('new'));
+        await backend.delete('keep__g0__c0');
+        expect(await backend.exists('keep__g0__c0'), isFalse);
+        expect(await rawStringKeys(name, 'files'), ['orphan__g0__c0']);
+        // Written again under its key, it is an ordinary object.
+        expect(await _listedKeys(backend, ''), ['d__g0__c0', 'seen']);
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+
+    test('a plain record at caller__manifest is listed, read by its key and '
+        'moved with its bytes', () async {
+      final name = _name('p22_pin_manifest');
+      await makeOldStore(name);
+      final bytes = _bytesOf('a caller object');
+      await plantPlainOldRecord(name, 'caller__manifest', bytes);
+      final hold = await _holdLeases(name, ['caller__manifest']);
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await _listedKeys(backend, ''), ['caller__manifest']);
+        expect(await backend.read('caller__manifest'), bytes);
+        expect(await backend.exists('caller'), isFalse);
+        await indexedDbBackendSettled(backend);
+      } finally {
+        for (final release in hold) {
+          await release();
+        }
+        await backend.dispose();
+      }
+      final again = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await again.exists('__probe__'), isFalse);
+        await waitForOldStoreDrained(name, again);
+        expect(await rawObjectKeys(name), ['caller__manifest']);
+        expect(await again.read('caller__manifest'), bytes);
+      } finally {
+        await again.dispose();
+      }
+    }, timeout: t(30));
+  });
+
   group('P22: the drain counts each object it gives up on', () {
     Future<(String, List<String>)> drained(
       String label, {
