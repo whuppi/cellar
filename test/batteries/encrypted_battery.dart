@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
+import 'package:cellar/src/format/mark_law.dart' show encryptionOwner;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:cellar/src/rules/reserved_metadata.dart';
@@ -14,6 +15,7 @@ import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/faulty_backend.dart';
+import '../harness/gate_refusal_matcher.dart';
 import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
@@ -698,11 +700,7 @@ void runEncryptedBattery() {
       await expectLater(
         ahead.write('b', Uint8List.fromList([4])),
         throwsA(
-          isA<IncompatibleStoreError>().having(
-            (e) => e.readable,
-            'readable',
-            true,
-          ),
+          gateRefusal(owner: encryptionOwner, readable: true, requiredMinor: 1),
         ),
       );
       await expectLater(
@@ -734,10 +732,10 @@ void runEncryptedBattery() {
       await expectLater(
         behind.read('a'),
         throwsA(
-          isA<IncompatibleStoreError>().having(
-            (e) => e.readable,
-            'readable',
-            false,
+          gateRefusal(
+            owner: encryptionOwner,
+            readable: false,
+            requiredMinor: 1,
           ),
         ),
       );

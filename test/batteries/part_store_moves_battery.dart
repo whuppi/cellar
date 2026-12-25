@@ -11,6 +11,7 @@ import 'package:cellar/src/foundation/generation.dart';
 import 'package:test/test.dart';
 
 import '../harness/failing_part_store.dart';
+import '../harness/gate_refusal_matcher.dart';
 
 const _partSize = 64;
 final _gen = 'ab' * 16;
@@ -258,11 +259,7 @@ void registerPartStoreMovesBattery() {
       await expectLater(
         later.write('b', data),
         throwsA(
-          isA<IncompatibleStoreError>().having(
-            (e) => e.readable,
-            'readable',
-            isTrue,
-          ),
+          gateRefusal(owner: 'part_store', readable: true, requiredMinor: 1),
         ),
       );
       expect(await later.read('a'), data);
@@ -286,11 +283,7 @@ void registerPartStoreMovesBattery() {
       await expectLater(
         later.read('a'),
         throwsA(
-          isA<IncompatibleStoreError>().having(
-            (e) => e.readable,
-            'readable',
-            isFalse,
-          ),
+          gateRefusal(owner: 'part_store', readable: false, requiredMinor: 1),
         ),
       );
     });

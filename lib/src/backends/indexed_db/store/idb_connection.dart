@@ -11,7 +11,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
 import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/src/format/mark_law.dart' show mayRead, mayWrite;
+import 'package:cellar/src/format/mark_law.dart'
+    show gateRefusal, mayRead, mayWrite;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
@@ -536,6 +537,11 @@ final class IdbConnection with DisposeGuard {
   /// above this build's minor. Set at every open by [_checkFormatMark].
   bool _writeForbidden = false;
 
+  /// The store's format major and the `writer` its mark named, as read by the
+  /// last open: the refusal of [_grant] names them.
+  int _markVersion = indexedDbFormatVersion;
+  int _markWriter = 0;
+
   /// The yes to change the store, opening the connection first. Throws
   /// `IncompatibleStoreError` with `readable` true when the mark forbids it.
   Future<MayChange> mayChange({
@@ -566,11 +572,12 @@ final class IdbConnection with DisposeGuard {
 
   MayChange _grant(web.IDBDatabase db) {
     if (_writeForbidden) {
-      throw IncompatibleStoreError(
+      throw gateRefusal(
+        owner: 'indexed_db',
         key: '$indexedDbReservedStore/$indexedDbFormatKey',
-        found: indexedDbFormatVersion,
-        opensOldest: 1,
-        opensNewest: indexedDbFormatVersion,
+        major: _markVersion,
+        oldestMajor: 1,
+        requiredMinor: _markWriter,
         readable: true,
       );
     }
@@ -644,15 +651,19 @@ final class IdbConnection with DisposeGuard {
     born = mark.born;
     _markMinor = mark.minor;
     markCarried = mark.carried;
+    _markVersion = mark.version;
+    _markWriter = mark.writer;
     if (mark.version >= indexedDbFormatVersion) formatMarked = true;
     _writeForbidden = !mayWrite('indexed_db', mark.writer);
     setReadOnly(databaseName, forbidden: _writeForbidden);
     if (!mayRead('indexed_db', mark.reader)) {
-      final error = IncompatibleStoreError(
+      final error = gateRefusal(
+        owner: 'indexed_db',
         key: key,
-        found: indexedDbFormatVersion,
-        opensOldest: 1,
-        opensNewest: indexedDbFormatVersion,
+        major: mark.version,
+        oldestMajor: 1,
+        requiredMinor: mark.reader,
+        readable: false,
       );
       supersede(databaseName, error);
       throw error;
