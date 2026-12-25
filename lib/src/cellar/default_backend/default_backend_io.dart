@@ -20,8 +20,9 @@ import 'package:cellar/src/contract/storage_backend.dart';
 /// given.
 /// [excludeFromBackup] — when true on iOS/macOS, exclude the bucket's
 /// directory from iCloud backup (iOS) and Time Machine (macOS) via the
-/// `kCFURLIsExcludedFromBackupKey` resource property. Elsewhere the bucket is
-/// placed as above, or the system is told once through [onNotice].
+/// attribute behind the `kCFURLIsExcludedFromBackupKey` resource property.
+/// Elsewhere the bucket is placed as above, or [onNotice] says once that the
+/// system may back it up.
 /// [durability] — what a power cut may take back from the bucket's writes;
 /// see [Durability].
 /// [checksum] and [verifyReads] — as in `BucketConfig`.

@@ -10,7 +10,7 @@ import 'package:cellar/src/contract/storage_backend.dart';
 
 /// Checks the buckets an app asks for and builds the backend of each.
 final class CellarAssembly {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by `Cellar`, after the parts it works with.
   CellarAssembly({
     required this._origin,
     required this.name,

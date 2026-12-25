@@ -33,8 +33,8 @@ class BucketLedger {
   /// The marks of a bucket with `EvictionOrder.unreadFirst`, else null.
   final EvictionMarks? marks;
 
-  /// Whether the bucket saves a record: it has marks or `enforceOnWrite`, and
-  /// does not clear on open.
+  /// Whether the bucket saves a record: it has marks, `enforceOnWrite` or a
+  /// `maxAge`, and does not clear on open.
   final bool keepsState;
 
   /// Whether the saved record was read (an absent one counts as read) since
@@ -76,13 +76,13 @@ class BucketLedger {
   /// and observes the clock as one.
   bool extraFromTimer = false;
 
-  /// The stored bytes of the bucket when the runner knows them.
-  /// The time the bucket's stamp was saved, from the clock. Null until a pass
-  /// saves one; see `LifecycleRunner._pass`.
+  /// The time the last observation of the bucket saved: the device clock's
+  /// reading, or a trusted answer (see [witnessed]). Null until a pass saves
+  /// one; see `EvictionPass.run`.
   DateTime? lastPassAt;
 
-  /// Whether [lastPassAt] is a trusted answer saved as witnessed (report
-  /// 54-3), rather than the device clock's reading.
+  /// Whether [lastPassAt] is a trusted answer saved as witnessed, rather than
+  /// the device clock's reading.
   bool witnessed = false;
 
   /// The highest time any pass has used as deletionNow without a trusted
@@ -99,9 +99,9 @@ class BucketLedger {
   /// first pass, or a timer pass. Null until the run has observed it.
   Duration? stampedAt;
 
-  /// Whether this run has observed the bucket. A stamp loaded from the record
-  /// is believed only after an observation by a later run (see
-  /// `LifecycleRunner._pass`).
+  /// Whether this run has observed the bucket. The passes of a run believe the
+  /// stamp loaded from the record from this run's first observation on (see
+  /// `EvictionPass.run`).
   bool observedThisRun = false;
 
   /// The clock's monotonic reading at the bucket's last sweep of leftovers

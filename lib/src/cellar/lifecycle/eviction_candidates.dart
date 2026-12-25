@@ -30,8 +30,8 @@ class EvictionCandidates {
   final int? need;
 
   /// The pass's clock: an entry dated after it ranks as dated at it, so an
-  /// object written by a clock that was ahead goes after every entry dated now
-  /// or earlier, as an entry written recently would.
+  /// object written by a clock that was ahead goes after every entry dated
+  /// earlier, as an entry written recently would.
   final DateTime? ceiling;
 
   /// The pass's believed time: an entry's age stamp is ranked against this

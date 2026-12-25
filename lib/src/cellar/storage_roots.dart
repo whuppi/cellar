@@ -4,8 +4,9 @@
 /// `persistent` holds persistent buckets. `purgeable` holds buckets whose
 /// `Lifecycle.purgeable` is true: the system may delete them to free space.
 /// `noBackup` is optional. It holds buckets whose `BucketConfig.excludeFromBackup`
-/// is true, where the system's backup skips the folder and no flag is needed;
-/// a system with no such folder leaves it null. A store that keeps no files
+/// is true and which are not purgeable, where the system's backup skips the
+/// folder and no flag is needed; on a system with no such folder, leave it
+/// null. A store that keeps no files
 /// never consults roots.
 ///
 /// The core never guesses these — no HOME/XDG/APPDATA conventions, no

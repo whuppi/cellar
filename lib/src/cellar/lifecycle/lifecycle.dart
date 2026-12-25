@@ -38,22 +38,24 @@ enum EvictionOrder {
   /// [Lifecycle.enforceOnWrite], else [Lifecycle.maxBytes]; a bucket with no
   /// `maxBytes` turns over at the stored bytes it held when the pass began.
   /// A mark made before the turnover before last is gone. An object read at
-  /// least once in two turnovers stays. When every object left is marked and
+  /// least once in every turnover stays. When every object left is marked and
   /// the bucket is still over its target, the pass turns the marks over at
   /// once, twice at most, and then evicts the oldest written, so a mark never
   /// holds a bucket over its limit. `head`, `exists` and listings are not
   /// reads.
   ///
-  /// A read costs nothing: it writes nothing, allocates nothing and touches no
-  /// object, and only sets one bit of a table in memory. The table is saved
+  /// Marking a key writes nothing and touches no
+  /// object: it only sets one bit of a table in memory. The table is saved
   /// in a small record of the bucket, now and then and when the cellar closes,
   /// and loaded again by the next `Cellar.open`; a process that dies without
   /// closing loses the marks made since the last save.
   ///
   /// The order is approximate, in one direction: a key's bit is chosen by a
   /// hash, so an object nobody read can share a bit with one that was read,
-  /// and then it stays too until the bit ages out. An object that was read is
-  /// never evicted early. It is not a least-recently-used order: it does not
+  /// and then it stays too until the bit ages out. An object whose mark lasts
+  /// is never evicted early. All marks are lost when the number of objects in
+  /// the bucket has grown or shrunk about four times, since the table then
+  /// takes a new size. It is not a least-recently-used order: it does not
   /// say which of two read objects was read last, only that each was read in
   /// the last two turnovers.
   unreadFirst,
@@ -65,10 +67,11 @@ enum EvictionOrder {
 /// timer per `Cellar` instance; on each tick it evaluates each bucket's
 /// lifecycle and evicts items that violate the rules.
 ///
-/// All rules run on every backend (local, IndexedDB, custom) — the
-/// same evaluation logic. This is the load-bearing eviction story; a system
-/// may also delete a bucket whose place lets the system free space, and
-/// `Cellar.persistence()` reports what a bucket's place allows.
+/// [maxBytes], [maxAge] and [clearOnOpen] run on every backend (local,
+/// IndexedDB, custom) — the same evaluation logic. [enforceOnWrite] needs a
+/// backend that reports its stored bytes. This is the load-bearing eviction
+/// story; a system may also delete a bucket whose place lets the system free
+/// space, and `Cellar.persistence()` reports what a bucket's place allows.
 ///
 /// ## Common patterns — use the factory shortcuts
 ///
@@ -84,11 +87,12 @@ enum EvictionOrder {
 /// since the size limit is the promise and the order is not.
 final class Lifecycle {
   /// A policy with no [maxBytes], [maxAge], or [clearOnOpen] has no rules
-  /// and never evicts.
+  /// and never evicts by itself; `Cellar.shrinkTo` still works on its bucket.
   ///
   /// [enforceOnWrite] needs a [maxBytes]; [evictTo] needs one too and may not
   /// be above it or negative. `Cellar.open` throws [ArgumentError] for a
-  /// policy that breaks these (a `const` policy checks them as an assert).
+  /// policy that breaks these. Where asserts are on, this constructor fails
+  /// first, and a `const` policy does not compile.
   const Lifecycle({
     this.maxBytes,
     this.maxAge,
@@ -159,8 +163,9 @@ final class Lifecycle {
   /// oldest items are evicted until the bucket holds at most [evictTo]. Null
   /// means no size cap.
   ///
-  /// Without [enforceOnWrite] the cap is met at the end of a pass: on the
-  /// timer, or when the application calls `Cellar.runLifecycle`, and a
+  /// Without [enforceOnWrite] the cap is met at the end of a pass: shortly
+  /// after `Cellar.open`, on the timer, or when the application calls
+  /// `Cellar.runLifecycle`, and a
   /// bucket can grow past it between passes. With it, a write that takes the
   /// bucket over the cap starts a pass at once; the write does not wait for
   /// it, so the bucket can exceed the cap by what is written while that pass
@@ -175,7 +180,8 @@ final class Lifecycle {
   /// The runner knows the bucket's stored bytes from the backend's reports,
   /// and counts the bucket with one walk after open (and after a bulk delete
   /// the backend cannot measure). A write that leaves the bucket within the
-  /// cap causes no listing and no call of the store. A write that takes it
+  /// cap causes no listing; the bucket's small record is saved a few minutes
+  /// later (see [order]). A write that takes it
   /// over starts a pass that does not block the write; any number of writes
   /// during a pass make one more pass. A pass that fails is reported through
   /// `Cellar.onEvictionError` with a null key, and the next write that grows
@@ -218,8 +224,11 @@ final class Lifecycle {
   /// can use: `list`, `listPage`, `storedBytes` and every size the cellar
   /// reports leave it out, and `Cellar.deletePrefix('')` deletes it like the
   /// rest. A bucket with [enforceOnWrite] saves the same record, so the next
-  /// open does not count it again. The record is a hint, saved at
-  /// `Cellar.dispose` and a few minutes after a change: a process that dies
+  /// open knows the size before its first pass has counted the bucket. A bucket
+  /// with [maxAge] saves it too, with the times the age rule needs. A bucket
+  /// with [clearOnOpen] saves none. The record is a hint, saved at
+  /// `Cellar.dispose`, a few minutes after a change, and by a pass that takes a
+  /// new look at the clock: a process that dies
   /// without closing leaves the record of the last save, marks a few minutes
   /// old and a size that misses what was written since, and the first pass that
   /// walks the bucket corrects the size.
@@ -227,19 +236,24 @@ final class Lifecycle {
 
   /// Items older than this (by the object's age stamp, `ObjectInfo.agedFrom`;
   /// by `ObjectInfo.lastModified` for an object that has none) are evicted.
-  /// Null means no age cap.
+  /// Null means no age cap. With a `trustedNow`, `lastModified` is never used:
+  /// a pass gives an object without a stamp the trusted time as its stamp (256
+  /// objects a pass), and the object ages from there. On a backend that keeps
+  /// no age stamps, such an object is then never evicted by age.
   ///
-  /// A `maxAge` rule is a deletion rule on the device's clock. Cellar keeps
-  /// these promises about it:
+  /// A `maxAge` rule is a deletion rule on a clock: the device's, or the
+  /// `trustedNow` of a cellar that has one. Cellar keeps these promises about
+  /// it:
   ///
   /// - It happens. An object past its `maxAge` is deleted by the second time
   ///   cellar looks at the clock after it became old: the first pass of the
   ///   next run (the pass shortly after `open`), or the timer pass one
   ///   `runInterval` after the last look while one run keeps going. This holds
   ///   on a phone, in a tab and in a short session alike.
-  /// - One reading is never believed. A pass ages against a time an earlier
-  ///   look saved, never against a reading it sees for the first time. A first
-  ///   run with no saved time deletes nothing by age.
+  /// - One reading of the device's clock is never believed. A pass ages against
+  ///   a time an earlier look saved, never against a reading it sees for the
+  ///   first time. A first pass with no saved time deletes nothing by age. An
+  ///   answer of a `trustedNow` is believed at once.
   /// - A clock set back deletes nothing extra. The clock is believed at once,
   ///   and objects age less, never more.
   /// - A clock put right undoes its claim. A saved time ahead of the clock is
@@ -251,8 +265,9 @@ final class Lifecycle {
   ///   dates say; a date written while the device's clock was wrong is
   ///   believed, since no device can tell it from a right one.
   ///
-  /// An object dated ahead of the clock is deleted at most one `maxAge` after
-  /// the first pass that sees it.
+  /// An object dated later than every time a pass has believed gets the latest
+  /// of those times as its stamp (256 objects a pass, on a backend that keeps
+  /// age stamps), and ages from there.
   ///
   /// Not promised: that an object is deleted the moment it is old, and, without
   /// a `trustedNow`, protection from a clock that is wrong at a write or at a
@@ -272,11 +287,13 @@ final class Lifecycle {
   final Duration runInterval;
 
   /// Whether the bucket's folder is under `StorageRoots.purgeable` (true) or
-  /// under `StorageRoots.persistent` (false). A place where the system may
-  /// free space may lose files one at a time when space runs low, so the
-  /// caller asks for a bucket it can rebuild; `Cellar.persistence()` reports
-  /// what the bucket's place allows, which may be `bestEffort` even without
-  /// the flag. With `Cellar.withBackends` there are no roots to choose from.
+  /// under `StorageRoots.persistent` (false; `StorageRoots.noBackup`, when that
+  /// root is given, for a bucket with `BucketConfig.excludeFromBackup`). A
+  /// place where the system may free space may lose files one at a time when
+  /// space runs low, so the caller asks for a bucket it can rebuild;
+  /// `Cellar.persistence()` reports what the bucket's place allows, which may
+  /// be `bestEffort` even without the flag. With `Cellar.withBackends`
+  /// there are no roots to choose from.
   ///
   /// Cellar's lifecycle rules ([maxBytes], [maxAge], [clearOnOpen]) run on
   /// every backend regardless.
@@ -292,7 +309,9 @@ final class Lifecycle {
   ///
   /// The entry's key is the key the caller wrote. The runner asks for many
   /// objects on every pass, so the answer should be cheap. A call that
-  /// throws fails the pass.
+  /// throws, or has not answered after 3 seconds, keeps the object:
+  /// `Cellar.onEvictionError` hears of it with the object's key, and the pass
+  /// goes on.
   final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
 
   /// Called once for each object the runner deleted, after the delete, with
@@ -302,8 +321,8 @@ final class Lifecycle {
   final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
   onEvicted;
 
-  /// True if any rule is configured. Used internally to skip the runner
-  /// for buckets with no policy.
+  /// True if any rule is configured. Used internally: a bucket with no rules
+  /// needs no timer and gets no pass after open.
   @internal
   bool get hasRules => maxBytes != null || maxAge != null || clearOnOpen;
 }

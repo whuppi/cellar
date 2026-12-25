@@ -31,7 +31,7 @@ enum _Outcome { deleted, gone, kept }
 /// One pass over a bucket: counts it, stamps ages, and evicts what the rules
 /// say.
 final class EvictionPass {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by the runner, after the parts it works with.
   EvictionPass({
     required this._records,
     required this._time,
@@ -108,26 +108,27 @@ final class EvictionPass {
   /// With a trusted source (`trustedNow`), the pass ages against the time
   /// `deletionNow` believes and never against the device's clock: an object
   /// with no stamp, or a stamp later than that time, is stamped with it and
-  /// kept in that pass; a pass with no answer leaves such an object alone; an
-  /// answer is saved in the record as witnessed. Without a trusted source a
-  /// pass ages against the observation stamp: the time an earlier observation
+  /// kept in that pass; a pass with no time to believe leaves every object
+  /// alone; an answer is saved in the record as witnessed, and the device's
+  /// clock is read only for the size order's ceiling. Without a trusted source
+  /// a pass ages against the observation stamp: the time an earlier observation
   /// saved, never a reading seen for the first time, and with no stamp ages
   /// nothing; a stamp, or an unstamped object's store date, later than both
   /// the device's clock and the believed time is reset to the later of those
   /// two and kept in that pass; an object with no stamp ages by its store
-  /// date. A stamp written at a pass is bounded per pass
-  /// ([_ageStampsPerPass]). The device's clock is read only for the size
-  /// order's ceiling.
+  /// date. The stamps a pass writes are bounded per pass
+  /// ([_ageStampsPerPass]).
   ///
   /// The pass is an observation when it is the first pass of this run, or a
   /// timer pass after a measured `runInterval` in this process (see
-  /// `_observes`). An observation moves the stamp to the clock and saves it at
-  /// once. So an object past `maxAge` is aged by the second run after it is
-  /// old, and a clock set forward is believed only when a second observation
-  /// of it saved it, never by one reading. A pass that fails by its own error
-  /// still saves a stamp it moved. Without a trusted source the pass saves the
-  /// highest time it has believed in the record (`believed`), which a write
-  /// stamps its age from when that is later than the device's clock.
+  /// [BelievedTime.observes]). An observation moves the stamp to the clock and
+  /// saves it at once. So an object past `maxAge` is aged by the second run
+  /// after it is old, and a clock set forward is believed only when a second
+  /// observation of it saved it, never by one reading. A pass that
+  /// fails by its own error still saves a stamp it moved. Without a
+  /// trusted source the pass saves the highest time it has believed in the
+  /// record (`believed`), which a write stamps its age from when that is later
+  /// than the device's clock.
   Future<int> run(
     BucketLedger bucket,
     EvictionRules rules, {
@@ -226,8 +227,8 @@ final class EvictionPass {
 
   /// The most age stamps one pass writes. A store written before the stamp
   /// has one stamp per object to write at its first trusted pass; the rest
-  /// wait for later passes, which costs only lateness: an object with no
-  /// stamp is never aged.
+  /// wait for later passes, which costs only lateness: with a trusted source an
+  /// object with no stamp is never aged.
   static const int _ageStampsPerPass = 256;
 
   /// The later of [time] and [stamp], which is [time] when [stamp] is null.
@@ -258,8 +259,9 @@ final class EvictionPass {
     final cutoff = maxAge == null || ageNow == null
         ? null
         : ageNow.subtract(maxAge);
-    // Stamps written at a pass are bounded per pass: an object with no stamp
-    // is never aged, so the ones left for a later pass only wait.
+    // Stamps written at a pass are bounded per pass: an object that needs one
+    // is not aged before it has it, so the ones left for a later pass only
+    // wait.
     var stampsLeft = maxAge == null ? 0 : _ageStampsPerPass;
     final limit = rules.byteLimit;
     final target = rules.target;

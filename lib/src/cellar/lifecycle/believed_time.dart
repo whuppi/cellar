@@ -6,10 +6,11 @@ import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 
-/// What time a deletion may believe: a trusted source's answer, else the
-/// device's clock held against what earlier runs saw.
+/// What time a deletion may believe: with a trusted source its answers, and
+/// without one the device's clock, which a pass holds against what an earlier
+/// look saved.
 final class BelievedTime {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by the runner, after the parts it works with.
   BelievedTime({
     required this._trustedSource,
     required this._clock,
