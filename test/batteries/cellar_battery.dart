@@ -10,13 +10,12 @@ import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
-import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
-import 'package:cellar/testing.dart' show MemoryPartStore;
 
 import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
+import 'encryption_mark_clear_battery.dart';
 
 void runCellarBattery() {
   _facade();
@@ -24,7 +23,7 @@ void runCellarBattery() {
   _lifecycleConfig();
   _lifecycleEviction();
   _encryptedClear();
-  _clearWindow();
+  runEncryptionMarkClearBattery();
 }
 
 /// Test helper: construct + open an in-memory Cellar in one await.
@@ -1543,124 +1542,4 @@ void _encryptedClear() {
       await again.dispose();
     },
   );
-}
-
-/// A store whose next write of the encryption mark fails once it is armed, as a
-/// store that loses its write does. It offers the capabilities of its inner
-/// backend, so a layer above it takes that backend's clearer.
-final class _FailsMarkWrite extends ForwardingBackend {
-  _FailsMarkWrite(super.inner);
-
-  bool armed = false;
-
-  @override
-  BackendCapabilities get capabilities => inner.capabilities;
-
-  @override
-  Future<void> write(
-    String key,
-    Uint8List bytes, [
-    WriteOptions options = const WriteOptions(),
-  ]) async {
-    if (armed && key == encryptedStateKey) {
-      armed = false;
-      throw WriteError(key, cause: 'injected: the mark write fails');
-    }
-    return inner.write(key, bytes, options);
-  }
-}
-
-/// Clears an encrypted store whose mark write-back fails, reopens it, and
-/// records what the store reads back as: its born format, and two objects of a
-/// caller's written after the clear.
-void _clearWindow() {
-  final plain = Uint8List.fromList([7, 8, 9, 10]);
-  for (final path in ['clearer', 'deletePrefix']) {
-    // The inner store, the handle that arms the failing write, and the raw
-    // store under it. The clearer path needs an inner store that has a clearer;
-    // the delete path's inner store has none, so the clear falls back to a
-    // prefix delete through the layer.
-    ({StorageBackend layer, void Function() arm, StorageBackend raw}) window() {
-      if (path == 'clearer') {
-        final raw = PartStoreBackend(store: MemoryPartStore());
-        final layer = _FailsMarkWrite(raw);
-        return (layer: layer, arm: () => layer.armed = true, raw: raw);
-      }
-      final raw = InMemoryBackend();
-      final layer = _FailsMarkWrite(raw);
-      return (layer: layer, arm: () => layer.armed = true, raw: raw);
-    }
-
-    Cellar open(StorageBackend inner) => Cellar.withBackends(
-      {'main': inner},
-      defaultBucket: 'main',
-      encryption: CellarEncryption(
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      ),
-    );
-
-    test('$path: a store cleared with its mark write lost is born 2 on reopen, '
-        'and a caller object written after reopen reads as stored', () async {
-      final w = window();
-      final first = open(w.layer);
-      await first.open();
-      await first.write('a', plain);
-      w.arm();
-      await first.clearBucket('main');
-      await first.dispose();
-      expect((await readEncryptedFormatMark(w.raw)).present, isFalse);
-
-      final again = open(w.layer);
-      await again.open();
-      expect((await readEncryptedFormatMark(w.raw)).born, 2);
-      await again.write(
-        'p',
-        plain,
-        encrypt: false,
-        metadata: {'encrypted': 'true'},
-      );
-      expect(await again.read('p'), plain);
-      expect((await again.head('p'))!.encrypted, isFalse);
-      await again.dispose();
-    });
-
-    test('$path: objects written after the lost write-back, then a reopen, '
-        'leave the store born 2', () async {
-      final w = window();
-      final first = open(w.layer);
-      await first.open();
-      await first.write('a', plain);
-      w.arm();
-      await first.clearBucket('main');
-      await first.write('q', plain);
-      await first.dispose();
-
-      final again = open(w.layer);
-      await again.open();
-      expect((await readEncryptedFormatMark(w.raw)).born, 2);
-      await again.dispose();
-    });
-
-    test('$path: a plain object with the bare encrypted name, put in the store '
-        'raw during the window, reads as stored', () async {
-      final w = window();
-      final first = open(w.layer);
-      await first.open();
-      await first.write('a', plain);
-      w.arm();
-      await first.clearBucket('main');
-      await first.dispose();
-      await w.raw.write(
-        'r',
-        plain,
-        const WriteOptions(metadata: {'encrypted': 'true'}),
-      );
-
-      final again = open(w.layer);
-      await again.open();
-      expect(await again.read('r'), plain);
-      await again.dispose();
-    });
-  }
 }

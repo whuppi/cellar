@@ -1,5 +1,9 @@
 /// The encryption layer's format number, state mark codec and refusal.
 ///
+/// `born` may be lower than the truth, never higher. A reader takes 1 to mean
+/// "objects of the older layout may be here", never that they are: the mark says
+/// 2 only after a complete walk found nothing but cellar's own state records.
+///
 /// The state mark lives at `encryptedStateKey` in the inner backend: `v` is the
 /// layout version, `minor` is the highest minor a build wrote into it, `born`
 /// is the format the store was created at (absent means 1; written once and
@@ -10,7 +14,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart'
-    show CorruptedMetadataError, IncompatibleStoreError, StorageError;
+    show
+        CorruptedMetadataError,
+        IncompatibleStoreError,
+        StorageError,
+        WriteError;
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/mark_law.dart'
@@ -162,6 +170,7 @@ Future<void> writeEncryptedFormatMark(
   required bool fresh,
   int? born,
   bool afterClear = false,
+  bool mustLand = false,
 }) async {
   final kept = existing != null && existing.present ? existing : null;
   final conditional = inner.capabilities.conditions;
@@ -184,8 +193,12 @@ Future<void> writeEncryptedFormatMark(
         ifMatch: conditional && replacesRead ? kept!.etag : null,
       ),
     );
-  } on StorageError {
-    // No room for the mark: the rung is idempotent and runs again at the
-    // next open, and this open is still usable.
+  } on StorageError catch (error, stack) {
+    // A mark the layer owes is written before its next change, and that change
+    // waits for it, so a write that fails throws. Otherwise the rung is
+    // idempotent and runs again at the next open, and this open is still usable.
+    if (!mustLand) return;
+    if (error is WriteError) Error.throwWithStackTrace(error, stack);
+    throw WriteError(encryptedStateKey, cause: error);
   }
 }

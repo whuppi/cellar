@@ -15,7 +15,7 @@ import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
-    show readEncryptedFormatMark, writeEncryptedFormatMark;
+    show readEncryptedFormatMark;
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
@@ -57,6 +57,11 @@ import 'package:meta/meta.dart';
 /// stream: a streamed write that a prefix delete crosses ends as the inner
 /// backend's own streamed write does (over the chunk layer, with a
 /// [WriteError]).
+///
+/// The store is born 2 only when a complete walk finds nothing but cellar's own
+/// state records, and born 1 otherwise. A clear or a delete of everything writes
+/// the mark again before it returns, and throws when it cannot; the layer then
+/// writes it before its next change.
 ///
 /// Open case, on purpose: a `read` whose record says encrypted, replaced between
 /// its head and its body by a plain object whose bytes are themselves a valid
@@ -425,15 +430,9 @@ final class _EncryptedClearer implements StoreClearer {
   Future<void> clear() async {
     await _backend._opening.refuseWrite();
     final mark = await readEncryptedFormatMark(_backend._inner);
+    _backend._opening.owe(mark.present ? mark : null);
     await _inner.clear();
-    if (mark.present) {
-      await writeEncryptedFormatMark(
-        _backend._inner,
-        existing: mark,
-        fresh: false,
-        afterClear: true,
-      );
-    }
+    await _backend._opening.ensureMark();
   }
 }
 

@@ -7,13 +7,33 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
 import 'package:cellar/src/decorators/encrypted/format/from_1/encrypted_from_1_leftovers.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show encryptionOwner, gateRefusal, mayRead, mayWrite;
-import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
+import 'package:cellar/src/rules/key_validation.dart'
+    show encryptedStateKey, isStateKey;
 
 export 'encrypted_format.dart';
 export 'from_1/encrypted_from_1_leftovers.dart'
     show decryptTempMarker, isDecryptedTempKey;
 export 'from_1/encrypted_from_1_names.dart'
     show bareOriginalSize, isBareEncrypted, isBareName;
+
+/// Whether the stores [inner] and [plaintext] hold nothing but cellar's own
+/// state records. A complete walk decides it: a first page can be empty while
+/// its cursor is not null, so an empty page proves nothing. Born 2 is written
+/// only on this proof; anything else is born 1 (see the encryption mark's spec).
+Future<bool> provenFresh(
+  StorageBackend inner,
+  StorageBackend? plaintext,
+) async {
+  if (!await _holdsOnlyState(inner)) return false;
+  return plaintext == null || await _holdsOnlyState(plaintext);
+}
+
+Future<bool> _holdsOnlyState(StorageBackend store) async {
+  await for (final entry in store.walk('')) {
+    if (!isStateKey(entry.key)) return false;
+  }
+  return true;
+}
 
 /// Runs the encryption layer's rungs on [inner] and its [plaintext] store.
 /// Answers true when the store is marked current, and false when a leftover
@@ -36,10 +56,7 @@ Future<bool> runEncryptedOpening({
   }
   if (mark.version >= encryptedStoreVersion) return true;
   if (!mayWrite(encryptionOwner, mark.writer)) return false;
-  final fresh =
-      (await inner.listPage('', limit: 1)).entries.isEmpty &&
-      (plaintext == null ||
-          (await plaintext.listPage('', limit: 1)).entries.isEmpty);
+  final fresh = await provenFresh(inner, plaintext);
   final complete = await removeEncryptedFrom1Leftovers(
     inner: inner,
     plaintext: plaintext,
