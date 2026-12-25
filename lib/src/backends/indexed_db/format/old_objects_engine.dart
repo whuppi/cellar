@@ -49,6 +49,12 @@ Future<void> Function(String key)? debugBeforeOldMoveCommit;
 @visibleForTesting
 Future<void> Function(String key)? debugAfterOldMoveCommit;
 
+/// Test hook: told the length of each `Uint8List` that an old-object read
+/// answers to its caller, and that the host answers from a read of the parts.
+/// Null outside tests.
+@visibleForTesting
+void Function(int length)? debugHostReturn;
+
 /// The old objects of one page of a listing: those the readers scanned, and
 /// those found under the prefixes of the last one.
 typedef OldObjectsPage = ({List<OldObject> scanned, List<OldObject> probed});
@@ -437,7 +443,7 @@ final class OldObjectsEngine {
       if (now == null || now.proof != first.proof) {
         throw ObjectNotFoundError(key);
       }
-      return await _checkedAgainst(reader, key, first, () async {
+      final bytes = await _checkedAgainst(reader, key, first, () async {
         final builder = BytesBuilder(copy: false);
         await for (final piece in reader.body(
           db,
@@ -449,6 +455,8 @@ final class OldObjectsEngine {
         }
         return builder.takeBytes();
       });
+      debugHostReturn?.call(bytes.length);
+      return bytes;
     } finally {
       await release();
     }

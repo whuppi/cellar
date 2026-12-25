@@ -183,7 +183,9 @@ final class StoreHost implements OldObjectsHost {
       }
       builder.add(await part.read());
     }
-    return builder.takeBytes();
+    final whole = builder.takeBytes();
+    debugHostReturn?.call(whole.length);
+    return whole;
   }
 
   @override
