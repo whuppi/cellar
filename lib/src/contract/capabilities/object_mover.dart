@@ -26,6 +26,7 @@ abstract interface class MetadataRewritingMover implements ObjectMover {
   /// metadata as it read it under the guard it holds until its commit, before
   /// it writes the destination. It may call it more than once. What [rewrite]
   /// throws leaves both keys as a caller sees them, and the move throws it.
+  /// [rewrite] is called before the store's first change to either key.
   Future<void> moveRewritingMetadata(
     String sourceKey,
     String destKey,
