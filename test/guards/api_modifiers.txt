@@ -37,8 +37,13 @@ WriteOptions	final
 BucketConfig	final
 Lifecycle	final
 CellarEncryption	final
+LegacyEncryption	final
 StorageRoots	final
 EncryptedBackend	final
+ObjectSeal	final
+WrappingKey	final
+ObjectPlace	final
+SealAuthenticationError	final
 EncryptionHeader	final
 PartStoreBackend	final
 ChunkedBackendUpgrade	final

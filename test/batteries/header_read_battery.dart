@@ -11,6 +11,16 @@ import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/header_reads.dart';
+import '../harness/test_encryption.dart';
+
+/// The layer over [inner] with [encryptor] as the reader of 1.0.0's objects.
+EncryptedBackend _reading(StorageBackend inner, ObjectEncryptor encryptor) =>
+    encryptedOver(
+      inner,
+      encryption: testEncryption(
+        legacy: testLegacy(encryptor: encryptor, key: 'key'),
+      ),
+    );
 
 void runHeaderReadBattery(String label, StorageBackend Function() make) {
   group('header reads: $label', () {
@@ -30,11 +40,7 @@ void runHeaderReadBattery(String label, StorageBackend Function() make) {
         ),
       );
       final reads = HeaderReads(raw, encryptor.headerSize);
-      final layer = EncryptedBackend(
-        inner: reads,
-        encryptor: encryptor,
-        keyResolver: const FixedKeyResolver('key'),
-      );
+      final layer = _reading(reads, encryptor);
       await layer.write('new', body);
       await layer.write('plain', body, const WriteOptions(encrypt: false));
       reads.count = 0;
@@ -75,11 +81,7 @@ void runHeaderReadBattery(String label, StorageBackend Function() make) {
         );
       }
       final reads = HeaderReads(raw, encryptor.headerSize);
-      final layer = EncryptedBackend(
-        inner: reads,
-        encryptor: encryptor,
-        keyResolver: const FixedKeyResolver('key'),
-      );
+      final layer = _reading(reads, encryptor);
       await layer.exists('honest0');
       Future<int> cost(String prefix, {required bool encrypted}) async {
         reads.count = 0;
@@ -104,11 +106,7 @@ void runHeaderReadBattery(String label, StorageBackend Function() make) {
       final raw = make();
       addTearDown(raw.dispose);
       final reads = HeaderReads(raw, encryptor.headerSize);
-      final layer = EncryptedBackend(
-        inner: reads,
-        encryptor: encryptor,
-        keyResolver: const FixedKeyResolver('key'),
-      );
+      final layer = _reading(reads, encryptor);
       const own = {'encrypted': 'true', 'originalSize': '15'};
       await layer.write(
         'k',
