@@ -62,8 +62,9 @@ final class BelievedTime {
   /// The time a deletion of [bucket] may believe for this pass or sweep, or
   /// null when nothing may be deleted by age. With no trusted source it is
   /// the device clock; with one it is [deletionNow]'s answer and never the
-  /// device's clock. A source failure goes to [onEvictionError] with no key.
-  Future<DateTime?> of(BucketLedger bucket) async {
+  /// device's clock. It also says whether the source gave the time in this
+  /// call. A source failure goes to [onEvictionError] with no key.
+  Future<BelievedNow> of(BucketLedger bucket) async {
     final source = _trustedSource;
     if (source == null) {
       final now = deletionNow(
@@ -75,7 +76,8 @@ final class BelievedTime {
         stop: _stopped.future,
         onAnswer: (_) {},
       );
-      return (now as DateTime).toUtc();
+      final (:time, :heard) = now as BelievedNow;
+      return (time: time!.toUtc(), heard: heard);
     }
     final believed = await deletionNow(
       deviceNow: _now,
@@ -88,7 +90,7 @@ final class BelievedTime {
       onError: (error) =>
           tell(() => onEvictionError?.call(bucket.name, null, error)),
     );
-    return believed?.toUtc();
+    return (time: believed.time?.toUtc(), heard: believed.heard);
   }
 
   /// Whether a pass observes the clock for [bucket]: the first pass of this
