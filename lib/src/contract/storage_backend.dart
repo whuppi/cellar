@@ -70,6 +70,10 @@ import 'package:cellar/src/contract/write_options.dart';
 /// - `IndexedDbBackend` — IndexedDB (web)
 /// - `EncryptedBackend` — transparent encryption decorator
 /// - `PartStoreBackend` — splits objects over a store that caps a value
+///
+/// A returned write of a backend of your own should survive a power cut:
+/// `Cellar.move` into another bucket deletes the source once the copy's write
+/// has returned.
 //
 // DESIGN NOTES — read before modifying this interface.
 //

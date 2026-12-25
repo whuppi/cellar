@@ -45,6 +45,11 @@ import 'package:cellar/src/contract/write_options.dart';
 /// [inner] passes `materializer: inner.capabilities.materializer` through,
 /// and every other decorator leaves it null.
 ///
+/// A move of an object between two buckets on two devices is safe against a
+/// power cut on cellar's own filesystem backend. This layer does not pass that
+/// on: with it in the stack, [inner] must make its writes durable itself, as
+/// the filesystem backend does at `Durability.strict`.
+///
 /// ## Disposal
 ///
 /// [dispose] never touches [inner]: the code that built the inner backend

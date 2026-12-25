@@ -758,7 +758,10 @@ final class Cellar {
   /// source. Into another bucket,
   /// two buckets are two backends, so the object's bytes are copied and the
   /// source is deleted afterwards, whatever the backends are; a crash between
-  /// the two leaves the object in both buckets.
+  /// the two leaves the object in both buckets. When the two buckets are on two
+  /// devices, a move is safe against a power cut on cellar's own filesystem
+  /// backend; a store or a layer of your own must make its writes durable
+  /// itself.
   ///
   /// An encrypted object stays encrypted, as [copy] says.
   ///
@@ -912,9 +915,10 @@ final class Cellar {
   /// [toBucket] and then deleted from [fromBucket]: two buckets are two
   /// backends, so the move costs the object's bytes twice, whatever the
   /// backends are, and a crash between the two steps leaves the object in
-  /// both buckets. The volumes move after the objects, each as `Volumes.move`
-  /// says; a volume that refuses (see [VolumeInUseError]) does not stop the
-  /// rest, and one error names those that stayed.
+  /// both buckets. Two buckets on two devices are as [move] says. The volumes
+  /// move after the objects, each as `Volumes.move` says; a volume that refuses
+  /// (see [VolumeInUseError]) does not stop the rest, and one error names those
+  /// that stayed.
   ///
   /// Each object keeps its age.
   ///

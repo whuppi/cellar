@@ -757,6 +757,22 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   are still there. Each is gone whole, never corrupt. Only `strict`
   promises a returned write survives, and only on the operating systems
   where a flush reaches the media.
+- Two devices keep no order between them. A move between two buckets, and an
+  upgrade between two stores, copies an object and then removes its source. On
+  Apple systems at `relaxed` a power cut could keep the removal on one device
+  and lose the copy on the other. So the source goes only after the copy's
+  store has reached its durable point (`DurablePoint`, internal): the
+  filesystem backend asks whether the two buckets are on one device
+  (`FileSystemOs.keepsOrder`, by `st_dev`), and flushes the copy's device in
+  full when they are not, once for each object. On Linux and Android a commit's
+  `fsync` has put the copy on the disk already, and on Windows its write-through
+  rename has, so nothing is added there. The encryption layer has the point of
+  its inner store. `ChunkedBackendUpgrade` has one of its own, which is never on
+  the device of another store, and asks its current store before it removes an
+  old object. IndexedDB, the part-store engine, `ForwardingBackend` and a
+  backend of your own have none: between two of them the order of a copy and its
+  source's removal across a power cut is the browser's or the store's own. Held
+  by `test/platform/native/file_system_order_battery.dart`.
 - What orders a step after the one before it at `relaxed`, by system:
 
   | System | What orders the next step | On the fake disk |

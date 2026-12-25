@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
 import 'package:cellar/src/contract/list_page.dart';
@@ -86,6 +87,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }) : _old = oldStore {
     _current = current;
     _onNotice = onNotice;
+    offerDurablePoint(this, _UpgradePoint(_current));
     _drain.running = Future<void>.microtask(_drain.run);
   }
 
@@ -376,3 +378,16 @@ final class _UpgradeLeftovers implements LeftoverSweeper {
 @visibleForTesting
 Future<void> chunkedBackendUpgradeDrained(ChunkedBackendUpgrade upgrade) =>
     upgrade._drain.running;
+
+/// The durable point of a stack of two stores. A copy into the stack lands in
+/// its current store. As a source it is never known to be on the device of
+/// another store: a removal may change both of its own.
+final class _UpgradePoint implements DurablePoint {
+  _UpgradePoint(this._current);
+
+  final StorageBackend _current;
+
+  @override
+  Future<void> reach({required DurablePoint? source}) async =>
+      durablePointOf(_current)?.reach(source: source);
+}

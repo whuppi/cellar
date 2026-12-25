@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/store_clearer.dart';
@@ -133,6 +134,9 @@ final class EncryptedBackend
         throw ArgumentError.value(size, 'encryptor.$name', 'must be above 0');
       }
     }
+    // Every commit of this layer is the inner store's.
+    final point = durablePointOf(_inner);
+    if (point != null) offerDurablePoint(this, point);
   }
 
   late final EncryptedOpening _opening = EncryptedOpening(
