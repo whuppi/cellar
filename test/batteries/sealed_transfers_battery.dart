@@ -1,0 +1,312 @@
+/// The move of a sealed object inside its store's own move, with real seals:
+/// what it keeps, and what a source that changes under it gives; and the room
+/// a real seal takes in a part store. Platform-blind.
+library;
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show MetadataRewritingMover;
+import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show metaSeal, metaSealLongestValue;
+import 'package:test/test.dart';
+
+import '../harness/forwarding_part_store.dart';
+import '../harness/test_cipher_suites.dart';
+import '../harness/timeouts.dart';
+import 'sealed_objects_battery.dart' show SealedStore;
+
+final Uint8List _key = Uint8List.fromList(List.generate(32, (i) => i + 1));
+
+Uint8List _bytes(int length, [int seed = 3]) =>
+    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + seed) % 251]);
+
+/// The encryption layer over [inner] under one wrapping key named [id], as the
+/// bucket `box`.
+EncryptedBackend sealedBox(StorageBackend inner, {String id = 'k'}) =>
+    EncryptedBackend(
+      inner: inner,
+      bucket: 'box',
+      encryption: CellarEncryption(
+        suite: testAes256Gcm,
+        wrappingKeys: WrappingKeys.ring(
+          current: WrappingKey(id, _key),
+          retired: [if (id != 'k') WrappingKey('k', _key)],
+        ),
+        chunkSize: 4096,
+      ),
+    );
+
+/// A store whose mover runs a hook before each move that rewrites metadata, and
+/// that tells the bodies it was asked for.
+final class _Hooked extends ForwardingBackend {
+  _Hooked(super.inner);
+
+  Future<void> Function()? beforeMove;
+  final List<String> bodies = [];
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: of.volumes,
+      mover: _HookedMover(this, of.mover! as MetadataRewritingMover),
+      storedBytes: of.storedBytes,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: of.otherWriters,
+      verifier: of.verifier,
+      materializer: of.materializer,
+      persistence: of.persistence,
+      clearer: of.clearer,
+      keyLocks: of.keyLocks,
+      storeAccess: of.storeAccess,
+      leftovers: of.leftovers,
+      ageStamps: of.ageStamps,
+    );
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) {
+    bodies.add(key);
+    return super.readStream(key);
+  }
+}
+
+final class _HookedMover implements MetadataRewritingMover {
+  _HookedMover(this._of, this._real);
+
+  final _Hooked _of;
+  final MetadataRewritingMover _real;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      _real.move(sourceKey, destKey);
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
+    await _of.beforeMove?.call();
+    return _real.moveRewritingMetadata(sourceKey, destKey, rewrite);
+  }
+}
+
+void runSealedTransfersBattery(
+  String label,
+  FutureOr<SealedStore> Function() create,
+) {
+  group('a sealed object moved by its store: $label', () {
+    late SealedStore made;
+    late _Hooked store;
+    late EncryptedBackend box;
+    late EncryptedBackend other;
+
+    setUp(() async {
+      made = await create();
+      store = _Hooked(made.store);
+      box = sealedBox(store);
+      other = sealedBox(made.store);
+      await other.write(
+        'a',
+        _bytes(9000),
+        WriteOptions(
+          contentType: 'c/t',
+          metadata: const {'m': '1'},
+          agedFrom: DateTime.utc(2021, 3, 4),
+        ),
+      );
+    });
+    tearDown(() async {
+      await box.dispose();
+      await other.dispose();
+      await made.close();
+    });
+
+    test('keeps its body, its time and its age, reads no body, and opens at '
+        'its new place alone', () async {
+      final before = (await made.store.head('a'))!;
+      final body = await made.store.read('a');
+      await other.write('b', _bytes(20));
+      await box.capabilities.mover!.move('a', 'b');
+
+      expect(store.bodies, isEmpty);
+      final after = (await made.store.head('b'))!;
+      expect(await made.store.read('b'), body);
+      expect(after.lastModified, before.lastModified);
+      expect(after.agedFrom, before.agedFrom);
+      expect(after.contentType, 'c/t');
+      expect(after.metadata.keys, unorderedEquals(['m', metaSeal]));
+      expect(await box.read('b'), _bytes(9000));
+      expect(await box.exists('a'), isFalse);
+      final entries = [
+        for (final info in [before, after]) SealEntry.of(info.metadata)!,
+      ];
+      expect(entries.last.header.bytes, entries.first.header.bytes);
+
+      // The moved record and body, put back by hand at the old place.
+      await made.store.write('a', body, WriteOptions(metadata: after.metadata));
+      await expectLater(
+        box.read('a'),
+        throwsA(isA<EncryptionKeyRejectedError>()),
+      );
+    });
+
+    test('a source written between its opening and the commit moves as the '
+        'new version', () async {
+      store.beforeMove = () async {
+        store.beforeMove = null;
+        await other.write('a', _bytes(50, 9));
+      };
+      await box.capabilities.mover!.move('a', 'b');
+      expect(await box.read('b'), _bytes(50, 9));
+      expect(await box.exists('a'), isFalse);
+    });
+
+    test('a source that changes every time is not moved, and nothing is '
+        'lost', () async {
+      await other.write('b', _bytes(20));
+      var writes = 0;
+      store.beforeMove = () => other.write('a', _bytes(50, ++writes));
+      await expectLater(
+        box.capabilities.mover!.move('a', 'b'),
+        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'b')),
+      );
+      expect(writes, 3);
+      expect(await box.read('a'), _bytes(50, writes));
+      expect(await box.read('b'), _bytes(20));
+    });
+
+    test("a rewrite of cellar's names outside the layer keeps the object "
+        'readable', () async {
+      final record = (await made.store.head('a'))!;
+      await made.store.replaceMetadata(
+        'a',
+        contentType: 'c/t',
+        metadata: {...record.metadata, 'cellar.enc.hint.x': 'h'},
+      );
+      await box.capabilities.mover!.move('a', 'b');
+      expect((await made.store.head('b'))!.metadata['cellar.enc.hint.x'], 'h');
+      expect(await box.read('b'), _bytes(9000));
+    });
+  });
+}
+
+/// The least limit of a part store that takes a sealed object, with real seals.
+void runSealedRecordRoomBattery() {
+  group('the room of a real seal in a part store', () {
+    Future<bool> takes(
+      int limit,
+      Future<void> Function(StorageBackend) write,
+    ) async {
+      final store = ForwardingPartStore.memory(maxValueBytes: limit);
+      final backend = PartStoreBackend(store: store, partSize: 64);
+      try {
+        await write(backend);
+        return true;
+      } on WriteError {
+        // The layer and the store keep a mark of their own.
+        expect(store.recordKeys.where((key) => !key.startsWith('.')), isEmpty);
+        expect(
+          store.partCount,
+          store.recordKeys.where((key) => key.startsWith('.cellar-')).length,
+        );
+        return false;
+      } finally {
+        await backend.dispose();
+      }
+    }
+
+    Future<int> least(Future<void> Function(StorageBackend) write) async {
+      for (var limit = 545; ; limit++) {
+        if (await takes(limit, write)) return limit;
+      }
+    }
+
+    /// A real seal's record, made in a store with room, written as it is.
+    Future<Map<String, String>> recordOf(String id) async {
+      final roomy = PartStoreBackend(
+        store: ForwardingPartStore.memory(maxValueBytes: 64 * 1024),
+        partSize: 64,
+      );
+      final box = sealedBox(roomy, id: id);
+      await box.write('a', _bytes(100));
+      final metadata = (await roomy.head('a'))!.metadata;
+      await box.dispose();
+      await roomy.dispose();
+      return metadata;
+    }
+
+    Map<String, String> withRun(Map<String, String> metadata) {
+      final entry = SealEntry.of(metadata)!;
+      return {
+        metaSeal: SealEntry(
+          header: entry.header,
+          grant: SealGrant(
+            suiteId: entry.grant.suiteId,
+            wrappingKeyId: entry.grant.wrappingKeyId,
+            salt: entry.grant.salt,
+            sealedDataKey: entry.grant.sealedDataKey,
+            hasRuns: true,
+          ),
+          runs: [SealRun(start: 1, salt: Uint8List(16))],
+        ).encode(),
+      };
+    }
+
+    test('the longest entry with no run table is the constant', () async {
+      expect(
+        (await recordOf('k' * 40))[metaSeal],
+        hasLength(metaSealLongestValue),
+      );
+      expect((await recordOf('k'))[metaSeal], hasLength(192));
+    });
+
+    test('809 bytes with no run table, 841 with one run, for any id', () async {
+      for (final id in ['k', 'k' * 40]) {
+        final record = await recordOf(id);
+        Future<void> Function(StorageBackend) storing(
+          Map<String, String> metadata,
+        ) =>
+            (backend) => backend.write(
+              'a',
+              _bytes(116),
+              WriteOptions(metadata: metadata),
+            );
+        expect(await least(storing(record)), 809, reason: id);
+        expect(await least(storing(withRun(record))), 841, reason: id);
+      }
+    }, timeout: t(30));
+
+    test('an object sealed in the least store moves under a key of the '
+        'longest id', () async {
+      final backend = PartStoreBackend(
+        store: ForwardingPartStore.memory(maxValueBytes: 809),
+        partSize: 64,
+      );
+      addTearDown(backend.dispose);
+      // The mark of the layer needs no more room than an object.
+      await sealedBox(backend).write('a', _bytes(10));
+      final box = sealedBox(backend, id: 'k' * 40);
+      await box.capabilities.mover!.move('a', 'b');
+      expect((await backend.head('b'))!.metadata[metaSeal], hasLength(244));
+      expect(await box.read('b'), _bytes(10));
+    });
+
+    test('a write through the layer needs the same room, and stores nothing '
+        'without it', () async {
+      Future<void> through(StorageBackend backend) async {
+        final box = sealedBox(backend);
+        await box.write('a', _bytes(10));
+      }
+
+      expect(await takes(808, through), isFalse);
+      expect(await takes(809, through), isTrue);
+    });
+  });
+}

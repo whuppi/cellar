@@ -527,7 +527,7 @@ void runSealedObjectsBattery(
       keys.now = WrappingKey('k' * 40, _vectorKey);
       await write('a', 1);
       final entry = (await made.store.head('a'))!.metadata[metaSeal]!;
-      expect(entry, hasLength(244));
+      expect(entry, hasLength(metaSealLongestValue));
     });
 
     test('a suite that was not given names its number', () async {

@@ -6,8 +6,11 @@ import 'dart:io';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
+import '../../batteries/cellar_names_stamp_battery.dart';
+import '../../batteries/move_rewriting_battery.dart';
 import '../../batteries/sealed_layer_battery.dart';
 import '../../batteries/sealed_objects_battery.dart';
+import '../../batteries/sealed_transfers_battery.dart';
 import '../../harness/temp_dir.dart';
 
 void registerFileSystemSealedObjectsTests() {
@@ -30,5 +33,8 @@ void registerFileSystemSealedObjectsTests() {
 
     runSealedObjectsBattery('FileSystemBackend over a folder', create);
     runSealedLayerBattery('FileSystemBackend over a folder', create);
+    runSealedTransfersBattery('FileSystemBackend over a folder', create);
+    runMoveRewritingBattery('FileSystemBackend', () => create().store);
+    runCellarNamesStampBattery('FileSystemBackend', () => create().store);
   });
 }
