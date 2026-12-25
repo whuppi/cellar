@@ -236,13 +236,16 @@ void registerFileSystemClockReadTests() {
       );
     });
 
-    test('a materialize of the missing key is refused as incompatible', () async {
-      final (_, backend) = await stale();
-      await expectLater(
-        backend.materialize('k'),
-        throwsA(isA<IncompatibleStoreError>()),
-      );
-    });
+    test(
+      'a materialize of the missing key is refused as incompatible',
+      () async {
+        final (_, backend) = await stale();
+        await expectLater(
+          backend.materialize('k'),
+          throwsA(isA<IncompatibleStoreError>()),
+        );
+      },
+    );
 
     test('exists of the missing key is refused, not answered false', () async {
       final (_, backend) = await stale();

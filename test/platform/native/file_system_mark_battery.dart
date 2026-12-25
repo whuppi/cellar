@@ -205,36 +205,33 @@ void registerFileSystemMarkTests() {
     setUp(() async => root = await makeTempDir('fs_mark_time_'));
     tearDown(() async => root.delete(recursive: true));
 
-    test(
-      'a sidecar whose modified is the body time cut to seconds does not answer '
-      'the revision etag',
-      () async {
-        final bucket = '${root.path}/bucket';
-        final backend = FileSystemBackend(bucket);
-        addTearDown(backend.dispose);
-        await backend.write('a', _bytes('one'));
-        final etag = (await backend.head('a'))!.etag;
+    test('a sidecar whose modified is the body time cut to seconds does not answer '
+        'the revision etag', () async {
+      final bucket = '${root.path}/bucket';
+      final backend = FileSystemBackend(bucket);
+      addTearDown(backend.dispose);
+      await backend.write('a', _bytes('one'));
+      final etag = (await backend.head('a'))!.etag;
 
-        final body = File('$bucket/a');
-        final sidecar = File('$bucket/a.meta.json');
-        final time = body.lastModifiedSync();
-        final cut = DateTime.fromMillisecondsSinceEpoch(
-          time.millisecondsSinceEpoch - time.millisecondsSinceEpoch % 1000,
-          isUtc: time.isUtc,
-        );
-        final json = (jsonDecode(await sidecar.readAsString()) as Map)
-            .cast<String, Object?>();
-        final body0 = (json['body'] as Map).cast<String, Object?>();
-        body0['modified'] = cut.microsecondsSinceEpoch;
-        await sidecar.writeAsString(jsonEncode(json));
+      final body = File('$bucket/a');
+      final sidecar = File('$bucket/a.meta.json');
+      final time = body.lastModifiedSync();
+      final cut = DateTime.fromMillisecondsSinceEpoch(
+        time.millisecondsSinceEpoch - time.millisecondsSinceEpoch % 1000,
+        isUtc: time.isUtc,
+      );
+      final json = (jsonDecode(await sidecar.readAsString()) as Map)
+          .cast<String, Object?>();
+      final body0 = (json['body'] as Map).cast<String, Object?>();
+      body0['modified'] = cut.microsecondsSinceEpoch;
+      await sidecar.writeAsString(jsonEncode(json));
 
-        // The time matches exactly or not at all: a time cut to seconds is not
-        // the body's time, so the entry does not describe the body.
-        final reopened = FileSystemBackend(bucket);
-        addTearDown(reopened.dispose);
-        expect((await reopened.head('a'))!.etag, isNot(etag));
-      },
-    );
+      // The time matches exactly or not at all: a time cut to seconds is not
+      // the body's time, so the entry does not describe the body.
+      final reopened = FileSystemBackend(bucket);
+      addTearDown(reopened.dispose);
+      expect((await reopened.head('a'))!.etag, isNot(etag));
+    });
 
     test(
       'a sidecar whose modified is one second off does not answer the revision '
