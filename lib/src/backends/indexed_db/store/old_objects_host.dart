@@ -169,11 +169,16 @@ final class StoreHost implements OldObjectsHost {
     void Function(int length) onPart,
   ) async {
     final db = await _connection.toRead(key);
-    final tx = transactionOn(db, indexedDbPartsStore.toJS, 'readonly');
-    final store = tx.objectStore(indexedDbPartsStore);
     final crc = Crc32();
     var size = 0;
     for (var i = 0; i < partCount; i++) {
+      // A transaction for each part: the browser ends one that waits for the
+      // bytes of a Blob.
+      final store = transactionOn(
+        db,
+        indexedDbPartsStore.toJS,
+        'readonly',
+      ).objectStore(indexedDbPartsStore);
       final reply = await readRequest(
         store.get(<JSAny>[key.toJS, token.toJS, i.toJS].toJS),
         key,

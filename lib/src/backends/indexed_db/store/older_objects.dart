@@ -31,6 +31,18 @@ final class OlderObjects {
     return olderInit ??= _openOlder();
   }
 
+  /// Takes the rows that a committed change of [key] left of an old object. The
+  /// change awaits it, as it awaits the sweep of a replaced generation: it
+  /// waits for no reader and never fails, and rows a reader holds stay for that
+  /// reader's close. It is tracked too, since a close lets it end first.
+  Future<void> reapAfterChange(String key) async {
+    final rung = engine;
+    if (rung == null) return;
+    final reap = rung.reapRemoved(key);
+    background.add(reap);
+    await reap;
+  }
+
   Future<void> _openOlder() async {
     try {
       await _host.rungDatabase('');

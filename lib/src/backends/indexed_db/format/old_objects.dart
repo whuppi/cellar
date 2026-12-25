@@ -134,15 +134,31 @@ abstract interface class OldObjectReader {
   });
 
   /// Removes the record in [tx] only when its proof still matches
-  /// [object]'s, and answers whether it was removed.
+  /// [object]'s, and answers whether it was removed. The object is gone at the
+  /// commit; the rows it pointed at stay, named by a removal record, until
+  /// [reapNamedIn] or [reclaim] takes them under the object's exclusive lease.
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then);
 
   /// Removes what [object] pointed at, by exact key, in [tx], right after
-  /// [removeIn] reported it removed the record.
+  /// [removeIn] reported it removed the record. The caller holds the object's
+  /// exclusive lease.
   void reclaim(OldTx tx, OldObject object);
 
-  /// Removes records under [key] that no manifest names, in [tx].
+  /// Removes records under [key] that no manifest and no removal record names,
+  /// in [tx]. No reader holds one of them.
   void reapIn(OldTx tx, String key);
+
+  /// Removes in [tx] the rows of the removed object at [key] and its removal
+  /// record; nothing when no removal record stands there. The caller holds the
+  /// exclusive lease that [removedAt] named.
+  void reapNamedIn(OldTx tx, String key);
+
+  /// The removed object whose rows still stand at [key], or null. Its lease
+  /// guards those rows.
+  Future<OldObject?> removedAt(web.IDBDatabase db, String key);
+
+  /// The removed objects below [prefix] whose rows still stand.
+  Future<List<OldObject>> removedUnder(web.IDBDatabase db, String prefix);
 
   /// Removes every record below [prefix], in [tx].
   void removeUnderIn(OldTx tx, String prefix);

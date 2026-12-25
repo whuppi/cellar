@@ -54,6 +54,7 @@ final class ObjectChanges {
       await debugAfterDeleteLookup?.call(key);
       var seen = opened;
       var deleted = false;
+      var overOld = false;
       ParsedRecord? removed;
       try {
         await _transactions.write(
@@ -108,6 +109,7 @@ final class ObjectChanges {
                 }
                 deleted = true;
                 rung.removeIn(tx, key);
+                overOld = true;
               });
             });
           },
@@ -118,6 +120,7 @@ final class ObjectChanges {
         _records.reports.changed(key, before: seen, after: seen);
         Error.throwWithStackTrace(error, stack);
       }
+      if (overOld) await _older.reapAfterChange(key);
       final gone = removed;
       if (gone != null) await _leases.sweep(key, gone.generation);
     });

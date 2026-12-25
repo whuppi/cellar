@@ -173,6 +173,7 @@ final class ObjectWrites {
   }) async {
     ParsedRecord? replaced;
     var before = 0;
+    var overOld = false;
     final rung = _older.engine;
     await _transactions.write(
       [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
@@ -233,6 +234,7 @@ final class ObjectWrites {
               before = old.size;
               place();
               rung!.removeIn(tx, key);
+              overOld = true;
               return;
             }
             _rows.checkCondition(
@@ -256,6 +258,7 @@ final class ObjectWrites {
       }),
       counts: !isStateKey(key),
     );
+    if (overOld) await _older.reapAfterChange(key);
     return (replaced: replaced, before: before);
   }
 }

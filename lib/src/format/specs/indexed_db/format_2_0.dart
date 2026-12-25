@@ -250,8 +250,15 @@ const indexedDbFormat2_0 = StoreSpec(
       nameClass: NameClass.transient,
     ),
   ],
-  // The 1.0.0 layout, read and drained by the 1.0.0 reader and never written by
-  // this build: its `files` store rows, manifests and chunk rows.
+  // The 1.0.0 layout, read and drained by the 1.0.0 reader: its `files` store
+  // rows, manifests and chunk rows. This build writes no object there. Its one
+  // write is the removal record, over the manifest of an object that a change
+  // replaced or deleted: the manifest's row shape with an empty body, no content
+  // type, the old `writtenAt`, and exactly four metadata names: the old
+  // `generation` and `chunkCount` (at least 1), `totalSize` `0`, and
+  // `cellar.removed` `1`. It says that no object stands at the key and that the
+  // rows it names are still chunks. Those rows and then the record are deleted
+  // under the generation's exclusive lock, once no reader holds it.
   carries: [
     NameRule('filesStore', pattern: r'^files$', nameClass: NameClass.transient),
     NameRule(

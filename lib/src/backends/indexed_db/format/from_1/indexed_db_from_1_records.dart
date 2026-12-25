@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaRemoved;
 
 import 'indexed_db_from_1_names.dart';
 
@@ -27,6 +28,7 @@ final class From1Record {
     required this.metadata,
     required this.writtenAt,
     required this.signature,
+    this.removed = false,
     this.body,
   });
 
@@ -54,6 +56,10 @@ final class From1Record {
   /// What tells this version of the object from another.
   final String signature;
 
+  /// Whether the record is a removal record: no object stands at [key], and
+  /// the chunks of [generation] below [chunkCount] are still its chunks.
+  final bool removed;
+
   /// The body, for a plain record.
   final Uint8List? body;
 
@@ -75,6 +81,12 @@ final class From1Record {
 
 @JS()
 extension type _V1Record._(JSObject _) implements JSObject {
+  external factory _V1Record({
+    required JSAny? body,
+    required JSAny? contentType,
+    required JSObject? metadata,
+    required JSAny? writtenAt,
+  });
   external JSAny? get body;
   external JSAny? get contentType;
   external JSObject? get metadata;
@@ -95,7 +107,31 @@ Uint8List bodyOf(String key, JSAny record) {
   throw CorruptedObjectError(key, cause: 'Unexpected record body format');
 }
 
-/// The object of the manifest record [raw].
+/// The value [metaRemoved] holds in a removal record.
+const String _removalValue = '1';
+
+/// The removal record of [manifest], written over the manifest's own row when
+/// its object is replaced or deleted. It keeps the generation and the chunk
+/// count, so the chunks stay chunks until they are reaped. The manifest must
+/// name at least one chunk: 1.0.0 gave an object of no bytes no chunk, so a
+/// row of size 0 that names chunks is never an object of an application,
+/// whatever names its own metadata has.
+JSObject removalRecordOf(From1Record manifest) => _V1Record(
+  body: Uint8List(0).toJS,
+  contentType: null,
+  metadata:
+      <String, String>{
+            indexedDbFrom1GenerationField: '${manifest.generation}',
+            indexedDbFrom1ChunkCountField: '${manifest.chunkCount}',
+            indexedDbFrom1TotalSizeField: '0',
+            metaRemoved: _removalValue,
+          }.jsify()!
+          as JSObject,
+  writtenAt: manifest.writtenAt.millisecondsSinceEpoch.toJS,
+);
+
+/// What the manifest record [raw] says: the object of [key], or that it was
+/// removed (see [removalRecordOf]).
 From1Record parseOld(String key, JSAny raw) {
   final rec = raw as _V1Record;
   final written = rec.writtenAt;
@@ -111,13 +147,20 @@ From1Record parseOld(String key, JSAny raw) {
   final chunkCount =
       int.tryParse(metadata[indexedDbFrom1ChunkCountField] ?? '') ?? 0;
   final size = int.tryParse(metadata[indexedDbFrom1TotalSizeField] ?? '') ?? 0;
-  final userMetadata = {
-    for (final entry in metadata.entries)
-      if (!_layerNames.contains(entry.key)) entry.key: entry.value,
-  };
   String? contentType;
   final ct = rec.contentType;
   if (ct.isA<JSString>()) contentType = (ct! as JSString).toDart;
+  final removed =
+      size == 0 &&
+      chunkCount > 0 &&
+      contentType == null &&
+      metadata.length == _layerNames.length + 1 &&
+      metadata[metaRemoved] == _removalValue;
+  final userMetadata = {
+    if (!removed)
+      for (final entry in metadata.entries)
+        if (!_layerNames.contains(entry.key)) entry.key: entry.value,
+  };
   final writtenMs =
       wholeNumberOf(written.dartify()) ?? (written! as JSNumber).toDartInt;
   final metaKey = [
@@ -136,6 +179,7 @@ From1Record parseOld(String key, JSAny raw) {
     metadata: userMetadata,
     writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
     signature: signature,
+    removed: removed,
   );
 }
 

@@ -72,6 +72,7 @@ final class ObjectTransfers {
   }) async {
     ParsedRecord? replaced;
     var before = 0;
+    var overOld = false;
     final rung = _older.engine;
     await _transactions.write(
       [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
@@ -114,6 +115,7 @@ final class ObjectTransfers {
               before = old.size;
               place();
               rung!.removeIn(tx, destKey);
+              overOld = true;
               return;
             }
             _records.checkKeyRuleInTx(tx, destKey, () {
@@ -131,6 +133,7 @@ final class ObjectTransfers {
       }),
       counts: !isStateKey(destKey),
     );
+    if (overOld) await _older.reapAfterChange(destKey);
     return (replaced: replaced, before: before);
   }
 
@@ -310,6 +313,7 @@ final class ObjectTransfers {
   }) async {
     ParsedRecord? replaced;
     var before = 0;
+    var overOld = false;
     final rung = _older.engine;
     await _transactions.write(
       [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
@@ -366,6 +370,7 @@ final class ObjectTransfers {
                 before = old.size;
                 place();
                 rung!.removeIn(tx, destKey);
+                overOld = true;
                 return;
               }
               _records.checkKeyRuleInTx(tx, destKey, () {
@@ -384,6 +389,7 @@ final class ObjectTransfers {
       },
       counts: !isStateKey(destKey),
     );
+    if (overOld) await _older.reapAfterChange(destKey);
     return (replaced: replaced, before: before);
   }
 

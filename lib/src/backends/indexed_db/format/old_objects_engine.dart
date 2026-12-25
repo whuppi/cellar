@@ -49,6 +49,11 @@ Future<void> Function(String key)? debugBeforeOldMoveCommit;
 @visibleForTesting
 Future<void> Function(String key)? debugAfterOldMoveCommit;
 
+/// Test hook: awaited before the rows of a removed old object are reaped; a
+/// throw skips the reap, as a tab that ends there does. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeOldReap;
+
 /// Test hook: told the length of each `Uint8List` that an old-object read
 /// answers to its caller, and that the host answers from a read of the parts.
 /// Null outside tests.
@@ -395,15 +400,17 @@ final class OldObjectsEngine {
     return (records: records, next: next);
   }
 
-  /// Removes the chunk rows of [key] that its manifest does not name, inside
-  /// the main path's transaction.
+  /// Removes the chunk rows of [key] that neither its manifest nor its removal
+  /// record names, inside the main path's transaction.
   void reapIn(OldTx tx, String key) {
     for (final reader in _readers) {
       reader.reapIn(ScopedOldTx(tx, reader.spaces), key);
     }
   }
 
-  /// Removes the old record of [key] inside the main path's transaction.
+  /// Removes the old record of [key] inside the main path's transaction. The
+  /// key holds no old object from its commit on. The rows a reader may still
+  /// hold stay until [reapRemoved], which the caller starts after the commit.
   void removeIn(OldTx tx, String key) {
     _findInTx(tx, key, (found) {
       if (found == null) return;
@@ -411,9 +418,40 @@ final class OldObjectsEngine {
       final object = found.object;
       final readerTx = ScopedOldTx(tx, reader.spaces);
       reader.removeIn(readerTx, object, (removed) {
-        if (removed) reader.reclaim(readerTx, object);
+        if (removed) reader.reapIn(readerTx, key);
       });
     });
+  }
+
+  /// Takes the rows a removed old object at [key] left, when no reader holds
+  /// them. It never waits and never fails: rows that must stay now are taken by
+  /// the last reader's close, or by the drain of the next open.
+  Future<void> reapRemoved(String key) async {
+    for (final reader in _readers) {
+      try {
+        final db = await _host.rungDatabase(key);
+        final removed = await reader.removedAt(db, key);
+        if (removed != null) await _reap(reader, removed);
+      } catch (_) {
+        // The removal record stays, and the next drain finishes it.
+      }
+    }
+  }
+
+  Future<void> _reap(OldObjectReader reader, OldObject removed) async {
+    if (!await _host.mayDrain()) return;
+    await debugBeforeOldReap?.call(removed.key);
+    final release = await _host.takeExclusive(removed.lease, wait: false);
+    if (release == null) return;
+    try {
+      await _host.rungWrite<void>(
+        reader.spaces,
+        removed.key,
+        (tx) => reader.reapNamedIn(ScopedOldTx(tx, reader.spaces), removed.key),
+      );
+    } finally {
+      await release();
+    }
   }
 
   /// Removes the old records of every object under [prefix] inside the main
@@ -429,12 +467,12 @@ final class OldObjectsEngine {
   /// handle is of the one object the handle opened.
   ///
   /// Why one generation identifies a 1.0.0 object for certain: nothing in 2.0.0
-  /// writes a `files` row (the 2.0 schema has no writer for it, the reader only
-  /// reads and deletes), and a 1.0.0 tab cannot open the database at version
-  /// 2000. So an old-layout object can only stay as it is, be drained away, or
-  /// be changed by a 2.0 write of its key; it is never replaced by another
-  /// old-layout version. A drain passes the key by while the lease is held, and
-  /// a change of the key waits for it.
+  /// writes an object into `files` (it only reads, deletes, and turns a
+  /// manifest into a removal record), and a 1.0.0 tab cannot open the database
+  /// at version 2000. So an old object can only stay or go, and no other object
+  /// is ever at its generation. A drain passes the key by while the lease is
+  /// held. A change of the key does not wait: it leaves the object's rows to
+  /// the readers that hold them (see [reapRemoved]).
   Future<OldRead> openRead(String key) async {
     final found = await _find(key);
     if (found == null) throw ObjectNotFoundError(key);
@@ -448,14 +486,15 @@ final class OldObjectsEngine {
     try {
       await _sameRecord(reader, key, first);
     } catch (_) {
-      await release();
+      await read.close();
       rethrow;
     }
     return read;
   }
 
   /// Fails with [ObjectNotFoundError] unless the record at [key] is still the
-  /// one [first] describes: the identity check of every part read.
+  /// one [first] describes: what makes the lease just taken the lease of the
+  /// object that stands.
   Future<void> _sameRecord(
     OldObjectReader reader,
     String key,
@@ -656,6 +695,9 @@ final class OldObjectsEngine {
         }
       }
       await letGoOld();
+      // A change that removed the object while this move held its lease could
+      // not take the rows it left.
+      if (!committed) await reapRemoved(key);
     }
   }
 
@@ -683,6 +725,13 @@ final class OldObjectsEngine {
     try {
       for (final reader in _readers) {
         final db = await _host.rungDatabase('');
+        for (final removed in await reader.removedUnder(db, '')) {
+          try {
+            await _reap(reader, removed);
+          } on StorageError {
+            // The removal record stays for the next open.
+          }
+        }
         String? after;
         while (true) {
           final page = await reader.listUnder(db, '', after: after, limit: 64);
@@ -714,9 +763,11 @@ final class OldObjectsEngine {
   }
 }
 
-/// A read of one 1.0.0 object under the shared lease its engine's openRead took: the
-/// parts are read in order, each after the identity check, and [close] gives
-/// the lease up. A read that has started finishes on the object it started on.
+/// A read of one 1.0.0 object under the shared lease that the engine's openRead
+/// took. The parts are read by the keys the object's manifest named, and those
+/// rows stay while the lease is held, so a read that has started finishes on
+/// the object it started on, even when its key is changed meanwhile. [close]
+/// gives the lease up.
 final class OldRead {
   OldRead._(
     this._engine,
@@ -737,7 +788,7 @@ final class OldRead {
   final Future<void> Function() _release;
   bool _closed = false;
 
-  /// The bytes `[start, start+length)` of the object, after the identity check.
+  /// The bytes `[start, start+length)` of the object.
   Future<Uint8List> part(int start, int length) async {
     if (_closed) throw StateError('the read of $_key is closed');
     if (object.size == 0 || start >= object.size || length <= 0) {
@@ -758,10 +809,12 @@ final class OldRead {
     });
   }
 
-  /// Gives the lease up. Idempotent.
+  /// Gives the lease up, and takes the object's rows when it was removed under
+  /// this read and no other reader holds them. Idempotent.
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
     await _release();
+    await _engine.reapRemoved(_key);
   }
 }

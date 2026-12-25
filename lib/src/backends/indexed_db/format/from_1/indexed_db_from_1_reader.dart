@@ -27,8 +27,9 @@ final RegExp _chunkKey = RegExp(indexedDbFrom1ChunkKeyPattern);
 
 /// Whether [manifest], the manifest row of [owner], makes the chunk at
 /// [generation] and [index] a live chunk of that object: the same generation,
-/// and more chunks than its index. A live chunk row is no object of its own,
-/// since 1.0.0 wrote none at a bare key.
+/// and more chunks than its index. A live chunk row is no object of its own.
+/// A removal record names its chunks as a manifest does: they stay chunks
+/// until they are reaped.
 bool _namesLiveChunk(String owner, JSAny? manifest, int generation, int index) {
   if (manifest == null || !isManifestShape(manifest)) return false;
   final rec = parseOld(owner, manifest);
@@ -103,7 +104,12 @@ void _rowIn(
 /// The rule of [_rowIn], for a read in a transaction of its own.
 Future<JSAny?> _rowOf(web.IDBDatabase db, String store, String key) async {
   final tx = transactionOn(db, store.toJS, 'readonly');
-  final objects = tx.objectStore(store);
+  return _rowFrom(tx.objectStore(store), key);
+}
+
+/// The rule of [_rowIn], for a read of [objects], a store of a transaction that
+/// only reads.
+Future<JSAny?> _rowFrom(web.IDBObjectStore objects, String key) async {
   final row = await _one(objects.get(key.toJS));
   if (row != null) return row;
   if (_countOf(await _one(objects.count(key.toJS))) == 0) return null;
@@ -141,8 +147,9 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   void findIn(OldTx tx, String key, void Function(OldObject? object) then) {
     _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
-      if (raw != null && isManifestShape(raw)) {
-        then(parseOld(key, raw).object());
+      final manifest = _manifestAt(key, raw);
+      if (manifest != null && !manifest.removed) {
+        then(manifest.object());
         return;
       }
       _isLiveChunkIn(tx, key, (live) {
@@ -173,14 +180,13 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       final recordKey = (c.key! as JSString).toDart;
       final value = c.value!;
       if (!_chunkKey.hasMatch(recordKey)) {
-        if (isManifestShape(value) &&
-            recordKey.endsWith(indexedDbFrom1ManifestSuffix)) {
-          then(
-            recordKey.substring(
-              0,
-              recordKey.length - indexedDbFrom1ManifestSuffix.length,
-            ),
-          );
+        final owner = _ownerOf(recordKey);
+        if (owner != null && isManifestShape(value)) {
+          if (parseOld(owner, value).removed) {
+            c.continue_();
+            return;
+          }
+          then(owner);
           return;
         }
         if (isPlainShape(value)) {
@@ -269,11 +275,10 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   /// when the record is no object of this layout.
   OldObject? _listedAt(String key, JSAny? value) {
     if (value == null) return null;
-    if (isManifestShape(value) && key.endsWith(indexedDbFrom1ManifestSuffix)) {
-      return parseOld(
-        key.substring(0, key.length - indexedDbFrom1ManifestSuffix.length),
-        value,
-      ).object();
+    final owner = _ownerOf(key);
+    if (owner != null && isManifestShape(value)) {
+      final manifest = parseOld(owner, value);
+      return manifest.removed ? null : manifest.object();
     }
     if (isPlainShape(value)) return parsePlain(key, value).object();
     return null;
@@ -286,8 +291,9 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   void probeIn(OldTx tx, String key, void Function(OldObject? object) then) {
     _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
-      if (raw != null && isManifestShape(raw)) {
-        then(parseOld(key, raw).object());
+      final manifest = _manifestAt(key, raw);
+      if (manifest != null && !manifest.removed) {
+        then(manifest.object());
         return;
       }
       if (_chunkKey.hasMatch(key)) {
@@ -370,13 +376,18 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
     _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
-      if (raw != null && isManifestShape(raw)) {
-        final rec = parseOld(object.key, raw);
-        if (rec.signature != object.proof) {
+      final manifest = _manifestAt(object.key, raw);
+      if (manifest != null && !manifest.removed) {
+        if (manifest.signature != object.proof) {
           then(false);
           return;
         }
-        tx.delete(indexedDbFrom1FilesStore, manifestKey(object.key).toJS);
+        final row = manifestKey(object.key).toJS;
+        if (manifest.chunkCount == 0) {
+          tx.delete(indexedDbFrom1FilesStore, row);
+        } else {
+          tx.put(indexedDbFrom1FilesStore, removalRecordOf(manifest), row);
+        }
         then(true);
         return;
       }
@@ -404,37 +415,96 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void reclaim(OldTx tx, OldObject object) {
-    _reapChunksIn(tx, object.key, keepNamed: false);
+    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
+      final standing = _manifestAt(object.key, raw);
+      // The caller holds the lease of the object it moved. A removal record of
+      // another generation (the moved object was the plain record at a key
+      // whose chunked object is gone) still has its own readers.
+      if (standing != null &&
+          standing.removed &&
+          !object.proof.startsWith('p|') &&
+          _manifestProof(object).generation == standing.generation) {
+        _dropRemovedIn(tx, object.key);
+        return;
+      }
+      _dropChunksIn(tx, object.key, keep: standing);
+    });
   }
 
   @override
   void reapIn(OldTx tx, String key) {
-    _reapChunksIn(tx, key, keepNamed: true);
+    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+      _dropChunksIn(tx, key, keep: _manifestAt(key, raw));
+    });
   }
 
-  void _reapChunksIn(OldTx tx, String key, {required bool keepNamed}) {
-    final store = tx.store(indexedDbFrom1FilesStore);
-    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (manifestRaw) {
-      final manifest = manifestRaw != null && isManifestShape(manifestRaw)
-          ? parseOld(key, manifestRaw)
-          : null;
-      final range = keysUnder('${key}__g');
-      tx.read(store.getAllKeys(range), (rawKeys) {
-        if (rawKeys == null) return;
-        for (final entry in (rawKeys as JSArray<JSAny?>).toDart) {
-          final recordKey = (entry! as JSString).toDart;
-          final match = _chunkKey.firstMatch(recordKey);
-          if (match == null || match.group(1) != key) continue;
-          if (keepNamed &&
-              manifest != null &&
-              int.parse(match.group(2)!) == manifest.generation &&
-              int.parse(match.group(3)!) < manifest.chunkCount) {
-            continue;
-          }
-          tx.delete(indexedDbFrom1FilesStore, recordKey.toJS);
-        }
-      });
+  @override
+  void reapNamedIn(OldTx tx, String key) {
+    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+      if (_manifestAt(key, raw)?.removed ?? false) _dropRemovedIn(tx, key);
     });
+  }
+
+  /// Deletes the removal record of [key] and every chunk row under the key.
+  void _dropRemovedIn(OldTx tx, String key) {
+    _dropChunksIn(tx, key, keep: null);
+    tx.delete(indexedDbFrom1FilesStore, manifestKey(key).toJS);
+  }
+
+  /// Deletes the chunk rows under [key] that [keep], its manifest or removal
+  /// record, does not name: 1.0.0 treated every one of them as the chunk space
+  /// of the key.
+  void _dropChunksIn(OldTx tx, String key, {required From1Record? keep}) {
+    final store = tx.store(indexedDbFrom1FilesStore);
+    tx.read(store.getAllKeys(keysUnder('${key}__g')), (rawKeys) {
+      if (rawKeys == null) return;
+      for (final entry in (rawKeys as JSArray<JSAny?>).toDart) {
+        final recordKey = (entry! as JSString).toDart;
+        final match = _chunkKey.firstMatch(recordKey);
+        if (match == null || match.group(1) != key) continue;
+        if (keep != null &&
+            int.parse(match.group(2)!) == keep.generation &&
+            int.parse(match.group(3)!) < keep.chunkCount) {
+          continue;
+        }
+        tx.delete(indexedDbFrom1FilesStore, recordKey.toJS);
+      }
+    });
+  }
+
+  @override
+  Future<OldObject?> removedAt(web.IDBDatabase db, String key) async {
+    final raw = await _rowOf(db, indexedDbFrom1FilesStore, manifestKey(key));
+    final manifest = _manifestAt(key, raw);
+    return manifest != null && manifest.removed ? manifest.object() : null;
+  }
+
+  @override
+  Future<List<OldObject>> removedUnder(
+    web.IDBDatabase db,
+    String prefix,
+  ) async {
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
+    final store = tx.objectStore(indexedDbFrom1FilesStore);
+    final removed = <OldObject>[];
+    final request = store.openKeyCursor(keysUnder(prefix));
+    while (true) {
+      final cursor = await _one(request) as web.IDBCursor?;
+      if (cursor == null) return removed;
+      final recordKey = (cursor.key! as JSString).toDart;
+      final owner = _ownerOf(recordKey);
+      if (owner != null && owner.startsWith(prefix)) {
+        try {
+          final manifest = _manifestAt(owner, await _rowFrom(store, recordKey));
+          if (manifest != null && manifest.removed) {
+            removed.add(manifest.object());
+          }
+        } on CorruptedObjectError {
+          // A damaged row is no removal record; unknownKeys names it.
+        }
+      }
+      cursor.continue_();
+    }
   }
 
   @override
@@ -458,6 +528,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     ) {
       try {
         if (!_chunkKey.hasMatch(recordKey) &&
+            !_isRemovalAt(recordKey, value) &&
             _listedAt(recordKey, value) == null) {
           out.add(recordKey);
         }
@@ -488,6 +559,27 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     }
     return bodyOf(key, raw);
   }
+}
+
+/// The key whose manifest the record key [recordKey] is, or null when it ends
+/// otherwise.
+String? _ownerOf(String recordKey) =>
+    recordKey.endsWith(indexedDbFrom1ManifestSuffix)
+    ? recordKey.substring(
+        0,
+        recordKey.length - indexedDbFrom1ManifestSuffix.length,
+      )
+    : null;
+
+/// What [raw], the row at the manifest key of [key], says, or null when it is
+/// absent or no manifest.
+From1Record? _manifestAt(String key, JSAny? raw) =>
+    raw != null && isManifestShape(raw) ? parseOld(key, raw) : null;
+
+/// Whether the record [value] at [recordKey] is a removal record.
+bool _isRemovalAt(String recordKey, JSAny value) {
+  final owner = _ownerOf(recordKey);
+  return owner != null && (_manifestAt(owner, value)?.removed ?? false);
 }
 
 ({int generation, int chunkCount}) _manifestProof(OldObject object) {
