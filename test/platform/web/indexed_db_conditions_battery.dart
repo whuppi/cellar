@@ -8,6 +8,9 @@ import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    show indexedDbBackendWithSeams;
+import 'package:cellar/src/foundation/clock.dart' show Clock;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
@@ -68,6 +71,19 @@ Future<String> _emptyStore(String name) async {
 }
 
 /// Etags and conditions in IndexedDB.
+/// A clock that stands still: every put of the test lands in one instant.
+final class _FrozenClock implements Clock {
+  const _FrozenClock();
+
+  static final DateTime _at = DateTime.utc(2026);
+
+  @override
+  DateTime now() => _at;
+
+  @override
+  Duration monotonic() => Duration.zero;
+}
+
 void runIndexedDbConditionsBattery() {
   group('IndexedDB etags', () {
     test('a store written before etags reads with an etag that starts '
@@ -149,20 +165,21 @@ void runIndexedDbConditionsBattery() {
     }, timeout: t(10));
 
     test('the etag of a raw record changes on every put and every '
-        'metadata change, over a thousand puts of one key', () async {
-      final idb = IndexedDbBackend(
+        'metadata change, with every put in one instant', () async {
+      final idb = indexedDbBackendWithSeams(
         databaseName: 'cellar_versions_${_databases++}',
+        clock: const _FrozenClock(),
       );
       addTearDown(idb.dispose);
       final raw = idb;
       final seen = <String>{};
-      for (var i = 0; i < 1000; i++) {
+      for (var i = 0; i < 64; i++) {
         await raw.write('k', _bytes(8, i));
         seen.add((await raw.head('k'))!.etag!);
         await raw.replaceMetadata('k', metadata: {'i': '$i'});
         seen.add((await raw.head('k'))!.etag!);
       }
-      expect(seen, hasLength(2000));
+      expect(seen, hasLength(128));
       for (final etag in seen) {
         expect(etag, matches(RegExp(r'^r[0-9a-f]{32}$')));
       }
