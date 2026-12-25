@@ -97,10 +97,18 @@ final class VolumeHostStore {
       if (!removed.isCompleted) removed.complete();
     }
 
-    void send() {
+    Future<void> send() async {
+      final leave = await _raw.mayChangeOrNull(
+        (failure) => mapWriteFailure(name, failure),
+      );
+      if (leave == null) {
+        settle();
+        finishRemoved();
+        return;
+      }
       final web.IDBOpenDBRequest request;
       try {
-        request = indexedDb.deleteDatabase(name);
+        request = deleteDatabaseOf(leave, name);
       } catch (_) {
         settle();
         finishRemoved();
@@ -128,7 +136,7 @@ final class VolumeHostStore {
     if (hasClosedConnections(name)) {
       unawaited(awaitClosedConnections(name).then((_) => send()));
     } else {
-      send();
+      unawaited(send());
     }
     return (settled: settled.future, removed: removed.future);
   }
@@ -376,12 +384,20 @@ final class VolumeHostStore {
       if (form == VolumeForm.directory) {
         await _copyVolumeFolder(key, source.name, dest, name, destKey);
       } else {
+        final leave = await dest._raw.mayChange(
+          (failure) => mapWriteFailure(destKey, failure),
+        );
         await copyVolumeDb(
           source.name,
           key,
           name,
           destKey,
           dest._raw.durability,
+          leave: leave,
+          volumeYes: (volume) => dest._raw.mayChangeOfVolume(
+            volume,
+            (failure) => mapWriteFailure(destKey, failure),
+          ),
         );
         await volumeCopyBeforeCommit?.call(destKey);
       }

@@ -15,7 +15,10 @@ import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.da
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendCanCreateWritable, indexedDbBackendSettled;
+    show
+        indexedDbBackendCanCreateWritable,
+        indexedDbBackendSettled,
+        indexedDbBackendWithSeams;
 import 'package:cellar/src/backends/indexed_db/store/volume_host.dart'
     show volumeCopyBeforeCommit;
 import 'package:cellar/src/foundation/clock.dart';
@@ -104,9 +107,8 @@ Future<List<String>> _reservedDatabaseNames(String name) async {
       final names = <String>[];
       for (final value in (request.result! as JSArray<JSAny?>).toDart) {
         final record = value.dartify();
-        if (record is Map<Object?, Object?> &&
-            record['databaseName'] is String) {
-          names.add(record['databaseName'] as String);
+        if (record is Map<Object?, Object?> && record['name'] is String) {
+          names.add(record['name'] as String);
         }
       }
       done.complete(names);
@@ -239,7 +241,7 @@ Future<void> _plantTombstone(
         .objectStore('reserved')
         .put(
           {
-            'databaseName': name,
+            'name': name,
             'kind': kind,
             'putAt': (putAt ?? DateTime.now()).toUtc().millisecondsSinceEpoch,
           }.jsify(),
@@ -782,7 +784,7 @@ void runVolumesBattery() {
           done.complete();
         }.toJS;
         final record = JSObject()
-          ..setProperty('databaseName'.toJS, 'x'.toJS)
+          ..setProperty('name'.toJS, 'x'.toJS)
           ..setProperty('form'.toJS, 'weird'.toJS);
         tx.objectStore('reserved').put(record, 'volumes/odd'.toJS);
         await done.future.boundedStep(_bound, 'the registry record commits');
@@ -955,7 +957,7 @@ void runVolumesBattery() {
                     as Map)
                 .cast<String, Object?>();
         expect(moved['futureField'], 'kept', reason: 'move');
-        expect(moved['databaseName'], source.databaseName);
+        expect(moved['name'], source.databaseName);
 
         await volumes.copyTo('moved', volumes, 'copied');
         final copied =
@@ -1381,7 +1383,7 @@ void runVolumesBattery() {
           _shadowLocks();
           addTearDown(_restoreLocks);
           expect(globalLockManager(), isNull);
-          final ahead = IndexedDbBackend(
+          final ahead = indexedDbBackendWithSeams(
             databaseName: databaseName,
             clock: _DeviceClock(DateTime.utc(2030, 1, 1)),
           );
@@ -1441,7 +1443,7 @@ void runVolumesBattery() {
         _shadowLocks();
         addTearDown(_restoreLocks);
         expect(globalLockManager(), isNull);
-        final ahead = IndexedDbBackend(
+        final ahead = indexedDbBackendWithSeams(
           databaseName: databaseName,
           clock: _DeviceClock(today.add(const Duration(days: 1460))),
         );

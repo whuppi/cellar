@@ -64,6 +64,14 @@ import '../format/part_store_spec_battery.dart';
 import '../format/record_build_battery.dart';
 import '../format/store_validator_battery.dart';
 import '../platform/web/later_minor_indexed_db_battery.dart';
+import '../platform/web/indexed_db_mark_writer_battery.dart';
+import '../platform/web/indexed_db_mark_born_battery.dart';
+import '../platform/web/indexed_db_row_copy_battery.dart';
+import '../platform/web/indexed_db_row_kept_battery.dart';
+import '../platform/web/indexed_db_row_locks_battery.dart';
+import '../platform/web/indexed_db_row_parts_battery.dart';
+import '../platform/web/indexed_db_row_volume_battery.dart';
+import '../platform/web/indexed_db_row_unknown_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
 import '../batteries/same_key_battery.dart';
@@ -206,6 +214,14 @@ void runWebBatteries() {
   registerLaterMinorPartStoreTests();
   registerLaterMinorCellarStateTests();
   registerLaterMinorIndexedDbTests();
+  registerIndexedDbMarkWriterTests();
+  registerIndexedDbMarkBornTests();
+  registerIndexedDbRowUnknownTests();
+  registerIndexedDbRowPartsTests();
+  registerIndexedDbRowLocksTests();
+  registerIndexedDbRowVolumeTests();
+  registerIndexedDbRowKeptTests();
+  registerIndexedDbRowCopyTests();
   registerRecordBuildTests();
   registerNameCheckTests();
   registerFileSystemNamesTests();
@@ -581,7 +597,7 @@ void runWebBatteries() {
       stack: backend,
       plant: (String key, Uint8List bytes) async {
         if (!schemaMade) {
-          await ensureStoreSchema(name);
+          await makeOldStore(name);
           schemaMade = true;
         }
         await plantPlainOldRecord(name, key, bytes);

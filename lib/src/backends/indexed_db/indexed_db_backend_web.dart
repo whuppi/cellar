@@ -56,7 +56,7 @@ import 'package:meta/meta.dart';
 /// the object records, which no object operation reads, so no listing, count
 /// or lifecycle pass sees a volume. A delete never waits for the engine:
 /// see [sweep].
-class IndexedDbBackend
+final class IndexedDbBackend
     with DisposeGuard
     implements
         StorageBackend,
@@ -64,18 +64,36 @@ class IndexedDbBackend
         LeftoverSweeper,
         StoreClearer {
   /// Create a backend over the IndexedDB database [databaseName].
-  IndexedDbBackend({
+  factory IndexedDbBackend({
     required String databaseName,
     Durability durability = Durability.relaxed,
     bool checksum = false,
     bool verifyReads = false,
     void Function(String message)? onNotice,
-    Clock? clock,
     Duration? heldStoreWait = const Duration(seconds: 10),
+  }) => IndexedDbBackend._seamed(
+    databaseName: databaseName,
+    durability: durability,
+    checksum: checksum,
+    verifyReads: verifyReads,
+    onNotice: onNotice,
+    clock: systemClock,
+    heldStoreWait: heldStoreWait,
+  );
+
+  /// The constructor the tests reach through [indexedDbBackendWithSeams].
+  IndexedDbBackend._seamed({
+    required String databaseName,
+    required Durability durability,
+    required bool checksum,
+    required bool verifyReads,
+    void Function(String message)? onNotice,
+    required Clock clock,
+    Duration? heldStoreWait,
   }) : _raw = IndexedDbStore(
          databaseName: databaseName,
          durability: durability,
-         clock: clock ?? systemClock,
+         clock: clock,
          checksum: checksum,
          verifyReads: verifyReads,
          onNotice: onNotice,
@@ -129,9 +147,14 @@ class IndexedDbBackend
   /// A failure is ignored: the next commit or delete of a key removes what a
   /// sweep would have.
   Future<void> _sweepLeftovers({DateTime? deletionNow}) async {
-    await _raw.ensureOlder();
-    await _volumes.sweepTombstones(deletionNow: deletionNow);
-    await _raw.sweepGenerations();
+    try {
+      await _raw.ensureOlder();
+      await _volumes.sweepTombstones(deletionNow: deletionNow);
+      await _raw.sweepGenerations();
+    } on IncompatibleStoreError catch (error, stack) {
+      // A mark that forbids changes skips the sweep in silence.
+      if (!error.readable) Error.throwWithStackTrace(error, stack);
+    }
   }
 
   /// The same sweep as [sweep], on the long run.
@@ -392,6 +415,28 @@ class IndexedDbBackend
     required String key,
   }) => _handles.materializeStream(stream, key: key);
 }
+
+/// An [IndexedDbBackend] whose clock is the caller's. Only the browser tests
+/// call it, through this library's src path: the public libraries never export
+/// it, as `fileSystemBackendWithSeams` is not exported.
+@visibleForTesting
+IndexedDbBackend indexedDbBackendWithSeams({
+  required String databaseName,
+  Durability durability = Durability.relaxed,
+  bool checksum = false,
+  bool verifyReads = false,
+  void Function(String message)? onNotice,
+  Clock? clock,
+  Duration? heldStoreWait = const Duration(seconds: 10),
+}) => IndexedDbBackend._seamed(
+  databaseName: databaseName,
+  durability: durability,
+  checksum: checksum,
+  verifyReads: verifyReads,
+  onNotice: onNotice,
+  clock: clock ?? systemClock,
+  heldStoreWait: heldStoreWait,
+);
 
 /// Completes when the opening step of [backend] has ended, the older-layout
 /// check included. Only the browser tests call it, through this library's src

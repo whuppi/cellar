@@ -70,7 +70,7 @@ const _formatMark = RecordSpec(
 const _volumeRow = RecordSpec(
   'volume row',
   fields: [
-    FieldSpec('databaseName', types: {JsonType.string}),
+    FieldSpec('name', types: {JsonType.string}),
     FieldSpec(
       'form',
       types: {JsonType.string},
@@ -85,7 +85,7 @@ const _volumeRow = RecordSpec(
 const _tombstoneRow = RecordSpec(
   'tombstone row',
   fields: [
-    FieldSpec('databaseName', types: {JsonType.string}),
+    FieldSpec('name', types: {JsonType.string}),
     FieldSpec('kind', types: {JsonType.string}, pattern: r'^(copy|delete)$'),
     FieldSpec('putAt', types: {JsonType.integer}, volatile: true),
     FieldSpec(
@@ -109,6 +109,42 @@ const indexedDbVolumeRow2_0 = _volumeRow;
 
 /// A tombstone row `reserved/volumes/.tombstone/<name>`.
 const indexedDbTombstoneRow2_0 = _tombstoneRow;
+
+/// The Web Lock names of the browser store and the modes each is taken in.
+/// A database name or key inside a name is `Uri.encodeComponent` of it: that
+/// leaves `!` and the characters `'()*~` as they are and encodes a space as
+/// `%20`, which the browser's own `encodeURIComponent` does not.
+const indexedDbLocks2_0 = [
+  (
+    name: 'handle',
+    pattern: r"^cellar h (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ \S+$",
+    modes: ['exclusive'],
+  ),
+  (
+    name: 'generation',
+    pattern: r"^cellar-gen:(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+:\S+$",
+    modes: ['exclusive', 'shared'],
+  ),
+  (
+    name: 'copy',
+    pattern:
+        r"^cellar c (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ "
+        r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive'],
+  ),
+  (
+    name: 'held',
+    pattern: r"^cellar held (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive', 'shared'],
+  ),
+  (
+    name: 'key',
+    pattern:
+        r"^cellar k (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ [a-z]+ "
+        r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive', 'shared'],
+  ),
+];
 
 const _bucketDatabaseName = r'^databases/(?!.*__volume__[0-9a-f]{16}$)[^/]+$';
 const _volumeDatabaseName = r'^databases/[^/]+__volume__[0-9a-f]{16}$';
@@ -142,8 +178,8 @@ const indexedDbFormat2_0 = StoreSpec(
     // A body is cut into parts of exactly `partSize` bytes; the last one holds
     // the rest, and an empty body has no part. The value of a part is a Blob, or
     // for a last part of at most `inlinePartCeiling` bytes a Uint8Array of its
-    // bytes, and nothing else. A full part is always a Blob: a reader gets every
-    // part of an object at once, and a Blob is a handle where bytes are memory.
+    // bytes, and nothing else. A writer stores a full part as a Blob where the
+    // browser stores Blobs, else as bytes; a reader takes either at any size.
     // Which of the two a small last part is, is the writer's choice, and a build
     // may choose otherwise with no new minor.
     NameRule(
@@ -173,6 +209,13 @@ const indexedDbFormat2_0 = StoreSpec(
       pattern: r'^reserved/volumes/\.tombstone/.+$',
       nameClass: NameClass.owned,
       record: _tombstoneRow,
+    ),
+    // A kept generation: the parts of the generation named by the row are never
+    // swept. This build never writes the row.
+    NameRule(
+      'kept',
+      pattern: r'^reserved/kept/[0-9a-f]{16}$',
+      nameClass: NameClass.reserved,
     ),
     NameRule(
       'bucketDatabase',

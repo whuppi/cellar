@@ -7,6 +7,8 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
@@ -36,6 +38,15 @@ final class StoreHost implements OldObjectsHost {
 
   @override
   bool get keepsChecksums => checksum;
+
+  /// Whether a drain may move objects now: false, in silence, when the mark
+  /// forbids a change.
+  @override
+  Future<bool> mayDrain() async =>
+      await _connection.mayChangeOrNull(
+        failed: (failure) => _transactions.writeFailed('', failure),
+      ) !=
+      null;
 
   /// The connection count now, once the connection is open: a write notes it
   /// before its first part.

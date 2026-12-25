@@ -3,6 +3,8 @@
 /// with no `rev`, and every field the row does not know, kept on a rewrite.
 library;
 
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
 import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
@@ -23,6 +25,7 @@ final class IndexedDbObjectRecord {
     required this.generation,
     required this.lease,
     required this.partCount,
+    required this.partSize,
     required this.crc32,
     this.carried = Carried.none,
   });
@@ -59,6 +62,9 @@ final class IndexedDbObjectRecord {
 
   /// The number of parts.
   final int partCount;
+
+  /// The size of every part but the last, in bytes.
+  final int partSize;
 
   /// The checksum of the body, or null.
   final String? crc32;
@@ -123,6 +129,20 @@ IndexedDbObjectRecord parseIndexedDbObjectRecord(String key, Object? raw) {
   if (lease is! String) {
     throw CorruptedObjectError(key, cause: 'IndexedDB record missing lease');
   }
+  if (lease != generationRaw) {
+    throw CorruptedObjectError(
+      key,
+      cause: 'IndexedDB record lease "$lease" is not its generation',
+    );
+  }
+  final partSizeRaw = raw['partSize'];
+  final partSize = partSizeRaw == null ? bodyPartSize : _whole(partSizeRaw);
+  if (partSize == null || partSize < 1) {
+    throw CorruptedObjectError(
+      key,
+      cause: 'IndexedDB record partSize is not a whole number of 1 or more',
+    );
+  }
   final ct = raw['contentType'];
   final contentType = ct is String ? ct : null;
   var metadata = const <String, String>{};
@@ -148,6 +168,7 @@ IndexedDbObjectRecord parseIndexedDbObjectRecord(String key, Object? raw) {
     generation: generationRaw,
     lease: lease,
     partCount: partCount,
+    partSize: partSize,
     crc32: crc32,
     carried: _carriedOf(raw),
   );

@@ -274,6 +274,26 @@ Future<void> waitForOldStoreDrained(
   expect(await rawAllKeys(databaseName, 'files'), isEmpty);
 }
 
+/// Creates [databaseName] the way tag v1.0.0 made it: version 1 with its `files`
+/// store alone. A test plants its 1.0.0 rows here, before any build opens it:
+/// the first open by this build upgrades it, and its mark says born 1 by the
+/// real path.
+Future<void> makeOldStore(String databaseName) async {
+  final opened = Completer<void>();
+  final request = web.window.indexedDB.open(databaseName, 1);
+  request.onupgradeneeded = ((web.Event _) {
+    (request.result as web.IDBDatabase).createObjectStore('files');
+  }).toJS;
+  request.onsuccess = ((web.Event _) {
+    (request.result as web.IDBDatabase).close();
+    opened.complete();
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    opened.completeError(StateError('the make of $databaseName failed'));
+  }).toJS;
+  await opened.future;
+}
+
 /// Creates the 2.0.0 stores of [databaseName] without writing a record, so a
 /// test can plant records straight through the browser.
 Future<void> ensureStoreSchema(String databaseName) async {

@@ -8,7 +8,8 @@ library;
 
 import 'package:cellar/src/contract/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
-import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+import 'package:cellar/src/format/mark_law.dart'
+    show buildMinorOf, readerField, writerField;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
     show indexedDbFormatMark2_0;
@@ -29,6 +30,8 @@ final class IndexedDbFormatMark {
     required this.version,
     required this.born,
     required this.minor,
+    required this.writer,
+    required this.reader,
     required this.carried,
   });
 
@@ -40,6 +43,12 @@ final class IndexedDbFormatMark {
 
   /// The highest minor a build wrote into the mark; 0 when the mark lacks it.
   final int minor;
+
+  /// The lowest minor that may change the store; 0 when the mark lacks it.
+  final int writer;
+
+  /// The lowest minor that may use the store; 0 when the mark lacks it.
+  final int reader;
 
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Carried carried;
@@ -95,10 +104,27 @@ IndexedDbFormatMark readIndexedDbFormatMark(
     version: version,
     born: born != null && born >= 1 ? born : 1,
     minor: minor ?? 0,
+    writer: _gateOf(raw, writerField, key),
+    reader: _gateOf(raw, readerField, key),
     carried: decodeRecord(indexedDbFormatMark2_0, {
       for (final entry in raw.entries) entry.key.toString(): entry.value,
     }).carried,
   );
+}
+
+/// The gate field [name] of [raw]: a whole number of 0 or more, absent means 0.
+/// A present value that is not one throws [CorruptedMetadataError].
+int _gateOf(Map<dynamic, dynamic> raw, String name, String key) {
+  final value = raw[name];
+  if (value == null) return 0;
+  final whole = _whole(value);
+  if (whole == null || whole < 0) {
+    throw CorruptedMetadataError(
+      key,
+      cause: 'the mark has a $name that is not a whole number of 0 or more',
+    );
+  }
+  return whole;
 }
 
 /// The refusal for a database whose version is newer than this build knows.

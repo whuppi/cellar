@@ -336,6 +336,7 @@ final class _NameAccess {
   IndexedDbOpening? _entry;
   void Function()? _forward;
   IncompatibleStoreError? _superseded;
+  bool _readOnly = false;
   Future<void>? _probing;
 
   Stream<StoreAccess> get changes => _changes.stream;
@@ -366,7 +367,21 @@ StoreAccess accessOfName(String databaseName) {
   if (supersededOf(databaseName) != null) {
     return StoreAccess.supersededByNewerBuild;
   }
-  return pendingOpenOf(databaseName)?.access ?? StoreAccess.free;
+  final pending = pendingOpenOf(databaseName)?.access ?? StoreAccess.free;
+  final readOnly = _names[databaseName]?._readOnly ?? false;
+  return worseAccess(
+    pending,
+    readOnly ? StoreAccess.readOnlyByNewerBuild : StoreAccess.free,
+  );
+}
+
+/// Records whether the mark of [databaseName] forbids this build to change it,
+/// and tells each listener once when that starts. Called at every mark read.
+void setReadOnly(String databaseName, {required bool forbidden}) {
+  final name = _nameAccessOf(databaseName);
+  if (name._readOnly == forbidden) return;
+  name._readOnly = forbidden;
+  if (forbidden) name._changes.add(StoreAccess.readOnlyByNewerBuild);
 }
 
 /// Records that a newer build holds [databaseName], refused with [error], and

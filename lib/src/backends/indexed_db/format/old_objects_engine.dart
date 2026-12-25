@@ -72,6 +72,10 @@ abstract interface class OldObjectsHost {
   /// The open connection, opening it when closed; [key] names a failure.
   Future<web.IDBDatabase> rungDatabase(String key);
 
+  /// Whether a drain may move objects now: false, in silence, when the mark
+  /// forbids a change.
+  Future<bool> mayDrain();
+
   /// Runs [body] in one read-write transaction over [stores] and completes
   /// when it has committed; [key] names a failure.
   Future<T> rungWrite<T>(
@@ -639,6 +643,7 @@ final class OldObjectsEngine {
   /// Serves and drains every old object in the background.
   Future<void> drain() async {
     if (_draining) return;
+    if (!await _host.mayDrain()) return;
     _draining = true;
     _damaged = 0;
     await debugBeforeDrain?.call();

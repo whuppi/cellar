@@ -6,15 +6,30 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
+import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart'
+    show MayChange;
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:web/web.dart' as web;
 
-/// Runs [body] in one read-write transaction and completes when it has
-/// committed.
+/// Deletes the database [name]. Only a [MayChange] of the store makes one.
+web.IDBOpenDBRequest deleteDatabaseOf(MayChange leave, String name) =>
+    indexedDb.deleteDatabase(name);
+
+/// Opens the database [name] at [version]. A [MayChange] is the rule of its
+/// store; null is for the connection alone, after it has read the mark and
+/// found nothing that forbids the upgrade.
+web.IDBOpenDBRequest openAtVersion(
+  MayChange? leave,
+  String name,
+  int version,
+) => indexedDb.open(name, version);
+
+/// Runs [body] in one read-write transaction of [leave]'s database and completes
+/// when it has committed.
 Future<T> commit<T>(
-  web.IDBDatabase db,
+  MayChange leave,
   List<String> stores,
   String key,
   T Function(WriteTx tx) body, {
@@ -25,7 +40,7 @@ Future<T> commit<T>(
   final web.IDBTransaction tx;
   try {
     tx = transactionOn(
-      db,
+      leave.db,
       [for (final store in stores) store.toJS].toJS,
       'readwrite',
       web.IDBTransactionOptions(durability: durability.name),

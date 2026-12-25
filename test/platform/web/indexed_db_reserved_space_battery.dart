@@ -140,7 +140,7 @@ void runIndexedDbReservedSpaceBattery() {
       });
 
       final volume = await _reservedMap(name, 'volumes/db/a');
-      expect(volume['databaseName'], isA<String>());
+      expect(volume['name'], isA<String>());
     }, timeout: t(30));
 
     test(
@@ -338,11 +338,11 @@ void runIndexedDbReservedSpaceBattery() {
         addTearDown(backend.dispose);
         await backend.write('k', _bytes(8));
         await _putReserved(name, 'volumes/odd', {
-          'databaseName': '${name}__volume__0000000000000000',
+          'name': '${name}__volume__0000000000000000',
           'form': 'zzz',
         });
         await _putReserved(name, 'volumes/.tombstone/odd', {
-          'databaseName': '${name}__volume__0000000000000001',
+          'name': '${name}__volume__0000000000000001',
           'kind': 'delete',
           'putAt': 1,
           'form': 'zzz',

@@ -60,13 +60,10 @@ JSObject _withoutEtag(
 Uint8List _bytes(int length, int salt) =>
     Uint8List.fromList(List.generate(length, (i) => (i * 7 + salt) % 256));
 
-/// Opens a store named [name] that is created empty first, disposes of that
-/// first backend, so old-layout records can be planted before the store is
-/// opened again and its rung built.
+/// Creates the database [name] as tag v1.0.0 did, so old-layout records can be
+/// planted before any build opens it and builds its rung.
 Future<String> _emptyStore(String name) async {
-  final warm = IndexedDbBackend(databaseName: name);
-  await warm.head('absent');
-  await warm.dispose();
+  await makeOldStore(name);
   return name;
 }
 

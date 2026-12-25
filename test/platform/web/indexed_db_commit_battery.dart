@@ -18,9 +18,11 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendOpening;
+    show indexedDbBackendOpening, indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart'
     show awaitClosedConnections, connectionClosed, connectionOpened;
+import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart'
+    show mayChangeOverForTests;
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart'
     show commit, mapReadFailure, mapWriteFailure;
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -396,6 +398,48 @@ Future<void> _seedDatabase(String name) async {
   db.close();
 }
 
+/// Gives the database [name] two stores, `first` and [store], by an upgrade,
+/// and a row in every store it holds.
+Future<void> _addStoreWithRows(String name, String store) async {
+  final probe = web.window.indexedDB.open(name);
+  final current = Completer<web.IDBDatabase>();
+  probe.onsuccess = ((web.Event _) {
+    current.complete(probe.result as web.IDBDatabase);
+  }).toJS;
+  probe.onerror = ((web.Event _) {
+    current.completeError(StateError('the open of $name failed'));
+  }).toJS;
+  final db = await current.future;
+  final version = db.version;
+  final names = [
+    for (var i = 0; i < db.objectStoreNames.length; i++)
+      db.objectStoreNames.item(i)!,
+  ];
+  db.close();
+
+  final upgraded = Completer<void>();
+  final request = web.window.indexedDB.open(name, version + 1);
+  request.onupgradeneeded = ((web.Event _) {
+    final upgrading = request.result as web.IDBDatabase;
+    for (final each in ['first', store]) {
+      if (!upgrading.objectStoreNames.contains(each)) {
+        upgrading.createObjectStore(each);
+      }
+    }
+  }).toJS;
+  request.onsuccess = ((web.Event _) {
+    (request.result as web.IDBDatabase).close();
+    upgraded.complete();
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    upgraded.completeError(StateError('the upgrade of $name failed'));
+  }).toJS;
+  await upgraded.future;
+  for (final each in {...names, 'first', store}) {
+    await rawPut(name, each, 'k'.toJS, 'v'.toJS);
+  }
+}
+
 /// One transaction a test saw opened.
 typedef _Opened = ({String mode, String? durability, List<String> stores});
 
@@ -684,6 +728,9 @@ void runIndexedDbCommitBattery() {
         final volume = await volumes.create('db/a') as VolumeIndexedDb;
         _failRequests('deleteDatabase', className: 'IDBFactory');
         await volumes.delete('db/a');
+        // The removal runs after `delete` returns, so the failure must stay in
+        // force until the backend's own work has settled.
+        await indexedDbBackendSettled(backend);
         _restorePatches();
         expect(await volumes.keys(''), isEmpty);
         expect(await _storeKeys(databaseName, 'reserved'), [
@@ -873,7 +920,7 @@ void runIndexedDbCommitBattery() {
           final db = await opened.future;
           connectionOpened(name, db, onVersionChange: () {});
           final write = commit<void>(
-            db,
+            mayChangeOverForTests(db),
             ['parts'],
             'k',
             (tx) {
@@ -1000,6 +1047,29 @@ void runIndexedDbCommitBattery() {
           ['objects', 'reserved'],
         ]);
       });
+
+      test(
+        'copy of a volume reads every store in one read-only transaction',
+        () async {
+          final volumes = backend.capabilities.volumes!;
+          final source = await volumes.create('db/src') as VolumeIndexedDb;
+          await _addStoreWithRows(source.databaseName, 'second');
+          final opened = _recordTransactions();
+
+          await volumes.copyTo('db/src', volumes, 'db/dst');
+
+          expect(
+            opened.where(
+              (t) =>
+                  t.mode == 'readonly' &&
+                  t.stores.contains('second') &&
+                  t.stores.length == 1,
+            ),
+            isEmpty,
+            reason: 'a store read on its own: the copy is not one snapshot',
+          );
+        },
+      );
 
       test(
         'replaceMetadata opens one read-write transaction and no other',
@@ -1130,7 +1200,7 @@ void runIndexedDbCommitBattery() {
 
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
-          ['parts', 'reserved'],
+          ['parts'],
           ['objects', 'reserved'],
         ]);
       });
@@ -1298,7 +1368,7 @@ void runIndexedDbCommitBattery() {
 
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
-          ['parts', 'reserved'],
+          ['parts'],
           ['objects', 'reserved'],
         ]);
       });

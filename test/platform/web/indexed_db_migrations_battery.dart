@@ -37,7 +37,10 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
         debugInPageWait,
         debugOldLeaseHeld;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendHoldsOlderObjects, indexedDbBackendSettled;
+    show
+        indexedDbBackendHoldsOlderObjects,
+        indexedDbBackendOpening,
+        indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart'
     show openingTimerKey;
 import 'package:cellar/src/backends/indexed_db/store/object_changes.dart'
@@ -801,7 +804,7 @@ void runIndexedDbMigrationsBattery() {
   group('unknown record shapes', () {
     test('are noticed once, never listed and never deleted', () async {
       final name = _name('unknown');
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       await rawPut(
         name,
         'files',
@@ -869,7 +872,7 @@ void runIndexedDbMigrationsBattery() {
     test('survives the drain and every open, and goes when its key is '
         'written or deleted', () async {
       final name = _name('orphan');
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       await plantPlainOldRecord(
         name,
         'w__g0__c0',
@@ -1010,7 +1013,7 @@ void runIndexedDbMigrationsBattery() {
   group('a generation collision', () {
     test('moveNow leaves the old object unmoved and writes nothing', () async {
       final name = _name('collision');
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       await rawPut(
         name,
         'files',
@@ -1025,6 +1028,14 @@ void runIndexedDbMigrationsBattery() {
             }.jsify()!
             as JSObject,
       );
+      // A build opens and upgrades the store first, with its drain held: the
+      // 2.0.0 stores exist beside the old record, and nothing moves before the
+      // test's own move.
+      final drainHeld = Completer<void>();
+      debugBeforeDrain = () => drainHeld.future;
+      final built = IndexedDbBackend(databaseName: name);
+      await indexedDbBackendOpening(built);
+      debugBeforeDrain = null;
       final db = await _openDb(name);
       final host = _NullLockHost(db);
       try {
@@ -1044,7 +1055,7 @@ void runIndexedDbMigrationsBattery() {
     test('a reader that asks OldTx for a store outside its spaces gets an '
         'error', () async {
       final name = _name('reader_spaces');
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       final db = await _openDb(name);
       final host = _NullLockHost(db);
       try {
@@ -1291,7 +1302,7 @@ void runIndexedDbMigrationsBattery() {
     test('the drain leaves it, moves the objects after it, and one notice '
         'counts both', () async {
       final name = _name('damaged');
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       final crc = Crc32.text(Crc32.of(Uint8List.fromList([9, 9, 9, 9])));
       await rawPut(
         name,
@@ -1353,7 +1364,7 @@ void runIndexedDbMigrationsBattery() {
     for (final MapEntry(key: shape, value: record) in shapes.entries) {
       Future<(IndexedDbBackend, List<String>)> open() async {
         final name = _name('unparsed_${n++}');
-        await ensureStoreSchema(name);
+        await makeOldStore(name);
         await rawPut(name, 'files', 'bad/x'.toJS, record());
         await plantPlainOldRecord(name, 'g1', _bytesOf('good one'));
         await plantPlainOldRecord(name, 'g2', _bytesOf('good two'));
@@ -1449,7 +1460,7 @@ void runIndexedDbMigrationsBattery() {
       test('$label queues for the lease a drain holds, then answers ok when it '
           'lets go', () async {
         final name = _name('waits_$label');
-        await ensureStoreSchema(name);
+        await makeOldStore(name);
         await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
         final committed = Completer<void>();
         final leave = Completer<void>();
@@ -1484,7 +1495,7 @@ void runIndexedDbMigrationsBattery() {
     for (final variant in ['overwritten', 'overwrittenWithEtag', 'deleted']) {
       test('$variant while the change waits for the lease', () async {
         final name = _name('meets_$variant');
-        await ensureStoreSchema(name);
+        await makeOldStore(name);
         await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
         final committed = Completer<void>();
         final leave = Completer<void>();
@@ -1540,7 +1551,7 @@ void runIndexedDbMigrationsBattery() {
   test('without a lock manager a change waits for the read that holds the '
       'object, then answers ok', () async {
     final name = _name('no_locks_wait');
-    await ensureStoreSchema(name);
+    await makeOldStore(name);
     await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
     final drainStarted = Completer<void>();
     final drainGo = Completer<void>();
@@ -1624,7 +1635,7 @@ void runListingAcrossLayoutsBattery() {
       'a page after the first meets an object moved between two pages',
       () async {
         final name = _name('list_between_pages');
-        await ensureStoreSchema(name);
+        await makeOldStore(name);
         for (final key in ['a', 'b', 'c']) {
           await _plantChunked(name, key, _bytesOf(key));
         }
@@ -1665,7 +1676,7 @@ void runListingAcrossLayoutsBattery() {
       'a move held after its commit is listed once, again and again',
       () async {
         final name = _name('list_held_move');
-        await ensureStoreSchema(name);
+        await makeOldStore(name);
         await _plantChunked(name, 'j', _bytesOf('j bytes'));
         await _plantChunked(name, 'k', _bytesOf('k bytes'));
         final committed = Completer<void>();
@@ -1702,7 +1713,7 @@ void runListingAcrossLayoutsBattery() {
       () async {
         for (var round = 0; round < 4; round++) {
           final name = _name('list_drain_round');
-          await ensureStoreSchema(name);
+          await makeOldStore(name);
           final keys = [
             for (var i = 0; i < 12; i++) 'k${i.toString().padLeft(2, '0')}',
           ];
@@ -1727,7 +1738,7 @@ void runListingAcrossLayoutsBattery() {
     test('a listing whose transaction aborts raises one error and nothing in '
         'the zone', () async {
       final name = _name('list_abort');
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       await _plantChunked(name, 'a', _bytesOf('a'));
       await _plantChunked(name, 'b', _bytesOf('b'));
       final drainGo = Completer<void>();
@@ -1764,7 +1775,7 @@ void runListingAcrossLayoutsBattery() {
 
     test('a clear between two pages ends the walk without an error', () async {
       final name = _name('list_clear_between');
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       await _plantChunked(name, 'a', _bytesOf('a'));
       await _plantChunked(name, 'b', _bytesOf('b'));
       final drainGo = Completer<void>();
@@ -1810,7 +1821,7 @@ void runListingAcrossLayoutsBattery() {
     test('the reported total is the listing after each change, held and after '
         'the drain', () async {
       final name = _name('list_accounting');
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       for (final key in ['o1', 'o2']) {
         await _plantChunked(name, key, _bytesOf('old $key'));
       }
@@ -1879,7 +1890,7 @@ void runDeleteAcrossLayoutsBattery() {
         '$variant: a move that commits after the delete looked is removed',
         () async {
           final name = _name('delete_race_$variant');
-          await ensureStoreSchema(name);
+          await makeOldStore(name);
           await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
           final drainGo = Completer<void>();
           debugBeforeDrain = () => drainGo.future;
@@ -1940,7 +1951,7 @@ void runDeleteAcrossLayoutsBattery() {
 Future<void> _randomRun(int seed) async {
   final rng = Random(seed);
   final name = _name('delete_random_$seed');
-  await ensureStoreSchema(name);
+  await makeOldStore(name);
   const keys = ['k0', 'k1', 'k2', 'k3', 'k4'];
   final model = <String, Uint8List>{};
   for (final key in keys.take(3)) {
@@ -2119,7 +2130,7 @@ Future<List<Future<void> Function()>> _holdLeases(
 /// with the drain held ([drained] false) or after it; answers each call and
 /// the final bytes.
 Future<List<String>> _runPair(String name, {required bool drained}) async {
-  await ensureStoreSchema(name);
+  await makeOldStore(name);
   await plantPlainOldRecord(name, 'a/b', _bytesOf('old parent'));
   await plantPlainOldRecord(name, 'a/b/c', _bytesOf('old child'));
   final releases = drained
@@ -2175,7 +2186,7 @@ Future<({Object? value, Object? error})> _opAcrossChange(
   Future<Object?> Function(IndexedDbBackend backend) op,
   String variant,
 ) async {
-  await ensureStoreSchema(name);
+  await makeOldStore(name);
   await _plantChunked(name, 'k', _bytesOf('old bytes of k'));
   final hold = await _holdLeases(name, ['k']);
   final backend = IndexedDbBackend(databaseName: name);
@@ -2400,6 +2411,9 @@ final class _NullLockHost implements OldObjectsHost {
 
   final web.IDBDatabase db;
   int writes = 0;
+
+  @override
+  Future<bool> mayDrain() async => true;
 
   Future<void> dispose() async {}
 
