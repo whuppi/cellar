@@ -56,6 +56,7 @@ import '../batteries/later_minor_part_store_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../batteries/part_store_battery.dart';
+import '../batteries/part_store_moves_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
 import '../batteries/rev_law_battery.dart';
@@ -199,6 +200,7 @@ void registerNativeBatteries() {
   }, seeds: 10);
   runPartStoreBattery();
   registerPartStoreSpecTests();
+  registerPartStoreMovesBattery();
   registerLaterMinorPartStoreTests();
   registerPackTests();
   registerIdbDumpCodecTests();

@@ -54,6 +54,7 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/part_store_battery.dart';
+import '../batteries/part_store_moves_battery.dart';
 import '../batteries/rev_law_battery.dart';
 import '../format/binary_layout_battery.dart';
 import '../format/door_battery.dart';
@@ -200,6 +201,7 @@ void runWebBatteries() {
   runPureStoredTotalModelBatteries(seeds: 5, slowSeeds: 1);
   runPartStoreBattery();
   registerPartStoreSpecTests();
+  registerPartStoreMovesBattery();
   registerLaterMinorPartStoreTests();
   registerLaterMinorIndexedDbTests();
   registerRecordBuildTests();
