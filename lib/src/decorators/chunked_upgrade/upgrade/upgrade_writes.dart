@@ -5,6 +5,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
@@ -18,6 +19,16 @@ import 'package:cellar/src/rules/write_conditions.dart';
 /// writeStream reads: its element type is what the store casts to.
 Stream<List<int>> listChunks(Stream<Uint8List> chunks) async* {
   yield* chunks;
+}
+
+/// The etag a condition names in the store, given the object [current] the
+/// store holds under the key. An etag a drain carried names the object it was
+/// carried with. Asked under the key's change lock, so no drain moves the
+/// object between the answer and the store's check.
+String? conditionIn(ObjectInfo? current, String? ifMatch) {
+  if (ifMatch == null || current == null) return ifMatch;
+  if (current.metadata[metaCarriedEtag] != ifMatch) return ifMatch;
+  return current.etag ?? ifMatch;
 }
 
 /// The refusal of a key shaped like a record of the old chunk layout.
@@ -125,6 +136,10 @@ final class UpgradeWrites {
       );
     }
     await _view.requireFreeKey(key);
+    final condition = conditionIn(
+      await _view.currentVisible(key),
+      options.ifMatch,
+    );
     await _current.write(
       key,
       bytes,
@@ -135,7 +150,7 @@ final class UpgradeWrites {
         metadata: options.metadata,
         agedFrom: options.agedFrom,
         ifAbsent: oldOnly ? options.ifMatch != null : options.ifAbsent,
-        ifMatch: oldOnly ? null : options.ifMatch,
+        ifMatch: oldOnly ? null : condition,
       ),
     );
     await _drain.finishAfterCommit(key);
@@ -225,7 +240,10 @@ final class UpgradeWrites {
       );
     }
     await _view.requireFreeKey(key);
-    var ifMatch = options.ifMatch;
+    var ifMatch = conditionIn(
+      await _view.currentVisible(key),
+      options.ifMatch,
+    );
     var ifAbsent = options.ifAbsent;
     if (oldOnly) {
       var moved = false;
@@ -322,17 +340,18 @@ final class UpgradeWrites {
     }
     final visible =
         current ?? (manifest == null ? null : _oldSide.oldInfo(key, manifest));
+    final condition = conditionIn(current, ifMatch);
     if (visible == null) {
-      if (ifMatch != null) {
-        throw PreconditionFailedError(key, expected: ifMatch);
+      if (condition != null) {
+        throw PreconditionFailedError(key, expected: condition);
       }
       await _drain.finishAfterCommit(key);
       return;
     }
-    if (ifMatch != null && visible.etag != ifMatch) {
+    if (condition != null && visible.etag != condition) {
       throw PreconditionFailedError(
         key,
-        expected: ifMatch,
+        expected: condition,
         actual: visible.etag,
       );
     }
@@ -348,8 +367,8 @@ final class UpgradeWrites {
     if (current != null) {
       await _current.delete(
         key,
-        ifMatch: ifMatch != null && _current.capabilities.conditions
-            ? ifMatch
+        ifMatch: condition != null && _current.capabilities.conditions
+            ? condition
             : null,
       );
     }
@@ -431,8 +450,13 @@ final class UpgradeWrites {
     }
     final info = await _view.visibleInfo(key);
     if (info == null) throw ObjectNotFoundError(key);
-    if (ifMatch != null && info.etag != ifMatch) {
-      throw PreconditionFailedError(key, expected: ifMatch, actual: info.etag);
+    final condition = conditionIn(await _view.currentVisible(key), ifMatch);
+    if (condition != null && info.etag != condition) {
+      throw PreconditionFailedError(
+        key,
+        expected: condition,
+        actual: info.etag,
+      );
     }
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       final manifest = await _oldSide.oldManifest(key);
@@ -475,7 +499,7 @@ final class UpgradeWrites {
     }
     // The caller's etag named the old object, so the copy's etag is read here,
     // inside the lock, after our own move.
-    String? storeIfMatch = ifMatch;
+    String? storeIfMatch = condition;
     if (movedOld && ifMatch != null) {
       final copy = await _current.head(key);
       if (copy == null) throw PreconditionFailedError(key, expected: ifMatch);

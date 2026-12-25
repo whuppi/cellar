@@ -330,6 +330,28 @@ final class _CorruptingWrites extends ForwardingBackend {
   }
 }
 
+/// Runs [beforeAnswer] after the next `head` of [key] has its answer, so the
+/// work it starts happens in the gap between that check and the call after it.
+final class _DrainAfterHead extends ForwardingBackend {
+  _DrainAfterHead(super.inner, this.key);
+
+  final String key;
+  bool armed = false;
+  Future<void> Function()? beforeAnswer;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<ObjectInfo?> head(String name) async {
+    if (!armed || name != key) return inner.head(name);
+    armed = false;
+    final answer = await inner.head(name);
+    await beforeAnswer?.call();
+    return answer;
+  }
+}
+
 const _bound = Duration(seconds: 20);
 
 /// Checks [store], a store below the layer or a fresh open of one, against
@@ -1328,6 +1350,57 @@ void runChunkUpgradeTests() {
         );
         expect((await up.head('a'))!.etag, isNot(before));
         expect((await current.head('a'))!.metadata, isEmpty);
+      } finally {
+        await up.dispose();
+        await old.dispose();
+        await current.dispose();
+      }
+    }, timeout: t(20));
+  });
+
+  group('a condition read before a drain that moves the object', () {
+    test('a conditional delete on the etag read before the drain succeeds', () async {
+      final inner = InMemoryBackend();
+      await writeOldTwoChunks(inner, 'a', 0);
+      final old = _DrainAfterHead(inner, 'a__manifest');
+      final current = InMemoryBackend();
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      try {
+        final before = (await up.head('a'))!.etag!;
+        // The drain starts in the gap and is awaited after the delete: a
+        // drain that waited inside the delete's own change would wait on itself.
+        Future<void>? drained;
+        old.beforeAnswer = () async {
+          drained = chunkedBackendUpgradeDrained(up);
+        };
+        old.armed = true;
+        await up.delete('a', ifMatch: before);
+        await drained?.boundedStep(_bound, 'the drain ends');
+        expect(await up.exists('a'), isFalse);
+      } finally {
+        await up.dispose();
+        await old.dispose();
+        await current.dispose();
+      }
+    }, timeout: t(20));
+  });
+
+  group('a copy of an object the drain moved', () {
+    test('keeps the etag the source had before the drain, and its bytes', () async {
+      final old = InMemoryBackend();
+      await writeOldTwoChunks(old, 'a', 0);
+      final current = InMemoryBackend();
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      try {
+        final before = (await up.head('a'))!.etag;
+        await chunkedBackendUpgradeDrained(up)
+            .boundedStep(_bound, 'the drain ends');
+        await up.copy('a', 'b');
+        expect((await up.head('b'))!.etag, before);
+        expect(await up.read('b'), [1, 2, 3, 4]);
+        await up.delete('b', ifMatch: before);
+        expect(await up.exists('b'), isFalse);
+        expect((await up.head('a'))!.etag, before);
       } finally {
         await up.dispose();
         await old.dispose();

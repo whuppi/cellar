@@ -188,37 +188,22 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) async => _writes.write(key, bytes, await _storeOptions(key, options));
+  ]) => _writes.write(key, bytes, _withoutCarriedIn(options));
 
   @override
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
-  ]) async =>
-      _writes.writeStream(key, byteStream, await _storeOptions(key, options));
+  ]) => _writes.writeStream(key, byteStream, _withoutCarriedIn(options));
 
-  /// The etag a condition on [key] names in the store below. An object a drain
-  /// moved carries its old etag, and a condition with that etag is passed down
-  /// with the etag the store holds.
-  Future<String?> _storeEtag(String key, String? ifMatch) async {
-    if (ifMatch == null) return null;
-    final info = await _view.visibleInfo(key);
-    if (info != null && info.metadata[metaCarriedEtag] == ifMatch) {
-      return info.etag ?? ifMatch;
-    }
-    return ifMatch;
-  }
-
-  /// The options a write goes down with: the condition in the store's terms,
-  /// and a metadata map without the carried name, so that a map read from a
-  /// raw head and written back cannot keep an old etag.
-  Future<WriteOptions> _storeOptions(String key, WriteOptions options) async {
-    final ifMatch = await _storeEtag(key, options.ifMatch);
+  /// The options a write goes down with, without the carried name in their
+  /// metadata: a map read from a raw head and written back cannot keep an old
+  /// etag. A condition is named in the store's terms under the change lock
+  /// (see `conditionIn`), never here.
+  WriteOptions _withoutCarriedIn(WriteOptions options) {
     final metadata = _withoutCarried(options.metadata);
-    if (ifMatch == options.ifMatch && metadata.length == options.metadata.length) {
-      return options;
-    }
+    if (metadata.length == options.metadata.length) return options;
     return WriteOptions(
       encrypt: options.encrypt,
       encryptionKey: options.encryptionKey,
@@ -226,7 +211,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
       metadata: metadata,
       onProgress: options.onProgress,
       ifAbsent: options.ifAbsent,
-      ifMatch: ifMatch,
+      ifMatch: options.ifMatch,
       agedFrom: options.agedFrom,
     );
   }
@@ -283,8 +268,8 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }
 
   @override
-  Future<void> delete(String key, {String? ifMatch}) async =>
-      _writes.delete(key, ifMatch: await _storeEtag(key, ifMatch));
+  Future<void> delete(String key, {String? ifMatch}) =>
+      _writes.delete(key, ifMatch: ifMatch);
 
   @override
   Future<void> deletePrefix(String prefix) => _writes.deletePrefix(prefix);
@@ -344,11 +329,11 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  }) async => _writes.replaceMetadata(
+  }) => _writes.replaceMetadata(
     key,
     contentType: contentType,
     metadata: _withoutCarried(metadata),
-    ifMatch: await _storeEtag(key, ifMatch),
+    ifMatch: ifMatch,
   );
 
   @override
