@@ -371,15 +371,19 @@ void main() {
     // S3 of the reserved-space standard: outside the reserved space the only
     // cellar-owned names
     // are the three 1.0.0 already skipped (the sidecar suffix and the two
-    // markers), and that set is closed for ever. The hidden state records
-    // and the two names of a store's own space are the 2.0.0 names the
-    // branch already has; a new one fails here until this table says why.
+    // markers), the family of hidden records whose last segment begins with
+    // `.cellar-`, and the two names of a store's own space. That set is closed
+    // for ever. A new member of the family fails here until this table says
+    // why.
     const allowed = <String, String>{
       '.cellar_write.':
           'frozen 1.0.0 marker a write temp carries inside the objects space',
       '.cellar_tombstone.':
           'frozen 1.0.0 marker a Windows delete tombstone carries',
       '.cellar': 'the reserved folder name (reservedFolderName)',
+      '.cellar-':
+          'what the last segment of every hidden record beside the objects '
+          'begins with (ownRecordPrefix)',
       '.cellar-state':
           'the bucket state record, a hidden object of the objects space '
           '(a hint, dropped on mismatch)',

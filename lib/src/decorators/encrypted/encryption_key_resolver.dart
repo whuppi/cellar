@@ -37,6 +37,9 @@
 ///   void clearCache() {} // This resolver keeps no key.
 /// }
 /// ```
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 //
 // DESIGN NOTE — the resolver takes the full key string, not parsed parts.
 //

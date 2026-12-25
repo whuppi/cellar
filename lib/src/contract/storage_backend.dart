@@ -19,6 +19,11 @@ import 'package:cellar/src/contract/write_options.dart';
 /// `//`, no null bytes, no characters unsafe on Windows
 /// (`\ : * ? " < > |`). See `validateKey` for the full rules.
 ///
+/// A key whose last segment begins with `.cellar-` is reserved to cellar's own
+/// layers, which keep their records under such names. A backend stores, lists
+/// and deletes it as any other key, and never refuses it. Code that uses a
+/// backend directly never writes one: `Cellar` would hide it.
+///
 /// Stream-first: [readStream] and [writeStream] are the primary paths;
 /// [read] and [write] hold the whole object in memory and are for small
 /// files.
@@ -70,6 +75,9 @@ import 'package:cellar/src/contract/write_options.dart';
 /// - `IndexedDbBackend` — IndexedDB (web)
 /// - `EncryptedBackend` — transparent encryption decorator
 /// - `PartStoreBackend` — splits objects over a store that caps a value
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 //
 // DESIGN NOTES — read before modifying this interface.
 //

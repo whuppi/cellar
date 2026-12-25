@@ -61,6 +61,7 @@ import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/same_key_battery.dart';
+import '../batteries/own_records_battery.dart';
 import '../batteries/part_store_battery.dart';
 import '../batteries/part_store_faults_battery.dart';
 import '../batteries/part_store_moves_battery.dart';
@@ -304,6 +305,19 @@ void registerNativeBatteries() {
   runStackBattery();
   runPersistenceBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
+  for (final encrypted in [false, true]) {
+    final layer = encrypted ? 'EncryptedBackend over ' : '';
+    runOwnRecordsBattery(
+      '${layer}FileSystemBackend',
+      () => fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+      encrypted: encrypted,
+    );
+    runOwnRecordsBattery(
+      '${layer}PartStoreBackend',
+      partStoreBackend,
+      encrypted: encrypted,
+    );
+  }
   runMoveTimeBattery('PartStoreBackend over MemoryPartStore', () {
     final store = ForwardingPartStore.memory(maxValueBytes: 256 * 1024);
     return (
