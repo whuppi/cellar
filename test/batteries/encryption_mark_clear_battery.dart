@@ -242,11 +242,10 @@ void runEncryptionMarkClearBattery() {
             _plain,
             const WriteOptions(metadata: {'encrypted': 'true'}),
           );
+          // The bare name is a claim there, and the bytes hold no header.
           final again = _layer(s.mark);
-          await expectLater(
-            again.read('r'),
-            throwsA(isA<CorruptedObjectError>()),
-          );
+          expect(await again.read('r'), _plain);
+          expect((await again.head('r'))!.encrypted, isFalse);
         },
       );
 

@@ -6,9 +6,13 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show isBareEncrypted;
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart';
 import 'package:cellar/src/format/record_check.dart' show buildRecord;
+import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
+    show encryptedName1_0;
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptedObjectMetadata2_0;
 import 'package:cellar/src/rules/metadata_validation.dart';
@@ -32,6 +36,160 @@ final class SeenInfo {
   /// The store's birth, read once the opening step has run.
   final int Function() _storeBorn;
 
+  /// How often [head] starts over when the object changes under it.
+  static const int _headAttempts = 4;
+
+  /// The inner backend's record of [key], or null when there is no object: what
+  /// every step of the layer judges the object by. A record that proves nothing
+  /// is judged by the sizes it names where they decide ([judgedBySizes]), else
+  /// by the bytes ([judged]), with one read of the header's length; the etag and
+  /// the bytes are of one version.
+  ///
+  /// With [proven] a claim that only its sizes support is asked of the bytes
+  /// too: for a caller that writes the answer into the store.
+  Future<ObjectInfo?> head(String key, {bool proven = false}) async {
+    for (var attempt = 0; attempt < _headAttempts; attempt++) {
+      final info = await _inner.head(key);
+      if (info == null) return null;
+      final settled = judgedBySizes(info);
+      if (settled != null && !(proven && claims(settled))) return settled;
+      final seen = await judgedByHeader(info);
+      if (seen != null) return seen;
+    }
+    throw ReadError(key, cause: 'the object kept being replaced');
+  }
+
+  /// The birth [info]'s bare names are read at. A file-system record of an
+  /// earlier build counts whatever the store's: that build writes into a store
+  /// of this one too.
+  int _bornOf(ObjectInfo info) => info is UnboundObjectInfo ? 1 : _storeBorn();
+
+  /// Whether all that says [info] is encrypted is the bare name of an earlier
+  /// build. That build copied and moved encrypted objects into places that do
+  /// not encrypt, stored them plain and kept their names, so the name is a claim
+  /// that is never believed over the bytes.
+  bool claims(ObjectInfo info) => isBareEncrypted(info.metadata, _bornOf(info));
+
+  /// [info] when no byte is needed to know what it is, null when the bytes must
+  /// say. A record that describes its body is believed, but for a bare claim.
+  /// The claim names the size of the plaintext, and a ciphertext is longer than
+  /// that by its header at least: an object of just that size is plain. A longer
+  /// one is taken as the claim says, unless its record does not describe it.
+  ObjectInfo? judgedBySizes(ObjectInfo info) {
+    final described = info is! UnboundObjectInfo;
+    if (!claims(info)) return described ? info : null;
+    final named = int.tryParse(
+      namedOriginalSize(info.metadata, _bornOf(info)) ?? '',
+    );
+    if (named == null || named < 0) return null;
+    if (named == info.size) return _judgedPlain(info);
+    return described && info.size > named ? info : null;
+  }
+
+  /// [info] judged by the header it reads, or null when the key holds another
+  /// version by then.
+  Future<ObjectInfo?> judgedByHeader(ObjectInfo info) async {
+    var first = Uint8List(0);
+    if (info.size >= _encryptor.headerSize) {
+      try {
+        first = await _inner.readRange(
+          info.key,
+          start: 0,
+          length: _encryptor.headerSize,
+        );
+      } on ObjectNotFoundError {
+        return null;
+      }
+      if ((await _inner.head(info.key))?.etag != info.etag) return null;
+    }
+    return judged(info, first);
+  }
+
+  /// [info], whose record proves nothing, as the [first] bytes of its body show
+  /// it: bytes that begin with a header the encryptor accepts are an encrypted
+  /// object, any others a plain one, whatever the record says. A plain object
+  /// that happens to begin with a header is then taken for encrypted, and its
+  /// read fails.
+  ///
+  /// The answer's metadata holds the caller's names of the record, and the
+  /// layer's as the bytes give them: the plaintext size comes from the header
+  /// and the stored length. Only the question whether a header and nothing more
+  /// is an empty object is answered by the record.
+  ///
+  /// One record keeps its word over bytes with no header: one that names a body
+  /// of another size and says that body is encrypted. The bytes may be what is
+  /// left of the ciphertext, so the object stays an encrypted one, and its read
+  /// is the damage it is.
+  ObjectInfo judged(ObjectInfo info, Uint8List first) {
+    final born = _bornOf(info);
+    final said = isEncryptedRecord(info.metadata, born);
+    final named = namedOriginalSize(info.metadata, born);
+    final encrypted =
+        first.length >= _encryptor.headerSize && _encryptor.isEncrypted(first);
+    if (info is UnboundObjectInfo) {
+      if (!encrypted &&
+          info.namesAnotherBody &&
+          info.metadata[metaEncrypted] == 'true') {
+        return info.copyWith(recordStands: true);
+      }
+      // A claim with no size over plain bytes may be the object's own record,
+      // copied with it, so it proves no earlier object.
+      final proven = encrypted ? !said : said && named != null;
+      if (proven && (info.contentType != null || info.metadata.isNotEmpty)) {
+        info.tellStale?.call();
+      }
+    }
+    if (!encrypted) return _judgedPlain(info);
+    final size = _geometryOf(
+      info.key,
+      first,
+      storedSize: info.size,
+      namesEmpty: _namesEmpty(info, born),
+    ).originalSize;
+    final metadata = {
+      ...callerMetadata(info.metadata, born, allCellarNames: false),
+      metaEncrypted: 'true',
+      metaOriginalSize: '$size',
+    };
+    if (info is! UnboundObjectInfo) return info.copyWith(metadata: metadata);
+    return info.copyWith(
+      metadata: metadata,
+      recordStands:
+          isEncryptedRecord(info.metadata, _storeBorn()) &&
+          (named == null || named == '$size'),
+    );
+  }
+
+  /// [info] as a plain object: the caller's names of its record alone.
+  ObjectInfo _judgedPlain(ObjectInfo info) {
+    final caller = callerMetadata(
+      info.metadata,
+      _bornOf(info),
+      allCellarNames: false,
+    );
+    final metadata = {
+      ...caller,
+      // The bare name a plain object keeps is its caller's own.
+      if (caller.containsKey(encryptedName1_0)) metaEncrypted: 'false',
+    };
+    if (info is! UnboundObjectInfo) return info.copyWith(metadata: metadata);
+    return info.copyWith(
+      metadata: metadata,
+      recordStands: !isEncryptedRecord(info.metadata, 1),
+    );
+  }
+
+  /// Writes on the object [info] describes, as [head] judged it, the record that
+  /// is true of it, and nothing else of it changes but its etag. For an object
+  /// whose stored record is not: an inner copy or move would carry that one, and
+  /// it would be a record of its body then.
+  Future<void> settle(ObjectInfo info) => _inner.replaceMetadata(
+    info.key,
+    contentType: info.contentType,
+    metadata: info.metadata,
+    ifMatch: _inner.capabilities.conditions ? info.etag : null,
+  );
+
   /// Whether [info] is an encrypted object, by its record.
   bool isEncrypted(ObjectInfo info) =>
       isEncryptedRecord(info.metadata, _storeBorn());
@@ -44,13 +202,22 @@ final class SeenInfo {
   /// Whether the metadata of the encrypted object [info] names a plaintext of
   /// no bytes. Only such an object may end at its header: with no size named, a
   /// header alone is a ciphertext that was cut.
-  bool namesEmpty(ObjectInfo info) => _namedSize(info, strict: false) == 0;
+  bool namesEmpty(ObjectInfo info) => _namesEmpty(info, _storeBorn());
+
+  /// [namesEmpty] in a store born at [storeBorn]. The bare name with no size is
+  /// the first of the two commits an earlier build made of a streamed object:
+  /// its ciphertext is whole, so a header alone there is an empty object.
+  bool _namesEmpty(ObjectInfo info, int storeBorn) =>
+      _namedSizeOf(info, storeBorn, strict: false) == 0 ||
+      isBareEncrypted(info.metadata, storeBorn) &&
+          namedOriginalSize(info.metadata, storeBorn) == null &&
+          info.metadata[metaEncryptionChunkSize] == null;
 
   /// The information of the version [listed] describes, its plaintext size read
   /// from the header. Both inner heads must name that version around the read,
   /// so the size is of that version; null when the key holds another one.
   Future<ObjectInfo?> seenInfoOf(ObjectInfo listed) async {
-    final before = await _inner.head(listed.key);
+    final before = await head(listed.key);
     if (before == null || before.etag != listed.etag) return null;
     final geometry = await this.geometry(listed.key, before);
     final after = await _inner.head(listed.key);
@@ -81,8 +248,10 @@ final class SeenInfo {
   /// it names neither. A chunk size over a stored length shorter than its own
   /// framing throws [CorruptedObjectError] when [strict], and names nothing
   /// otherwise.
-  int? _namedSize(ObjectInfo info, {required bool strict}) {
-    final storeBorn = _storeBorn();
+  int? _namedSize(ObjectInfo info, {required bool strict}) =>
+      _namedSizeOf(info, _storeBorn(), strict: strict);
+
+  int? _namedSizeOf(ObjectInfo info, int storeBorn, {required bool strict}) {
     final size = namedOriginalSize(info.metadata, storeBorn);
     final chunk = info.metadata[metaEncryptionChunkSize];
     final named = namedEncryptedGeometrySize(
@@ -183,10 +352,32 @@ final class SeenInfo {
       start: 0,
       length: _encryptor.headerSize,
     );
+    return _geometryOf(
+      key,
+      headerBytes,
+      storedSize: info.size,
+      namesEmpty: namesEmpty(info),
+    );
+  }
+
+  /// [geometry] of an object of [storedSize] bytes from its [headerBytes].
+  ({
+    int originalSize,
+    int chunkCount,
+    int chunkSize,
+    int headerSize,
+    Uint8List nonce,
+  })
+  _geometryOf(
+    String key,
+    Uint8List headerBytes, {
+    required int storedSize,
+    required bool namesEmpty,
+  }) {
     final header = _encryptor.parseHeader(headerBytes);
     if (header.originalSize == 0 &&
-        info.size <= header.headerSize &&
-        !namesEmpty(info)) {
+        storedSize <= header.headerSize &&
+        !namesEmpty) {
       throw CorruptedObjectError(key, cause: cutToHeader);
     }
     final geometry = resolveEncryptedGeometry(
@@ -194,7 +385,7 @@ final class SeenInfo {
       headerChunkSize: header.chunkSize,
       headerChunkCount: header.chunkCount,
       headerSize: header.headerSize,
-      storedSize: info.size,
+      storedSize: storedSize,
       macSize: _encryptor.chunkMacSize,
     );
     if (geometry == null) {
