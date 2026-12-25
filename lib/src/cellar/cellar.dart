@@ -763,6 +763,11 @@ final class Cellar {
   /// ages from the first trusted time it is given, at the move or at a later
   /// pass, and never from the date it was written.
   ///
+  /// In an encrypted bucket on a filesystem, an object whose metadata file does
+  /// not say truly whether it is encrypted, as an interrupted write of an earlier
+  /// release leaves it, first gets a true one. A move that fails after that
+  /// leaves the source with the same bytes and a new etag.
+  ///
   /// A move onto the same key in the same bucket leaves the object as it is
   /// and announces nothing on [changes]; a missing object still throws
   /// `ObjectNotFoundError`.

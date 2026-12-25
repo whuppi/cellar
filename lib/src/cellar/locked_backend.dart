@@ -11,8 +11,14 @@ import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
     show readEncryptedFormatMark;
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show isBareEncrypted;
 import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
-    show encryptedLayerNames, isEncryptedRecord;
+    show
+        callerMetadata,
+        encryptedLayerNames,
+        isEncryptedRecord,
+        namedOriginalSize;
 import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
@@ -112,7 +118,16 @@ final class LockedBackend extends ForwardingBackend
   }();
 
   bool _isEncrypted(ObjectInfo info) =>
-      info.encrypted || isEncryptedRecord(info.metadata, _storeBorn);
+      info.encrypted ||
+      isEncryptedRecord(info.metadata, _storeBorn) && !_isStoredPlain(info);
+
+  /// Whether [info] is a plain object that an earlier build named encrypted: it
+  /// copied an encrypted one to a place that does not encrypt, and kept the
+  /// names. The object is exactly as long as the plaintext they name, and a
+  /// ciphertext is longer by its header at least.
+  bool _isStoredPlain(ObjectInfo info) =>
+      isBareEncrypted(info.metadata, _storeBorn) &&
+      namedOriginalSize(info.metadata, _storeBorn) == '${info.size}';
 
   /// Throws when the record of [info] cannot be read.
   static void _refuseDamaged(ObjectInfo info) {
@@ -165,8 +180,17 @@ final class LockedBackend extends ForwardingBackend
     return inner.readRange(key, start: start, length: length);
   }
 
-  ObjectInfo _seen(ObjectInfo info) =>
-      _isEncrypted(info) ? info.copyWith(encrypted: true) : info;
+  ObjectInfo _seen(ObjectInfo info) => _isEncrypted(info)
+      ? info.copyWith(encrypted: true)
+      : _isStoredPlain(info)
+      ? info.copyWith(
+          metadata: callerMetadata(
+            info.metadata,
+            _storeBorn,
+            allCellarNames: false,
+          ),
+        )
+      : info;
 
   ObjectEntry _seenEntry(ObjectEntry entry) => switch (entry.info) {
     final info? => ObjectEntry(

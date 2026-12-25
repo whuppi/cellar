@@ -40,22 +40,57 @@ final class SeenInfo {
   static const int _headAttempts = 4;
 
   /// The inner backend's record of [key], or null when there is no object: what
-  /// every step of the layer judges the object by. A record that does not
-  /// describe its body is judged by the bytes ([judged]), with one read of the
-  /// header's length; the etag and the bytes are of one version.
-  Future<ObjectInfo?> head(String key) async {
+  /// every step of the layer judges the object by. A record that proves nothing
+  /// is judged by the sizes it names where they decide ([judgedBySizes]), else
+  /// by the bytes ([judged]), with one read of the header's length; the etag and
+  /// the bytes are of one version.
+  ///
+  /// With [proven] a claim that only its sizes support is asked of the bytes
+  /// too: for a caller that writes the answer into the store.
+  Future<ObjectInfo?> head(String key, {bool proven = false}) async {
     for (var attempt = 0; attempt < _headAttempts; attempt++) {
       final info = await _inner.head(key);
-      if (info is! UnboundObjectInfo) return info;
+      if (info == null) return null;
+      final settled = judgedBySizes(info);
+      if (settled != null && !(proven && claims(settled))) return settled;
       final seen = await judgedByHeader(info);
       if (seen != null) return seen;
     }
     throw ReadError(key, cause: 'the object kept being replaced');
   }
 
+  /// The birth [info]'s bare names are read at. A file-system record of an
+  /// earlier build counts whatever the store's: that build writes into a store
+  /// of this one too.
+  int _bornOf(ObjectInfo info) => info is UnboundObjectInfo ? 1 : _storeBorn();
+
+  /// Whether all that says [info] is encrypted is the bare name of an earlier
+  /// build. That build copied and moved encrypted objects into places that do
+  /// not encrypt, stored them plain and kept their names, so the name is a claim
+  /// that is never believed over the bytes.
+  bool claims(ObjectInfo info) => isBareEncrypted(info.metadata, _bornOf(info));
+
+  /// [info] when no byte is needed to know what it is, null when the bytes must
+  /// say. A record that describes its body is believed, but for a bare claim.
+  /// The claim names the size of the plaintext, and a ciphertext is longer than
+  /// that by its header at least: an object of just that size is plain. A longer
+  /// one is taken as the claim says, unless its record does not describe it.
+  ObjectInfo? judgedBySizes(ObjectInfo info) {
+    final described = info is! UnboundObjectInfo;
+    if (!claims(info)) return described ? info : null;
+    final named = int.tryParse(
+      namedOriginalSize(info.metadata, _bornOf(info)) ?? '',
+    );
+    if (named == null) return null;
+    if (named == info.size && _encryptor.headerSize > 0) {
+      return _judgedPlain(info);
+    }
+    return described && info.size > named ? info : null;
+  }
+
   /// [info] judged by the header it reads, or null when the key holds another
   /// version by then.
-  Future<ObjectInfo?> judgedByHeader(UnboundObjectInfo info) async {
+  Future<ObjectInfo?> judgedByHeader(ObjectInfo info) async {
     var first = Uint8List(0);
     if (info.size >= _encryptor.headerSize) {
       try {
@@ -72,11 +107,11 @@ final class SeenInfo {
     return judged(info, first);
   }
 
-  /// [info], whose record does not describe its body, as the [first] bytes of
-  /// that body show it: bytes that begin with a header the encryptor accepts are
-  /// an encrypted object, any others a plain one, whatever the record says. A
-  /// plain object that happens to begin with a header is then taken for
-  /// encrypted, and its read fails.
+  /// [info], whose record proves nothing, as the [first] bytes of its body show
+  /// it: bytes that begin with a header the encryptor accepts are an encrypted
+  /// object, any others a plain one, whatever the record says. A plain object
+  /// that happens to begin with a header is then taken for encrypted, and its
+  /// read fails.
   ///
   /// The answer's metadata holds the caller's names of the record, and the
   /// layer's as the bytes give them: the plaintext size comes from the header
@@ -87,48 +122,75 @@ final class SeenInfo {
   /// of another size and says that body is encrypted. The bytes may be what is
   /// left of the ciphertext, so the object stays an encrypted one, and its read
   /// is the damage it is.
-  ObjectInfo judged(UnboundObjectInfo info, Uint8List first) {
-    // The bare names count whatever the store's birth: an earlier build writes
-    // them into a store of this one too.
-    final said = isEncryptedRecord(info.metadata, 1);
-    final caller = callerMetadata(info.metadata, 1, allCellarNames: false);
+  ObjectInfo judged(ObjectInfo info, Uint8List first) {
+    final born = _bornOf(info);
+    final said = isEncryptedRecord(info.metadata, born);
+    final named = namedOriginalSize(info.metadata, born);
     final encrypted =
         first.length >= _encryptor.headerSize && _encryptor.isEncrypted(first);
-    if (!encrypted && info.namesAnotherBody && isEncrypted(info)) {
-      return info.copyWith(recordStands: true);
+    if (info is UnboundObjectInfo) {
+      if (!encrypted &&
+          info.namesAnotherBody &&
+          info.metadata[metaEncrypted] == 'true') {
+        return info.copyWith(recordStands: true);
+      }
+      // A claim with no size over plain bytes may be the object's own record,
+      // copied with it, so it proves no earlier object.
+      final proven = encrypted ? !said : said && named != null;
+      if (proven && (info.contentType != null || info.metadata.isNotEmpty)) {
+        info.tellStale?.call();
+      }
     }
-    final named = namedOriginalSize(info.metadata, 1);
-    // A plain body of exactly the size the record names for the plaintext is
-    // the record's own object: an earlier build stored it plain when it copied
-    // or moved it, and kept the names. Its other metadata is right.
-    final storedPlain = !encrypted && named == '${info.size}';
-    if (encrypted != said &&
-        !storedPlain &&
-        (info.contentType != null || info.metadata.isNotEmpty)) {
-      info.tellStale?.call();
-    }
-    final standsInStore =
-        isEncryptedRecord(info.metadata, _storeBorn()) == encrypted;
-    if (!encrypted) {
-      return info.copyWith(
-        metadata: {
-          ...caller,
-          if (caller.containsKey(encryptedName1_0)) metaEncrypted: 'false',
-        },
-        recordStands: standsInStore,
-      );
-    }
+    if (!encrypted) return _judgedPlain(info);
     final size = _geometryOf(
       info.key,
       first,
       storedSize: info.size,
-      namesEmpty: _namesEmpty(info, 1),
+      namesEmpty: _namesEmpty(info, born),
     ).originalSize;
+    final metadata = {
+      ...callerMetadata(info.metadata, born, allCellarNames: false),
+      metaEncrypted: 'true',
+      metaOriginalSize: '$size',
+    };
+    if (info is! UnboundObjectInfo) return info.copyWith(metadata: metadata);
     return info.copyWith(
-      metadata: {...caller, metaEncrypted: 'true', metaOriginalSize: '$size'},
-      recordStands: standsInStore && (named == null || named == '$size'),
+      metadata: metadata,
+      recordStands:
+          isEncryptedRecord(info.metadata, _storeBorn()) &&
+          (named == null || named == '$size'),
     );
   }
+
+  /// [info] as a plain object: the caller's names of its record alone.
+  ObjectInfo _judgedPlain(ObjectInfo info) {
+    final caller = callerMetadata(
+      info.metadata,
+      _bornOf(info),
+      allCellarNames: false,
+    );
+    final metadata = {
+      ...caller,
+      // The bare name a plain object keeps is its caller's own.
+      if (caller.containsKey(encryptedName1_0)) metaEncrypted: 'false',
+    };
+    if (info is! UnboundObjectInfo) return info.copyWith(metadata: metadata);
+    return info.copyWith(
+      metadata: metadata,
+      recordStands: !isEncryptedRecord(info.metadata, 1),
+    );
+  }
+
+  /// Writes on the object [info] describes, as [head] judged it, the record that
+  /// is true of it, and nothing else of it changes but its etag. For an object
+  /// whose stored record is not: an inner copy or move would carry that one, and
+  /// it would be a record of its body then.
+  Future<void> settle(ObjectInfo info) => _inner.replaceMetadata(
+    info.key,
+    contentType: info.contentType,
+    metadata: info.metadata,
+    ifMatch: _inner.capabilities.conditions ? info.etag : null,
+  );
 
   /// Whether [info] is an encrypted object, by its record.
   bool isEncrypted(ObjectInfo info) =>

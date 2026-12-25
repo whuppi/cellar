@@ -870,17 +870,39 @@ ciphertext. That is a `CorruptedObjectError`.
 - **Nothing is settled at the upgrade.** The names rung has no encryptor, a
   rewritten sidecar would change an etag by cellar's own work, and a 1.0.0 build
   that writes afterwards makes such objects again.
-- **`onNotice` hears once per backend** when such a record says one thing about
-  encryption and the bytes another: it is an earlier object's, and so may its
-  content type and metadata be. It hears nothing of a plain body of exactly the
-  size the record names for the plaintext: 1.0.0 stored a copy or a move of an
-  encrypted object plain where the destination did not encrypt, and kept the
-  names, so the rest of that record is right.
+- **`onNotice` hears once per backend** when the bytes prove that such a record
+  is an earlier object's: a ciphertext under a record that says plain, or plain
+  bytes under one that names a plaintext of another size. Its content type and
+  metadata may be that object's.
 - **A header and nothing more** is an empty object when the record names a
   plaintext of no bytes, or when it is a 1.0.0 record with the bare `encrypted`
   and no size: 1.0.0 stored a streamed object's ciphertext first and its size in
   a second commit. With no record, a damaged one or another size it is a cut
   ciphertext, a `CorruptedObjectError`.
+
+**1.0.0's bare `encrypted` is a claim, on every backend.** 1.0.0 copied and moved
+encrypted objects into places that do not encrypt, stored them plain and kept
+their names. So in a store born at 1, the bare name with no `cellar.encrypted`
+beside it is never believed over the bytes, wherever the record lies: a
+filesystem sidecar, an IndexedDB row or a chunk manifest, before the upgrade and
+after it.
+
+- **The sizes decide first, with no read.** The bare `originalSize` is the length
+  of the plaintext, and a ciphertext is longer by its header at least. An object
+  of exactly that size is plain. A longer one is taken as the name says. (A
+  record that does not describe its body asks the bytes there too.)
+- **The bytes decide the rest:** a claim with no size, or with a larger one than
+  the object, costs `head` one read of the header's length.
+- **A read finds out anyway:** it has the first bytes, and a claim over bytes with
+  no header gives the bytes. `CorruptedObjectError` is for `cellar.encrypted`,
+  which 2.0.0 writes with the bytes it describes.
+- **A cellar with no encryption** has the sizes and no encryptor: it hands out an
+  object of exactly the named size, and refuses every other claim.
+- **A change settles the object.** `replaceMetadata` asks the bytes and writes what
+  they are, with no bare name. A copy or a move of a filesystem object whose
+  record the bytes prove wrong writes the true record on the source first, since
+  the destination's record is one of its body. A cut between the two leaves a
+  settled source.
 
 **The writer** (`write`, `writeStream`, `copy`) fills
 and flushes a body temp, then commits a sidecar describing both outcomes

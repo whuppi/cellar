@@ -169,15 +169,10 @@ final class EncryptedWrites {
     if (info == null) throw ObjectNotFoundError(sourceKey);
 
     if (!_seen.isEncrypted(info)) {
-      // Not encrypted — simple copy, unless the record says otherwise: the copy
-      // would carry it, and be a whole record then.
+      // Not encrypted — simple copy, of a record that is true.
       if (info is UnboundObjectInfo && !info.recordStands) {
-        return _copyPlain(
-          sourceKey,
-          destKey,
-          info,
-          agedFrom: ageToKeep?.call(info),
-        );
+        await _seen.settle(info);
+        return _copy(sourceKey, destKey, ageToKeep: ageToKeep);
       }
       await _inner.copy(sourceKey, destKey);
       return info.etag;
@@ -238,9 +233,17 @@ final class EncryptedWrites {
     Object destEncKey, {
     required DateTime? agedFrom,
   }) {
+    Stream<List<int>> unchanged() async* {
+      yield* _reads.readStream(sourceKey);
+      final etag = info.etag;
+      if (etag != null && (await _inner.head(sourceKey))?.etag != etag) {
+        throw const _SourceMoved();
+      }
+    }
+
     return _cipher.write(
       destKey,
-      _whileUnchanged(sourceKey, info),
+      unchanged(),
       WriteOptions(
         encrypt: true,
         encryptionKey: destEncKey,
@@ -249,48 +252,6 @@ final class EncryptedWrites {
         agedFrom: agedFrom,
       ),
     );
-  }
-
-  /// The content of the object [info] describes. The last piece is followed by
-  /// a check that the source still has [info]'s etag.
-  Stream<List<int>> _whileUnchanged(String sourceKey, ObjectInfo info) async* {
-    yield* _reads.readStream(sourceKey);
-    final etag = info.etag;
-    if (etag != null && (await _inner.head(sourceKey))?.etag != etag) {
-      throw const _SourceMoved();
-    }
-  }
-
-  /// A copy of the plain object [info] describes, whose stored record says it is
-  /// encrypted: the destination gets the caller's names alone. Answers the etag
-  /// of the source.
-  Future<String?> _copyPlain(
-    String sourceKey,
-    String destKey,
-    ObjectInfo info, {
-    required DateTime? agedFrom,
-  }) async {
-    try {
-      await _inner.writeStream(
-        destKey,
-        _whileUnchanged(sourceKey, info),
-        WriteOptions(
-          contentType: info.contentType,
-          metadata: {
-            ..._seen.withoutOwnNames(info.metadata),
-            if (info.metadata[metaEncrypted] case final marker?)
-              metaEncrypted: marker,
-          },
-          agedFrom: agedFrom,
-        ),
-      );
-    } on _SourceMoved {
-      throw WriteError(
-        destKey,
-        cause: 'the source changed while it was copied',
-      );
-    }
-    return info.etag;
   }
 
   /// Moves the object the way [copy] decides to copy it, by the encryption
@@ -330,12 +291,15 @@ final class EncryptedWrites {
     final info = await _seen.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
     // The inner move carries the stored record, and the destination's is then
-    // one of its body: a record the bytes prove wrong must not become one.
-    final recordStands = info is! UnboundObjectInfo || info.recordStands;
-    if (!_seen.isEncrypted(info)) {
-      if (recordStands) return inner.move(sourceKey, destKey);
-      return _moveByCopy(sourceKey, destKey, ageToKeep);
+    // one of its body, so a record the bytes prove wrong is made true first.
+    Future<void> moveStored() async {
+      if (info is UnboundObjectInfo && !info.recordStands) {
+        await _seen.settle(info);
+      }
+      return inner.move(sourceKey, destKey);
     }
+
+    if (!_seen.isEncrypted(info)) return moveStored();
     final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
     final destEncKey = await _keyResolver?.resolveKey(destKey);
     if (sourceEncKey == null || destEncKey == null) {
@@ -343,21 +307,12 @@ final class EncryptedWrites {
         sourceEncKey == null ? sourceKey : destKey,
       );
     }
-    if (recordStands &&
-        (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey)) {
-      return inner.move(sourceKey, destKey);
+    if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
+      return moveStored();
     }
-    return _moveByCopy(sourceKey, destKey, ageToKeep);
-  }
-
-  /// A move that writes new bytes. The source goes only if it is still the
-  /// version that was copied: a write that landed on it meanwhile is kept, and
-  /// the move ends with the conflict.
-  Future<void> _moveByCopy(
-    String sourceKey,
-    String destKey,
-    DateTime? Function(ObjectInfo source) ageToKeep,
-  ) async {
+    // The source goes only if it is still the version that was copied: a
+    // write that landed on it meanwhile is kept, and the move ends with the
+    // conflict.
     final copied = await _copy(sourceKey, destKey, ageToKeep: ageToKeep);
     await _inner.delete(
       sourceKey,
@@ -387,7 +342,7 @@ final class EncryptedWrites {
       // replace of an object another writer changed in between names the
       // encryption names of the object it saw, so it is tried again.
       for (var attempt = 1; ; attempt++) {
-        final info = await _seen.head(key);
+        final info = await _seen.head(key, proven: true);
         final kept = {
           for (final entry
               in (info?.metadata ?? const <String, String>{}).entries)

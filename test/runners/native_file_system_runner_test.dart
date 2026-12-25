@@ -236,6 +236,7 @@ void main() {
   registerLockedFilesTests();
   registerCut100Tests();
   registerRecordOfBodyTests();
+  registerTransferredFileTests();
   registerKeyLengthFileSystemTests();
   registerWindowsApiPathTests();
   registerPathTooLongTests();

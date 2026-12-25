@@ -17,6 +17,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
+import '../../batteries/transferred_battery.dart';
 import '../../harness/committed_chunked_store.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/header_reads.dart';
@@ -39,6 +40,49 @@ void _copyFolder(String from, String to) {
     } else {
       File('$to/$name').writeAsBytesSync((entry as File).readAsBytesSync());
     }
+  }
+}
+
+/// The stores of transferred objects on the filesystem and through the chunk
+/// layer of 1.0.0.
+void registerTransferredFileTests() {
+  Future<String> laid(String state) async {
+    final base = await makeTempDir('cellar_transferred_');
+    addTearDown(() => base.delete(recursive: true));
+    _copyFolder('test/fixtures/cut_1_0_0/$state', '${base.path}/other');
+    return '${base.path}/other';
+  }
+
+  Future<Uint8List> bytesOf(MaterializedObject handle) =>
+      File((handle as MaterializedFile).path).readAsBytes();
+
+  for (final state in ['transferDefaultOff', 'transferNoLayer']) {
+    runTransferredBattery(
+      'the filesystem, $state',
+      () async {
+        final backend = FileSystemBackend(await laid(state));
+        addTearDown(backend.dispose);
+        return (backend: backend, bytesOf: bytesOf, drain: null);
+      },
+      twice: state == 'transferNoLayer',
+      readsOfReal: 1,
+    );
+  }
+  for (final drained in [false, true]) {
+    runTransferredBattery('the chunk layer over the filesystem'
+        '${drained ? ', drained at the start' : ''}', () async {
+      final folder = FileSystemBackend(await laid('transferChunked'));
+      addTearDown(folder.dispose);
+      final upgrade = ChunkedBackendUpgrade(oldStore: folder, current: folder);
+      addTearDown(upgrade.dispose);
+      Future<void> drain() async {
+        await upgrade.listPage('', limit: 1);
+        await chunkedBackendUpgradeDrained(upgrade);
+      }
+
+      if (drained) await drain();
+      return (backend: upgrade, bytesOf: bytesOf, drain: drain);
+    }, twice: false);
   }
 }
 
@@ -121,6 +165,25 @@ void registerRecordOfBodyTests() {
     });
 
     for (final state in ['write-kill', 'stale']) {
+      test('a move writes the truth and keeps the time ($state)', () async {
+        final folder = laid(state);
+        final at = await openedAt(folder);
+        final before = (await at.cellar.head('secret'))!;
+        await at.cellar.move('secret', 'moved');
+
+        at.reads.count = 0;
+        final info = (await at.cellar.head('moved'))!;
+        expect(at.reads.count, 0);
+        expect(info.encrypted, isTrue);
+        expect(info.size, _secret.length);
+        expect(info.lastModified, before.lastModified);
+        expect(await at.cellar.read('moved'), _secret);
+        final record = jsonDecode(
+          File('$folder/moved.meta.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect((record['metadata']! as Map)['cellar.encrypted'], 'true');
+      });
+
       test('a metadata change settles the object ($state)', () async {
         final folder = laid(state);
         final at = await openedAt(folder);
@@ -282,39 +345,6 @@ void registerRecordOfBodyTests() {
       await expectLater(at.cellar.readStream('secret').toList(), corrupt);
       await expectLater(at.cellar.head('secret'), corrupt);
     });
-
-    for (final state in ['transferDefaultOff', 'transferNoLayer']) {
-      test('an encrypted object that 1.0.0 copied or moved to where it is '
-          'stored plain reads as plain ($state)', () async {
-        final at = await openedAt(laid(state));
-        for (final key in ['copied', 'moved']) {
-          expect(await at.cellar.read(key), _secret);
-          expect(
-            await at.cellar.readRange(key, start: 4, length: 6),
-            _bytes('secret'),
-          );
-          final info = (await at.cellar.head(key))!;
-          expect(info.encrypted, isFalse);
-          expect(info.size, _secret.length);
-          expect(info.contentType, 'a/b');
-          expect(info.metadata, {'m': '1'});
-          await at.cellar.copy(key, '$key-2');
-          await at.cellar.move(key, '$key-3');
-          for (final next in ['$key-2', '$key-3']) {
-            expect(await at.cellar.read(next), _secret);
-            expect((await at.cellar.head(next))!.encrypted, isFalse);
-            expect((await at.cellar.head(next))!.metadata, {'m': '1'});
-          }
-        }
-        expect(
-          (await at.cellar.list('')).map((info) => info.encrypted),
-          everyElement(isFalse),
-        );
-        // The record is the object's own: its size is the body's. Nothing is
-        // wrong with its content type and metadata, so nothing is told.
-        expect(stale(at.notices), isEmpty);
-      });
-    }
 
     test('many objects that 1.0.0 stored plain tell nothing, and many under an '
         'earlier record tell once', () async {

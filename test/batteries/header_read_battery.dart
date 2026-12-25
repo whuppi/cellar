@@ -54,5 +54,73 @@ void runHeaderReadBattery(String label, StorageBackend Function() make) {
       );
       expect(reads.count, 0);
     });
+
+    test('a listing looks at the bytes of an old object only when its record '
+        'names no size', () async {
+      final encryptor = FakeEncryptor();
+      final body = Uint8List.fromList(List.generate(200, (i) => i));
+      final cipher = await encryptor.encryptBytes(body, 'key');
+      final raw = make();
+      addTearDown(raw.dispose);
+      for (var i = 0; i < 100; i++) {
+        final sized = WriteOptions(
+          metadata: {'encrypted': 'true', 'originalSize': '${body.length}'},
+        );
+        await raw.write('honest$i', cipher, sized);
+        await raw.write('stored_plain$i', body, sized);
+        await raw.write(
+          'unsized$i',
+          cipher,
+          const WriteOptions(metadata: {'encrypted': 'true'}),
+        );
+      }
+      final reads = HeaderReads(raw, encryptor.headerSize);
+      final layer = EncryptedBackend(
+        inner: reads,
+        encryptor: encryptor,
+        keyResolver: const FixedKeyResolver('key'),
+      );
+      await layer.exists('honest0');
+      Future<int> cost(String prefix, {required bool encrypted}) async {
+        reads.count = 0;
+        final page = await layer.listPage(prefix, limit: 500, withInfo: true);
+        expect(page.entries, hasLength(100));
+        for (final entry in page.entries) {
+          expect(entry.info!.encrypted, encrypted, reason: entry.key);
+          expect(entry.info!.size, body.length, reason: entry.key);
+        }
+        return reads.count;
+      }
+
+      expect(await cost('honest', encrypted: true), 0);
+      expect(await cost('stored_plain', encrypted: false), 0);
+      expect(await cost('unsized', encrypted: true), 100);
+    });
+
+    test("in a store of this build the bare name is the application's "
+        'own', () async {
+      final encryptor = FakeEncryptor();
+      final body = Uint8List.fromList(utf8.encode('the secret text'));
+      final raw = make();
+      addTearDown(raw.dispose);
+      final reads = HeaderReads(raw, encryptor.headerSize);
+      final layer = EncryptedBackend(
+        inner: reads,
+        encryptor: encryptor,
+        keyResolver: const FixedKeyResolver('key'),
+      );
+      const own = {'encrypted': 'true', 'originalSize': '15'};
+      await layer.write(
+        'k',
+        body,
+        const WriteOptions(encrypt: false, metadata: own),
+      );
+      reads.count = 0;
+
+      expect((await layer.head('k'))!.metadata, own);
+      expect((await layer.head('k'))!.encrypted, isFalse);
+      expect(await layer.read('k'), body);
+      expect(reads.count, 0);
+    });
   });
 }

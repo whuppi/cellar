@@ -17,17 +17,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart'
-    show EncryptedBackend, FileSystemBackend;
+    show ChunkedBackend, FileSystemBackend, StorageBackend;
 
 import 'api_1/encryptor.dart';
-
-final class _OneKey implements EncryptionKeyResolver {
-  @override
-  Future<Object?> resolveKey(String storageKey) async => 'key';
-
-  @override
-  void clearCache() {}
-}
+import 'transfers.dart';
 
 /// The test encryptor, but an empty plaintext is a header and nothing more, as
 /// an application's own encryptor may write it.
@@ -147,68 +140,14 @@ base class _Cuts extends IOOverrides {
 
 Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
 
-/// Copies and moves encrypted objects of `main` into `other`, where 1.0.0 stores
-/// them unencrypted.
-Future<void> _transfer(Cellar cellar) async {
-  for (final key in ['copied', 'moved']) {
-    await cellar.write(
-      key,
-      _bytes('the secret text'),
-      encrypt: true,
-      contentType: 'a/b',
-      metadata: {'m': '1'},
-    );
-  }
-  await cellar.copyAcrossPartitions(
-    fromPartition: 'main',
-    fromKey: 'copied',
-    toPartition: 'other',
-    toKey: 'copied',
-  );
-  await cellar.moveAcrossPartitions(
-    fromPartition: 'main',
-    fromKey: 'moved',
-    toPartition: 'other',
-    toKey: 'moved',
-  );
-  for (final key in ['copied', 'moved']) {
-    final read = utf8.decode(await cellar.read(key, partition: 'other'));
-    final info = await cellar.head(key, partition: 'other');
-    print('$key: 1.0.0 reads "$read", ${info!.metadata}');
-  }
-  await cellar.close();
-}
-
 Future<void> main(List<String> args) async {
   final root = args[0];
   final act = args[1];
-  final encryption = CellarEncryption(
-    encryptor: const TestFileEncryptorV1(),
-    keyResolver: _OneKey(),
-    encryptByDefault: false,
-  );
-  if (act == 'transferDefaultOff') {
-    final cellar = Cellar(
-      name: 'app',
-      roots: StorageRoots(support: '$root/p', cache: '$root/c'),
-      partitions: const {'main': PartitionConfig(), 'other': PartitionConfig()},
-      defaultPartition: 'main',
-      encryption: encryption,
-    );
-    await cellar.open();
-    return _transfer(cellar);
-  }
-  if (act == 'transferNoLayer') {
-    final cellar = Cellar.withBackends({
-      'main': EncryptedBackend(
-        inner: FileSystemBackend('$root/p/app/main'),
-        encryptor: encryption.encryptor,
-        keyResolver: encryption.keyResolver,
-      ),
-      'other': FileSystemBackend('$root/p/app/other'),
-    }, defaultPartition: 'main');
-    await cellar.open();
-    return _transfer(cellar);
+  if (act.startsWith('transfer')) {
+    return makeTransfers((partition) {
+      final StorageBackend folder = FileSystemBackend('$root/p/app/$partition');
+      return act == 'transferChunked' ? ChunkedBackend(backing: folder) : folder;
+    }, layered: act == 'transferNoLayer');
   }
 
   Future<void> run() async {
@@ -221,7 +160,7 @@ Future<void> main(List<String> args) async {
         encryptor: act.endsWith('eaderAlone')
             ? _HeaderAlone()
             : const TestFileEncryptorV1(),
-        keyResolver: _OneKey(),
+        keyResolver: const OneKey(),
       ),
     );
     await cellar.open();

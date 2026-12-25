@@ -17,6 +17,7 @@ mkdir -p "$1/app/bin/api_1" "$1/app/bin/core" "$1/stores"
 out="$(cd "$1" && pwd)"
 
 cp "$here/states.dart.in" "$out/app/bin/states.dart"
+cp "$here/transfers.dart.in" "$out/app/bin/transfers.dart"
 cp "$here/../api_1/encryptor.dart.in" "$out/app/bin/api_1/encryptor.dart"
 cp "$here/../core/test_encryptor.dart" "$out/app/bin/core/"
 cat > "$out/app/pubspec.yaml" <<'YAML'
@@ -60,7 +61,7 @@ for act in emptyStream emptyStreamHeaderAlone; do
 done
 # Encrypted objects copied and moved into a partition that stores them plain:
 # the state is the partition `other`.
-for act in transferDefaultOff transferNoLayer; do
+for act in transferDefaultOff transferNoLayer transferChunked; do
   ./states "$stores/$act" "$act"
 done
 # An encrypted object that 1.0.0 writes into a store of today's code.
