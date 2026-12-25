@@ -99,8 +99,8 @@ void fsyncPath(String path, int Function() errno) {
 const List<int> barrierUnsupportedErrnos = [45, 22, 25];
 
 /// Flushes one descriptor with [how], calling [barrier], [full] or [plain]
-/// (each returns 0 on success); true when the flush succeeded. [errno] is read
-/// right after a failed barrier call.
+/// (each returns 0 on success). Returns null when the flush succeeded, else the
+/// message of the failure. [errno] is read right after a failed barrier call.
 ///
 /// A level is never weakened silently, with one exception: when the barrier
 /// call says the filesystem does not support it (a filesystem without the
@@ -109,25 +109,36 @@ const List<int> barrierUnsupportedErrnos = [45, 22, 25];
 /// that fails too. Any other barrier error is a failed flush, with no second
 /// call, since the kernel may have dropped the data. [UnixSync.fullFsync] has
 /// no fallback.
-bool syncDescriptor(
+String? syncDescriptor(
   UnixSync how, {
   required int Function() barrier,
   required int Function() full,
   required int Function() plain,
   required int Function() errno,
 }) => switch (how) {
-  UnixSync.fsync => plain() == 0,
+  UnixSync.fsync => plain() == 0 ? null : flushFailureMessage(how),
   UnixSync.barrierFsync =>
-    barrier() == 0 ||
-        (barrierUnsupportedErrnos.contains(errno()) && plain() == 0),
-  UnixSync.fullFsync => full() == 0,
+    barrier() == 0
+        ? null
+        : barrierUnsupportedErrnos.contains(errno())
+        ? (plain() == 0 ? null : barrierUnsupportedFsyncFailedMessage)
+        : flushFailureMessage(how),
+  UnixSync.fullFsync => full() == 0 ? null : flushFailureMessage(how),
 };
+
+/// The message of the barrier call's own failure, when the filesystem does not
+/// say it is unsupported: no fsync was made after it.
+const String barrierFailedMessage =
+    'fcntl(F_BARRIERFSYNC) failed; no fsync was tried after it';
+
+/// The message of an unsupported barrier whose fallback fsync failed too.
+const String barrierUnsupportedFsyncFailedMessage =
+    'fcntl(F_BARRIERFSYNC) is not supported here, and the fsync after it failed';
 
 /// The message of a flush that [syncDescriptor] reported as failed.
 String flushFailureMessage(UnixSync how) => switch (how) {
   UnixSync.fsync => 'fsync failed',
-  UnixSync.barrierFsync =>
-    'fcntl(F_BARRIERFSYNC) and the fsync after it failed',
+  UnixSync.barrierFsync => barrierFailedMessage,
   UnixSync.fullFsync =>
     'fcntl(F_FULLFSYNC) failed: the disk could not make the write '
         'durable to the strict level',

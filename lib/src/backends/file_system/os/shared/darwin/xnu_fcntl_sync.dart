@@ -24,14 +24,14 @@ void xnuSyncPath(String path, UnixSync how, int Function() errno) {
     final fd = openFd(native.cast<Char>(), openReadOnly);
     if (fd < 0) throw posixFailure('open failed', path, errno());
     try {
-      final flushed = syncDescriptor(
+      final failure = syncDescriptor(
         how,
         barrier: () => _fcntl(fd, xnuFcntlBarrierFsync, 0),
         full: () => _fcntl(fd, xnuFcntlFullFsync, 0),
         plain: () => fsyncFd(fd),
         errno: errno,
       );
-      if (!flushed) throw posixFailure(flushFailureMessage(how), path, errno());
+      if (failure != null) throw posixFailure(failure, path, errno());
     } finally {
       // A close error on a read-only descriptor says nothing about the data.
       closeFd(fd);

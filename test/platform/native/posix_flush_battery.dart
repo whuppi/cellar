@@ -22,7 +22,8 @@ class Calls {
   final int error;
   final List<String> made = [];
 
-  bool run(UnixSync how) => syncDescriptor(
+  /// The message of the failure, or null when the flush succeeded.
+  String? fail(UnixSync how) => syncDescriptor(
     how,
     barrier: () {
       made.add('barrier');
@@ -38,6 +39,8 @@ class Calls {
     },
     errno: () => error,
   );
+
+  bool run(UnixSync how) => fail(how) == null;
 }
 
 void registerPosixFlushTests() {
@@ -69,6 +72,34 @@ void registerPosixFlushTests() {
       },
     );
 
+    test('a barrier error that is not unsupported says no fsync was tried', () {
+      final message = Calls(barrier: -1, error: 5).fail(UnixSync.barrierFsync);
+      expect(
+        message,
+        allOf(
+          contains('F_BARRIERFSYNC'),
+          contains('no fsync was tried after it'),
+        ),
+      );
+      expect(message, isNot(contains('the fsync after it failed')));
+    });
+
+    test('an unsupported barrier whose fsync fails says the fsync failed', () {
+      final message = Calls(
+        barrier: -1,
+        plain: -1,
+        error: 45,
+      ).fail(UnixSync.barrierFsync);
+      expect(
+        message,
+        allOf(
+          contains('F_BARRIERFSYNC'),
+          contains('not supported'),
+          contains('the fsync after it failed'),
+        ),
+      );
+    });
+
     test('fails when the barrier and the fsync after it both fail', () {
       final calls = Calls(barrier: -1, plain: -1, error: 45);
       expect(calls.run(UnixSync.barrierFsync), isFalse);
@@ -91,7 +122,7 @@ void registerPosixFlushTests() {
 
     test('says the disk could not make the write durable to strict', () {
       expect(
-        flushFailureMessage(UnixSync.fullFsync),
+        Calls(full: -1).fail(UnixSync.fullFsync),
         allOf(contains('F_FULLFSYNC'), contains('strict level')),
       );
     });
