@@ -1051,9 +1051,10 @@ void _steering() {
       expect(changed, ['a', 'b', 'c', 'd']);
     });
 
-    test('an onEvicted that throws is reported with the key, and the pass '
-        'goes on', () async {
+    test('an onEvicted that throws goes to the zone once, and the pass goes '
+        'on', () async {
       final errors = <(String, String?)>[];
+      final heard = <Object>[];
       final probe = _Probe();
       final cellar = Cellar.withBackends(
         {'cache': probe},
@@ -1081,12 +1082,16 @@ void _steering() {
         }
       });
 
-      await cellar.runLifecycle();
+      await runZonedGuarded(
+        () => cellar.runLifecycle(),
+        (error, stack) => heard.add(error),
+      );
       await cellar.write('barrier', Uint8List(0));
       await marker.future.boundedStep(_wait, 'the announced changes arrive');
       await sub.cancel();
 
-      expect(errors, [('cache', _key(0)), ('cache', _key(1))]);
+      expect(errors, isEmpty);
+      expect(heard, hasLength(2));
       expect(probe.deleted, [_key(0), _key(1)]);
       expect(changed, [_key(0), _key(1)]);
     });
