@@ -22,6 +22,7 @@ import '../harness/heard_by_zone.dart';
 import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
+import '../harness/timeouts.dart';
 
 /// EncryptedBackend with the fake encryptor — pure, runs on every platform.
 /// A store whose every `head` reports the same size and time, with a new etag
@@ -86,6 +87,17 @@ Future<void> _cutToHeader(InMemoryBackend inner) async {
     Uint8List.sublistView(await inner.read('k'), 0, FakeEncryptor().headerSize),
     WriteOptions(metadata: stored.metadata),
   );
+}
+
+/// A store whose copies wait at [hold] before they copy anything.
+final class _HoldsCopy extends InMemoryBackend {
+  final Hold hold = Hold();
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) async {
+    await hold.arrive();
+    return super.copy(sourceKey, destKey);
+  }
 }
 
 /// A [FakeEncryptor] whose headers name [chunkSize].
@@ -1940,6 +1952,35 @@ void runEncryptedBattery() {
         expect(await inner.exists('dst'), isFalse);
       });
     });
+
+    test('an encrypted write of the source asked for during a copy waits for '
+        'it, so its bytes never land under a name with another key', () async {
+      final holding = _HoldsCopy();
+      final backend = EncryptedBackend(
+        inner: holding,
+        encryptor: FakeEncryptor(),
+        keyResolver: const MapKeyResolver({'src': 'one', 'dst': 'two'}),
+      );
+      final before = seqBytes(20);
+      final after = seqBytes(30);
+      await backend.write('src', before, const WriteOptions(encrypt: false));
+      final copying = backend.copy('src', 'dst');
+      await holding.hold.reached;
+      final writing = backend.write('src', after);
+      // Every step the write can take while the copy is held.
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      holding.hold.release();
+      await Future.wait([copying, writing]);
+      expect(await backend.read('dst'), before);
+      expect((await backend.head('dst'))!.encrypted, isFalse);
+      expect(await backend.read('src'), after);
+    });
+
+    test('a copy of a key onto itself ends', () async {
+      await enc.write('src', seqBytes(20));
+      await enc.copy('src', 'src');
+      expect(await enc.read('src'), seqBytes(20));
+    }, timeout: t(5));
 
     group('move key-resolution matrix', () {
       // A move renames the inner object when the object is not encrypted,

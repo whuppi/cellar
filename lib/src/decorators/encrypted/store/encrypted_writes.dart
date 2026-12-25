@@ -155,10 +155,12 @@ final class EncryptedWrites {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
     await _opening.refuseWrite(destKey);
-    await _queue.run(destKey, () => _copy(sourceKey, destKey));
+    // The source too: whether it is encrypted decides how it is copied, so no
+    // buffered write may change it in between.
+    await _queue.runAll([sourceKey, destKey], () => _copy(sourceKey, destKey));
   }
 
-  /// [copy], for a caller that holds [destKey]. Answers the etag of the source
+  /// [copy], for a caller that holds both keys. Answers the etag of the source
   /// it copied, or null when the copy was the inner backend's own. With
   /// [ageToKeep] a re-encrypted destination gets the age stamp it answers for
   /// the source, as a move does; a copy is a new object and carries none.
