@@ -42,10 +42,11 @@ const String _fCrc32 = 'crc32';
 /// Whether the record's parts are shared with another record.
 const String fShared = 'shared';
 
-/// The bytes a record keeps free for the fields of a later 2.x version. A store
-/// that has taken a record can never give it more room, so a later version
-/// cannot raise this.
-const int partRecordHeadroom = 64;
+/// The bytes a record keeps free for the fields of a later 2.x version: enough
+/// for a mark on the age stamp, a commit number and a SHA-256 together. A store
+/// that has taken a full record can never give it more room, so this number can
+/// never be raised.
+const int partRecordHeadroom = 256;
 
 final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 

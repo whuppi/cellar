@@ -64,6 +64,13 @@ abstract interface class PartHolds {
 abstract interface class PartStore {
   /// The largest value, in bytes, this store accepts for one record or one
   /// part. The engine never exceeds it.
+  ///
+  /// The content type and the metadata of an object are in its one record, and
+  /// each record keeps 256 bytes free for the fields of a later 2.x version. So
+  /// a store needs at least 545 bytes to take an object that has neither. Under
+  /// the encryption layer an object of 100 bytes needs 598, and each further
+  /// digit of the size needs one more. An object whose record does not fit is
+  /// refused with a `WriteError` before anything is stored.
   int get maxValueBytes;
 
   /// Whether the store checks the revision of a record in its own write and
