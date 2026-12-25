@@ -19,6 +19,7 @@ import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
@@ -609,7 +610,7 @@ void registerFileSystemEveryCallTests() {
             for (final error in [_denied, _full])
               ...await _problems(operation, error: error, opened: opened),
         ], isEmpty);
-      });
+      }, timeout: t(20));
     }
 
     test(

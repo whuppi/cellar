@@ -1,19 +1,18 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
-import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/contract/errors.dart';
 
-/// The error of a store that [os] could not open for a call on [key]: a
-/// [StorageFullError] when the system says the disk is full or over quota, else
-/// a [StoreOpenError] with the system's words.
+/// The error of a store that [error] kept from opening for a call on [key]: a
+/// [StorageFullError] when [isFull], the system's word that the disk is full or
+/// over quota, else a [StoreOpenError] with the system's words.
 StorageError openFailureOf(
-  FileSystemOs os,
   String key,
-  FileSystemException error,
-) {
-  if (os.isStoreFull(error)) return StorageFullError(key, cause: error);
+  FileSystemException error, {
+  required bool isFull,
+}) {
+  if (isFull) return StorageFullError(key, cause: error);
   // The text begins with the name of the exception's own class.
   final text = '$error';
   final named = text.indexOf(': ');
@@ -44,7 +43,10 @@ final class FailureMapping {
     try {
       return await body();
     } on FileSystemException catch (error, stack) {
-      Error.throwWithStackTrace(openFailureOf(_context.os, '', error), stack);
+      Error.throwWithStackTrace(
+        openFailureOf('', error, isFull: _context.os.isStoreFull(error)),
+        stack,
+      );
     }
   }
 

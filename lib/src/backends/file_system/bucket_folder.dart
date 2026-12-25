@@ -33,7 +33,10 @@ final class BucketFolders {
     try {
       return await os.folderExists(path);
     } on FileSystemException catch (error, stack) {
-      Error.throwWithStackTrace(openFailureOf(os, bucket, error), stack);
+      Error.throwWithStackTrace(
+        openFailureOf(bucket, error, isFull: os.isStoreFull(error)),
+        stack,
+      );
     }
   }
 

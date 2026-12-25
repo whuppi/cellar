@@ -197,7 +197,7 @@ final class IdbConnection with DisposeGuard {
   }
 
   /// The open connection, opening it first when it is closed, for a call on
-  /// [key]. A failure to open is what [openFailure] makes of it, for a read and
+  /// [key]. A failure to open is what [mapOpenFailure] makes of it, for a read and
   /// a write alike.
   Future<web.IDBDatabase> open(String key) async {
     checkNotDisposed();
@@ -323,7 +323,7 @@ final class IdbConnection with DisposeGuard {
   ) async {
     final completer = Completer<Object?>();
     var forbiddenInUpgrade = false;
-    StorageError failed(Object? failure) => openFailure(failure, key);
+    StorageError failed(Object? failure) => mapOpenFailure(key, failure);
     final web.IDBOpenDBRequest request;
     if (_repairing && version != null) await debugBeforeRepairOpen?.call();
     try {
@@ -510,7 +510,7 @@ final class IdbConnection with DisposeGuard {
       if (event.oldVersion != 0) return;
       request.transaction?.abort();
     }).toJS;
-    request.onsuccess = guarded(completer, (f) => openFailure(f, ''), (
+    request.onsuccess = guarded(completer, (f) => mapOpenFailure('', f), (
       web.Event _,
     ) {
       final db = request.result as web.IDBDatabase;
@@ -523,26 +523,6 @@ final class IdbConnection with DisposeGuard {
       if (!completer.isCompleted) completer.complete(null);
     }).toJS;
     return completer.future;
-  }
-
-  /// The error of an open for a call on [key] that the browser refused with
-  /// [failure]: a [StorageFullError] when it refused for lack of quota, else a
-  /// [StoreOpenError] carrying the browser's own name and message.
-  static StorageError openFailure(Object? failure, String key) {
-    final mapped = mapWriteFailure(key, failure);
-    if (mapped is StorageFullError) return mapped;
-    final name = jsErrorName(failure);
-    final message = failure != null && failure.isA<JSObject>()
-        ? jsErrorMessage(failure)
-        : null;
-    return StoreOpenError(
-      key: key,
-      causeName: name,
-      causeMessage: name == null && message == null
-          ? failure?.toString()
-          : message,
-      cause: mapped.cause,
-    );
   }
 
   /// Whether the mark forbids this build to change the store: its `writer` is
@@ -636,20 +616,10 @@ final class IdbConnection with DisposeGuard {
   Future<void> _checkFormatMark(web.IDBDatabase db, String key) async {
     try {
       await _readMark(db);
-    } on ReadError catch (error, stack) {
-      Error.throwWithStackTrace(
-        StoreOpenError(
-          key: key,
-          causeMessage: '${error.cause}',
-          cause: error.cause,
-        ),
-        stack,
-      );
     } catch (error, stack) {
+      // A StateError is the disposed backend's, not a failure of the store.
       Error.throwWithStackTrace(
-        error is StorageError || error is StateError
-            ? error
-            : openFailure(error, key),
+        error is StateError ? error : mapOpenFailure(key, error),
         stack,
       );
     }
