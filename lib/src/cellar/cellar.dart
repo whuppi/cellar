@@ -805,6 +805,13 @@ final class Cellar {
   /// meanwhile and refuses the copy (see [VolumeInUseError]) does not stop
   /// the rest, and one error names those that were not copied.
   ///
+  /// Inside one bucket two prefixes overlap when a target key is also a source
+  /// key, as in a copy of `a/` to `a/b/` where both `a/x` and `a/b/x` exist: the
+  /// call then throws an `ArgumentError` before anything is changed, since one
+  /// object would replace another that is still to be read. A copy of a prefix
+  /// onto itself, the same prefix in the same bucket, leaves every
+  /// object as it is and announces nothing on [changes].
+  ///
   /// An encrypted object stays encrypted, as [copy] says. The call stops at the
   /// first object it cannot carry, and the objects before it are done.
   Future<void> copyPrefix(
@@ -837,6 +844,13 @@ final class Cellar {
   /// cannot make that check. A volume
   /// that refuses (see [VolumeInUseError]) does not stop the rest, and one
   /// error names those that were not moved.
+  ///
+  /// Inside one bucket two prefixes overlap when a target key is also a source
+  /// key, as in a move of `a/` to `a/b/` where both `a/x` and `a/b/x` exist: the
+  /// call then throws an `ArgumentError` before anything is changed, since one
+  /// object would replace another that is still to be read. A move of a prefix
+  /// onto itself, the same prefix in the same bucket, leaves every
+  /// object as it is and announces nothing on [changes].
   ///
   /// Each object keeps its age.
   ///

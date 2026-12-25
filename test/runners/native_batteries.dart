@@ -389,6 +389,23 @@ void registerNativeBatteries() {
     partStoreBackend,
   );
   runMovePrefixBattery('InMemoryBackend', InMemoryBackend.new);
+  runBulkOverlapBattery('InMemoryBackend', InMemoryBackend.new);
+  runBulkOverlapBattery(
+    'a backend without a mover',
+    () => withoutMover(InMemoryBackend()),
+  );
+  runBulkOverlapBattery(
+    'PartStoreBackend over MemoryPartStore',
+    partStoreBackend,
+  );
+  runBulkOverlapBattery(
+    'EncryptedBackend over InMemoryBackend',
+    () => EncryptedBackend(
+      inner: InMemoryBackend(),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('k'),
+    ),
+  );
   runMovePrefixBattery(
     'PartStoreBackend over MemoryPartStore',
     partStoreBackend,

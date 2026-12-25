@@ -20,6 +20,7 @@ import 'package:test/test.dart';
 
 import '../../batteries/key_namespace_battery.dart';
 import '../../batteries/move_bucket_battery.dart';
+import '../../batteries/move_prefix_battery.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
@@ -240,6 +241,20 @@ void registerFileSystemKeyNamespaceTests() {
       ),
     );
 
+    runBulkOverlapBattery(
+      'FileSystemBackend',
+      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+    );
+    runBulkOverlapBattery(
+      'EncryptedBackend over FileSystemBackend',
+      () => tracked(
+        EncryptedBackend(
+          inner: tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('namespace-key'),
+        ),
+      ),
+    );
     runMoveBucketBattery(
       'FileSystemBackend',
       () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
