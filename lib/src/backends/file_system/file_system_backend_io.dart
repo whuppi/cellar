@@ -94,10 +94,11 @@ import 'package:meta/meta.dart';
 ///
 /// [materialize] makes a hard link of the object's file, or a copy with
 /// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one
-/// instance folder per backend object, one folder per handle, and the name that
-/// the key's last segment has on the disk. A delete or a write of the key does
-/// not wait for a program that reads the handle, and the handle keeps the bytes
-/// it had; `dispose` removes the link.
+/// instance folder per backend object, one folder per handle, and the key's last
+/// segment as the name. A segment that the store's name rule changes for more
+/// than its letter case (a device name, a dot at its end) keeps its stored name.
+/// A delete or a write of the key does not wait for a program that reads the
+/// handle, and the handle keeps the bytes it had; `dispose` removes the link.
 ///
 /// Each instance keeps its handles in a folder named by its owner. The [sweep]
 /// of another instance removes that folder, with its links, once the owner's
@@ -643,9 +644,8 @@ final class FileSystemBackend
     bool privateCopy = false,
   }) => _handles.materialize(key, decrypt: decrypt, privateCopy: privateCopy);
 
-  /// Makes a handle of [stream] in a new folder of the handles folder, with the
-  /// name that the key's last segment has on the disk. A stream that fails
-  /// leaves no file.
+  /// Makes a handle of [stream] in a new folder of the handles folder, named as
+  /// [materialize] names one. A stream that fails leaves no file.
   @override
   Future<MaterializedFile> materializeStream(
     Stream<List<int>> stream, {

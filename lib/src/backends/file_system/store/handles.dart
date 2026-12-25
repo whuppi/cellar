@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
-import 'package:cellar/src/backends/file_system/file_system_paths.dart'
-    show nameOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
@@ -18,7 +16,8 @@ import 'package:cellar/src/foundation/key_queue.dart';
 
 /// Hands out objects as files of their own.
 ///
-/// `handles/<owner>/<n>/<name>`, under the reserved folder: one folder per
+/// `handles/<owner>/<n>/<name>`, under the reserved folder, `<name>` being the
+/// key's last segment (see [StorePaths.handleNameOf]): one folder per
 /// backend object, one per handle, so a handle never names another's file.
 /// The folder of an instance is named by its owner and is removed by a sweep
 /// of another instance only when that owner is gone.
@@ -63,7 +62,7 @@ final class Handles {
           ? _opening.writing(key, _holdHandles)
           : _opening.reading(key, _holdHandles));
       final folder = '$_handleFolder/${_handleCounter++}';
-      final path = '$folder/${nameOf(file)}';
+      final path = '$folder/${_paths.handleNameOf(key)}';
       final MaterializedFile? handle;
       try {
         handle = privateCopy
@@ -123,7 +122,7 @@ final class Handles {
   ) async {
     live++;
     final folder = '$_handleFolder/${_handleCounter++}';
-    final path = '$folder/${nameOf(_paths.file(key))}';
+    final path = '$folder/${_paths.handleNameOf(key)}';
     try {
       await _holdHandles();
       try {
