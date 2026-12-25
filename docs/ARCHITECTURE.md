@@ -211,22 +211,23 @@ Each names the test, or says that none exists.
    by the "dispose" group of `dispose_law.dart` and
    `cellar_battery.dart`. What a caller must do after `dispose` is in
    [the guide](MIGRATION.md#behaviour-that-changes-without-a-compile-error).
-8. **No cryptography shipped.** Encryption is a seam: the app
-   implements `ObjectEncryptor` + `EncryptionKeyResolver`, and the
-   `EncryptedBackend` decorator applies them with streaming chunks and
-   per-chunk MACs. Encrypted files are self-describing (magic header);
-   identifying a file never consults external state. An encrypted streamed
-   write is one commit of the inner backend: its plaintext size is not known
-   until the stream ends, but follows from the stored length and the chunk
-   size, which the encryptor's header carries before the first byte is
-   stored, so that chunk size goes into the commit's metadata
-   (`cellar.encryptionChunkSize`) and `head` and `list` derive the size with
-   no byte read. An encryptor may choose its own chunk size: the stored one
-   is the header's. An object an older version stored (a size in
-   `originalSize`, or no size at all) is read as before. Held by
-   `test/batteries/encrypted_battery.dart` and
-   `test/batteries/encrypted_one_commit_battery.dart`, which run against a
-   fake encryptor from `test/harness/`.
+8. **The format is cellar's, the cipher is the application's.** The package
+   ships no cipher: an application gives a `CipherSuite` and a source of
+   `WrappingKeys`, and the `EncryptedBackend` decorator seals objects with
+   them. What a sealed object is, byte by byte, and what a read refuses is in
+   [The seal format](#the-seal-format) and nowhere else. The record says that
+   an object is sealed; the body has no mark of its own. A sealed write is one
+   commit of the inner backend, and `head` and `list` compute the plaintext
+   size from the stored length and the chunk size in the record, with no byte
+   read and no key. The cipher is tested when the layer opens, and one that
+   fails throws `StateError` before any object is read or written. An object
+   that 1.0.0 encrypted is read through the application's old
+   `ObjectEncryptor` and `EncryptionKeyResolver`, given as
+   `CellarEncryption.legacy`; the layer never writes that format, and any
+   change of such an object seals it. Held by
+   `test/batteries/seal_format_battery.dart`,
+   `test/batteries/sealed_objects_battery.dart` and
+   `test/batteries/sealed_layer_battery.dart`.
 9. **Operations on one key at the same time are safe on one machine for the
    filesystem, across every window and worker of the origin for IndexedDB in a
    secure context, and inside one process for everything else.** On the
@@ -252,8 +253,7 @@ Each names the test, or says that none exists.
    that has started sees one object from start to end, the one it started on,
    even when the key is overwritten or deleted meanwhile; a long fill never
    holds a key, since a stream being written takes no lock while it fills and
-   only the commit is serialised (the exceptions are a streamed write through
-   the encryption layer, which holds its key until its stream ends, and
+   only the commit is serialised (the exception is
    a `move`, which holds both keys from the read of its source
    to the end of its commit on the part-store engine (`part_changes.dart`), and from the re-read of its source to the end of its commit on IndexedDB (`object_transfers.dart`)); and `deletePrefix` while a write
    under it is filling leaves the key with no object or a whole one, the write
@@ -268,11 +268,11 @@ Each names the test, or says that none exists.
    stream: a streamed write that a prefix delete crosses ends as the inner
    backend's own streamed write
     does (over the part-store engine, with `WriteError`).
-   Encrypted reads see one object too: `readStream` and `read` consume one read
-   of the inner object and cut it into chunks themselves, and `readRange`, which
-   needs several inner calls, is checked against the inner head before and after
-   and starts over (at most four attempts, then `ReadError`) when the object
-   changed under it. Held by `test/batteries/key_queue_battery.dart` (the
+   Encrypted reads see one object too: a sealed object is opened with the keys
+   of the one grant its record holds, so a chunk of another version does not
+   open. When one does not, the record is read again: a read that has handed
+   out no byte starts over on the new version, four times at most, and any other
+   ends with `ReadError`. Held by `test/batteries/key_queue_battery.dart` (the
    per-key queue) and `test/batteries/same_key_battery.dart`, run over every
    stack, and, for the instances of one machine,
    `test/platform/native/file_system_two_instances_battery.dart`,
@@ -414,7 +414,8 @@ lib/
       part_store/                      ← a backend over any store that caps one value
     decorators/              ← wrap any backend
       chunked_upgrade/       ← the retired 1.0.0 chunk layout and its upgrade
-      encrypted/             ← transparent encryption and the two interfaces you bring
+      encrypted/             ← the encryption layer: sealed/ is the format, store/ the calls,
+                                format/ the state mark and the reader of 1.0.0's leftovers
       forwarding/            ← ForwardingBackend, the base for your own decorator
     cellar/                  ← the product: the facade, scopes, volumes, bucket forms
       default_backend/       ← what the plain Cellar() builds
@@ -461,9 +462,9 @@ Composition rules (inconsistencies are bugs):
 
 Decisions considered and rejected, kept so they aren't relitigated:
 hoisting `cellar/cellar.dart` up one level (it would collide with the
-   entrypoint `lib/cellar.dart`); moving the crypto interfaces to `contract/`
-(they're the encryption contract, not the storage contract — one
-folder is the entire seam); splitting `errors.dart` (the `StorageError`
+   entrypoint `lib/cellar.dart`); moving the cipher and key interfaces to
+`contract/` (they are what an application brings to encryption, not the
+storage contract, so they have `encryption/`); splitting `errors.dart` (the `StorageError`
 family is `abstract final` and must live in one library); a fixed `Shelf` enum instead of named
 buckets (carried two dimensions in one enum and froze the taxonomy —
 apps name their own buckets and migrate freely via `moveBucket`).
@@ -891,7 +892,9 @@ before it. 2.0.0 joins them: its sidecar has the mark `v` and names the size and
 the time of its body. A record describes its body when it names one of the size
 the body has. Every other record does not: there is no sidecar, it does not
 parse, it has no mark, or it names another size. The backend then answers an
-`UnboundObjectInfo`, and the encryption layer looks at the object's first bytes:
+`UnboundObjectInfo`. When the record has a seal entry, the entry stands, and the
+read proves it. For every other one the encryption layer looks at the object's
+first bytes:
 a header that the encryptor accepts means an encrypted object, anything else a
 plain one, whatever the record says. One record keeps its word: a marked one that
 says encrypted, over bytes with no header, since the bytes may be a cut
@@ -2207,7 +2210,7 @@ and identity), the encryption framing, and the place a volume holds. Adding a
 fifth is the user's decision. Native bodies are plain files and volumes are
 plain folders, so the things that can need a converter are the web body
 layout, the two record forms (which change by adding fields) and the
-encryption framing (which carries its own header). A reader is needed only when
+encryption framing (whose header is in the record). A reader is needed only when
 a **layout** changes; the rules below make every other change an absent field.
 
 ### The format rules
@@ -2220,7 +2223,7 @@ law for every converter.
 | F1 | Every record is a map of named fields; a binary form begins with a mark and a version byte. | `frozen: what lands on disk` (sidecar, part-store record, format marks), the IndexedDB objects row field-name pin, the format-rules guard |
 | F2 | Add only: a new field is optional and has a stated meaning when absent; a field's meaning and type never change; a name is never reused. | the F3 laws, the pinned stored names, the fixture lock |
 | F3 | Code that changes a record in place keeps the fields it does not know; a write over a key starts with none, a copy of an object starts with none, and a move carries the source's own (a format mark keeps `born` and its unknown fields). A field inside a sidecar's `body` goes with that identity: it is kept while the body's size and time are unchanged, and it goes with the old identity when they change. A `previous` entry keeps its fields while it is there, and `replaceMetadata`, a stamp and a move drop or replace the entry whole. A volume row keeps its fields through a copy too, since a volume is copied whole: a field of the row must be true of any byte copy of the volume. Tombstones are only written and deleted; no build reads a field of one. | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
-| F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the encryption header carries its sizes and chunk size |
+| F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the seal entry of an encrypted object carries its suite, its chunk size, its salt and the id of its wrapping key |
 | F5 | A new layout gets a new space; an old space is never written again, except to remove from it: the removal record (`cellar.removed`, written over a key's own old manifest), and a write of a key of an old reserved shape or of one that cannot move, which stay in the old layout. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
 | F6 | Cellar's own names live in a reserved space: the `cellar.` prefix for metadata, the `.cellar` reserved folder for files, the `reserved` IndexedDB store for rows that are not objects or parts. | the format-rules guard: reserved metadata names begin `cellar.` (or are the frozen 1.0.0 pair `encrypted`, `originalSize`) and are spelled only in `reserved_metadata.dart`; `reservedFolderName` is `.cellar`; the S3 guard keeps the names outside a reserved space closed |
 | F7 | A store carries a version number, its minor and `writer`, the lowest minor that may write, in one map. A build never lowers a mark's `minor`, a clear included; `writer` and `reader` may go down. | each mark is a JSON map: this build writes `v`, `born` and `minor`, and reads, obeys and carries `writer` and `reader`, which it never writes (`lib/src/format/mark_law.dart`), each stack's mark named by its spec file under `lib/src/format/specs/`: the filesystem format mark, the IndexedDB reserved `format` row, the encryption state mark, the part-store mark; the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
@@ -2770,20 +2773,22 @@ and deletes the source record in one transaction, and sweeps both old
 generations; a crash before that step leaves the source whole and an orphan
 generation that the sweep removes, and after it the destination only. In a
 part-store engine a move writes the destination record naming the same parts
-generation and deletes the source record, copying no part. A move that
-re-encrypts (two different keys) writes new bytes and takes a new
-`lastModified`; it keeps the object's age, as every move does.
+generation and deletes the source record, copying no part. A move of a
+sealed object is the same move, with a new grant in the record that it writes.
+A move that writes new bytes (an object that 1.0.0 encrypted, or a sealed one
+over a mover that cannot rewrite metadata) takes a new `lastModified`; it keeps
+the object's age, as every move does.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
 offers one, and copies then deletes the source when not; both go through the
 scope's error wrapper, and `Cellar.move` announces the same keys either way.
-A move that copies or re-encrypts gives the destination the source's age stamp;
+A move that copies or writes the object again gives the destination the source's age stamp;
 an object with no stamp ages from its store date, which new bytes do not keep,
 so the destination gets that date as its stamp. With a trusted source such an
 object has no age yet: after the move it ages from the first trusted time it is
 given, at the move or at a later pass, and never from its store date. The scope
 hands this rule to the encryption layer's mover (`AgeKeepingMover`), which knows
-when it re-encrypts and stamps in that commit, so no move reads a head for it.
+when it writes the object again and stamps in that commit, so no move reads a head for it.
 `ObjectMover`'s promise: afterwards the destination holds the object with its
 content type, metadata and last-modified time and the source holds none (a move
 writes no bytes, so the time the object was written stays, as it does for a
@@ -2792,17 +2797,17 @@ the destination or both, never neither, and never a destination that holds one
 object's bytes with another's metadata; a missing source throws
 `ObjectNotFoundError` naming it and changes nothing; the key rule of a write
 applies to the destination, and a refused move leaves the source as it was.
-`EncryptedBackend` moves by the keys its resolver gives, as `copy` decides:
-an object that is not encrypted and the same key on both sides are the inner
-backend's move, since the ciphertext does not depend on the storage key; a key
-that does not resolve, for one side or for both, throws
-`EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
-into the destination and then delete the source; that move writes new bytes,
-so it is the one move that takes a new `lastModified`. Held by the "the mover
+`EncryptedBackend` opens the source's grant, seals the data key again for the
+destination, and hands both to the inner mover in one commit
+(`MetadataRewritingMover`), so the body is never opened. A place with no wrapping
+key throws `EncryptionKeyMissingError`, and nothing moves. A `copy` writes the
+stored bytes beside a grant of its own in the same way. A plain object is the
+inner backend's move, and an object that 1.0.0 encrypted is sealed at the
+destination and then deleted at the source. Held by
+`test/batteries/sealed_transfers_battery.dart` and, for the promise above, by "the mover
    capability" group of `move_law.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
-result whether the stack renames or copies), the "move key-resolution matrix"
-group of `batteries/encrypted_battery.dart`, the "The mover" group of
+result whether the stack renames or copies), "The mover" group of
 `batteries/stack_battery.dart`, `batteries/move_time_battery.dart` (the time,
 the records left, over a part store on the VM and over IndexedDB, plain and
 encrypted, in Chrome), the "a move" group of
@@ -3437,7 +3442,9 @@ every constructor:
 - **`Cellar.withBackends({...})`** — ready-made backends per bucket
   (the low-level kit's entry; caller disposes what it provided). A folder
   of your own is a `FileSystemBackend` per bucket here, and an encrypted
-  bucket an `EncryptedBackend` with a `plaintextMaterializer` of its own.
+  bucket an `EncryptedBackend` with a `plaintextStore` of its own. With
+  `encryption:` here every bucket is `EncryptionMode.required`, since this
+  constructor takes no `BucketConfig`.
 
 Decorator application per constructor: `Cellar(name:)` and
 `Cellar.withBackends` apply only `EncryptedBackend` (when `encryption:` is
@@ -3452,7 +3459,7 @@ The structural model — two organizational concepts:
 
 - **Buckets** divide data by category. A bucket is a NAME with
   optional rules attached (`BucketConfig`: lifecycle, encryption
-  default, backup opt-out). Names match `[a-z][a-z0-9_]*`; `system_`
+  mode, backup opt-out). Names match `[a-z][a-z0-9_]*`; `system_`
   is reserved; validated at construction. Backends know nothing about
   buckets — the facade holds one `StorageScope` per bucket and
   routes by the optional `bucket:` parameter (present on every data
@@ -3925,7 +3932,7 @@ sizes above are Chrome's; the suite runs both paths in every browser. Held by
 The plaintext of an encrypted object never goes among its bucket's objects.
 `Cellar(name:, roots:)` gives each encrypted bucket on native a store of its own for it,
 `.cellar-plaintext/<bucket>/` under the cache root of `Cellar(name:, roots:)`
-(`<cache>/<name>/`), or under the `plaintextMaterializer` of an
+(`<cache>/<name>/`), or under the `plaintextStore` of an
 `EncryptedBackend` in `Cellar.withBackends`: a `FileSystemBackend` that asks the
 system to leave it out of a backup, and that the bucket's `list`, stored total
 and `bucketNames` never show. A decrypted handle is a file in that store's
@@ -3937,12 +3944,12 @@ later version of the object gets a handle of its own, and the fill checks the
 etag after it reads, so a write that landed in between starts the materialize
 again. Two instances on one folder each decrypt their own copy. Where an engine
 builds the encryption layer itself (`Cellar.withBackends`), the caller gives it
-a `plaintextMaterializer` of their own. Without one, the layer hands its
+a `plaintextStore` of their own. Without one, the layer hands its
 plaintext to the inner backend's `materializeStream`: the decrypted file is then
 in the bucket's own handles folder (`.cellar/handles/`), so a backup of the
 bucket's folder can hold it. After a crash, a decrypted file stays until the
 store it is in is opened again. A shared handle is given only to a caller for
-whom the resolver answers an encryption key. The layer's own hidden
+whom the application answers a wrapping key. The layer's own hidden
 mark (`.cellar-state-encrypted`, `lib/src/rules/key_validation.dart`) is left
 out of listings, stored totals and reports. A version 1.0.0 leftover in the
 bucket, a decrypted temp under the reserved marker with the source
@@ -4205,8 +4212,8 @@ IndexedDB) run in the rows of `checks.yml`.
 `package:cellar/testing.dart` ships the checks a backend of the
 application's own must pass: `StorageBackendConformance`,
 `ConditionsConformance`, `KeyLocksConformance`, `SameKeyConformance` and
-`IdentityConformance`; and the checks an encryptor of its own must pass,
-`ObjectEncryptorConformance`. Each is a list of
+`IdentityConformance`; and the checks a cipher of its own must pass,
+`CipherSuiteConformance`. Each is a list of
 `ContractCheck` (a name, an optional bound, a `run()`) and a `run()` that
 reports. A suite asserts nothing; the caller decides what to require, by the
 report or by one test per check.
