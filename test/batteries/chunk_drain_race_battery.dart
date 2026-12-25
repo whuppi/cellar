@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
@@ -477,6 +478,186 @@ void runChunkDrainRaceBattery() {
       timeout: t(30),
     );
   });
+
+  group('a streamed write that commits while the drain checks its copy', () {
+    final stores = <String, StorageBackend Function()>{
+      'a store in memory': InMemoryBackend.new,
+      'the part store': () => PartStoreBackend(store: MemoryPartStore()),
+    };
+    for (final MapEntry(key: name, value: makeStore) in stores.entries) {
+      for (final gap in CopyGap.values) {
+        test(
+          'over $name, ${gap.name}: the written object stays whole',
+          () async {
+            for (var round = 0; round < 30; round++) {
+              final old = InMemoryBackend();
+              await writeOldTwoChunks(old, 'k', 0);
+              final store = makeStore();
+              final current = GapStore(store, gap);
+              final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+              await chunkedBackendUpgradeDrained(up);
+              await current.openStream(up);
+
+              await up.capabilities.leftovers!.sweep();
+              await current.written;
+              Future<void> expectWritten(ChunkedBackendUpgrade seen) async {
+                expect(await seen.read('k'), GapStore.bytes);
+                final info = (await seen.head('k'))!;
+                expect(info.metadata, {'by': 'the user'});
+                expect(info.contentType, 'text/plain');
+              }
+
+              await expectWritten(up);
+              await up.dispose();
+
+              final reopened = ChunkedBackendUpgrade(
+                oldStore: old,
+                current: store,
+              );
+              await chunkedBackendUpgradeDrained(reopened);
+              await expectWritten(reopened);
+              await reopened.dispose();
+              expect(await keysOf(old), isEmpty);
+              expect(await keysOf(store), ['k']);
+            }
+          },
+          timeout: t(30),
+        );
+      }
+
+      test('over $name: a metadata change that names the old etag is refused '
+          'and leaves the written object', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'k', 0);
+        final current = GapStore(makeStore(), CopyGap.afterTheCopy);
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        await chunkedBackendUpgradeDrained(up);
+        final oldEtag = (await up.head('k'))!.etag;
+        await current.openStream(up);
+        await expectLater(
+          up.replaceMetadata('k', metadata: {'a': 'b'}, ifMatch: oldEtag),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        await current.written;
+        expect(await up.read('k'), GapStore.bytes);
+        expect((await up.head('k'))!.metadata, {'by': 'the user'});
+        await up.dispose();
+      }, timeout: t(30));
+
+      test('over $name: a second streamed write that names the old etag is '
+          'refused and leaves the written object', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'k', 0);
+        final current = GapStore(makeStore(), CopyGap.afterTheCopy);
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        await chunkedBackendUpgradeDrained(up);
+        final oldEtag = (await up.head('k'))!.etag;
+        await current.openStream(up);
+        await expectLater(
+          up.writeStream(
+            'k',
+            Stream.value([9]),
+            WriteOptions(ifMatch: oldEtag),
+          ),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        await current.written;
+        expect(await up.read('k'), GapStore.bytes);
+        await up.dispose();
+      }, timeout: t(30));
+    }
+  });
+}
+
+/// Where in the drain's move of a key a streamed write of it commits.
+enum CopyGap {
+  /// After the copy stands and before the drain looks at it.
+  afterTheCopy,
+
+  /// When the drain opens the copy to check its bytes.
+  atTheCheck,
+
+  /// After the check found a damaged copy and before the drain removes it.
+  beforeTheUndo,
+}
+
+/// A current store that has no room for the copy of an old object until
+/// [openStream], and then lets the opened stream commit at [gap], once.
+final class GapStore extends ForwardingBackend {
+  GapStore(super.inner, this.gap);
+
+  static final Uint8List bytes = Uint8List.fromList(
+    List.generate(40, (i) => i),
+  );
+
+  final CopyGap gap;
+  final StreamController<List<int>> _body = StreamController();
+  final Completer<void> _filling = Completer<void>();
+  final Completer<void> _committed = Completer<void>();
+  bool _full = true;
+  bool _copied = false;
+
+  /// The streamed write that [openStream] opened.
+  late final Future<void> written;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  /// Opens a streamed write of `k` beside the old object, which finds no room,
+  /// then makes room. [written] ends with the write.
+  Future<void> openStream(ChunkedBackendUpgrade up) async {
+    written = up.writeStream(
+      'k',
+      _body.stream,
+      const WriteOptions(
+        contentType: 'text/plain',
+        metadata: {'by': 'the user'},
+      ),
+    );
+    await _filling.future;
+    _full = false;
+  }
+
+  Future<void> _commitAt(CopyGap point) async {
+    if (point != gap || !_copied || _committed.isCompleted) return;
+    _body.add(bytes);
+    await _body.close();
+    await _committed.future;
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    if (options.metadata.containsKey('cellar.carriedEtag')) {
+      if (_full) throw StorageFullError(key, cause: 'a full store');
+      await inner.writeStream(
+        key,
+        gap == CopyGap.beforeTheUndo ? Stream.value([0]) : byteStream,
+        options,
+      );
+      _copied = true;
+      return _commitAt(CopyGap.afterTheCopy);
+    }
+    final isUsers = options.metadata.containsKey('by');
+    if (isUsers) _filling.complete();
+    await inner.writeStream(key, byteStream, options);
+    if (isUsers) _committed.complete();
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    await _commitAt(CopyGap.atTheCheck);
+    yield* inner.readStream(key);
+  }
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    await _commitAt(CopyGap.beforeTheUndo);
+    return inner.delete(key, ifMatch: ifMatch);
+  }
 }
 
 /// Two chunks, [1, 2] and [3, 4], and the manifest the 1.0.0 layer wrote for

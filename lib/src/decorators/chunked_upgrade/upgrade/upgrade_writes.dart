@@ -37,6 +37,16 @@ String? conditionIn(ObjectInfo? current, String? ifMatch) {
   return current.etag ?? ifMatch;
 }
 
+/// The etag in the store of the copy [copy] that a move made of the old object
+/// whose etag is [ifMatch]. Refuses when the key holds something else: a
+/// streamed write that landed after the move, or nothing.
+String? _etagOfMoved(String key, ObjectInfo? copy, String ifMatch) {
+  if (copy != null && copy.metadata[metaCarriedEtag] == ifMatch) {
+    return copy.etag;
+  }
+  throw PreconditionFailedError(key, expected: ifMatch, actual: copy?.etag);
+}
+
 /// The refusal of a key shaped like a record of the old chunk layout.
 InvalidKeyError _oldShapeError(String key) => InvalidKeyError(
   key,
@@ -263,11 +273,7 @@ final class UpgradeWrites {
       }
       if (moved) {
         if (ifMatch != null) {
-          final copy = await _current.head(key);
-          if (copy == null) {
-            throw PreconditionFailedError(key, expected: ifMatch);
-          }
-          ifMatch = copy.etag;
+          ifMatch = _etagOfMoved(key, await _current.head(key), ifMatch);
         }
       } else if (ifMatch != null) {
         ifMatch = null;
@@ -506,9 +512,7 @@ final class UpgradeWrites {
     // inside the lock, after our own move.
     String? storeIfMatch = condition;
     if (movedOld && ifMatch != null) {
-      final copy = await _current.head(key);
-      if (copy == null) throw PreconditionFailedError(key, expected: ifMatch);
-      storeIfMatch = copy.etag;
+      storeIfMatch = _etagOfMoved(key, await _current.head(key), ifMatch);
     }
     await _current.replaceMetadata(
       key,
