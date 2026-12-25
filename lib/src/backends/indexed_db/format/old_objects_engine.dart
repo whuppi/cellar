@@ -8,6 +8,8 @@ import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine_host.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_page.dart';
@@ -354,8 +356,10 @@ final class OldObjectsEngine {
   /// this store writes an object into an old space, so an old object can only
   /// stay or go. A drain passes the key by while the lease is held. A change of
   /// the key does not wait: it leaves the object's rows to the readers that hold
-  /// them (see [reapRemoved]). The read begins at [start].
-  Future<OldRead> openRead(String key, {int start = 0}) async {
+  /// them (see [reapRemoved]). The read is of every byte the object's rows hold.
+  /// With [from] it begins there, and ends at the size the record states, as a
+  /// range read of the older build did.
+  Future<OldRead> openRead(String key, {int? from}) async {
     final found = await _find(key);
     if (found == null) throw ObjectNotFoundError(key);
     final first = found.object;
@@ -366,22 +370,53 @@ final class OldObjectsEngine {
     await debugOldLeaseHeld?.call(key);
     final read = OldRead(
       first,
-      (from) => reader.body(db, first, start: from, end: first.size),
+      (start) => from == null
+          ? _skip(reader.body(db, first), start)
+          : reader.body(db, first, start: start, end: first.size),
       (body) => _checkedAgainst(reader, key, first, body),
       () async {
         await release();
         // A change under this read left the object's rows to it.
         await reapRemoved(key);
       },
+      from == null ? null : first.size,
     );
     try {
       await _sameRecord(reader, key, first);
-      await read.begin(start);
+      await read.begin(from ?? 0);
     } catch (error, stack) {
       await read.close();
       Error.throwWithStackTrace(error, stack);
     }
     return read;
+  }
+
+  /// [pieces] without their first [count] bytes.
+  static Stream<Uint8List> _skip(Stream<Uint8List> pieces, int count) async* {
+    var left = count;
+    await for (final piece in pieces) {
+      if (left >= piece.length) {
+        left -= piece.length;
+      } else {
+        yield left == 0 ? piece : Uint8List.sublistView(piece, left);
+        left = 0;
+      }
+    }
+  }
+
+  /// Every byte of the object held at [key].
+  Future<Uint8List> readWhole(String key) async {
+    final read = await openRead(key);
+    try {
+      final builder = BytesBuilder(copy: false);
+      while (true) {
+        final part = await read.part(builder.length, bodyPartSize);
+        if (part.isEmpty) return builder.takeBytes();
+        builder.add(part);
+      }
+    } finally {
+      await read.close();
+    }
   }
 
   /// Fails with [ObjectNotFoundError] unless the record at [key] is still the
@@ -426,7 +461,7 @@ final class OldObjectsEngine {
     required int start,
     required int length,
   }) async {
-    final read = await openRead(key, start: start);
+    final read = await openRead(key, from: start);
     try {
       return await read.part(start, length);
     } finally {
@@ -503,12 +538,6 @@ final class OldObjectsEngine {
         return OldMove.changed;
       }
       if (fill > 0) await flush();
-      if (size != first.size) {
-        throw CorruptedObjectError(
-          key,
-          cause: 'the chunks hold $size bytes, the manifest says ${first.size}',
-        );
-      }
       final readBack = await _host.readParts(
         key,
         token,
@@ -536,7 +565,7 @@ final class OldObjectsEngine {
               tx.put(
                 indexedDbObjectsStore,
                 _host.currentRecord(
-                  size: first.size,
+                  size: size,
                   contentType: first.contentType,
                   metadata: first.metadata,
                   writtenAt: first.writtenAt,

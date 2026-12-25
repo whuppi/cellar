@@ -436,11 +436,55 @@ void registerOldPageTests() {
           continue;
         }
         expect(utf8.decode(await cellar.read(key)), text, reason: key);
+        expect(
+          utf8.decode([
+            await for (final piece in cellar.readStream(key)) ...piece,
+          ]),
+          text,
+          reason: key,
+        );
+        await cellar.copy(key, 'copy');
+        expect(utf8.decode(await cellar.read('copy')), text, reason: key);
+        expect((await cellar.head('copy'))!.size, text.length, reason: key);
         expect((await cellar.head(key))!.metadata, {
           if (key == 'sizeText') 'owner': 'ada',
         }, reason: key);
+        // Once the object is moved, its record states its true size.
+        while (opened == 1 && (await cellar.head(key))!.size != text.length) {
+          await clockMovesOn(
+            const Duration(milliseconds: 50),
+            so: 'the drain moves the object',
+          );
+        }
       }
       await cellar.dispose();
+    }
+  }, timeout: t(60));
+
+  test('a keyPrefix that the 1.0.0 page took as it was given finds its objects '
+      'in today', () async {
+    final page = await _builtPage();
+    if (page.isEmpty) {
+      markTestSkipped(_notBuilt);
+      return;
+    }
+    for (final prefix in ['slash/', '.dot', 'two//parts']) {
+      final name = _nameFor('prefix');
+      final old = OldPageWorker.start(page);
+      addTearDown(old.terminate);
+      await old.open(name, keyPrefix: prefix);
+      await old.write('doc', 'under $prefix');
+      await old.close();
+      old.terminate();
+
+      final cellar = Cellar(name: name, keyPrefix: prefix, heldStoreWait: null);
+      addTearDown(cellar.dispose);
+      await cellar.open();
+      expect(await cellar.listKeys(''), ['doc'], reason: prefix);
+      expect(utf8.decode(await cellar.read('doc')), 'under $prefix');
+      await cellar.write('new', Uint8List(1));
+      await cellar.delete('doc');
+      expect(await cellar.listKeys(''), ['new'], reason: prefix);
     }
   }, timeout: t(60));
 }

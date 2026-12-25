@@ -205,7 +205,7 @@ final class ObjectReads {
           final info = found.old;
           if (rung != null && info != null) {
             try {
-              return await rung.readRange(key, start: 0, length: info.size);
+              return await rung.readWhole(key);
             } on ObjectNotFoundError {
               continue;
             }
@@ -249,9 +249,11 @@ final class ObjectReads {
             continue;
           }
           try {
-            for (var offset = 0; offset < info.size; offset += bodyPartSize) {
-              final length = min(bodyPartSize, info.size - offset);
-              yield await read.part(offset, length);
+            for (var offset = 0; ;) {
+              final bytes = await read.part(offset, bodyPartSize);
+              if (bytes.isEmpty) break;
+              offset += bytes.length;
+              yield bytes;
             }
           } finally {
             await read.close();
@@ -439,9 +441,7 @@ final class ObjectReads {
           if (!moved) {
             final Uint8List bytes;
             try {
-              bytes = info.size == 0
-                  ? Uint8List(0)
-                  : await rung.readRange(key, start: 0, length: info.size);
+              bytes = await rung.readWhole(key);
             } on ObjectNotFoundError {
               // Moved under the read: a new lookup finds it in the current
               // store.
