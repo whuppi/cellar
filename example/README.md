@@ -44,7 +44,7 @@ Ten sections, one per part of the tour:
 | **encrypt** | `CellarEncryption`, `ObjectEncryptor`, `EncryptionKeyResolver` | A toy cipher behind both seams: reads decrypt, bytes at rest are ciphertext, `encrypt: false` stays plain |
 | **materialize** | `materialize`, `MaterializedObject.dispose` | A real file path for code that cannot take Dart bytes |
 | **volume** | `Cellar.volumes`, `VolumeDirectory` | A space an engine rewrites in place; cellar makes, lists, sizes and deletes it, and no object listing sees it |
-| **backend** | `Cellar.withBackends`, `ChunkedBackend`, `FileSystemBackend` | A hand-built stack under a key prefix |
+| **backend** | `Cellar.withBackends`, `FileSystemBackend` | A hand-built stack under a key prefix |
 | **errors** | `ObjectNotFoundError`, `InvalidKeyError` | Typed errors from reads and key validation |
 
 ## One file on purpose
