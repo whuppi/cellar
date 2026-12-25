@@ -4,7 +4,7 @@
 /// in real Chrome; these never compile for a browser.
 library;
 
-import '../harness/volatile_file_system_battery.dart';
+import '../platform/native/volatile_fake_model_battery.dart';
 import '../platform/native/ask_law_battery.dart';
 import '../platform/native/bucket_folder_battery.dart';
 import '../platform/native/cellar_at_path_battery.dart';
