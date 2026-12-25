@@ -76,7 +76,7 @@ Each section covers one release that broke something, newest first; a release th
 2.0.0 renames the vocabulary to the object store's own words, changes two methods that a custom `ObjectEncryptor` implements, and changes what a failed read or write throws. Your stored data stays readable, except an object whose key names one of cellar's own files ([Keys](#keys)). On the filesystem the first open renames the files whose names hold a capital letter or are special to a system ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. These ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
-2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader`.
+2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader` and throws `InvalidHeaderError`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write whose metadata name begins `cellar.` throws.
@@ -201,6 +201,59 @@ Future<Uint8List> decryptChunk(
 ```
 
 **`ObjectEncryptor.parseHeader`** — It returns an `EncryptionHeader` instead of the record that 1.0.0's `parseHeader` returned. The record had five named fields, `chunkSize`, `originalSize`, `nonce`, `headerSize` and `chunkCount`, and `EncryptionHeader` has the same five. An encryptor of your own that declares the record as its return type no longer compiles: change the return type to `EncryptionHeader`, and keep the values. Code that only calls `parseHeader` and reads its fields needs no change.
+
+Bytes that are no header of your encryptor must now throw an `InvalidHeaderError`. 1.0.0 named no error type, so an encryptor could throw any. The compiler does not point at this:
+
+- **A listing** (`list`) did not call `parseHeader` in 1.0.0. Now it does, for an encrypted object that is stored without its size: 1.0.0 left one when the app stopped at the end of a streamed write. An `InvalidHeaderError` keeps the object in the listing. Any other error ends the listing, so one damaged object hides all the others.
+- **`head` and the reads** throw the error of your encryptor as it is, as they did in 1.0.0. `head` calls `parseHeader` only for an object that is stored without its size.
+- **A streamed write** did not call `parseHeader` in 1.0.0. Now it does, on the header that your encryptor has just made. Any error from it fails the write with a `WriteError`, which has your error in `cause`.
+
+Before:
+```dart before:parseHeader
+@override
+({
+  int chunkSize,
+  int originalSize,
+  Uint8List nonce,
+  int headerSize,
+  int chunkCount,
+}) parseHeader(Uint8List headerBytes) {
+  if (headerBytes.length < 32) {
+    throw const FormatException('not a header of my encryptor');
+  }
+  final fields = ByteData.sublistView(headerBytes);
+  final originalSize = fields.getUint32(8);
+  return (
+    chunkSize: fields.getUint32(4),
+    originalSize: originalSize,
+    nonce: Uint8List.sublistView(headerBytes, 16, 32),
+    headerSize: 32,
+    chunkCount: fields.getUint32(12),
+  );
+}
+```
+After:
+```dart after:parseHeader
+@override
+EncryptionHeader parseHeader(Uint8List headerBytes) {
+  if (headerBytes.length < 32) {
+    // parseHeader does not get the key name, so the error holds a placeholder.
+    throw const InvalidHeaderError(
+      '(unknown)',
+      cause: 'not a header of my encryptor',
+    );
+  }
+  final fields = ByteData.sublistView(headerBytes);
+  final originalSize = fields.getUint32(8);
+  return EncryptionHeader(
+    chunkSize: fields.getUint32(4),
+    originalSize: originalSize,
+    nonce: Uint8List.sublistView(headerBytes, 16, 32),
+    headerSize: 32,
+    chunkCount: fields.getUint32(12),
+  );
+}
+```
 
 ### Web write errors
 
