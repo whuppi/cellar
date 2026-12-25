@@ -2,9 +2,10 @@
 /// inner store's objects, at format major 2, minor 0.
 ///
 /// The layer's objects are the inner store's own (validated by that store's
-/// spec); its metadata names are fields of those objects, not names. The
-/// geometry codec is not in this spec: no code in
-/// `lib/` calls its encoder or its parser, so nothing it describes is written.
+/// spec); its metadata names are fields of those objects, not names. A sealed
+/// object's body, header, grant and run table are described in
+/// `docs/ARCHITECTURE.md`, "The seal format"; of these this spec holds the
+/// first 8 bytes of the header and the pattern of the seal entry.
 ///
 /// A rule for every later major: a later major that changes how a record says
 /// an object is encrypted also raises the major of the store's own format mark,
@@ -15,19 +16,24 @@ library;
 
 import 'package:cellar/src/format/spec_types.dart';
 
-/// The stored name of the encryption layer's marker on an object: `'true'` on an
-/// object it encrypts, `'false'` on a plain object whose caller metadata holds
-/// the bare name `encrypted`. An object without it is decided by the store's
-/// birth (see the 1.0.0 spec's names).
+/// The stored name of the encryption layer's marker on an object that is not
+/// sealed: `'true'` on one that 1.0.0 encrypted, once a cellar without
+/// encryption has changed its metadata, and `'false'` on a plain one whose
+/// caller metadata holds the bare name `encrypted`. An unsealed object without
+/// it is decided by the store's birth (see the 1.0.0 spec's names). A sealed
+/// object is one that has [sealName], and this build writes it no marker.
 const encryptedName = 'cellar.encrypted';
 
-/// The stored name of an encrypted object's plaintext size.
+/// The stored name of the plaintext size of an object that 1.0.0 encrypted,
+/// beside [encryptedName] `'true'`. A sealed object names no size.
 const originalSizeName = 'cellar.originalSize';
 
-/// The stored name of an encrypted streamed object's chunk size.
+/// The stored name of the chunk size of an encrypted object that is not sealed.
+/// It is read, and carried beside [encryptedName]; no build gives an object one.
 const encryptionChunkSizeName = 'cellar.encryptionChunkSize';
 
-/// The stored name of a sealed object's seal entry.
+/// The stored name of a sealed object's seal entry, the one name the layer
+/// writes on an object it encrypts.
 const sealName = 'cellar.enc.seal';
 
 /// The prefix of every name the encryption layer may add to an object.
@@ -58,8 +64,9 @@ const sealHead8Layout = BinaryLayout(
 /// The state mark `.cellar-state-encrypted`, as the encryption layer builds it.
 const encryptionStateMark2_0 = _stateMark;
 
-/// The three metadata names the encryption layer writes on an encrypted object,
-/// as the layer builds them. The caller's own names are not part of it.
+/// The metadata names the encryption layer reads and writes on an object: the
+/// seal entry on a sealed one, and the other three on one that is not sealed.
+/// The caller's own names are not part of it.
 const encryptedObjectMetadata2_0 = RecordSpec(
   'encrypted object metadata',
   fields: [
@@ -67,21 +74,21 @@ const encryptedObjectMetadata2_0 = RecordSpec(
       encryptedName,
       types: {JsonType.string},
       presence: Presence.optional,
-      absentMeans: 'the store decides: an object of a store born at 1.0.0 whose bare encrypted is true is encrypted',
+      absentMeans: 'the object is sealed, or the store decides: an object of a store born at 1.0.0 whose bare encrypted is true is encrypted',
       pattern: r'^(true|false)$',
     ),
     FieldSpec(
       originalSizeName,
       types: {JsonType.string},
       presence: Presence.optional,
-      absentMeans: 'a streamed object: the size follows from the stored length and the chunk size',
+      absentMeans: 'the size is not in the metadata: the header or the stored length gives it',
       pattern: r'^(0|[1-9][0-9]*)$',
     ),
     FieldSpec(
       encryptionChunkSizeName,
       types: {JsonType.string},
       presence: Presence.optional,
-      absentMeans: 'a buffered object, or a chunk size of 0',
+      absentMeans: 'the chunk size is not in the metadata: the header gives it',
       pattern: r'^[1-9][0-9]*$',
     ),
     FieldSpec(
