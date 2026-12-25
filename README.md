@@ -531,6 +531,19 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
 - The [example](https://pub.dev/packages/cellar/example) has a complete `ObjectEncryptor`. Its cipher is not secure. It only shows how the class works.
 
+**What encryption does not protect.** cellar encrypts the bytes of an object and nothing else. These limits matter when another person or program can read or change your stored files:
+
+- The key name, the content type, the metadata and the size are stored as plain text, and nothing detects a change of them. The size from `head` and `list` can then be wrong, and an object can read as empty.
+- A person can replace an encrypted object with plain bytes. `read` returns those bytes, with no error.
+- An encrypted object is not tied to its key name. If your resolver gives two objects the same encryption key, a person can put the encrypted bytes of one in the place of the other. `read` returns the wrong object, with no error.
+- A person can put back an older version of an object.
+
+If your app needs more:
+
+- Return a different encryption key for each object from your `EncryptionKeyResolver`. `resolveKey` gets the key name, so you can derive the encryption key from it and a secret. Then an object in the wrong place fails to decrypt, if your cipher authenticates each chunk with the key. The resolver does not get the bucket name, so this does not separate the same key name in two buckets.
+- Check that `(await cellar.head(key))?.encrypted` is true before you trust an object. It is false for plain bytes.
+- Put the facts that you must trust, such as the key name, the bucket, the size and a version number, inside the bytes that you write. Compare them after the read. To find an older version, keep the newest version number in a place that the other person cannot change.
+
 ### Give other code a file path or a URL
 
 Some code cannot take Dart bytes. It needs a file path or a URL: a native library, a plugin, a browser element with a `src`. Call `materialize` to get one.
