@@ -51,7 +51,7 @@ final class IndexedDbBackend
         LeftoverSweeper,
         StoreClearer {
   /// Throws [UnsupportedError]: IndexedDB requires a browser.
-  IndexedDbBackend({
+  factory IndexedDbBackend({
     required String databaseName,
     Durability durability = Durability.relaxed,
     bool checksum = false,

@@ -107,8 +107,7 @@ Future<List<String>> _reservedDatabaseNames(String name) async {
       final names = <String>[];
       for (final value in (request.result! as JSArray<JSAny?>).toDart) {
         final record = value.dartify();
-        if (record is Map<Object?, Object?> &&
-            record['name'] is String) {
+        if (record is Map<Object?, Object?> && record['name'] is String) {
           names.add(record['name'] as String);
         }
       }

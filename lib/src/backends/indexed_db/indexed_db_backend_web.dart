@@ -151,9 +151,9 @@ final class IndexedDbBackend
       await _raw.ensureOlder();
       await _volumes.sweepTombstones(deletionNow: deletionNow);
       await _raw.sweepGenerations();
-    } on IncompatibleStoreError catch (error) {
+    } on IncompatibleStoreError catch (error, stack) {
       // A mark that forbids changes skips the sweep in silence.
-      if (!error.readable) rethrow;
+      if (!error.readable) Error.throwWithStackTrace(error, stack);
     }
   }
 

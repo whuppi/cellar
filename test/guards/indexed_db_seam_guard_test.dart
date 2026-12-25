@@ -8,17 +8,19 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 const _web = 'lib/src/backends/indexed_db/indexed_db_backend_web.dart';
-const _unsupported = 'lib/src/backends/indexed_db/indexed_db_backend_unsupported.dart';
+const _unsupported =
+    'lib/src/backends/indexed_db/indexed_db_backend_unsupported.dart';
 
 /// The text of the public constructor of [path]: from `IndexedDbBackend({` to
 /// the `}) :` or `}) {` that closes its parameters, whichever comes first.
 String _publicConstructor(String path) {
   final text = File(path).readAsStringSync();
-  final start = text.indexOf('  IndexedDbBackend({');
+  final start = text.indexOf('IndexedDbBackend({');
   expect(start, isNot(-1), reason: '$path has no public constructor');
   final ends = [
     text.indexOf('}) :', start),
     text.indexOf('}) {', start),
+    text.indexOf('}) =>', start),
   ].where((at) => at != -1);
   expect(ends, isNotEmpty, reason: '$path: the constructor does not close');
   return text.substring(start, ends.reduce((a, b) => a < b ? a : b));

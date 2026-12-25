@@ -76,20 +76,23 @@ void registerIndexedDbRowPartsTests() {
       expect(await backend.read('k'), orderedEquals(bytes));
     });
 
-    test('a row whose lease differs from its generation is corrupted', () async {
-      final name = 'cellar_row_lease_${_databases++}';
-      final backend = IndexedDbBackend(databaseName: name);
-      addTearDown(backend.dispose);
-      await backend.write('k', Uint8List.fromList([1, 2, 3]));
+    test(
+      'a row whose lease differs from its generation is corrupted',
+      () async {
+        final name = 'cellar_row_lease_${_databases++}';
+        final backend = IndexedDbBackend(databaseName: name);
+        addTearDown(backend.dispose);
+        await backend.write('k', Uint8List.fromList([1, 2, 3]));
 
-      final record = (await rawObjectRecord(name, 'k'))!;
-      record['lease'] = 'not-the-generation';
-      await rawPut(name, 'objects', 'k'.toJS, record.jsify() as JSObject);
+        final record = (await rawObjectRecord(name, 'k'))!;
+        record['lease'] = 'not-the-generation';
+        await rawPut(name, 'objects', 'k'.toJS, record.jsify() as JSObject);
 
-      await expectLater(
-        backend.read('k'),
-        throwsA(isA<CorruptedObjectError>()),
-      );
-    });
+        await expectLater(
+          backend.read('k'),
+          throwsA(isA<CorruptedObjectError>()),
+        );
+      },
+    );
   });
 }

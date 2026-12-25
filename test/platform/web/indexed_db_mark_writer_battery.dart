@@ -37,10 +37,9 @@ Future<void> _raiseMark(String name, int version, Object mark) async {
   final opened = Completer<void>();
   final request = web.window.indexedDB.open(name, version);
   request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
-    request.transaction!.objectStore('reserved').put(
-      (mark as Map<String, Object?>).jsify(),
-      'format'.toJS,
-    );
+    request.transaction!
+        .objectStore('reserved')
+        .put((mark as Map<String, Object?>).jsify(), 'format'.toJS);
   }.toJS;
   request.onsuccess = (web.Event event) {
     (request.result as web.IDBDatabase).close();
@@ -68,10 +67,9 @@ Future<void> _makeStores(
     for (final store in stores) {
       db.createObjectStore(store);
     }
-    request.transaction!.objectStore('reserved').put(
-      mark.jsify(),
-      'format'.toJS,
-    );
+    request.transaction!
+        .objectStore('reserved')
+        .put(mark.jsify(), 'format'.toJS);
   }.toJS;
   request.onsuccess = (web.Event event) {
     (request.result as web.IDBDatabase).close();
@@ -104,10 +102,7 @@ _mutations = {
   'deletePrefix': (b, n) => b.deletePrefix('k'),
   'copy': (b, n) => b.copy('k', 'k_copy'),
   'move': (b, n) => b.capabilities.mover!.move('k', 'k_moved'),
-  'replaceMetadata': (b, n) => b.replaceMetadata(
-    'k',
-    metadata: {'a': 'b'},
-  ),
+  'replaceMetadata': (b, n) => b.replaceMetadata('k', metadata: {'a': 'b'}),
   'age stamp': (b, n) async {
     final head = (await b.head('k'))!;
     await b.capabilities.ageStamps!.stamp(
@@ -121,16 +116,10 @@ _mutations = {
     await b.capabilities.volumes!.create('v1');
   },
   'volume delete': (b, n) => b.capabilities.volumes!.delete('v0'),
-  'volume copy': (b, n) => b.capabilities.volumes!.copyTo(
-    'v0',
-    b.capabilities.volumes!,
-    'v0_copy',
-  ),
-  'volume move': (b, n) => b.capabilities.volumes!.moveTo(
-    'v0',
-    b.capabilities.volumes!,
-    'v0_moved',
-  ),
+  'volume copy': (b, n) =>
+      b.capabilities.volumes!.copyTo('v0', b.capabilities.volumes!, 'v0_copy'),
+  'volume move': (b, n) =>
+      b.capabilities.volumes!.moveTo('v0', b.capabilities.volumes!, 'v0_moved'),
 };
 
 /// Seeds a database: an object `k` with a stamp, and a volume `v0`.
@@ -152,9 +141,7 @@ void registerIndexedDbMarkWriterTests() {
     setUpAll(loadOldStores);
     for (final entry in _mutations.entries) {
       test('${entry.key} throws readable and changes no store', () async {
-        final name = await _seededAndRaised(
-          'cellar_mark_gate_${_databases++}',
-        );
+        final name = await _seededAndRaised('cellar_mark_gate_${_databases++}');
         final before = await _dumpOf(name);
         final backend = IndexedDbBackend(databaseName: name);
         addTearDown(backend.dispose);
@@ -204,46 +191,49 @@ void registerIndexedDbMarkWriterTests() {
       );
     });
 
-    test('a mark raised to writer between a repair\'s look and its upgrade '
-        'aborts the upgrade: nothing is repaired, and the tab reads only', () async {
-      final name = 'cellar_mark_race_${_databases++}';
-      await _makeStores(
-        name,
-        databaseVersionOf(indexedDbSchemaVersion),
-        ['objects', 'reserved'],
-        {'v': 2, 'born': 2, 'minor': 0},
-      );
-      late Uint8List before;
-      debugBeforeRepairOpen = () async {
-        await rawPut(
+    test(
+      'a mark raised to writer between a repair\'s look and its upgrade '
+      'aborts the upgrade: nothing is repaired, and the tab reads only',
+      () async {
+        final name = 'cellar_mark_race_${_databases++}';
+        await _makeStores(
           name,
-          'reserved',
-          'format'.toJS,
-          {'v': 2, 'born': 2, 'minor': 0, 'writer': 1}.jsify()!,
+          databaseVersionOf(indexedDbSchemaVersion),
+          ['objects', 'reserved'],
+          {'v': 2, 'born': 2, 'minor': 0},
         );
-        before = await _dumpOf(name);
-      };
-      addTearDown(() => debugBeforeRepairOpen = null);
+        late Uint8List before;
+        debugBeforeRepairOpen = () async {
+          await rawPut(
+            name,
+            'reserved',
+            'format'.toJS,
+            {'v': 2, 'born': 2, 'minor': 0, 'writer': 1}.jsify()!,
+          );
+          before = await _dumpOf(name);
+        };
+        addTearDown(() => debugBeforeRepairOpen = null);
 
-      final backend = IndexedDbBackend(databaseName: name);
-      addTearDown(backend.dispose);
-      expect(await backend.exists('k'), isFalse);
-      expect(
-        backend.capabilities.storeAccess!.access,
-        StoreAccess.readOnlyByNewerBuild,
-      );
-      await expectLater(
-        backend.write('k', Uint8List.fromList([9])),
-        throwsA(
-          isA<IncompatibleStoreError>().having(
-            (error) => error.readable,
-            'readable',
-            isTrue,
+        final backend = IndexedDbBackend(databaseName: name);
+        addTearDown(backend.dispose);
+        expect(await backend.exists('k'), isFalse);
+        expect(
+          backend.capabilities.storeAccess!.access,
+          StoreAccess.readOnlyByNewerBuild,
+        );
+        await expectLater(
+          backend.write('k', Uint8List.fromList([9])),
+          throwsA(
+            isA<IncompatibleStoreError>().having(
+              (error) => error.readable,
+              'readable',
+              isTrue,
+            ),
           ),
-        ),
-      );
-      expect(await _dumpOf(name), orderedEquals(before));
-    });
+        );
+        expect(await _dumpOf(name), orderedEquals(before));
+      },
+    );
 
     test('the background sweep throws nothing and changes no store', () async {
       final name = await _seededAndRaised('cellar_mark_sweep_${_databases++}');
@@ -256,8 +246,7 @@ void registerIndexedDbMarkWriterTests() {
     });
 
     test('a 1.0.0 store opened by a 2.x build, then raised to writer above: '
-        'its old objects read, and the drain and the rungs skip in silence',
-        () async {
+        'its old objects read, and the drain and the rungs skip in silence', () async {
       final name = 'cellar_mark_drain_${_databases++}';
       await loadStoreFixture(name, defaultStackStore);
 
@@ -362,33 +351,30 @@ void registerIndexedDbMarkWriterTests() {
       },
     );
 
-    test(
-      'a mark whose writer is above this build, found at open, reads and '
-      'changes nothing',
-      () async {
-        final name = 'cellar_mark_writer_${_databases++}';
-        final seed = IndexedDbBackend(databaseName: name);
-        await seed.write('k', Uint8List.fromList([1, 2, 3]));
-        await seed.dispose();
+    test('a mark whose writer is above this build, found at open, reads and '
+        'changes nothing', () async {
+      final name = 'cellar_mark_writer_${_databases++}';
+      final seed = IndexedDbBackend(databaseName: name);
+      await seed.write('k', Uint8List.fromList([1, 2, 3]));
+      await seed.dispose();
 
-        final raised = (await _markOf(name))..['writer'] = 1;
-        await rawPut(name, 'reserved', 'format'.toJS, raised.jsify()!);
+      final raised = (await _markOf(name))..['writer'] = 1;
+      await rawPut(name, 'reserved', 'format'.toJS, raised.jsify()!);
 
-        final backend = IndexedDbBackend(databaseName: name);
-        addTearDown(backend.dispose);
-        expect(await backend.read('k'), orderedEquals([1, 2, 3]));
-        await expectLater(
-          backend.write('k2', Uint8List.fromList([9])),
-          throwsA(
-            isA<IncompatibleStoreError>().having(
-              (error) => error.readable,
-              'readable',
-              isTrue,
-            ),
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      expect(await backend.read('k'), orderedEquals([1, 2, 3]));
+      await expectLater(
+        backend.write('k2', Uint8List.fromList([9])),
+        throwsA(
+          isA<IncompatibleStoreError>().having(
+            (error) => error.readable,
+            'readable',
+            isTrue,
           ),
-        );
-        expect(await backend.head('k2'), isNull);
-      },
-    );
+        ),
+      );
+      expect(await backend.head('k2'), isNull);
+    });
   });
 }

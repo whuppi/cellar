@@ -20,8 +20,11 @@ web.IDBOpenDBRequest deleteDatabaseOf(MayChange leave, String name) =>
 /// Opens the database [name] at [version]. A [MayChange] is the rule of its
 /// store; null is for the connection alone, after it has read the mark and
 /// found nothing that forbids the upgrade.
-web.IDBOpenDBRequest openAtVersion(MayChange? leave, String name, int version) =>
-    indexedDb.open(name, version);
+web.IDBOpenDBRequest openAtVersion(
+  MayChange? leave,
+  String name,
+  int version,
+) => indexedDb.open(name, version);
 
 /// Runs [body] in one read-write transaction of [leave]'s database and completes
 /// when it has committed.

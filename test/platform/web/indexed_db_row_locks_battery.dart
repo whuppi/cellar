@@ -5,7 +5,11 @@
 library;
 
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
-    show copyLockName, generationLockName, handleLockName, heldLockName,
+    show
+        copyLockName,
+        generationLockName,
+        handleLockName,
+        heldLockName,
         keyLockName;
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart'
     show newIncarnation;
@@ -45,14 +49,8 @@ void registerIndexedDbRowLocksTests() {
     test('a database name with ! and a space is encoded as '
         'Uri.encodeComponent encodes it', () {
       expect(heldLockName(_database), 'cellar held a!b%20c');
-      expect(
-        handleLockName(_database, 'i1'),
-        'cellar h a!b%20c i1',
-      );
-      expect(
-        generationLockName(_database, 'g1'),
-        'cellar-gen:a!b%20c:g1',
-      );
+      expect(handleLockName(_database, 'i1'), 'cellar h a!b%20c i1');
+      expect(generationLockName(_database, 'g1'), 'cellar-gen:a!b%20c:g1');
     });
 
     test('every shape the spec lists is taken in the modes the call sites '

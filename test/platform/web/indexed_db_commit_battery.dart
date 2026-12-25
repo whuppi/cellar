@@ -1048,25 +1048,28 @@ void runIndexedDbCommitBattery() {
         ]);
       });
 
-      test('copy of a volume reads every store in one read-only transaction', () async {
-        final volumes = backend.capabilities.volumes!;
-        final source = await volumes.create('db/src') as VolumeIndexedDb;
-        await _addStoreWithRows(source.databaseName, 'second');
-        final opened = _recordTransactions();
+      test(
+        'copy of a volume reads every store in one read-only transaction',
+        () async {
+          final volumes = backend.capabilities.volumes!;
+          final source = await volumes.create('db/src') as VolumeIndexedDb;
+          await _addStoreWithRows(source.databaseName, 'second');
+          final opened = _recordTransactions();
 
-        await volumes.copyTo('db/src', volumes, 'db/dst');
+          await volumes.copyTo('db/src', volumes, 'db/dst');
 
-        expect(
-          opened.where(
-            (t) =>
-                t.mode == 'readonly' &&
-                t.stores.contains('second') &&
-                t.stores.length == 1,
-          ),
-          isEmpty,
-          reason: 'a store read on its own: the copy is not one snapshot',
-        );
-      });
+          expect(
+            opened.where(
+              (t) =>
+                  t.mode == 'readonly' &&
+                  t.stores.contains('second') &&
+                  t.stores.length == 1,
+            ),
+            isEmpty,
+            reason: 'a store read on its own: the copy is not one snapshot',
+          );
+        },
+      );
 
       test(
         'replaceMetadata opens one read-write transaction and no other',

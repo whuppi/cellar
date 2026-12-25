@@ -33,10 +33,7 @@ Future<void> _laterBuildWrites(
   request.onupgradeneeded = ((web.Event _) {
     final db = request.result as web.IDBDatabase;
     db.createObjectStore(store);
-    request.transaction!.objectStore('reserved').put(
-      value.toJS,
-      key.toJS,
-    );
+    request.transaction!.objectStore('reserved').put(value.toJS, key.toJS);
   }).toJS;
   request.onsuccess = ((web.Event _) {
     (request.result as web.IDBDatabase).close();

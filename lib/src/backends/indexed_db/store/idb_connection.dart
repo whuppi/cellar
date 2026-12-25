@@ -361,13 +361,16 @@ final class IdbConnection with DisposeGuard {
         // A database made here holds no mark yet: the mark is written by the
         // upgrade itself, so no later instance has to guess its `born`.
         if (event.oldVersion == 0) {
-          request.transaction!.objectStore(indexedDbReservedStore).put(
-            encodeIndexedDbFormatMark(
-              born: indexedDbFormatVersion,
-              minor: indexedDbMarkMinor(0),
-            ).jsify()! as JSObject,
-            indexedDbFormatKey.toJS,
-          );
+          request.transaction!
+              .objectStore(indexedDbReservedStore)
+              .put(
+                encodeIndexedDbFormatMark(
+                      born: indexedDbFormatVersion,
+                      minor: indexedDbMarkMinor(0),
+                    ).jsify()!
+                    as JSObject,
+                indexedDbFormatKey.toJS,
+              );
         }
       },
       // A step that failed leaves the schema half built: the upgrade must not
@@ -422,9 +425,9 @@ final class IdbConnection with DisposeGuard {
     if (!db.objectStoreNames.contains(indexedDbReservedStore)) return false;
     try {
       await _checkFormatMark(db);
-    } catch (error) {
+    } catch (error, stack) {
       connectionClosed(db);
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
     return _writeForbidden;
   }
@@ -555,9 +558,9 @@ final class IdbConnection with DisposeGuard {
   }) async {
     try {
       return await mayChange(failed: failed);
-    } on IncompatibleStoreError catch (error) {
+    } on IncompatibleStoreError catch (error, stack) {
       if (error.readable) return null;
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
   }
 

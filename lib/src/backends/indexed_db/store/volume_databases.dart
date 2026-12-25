@@ -128,7 +128,9 @@ Future<void> copyVolumeDb(
       final read = _readSchema(from);
       if (read.stores.isNotEmpty) {
         records.addAll(
-          await _readAllStores(from, [for (final s in read.stores) s.name], sourceKey),
+          await _readAllStores(from, [
+            for (final s in read.stores) s.name,
+          ], sourceKey),
         );
       }
       return read;
@@ -272,7 +274,11 @@ Future<Map<String, List<_StoredRecord>>> _readAllStores(
   List<String> storeNames,
   String key,
 ) {
-  final tx = transactionOn(db, [for (final s in storeNames) s.toJS].toJS, 'readonly');
+  final tx = transactionOn(
+    db,
+    [for (final s in storeNames) s.toJS].toJS,
+    'readonly',
+  );
   final out = <String, List<_StoredRecord>>{};
   final completer = Completer<Map<String, List<_StoredRecord>>>();
   StorageError failed(Object? failure) => mapReadFailure(key, failure);

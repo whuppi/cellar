@@ -146,9 +146,8 @@ class IndexedDbStore
   late final VolumeRegistry _registry;
 
   /// The yes to change this bucket's store, or its mark's refusal.
-  Future<MayChange> mayChange(
-    StorageError Function(Object? failure) failed,
-  ) => _connection.mayChange(failed: failed);
+  Future<MayChange> mayChange(StorageError Function(Object? failure) failed) =>
+      _connection.mayChange(failed: failed);
 
   /// [mayChange] for background work: null, in silence, when the mark forbids.
   Future<MayChange?> mayChangeOrNull(

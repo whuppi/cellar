@@ -23,8 +23,8 @@ void registerIndexedDbRowKeptTests() {
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       await backend.write('k', Uint8List.fromList([1, 2, 3]));
-      final generation = (await rawObjectRecord(name, 'k'))!['generation']!
-          as String;
+      final generation =
+          (await rawObjectRecord(name, 'k'))!['generation']! as String;
       await rawDelete(name, 'objects', 'k'.toJS);
 
       await rawPut(name, 'reserved', 'kept/$generation'.toJS, 'x'.toJS);
