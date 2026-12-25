@@ -476,14 +476,18 @@ BROWSER ?= chrome
 
 # VARIANT picks the runner: `normal` is every battery as it is; `no-writable-files`
 # runs them in a page whose file handles have no `createWritable`, the path
-# Safari before 26 takes. Its rows of the support file pass it as VARIANT.
+# Safari before 26 takes; `no-blob-put` runs its own battery in a page whose
+# `IDBObjectStore.put` refuses a Blob value. Its rows of the support file pass
+# it as VARIANT.
 VARIANT ?= normal
 ifeq ($(VARIANT),normal)
 WEB_RUNNER := test/runners/web_runner_test.dart
 else ifeq ($(VARIANT),no-writable-files)
 WEB_RUNNER := test/runners/web_no_writable_runner_test.dart
+else ifeq ($(VARIANT),no-blob-put)
+WEB_RUNNER := test/runners/web_no_blob_put_runner_test.dart
 else
-$(error VARIANT must be normal or no-writable-files, not $(VARIANT))
+$(error VARIANT must be normal, no-writable-files or no-blob-put, not $(VARIANT))
 endif
 
 # COMPILER picks what the suite compiles to: js (the default, what every row ran
