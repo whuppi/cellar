@@ -260,7 +260,10 @@ void registerVolatileFileSystemTests() {
           reason: 'exactly one of the two names exists in $names',
         );
       }
-      expect(states, hasLength(2 * 3));
+      // Two names; the temp's bytes, unflushed, have four choices: what the
+      // disk held before (empty), the first half, the whole, and the zero-filled
+      // length, which exists because no flush ordered those bytes.
+      expect(states, hasLength(2 * 4));
     });
   });
 
@@ -272,7 +275,8 @@ void registerVolatileFileSystemTests() {
       final contents = {
         for (final state in fs.crashStates()) (await files(state))['/d/a'],
       };
-      expect(contents, {null, '', 'da', 'data'});
+      // The fourth choice is the zero-filled length: no flush ordered the bytes.
+      expect(contents, {null, '', 'da', 'data', '\u0000' * 4});
     });
 
     test('writeFile data survives in every state where its name does, '
@@ -302,7 +306,8 @@ void registerVolatileFileSystemTests() {
         final contents = {
           for (final state in fs.crashStates()) (await files(state))['/d/dest'],
         };
-        expect(contents, {'OLD', 'NEWNEW', 'NEW'});
+        // The zero-filled length of the new data: no flush ordered its bytes.
+        expect(contents, {'OLD', 'NEWNEW', 'NEW', '\u0000' * 6});
       },
     );
 
@@ -314,7 +319,8 @@ void registerVolatileFileSystemTests() {
       final contents = {
         for (final state in fs.crashStates()) (await files(state))['/d/dest'],
       };
-      expect(contents, {null, '', 'NEW', 'NEWNEW'});
+      // The zero-filled length of the new data: no flush ordered its bytes.
+      expect(contents, {null, '', 'NEW', 'NEWNEW', '\u0000' * 6});
     });
 
     test('openWrite on an existing file truncates it at once, and a crash '
@@ -329,7 +335,8 @@ void registerVolatileFileSystemTests() {
       final contents = {
         for (final state in fs.crashStates()) (await files(state))['/d/a'],
       };
-      expect(contents, {'OLDOLD', 'ZZ', 'Z'});
+      // The zero-filled length of the new data: no flush ordered its bytes.
+      expect(contents, {'OLDOLD', 'ZZ', 'Z', '\u0000' * 2});
     });
 
     group('writeFile and copyFile are two mutations', () {
@@ -556,24 +563,33 @@ void registerVolatileFileSystemTests() {
       }
     });
 
-    test('more than 4096 states throws, 4096 does not', () async {
-      final ok = await diskWithFolder();
-      for (var i = 0; i < 12; i++) {
-        await writeDurable(ok, '/d/f$i', 'x');
+    // Each folder keeps at most 12 pending names, so the limit is reached
+    // across two folders: 2^12 states for `/d` times 2^2 for `/e` is exactly
+    // the limit, and one more name in `/e` doubles it past it.
+    test('more than 16384 states throws, 16384 does not', () async {
+      Future<VolatileFileSystem> withTwoFolders(int inE) async {
+        final fs = await diskWithFolder();
+        await fs.createFolder('/e');
+        fs.settle();
+        for (var i = 0; i < 12; i++) {
+          await writeDurable(fs, '/d/f$i', 'x');
+        }
+        for (var i = 0; i < inE; i++) {
+          await writeDurable(fs, '/e/f$i', 'x');
+        }
+        return fs;
       }
-      expect(ok.crashStates(), hasLength(4096));
 
-      final tooMany = await diskWithFolder();
-      for (var i = 0; i < 13; i++) {
-        await writeDurable(tooMany, '/d/f$i', 'x');
-      }
+      expect((await withTwoFolders(2)).crashStates(), hasLength(16384));
+
+      final tooMany = await withTwoFolders(3);
       expect(
         tooMany.crashStates,
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
             'message',
-            contains('4096'),
+            contains('16384'),
           ),
         ),
       );

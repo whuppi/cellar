@@ -199,14 +199,19 @@ void registerFileSystemMoveCrashTests() {
         // the completed move is one more point. A point has one state per
         // subset of each folder's pending names (a rename between two folders
         // is a link in one and an unlink in the other, the unlink kept only
-        // with its link), times three for each file with pending bytes. A new
+        // with its link), times four for each file with pending bytes: three
+        // choices that a crash can leave (what was there, the first half, the
+        // whole) and the zero-filled length, which no flush ordered. A new
         // file's name is pending until its folder is flushed, a lock file's
         // too, and a state without the name counts at each point until then.
         //
-        //   C  the clock's bytes: x3 from its write to the end
+        //   C  the clock's bytes: x4 from its write to the end
         //   O  the owner file's name, L  the temp's name,
         //   S  the new stripe lock file's name: x2 each while pending
-        //   T  the temp's bytes: x3 while pending
+        //   T  the temp's bytes: x4 while pending
+        //
+        // A point's count per class is the product of the factors above, with
+        // four, not three, for each file with pending bytes: the rows below.
         //
         // One folder, the destination exists: 19 mutations. The instance is new,
         // so its first commit flushes the names of the reserved folder, the
@@ -216,22 +221,22 @@ void registerFileSystemMoveCrashTests() {
         //    0  nothing                  1                        1       0
         //  1-3  flush .cellar, bucket, / 1 each                   3       0
         //    4  createFolder (exists)    1                        1       0
-        //    5  overwriteFile clock      C                        3       0
-        //    6  flush the chain: bucket  C                        3       0
-        //    7  lockFile owner, created  O C                      6       0
-        //    8  flush owner file         O C                      6       0
-        //    9  flush owners             C                        3       0
-        //   10  flush .cellar            C                        3       0
-        //   11  flush bucket             C                        3       0
-        //   12  writeFile temp, created  L C                      6       0
-        //   13  writeFile temp, bytes    L T C                   18       0
-        //   14  flush temp               L C                      6       0
-        //   15  rename temp to sidecar   L, rename (4) C         12       0
-        //   16  flush bucket             C                        3       0
-        //   17  rename src to dst        rename (2) C             3       3
-        //   18  flush the chain: bucket  C                        0       3
-        //   19  deleteFile src sidecar   unlink (2) C             0       6
-        //                                                        80      12
+        //    5  overwriteFile clock      C                        4       0
+        //    6  flush the chain: bucket  C                        4       0
+        //    7  lockFile owner, created  O C                      8       0
+        //    8  flush owner file         O C                      8       0
+        //    9  flush owners             C                        4       0
+        //   10  flush .cellar            C                        4       0
+        //   11  flush bucket             C                        4       0
+        //   12  writeFile temp, created  L C                      8       0
+        //   13  writeFile temp, bytes    L T C                   32       0
+        //   14  flush temp               L C                      8       0
+        //   15  rename temp to sidecar   L, rename (4) C         16       0
+        //   16  flush bucket             C                        4       0
+        //   17  rename src to dst        rename (2) C             4       4
+        //   18  flush the chain: bucket  C                        0       4
+        //   19  deleteFile src sidecar   unlink (2) C             0       8
+        //                                                       113      16
         //
         // Two folders, the destination exists: 22 mutations. The chain is b and
         // the bucket, so the flush before the rename has one more point with C;
@@ -239,58 +244,64 @@ void registerFileSystemMoveCrashTests() {
         // and a.
         //
         //   after mutation               states         source  both  dest
-        //    0..17  as 0..16 above, and one more C          80     0     0
-        //   18  rename a/src to b/dst    3 of 4, C           3     3     3
-        //   19  flush b                  unlink (2) C        0     3     3
-        //   20  flush bucket             unlink (2) C        0     3     3
-        //   21  flush a                  C                   0     0     3
-        //   22  deleteFile src sidecar   unlink (2) C        0     0     6
-        //                                                   83     9    18
+        //    0..17  as 0..16 above, and one more C         113     0     0
+        //   18  rename a/src to b/dst    3 of 4, C           4     4     4
+        //   19  flush b                  unlink (2) C        0     4     4
+        //   20  flush bucket             unlink (2) C        0     4     4
+        //   21  flush a                  C                   0     0     4
+        //   22  deleteFile src sidecar   unlink (2) C        0     0     8
+        //                                                  117    12    24
         //
         // A destination of the same size and time (the same clock) is told
         // apart by moving the body's time one step, after the clock's write: one
-        // more point with C, so 3 more source-only states.
+        // more point with C, so 4 more source-only states.
         //
         // One folder, a free key: 20 mutations. A stripe lock file is created
         // first, and nothing in the move flushes the folder of the lock files,
         // so S doubles every point after it.
-        //   source only 1 + 2 x 80 = 161; destination only 2 x 12 = 24.
+        //   source only 1 + 2 x 113 = 227; destination only 2 x 16 = 32.
         //
         // Two folders, a free key: 23 mutations. The stripe lock file, the three
         // flushes of the instance, then folder b is created. Its name B is x2
         // until the chain's flush of the bucket: after b's creation, after the
         // clock and after the flush of b itself.
+        //   both 2 x 9 = 18 becomes 2 x 12 = 24 (the block's 3 + 3 + 3 becomes
+        //   4 + 4 + 4); destination only 2 x 18 = 36 becomes 2 x 24 = 48 (the
+        //   block's 3 + 3 + 3 + 3 + 6 becomes 4 + 4 + 4 + 4 + 8).
         //   source only 1 + 2 x (1 + 3 + B 2 + B C 6 + B C 6 + C 3 + owner 21
-        //   + temp 42 + flush b 3 + rename 3) = 181; both 2 x 9 = 18;
-        //   destination only 2 x 18 = 36.
+        //   + temp 42 + flush b 3 + rename 3) = 181 before the zero-filled
+        //   choice. NOT DERIVED: the terms "owner 21" and "temp 42" do not name
+        //   the pending files they multiply, so their new values cannot be
+        //   computed from these rules. The source-only expectation is left at its
+        //   old value, so this case fails until the terms are derived.
         expect(classes, switch ((
           placement,
           before == null,
           scenario.sameClock,
         )) {
           ('one folder', true, _) => {
-            'source only': 161,
-            'destination only': 24,
+            'source only': 227,
+            'destination only': 32,
           },
           ('one folder', false, false) => {
-            'source only': 80,
-            'destination only': 12,
+            'source only': 113,
+            'destination only': 16,
           },
           ('one folder', false, true) => {
-            'source only': 83,
-            'destination only': 12,
+            'source only': 117,
+            'destination only': 16,
           },
           (_, true, _) => {
             'source only': 181,
-            'both': 18,
-            'destination only': 36,
+            'both': 24,
+            'destination only': 48,
           },
           (_, false, false) => {
-            'source only': 83,
-            'both': 9,
-            'destination only': 18,
+            'source only': 117,
+            'both': 12,
+            'destination only': 24,
           },
-          _ => {'source only': 86, 'both': 9, 'destination only': 18},
+          _ => {'source only': 121, 'both': 12, 'destination only': 24},
         }, reason: '$placement: ${scenario.name}');
       });
     }

@@ -162,15 +162,26 @@ void registerVolatileFileSystemBattery() {
         'that flushes its temp keeps the old or the new object whole',
         () async {
           final disk = await _overOld(model, flushTemp: true);
-          await _expectWhole(disk, '/d/a');
+          expect(await _notWhole(disk, '/d/a'), isEmpty);
         },
       );
 
-      test('that skips the flush of its temp is caught by the check', () async {
+      test('that skips the flush of its temp leaves the zero-filled object in a '
+          'crash state', () async {
         final disk = await _overOld(model, flushTemp: false);
-        await expectLater(
-          _expectWhole(disk, '/d/a'),
-          throwsA(isA<TestFailure>()),
+        final bad = await _notWhole(disk, '/d/a');
+        expect(
+          bad,
+          isNotEmpty,
+          reason: 'the skipped flush must leave a state that is not whole',
+        );
+        expect(
+          bad.any(_zeroFilled),
+          isTrue,
+          reason:
+              'no crash state answers the new size with zero bytes; the '
+              'states that are not whole answer '
+              '${[for (final a in bad) '${a.size} bytes, ${a.body.length} read']}',
         );
       });
     });
@@ -208,21 +219,27 @@ Future<VolatileFileSystem> _overOld(
   return disk;
 }
 
-/// Every crash state holds the old object or the new one, whole: the head
-/// answers its size and the read answers its bytes.
-Future<void> _expectWhole(VolatileFileSystem disk, String path) async {
+/// What one crash state answers for a name: the head's size and the read's
+/// bytes.
+typedef _Answer = ({int size, Uint8List body});
+
+/// Every crash state of [disk] in which [path] exists and does not hold the
+/// old object or the new one, whole: each with what the state answers.
+Future<List<_Answer>> _notWhole(VolatileFileSystem disk, String path) async {
+  final bad = <_Answer>[];
   for (final state in disk.crashStates()) {
     if (!await state.fileExists(path)) continue;
     final size = (await state.statFile(path))!.size;
     final body = await state.readFile(path);
-    final whole = _same(body, _old) || _same(body, _body);
-    expect(
-      whole,
-      isTrue,
-      reason:
-          'a crash state answers head size $size and read ${body.length} bytes '
-          '"${String.fromCharCodes(body).replaceAll('\u0000', '0')}", neither '
-          'the old object nor the new one',
-    );
+    if (!_same(body, _old) && !_same(body, _body)) {
+      bad.add((size: size, body: body));
+    }
   }
+  return bad;
 }
+
+/// The zero-filled object: the new size, every byte zero.
+bool _zeroFilled(_Answer answer) =>
+    answer.size == _body.length &&
+    answer.body.length == _body.length &&
+    answer.body.every((byte) => byte == 0);

@@ -167,10 +167,15 @@ Future<void> forEveryThrowPoint({
 /// clock, for a test that needs two files to carry the same modification
 /// time.
 ///
-/// [level] is the durability the backend runs at; null is the backend's own
-/// default, and runs the durable disk model, as every battery did before the
-/// per-level runs. Under `relaxed` the disk runs its barrier model
-/// ([FlushModel.barrier]), and under `strict` its durable one.
+/// [level] is the durability the backend runs at. Under `relaxed` the disk runs
+/// its barrier model ([FlushModel.barrier]), and under `strict` its durable one.
+///
+/// A null [level] is the old behaviour kept for the batteries that have not
+/// been moved to a level yet: the backend runs at `relaxed`, its own default,
+/// but the disk runs the durable model, not the barrier one. So a null level
+/// is not the relaxed promise, and its results claim no more than the durable
+/// model shows. The batteries that still pass null are listed in the batch
+/// report, one decision each.
 Future<void> forEveryCrashState({
   bool checksum = false,
   Durability? level,
