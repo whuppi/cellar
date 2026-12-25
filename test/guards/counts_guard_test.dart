@@ -82,6 +82,11 @@ const _sites = <({String file, String member, String reason})>[
     reason: 'an age stamp is not a truth: the body, the content type and the metadata keep their rev',
   ),
   (
+    file: 'lib/src/backends/indexed_db/store/object_changes.dart',
+    member: 'stampCellarNames',
+    reason: 'a stamp of cellar\'s own names keeps the rev, and changes neither the body nor the stored bytes',
+  ),
+  (
     file: 'lib/src/backends/indexed_db/store/old_objects_host.dart',
     member: 'rungWrite',
     reason: 'a write of an older layout\'s rung: the caller says whether it counts, and the drain does not',
