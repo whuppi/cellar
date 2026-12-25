@@ -2,7 +2,7 @@
 /// stored the bytes plain and kept the names that say they are encrypted. The
 /// stores were made by the 1.0.0 package itself (tool/compat/cut_1_0_0), on the
 /// filesystem, through its chunk layer and in Chrome; the caller of
-/// [runTransferredBattery] opens them.
+/// [runTransferredObjects] opens them.
 library;
 
 import 'dart:convert';
@@ -14,9 +14,9 @@ import 'package:test/test.dart';
 
 import '../../tool/compat/api_2/encryptor.dart';
 import '../../tool/compat/core/test_encryptor.dart';
-import '../harness/fake_encryptor.dart';
-import '../harness/header_reads.dart';
-import '../harness/timeouts.dart';
+import 'fake_encryptor.dart';
+import 'header_reads.dart';
+import 'timeouts.dart';
 
 final _text = Uint8List.fromList(utf8.encode('the secret text'));
 
@@ -34,7 +34,7 @@ typedef TransferredStore = ({
 /// Runs the tests over the store [open] makes afresh for each. [twice] says
 /// whether it holds the object 1.0.0 transferred a second time. A real encrypted
 /// object of the store costs [readsOfReal] header reads at a head.
-void runTransferredBattery(
+void runTransferredObjects(
   String label,
   Future<TransferredStore> Function() open, {
   required bool twice,

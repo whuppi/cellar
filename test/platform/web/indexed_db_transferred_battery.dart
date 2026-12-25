@@ -1,4 +1,4 @@
-/// The transferred objects of 1.0.0 in IndexedDB (transferred_battery.dart). The
+/// The transferred objects of 1.0.0 in IndexedDB (transferred_objects.dart). The
 /// databases were made by the 1.0.0 package in Chrome
 /// (tool/compat/cut_1_0_0/make_web_states.sh).
 library;
@@ -10,7 +10,7 @@ import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../../../tool/compat/web/idb_io.dart';
-import '../../batteries/transferred_battery.dart';
+import '../../harness/transferred_objects.dart';
 import 'indexed_db_helpers.dart';
 
 /// Loads the dump of [state] into the browser, and answers its database's name.
@@ -35,7 +35,7 @@ Future<String> _loaded(String state) async {
 void registerIndexedDbTransferredTests() {
   for (final state in ['transferDefaultOff', 'transferNoLayer']) {
     for (final drained in [false, true]) {
-      runTransferredBattery(
+      runTransferredObjects(
         'IndexedDB, $state${drained ? ', drained at the start' : ''}',
         () async {
           final name = await _loaded(state);

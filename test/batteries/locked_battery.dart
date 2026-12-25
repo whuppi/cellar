@@ -284,7 +284,13 @@ void registerLockedTests() {
 
       await expectLater(
         cellar.moveBucket(fromBucket: 'main', toBucket: 'other'),
-        throwsA(isA<StorageError>()),
+        throwsA(
+          isA<CapabilityMissingError>().having(
+            (e) => e.capability,
+            'capability',
+            'encryption',
+          ),
+        ),
       );
       expect(await cellar.exists('secret'), isTrue);
       expect(await cellar.exists('secret', bucket: 'other'), isFalse);

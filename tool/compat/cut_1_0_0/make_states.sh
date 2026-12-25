@@ -54,6 +54,8 @@ printf '{"contentType":nu' > "$stores/looked/p/app/main/secret.meta.json"
 reads looked
 ./states "$stores/whole" whole
 ./states "$stores/headerAlone" headerAlone
+./states "$stores/copiedOver" copiedOver
+./states "$stores/longName" longName
 # A streamed write of no bytes, cut between its two metadata commits.
 for act in emptyStream emptyStreamHeaderAlone; do
   ./states "$stores/$act" "$act" killSecond

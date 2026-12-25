@@ -17,12 +17,12 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
-import '../../batteries/transferred_battery.dart';
 import '../../harness/committed_chunked_store.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/header_reads.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
+import '../../harness/transferred_objects.dart';
 import '../../harness/volatile_file_system.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
@@ -57,7 +57,7 @@ void registerTransferredFileTests() {
       File((handle as MaterializedFile).path).readAsBytes();
 
   for (final state in ['transferDefaultOff', 'transferNoLayer']) {
-    runTransferredBattery(
+    runTransferredObjects(
       'the filesystem, $state',
       () async {
         final backend = FileSystemBackend(await laid(state));
@@ -69,7 +69,7 @@ void registerTransferredFileTests() {
     );
   }
   for (final drained in [false, true]) {
-    runTransferredBattery('the chunk layer over the filesystem'
+    runTransferredObjects('the chunk layer over the filesystem'
         '${drained ? ', drained at the start' : ''}', () async {
       final folder = FileSystemBackend(await laid('transferChunked'));
       addTearDown(folder.dispose);
@@ -206,6 +206,60 @@ void registerRecordOfBodyTests() {
       });
     }
 
+    test("a plain object copied over an encrypted one by 1.0.0, which left the "
+        "old object's metadata file", () async {
+      // No write was cut: an ordinary copy of 1.0.0 makes this record.
+      final at = await openedAt(laid('copiedOver'));
+      for (final (key, length, reads) in [
+        ('longer', 300, 1),
+        ('shorter', 9, 0),
+        ('equal', 15, 0),
+      ]) {
+        final content = Uint8List.fromList(List.filled(length, 0x70));
+        at.reads.count = 0;
+        final info = (await at.cellar.head(key))!;
+        // Longer than the named plaintext proves nothing here, so one look.
+        expect(at.reads.count, reads, reason: key);
+        expect(info.encrypted, isFalse, reason: key);
+        expect(info.size, length, reason: key);
+        expect(info.metadata, isEmpty, reason: key);
+        expect(await at.cellar.read(key), content, reason: key);
+        final streamed = BytesBuilder();
+        await at.cellar.readStream(key).forEach(streamed.add);
+        expect(streamed.takeBytes(), content, reason: key);
+        expect(
+          await at.cellar.readRange(key, start: 2, length: 5),
+          content.sublist(2, 7),
+          reason: key,
+        );
+        await at.cellar.move(key, 'moved_$key');
+        expect(await at.cellar.read('moved_$key'), content, reason: key);
+        expect((await at.cellar.head('moved_$key'))!.encrypted, isFalse);
+      }
+      expect(stale(at.notices), hasLength(1));
+    });
+
+    test('an encrypted object whose metadata file had too long a name for '
+        '1.0.0 to write', () async {
+      // 1.0.0's write threw, after it had stored the body (make_states.sh prints
+      // it). The bytes are those of another object: a file of this name cannot
+      // be checked out on every system.
+      final key = 'n' * 250;
+      final folder = laid('write-kill');
+      try {
+        File('$folder/secret').renameSync('$folder/$key');
+      } on FileSystemException {
+        markTestSkipped('this system has no file name of 250 characters');
+        return;
+      }
+      final at = await openedAt(folder);
+
+      expect(await at.cellar.read(key), _secret);
+      final info = (await at.cellar.head(key))!;
+      expect(info.encrypted, isTrue);
+      expect(info.size, _secret.length);
+    });
+
     test('an old size is never used: new ciphertext under the record of an '
         'older encrypted object', () async {
       // What a kill leaves of an encrypted write over an encrypted object.
@@ -295,6 +349,12 @@ void registerRecordOfBodyTests() {
         expect((await at.cellar.head(key))!.size, 0);
         expect((await at.cellar.head(key))!.encrypted, isTrue);
       }
+
+      // A metadata change writes the names anew, and the object stays empty.
+      await at.cellar.replaceMetadata('empty', contentType: 'c/d');
+      expect(await at.cellar.read('empty'), isEmpty);
+      expect((await at.cellar.head('empty'))!.size, 0);
+      expect((await at.cellar.head('empty'))!.encrypted, isTrue);
 
       File('$folder/empty.meta.json').deleteSync();
       File('$folder/empty_stream.meta.json').writeAsStringSync('{"conte');

@@ -81,10 +81,8 @@ final class SeenInfo {
     final named = int.tryParse(
       namedOriginalSize(info.metadata, _bornOf(info)) ?? '',
     );
-    if (named == null) return null;
-    if (named == info.size && _encryptor.headerSize > 0) {
-      return _judgedPlain(info);
-    }
+    if (named == null || named < 0) return null;
+    if (named == info.size) return _judgedPlain(info);
     return described && info.size > named ? info : null;
   }
 

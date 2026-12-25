@@ -2388,9 +2388,9 @@ object's bytes with another's metadata; a missing source throws
 `ObjectNotFoundError` naming it and changes nothing; the key rule of a write
 applies to the destination, and a refused move leaves the source as it was.
 `EncryptedBackend` moves by the keys its resolver gives, as `copy` decides:
-an object that is not encrypted, two keys that do not resolve (a locked copy)
-and the same key on both sides are the inner backend's move, since the
-ciphertext does not depend on the storage key; exactly one resolved key throws
+an object that is not encrypted and the same key on both sides are the inner
+backend's move, since the ciphertext does not depend on the storage key; a key
+that does not resolve, for one side or for both, throws
 `EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
 into the destination and then delete the source; that move writes new bytes,
 so it is the one move that takes a new `lastModified`. Held by the "the mover

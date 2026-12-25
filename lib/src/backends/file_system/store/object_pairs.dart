@@ -272,9 +272,8 @@ final class ObjectPairs {
       () => notice(
         'cellar: the metadata of "$key" in the bucket at '
         '${_context.os.systemPath(_context.baseDir)} was written for an '
-        'earlier object (a write by an earlier build was interrupted): its '
-        "content type and metadata may be that object's, until the key is "
-        'written again. Other objects may be in the same state',
+        "earlier object: its content type and metadata may be that object's, "
+        'until the key is written again. Other objects may be in the same state',
       ),
     );
   }

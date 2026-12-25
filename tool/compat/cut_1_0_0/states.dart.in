@@ -211,6 +211,35 @@ Future<void> main(List<String> args) async {
         );
         await cellar.write('empty', Uint8List(0));
         await cellar.writeStream('empty_stream', const Stream.empty());
+      case 'copiedOver':
+        // A copy of a plain object with no metadata file over an encrypted one:
+        // 1.0.0 leaves the destination's file. No write is cut.
+        for (final (key, length) in [
+          ('longer', 300),
+          ('shorter', 9),
+          ('equal', 15),
+        ]) {
+          await cellar.write(key, text, encrypt: true, contentType: 'a/b');
+          await cellar.write(
+            'source',
+            Uint8List.fromList(List.filled(length, 0x70)),
+            encrypt: false,
+          );
+          await cellar.copy('source', key);
+          print(
+            '$key: 1.0.0 reads ${(await cellar.read(key)).length} bytes, head '
+            'says ${(await cellar.head(key))!.size}',
+          );
+        }
+        await cellar.delete('source');
+      case 'longName':
+        // The body's name fits a file name, and its metadata file's does not.
+        try {
+          await cellar.write('n' * 250, text);
+        } on FileSystemException catch (error) {
+          print('the write threw ${error.osError}');
+        }
+        print('longName: 1.0.0 reads ${(await cellar.read('n' * 250)).length}');
       case 'headerAlone':
         await cellar.write('empty', Uint8List(0));
         await cellar.writeStream('empty_stream', const Stream.empty());

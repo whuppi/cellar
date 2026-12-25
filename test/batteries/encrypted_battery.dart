@@ -728,7 +728,7 @@ void runEncryptedBattery() {
       await inner.write(
         'k',
         Uint8List.fromList(utf8.encode('no header here, 1234567890')),
-        const WriteOptions(metadata: {'encrypted': 'true'}),
+        const WriteOptions(metadata: {metaEncrypted: 'true'}),
       );
       final enc = EncryptedBackend(
         inner: inner,
