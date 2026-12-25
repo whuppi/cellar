@@ -1,3 +1,5 @@
+import 'package:meta/meta.dart';
+
 /// Metadata about a stored object.
 ///
 /// Returned by `StorageBackend.head` and, with `withInfo`, by
@@ -188,4 +190,76 @@ final class ObjectInfo {
       'ObjectInfo($key, ${size}B${contentType != null ? ', $contentType' : ''}'
       '${encrypted ? ', encrypted' : ''}'
       '${etag != null ? ', etag: $etag' : ''})';
+}
+
+/// What a store answers for an object whose record does not describe its body:
+/// the store keeps the two apart, and the record is missing, cannot be read, was
+/// written by a build that did not join them, or names a body of another size.
+/// The record's words are then a claim about the bytes, and a layer that must
+/// know what the bytes are looks at them.
+///
+/// It reaches the layers above through every [ObjectInfo.copyWith]; a caller
+/// sees an ordinary [ObjectInfo].
+@internal
+final class UnboundObjectInfo extends ObjectInfo {
+  /// As [ObjectInfo], for a record that does not describe the body.
+  const UnboundObjectInfo({
+    required super.key,
+    required super.size,
+    required super.storedBytes,
+    required super.lastModified,
+    required super.encrypted,
+    super.contentType,
+    super.metadata,
+    super.etag,
+    super.agedFrom,
+    this.damaged = false,
+    this.namesAnotherBody = false,
+    this.recordStands = false,
+    this.tellStale,
+  });
+
+  /// Whether the record is there and cannot be read: what it said is lost.
+  final bool damaged;
+
+  /// Whether the record was joined to a body, and that body had another size:
+  /// this object's own bytes may have been cut, or an earlier build may have
+  /// written others in their place.
+  final bool namesAnotherBody;
+
+  /// Whether a layer that looked at the bytes found that the record says the
+  /// same of them, so a copy or a move may carry the record as it is.
+  final bool recordStands;
+
+  /// Tells the application, once per store, that the record is an earlier
+  /// object's. A layer that finds the record proven wrong calls it.
+  final void Function()? tellStale;
+
+  @override
+  UnboundObjectInfo copyWith({
+    String? key,
+    int? size,
+    int? storedBytes,
+    String? contentType,
+    Map<String, String>? metadata,
+    DateTime? lastModified,
+    bool? encrypted,
+    String? etag,
+    DateTime? agedFrom,
+    bool? recordStands,
+  }) => UnboundObjectInfo(
+    key: key ?? this.key,
+    size: size ?? this.size,
+    storedBytes: storedBytes ?? this.storedBytes,
+    contentType: contentType ?? this.contentType,
+    metadata: metadata ?? this.metadata,
+    lastModified: lastModified ?? this.lastModified,
+    encrypted: encrypted ?? this.encrypted,
+    etag: etag ?? this.etag,
+    agedFrom: agedFrom ?? this.agedFrom,
+    damaged: damaged,
+    namesAnotherBody: namesAnotherBody,
+    recordStands: recordStands ?? this.recordStands,
+    tellStale: tellStale,
+  );
 }

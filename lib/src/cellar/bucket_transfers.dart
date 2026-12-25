@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
@@ -84,7 +85,8 @@ final class BucketTransfers {
   }
 
   /// A copy that keeps the age, then the delete of the version it read: each a
-  /// step of [steps].
+  /// step of [steps]. The delete waits until the copy survives any power cut
+  /// that the delete survives.
   Future<void> _moveAcrossBuckets(
     ChangeSteps steps, {
     required String fromBucket,
@@ -103,6 +105,8 @@ final class BucketTransfers {
       keepAge: true,
     );
     final src = _scopeFor(fromBucket);
+    await durablePointOf(_scopeFor(toBucket).backend)
+        ?.reach(source: durablePointOf(src.backend));
     await steps.step(() => src.delete(fromKey, ifMatch: etag));
   }
 

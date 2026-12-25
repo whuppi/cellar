@@ -160,8 +160,9 @@ final class EncryptedWrites {
     await _queue.runAll([sourceKey, destKey], () => _copy(sourceKey, destKey));
   }
 
-  /// [copy], for a caller that holds both keys. Answers the etag of the source
-  /// it copied, or null when the copy was the inner backend's own. With
+  /// [copy], for a caller that holds both keys. Answers the etag the
+  /// source had before it was copied, or null on a backend that keeps none: a
+  /// move deletes the source only while it still has it. With
   /// [ageToKeep] a re-encrypted destination gets the age stamp it answers for
   /// the source, as a move does; a copy is a new object and carries none.
   Future<String?> _copy(
@@ -169,13 +170,17 @@ final class EncryptedWrites {
     String destKey, {
     DateTime? Function(ObjectInfo source)? ageToKeep,
   }) async {
-    final info = await _inner.head(sourceKey);
+    final info = await _seen.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
 
     if (!_seen.isEncrypted(info)) {
-      // Not encrypted — simple copy
+      // Not encrypted — simple copy, of a record that is true.
+      if (info is UnboundObjectInfo && !info.recordStands) {
+        await _seen.settle(info);
+        return _copy(sourceKey, destKey, ageToKeep: ageToKeep);
+      }
       await _inner.copy(sourceKey, destKey);
-      return null;
+      return info.etag;
     }
 
     // Encrypted — re-encrypt with the destination key
@@ -183,17 +188,10 @@ final class EncryptedWrites {
     final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
     final destEncKey = await _keyResolver?.resolveKey(destKey);
 
-    if (sourceEncKey == null && destEncKey == null) {
-      // Locked copy — neither side resolves (e.g. a locked profile).
-      // A byte copy keeps the object intact and still encrypted with its
-      // original key: nothing is exposed, nothing is mis-keyed.
-      await _inner.copy(sourceKey, destKey);
-      return null;
-    }
     if (sourceEncKey == null || destEncKey == null) {
-      // Exactly one side resolves. A byte copy here would stamp the
-      // destination with ciphertext its own key can't decrypt (MAC
-      // failures later, far from the cause); re-keying silently is worse.
+      // A byte copy here could stamp the destination with ciphertext its own
+      // key can't decrypt (MAC failures later, far from the cause), and while
+      // a side does not resolve nothing says whether the two keys are one.
       throw EncryptionKeyMissingError(
         sourceEncKey == null ? sourceKey : destKey,
       );
@@ -221,7 +219,7 @@ final class EncryptedWrites {
           );
         }
         current =
-            await _inner.head(sourceKey) ??
+            await _seen.head(sourceKey) ??
             (throw ObjectNotFoundError(sourceKey));
       }
     }
@@ -262,10 +260,10 @@ final class EncryptedWrites {
   }
 
   /// Moves the object the way [copy] decides to copy it, by the encryption
-  /// keys the two keys resolve to: an object that is not encrypted, two
-  /// locked keys and the same key on both sides are the inner backend's move
-  /// ([inner]), since the ciphertext does not depend on the storage key;
-  /// exactly one key throws `EncryptionKeyMissingError`, and two different
+  /// keys the two keys resolve to: an object that is not encrypted and the
+  /// same key on both sides are the inner backend's move ([inner]), since the
+  /// ciphertext does not depend on the storage key; a key that does not resolve
+  /// on either side throws `EncryptionKeyMissingError`, and two different
   /// keys re-encrypt the object into the destination, then delete the source.
   /// The inner moves keep the time the object was written; the re-encrypting
   /// move writes new bytes, so the destination takes a new `lastModified`. It
@@ -295,23 +293,27 @@ final class EncryptedWrites {
     ObjectMover inner,
     DateTime? Function(ObjectInfo source) ageToKeep,
   ) async {
-    final info = await _inner.head(sourceKey);
+    final info = await _seen.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
-    if (!_seen.isEncrypted(info)) {
+    // The inner move carries the stored record, and the destination's is then
+    // one of its body, so a record the bytes prove wrong is made true first.
+    Future<void> moveStored() async {
+      if (info is UnboundObjectInfo && !info.recordStands) {
+        await _seen.settle(info);
+      }
       return inner.move(sourceKey, destKey);
     }
+
+    if (!_seen.isEncrypted(info)) return moveStored();
     final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
     final destEncKey = await _keyResolver?.resolveKey(destKey);
-    if (sourceEncKey == null && destEncKey == null) {
-      return inner.move(sourceKey, destKey);
-    }
     if (sourceEncKey == null || destEncKey == null) {
       throw EncryptionKeyMissingError(
         sourceEncKey == null ? sourceKey : destKey,
       );
     }
     if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
-      return inner.move(sourceKey, destKey);
+      return moveStored();
     }
     // The source goes only if it is still the version that was copied: a
     // write that landed on it meanwhile is kept, and the move ends with the
@@ -345,7 +347,7 @@ final class EncryptedWrites {
       // replace of an object another writer changed in between names the
       // encryption names of the object it saw, so it is tried again.
       for (var attempt = 1; ; attempt++) {
-        final info = await _inner.head(key);
+        final info = await _seen.head(key, proven: true);
         final kept = {
           for (final entry
               in (info?.metadata ?? const <String, String>{}).entries)

@@ -153,6 +153,22 @@ List<UnixSync> planFlushes(UnixSync how, List<int> devices) => [
     devices.skip(i + 1).contains(devices[i]) ? UnixSync.fsync : how,
 ];
 
+/// Whether the folders [pathA] and [pathB] are on one device, asked on the
+/// helper isolate. A folder that cannot be asked is on no device known to be
+/// the other's. Darwin only.
+Future<bool> onOneDevicePosix(
+  String pathA,
+  String pathB,
+  int Function() errno, {
+  io.HelperIsolate? helperIsolate,
+}) => (helperIsolate ?? io.helperIsolate).run(() {
+  try {
+    return posixDeviceOf(pathA, errno) == posixDeviceOf(pathB, errno);
+  } on FileSystemException {
+    return false;
+  }
+});
+
 /// The device [path] is on: the `st_dev` of `fstat`, read as the first four
 /// bytes of the struct. Darwin only.
 int posixDeviceOf(String path, int Function() errno) {

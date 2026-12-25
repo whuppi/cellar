@@ -5,6 +5,12 @@
 /// spec); its metadata names are fields of those objects, not names. The
 /// geometry codec is not in this spec: no code in
 /// `lib/` calls its encoder or its parser, so nothing it describes is written.
+///
+/// A rule for every later major: a later major that changes how a record says
+/// an object is encrypted also raises the major of the store's own format mark,
+/// so a build that cannot read the encryption mark cannot open the store. A
+/// cellar with no encryption goes on over a mark it cannot read, and knows only
+/// the names of this file.
 library;
 
 import 'package:cellar/src/format/spec_types.dart';

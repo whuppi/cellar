@@ -76,6 +76,10 @@ import 'package:cellar/src/contract/write_options.dart';
 /// - `EncryptedBackend` — transparent encryption decorator
 /// - `PartStoreBackend` — splits objects over a store that caps a value
 ///
+/// A returned write of a backend of your own should survive a power cut:
+/// `Cellar.move` into another bucket deletes the source once the copy's write
+/// has returned.
+///
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
 //

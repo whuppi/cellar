@@ -1,0 +1,263 @@
+/// Cellar 1.0.0 as an application whose writes are cut: makes the stores of
+/// test/fixtures/cut_1_0_0. Run through make_states.sh, which builds it over the
+/// released package.
+///
+/// usage: states <root> <act> [kill|full|killSecond]
+///
+/// With `kill` the process ends where 1.0.0 is about to write the metadata file
+/// of the key `secret`; with `full` that write meets a full disk. The body is on
+/// the disk by then: 1.0.0 stores it first. With `killSecond` the first write of
+/// that file lands and the process ends at the second: a streamed encrypted
+/// write stores the file once without the size and once with it.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart'
+    show ChunkedBackend, FileSystemBackend, StorageBackend;
+
+import 'api_1/encryptor.dart';
+import 'transfers.dart';
+
+/// The test encryptor, but an empty plaintext is a header and nothing more, as
+/// an application's own encryptor may write it.
+final class _HeaderAlone implements FileEncryptor {
+  static const _inner = TestFileEncryptorV1();
+
+  @override
+  int get headerSize => _inner.headerSize;
+
+  @override
+  int get chunkMacSize => _inner.chunkMacSize;
+
+  Uint8List _cut(Uint8List cipher, bool empty) =>
+      empty ? Uint8List.sublistView(cipher, 0, headerSize) : cipher;
+
+  @override
+  Future<Uint8List> encryptBytes(
+    Uint8List plaintext,
+    Object key, {
+    int chunkSize = FileEncryptor.defaultChunkSize,
+  }) async =>
+      _cut(await _inner.encryptBytes(plaintext, key), plaintext.isEmpty);
+
+  @override
+  Stream<List<int>> encryptStream(
+    Stream<List<int>> plaintext,
+    Object key, {
+    int chunkSize = FileEncryptor.defaultChunkSize,
+  }) async* {
+    final all = BytesBuilder();
+    await plaintext.forEach(all.add);
+    yield await encryptBytes(all.takeBytes(), key);
+  }
+
+  @override
+  Stream<List<int>> decryptStream(Stream<List<int>> ciphertext, Object key) =>
+      _inner.decryptStream(ciphertext, key);
+
+  @override
+  Future<Uint8List> decryptChunk(
+    Uint8List chunkWithMac,
+    Object key,
+    Uint8List nonce,
+    int chunkIndex,
+  ) => _inner.decryptChunk(chunkWithMac, key, nonce, chunkIndex);
+
+  @override
+  Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) =>
+      _inner.decryptBytes(ciphertext, key);
+
+  @override
+  ({
+    int chunkSize,
+    int originalSize,
+    Uint8List nonce,
+    int headerSize,
+    int chunkCount,
+  })
+  parseHeader(Uint8List headerBytes) => _inner.parseHeader(headerBytes);
+
+  @override
+  bool isEncrypted(Uint8List bytes) => _inner.isEncrypted(bytes);
+}
+
+/// The metadata file 1.0.0 is about to write.
+final class _CutFile implements File {
+  _CutFile(this._real, this.how);
+
+  final File _real;
+  final String how;
+
+  static bool _wroteOnce = false;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Directory get parent => Directory(path.substring(0, path.lastIndexOf('/')));
+
+  @override
+  Future<File> writeAsString(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) async {
+    if (how == 'killSecond' && !_wroteOnce) {
+      _wroteOnce = true;
+      return _real.writeAsString(contents, flush: flush);
+    }
+    if (how != 'full') {
+      stdout.writeln('killed before ${Uri.file(path).pathSegments.last}');
+      await stdout.flush();
+      exit(0);
+    }
+    throw FileSystemException(
+      'writeAsString failed',
+      path,
+      const OSError('No space left on device', 28),
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
+}
+
+base class _Cuts extends IOOverrides {
+  _Cuts(this.how);
+  final String how;
+
+  @override
+  File createFile(String path) => path.endsWith('/secret.meta.json')
+      ? _CutFile(super.createFile(path), how)
+      : super.createFile(path);
+}
+
+Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
+
+Future<void> main(List<String> args) async {
+  final root = args[0];
+  final act = args[1];
+  if (act.startsWith('transfer')) {
+    return makeTransfers((partition) {
+      final StorageBackend folder = FileSystemBackend('$root/p/app/$partition');
+      return act == 'transferChunked' ? ChunkedBackend(backing: folder) : folder;
+    }, layered: act == 'transferNoLayer');
+  }
+
+  Future<void> run() async {
+    final cellar = Cellar(
+      name: 'app',
+      roots: StorageRoots(support: '$root/p', cache: '$root/c'),
+      partitions: const {'main': PartitionConfig()},
+      defaultPartition: 'main',
+      encryption: CellarEncryption(
+        encryptor: act.endsWith('eaderAlone')
+            ? _HeaderAlone()
+            : const TestFileEncryptorV1(),
+        keyResolver: const OneKey(),
+      ),
+    );
+    await cellar.open();
+    final text = _bytes('the secret text');
+    switch (act) {
+      case 'write':
+        try {
+          await cellar.write('secret', text);
+        } on FileSystemException catch (error) {
+          print('the write threw $error');
+        }
+      case 'writeStream':
+        try {
+          await cellar.writeStream('secret', Stream.value(text));
+        } on FileSystemException catch (error) {
+          print('the write threw $error');
+        }
+      case 'plainFirst':
+        await cellar.write(
+          'secret',
+          _bytes('plain first'),
+          encrypt: false,
+          contentType: 'a/b',
+        );
+      case 'plainNow':
+        await cellar.write(
+          'secret',
+          _bytes('plain now'),
+          encrypt: false,
+          contentType: 'a/b',
+        );
+      case 'whole':
+        await cellar.write('enc', text);
+        await cellar.write(
+          'enc_meta',
+          text,
+          contentType: 'a/b',
+          metadata: {'m': '1'},
+        );
+        await cellar.writeStream('enc_stream', Stream.value(text));
+        await cellar.write('plain', _bytes('plain bytes'), encrypt: false);
+        await cellar.write(
+          'plain_meta',
+          _bytes('plain bytes'),
+          encrypt: false,
+          contentType: 'a/b',
+          metadata: {'m': '1'},
+        );
+        await cellar.write('empty', Uint8List(0));
+        await cellar.writeStream('empty_stream', const Stream.empty());
+      case 'copiedOver':
+        // A copy of a plain object with no metadata file over an encrypted one:
+        // 1.0.0 leaves the destination's file. No write is cut.
+        for (final (key, length) in [
+          ('longer', 300),
+          ('shorter', 9),
+          ('equal', 15),
+        ]) {
+          await cellar.write(key, text, encrypt: true, contentType: 'a/b');
+          await cellar.write(
+            'source',
+            Uint8List.fromList(List.filled(length, 0x70)),
+            encrypt: false,
+          );
+          await cellar.copy('source', key);
+          print(
+            '$key: 1.0.0 reads ${(await cellar.read(key)).length} bytes, head '
+            'says ${(await cellar.head(key))!.size}',
+          );
+        }
+        await cellar.delete('source');
+      case 'longName':
+        // The body's name fits a file name, and its metadata file's does not.
+        try {
+          await cellar.write('n' * 250, text);
+        } on FileSystemException catch (error) {
+          print('the write threw ${error.osError}');
+        }
+        print('longName: 1.0.0 reads ${(await cellar.read('n' * 250)).length}');
+      case 'headerAlone':
+        await cellar.write('empty', Uint8List(0));
+        await cellar.writeStream('empty_stream', const Stream.empty());
+      case 'emptyStream' || 'emptyStreamHeaderAlone':
+        await cellar.writeStream('secret', const Stream.empty());
+      case 'read':
+        try {
+          print('read: "${utf8.decode(await cellar.read('secret'))}"');
+          await cellar.head('secret');
+        } on StorageError catch (error) {
+          print('read threw $error');
+        }
+      default:
+        throw ArgumentError.value(act, 'act');
+    }
+    await cellar.close();
+  }
+
+  if (args.length < 3) return run();
+  await IOOverrides.runWithIOOverrides(run, _Cuts(args[2]));
+}

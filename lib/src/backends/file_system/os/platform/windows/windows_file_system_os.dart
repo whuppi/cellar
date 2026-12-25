@@ -178,6 +178,11 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == notSameDevice;
 
+  /// A rename is made with `MOVEFILE_WRITE_THROUGH`: it returns once the file is
+  /// moved on the disk.
+  @override
+  Future<bool> keepsOrder(String first, {required String? then}) async => true;
+
   /// Windows says a missing file as file-not-found and a missing folder as
   /// path-not-found, with or without the `dart:io` type.
   @override
