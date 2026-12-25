@@ -398,34 +398,31 @@ void registerWindowsRefusalTests() {
       expect(tombstones, isEmpty);
     });
 
-    test(
-      'W8b: the same with the handle on the link opened without delete sharing: '
-      'the delete and the write return without error, and the handle still reads '
-      'the old bytes',
-      () async {
-        final backend = FileSystemBackend(dir.path);
-        addTearDown(backend.dispose);
-        final old = _bytesOf(10);
-        await backend.write('k', old);
-        final handle = await backend.materialize('k');
-        addTearDown(handle.dispose);
-        final linkPath = fileOf(handle).path;
-        final held = holdWithoutDelete(linkPath);
-        addTearDown(held.release);
+    test('W8b: the same with the handle on the link opened without delete sharing: '
+        'the delete and the write return without error, and the handle still reads '
+        'the old bytes', () async {
+      final backend = FileSystemBackend(dir.path);
+      addTearDown(backend.dispose);
+      final old = _bytesOf(10);
+      await backend.write('k', old);
+      final handle = await backend.materialize('k');
+      addTearDown(handle.dispose);
+      final linkPath = fileOf(handle).path;
+      final held = holdWithoutDelete(linkPath);
+      addTearDown(held.release);
 
-        final (took, error) = await _timedError(() => backend.delete('k'));
-        final (writeTook, writeError) = await _timedError(
-          () => backend.write('k', _freshBytes()),
-        );
-        print(
-          'W8b: delete took ${took.inMilliseconds} ms, ${_describe(error)}; '
-          'write took ${writeTook.inMilliseconds} ms, ${_describe(writeError)}',
-        );
-        expect(error, isNull);
-        expect(writeError, isNull);
-        expect(await File(linkPath).readAsBytes(), old);
-      },
-    );
+      final (took, error) = await _timedError(() => backend.delete('k'));
+      final (writeTook, writeError) = await _timedError(
+        () => backend.write('k', _freshBytes()),
+      );
+      print(
+        'W8b: delete took ${took.inMilliseconds} ms, ${_describe(error)}; '
+        'write took ${writeTook.inMilliseconds} ms, ${_describe(writeError)}',
+      );
+      expect(error, isNull);
+      expect(writeError, isNull);
+      expect(await File(linkPath).readAsBytes(), old);
+    });
 
     test('W9: the eviction of old, its sidecar held 200 ms: old is evicted and '
         'no error is reported', () async {
