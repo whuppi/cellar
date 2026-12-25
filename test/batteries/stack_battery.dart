@@ -5,7 +5,6 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/rules/key_validation.dart' show stateKey;
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
-import 'package:cellar/src/testing/kit/real_time.dart';
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
@@ -294,19 +293,22 @@ void _volumeClaims() {
   group('The mover', () {
     /// Moves an object of several parts with the mover of [stack], and expects
     /// it whole at its new key: its bytes, its record and the time it was
-    /// written.
-    Future<void> expectMoves(StorageBackend stack) async {
+    /// written, which [restamp] sets in the store.
+    Future<void> expectMoves(
+      StorageBackend stack,
+      void Function(String key, DateTime when) restamp,
+    ) async {
       final body = Uint8List.fromList(List.generate(9000, (i) => i % 251));
       await stack.write(
         'from',
         body,
         const WriteOptions(contentType: 'x/y', metadata: {'tag': '1'}),
       );
+      // An object written again would carry a later time.
+      final written = DateTime.utc(2026, 1, 2);
+      restamp('from', written);
       final before = (await stack.head('from'))!;
-      await clockMovesOn(
-        const Duration(milliseconds: 25),
-        so: 'an object written again would carry a later time',
-      );
+      expect(before.lastModified, written);
 
       final mover = stack.capabilities.mover;
       expect(mover, isNotNull);
@@ -319,14 +321,14 @@ void _volumeClaims() {
       expect(after.contentType, 'x/y');
       expect(after.metadata, {'tag': '1'});
       expect(after.encrypted, before.encrypted);
-      expect(after.lastModified, before.lastModified);
+      expect(after.lastModified, written);
     }
 
-    test(
-      'of a backend that renames moves the object, and keeps what a move '
-      'keeps',
-      () => expectMoves(InMemoryBackend()),
-    );
+    test('of a backend that renames moves the object, and keeps what a move '
+        'keeps', () {
+      final memory = InMemoryBackend();
+      return expectMoves(memory, memory.setLastModified);
+    });
 
     for (final encrypted in [false, true]) {
       test('of the engine${encrypted ? ', under encryption,' : ''} moves two '
@@ -345,7 +347,7 @@ void _volumeClaims() {
         expect(store.partPuts, puts);
         expect(store.partDeletes, deletes);
         await stack.delete('to');
-        await expectMoves(stack);
+        await expectMoves(stack, store.restampRecord);
       });
     }
 
