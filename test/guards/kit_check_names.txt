@@ -115,6 +115,7 @@ StorageBackendConformance	names a file system treats specially: device and reser
 StorageBackendConformance	names a file system treats specially: a segment of 300 characters each key keeps its own bytes, content type, metadata and size, a segment of 300 characters
 StorageBackendConformance	names a file system treats specially: a segment of 300 characters a prefix lists its keys once, and no other, a segment of 300 characters
 StorageBackendConformance	names a file system treats specially: a segment of 300 characters a delete of one key leaves the rest whole, a segment of 300 characters
+StorageBackendConformance	capabilities is the same object on every read
 ConditionsConformance	ifAbsent writes to an empty key
 ConditionsConformance	ifAbsent fails on a held key and changes nothing
 ConditionsConformance	ifMatch on write writes over the etag it names
