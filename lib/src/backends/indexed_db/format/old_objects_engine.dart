@@ -141,8 +141,15 @@ abstract interface class OldObjectsHost {
     int size,
   );
 
-  /// The bytes of the parts of generation [token] of [key], in order.
-  Future<Uint8List> readParts(String key, String token, int partCount);
+  /// The size and the CRC-32 of the parts of generation [token] of [key], in
+  /// order, read one part at a time; [onPart] is told the length of each part
+  /// as it is read.
+  Future<({int size, int crc})> readParts(
+    String key,
+    String token,
+    int partCount,
+    void Function(int length) onPart,
+  );
 
   /// Deletes the parts of generation [generation] of [key] when its lock is
   /// free.
@@ -417,48 +424,46 @@ final class OldObjectsEngine {
     }
   }
 
-  /// The bytes `[start, start+length)` of the object held at [key].
-  Future<Uint8List> readRange(
-    String key, {
-    required int start,
-    required int length,
-  }) async {
+  /// Opens the object at [key] for reads. The shared lease of its generation is
+  /// taken here and given up by the handle's close, so every part read under the
+  /// handle is of the one object the handle opened.
+  ///
+  /// Why one generation identifies a 1.0.0 object for certain: nothing in 2.0.0
+  /// writes a `files` row (the 2.0 schema has no writer for it, the reader only
+  /// reads and deletes), and a 1.0.0 tab cannot open the database at version
+  /// 2000. So an old-layout object can only stay as it is, be drained away, or
+  /// be changed by a 2.0 write of its key; it is never replaced by another
+  /// old-layout version. A drain passes the key by while the lease is held, and
+  /// a change of the key waits for it.
+  Future<OldRead> openRead(String key) async {
     final found = await _find(key);
     if (found == null) throw ObjectNotFoundError(key);
     final first = found.object;
-    if (first.size == 0 || start >= first.size || length <= 0) {
-      return Uint8List(0);
-    }
-    final end = min(start + length, first.size);
     final reader = found.reader;
     final db = await _host.rungDatabase(key);
     await debugBeforeOldLease?.call(key);
     final release = await _host.holdShared(first.lease);
     await debugOldLeaseHeld?.call(key);
+    final read = OldRead._(this, reader, db, key, first, release);
     try {
-      // The drain may have moved the object while this read waited for the
-      // lease: the lease is held now, so the record found here is the one to
-      // read.
-      final now = await _findWith(reader, key);
-      if (now == null || now.proof != first.proof) {
-        throw ObjectNotFoundError(key);
-      }
-      final bytes = await _checkedAgainst(reader, key, first, () async {
-        final builder = BytesBuilder(copy: false);
-        await for (final piece in reader.body(
-          db,
-          first,
-          start: start,
-          end: end,
-        )) {
-          builder.add(piece);
-        }
-        return builder.takeBytes();
-      });
-      debugHostReturn?.call(bytes.length);
-      return bytes;
-    } finally {
+      await _sameRecord(reader, key, first);
+    } catch (_) {
       await release();
+      rethrow;
+    }
+    return read;
+  }
+
+  /// Fails with [ObjectNotFoundError] unless the record at [key] is still the
+  /// one [first] describes: the identity check of every part read.
+  Future<void> _sameRecord(
+    OldObjectReader reader,
+    String key,
+    OldObject first,
+  ) async {
+    final now = await _findWith(reader, key);
+    if (now == null || now.proof != first.proof) {
+      throw ObjectNotFoundError(key);
     }
   }
 
@@ -481,6 +486,20 @@ final class OldObjectsEngine {
         throw ObjectNotFoundError(key);
       }
       Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// The bytes `[start, start+length)` of the object held at [key].
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    final read = await openRead(key);
+    try {
+      return await read.part(start, length);
+    } finally {
+      await read.close();
     }
   }
 
@@ -559,9 +578,13 @@ final class OldObjectsEngine {
           cause: 'the chunks hold $size bytes, the manifest says ${first.size}',
         );
       }
-      final readBack = await _host.readParts(key, token, partCount);
-      debugHostReturn?.call(readBack.length);
-      if (readBack.length != size || Crc32.of(readBack) != crc.value) {
+      final readBack = await _host.readParts(
+        key,
+        token,
+        partCount,
+        (length) => debugHostReturn?.call(length),
+      );
+      if (readBack.size != size || readBack.crc != crc.value) {
         throw CorruptedObjectError(
           key,
           cause: 'the moved copy did not match the bytes read',
@@ -688,5 +711,57 @@ final class OldObjectsEngine {
         );
       }
     }
+  }
+}
+
+/// A read of one 1.0.0 object under the shared lease its engine's openRead took: the
+/// parts are read in order, each after the identity check, and [close] gives
+/// the lease up. A read that has started finishes on the object it started on.
+final class OldRead {
+  OldRead._(
+    this._engine,
+    this._reader,
+    this._db,
+    this._key,
+    this.object,
+    this._release,
+  );
+
+  final OldObjectsEngine _engine;
+  final OldObjectReader _reader;
+  final web.IDBDatabase _db;
+  final String _key;
+
+  /// The object the read is of, as it was when the lease was taken.
+  final OldObject object;
+  final Future<void> Function() _release;
+  bool _closed = false;
+
+  /// The bytes `[start, start+length)` of the object, after the identity check.
+  Future<Uint8List> part(int start, int length) async {
+    if (_closed) throw StateError('the read of $_key is closed');
+    if (object.size == 0 || start >= object.size || length <= 0) {
+      return Uint8List(0);
+    }
+    final end = min(start + length, object.size);
+    return _engine._checkedAgainst(_reader, _key, object, () async {
+      final builder = BytesBuilder(copy: false);
+      await for (final piece in _reader.body(
+        _db,
+        object,
+        start: start,
+        end: end,
+      )) {
+        builder.add(piece);
+      }
+      return builder.takeBytes();
+    });
+  }
+
+  /// Gives the lease up. Idempotent.
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _release();
   }
 }

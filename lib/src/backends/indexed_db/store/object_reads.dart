@@ -233,20 +233,19 @@ final class ObjectReads {
       if (rec == null) {
         final info = found.old;
         if (rung != null && info != null) {
-          Uint8List bytes;
+          final OldRead read;
           try {
-            bytes = info.size == 0
-                ? Uint8List(0)
-                : await _transactions.read(
-                    key,
-                    () => rung.readRange(key, start: 0, length: info.size),
-                  );
+            read = await rung.openRead(key);
           } on ObjectNotFoundError {
             continue;
           }
-          for (var offset = 0; offset < bytes.length; offset += bodyPartSize) {
-            final end = min(offset + bodyPartSize, bytes.length);
-            yield bytes.sublist(offset, end);
+          try {
+            for (var offset = 0; offset < info.size; offset += bodyPartSize) {
+              final length = min(bodyPartSize, info.size - offset);
+              yield await read.part(offset, length);
+            }
+          } finally {
+            await read.close();
           }
           return;
         }

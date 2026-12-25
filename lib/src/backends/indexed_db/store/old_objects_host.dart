@@ -16,6 +16,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:web/web.dart' as web;
 
 /// What the engine of the older objects may ask of the store.
@@ -161,29 +162,35 @@ final class StoreHost implements OldObjectsHost {
   ) => _leases.putPart(key, token, index, PartBody.of(pieces, size));
 
   @override
-  Future<Uint8List> readParts(String key, String token, int partCount) async {
+  Future<({int size, int crc})> readParts(
+    String key,
+    String token,
+    int partCount,
+    void Function(int length) onPart,
+  ) async {
     final db = await _connection.toRead(key);
     final tx = transactionOn(db, indexedDbPartsStore.toJS, 'readonly');
     final store = tx.objectStore(indexedDbPartsStore);
-    final requests = [
-      for (var i = 0; i < partCount; i++)
+    final crc = Crc32();
+    var size = 0;
+    for (var i = 0; i < partCount; i++) {
+      final reply = await readRequest(
         store.get(<JSAny>[key.toJS, token.toJS, i.toJS].toJS),
-    ];
-    final replies = await Future.wait([
-      for (final request in requests) readRequest(request, key),
-    ]);
-    final builder = BytesBuilder(copy: false);
-    for (var i = 0; i < replies.length; i++) {
-      final part = PartBody.stored(replies[i]);
+        key,
+      );
+      final part = PartBody.stored(reply);
       if (part == null) {
         throw CorruptedObjectError(
           key,
           cause: 'part $i missing after the move',
         );
       }
-      builder.add(await part.read());
+      final bytes = await part.read();
+      onPart(bytes.length);
+      crc.add(bytes);
+      size += bytes.length;
     }
-    return builder.takeBytes();
+    return (size: size, crc: crc.value);
   }
 
   @override

@@ -1,7 +1,9 @@
+import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
+    show OldRead;
+
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:meta/meta.dart';
@@ -26,6 +28,12 @@ import 'package:cellar/src/rules/key_validation.dart';
 /// it reads that version's parts. Null outside tests.
 @visibleForTesting
 Future<void> Function()? debugBeforeCopyBody;
+
+/// Test hook: awaited by a copy of an old object after it has read the object's
+/// first part and before it takes the destination's writer lease. Null outside
+/// tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeCopyLease;
 
 /// Copies and moves an object.
 final class ObjectTransfers {
@@ -136,78 +144,87 @@ final class ObjectTransfers {
     if (sourceRec == null) {
       final old = found.old;
       if (old == null) throw ObjectNotFoundError(sourceKey);
-      final Uint8List bytes;
+      final OldRead read;
       try {
-        bytes = old.size == 0
-            ? Uint8List(0)
-            : await rung!.readRange(sourceKey, start: 0, length: old.size);
+        read = await rung!.openRead(sourceKey);
       } on ObjectNotFoundError {
-        // Moved under the read: a new lookup finds it in the current store.
+        // Moved under the open: a new lookup finds it in the current store.
         return copy(sourceKey, destKey);
       }
-      final token = newIncarnation();
-      final letGo = await _leases.holdWriter(token);
-      var released = false;
-      Future<void> releaseWriter() async {
-        if (released) return;
-        released = true;
-        await letGo?.call();
-      }
-
-      final put = <int>[];
       try {
-        await _records.precheckDest(destKey);
-        final noted = await _host.noteConnection(destKey);
-        var partCount = 0;
-        for (var offset = 0; offset < bytes.length; offset += bodyPartSize) {
-          final end = min(offset + bodyPartSize, bytes.length);
-          final piece = Uint8List.sublistView(bytes, offset, end);
-          final part = PartBody.of([piece], piece.length);
-          put.add(partCount);
-          await _leases.putPart(destKey, token, partCount++, part);
+        await debugBeforeCopyLease?.call();
+        final token = newIncarnation();
+        final letGo = await _leases.holdWriter(token);
+        var released = false;
+        Future<void> releaseWriter() async {
+          if (released) return;
+          released = true;
+          await letGo?.call();
         }
-        await _records.queue.run(destKey, () async {
-          final found = await _records.find(destKey);
-          final before = found.current?.size ?? found.old?.size ?? 0;
-          _records.reports.changing(destKey, before: before);
-          ParsedRecord? replaced;
-          try {
-            final committed = await _commitCopiedRecord(
-              destKey: destKey,
-              token: token,
-              size: old.size,
-              contentType: old.contentType,
-              metadata: old.metadata,
-              writtenAt: old.lastModified,
-              partCount: partCount,
-              crc32: null,
-              noted: noted,
-            );
-            replaced = committed.replaced;
-            _records.reports.changed(
+
+        final put = <int>[];
+        try {
+          await _records.precheckDest(destKey);
+          final noted = await _host.noteConnection(destKey);
+          var partCount = 0;
+          var offset = 0;
+          while (offset < old.size) {
+            final length = min(bodyPartSize, old.size - offset);
+            final piece = await read.part(offset, length);
+            put.add(partCount);
+            await _leases.putPart(
               destKey,
-              before: committed.before,
-              after: old.size,
+              token,
+              partCount++,
+              PartBody.of([piece], piece.length),
             );
-          } catch (error, stack) {
-            _records.reports.changed(destKey, before: before, after: before);
-            Error.throwWithStackTrace(error, stack);
+            offset += length;
           }
-          if (replaced != null) {
-            await _leases.sweep(destKey, replaced.generation);
+          await _records.queue.run(destKey, () async {
+            final found = await _records.find(destKey);
+            final before = found.current?.size ?? found.old?.size ?? 0;
+            _records.reports.changing(destKey, before: before);
+            ParsedRecord? replaced;
+            try {
+              final committed = await _commitCopiedRecord(
+                destKey: destKey,
+                token: token,
+                size: old.size,
+                contentType: old.contentType,
+                metadata: old.metadata,
+                writtenAt: old.lastModified,
+                partCount: partCount,
+                crc32: null,
+                noted: noted,
+              );
+              replaced = committed.replaced;
+              _records.reports.changed(
+                destKey,
+                before: committed.before,
+                after: old.size,
+              );
+            } catch (error, stack) {
+              _records.reports.changed(destKey, before: before, after: before);
+              Error.throwWithStackTrace(error, stack);
+            }
+            if (replaced != null) {
+              await _leases.sweep(destKey, replaced.generation);
+            }
+          });
+        } catch (error, stack) {
+          for (final i in put) {
+            try {
+              await _leases.deletePart(destKey, token, i);
+            } catch (_) {
+              // The sweep removes what is left.
+            }
           }
-        });
-      } catch (error, stack) {
-        for (final i in put) {
-          try {
-            await _leases.deletePart(destKey, token, i);
-          } catch (_) {
-            // The sweep removes what is left.
-          }
+          Error.throwWithStackTrace(error, stack);
+        } finally {
+          await releaseWriter();
         }
-        Error.throwWithStackTrace(error, stack);
       } finally {
-        await releaseWriter();
+        await read.close();
       }
       return;
     }

@@ -1777,7 +1777,12 @@ void runIndexedDbMigrationsBattery() {
   });
 
   group('P22 removal record: a change while a read is open', () {
-    final bytes = Uint8List.fromList(List.generate(3 * 64 * 1024, (i) => i % 251));
+    // Three parts: the delete below runs after the first part is delivered and
+    // before the second is read, so a stream that still needs the chunks sees
+    // them gone.
+    final bytes = Uint8List.fromList(
+      List.generate(3 * bodyPartSize, (i) => i % 251),
+    );
 
     test('a delete while a stream is open: the stream finishes whole, and the key '
         'stays deleted after the stream and after a reopen', () async {
@@ -3242,8 +3247,12 @@ final class _NullLockHost implements OldObjectsHost {
   ) async => _write();
 
   @override
-  Future<Uint8List> readParts(String key, String token, int partCount) async =>
-      _write();
+  Future<({int size, int crc})> readParts(
+    String key,
+    String token,
+    int partCount,
+    void Function(int length) onPart,
+  ) async => _write();
 
   @override
   Future<void> sweepGeneration(String key, String generation) async => _write();

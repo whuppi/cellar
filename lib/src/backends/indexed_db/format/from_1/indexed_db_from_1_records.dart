@@ -84,9 +84,13 @@ extension type _V1Record._(JSObject _) implements JSObject {
 /// The bytes of the record [record].
 Uint8List bodyOf(String key, JSAny record) {
   final body = (record as _V1Record).body;
-  if (body.isA<JSUint8Array>()) return (body! as JSUint8Array).toDart;
+  // A copy: a view would keep the browser's own buffer, and a stream of
+  // parts must hold one part of the browser's values at a time.
+  if (body.isA<JSUint8Array>()) {
+    return Uint8List.fromList((body! as JSUint8Array).toDart);
+  }
   if (body.isA<JSArrayBuffer>()) {
-    return (body! as JSArrayBuffer).toDart.asUint8List();
+    return Uint8List.fromList((body! as JSArrayBuffer).toDart.asUint8List());
   }
   throw CorruptedObjectError(key, cause: 'Unexpected record body format');
 }
