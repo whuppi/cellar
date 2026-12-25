@@ -71,7 +71,9 @@ final class EncryptedWrites {
 
     final encKey = await _cipher.resolveKey(key, options);
     final encrypted = await _encryptor.encryptBytes(bytes, encKey);
-    _cipher.refuseUnframed(key, encrypted.length);
+    _cipher
+      ..refuseUnframed(key, encrypted.length)
+      ..headerToStore(key, encrypted);
 
     final encOptions = WriteOptions(
       contentType: options.contentType,

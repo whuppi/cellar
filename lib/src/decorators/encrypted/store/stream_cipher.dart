@@ -58,16 +58,7 @@ final class StreamCipher {
       // size into the metadata of the one commit. It is the header's, not
       // the size asked for: an encryptor may choose its own.
       final first = await _takeHeader(key, encrypted);
-      final int chunkSize;
-      try {
-        chunkSize = _encryptor
-            .parseHeader(Uint8List.sublistView(first, 0, _encryptor.headerSize))
-            .chunkSize;
-      } on Object catch (error, stack) {
-        // A header the encryptor itself refuses fails the write, which no
-        // object comes from; the finally below cancels the stream.
-        Error.throwWithStackTrace(WriteError(key, cause: error), stack);
-      }
+      final chunkSize = headerToStore(key, first).chunkSize;
       // onProgress is deliberately absent: the counting stream above
       // already reports it in plaintext space.
       WriteError? unframed;
@@ -125,6 +116,30 @@ final class StreamCipher {
           'chunk: an empty plaintext is encrypted to a header and one final '
           'chunk that holds only its MAC (ObjectEncryptor.encryptStream)',
     );
+  }
+
+  /// The header at the start of [cipher], which is about to be stored. A header
+  /// that the encryptor itself refuses, or that names another size than the
+  /// encryptor, fails the write.
+  EncryptionHeader headerToStore(String key, Uint8List cipher) {
+    final EncryptionHeader header;
+    try {
+      header = _encryptor.parseHeader(
+        Uint8List.sublistView(cipher, 0, _encryptor.headerSize),
+      );
+    } on Object catch (error, stack) {
+      Error.throwWithStackTrace(WriteError(key, cause: error), stack);
+    }
+    if (header.headerSize != _encryptor.headerSize) {
+      throw WriteError(
+        key,
+        cause:
+            'the header names a headerSize of ${header.headerSize}, and the '
+            'encryptor one of ${_encryptor.headerSize}: every header has the '
+            'size ObjectEncryptor.headerSize',
+      );
+    }
+    return header;
   }
 
   /// The bytes of [encrypted] up to and including its header, which may come
@@ -226,7 +241,15 @@ final class StreamCipher {
         throw InvalidHeaderError(key, cause: 'the chunk size is zero');
       }
       final unit = header.chunkSize + _encryptor.chunkMacSize;
-      buffer = Uint8List.sublistView(buffer, headerSize);
+      // An object of an earlier version may have a longer header than the
+      // encryptor names; its own size says where the first chunk begins.
+      while (buffer.length < header.headerSize && !ended) {
+        await more();
+      }
+      buffer = Uint8List.sublistView(
+        buffer,
+        buffer.length < header.headerSize ? buffer.length : header.headerSize,
+      );
       for (var index = 0; ; index++) {
         while (buffer.length <= unit && !ended) {
           await more();

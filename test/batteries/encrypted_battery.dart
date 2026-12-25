@@ -88,6 +88,67 @@ Future<void> _cutToHeader(InMemoryBackend inner) async {
   );
 }
 
+/// A [FakeEncryptor] that cannot read the headers it writes.
+final class _RefusesItsHeaders extends FakeEncryptor {
+  @override
+  EncryptionHeader parseHeader(Uint8List headerBytes) =>
+      throw const InvalidHeaderError('(unknown)', cause: 'not mine');
+}
+
+/// A [FakeEncryptor] whose headers are 8 bytes longer than its [headerSize]
+/// says, which [parseHeader] reports. 1.0.0 could read what it wrote.
+final class _LongHeaders extends FakeEncryptor {
+  _LongHeaders() : super(streamChunkSize: 4);
+
+  static const int _more = 8;
+
+  Uint8List _longer(List<int> cipher) => Uint8List.fromList([
+    ...cipher.take(headerSize),
+    ...Uint8List(_more),
+    ...cipher.skip(headerSize),
+  ]);
+
+  @override
+  Future<Uint8List> encryptBytes(
+    Uint8List plaintext,
+    Object key, {
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
+  }) async => _longer(await super.encryptBytes(plaintext, key));
+
+  @override
+  Stream<List<int>> encryptStream(
+    Stream<List<int>> plaintext,
+    Object key, {
+    int chunkSize = ObjectEncryptor.defaultChunkSize,
+  }) async* {
+    final all = BytesBuilder();
+    await super.encryptStream(plaintext, key).forEach(all.add);
+    yield _longer(all.takeBytes());
+  }
+
+  @override
+  Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) =>
+      super.decryptBytes(
+        Uint8List.fromList([
+          ...ciphertext.take(headerSize),
+          ...ciphertext.skip(headerSize + _more),
+        ]),
+        key,
+      );
+
+  @override
+  EncryptionHeader parseHeader(Uint8List headerBytes) {
+    final header = super.parseHeader(headerBytes);
+    return EncryptionHeader(
+      chunkSize: header.chunkSize,
+      originalSize: header.originalSize,
+      nonce: header.nonce,
+      headerSize: headerSize + _more,
+      chunkCount: header.chunkCount,
+    );
+  }
+}
+
 /// A [FakeEncryptor] that gives other sizes than its own.
 final class _Sizes extends FakeEncryptor {
   _Sizes({this.headerSize = 32, this.chunkMacSize = 4});
@@ -902,6 +963,88 @@ void runEncryptedBattery() {
       }
       await enc.copy('k', 'copy');
       expect(await enc.read('copy'), isEmpty);
+    });
+
+    test('a header of another size than the encryptor names fails every write, '
+        'and stores nothing', () async {
+      final enc = EncryptedBackend(
+        inner: inner,
+        encryptor: _LongHeaders(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final refused = throwsA(
+        isA<WriteError>().having(
+          (e) => '${e.cause}',
+          'cause',
+          allOf(contains('40'), contains('32'), contains('headerSize')),
+        ),
+      );
+      await expectLater(enc.write('k', seqBytes(10)), refused);
+      await expectLater(
+        enc.writeStream('k', Stream.value(seqBytes(10))),
+        refused,
+      );
+      expect(await inner.exists('k'), isFalse);
+    });
+
+    test('a buffered write whose header the encryptor refuses is a WriteError, '
+        'as a streamed one, and stores nothing', () async {
+      final enc = EncryptedBackend(
+        inner: inner,
+        encryptor: _RefusesItsHeaders(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      for (final write in [
+        () => enc.write('k', seqBytes(10)),
+        () => enc.writeStream('k', Stream.value(seqBytes(10))),
+      ]) {
+        await expectLater(
+          write(),
+          throwsA(
+            isA<WriteError>().having(
+              (e) => e.cause,
+              'cause',
+              isA<InvalidHeaderError>(),
+            ),
+          ),
+        );
+      }
+      expect(await inner.exists('k'), isFalse);
+    });
+
+    test('an object already stored with a header of another size reads whole '
+        'by every read', () async {
+      final encryptor = _LongHeaders();
+      for (final cipher in [
+        await encryptor.encryptBytes(seqBytes(10), 'k'),
+        Uint8List.fromList([
+          for (final piece
+              in await encryptor
+                  .encryptStream(Stream.value(seqBytes(10)), 'k')
+                  .toList())
+            ...piece,
+        ]),
+      ]) {
+        await inner.write(
+          'k',
+          cipher,
+          const WriteOptions(metadata: {metaEncrypted: 'true'}),
+        );
+        final enc = EncryptedBackend(
+          inner: inner,
+          encryptor: encryptor,
+          keyResolver: const FixedKeyResolver('k'),
+        );
+        expect((await enc.head('k'))!.size, 10);
+        expect(await enc.read('k'), seqBytes(10));
+        expect(
+          await enc.readRange('k', start: 3, length: 4),
+          seqBytes(10).sublist(3, 7),
+        );
+        expect([
+          for (final piece in await enc.readStream('k').toList()) ...piece,
+        ], seqBytes(10));
+      }
     });
 
     test('an encryptor with a headerSize or a chunkMacSize of 0 is an '

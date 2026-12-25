@@ -18,10 +18,14 @@ final class EncryptionHeader {
   /// The plaintext size, 0 while a streamed object's header is provisional.
   final int originalSize;
 
-  /// The base nonce of the stream.
+  /// The bytes that [ObjectEncryptor.decryptChunk] gets as its `nonce`, as
+  /// [ObjectEncryptor.parseHeader] answered them. cellar never reads or changes
+  /// them. An encryptor returns the whole header here, so that `decryptChunk`
+  /// can check the header with each chunk's MAC.
   final Uint8List nonce;
 
-  /// The size of the header in bytes.
+  /// The size of the header in bytes: [ObjectEncryptor.headerSize], for every
+  /// object.
   final int headerSize;
 
   /// The number of chunks, 0 while a streamed object's header is provisional.
@@ -73,7 +77,9 @@ abstract interface class ObjectEncryptor {
   /// overhead against memory per chunk in flight.
   static const int defaultChunkSize = 256 * 1024;
 
-  /// Size of the file header in bytes, greater than 0.
+  /// Size of the file header in bytes, greater than 0, and the same for every
+  /// object: each [EncryptionHeader.headerSize] equals it. `EncryptedBackend`
+  /// refuses to store an object whose header names another size.
   int get headerSize;
 
   /// Size of per-chunk MAC in bytes (appended after each encrypted chunk),
@@ -125,7 +131,8 @@ abstract interface class ObjectEncryptor {
   /// Decrypt a single chunk and verify its MAC.
   ///
   /// [chunkWithMac] contains the encrypted data followed by the MAC.
-  /// [nonce] is the base nonce from the file header.
+  /// [nonce] is what [parseHeader] answered as [EncryptionHeader.nonce], byte
+  /// for byte.
   /// [chunkIndex] is the 0-based chunk position (for counter derivation).
   /// [isFinalChunk] says whether this is the file's last chunk. The
   /// implementation must authenticate that the chunk is or is not the last: a
