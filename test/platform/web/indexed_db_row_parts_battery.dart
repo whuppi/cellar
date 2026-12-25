@@ -53,6 +53,29 @@ void registerIndexedDbRowPartsTests() {
       );
     });
 
+    test('a full part stored as bytes, not a Blob, reads back whole', () async {
+      final name = 'cellar_row_bytes_part_${_databases++}';
+      final bytes = Uint8List(4 * _mebibyte);
+      for (var i = 0; i < bytes.length; i++) {
+        bytes[i] = i % 241;
+      }
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await backend.write('k', bytes);
+
+      final record = (await rawObjectRecord(name, 'k'))!;
+      final generation = record['generation']! as String;
+      await rawDeletePart(name, 'k', generation, 0);
+      await rawPut(
+        name,
+        'parts',
+        <JSAny>['k'.toJS, generation.toJS, 0.toJS].toJS,
+        bytes.toJS,
+      );
+
+      expect(await backend.read('k'), orderedEquals(bytes));
+    });
+
     test('a row whose lease differs from its generation is corrupted', () async {
       final name = 'cellar_row_lease_${_databases++}';
       final backend = IndexedDbBackend(databaseName: name);

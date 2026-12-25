@@ -178,8 +178,8 @@ const indexedDbFormat2_0 = StoreSpec(
     // A body is cut into parts of exactly `partSize` bytes; the last one holds
     // the rest, and an empty body has no part. The value of a part is a Blob, or
     // for a last part of at most `inlinePartCeiling` bytes a Uint8Array of its
-    // bytes, and nothing else. A full part is always a Blob: a reader gets every
-    // part of an object at once, and a Blob is a handle where bytes are memory.
+    // bytes, and nothing else. A writer stores a full part as a Blob where the
+    // browser stores Blobs, else as bytes; a reader takes either at any size.
     // Which of the two a small last part is, is the writer's choice, and a build
     // may choose otherwise with no new minor.
     NameRule(
