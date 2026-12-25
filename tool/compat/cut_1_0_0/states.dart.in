@@ -24,7 +24,7 @@ import 'transfers.dart';
 
 /// The test encryptor, but an empty plaintext is a header and nothing more, as
 /// an application's own encryptor may write it.
-final class _HeaderAlone implements FileEncryptor {
+class _HeaderAlone implements FileEncryptor {
   static const _inner = TestFileEncryptorV1();
 
   @override
@@ -83,6 +83,24 @@ final class _HeaderAlone implements FileEncryptor {
 
   @override
   bool isEncrypted(Uint8List bytes) => _inner.isEncrypted(bytes);
+}
+
+/// The test encryptor, but the header of a stream says 0 for the size, as the
+/// interface of 1.0.0 allows: only the metadata file then names it.
+final class _SizeUnknown extends _HeaderAlone {
+  @override
+  Uint8List _cut(Uint8List cipher, bool empty) => cipher;
+
+  @override
+  Stream<List<int>> encryptStream(
+    Stream<List<int>> plaintext,
+    Object key, {
+    int chunkSize = FileEncryptor.defaultChunkSize,
+  }) async* {
+    await for (final cipher in super.encryptStream(plaintext, key)) {
+      yield Uint8List.fromList(cipher)..fillRange(4, 12, 0);
+    }
+  }
 }
 
 /// The metadata file 1.0.0 is about to write.
@@ -159,6 +177,8 @@ Future<void> main(List<String> args) async {
       encryption: CellarEncryption(
         encryptor: act.endsWith('eaderAlone')
             ? _HeaderAlone()
+            : act == 'chunks' || act == 'readChunks'
+            ? _SizeUnknown()
             : const TestFileEncryptorV1(),
         keyResolver: const OneKey(),
       ),
@@ -240,6 +260,33 @@ Future<void> main(List<String> args) async {
           print('the write threw ${error.osError}');
         }
         print('longName: 1.0.0 reads ${(await cellar.read('n' * 250)).length}');
+      case 'chunks':
+        // Four chunks of 64 bytes, the last one short.
+        final long = Uint8List.fromList([for (var i = 0; i < 200; i++) i]);
+        await cellar.write('buffered', long, contentType: 'a/b');
+        await cellar.writeStream(
+          'streamed',
+          Stream.value(long),
+          contentType: 'a/b',
+        );
+      case 'readChunks':
+        for (final key in ['buffered', 'streamed']) {
+          for (final (name, read) in [
+            ('read', () async => (await cellar.read(key)).length),
+            (
+              'readStream',
+              () => cellar
+                  .readStream(key)
+                  .fold<int>(0, (sum, piece) => sum + piece.length),
+            ),
+          ]) {
+            try {
+              print('$key $name: ${await read()} bytes');
+            } on Object catch (error) {
+              print('$key $name: threw ${error.runtimeType}');
+            }
+          }
+        }
       case 'headerAlone':
         await cellar.write('empty', Uint8List(0));
         await cellar.writeStream('empty_stream', const Stream.empty());

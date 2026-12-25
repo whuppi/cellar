@@ -1248,6 +1248,109 @@ void runEncryptedBattery() {
     });
   });
 
+  group('an object cut at a chunk edge or with a changed header', () {
+    // An encryptor that marks the last chunk and authenticates its header.
+    late InMemoryBackend inner;
+    late EncryptedBackend enc;
+    final content = seqBytes(200);
+    final writes = <String, Future<void> Function()>{
+      'written': () => enc.write('k', content),
+      'streamed': () => enc.writeStream('k', Stream.value(content)),
+    };
+
+    setUp(() {
+      inner = InMemoryBackend();
+      enc = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(streamChunkSize: 64),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+    });
+
+    /// Stores [change] of the stored bytes of `k`, its record as it is.
+    Future<void> changed(List<int> Function(Uint8List cipher) change) async {
+      final info = (await inner.head('k'))!;
+      final cipher = Uint8List.fromList(await inner.read('k'));
+      await inner.write(
+        'k',
+        Uint8List.fromList(change(cipher)),
+        WriteOptions(metadata: info.metadata),
+      );
+    }
+
+    final damaged = throwsA(
+      anyOf(
+        isA<ChunkVerificationError>(),
+        isA<CorruptedObjectError>(),
+        isA<InvalidHeaderError>(),
+      ),
+    );
+
+    for (final MapEntry(key: how, value: write) in writes.entries) {
+      for (final (what, change) in <(String, List<int> Function(Uint8List))>[
+        ('cut after its second chunk', (c) => c.sublist(0, 32 + 136)),
+        (
+          'whose header names the size of its first chunk',
+          (c) => c..buffer.asByteData().setUint32(4, 64, Endian.little),
+        ),
+        (
+          'whose header names one byte more',
+          (c) => c..buffer.asByteData().setUint32(4, 201, Endian.little),
+        ),
+        (
+          'whose header names chunks of 1 byte',
+          (c) => c..buffer.asByteData().setUint32(12, 1, Endian.little),
+        ),
+        (
+          'whose header names chunks of 1000 bytes',
+          (c) => c..buffer.asByteData().setUint32(12, 1000, Endian.little),
+        ),
+      ]) {
+        test('$how, $what: every read that needs what is missing fails, also a '
+            'range past the end', () async {
+          await write();
+          await changed(change);
+          await expectLater(enc.read('k'), damaged);
+          await expectLater(enc.readStream('k').toList(), damaged);
+          for (final (start, length) in [
+            (130, 10),
+            (190, 50),
+            (120, 100),
+            (200, 1),
+            (900, 1),
+          ]) {
+            await expectLater(
+              enc.readRange('k', start: start, length: length),
+              damaged,
+              reason: '$start+$length',
+            );
+          }
+          await expectLater(enc.copy('k', 'copied'), damaged);
+          expect(await inner.exists('copied'), isFalse);
+        });
+      }
+
+      test(
+        '$how, cut after its second chunk: the move with one key renames it, '
+        'cut as it is, and it still does not read',
+        () async {
+          await write();
+          await changed((cipher) => cipher.sublist(0, 32 + 136));
+          await enc.capabilities.mover!.move('k', 'moved');
+          expect((await inner.head('moved'))!.size, 32 + 136);
+          await expectLater(enc.read('moved'), damaged);
+        },
+      );
+
+      test('$how, whole: a range at and past the end is empty', () async {
+        await write();
+        for (final start in [200, 201, 900]) {
+          expect(await enc.readRange('k', start: start, length: 5), isEmpty);
+        }
+      });
+    }
+  });
+
   group(
     'a cellar. name of a later version in an encrypted object\'s record',
     () {
