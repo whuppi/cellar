@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart' show WriteOptions;
+import 'package:cellar/backend.dart' show EncryptedBackend, WriteOptions;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart' as kit;
@@ -9,6 +9,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 
+import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
@@ -22,6 +23,7 @@ void runTestingLibraryBattery() {
     _agreement();
     _collector();
     _reports();
+    _kitRules();
   });
 }
 
@@ -1390,9 +1392,9 @@ class _FirstChunkOnlyBackend extends InMemoryBackend {
 }
 
 SameKeyStack _sameKeyStack(InMemoryBackend backend) =>
-    (stack: backend, checkResidue: null, dispose: null);
+    SameKeyStack(stack: backend, checkResidue: null, dispose: null);
 
-ConditionsStack _stack({required bool conditions}) => (
+ConditionsStack _stack({required bool conditions}) => ConditionsStack(
   stack: InMemoryBackend(conditions: conditions),
   files: null,
   dispose: null,
@@ -1658,5 +1660,69 @@ void _reports() {
       ).run();
       if (!report.passed) throw StateError(report.toString());
     }, timeout: t(30));
+  });
+}
+
+/// The kit's own promises (P15, P19, P25 and `memoryCellar`), each red until
+/// the kit keeps it.
+void _kitRules() {
+  group('the kit says what it applied', () {
+    test(
+      'the identity suite over an EncryptedBackend whose inner backend moves '
+      'applies the move check',
+      () async {
+        final suite = IdentityConformance(
+          create: () => EncryptedBackend(
+            inner: InMemoryBackend(),
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('key'),
+          ),
+        );
+        final check = suite.checks.singleWhere(
+          (check) => check.name.startsWith('a move gives'),
+        );
+        final (outcome, reason) = await check.runWithReason();
+        expect(outcome, isNot(CheckOutcome.notApplicable), reason: reason);
+      },
+    );
+
+    test('the identity suite over a store without conditions applies no check '
+        'and throws none', () async {
+      final suite = IdentityConformance(
+        create: () => InMemoryBackend(conditions: false),
+      );
+      for (final check in suite.checks) {
+        final (outcome, reason) = await check.runWithReason();
+        expect(
+          outcome,
+          CheckOutcome.notApplicable,
+          reason: '${check.name}: $reason',
+        );
+      }
+    });
+
+    test('the two checks of P15 and P19 exist by name', () {
+      final names = [
+        for (final check in StorageBackendConformance(
+          create: InMemoryBackend.new,
+        ).checks)
+          check.name,
+      ];
+      expect(
+        names,
+        containsAll([
+          'capabilities is the same object on every read',
+          'readRange a start at or past the end answers no bytes',
+        ]),
+      );
+    });
+
+    test('memoryCellar opens, writes and reads', () async {
+      final cellar = memoryCellar();
+      addTearDown(cellar.dispose);
+      await cellar.open();
+      await cellar.write('k', Uint8List.fromList([1, 2, 3]));
+      expect(await cellar.read('k'), Uint8List.fromList([1, 2, 3]));
+    });
   });
 }
