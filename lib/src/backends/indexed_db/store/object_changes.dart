@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
+import 'package:web/web.dart' as web;
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/record_check.dart';
@@ -179,17 +180,34 @@ final class ObjectChanges {
                 tx.read(
                   tx.store(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
                   (row) {
-                    tx.clear(indexedDbReservedStore);
-                    tx.put(
-                      indexedDbReservedStore,
-                      (count + 1).toJS,
-                      indexedDbCommitsKey.toJS,
+                    // The tombstones of removals the browser has not finished
+                    // stay with the counter and the mark: a removal is still due.
+                    final tombstones = web.IDBKeyRange.bound(
+                      '$indexedDbVolumesKind$indexedDbTombstonePrefix'.toJS,
+                      '$indexedDbVolumesKind$indexedDbTombstonePrefix\uffff'
+                          .toJS,
                     );
-                    tx.put(
-                      indexedDbReservedStore,
-                      _connection.formatMarkOver(row),
-                      indexedDbFormatKey.toJS,
-                    );
+                    final reserved = tx.store(indexedDbReservedStore);
+                    tx.read(reserved.getAllKeys(tombstones), (keys) {
+                      tx.read(reserved.getAll(tombstones), (values) {
+                        tx.clear(indexedDbReservedStore);
+                        final kept = (keys! as JSArray<JSAny?>).toDart;
+                        final rows = (values! as JSArray<JSAny?>).toDart;
+                        for (var i = 0; i < kept.length; i++) {
+                          tx.put(indexedDbReservedStore, rows[i], kept[i]!);
+                        }
+                        tx.put(
+                          indexedDbReservedStore,
+                          (count + 1).toJS,
+                          indexedDbCommitsKey.toJS,
+                        );
+                        tx.put(
+                          indexedDbReservedStore,
+                          _connection.formatMarkOver(row),
+                          indexedDbFormatKey.toJS,
+                        );
+                      });
+                    });
                   },
                 );
               },

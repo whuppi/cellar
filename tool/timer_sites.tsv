@@ -41,3 +41,4 @@ test/platform/native/compat_cross_version_battery.dart	delayed	1	the poll for a 
 test/harness/memory_key_locks.dart	timer	1	the bound of a waiting take in the test double: a hold that another instance never ends would hang the test
 test/platform/native/win32_ffi/windows_hold.dart	timer	1	a hold released after a set time: another program's handle sends no event
 lib/src/backends/file_system/store/store_opening.dart	timer	1	the bound on the wait for the calls in flight at dispose
+lib/src/backends/indexed_db/store/volume_host.dart	timer	1	the bound of a removal the browser has not answered: a request queued behind a blocked one sends no event while its holder keeps the database, so cellar stops waiting for it after removalWait and the removal still happens
