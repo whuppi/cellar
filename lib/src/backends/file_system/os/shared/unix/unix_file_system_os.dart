@@ -58,9 +58,9 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
         final lock = askLock(path, shared: shared);
         _lockAnswered = true;
         return lock;
-      } on LockUnsupported catch (failed) {
+      } on LockUnsupported catch (failed, stack) {
         if (_lockAnswered) throw failed.error;
-        rethrow;
+        Error.throwWithStackTrace(failed, stack);
       } on NoLockRecord catch (failed) {
         if (_lockAnswered) throw failed.error;
         if (systemClock.monotonic() - started >= noLockPatience) {
