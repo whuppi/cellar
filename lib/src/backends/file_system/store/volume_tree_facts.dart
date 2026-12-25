@@ -62,8 +62,8 @@ bool sameVolumeTreeFacts(VolumeTreeFacts a, VolumeTreeFacts b) {
 /// Whether [wrapper], a folder named as a volume that holds no marker, is what
 /// a cut `create` or an engine that made its old path again leaves: nothing, or
 /// the folder `data` alone, empty or with what the engine wrote in it. Anything
-/// else beside `data` is not cellar's to delete: 1.0.0 let a caller store an
-/// object there.
+/// else beside `data` is not cellar's to delete: an earlier version let a caller
+/// store an object there.
 Future<bool> isVolumeRemains(StoreContext context, String wrapper) async {
   final data = nameOf(StorePaths.volumeDataOf(wrapper));
   await for (final entry in context.os.listFolder(wrapper, recursive: false)) {

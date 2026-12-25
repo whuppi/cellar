@@ -379,7 +379,9 @@ void registerFileSystemOrderTests() {
 
     order(
       'the delete of a volume',
-      states: 10,
+      // Five names go, in any order: the volume's folder, its marker, the
+      // engine's folder and the two files in it.
+      states: 34,
       relevant: (folder) =>
           folder.contains('/.cellar/volumes') ||
           folder.contains('/.cellar/trash'),
