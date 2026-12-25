@@ -29,6 +29,7 @@ void xnuSyncPath(String path, UnixSync how, int Function() errno) {
         barrier: () => _fcntl(fd, xnuFcntlBarrierFsync, 0),
         full: () => _fcntl(fd, xnuFcntlFullFsync, 0),
         plain: () => fsyncFd(fd),
+        errno: errno,
       );
       if (!flushed) throw posixFailure(flushFailureMessage(how), path, errno());
     } finally {

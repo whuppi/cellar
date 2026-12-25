@@ -12,11 +12,14 @@ import 'package:test/test.dart';
 
 /// Calls that record their name and return the given results (0 is success).
 class Calls {
-  Calls({this.barrier = 0, this.full = 0, this.plain = 0});
+  Calls({this.barrier = 0, this.full = 0, this.plain = 0, this.error = 0});
 
   final int barrier;
   final int full;
   final int plain;
+
+  /// The errno the failed call leaves behind.
+  final int error;
   final List<String> made = [];
 
   bool run(UnixSync how) => syncDescriptor(
@@ -33,6 +36,7 @@ class Calls {
       made.add('plain');
       return plain;
     },
+    errno: () => error,
   );
 }
 
@@ -44,14 +48,29 @@ void registerPosixFlushTests() {
       expect(calls.made, ['barrier']);
     });
 
-    test('falls back to fsync when the barrier fails, and succeeds', () {
-      final calls = Calls(barrier: -1);
-      expect(calls.run(UnixSync.barrierFsync), isTrue);
-      expect(calls.made, ['barrier', 'plain']);
+    test('falls back to fsync when the barrier says it is not supported', () {
+      for (final unsupported in barrierUnsupportedErrnos) {
+        final calls = Calls(barrier: -1, error: unsupported);
+        expect(
+          calls.run(UnixSync.barrierFsync),
+          isTrue,
+          reason: '$unsupported',
+        );
+        expect(calls.made, ['barrier', 'plain'], reason: '$unsupported');
+      }
     });
 
+    test(
+      'throws and makes no second flush when the barrier fails with EIO',
+      () {
+        final calls = Calls(barrier: -1, error: 5);
+        expect(calls.run(UnixSync.barrierFsync), isFalse);
+        expect(calls.made, ['barrier']);
+      },
+    );
+
     test('fails when the barrier and the fsync after it both fail', () {
-      final calls = Calls(barrier: -1, plain: -1);
+      final calls = Calls(barrier: -1, plain: -1, error: 45);
       expect(calls.run(UnixSync.barrierFsync), isFalse);
       expect(calls.made, ['barrier', 'plain']);
     });

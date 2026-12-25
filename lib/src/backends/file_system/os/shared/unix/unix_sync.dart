@@ -24,7 +24,8 @@ enum UnixSync {
   fsync,
 
   /// `fcntl(fd, F_BARRIERFSYNC)`: Apple's "fsync + issue barrier to drive",
-  /// then `fsync(fd)` when that call fails (see [syncDescriptor]).
+  /// then `fsync(fd)` when that call says it is not supported (see
+  /// [syncDescriptor]).
   barrierFsync,
 
   /// `fcntl(fd, F_FULLFSYNC)`: Apple's "fsync + ask the drive to flush to
@@ -92,22 +93,33 @@ void fsyncPath(String path, int Function() errno) {
   }
 }
 
+/// The errno values with which the barrier call says that the filesystem does
+/// not support it: `ENOTSUP` 45, `EINVAL` 22 and `ENOTTY` 25 on Apple
+/// platforms, the only ones that have the call.
+const List<int> barrierUnsupportedErrnos = [45, 22, 25];
+
 /// Flushes one descriptor with [how], calling [barrier], [full] or [plain]
-/// (each returns 0 on success); true when the flush succeeded.
+/// (each returns 0 on success); true when the flush succeeded. [errno] is read
+/// right after a failed barrier call.
 ///
-/// A level is never weakened silently, with one exception that does not
-/// depend on `errno`: when the barrier call fails for any reason (a filesystem
-/// without the command, such as FAT or a network share), `relaxed` falls
-/// back to [plain] on the same descriptor, and fails only if that fails
-/// too. [UnixSync.fullFsync] has no fallback.
+/// A level is never weakened silently, with one exception: when the barrier
+/// call says the filesystem does not support it (a filesystem without the
+/// command, such as FAT or a network share; see [barrierUnsupportedErrnos]),
+/// `relaxed` falls back to [plain] on the same descriptor, and fails only if
+/// that fails too. Any other barrier error is a failed flush, with no second
+/// call, since the kernel may have dropped the data. [UnixSync.fullFsync] has
+/// no fallback.
 bool syncDescriptor(
   UnixSync how, {
   required int Function() barrier,
   required int Function() full,
   required int Function() plain,
+  required int Function() errno,
 }) => switch (how) {
   UnixSync.fsync => plain() == 0,
-  UnixSync.barrierFsync => barrier() == 0 || plain() == 0,
+  UnixSync.barrierFsync =>
+    barrier() == 0 ||
+        (barrierUnsupportedErrnos.contains(errno()) && plain() == 0),
   UnixSync.fullFsync => full() == 0,
 };
 
