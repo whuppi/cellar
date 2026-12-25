@@ -1647,6 +1647,82 @@ void runEncryptedBattery() {
     }
   });
 
+  group('an object of 1.0.0 whose encryptor cannot tell that it was cut', () {
+    // No encryptor of 1.0.0 was told which chunk is the last, so only the sizes
+    // show a cut between two chunks. A record or a header names them.
+    const encryptor = TestObjectEncryptorV2();
+    final content = seqBytes(200);
+    late InMemoryBackend inner;
+
+    /// The first [length] of the 248 bytes that 200 bytes are stored in, in
+    /// chunks of 64. The header of a [streamed] one names no size.
+    Future<EncryptedBackend> cutTo(int length, {required bool streamed}) async {
+      inner = InMemoryBackend();
+      final cipher = await encryptor.encryptBytes(content, 'k');
+      if (streamed) cipher.fillRange(4, 12, 0);
+      await inner.write(
+        'k',
+        cipher.sublist(0, length),
+        WriteOptions(metadata: _bareRecord(200)),
+      );
+      return _reading(inner, encryptor: encryptor);
+    }
+
+    Future<void> expectRefused(EncryptedBackend enc) async {
+      final corrupt = throwsA(isA<CorruptedObjectError>());
+      final before = (await inner.head('k'))!;
+      final calls = <String, Future<Object?> Function()>{
+        'read': () => enc.read('k'),
+        'readStream': () => enc.readStream('k').toList(),
+        for (final start in [0, 59, 64, 130, 190, 200, 900])
+          'readRange from $start': () =>
+              enc.readRange('k', start: start, length: 10),
+        'copy': () => enc.copy('k', 'other'),
+        'move': () => enc.capabilities.mover!.move('k', 'other'),
+        'replaceMetadata': () => enc.replaceMetadata('k', metadata: {'m': '1'}),
+      };
+      for (final MapEntry(key: name, value: call) in calls.entries) {
+        await expectLater(call(), corrupt, reason: name);
+      }
+      expect(await inner.exists('other'), isFalse);
+      expect((await inner.head('k'))!.etag, before.etag);
+    }
+
+    for (final streamed in [false, true]) {
+      final how = streamed ? 'streamed' : 'written';
+
+      test('$how, whole, reads as it was', () async {
+        final enc = await cutTo(248, streamed: streamed);
+        expect(await enc.read('k'), content);
+        expect((await enc.head('k'))!.size, 200);
+        expect(
+          await enc.readRange('k', start: 190, length: 50),
+          content.sublist(190),
+        );
+        await enc.copy('k', 'other');
+        expect(await enc.read('other'), content);
+      });
+
+      for (final chunks in [1, 2, 3]) {
+        test(
+          '$how, cut to $chunks chunks: every read, copy, move and change of '
+          'its metadata is refused, and it stays',
+          () async {
+            await expectRefused(
+              await cutTo(32 + 68 * chunks, streamed: streamed),
+            );
+          },
+        );
+      }
+    }
+
+    test('cut to exactly the length of its plaintext, which its header names, '
+        'is no plain object: every one of them is refused', () async {
+      // 1.0.0 also stored plain objects of just the size their record names.
+      await expectRefused(await cutTo(200, streamed: false));
+    });
+  });
+
   group('a cellar. name of a later version in an encrypted object\'s record', () {
     const later = 'cellar.later';
 
