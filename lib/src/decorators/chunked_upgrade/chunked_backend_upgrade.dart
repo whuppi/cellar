@@ -56,9 +56,11 @@ import 'package:meta/meta.dart';
 /// lock, and each open stream of an old object holds a shared pin of its key.
 /// Instances of one store (isolates, processes, tabs) then never interleave a
 /// change with a move or a removal of the same key. The bytes and the commit of
-/// a streamed write are the one exception: they hold no lock. Without locks the
-/// layer is safe for one instance only, and a drain run says so once when it
-/// finds old objects.
+/// a streamed write are the one exception: they hold no lock. When the old store
+/// offers no `keyLocks`, or one of the two stores no `conditions`, the layer
+/// takes no locks and is safe for one instance only: over a current store
+/// without `conditions`, a move by a second instance can lose a streamed write.
+/// A drain run says so once when it finds old objects.
 ///
 /// A change that fails to take its lock leaves the store as it was: a
 /// `WriteError` changes nothing, and the caller may try again. A read whose

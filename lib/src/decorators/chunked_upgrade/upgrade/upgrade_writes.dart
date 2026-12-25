@@ -189,9 +189,17 @@ final class UpgradeWrites {
     }
     final store = await _doors.run(
       key,
-      () => _alone.aloneWait(key, () => _openStream(key, options)),
+      () => _alone.aloneWait(key, () async {
+        final store = await _openStream(key, options);
+        _drain.openFill(key);
+        return store;
+      }),
     );
-    await _commitStream(key, byteStream, options, store);
+    try {
+      await _commitStream(key, byteStream, options, store);
+    } finally {
+      _drain.closeFill(key);
+    }
     // The write stands already: its old side is removed when the change lock
     // is free, and otherwise by the drain's next run.
     try {
@@ -492,7 +500,7 @@ final class UpgradeWrites {
       if (answer == Move.stale) {
         throw WriteError(key, cause: 'the object changed on every try');
       }
-      if (answer == Move.cannotMove) {
+      if (answer == Move.cannotMove || answer == Move.busy) {
         // The object stays in the old layout, where it takes the new metadata
         // and stays readable.
         final manifest = await _oldSide.oldManifest(key);

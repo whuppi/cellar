@@ -484,7 +484,16 @@ void runChunkDrainRaceBattery() {
       'a store in memory': InMemoryBackend.new,
       'the part store': () => PartStoreBackend(store: MemoryPartStore()),
     };
-    for (final MapEntry(key: name, value: makeStore) in stores.entries) {
+    final plainStores = <String, StorageBackend Function()>{
+      'a store in memory without conditions': () =>
+          InMemoryBackend(conditions: false),
+      'the part store without conditions': () =>
+          PartStoreBackend(store: MemoryPartStore(conditions: false)),
+    };
+    for (final MapEntry(key: name, value: makeStore) in {
+      ...stores,
+      ...plainStores,
+    }.entries) {
       for (final gap in CopyGap.values) {
         test(
           'over $name, ${gap.name}: the written object stays whole',
@@ -499,6 +508,7 @@ void runChunkDrainRaceBattery() {
               await current.openStream(up);
 
               await up.capabilities.leftovers!.sweep();
+              await current.commit();
               await current.written;
               Future<void> expectWritten(ChunkedBackendUpgrade seen) async {
                 expect(await seen.read('k'), GapStore.bytes);
@@ -524,7 +534,9 @@ void runChunkDrainRaceBattery() {
           timeout: t(30),
         );
       }
+    }
 
+    for (final MapEntry(key: name, value: makeStore) in stores.entries) {
       test('over $name: a metadata change that names the old etag is refused '
           'and leaves the written object', () async {
         final old = InMemoryBackend();
@@ -566,11 +578,86 @@ void runChunkDrainRaceBattery() {
         await up.dispose();
       }, timeout: t(30));
     }
+
+    for (final MapEntry(key: name, value: makeStore) in plainStores.entries) {
+      test(
+        'over $name: the drain counts the key as held, a metadata change '
+        'keeps it old, and a stream that fails leaves it to the next run',
+        () async {
+          final old = InMemoryBackend();
+          await writeOldTwoChunks(old, 'k', 0);
+          final current = GapStore(makeStore(), CopyGap.afterTheCopy);
+          final notices = <String>[];
+          final up = ChunkedBackendUpgrade(
+            oldStore: old,
+            current: current,
+            onNotice: notices.add,
+          );
+          await chunkedBackendUpgradeDrained(up);
+          await current.openStream(up);
+          notices.clear();
+          await up.capabilities.leftovers!.sweep();
+          expect(notices.single, contains('1 were held by another instance'));
+          await up.replaceMetadata('k', metadata: {'a': 'b'});
+          expect((await up.head('k'))!.metadata, {'a': 'b'});
+          expect(await up.read('k'), [1, 2, 3, 4]);
+
+          final failed = expectLater(current.written, throwsStateError);
+          await current.fail(StateError('the source broke'));
+          await failed;
+          expect(await up.read('k'), [1, 2, 3, 4]);
+          await up.capabilities.leftovers!.sweep();
+          expect(await up.read('k'), [1, 2, 3, 4]);
+          expect((await up.head('k'))!.metadata, {'a': 'b'});
+          await up.dispose();
+          expect(await keysOf(old), isEmpty);
+        },
+        timeout: t(30),
+      );
+
+      // The documented limit of the layer: without `conditions` on both stores
+      // it takes no locks and is safe for one instance only.
+      final left = {
+        CopyGap.whileItIsWritten: [1, 2, 3, 4],
+        CopyGap.afterTheCopy: GapStore.bytes,
+        CopyGap.atTheCheck: null,
+        CopyGap.beforeTheUndo: null,
+      };
+      for (final MapEntry(key: gap, value: bytes) in left.entries) {
+        final outcome = bytes == null
+            ? 'nothing'
+            : bytes == GapStore.bytes
+            ? 'the written object'
+            : 'the old object';
+        test('the documented limit, over $name, ${gap.name}: a second instance '
+            'moves the key and it holds $outcome', () async {
+          final old = InMemoryBackend();
+          await writeOldTwoChunks(old, 'k', 0);
+          final current = GapStore(makeStore(), gap);
+          final first = ChunkedBackendUpgrade(oldStore: old, current: current);
+          await chunkedBackendUpgradeDrained(first);
+          await current.openStream(first);
+          final second = ChunkedBackendUpgrade(oldStore: old, current: current);
+          await chunkedBackendUpgradeDrained(second);
+          await current.written;
+          if (bytes == null) {
+            expect(await first.exists('k'), isFalse);
+          } else {
+            expect(await first.read('k'), bytes);
+          }
+          await first.dispose();
+          await second.dispose();
+        }, timeout: t(30));
+      }
+    }
   });
 }
 
 /// Where in the drain's move of a key a streamed write of it commits.
 enum CopyGap {
+  /// After the old bytes are read and before the copy is committed.
+  whileItIsWritten,
+
   /// After the copy stands and before the drain looks at it.
   afterTheCopy,
 
@@ -619,10 +706,26 @@ final class GapStore extends ForwardingBackend {
   }
 
   Future<void> _commitAt(CopyGap point) async {
-    if (point != gap || !_copied || _committed.isCompleted) return;
+    if (point == gap && _copied) await commit();
+  }
+
+  /// Ends the opened stream and waits for its commit, once.
+  Future<void> commit() async {
+    if (_committed.isCompleted || _body.isClosed) return;
     _body.add(bytes);
     await _body.close();
     await _committed.future;
+  }
+
+  /// Ends the opened stream with [error]: it commits nothing.
+  Future<void> fail(Object error) async {
+    _body.addError(error);
+    await _body.close();
+  }
+
+  Stream<List<int>> _untilWritten(Stream<List<int>> copy) async* {
+    yield* copy;
+    if (gap == CopyGap.whileItIsWritten) await commit();
   }
 
   @override
@@ -635,7 +738,9 @@ final class GapStore extends ForwardingBackend {
       if (_full) throw StorageFullError(key, cause: 'a full store');
       await inner.writeStream(
         key,
-        gap == CopyGap.beforeTheUndo ? Stream.value([0]) : byteStream,
+        gap == CopyGap.beforeTheUndo
+            ? Stream.value([0])
+            : _untilWritten(byteStream),
         options,
       );
       _copied = true;
