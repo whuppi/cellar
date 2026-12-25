@@ -41,6 +41,11 @@ const String _fCrc32 = 'crc32';
 /// Whether the record's parts are shared with another record.
 const String fShared = 'shared';
 
+/// The bytes a record keeps free for the fields of a later 2.x version. A store
+/// that has taken a record can never give it more room, so a later version
+/// cannot raise this.
+const int partRecordHeadroom = 64;
+
 final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 
 /// A record of the store, read and checked.
@@ -304,8 +309,11 @@ final class PartRecords {
     return bytes;
   }
 
-  /// Refuses a write whose record with the largest numbers could not fit the
-  /// store, before any part is put.
+  /// Refuses a change whose record could not hold every field cellar adds to it
+  /// later, before any part is put. It is sized with the largest numbers, an
+  /// age stamp, the mark of a shared generation and a checksum, whatever this
+  /// instance writes itself, and [partRecordHeadroom] for a later version. So
+  /// an object the store takes can always be stamped, copied and moved.
   void checkProjectedRecord(
     String key,
     String? contentType,
@@ -317,19 +325,23 @@ final class PartRecords {
         fRev: 'r${'0' * 24}',
         _fGeneration: '0' * 32,
         _fPartCount: 999999999999999,
-        _fPartSize: partSize,
+        _fPartSize: 999999999999999,
         _fSize: 999999999999999,
         fContentType: contentType,
         fMetadata: metadata,
         _fWrittenAt: 999999999999999,
-        if (checksum) _fCrc32: '00000000',
+        // Sixteen digits, and the largest whole number a browser keeps.
+        fAgedFrom: 9007199254740991,
+        fShared: true,
+        _fCrc32: '00000000',
       }),
     );
-    if (bytes.length <= _store.maxValueBytes) return;
+    final needed = bytes.length + partRecordHeadroom;
+    if (needed <= _store.maxValueBytes) return;
     throw WriteError(
       key,
       cause:
-          'the record for this metadata would be ${bytes.length} bytes, '
+          'the record for this metadata needs room for $needed bytes, '
           'above the store limit of ${_store.maxValueBytes} bytes',
     );
   }

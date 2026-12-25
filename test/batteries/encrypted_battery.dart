@@ -67,6 +67,26 @@ final class _RefillsItsBuffer extends ForwardingBackend {
   }
 }
 
+/// A store in which [_replace] lands right after the first head of [_key]: the
+/// object is replaced between a read's head and its body.
+final class _ReplacedAfterHead extends ForwardingBackend {
+  _ReplacedAfterHead(super.inner, this._key, this._replace);
+
+  final String _key;
+  final Future<void> Function() _replace;
+  bool _replaced = false;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    if (key == _key && !_replaced) {
+      _replaced = true;
+      await _replace();
+    }
+    return info;
+  }
+}
+
 /// The bytes 0, 1, 2 ... of [length].
 Uint8List seqBytes(int length) =>
     Uint8List.fromList(List.generate(length, (i) => i));
@@ -849,6 +869,73 @@ void runEncryptedBattery() {
         }
       });
     }
+  });
+
+  group('two known limits of an encryptor that does not frame an empty object', () {
+    test(
+      'a read that an empty object overtakes says corrupt once, and the next '
+      'read is empty',
+      () async {
+        final raw = InMemoryBackend();
+        EncryptedBackend over(StorageBackend inner) => EncryptedBackend(
+          inner: inner,
+          encryptor: _EmptyFraming(framesEmpty: false),
+          keyResolver: const FixedKeyResolver('k'),
+        );
+        final writer = over(raw);
+        final reads = <String, Future<List<int>> Function(EncryptedBackend)>{
+          'read': (enc) => enc.read('k'),
+          'readStream': (enc) async => [
+            for (final piece in await enc.readStream('k').toList()) ...piece,
+          ],
+        };
+        for (final MapEntry(key: name, value: read) in reads.entries) {
+          await writer.write('k', seqBytes(12));
+          final racing = over(
+            _ReplacedAfterHead(raw, 'k', () => writer.write('k', Uint8List(0))),
+          );
+          await expectLater(
+            read(racing),
+            throwsA(isA<CorruptedObjectError>()),
+            reason: name,
+          );
+          expect(await read(racing), isEmpty, reason: name);
+        }
+      },
+    );
+
+    test('a 1.0.0 streamed write of no bytes that ended before its size was '
+        'stored reads as corrupt', () async {
+      // 1.0.0 stored a streamed object in two commits: the ciphertext with the
+      // name `encrypted` alone, then the metadata again with the size. A crash
+      // between the two leaves the first, and 1.0.0 read it as empty.
+      for (final framesEmpty in [true, false]) {
+        final inner = InMemoryBackend();
+        final encryptor = _EmptyFraming(framesEmpty: framesEmpty);
+        final sealed = BytesBuilder();
+        await encryptor
+            .encryptStream(const Stream.empty(), 'k')
+            .forEach(sealed.add);
+        await inner.write(
+          'k',
+          sealed.takeBytes(),
+          const WriteOptions(metadata: {'encrypted': 'true'}),
+        );
+        final enc = EncryptedBackend(
+          inner: inner,
+          encryptor: encryptor,
+          keyResolver: const FixedKeyResolver('k'),
+        );
+        if (framesEmpty) {
+          expect(await enc.read('k'), isEmpty);
+          expect((await enc.head('k'))!.size, 0);
+        } else {
+          final corrupt = throwsA(isA<CorruptedObjectError>());
+          await expectLater(enc.read('k'), corrupt);
+          await expectLater(enc.head('k'), corrupt);
+        }
+      }
+    });
   });
 
   group('the names of cellar that a layer above keeps', () {

@@ -71,9 +71,12 @@ enum Move {
   /// has the shape of an old record.
   cannotMove,
 
-  /// Another instance holds the key now, or this one has a streamed write of
-  /// it open over a store without conditions (see [UpgradeDrain.openFill]).
+  /// Another instance holds the key now.
   busy,
+
+  /// This instance has a streamed write of the key open over a store without
+  /// conditions (see [UpgradeDrain.openFill]).
+  writing,
 }
 
 /// The manifest changed between a delete's read and its step 1.
@@ -123,7 +126,7 @@ final class UpgradeDrain {
 
   /// What the last notice said was left old: a later run that moves nothing and
   /// leaves the same does not say it again.
-  ({int left, int busy}) _told = (left: 0, busy: 0);
+  ({int left, int busy, int writing}) _told = (left: 0, busy: 0, writing: 0);
 
   /// How many streamed writes of each key this instance has open, over a store
   /// that checks no conditions; empty over any other.
@@ -167,7 +170,7 @@ final class UpgradeDrain {
       // removal of the old side): the old side is garbage.
       return _retireAfterCopy(key);
     }
-    if (_filling.containsKey(key)) return Move.busy;
+    if (_filling.containsKey(key)) return Move.writing;
     final read = await _oldSide.oldManifest(key);
     if (read == null) return Move.moved;
     if (read.generation != manifest.generation) return Move.stale;
@@ -360,6 +363,7 @@ final class UpgradeDrain {
     _sliceStart = systemClock.monotonic();
     var left = 0;
     var busy = 0;
+    var writing = 0;
     try {
       final skipped = <String>{};
       while (!closing) {
@@ -394,6 +398,12 @@ final class UpgradeDrain {
               skipped.add(key);
               drainSkipped = true;
               busy++;
+            } else if (answer == Move.writing) {
+              // The open write replaces the old object, or fails and leaves it
+              // to the next sweep or open.
+              skipped.add(key);
+              drainSkipped = true;
+              writing++;
             } else if (answer == Move.oldLeft) {
               // The copy stands and its old side waits: not tried again here,
               // but the next sweep or open does.
@@ -428,18 +438,25 @@ final class UpgradeDrain {
       _draining = false;
       final unsafe = _alone.unsafe && !_unsafeNoticed;
       if (unsafe) _unsafeNoticed = true;
-      final stays = (left: left, busy: busy);
-      final news = (left > 0 || busy > 0) && stays != _told;
+      final stays = (left: left, busy: busy, writing: writing);
+      final news = (left > 0 || busy > 0 || writing > 0) && stays != _told;
       _told = stays;
       if (_moved > 0 || news || unsafe) {
         final held =
             '$busy were held by another instance and are left to it or to a '
             'later open';
+        final written =
+            '$writing are being written now and are left to that write or to a '
+            'later open';
+        final waiting = [
+          if (busy > 0) held,
+          if (writing > 0) written,
+        ].join('; ');
         final tail = left > 0 ? '; $left could not be moved' : '';
-        final text = _moved == 0 && left == 0 && busy > 0
-            ? 'this store holds objects in an older layout; $held'
+        final text = _moved == 0 && left == 0 && waiting.isNotEmpty
+            ? 'this store holds objects in an older layout; $waiting'
             : 'this store held objects in an older layout; $_moved were moved'
-                  '$tail${busy > 0 ? '; $held' : ''}';
+                  '$tail${waiting.isEmpty ? '' : '; $waiting'}';
         final lockNote = unsafe
             ? '. This backend has no key locks: another instance on this store '
                   'is not kept out while old objects remain, so keep one '
@@ -461,8 +478,9 @@ final class UpgradeDrain {
 
   /// The drain's work on [key]: a live manifest moves, and a key with only a
   /// removal record is finished. Answers busy when the key's change lock is
-  /// held by another instance, or a streamed write of it is open over a store
-  /// without conditions, and the key waits for the next run.
+  /// held by another instance, and writing when the object has to move while a
+  /// streamed write of it is open here over a store without conditions; the key
+  /// then waits for the next run.
   Future<Move> _drainKey(String key) async {
     final answer = await _alone.aloneNoWait(key, () => _drainInner(key));
     return answer ?? Move.busy;

@@ -117,7 +117,9 @@ final class IndexedDbBackend
         () => onNotice?.call(
           'Web Locks are not available here (a page that is not a secure '
           'context, or an old browser): other tabs and workers on the '
-          'database "$databaseName" are not coordinated with this one.',
+          'database "$databaseName" are not coordinated with this one, and '
+          'storage that a tab left behind in the middle of a write is not '
+          'freed here.',
         ),
       );
     }
@@ -164,7 +166,8 @@ final class IndexedDbBackend
   ///
   /// Web Locks prove what is dead. On a page without them the parts and the
   /// handle files stay, and an unfinished copy goes only when it began more
-  /// than a day before [deletionNow].
+  /// than a day before [deletionNow]. Such a page frees the parts of what it
+  /// deletes or clears as a part of that change.
   @override
   Future<void> sweep({DateTime? deletionNow}) async {
     checkNotDisposed();
