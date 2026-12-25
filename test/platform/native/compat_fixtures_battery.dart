@@ -226,7 +226,70 @@ const Set<String> _checkedStacks = {
   'chunkedEncrypted',
 };
 
+/// The bytes of every object file under [folder], by path. Bar the encryption
+/// mark the layer's opening writes beside the objects, and the file system's own
+/// `.cellar/` records, which are not objects.
+Future<Map<String, List<int>>> _filesUnder(String folder) async {
+  final files = <String, List<int>>{};
+  await for (final entity in Directory(folder).list(recursive: true)) {
+    if (entity is! File) continue;
+    final path = entity.path.substring(folder.length);
+    if (path.contains('cellar-state-encrypted')) continue;
+    if (path.contains('/.cellar/')) continue;
+    files[path] = await entity.readAsBytes();
+  }
+  return files;
+}
+
+/// The encrypted 1.0.0 fixture: opened, every object read and disposed, every
+/// object's record stays byte for byte as the release wrote it. The chunked
+/// encrypted fixture is not here: its old chunk layout is drained on open, and
+/// that drain (the chunk layer's) rewrites the records.
+void _registerEncryptedFixtureRecordsTests() {
+  for (final stack in const ['encrypted']) {
+    test('the 1.0.0 $stack fixture: opening, reading every object and disposing '
+        'leave every record byte for byte', () async {
+      final seed = seedsOf('v1.0.0', stack).first;
+      final gz = Uint8List.fromList(
+        File('$_fixtureRoot/v1.0.0/$stack/seed_$seed.cellarpack.gz')
+            .readAsBytesSync(),
+      );
+      final root = await makeTempDir('compat_records_');
+      addTearDown(() => root.delete(recursive: true));
+      final folder = '${root.path}/store';
+      await unpackInto(gz, folder);
+      final before = await _filesUnder(folder);
+
+      final (cellar, backends) = todayCellar(stack, folder);
+      await cellar.open();
+      final today = CellarCompatStore(cellar);
+      await StoreDump.of(today);
+      await today.dispose();
+      for (final backend in backends) {
+        await backend.dispose();
+      }
+
+      final after = await _filesUnder(folder);
+      expect(
+        after.keys.toSet(),
+        before.keys.toSet(),
+        reason:
+            '$stack seed $seed: gone ${before.keys.toSet().difference(after.keys.toSet())}, '
+            'new ${after.keys.toSet().difference(before.keys.toSet())}',
+      );
+      for (final path in before.keys) {
+        expect(
+          after[path],
+          before[path],
+          reason: '$stack seed $seed: the record $path changed',
+        );
+      }
+    });
+  }
+}
+
 void registerCompatFixturesTests() {
+  _registerEncryptedFixtureRecordsTests();
   group('committed compat fixtures: a release wrote it, today reads it', () {
     for (final tag in compatTagStacks.keys) {
       for (final stack in compatTagStacks[tag]!.where(

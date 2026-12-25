@@ -252,6 +252,130 @@ void runEncryptedBattery() {
     });
   });
 
+  group('the names of the layer, by the store it was born in', () {
+    Future<void> bornAt(StorageBackend inner, int born) => inner.write(
+      encryptedStateKey,
+      Uint8List.fromList(
+        utf8.encode(jsonEncode({'v': 2, 'born': born, 'minor': 0})),
+      ),
+    );
+
+    EncryptedBackend layer(StorageBackend inner) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('k'),
+    );
+
+    final plain = Uint8List.fromList(utf8.encode('plain text here'));
+
+    test('a new encrypted object is named cellar.encrypted, with no bare '
+        'encrypted', () async {
+      final inner = InMemoryBackend();
+      await layer(inner).write('a', plain);
+      final stored = await inner.head('a');
+      expect(stored!.metadata['cellar.encrypted'], 'true');
+      expect(stored.metadata.containsKey('encrypted'), isFalse);
+    });
+
+    test('a caller may use the bare names encrypted and originalSize on a new '
+        'store, plain and encrypted', () async {
+      final inner = InMemoryBackend();
+      final enc = layer(inner);
+      const names = {'encrypted': 'x', 'originalSize': 'y'};
+      await enc.write(
+        'p',
+        plain,
+        const WriteOptions(encrypt: false, metadata: names),
+      );
+      await enc.write('e', plain, const WriteOptions(metadata: names));
+      expect((await enc.head('p'))!.metadata, names);
+      expect((await enc.head('e'))!.metadata, names);
+      expect(await enc.read('p'), plain);
+      expect(await enc.read('e'), plain);
+    });
+
+    test(
+      'a plain object whose caller metadata says encrypted is stored with '
+      'cellar.encrypted false, and reads as plain, in a store born at 1',
+      () async {
+        final inner = InMemoryBackend();
+        await bornAt(inner, 1);
+        final enc = layer(inner);
+        await enc.write(
+          'p',
+          plain,
+          const WriteOptions(encrypt: false, metadata: {'encrypted': 'true'}),
+        );
+        expect((await inner.head('p'))!.metadata['cellar.encrypted'], 'false');
+        expect(await enc.read('p'), plain);
+        expect((await enc.head('p'))!.encrypted, isFalse);
+      },
+    );
+
+    test('in a store born at 2 a bare encrypted true with no cellar name is '
+        'plain: read, readStream and head say so', () async {
+      final inner = InMemoryBackend();
+      await bornAt(inner, 2);
+      final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
+      await inner.write(
+        'a',
+        cipher,
+        const WriteOptions(
+          metadata: {'encrypted': 'true', 'originalSize': '3'},
+        ),
+      );
+      final enc = layer(inner);
+      expect(await enc.read('a'), cipher);
+      final got = BytesBuilder();
+      await enc.readStream('a').forEach(got.add);
+      expect(got.takeBytes(), cipher);
+      final info = await enc.head('a');
+      expect(info!.encrypted, isFalse);
+      expect(info.size, cipher.length);
+    });
+
+    test('in a store born at 1 a bare encrypted true with no cellar name is '
+        'encrypted, its size comes from the bare originalSize, and the bare names '
+        'are hidden', () async {
+      final inner = InMemoryBackend();
+      await bornAt(inner, 1);
+      final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
+      await inner.write(
+        'a',
+        cipher,
+        WriteOptions(
+          metadata: {'encrypted': 'true', 'originalSize': '${plain.length}'},
+        ),
+      );
+      final enc = layer(inner);
+      expect(await enc.read('a'), plain);
+      final info = await enc.head('a');
+      expect(info!.size, plain.length);
+      expect(info.metadata, isEmpty);
+    });
+
+    test('replacing the metadata of an object of a store born at 1 keeps it '
+        'encrypted, and names it cellar.encrypted', () async {
+      final inner = InMemoryBackend();
+      await bornAt(inner, 1);
+      final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
+      await inner.write(
+        'a',
+        cipher,
+        WriteOptions(
+          metadata: {'encrypted': 'true', 'originalSize': '${plain.length}'},
+        ),
+      );
+      final enc = layer(inner);
+      await enc.replaceMetadata('a', metadata: {'x': '1'});
+      final stored = await inner.head('a');
+      expect(stored!.metadata['cellar.encrypted'], 'true');
+      expect(stored.metadata.containsKey('encrypted'), isFalse);
+      expect(await enc.read('a'), plain);
+      expect((await enc.head('a'))!.metadata, {'x': '1'});
+    });
+  });
+
   group('the record says whether an object is encrypted', () {
     final magicPlain = Uint8List.fromList(utf8.encode('FAKE plain bytes'));
 
