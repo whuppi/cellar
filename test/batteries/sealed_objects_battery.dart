@@ -138,6 +138,7 @@ Matcher _errorOf(_Json outcome) {
   final found = outcome['found'] as int?;
   return switch (outcome['outcome']) {
     'frame' || 'badEntry' || 'end' => _corrupted,
+    'badChunkExponent' => isA<InvalidHeaderError>(),
     'grant' || 'commitment' => isA<EncryptionKeyRejectedError>(),
     'chunk' => isA<ChunkVerificationError>().having(
       (e) => e.chunkIndex,
