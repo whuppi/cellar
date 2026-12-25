@@ -156,7 +156,7 @@ final class PartWrites {
     if (ifAbsent || ifMatch != null) {
       _records.checkCaller(
         key,
-        await _records.read(key),
+        await _records.standing(key),
         ifAbsent: ifAbsent,
         ifMatch: ifMatch,
       );
@@ -176,7 +176,7 @@ final class PartWrites {
         }
       });
       await _queue.run(key, () async {
-        var replaced = await _records.read(key);
+        var replaced = await _records.standing(key);
         for (var round = 0; round < 32; round++) {
           _records.checkCaller(
             key,
@@ -212,9 +212,9 @@ final class PartWrites {
               await _store.writeRecord(leave, key, bytes);
             }
           } on Object catch (error, stack) {
-            final StoredPartRecord? now;
+            final StandingPartRecord? now;
             try {
-              now = await _records.read(key);
+              now = await _records.standing(key);
             } on Object {
               keepParts = true;
               _reports.unknown(key);
@@ -240,7 +240,12 @@ final class PartWrites {
           }
           keepParts = true;
           _reports.changed(key, before: before, after: written.size);
-          await _holds.afterSwapRemove(leave, key, replaced, keep: token);
+          await _holds.afterSwapRemove(
+            leave,
+            key,
+            replaced?.readable,
+            keep: token,
+          );
           return;
         }
         throw WriteError(key, cause: 'the object kept changing');
@@ -259,8 +264,8 @@ final class PartWrites {
 
   /// Refuses to commit [generation] once its parts were removed. Over a store
   /// without holds, another instance's clear, or its sweep by another clock, can
-  /// remove them. A removal takes every part, so the first one answers for all
-  /// that were there. An object of one part puts it just before the commit, so a
+  /// remove them. A removal takes every part, so one byte of the first answers for
+  /// all that were there. An object of one part puts it just before the commit, so a
   /// read of it would prove nothing more.
   Future<void> _requireParts(
     String key,
@@ -269,7 +274,7 @@ final class PartWrites {
   ) async {
     if (partCount < 2 || _store.holds != null) return;
     try {
-      if (await _store.readPart(generation, 0) != null) return;
+      if (await _store.readPart(generation, 0, length: 1) != null) return;
     } on StorageError catch (error) {
       throw rekeyed(error, key);
     }

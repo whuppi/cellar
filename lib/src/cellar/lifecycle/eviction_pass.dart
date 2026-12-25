@@ -7,14 +7,15 @@ import 'package:cellar/src/cellar/lifecycle/bucket_records.dart';
 import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_judge.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
 import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
+import 'package:cellar/src/cellar/lifecycle/unanswered_run.dart';
 import 'package:cellar/src/cellar/lifecycle/walk_tracker.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
-import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
@@ -59,6 +60,8 @@ final class EvictionPass {
 
   /// Hears what a pass or a save could not do.
   final EvictionErrorCallback? onEvictionError;
+
+  late final EvictionJudge _judge = EvictionJudge(onEvictionError);
 
   /// Hears each eviction.
   final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
@@ -265,6 +268,7 @@ final class EvictionPass {
         ? <String>{}
         : bucket.takeStuck();
     final refusals = RefusalRun();
+    final questions = UnansweredRun();
     final heads = HeadsSeen();
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null || ageNow == null
@@ -344,6 +348,13 @@ final class EvictionPass {
           walk.met(entry);
           seen++;
           if (failed.contains(entry.key)) continue;
+          // Without its information the size and the time of the entry may be
+          // unknown, and no rule judges an unknown: the object is read again,
+          // and one that cannot be read is kept.
+          if (entry.info == null &&
+              !await _judge.canRead(bucket, entry, failed)) {
+            continue;
+          }
           var judged = entry;
           var aged = false;
           if (maxAge != null) {
@@ -389,10 +400,12 @@ final class EvictionPass {
             }
           }
           if (aged) {
-            if (!await _mayEvict(
+            if (!await _judge.mayEvict(
               bucket,
               judged,
               heads,
+              failed,
+              questions,
               cutoff: cutoff,
               trusted: trusted,
             )) {
@@ -423,7 +436,14 @@ final class EvictionPass {
               // Read lately: not offered, and `canEvict` is not asked.
               skipped = true;
             } else if (candidates.wouldTake(judged) &&
-                await _mayEvict(bucket, judged, heads, trusted: trusted)) {
+                await _judge.mayEvict(
+                  bucket,
+                  judged,
+                  heads,
+                  failed,
+                  questions,
+                  trusted: trusted,
+                )) {
               candidates.add(judged);
             }
           }
@@ -543,65 +563,6 @@ final class EvictionPass {
     _records.changed(bucket);
   }
 
-  /// Asks `canEvict` about [entry]. When it is asked, the object's head is read
-  /// first and kept in [heads]: the eviction deletes on the etag that head
-  /// carries, so an object rewritten after the question is never evicted. With
-  /// no `canEvict` nothing is read here; the eviction reads the head itself.
-  Future<bool> _mayEvict(
-    BucketLedger bucket,
-    ObjectEntry entry,
-    HeadsSeen heads, {
-    DateTime? cutoff,
-    required bool trusted,
-  }) async {
-    final canEvict = bucket.lifecycle?.canEvict;
-    if (canEvict == null) return true;
-    bucket.step = 'asking canEvict about ${entry.key}';
-    final head = await _headNow(bucket, entry);
-    heads[entry.key] = head;
-    if (head == null) return true;
-    if (!_stillMeets(entry, head, cutoff, trusted: trusted)) return false;
-    return ask(
-      () => canEvict(_entryOf(head)),
-      bound: trustedNowWait,
-      safe: false,
-      report: (error) =>
-          tell(() => onEvictionError?.call(bucket.name, entry.key, error)),
-    );
-  }
-
-  /// The object now, as one head answers it; null when it is gone.
-  Future<ObjectInfo?> _headNow(BucketLedger bucket, ObjectEntry entry) =>
-      bucket.scope.head(entry.key);
-
-  /// The listing entry of the version [head] describes: every field is that
-  /// version's, so `canEvict` judges the object the delete will name.
-  ObjectEntry _entryOf(ObjectInfo head) => ObjectEntry(
-    key: head.key,
-    storedBytes: head.storedBytes,
-    lastModified: head.lastModified,
-    info: head,
-  );
-
-  /// Whether [head], the object now, still meets the rule [entry] was picked
-  /// by. The rule judged the time the walk listed: a time that moved is a fact
-  /// the rule never saw, so the object is not the one that was picked. An equal
-  /// time is the same candidate, and the rule's answer stands. An age rule
-  /// also needs the object still older than [cutoff]: by its age stamp when
-  /// there is a trusted source, and by its stamp or its store date otherwise.
-  bool _stillMeets(
-    ObjectEntry entry,
-    ObjectInfo head,
-    DateTime? cutoff, {
-    required bool trusted,
-  }) {
-    if (head.lastModified != entry.lastModified) return false;
-    if (cutoff == null) return true;
-    final stamp = head.agedFrom;
-    if (trusted) return stamp != null && stamp.isBefore(cutoff);
-    return (stamp ?? head.lastModified).isBefore(cutoff);
-  }
-
   /// Writes [agedFrom] on [entry]'s object at a pass, conditional on the etag
   /// the walk read. Answers the entry with its new stamp, or null when the
   /// backend keeps no stamps, the object's information cannot be read, or
@@ -658,9 +619,10 @@ final class EvictionPass {
       if (_stopped.isCompleted) return _Outcome.kept;
       // The head `canEvict` saw, or the head read now. A missing object is no
       // longer in the bucket.
-      final current = heads.remove(entry.key) ?? await _headNow(bucket, entry);
+      final current =
+          heads.remove(entry.key) ?? await _judge.headNow(bucket, entry);
       if (current == null) return _Outcome.gone;
-      if (!_stillMeets(entry, current, cutoff, trusted: trusted)) {
+      if (!_judge.stillMeets(entry, current, cutoff, trusted: trusted)) {
         return _Outcome.kept;
       }
       if (_stopped.isCompleted) return _Outcome.kept;
@@ -676,8 +638,7 @@ final class EvictionPass {
     } on IncompatibleStoreError catch (error, stack) {
       Error.throwWithStackTrace(error, stack);
     } catch (e) {
-      failed.add(entry.key);
-      tell(() => onEvictionError?.call(bucket.name, entry.key, e));
+      _judge.keepFailed(bucket, entry, e, failed);
       return _Outcome.kept;
     } finally {
       walk?.releaseOwn();

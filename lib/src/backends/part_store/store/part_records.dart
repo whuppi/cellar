@@ -7,6 +7,8 @@ import 'package:cellar/src/backends/part_store/format/part_store_format.dart';
 import 'package:cellar/src/backends/part_store/part_store.dart';
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart'
+    show isUnreadableInfo, unknownLastModified;
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
@@ -122,6 +124,62 @@ final class StoredPartRecord {
   final bool shared;
 }
 
+/// What stands at a key: a record this build can read, or one it cannot, with
+/// what is still readable of it.
+final class StandingPartRecord {
+  /// A record that was read.
+  StandingPartRecord.of(StoredPartRecord rec)
+    : _rec = rec,
+      _damage = null,
+      key = rec.key,
+      rev = rec.rev,
+      storeRev = rec.storeRev,
+      size = rec.size,
+      writtenAt = rec.writtenAt,
+      generation = rec.generation;
+
+  /// A record that cannot be read, as [_damage] says.
+  StandingPartRecord.unreadable(
+    StorageError this._damage, {
+    required this.key,
+    required this.rev,
+    required this.storeRev,
+    required this.size,
+    required this.writtenAt,
+    required this.generation,
+  }) : _rec = null;
+
+  final StoredPartRecord? _rec;
+  final StorageError? _damage;
+
+  /// The key of the object.
+  final String key;
+
+  /// The rev of the object. A record that cannot be read has one made from its
+  /// bytes, which no commit writes: it tells that record from another and from
+  /// none.
+  final String rev;
+
+  /// The store's own rev of the record, null when it checks no conditions.
+  final String? storeRev;
+
+  /// The bytes of the body, 0 when the record does not tell.
+  final int size;
+
+  /// When the body was written, [unknownLastModified] when the record does not
+  /// tell.
+  final DateTime writtenAt;
+
+  /// The generation its parts are under, null when the record does not tell.
+  final String? generation;
+
+  /// The record when it can be read, else null.
+  StoredPartRecord? get readable => _rec;
+
+  /// The record, or the error that says why it cannot be read.
+  StoredPartRecord get whole => _rec ?? (throw _damage!);
+}
+
 /// The records of a part store: read, checked, built, listed.
 final class PartRecords {
   /// Made once by the backend, after the parts it works with.
@@ -165,15 +223,74 @@ final class PartRecords {
 
   /// The record of [key], or null.
   Future<StoredPartRecord?> read(String key) async {
-    final PartRecord? stored;
+    final stored = await _stored(key);
+    return stored == null ? null : parse(key, stored);
+  }
+
+  /// What stands at [key], or null: a change that needs nothing of the old
+  /// record removes or replaces a damaged one. A record a newer build wrote is
+  /// not damaged, and is refused as [read] refuses it.
+  Future<StandingPartRecord?> standing(String key) async {
+    final stored = await _stored(key);
+    if (stored == null) return null;
     try {
-      stored = await _store.readRecord(key);
+      return StandingPartRecord.of(parse(key, stored));
+    } on CorruptedObjectError catch (error) {
+      return _unreadable(key, stored, error);
+    }
+  }
+
+  /// [standing] for a listing, which keeps the entry of a record a newer build
+  /// wrote as well.
+  Future<StandingPartRecord?> listed(String key) async {
+    final stored = await _stored(key);
+    if (stored == null) return null;
+    try {
+      return StandingPartRecord.of(parse(key, stored));
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+      return _unreadable(key, stored, error);
+    }
+  }
+
+  Future<PartRecord?> _stored(String key) async {
+    try {
+      return await _store.readRecord(key);
     } on StorageError catch (error) {
       throw rekeyed(error, key);
     }
-    if (stored == null) return null;
-    return parse(key, stored);
   }
+
+  static StandingPartRecord _unreadable(
+    String key,
+    PartRecord stored,
+    StorageError why,
+  ) {
+    Object? raw;
+    try {
+      raw = jsonDecode(utf8.decode(stored.value));
+    } on FormatException {
+      raw = null;
+    }
+    final fields = raw is Map ? raw : const <Object?, Object?>{};
+    final size = fields[_fSize];
+    final writtenAt = fields[_fWrittenAt];
+    final generation = fields[_fGeneration];
+    return StandingPartRecord.unreadable(
+      why,
+      key: key,
+      rev: 'unreadable ${Crc32.of(stored.value)}',
+      storeRev: stored.etag,
+      size: size is int && size > 0 ? size : 0,
+      writtenAt: writtenAt is int && writtenAt.abs() <= _latestMillis
+          ? DateTime.fromMillisecondsSinceEpoch(writtenAt, isUtc: true)
+          : unknownLastModified,
+      generation: generation is String ? generation : null,
+    );
+  }
+
+  /// The furthest instant a [DateTime] can hold, in milliseconds.
+  static const int _latestMillis = 8640000000000000;
 
   /// [stored] checked; a record that breaks its shape is an error of [key].
   StoredPartRecord parse(String key, PartRecord stored) {
@@ -378,24 +495,26 @@ final class PartRecords {
     }
   }
 
-  /// Throws when what is there now does not meet the caller's condition.
+  /// Throws when what is there now does not meet the caller's condition. An
+  /// etag cannot be compared with a record that cannot be read: its error is
+  /// thrown.
   void checkCaller(
     String key,
-    StoredPartRecord? rec, {
+    StandingPartRecord? standing, {
     required bool ifAbsent,
     required String? ifMatch,
   }) {
     if (!ifAbsent && ifMatch == null) return;
-    final actual = rec?.etag;
-    if (ifAbsent ? rec == null : actual == ifMatch) return;
+    final actual = ifAbsent ? standing?.readable?.etag : standing?.whole.etag;
+    if (ifAbsent ? standing == null : actual == ifMatch) return;
     throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
   }
 
   /// Throws when an object above or below [key] exists.
   Future<void> requireFreeKey(String key) async {
-    if (await read(key) != null) return;
+    if (await _stored(key) != null) return;
     for (final ancestor in keyAncestors(key)) {
-      if (await read(ancestor) != null) {
+      if (await _stored(ancestor) != null) {
         throw KeyConflictError(key, conflictsWith: ancestor);
       }
     }

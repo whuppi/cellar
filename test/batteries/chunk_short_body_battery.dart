@@ -1,5 +1,5 @@
 /// An old object whose chunks do not add up to the size its manifest names is
-/// refused by every whole read, and stays where it is: the sign of the damage
+/// refused by every read, and stays where it is: the sign of the damage
 /// is the manifest, and a copy of what is left would lose it.
 library;
 
@@ -118,6 +118,88 @@ void registerChunkShortBodyBattery() {
         expect(await current.read('k'), _whole);
         expect(await old.exists('k__manifest'), isFalse);
       }, timeout: t(10));
+    });
+
+    group('a range of an old object whose chunks do not add up, $kind', () {
+      late StorageBackend old;
+      late ChunkedBackendUpgrade upgrade;
+
+      setUp(() async {
+        old = make();
+        upgrade = ChunkedBackendUpgrade(
+          oldStore: _NoWalk(old),
+          current: make(),
+        );
+        addTearDown(upgrade.dispose);
+      });
+
+      /// Writes `k` as 1.0.0 does: 90 bytes in chunks of 40, 40 and 10, with
+      /// chunk [damaged] made [length] bytes long.
+      Future<void> writeK({int? damaged, int length = 0}) async {
+        for (var i = 0; i < 3; i++) {
+          final end = i == 2 ? 90 : (i + 1) * 40;
+          await old.write(
+            'k__g0__c$i',
+            i == damaged
+                ? Uint8List(length)
+                : Uint8List.sublistView(_whole, i * 40, end),
+          );
+        }
+        await old.write(
+          'k__manifest',
+          Uint8List(0),
+          const WriteOptions(
+            metadata: {'generation': '0', 'chunkCount': '3', 'totalSize': '90'},
+          ),
+        );
+      }
+
+      Future<Uint8List> range(int start, int length) =>
+          upgrade.readRange('k', start: start, length: length);
+
+      final refused = throwsA(
+        isA<CorruptedObjectError>().having((e) => e.key, 'key', 'k'),
+      );
+
+      for (final length in [0, 9, 11, 41]) {
+        test('every range of it is refused, the last chunk $length bytes '
+            'long', () async {
+          await writeK(damaged: 2, length: length);
+          await expectLater(range(85, 5), refused, reason: 'the bad chunk');
+          await expectLater(range(2, 5), refused, reason: 'good chunks');
+          await expectLater(range(90, 5), refused, reason: 'past the end');
+        }, timeout: t(10));
+      }
+
+      for (final length in [39, 41]) {
+        test('every range of it is refused, the first chunk $length bytes '
+            'long', () async {
+          await writeK(damaged: 0, length: length);
+          await expectLater(range(2, 5), refused);
+          await expectLater(range(50, 5), refused);
+        }, timeout: t(10));
+
+        test('a range that touches a middle chunk $length bytes long is '
+            'refused', () async {
+          await writeK(damaged: 1, length: length);
+          await expectLater(range(50, 5), refused);
+          await expectLater(range(30, 20), refused);
+        }, timeout: t(10));
+      }
+
+      test('a whole one answers every range', () async {
+        await writeK();
+        for (var start = 0; start <= 91; start++) {
+          for (final length in [0, 1, 39, 40, 41, 100]) {
+            final end = (start + length).clamp(0, 90);
+            expect(
+              await range(start, length),
+              start < end ? _whole.sublist(start, end) : isEmpty,
+              reason: 'from $start, $length bytes',
+            );
+          }
+        }
+      }, timeout: t(20));
     });
   }
 }

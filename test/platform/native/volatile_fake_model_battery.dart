@@ -109,6 +109,39 @@ void registerVolatileFileSystemBattery() {
     });
   }
 
+  for (final full in [true, false]) {
+    test('a folder made and then moved to another folder has one name once '
+        'both are flushed ${full ? 'in full' : 'and durable'}', () async {
+      final disk = VolatileFileSystem(
+        flushModel: full ? FlushModel.barrier : FlushModel.durable,
+      );
+      await disk.createFolder('/to');
+      await disk.createFolder('/from');
+      disk.settle();
+      await disk.createFolder('/from/x');
+      await disk.writeFile('/from/x/file', _body);
+      await disk.renameFolder('/from/x', '/to/y');
+
+      for (final folder in ['/to', '/from']) {
+        await disk.flush(
+          files: const [],
+          folders: [folder],
+          level: Durability.relaxed,
+        );
+      }
+      if (full) {
+        await disk.flush(
+          files: const [],
+          folders: const ['/to'],
+          level: Durability.strict,
+        );
+      }
+
+      expect(await disk.folderExists('/to/y'), isTrue);
+      expect(await disk.folderExists('/from/x'), isFalse);
+    });
+  }
+
   group('the walk of the name changes', () {
     /// Two devices, `/a` and `/b`, each with three files and `/a` with two
     /// folders.

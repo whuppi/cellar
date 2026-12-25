@@ -2,7 +2,9 @@
 # Add-only: a new member is added here in the same change, never changed or
 # removed.
 OldObject.OldObject(({required this.key, required this.size, required this.contentType, required this.metadata, required this.writtenAt, required this.etag, required this.proof, required this.lease}))
+OldObject.damaged(({required this.key, required this.size, required this.writtenAt, required CorruptedObjectError this.damage}))
 OldObject.contentType : String?
+OldObject.damage : CorruptedObjectError?
 OldObject.etag : String
 OldObject.key : String
 OldObject.lease : String

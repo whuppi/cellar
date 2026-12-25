@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.da
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
+import 'package:cellar/src/backends/indexed_db/format/standing_old_object.dart';
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
@@ -16,8 +17,6 @@ import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
-import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
@@ -122,7 +121,7 @@ final class ObjectWrites {
         final found = await _records.find(key);
         final beforeSize = found.current?.size ?? found.old?.size ?? 0;
         _records.reports.changing(key, before: beforeSize);
-        ParsedRecord? replaced;
+        StandingRow? replaced;
         var committedBefore = beforeSize;
         try {
           final committed = await _commitRecord(
@@ -145,7 +144,7 @@ final class ObjectWrites {
           Error.throwWithStackTrace(error, stack);
         }
         if (replaced != null && globalLockManager() != null) {
-          await _leases.sweep(key, replaced.generation);
+          await _leases.sweepReplaced(key, replaced.generation);
         }
       });
     } catch (error, stack) {
@@ -164,7 +163,7 @@ final class ObjectWrites {
 
   /// Commits the record of [key] and answers what it replaced, with the size
   /// the transaction saw there (0 for no object), which the report closes with.
-  Future<({ParsedRecord? replaced, int before})> _commitRecord({
+  Future<({StandingRow? replaced, int before})> _commitRecord({
     required String key,
     required String token,
     required int size,
@@ -176,7 +175,7 @@ final class ObjectWrites {
     required WriteOptions options,
     required int noted,
   }) async {
-    ParsedRecord? replaced;
+    StandingRow? replaced;
     var before = 0;
     var overOld = false;
     final rung = _older.engine;
@@ -194,7 +193,7 @@ final class ObjectWrites {
         tx.read(objects.get(key.toJS), (currentRaw) {
           final current = currentRaw == null
               ? null
-              : _rows.parse(key, currentRaw);
+              : _rows.standing(key, currentRaw);
           void place() {
             replaced = current;
             tx.put(
@@ -231,20 +230,12 @@ final class ObjectWrites {
             if (rung != null) rung.reapIn(tx, key);
             return;
           }
-          void whenOld(ObjectInfo? old) {
+          void whenOld(StandingOldObject? old) {
             if (old != null) {
-              final actual = old.etag;
-              if (options.ifAbsent ||
-                  (options.ifMatch != null && actual != options.ifMatch)) {
-                tx.fail(
-                  PreconditionFailedError(
-                    key,
-                    expected: options.ifMatch,
-                    actual: actual,
-                  ),
-                );
-                return;
-              }
+              old.checkCondition(
+                ifAbsent: options.ifAbsent,
+                ifMatch: options.ifMatch,
+              );
               before = old.size;
               place();
               rung!.removeIn(tx, key);

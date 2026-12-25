@@ -196,10 +196,22 @@ typedef _TwoDeviceAct = ({
 
   /// How many states a cut may leave, by level.
   Map<Durability, int> states,
+
+  /// The folders whose changes a cut may lose, or null for all but cellar's
+  /// own.
+  bool Function(String folder)? relevant,
   Future<void> Function(VolatileFileSystem disk, Durability level) arrange,
   Future<void> Function(VolatileFileSystem disk, Durability level) act,
   Future<Loss?> Function(VolatileFileSystem state, Durability level) lost,
 });
+
+/// Whether the file at [path] of [disk] holds [body].
+Future<bool> _holds(
+  VolatileFileSystem disk,
+  String path,
+  Uint8List body,
+) async =>
+    await disk.fileExists(path) && '${await disk.readFile(path)}' == '$body';
 
 /// The worst of [losses].
 Loss? _worst(List<Loss?> losses) =>
@@ -305,6 +317,7 @@ final List<_TwoDeviceAct> _twoDeviceActs = [
         name: '$name${encrypted ? ' of encrypted buckets' : ''}',
         moved: keys.length,
         states: {Durability.relaxed: relaxed, Durability.strict: strict},
+        relevant: null,
         arrange: (disk, level) async {
           final cellar = await _cellarOfTwo(disk, level, encrypted: encrypted);
           for (final key in keys) {
@@ -321,6 +334,7 @@ final List<_TwoDeviceAct> _twoDeviceActs = [
       name: 'a chunk upgrade of $count from another device',
       moved: count,
       states: {Durability.relaxed: relaxed, Durability.strict: strict},
+      relevant: null,
       arrange: (disk, level) async {
         for (var i = 0; i < count; i++) {
           await _writeOldLayout(_open(disk, '/a', level), 'k$i');
@@ -340,6 +354,7 @@ final List<_TwoDeviceAct> _twoDeviceActs = [
     name: 'a write over a key of an old store on another device',
     moved: 1,
     states: const {Durability.relaxed: 17, Durability.strict: 33},
+    relevant: null,
     arrange: (disk, level) => _writeOldLayout(_open(disk, '/a', level), 'k'),
     act: (disk, level) => _put(_acrossUpgrade(disk, level), 'k', _old),
     lost: (state, level) async =>
@@ -349,6 +364,7 @@ final List<_TwoDeviceAct> _twoDeviceActs = [
     name: 'a move out of a chunk upgrade, back to the first device',
     moved: 1,
     states: const {Durability.relaxed: 12, Durability.strict: 22},
+    relevant: null,
     arrange: (disk, level) async {
       await _writeOldLayout(_open(disk, '/a', level), 'k');
       await _acrossDrained(disk, level);
@@ -369,6 +385,37 @@ final List<_TwoDeviceAct> _twoDeviceActs = [
       ],
       [_new],
     ),
+  ),
+  (
+    name: 'a volume moved to another device',
+    moved: 1,
+    states: const {Durability.relaxed: 132, Durability.strict: 141},
+    relevant: (folder) =>
+        RegExp(r'/\.cellar/(volumes|staging|trash)').hasMatch(folder),
+    arrange: (disk, level) async {
+      final host = _open(disk, '/a', level).capabilities.volumes!;
+      final volume = await host.create('v') as VolumeDirectory;
+      await disk.writeFile('${volume.path}/one', _old.body);
+      await disk.createFolder('${volume.path}/in');
+      await disk.writeFile('${volume.path}/in/two', _new.body);
+    },
+    act: (disk, level) => _open(disk, '/a', level).capabilities.volumes!.moveTo(
+      'v',
+      _open(disk, '/b', level).capabilities.volumes!,
+      'v',
+    ),
+    lost: (state, level) async {
+      for (final folder in ['/b', '/a']) {
+        final host = _open(state, folder, level).capabilities.volumes!;
+        if ((await host.keys('')).isEmpty) continue;
+        final volume = await host.create('v') as VolumeDirectory;
+        if (await _holds(state, '${volume.path}/one', _old.body) &&
+            await _holds(state, '${volume.path}/in/two', _new.body)) {
+          return null;
+        }
+      }
+      return Loss.body;
+    },
   ),
 ];
 
@@ -660,6 +707,7 @@ void registerFileSystemOrderTests() {
             disk,
             act: () => row.act(disk, level),
             lost: (state) => row.lost(state, level),
+            relevant: row.relevant,
           );
           expect(counted, (states: row.states[level]!, bodies: 0, metadata: 0));
         }, timeout: t(30));
@@ -700,6 +748,7 @@ void registerFileSystemOrderTests() {
             disk,
             act: () => row.act(disk, Durability.relaxed),
             lost: (state) => row.lost(state, Durability.relaxed),
+            relevant: row.relevant,
           );
           printOnFailure('${row.name}: $counted');
           expect(counted.bodies, greaterThan(0), reason: row.name);
