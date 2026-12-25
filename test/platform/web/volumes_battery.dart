@@ -105,8 +105,8 @@ Future<List<String>> _reservedDatabaseNames(String name) async {
       for (final value in (request.result! as JSArray<JSAny?>).toDart) {
         final record = value.dartify();
         if (record is Map<Object?, Object?> &&
-            record['databaseName'] is String) {
-          names.add(record['databaseName'] as String);
+            record['name'] is String) {
+          names.add(record['name'] as String);
         }
       }
       done.complete(names);
@@ -239,7 +239,7 @@ Future<void> _plantTombstone(
         .objectStore('reserved')
         .put(
           {
-            'databaseName': name,
+            'name': name,
             'kind': kind,
             'putAt': (putAt ?? DateTime.now()).toUtc().millisecondsSinceEpoch,
           }.jsify(),
@@ -782,7 +782,7 @@ void runVolumesBattery() {
           done.complete();
         }.toJS;
         final record = JSObject()
-          ..setProperty('databaseName'.toJS, 'x'.toJS)
+          ..setProperty('name'.toJS, 'x'.toJS)
           ..setProperty('form'.toJS, 'weird'.toJS);
         tx.objectStore('reserved').put(record, 'volumes/odd'.toJS);
         await done.future.boundedStep(_bound, 'the registry record commits');
@@ -955,7 +955,7 @@ void runVolumesBattery() {
                     as Map)
                 .cast<String, Object?>();
         expect(moved['futureField'], 'kept', reason: 'move');
-        expect(moved['databaseName'], source.databaseName);
+        expect(moved['name'], source.databaseName);
 
         await volumes.copyTo('moved', volumes, 'copied');
         final copied =

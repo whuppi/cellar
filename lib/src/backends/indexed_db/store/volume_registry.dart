@@ -21,7 +21,7 @@ import 'package:web/web.dart' as web;
 typedef VolumeRecord = ({String name, VolumeForm form, Carried carried});
 
 extension type _VolumeIdbRecord._(JSObject _) implements JSObject {
-  external JSAny? get databaseName;
+  external JSAny? get name;
   external JSAny? get form;
   external JSAny? get kind;
   external JSAny? get putAt;
@@ -270,14 +270,14 @@ final class VolumeRegistry {
     Carried carried = Carried.none,
   }) =>
       buildRecord(indexedDbVolumeRow2_0, {
-            'databaseName': name,
+            'name': name,
             if (form == VolumeForm.directory) 'form': _opfsForm,
           }, carried: carried).map.jsify()
           as JSObject;
 
   JSObject _tombstoneRecord(String name, String kind, VolumeForm form) =>
       buildRecord(indexedDbTombstoneRow2_0, {
-            'databaseName': name,
+            'name': name,
             'kind': kind,
             'putAt': _connection.clock
                 .now() // clock-ok: stamps a date
@@ -291,7 +291,6 @@ final class VolumeRegistry {
     if (word.isUndefinedOrNull) return VolumeForm.indexedDb;
     if (word!.isA<JSString>()) {
       final text = (word as JSString).toDart;
-      if (text == _idbForm) return VolumeForm.indexedDb;
       if (text == _opfsForm) return VolumeForm.directory;
     }
     throw CorruptedMetadataError(
@@ -302,11 +301,11 @@ final class VolumeRegistry {
 
   VolumeRecord _parseVolumeRecord(String key, JSAny record) {
     final entry = record as _VolumeIdbRecord;
-    final databaseName = entry.databaseName;
-    if (!databaseName.isA<JSString>()) {
+    final name = entry.name;
+    if (!name.isA<JSString>()) {
       throw CorruptedObjectError(
         key,
-        cause: 'Volume registry record missing databaseName',
+        cause: 'Volume registry record missing name',
       );
     }
     final whole = record.dartify();
@@ -318,12 +317,11 @@ final class VolumeRegistry {
           }).carried
         : Carried.none;
     return (
-      name: (databaseName! as JSString).toDart,
+      name: (name! as JSString).toDart,
       form: _formOf(key, entry.form),
       carried: carried,
     );
   }
 
-  static const String _idbForm = 'idb';
   static const String _opfsForm = 'opfs';
 }

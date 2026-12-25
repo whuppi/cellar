@@ -70,7 +70,7 @@ const _formatMark = RecordSpec(
 const _volumeRow = RecordSpec(
   'volume row',
   fields: [
-    FieldSpec('databaseName', types: {JsonType.string}),
+    FieldSpec('name', types: {JsonType.string}),
     FieldSpec(
       'form',
       types: {JsonType.string},
@@ -85,7 +85,7 @@ const _volumeRow = RecordSpec(
 const _tombstoneRow = RecordSpec(
   'tombstone row',
   fields: [
-    FieldSpec('databaseName', types: {JsonType.string}),
+    FieldSpec('name', types: {JsonType.string}),
     FieldSpec('kind', types: {JsonType.string}, pattern: r'^(copy|delete)$'),
     FieldSpec('putAt', types: {JsonType.integer}, volatile: true),
     FieldSpec(
