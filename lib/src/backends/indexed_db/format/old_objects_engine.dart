@@ -119,7 +119,7 @@ final class OldObjectsEngine {
       'readonly',
     );
     final completer = Completer<OldObject?>();
-    final oldTx = ReadOldTx(tx, reader.spaces.toSet(), (error, stack) {
+    final oldTx = ReadOldTx(tx, reader.spaces.toSet(), key, (error, stack) {
       if (!completer.isCompleted) completer.completeError(error, stack);
     });
     try {

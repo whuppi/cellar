@@ -181,10 +181,14 @@ final class StoreHost implements OldObjectsHost {
         indexedDbPartsStore.toJS,
         'readonly',
       ).objectStore(indexedDbPartsStore);
-      final reply = await readRequest(
-        store.get(<JSAny>[key.toJS, token.toJS, i.toJS].toJS),
-        key,
-      );
+      final id = <JSAny>[key.toJS, token.toJS, i.toJS].toJS;
+      final reply = await readRequest(store.get(id), key);
+      if (reply == null) {
+        final count = await readRequest(store.count(id), key);
+        if ((count! as JSNumber).toDartInt > 0) {
+          throw ReadError(key, cause: noValueCause);
+        }
+      }
       final part = PartBody.stored(reply);
       if (part == null) {
         throw CorruptedObjectError(

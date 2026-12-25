@@ -116,6 +116,7 @@ import '../platform/web/indexed_db_old_page_battery.dart';
 import '../platform/web/indexed_db_old_tab_battery.dart';
 import '../platform/web/indexed_db_other_writers_battery.dart';
 import '../platform/web/indexed_db_commit_proof_battery.dart';
+import '../platform/web/indexed_db_no_value_battery.dart';
 import '../platform/web/indexed_db_persistence_battery.dart';
 import '../platform/web/indexed_db_plaintext_handles_battery.dart';
 import '../platform/web/indexed_db_repair_battery.dart';
@@ -641,6 +642,7 @@ void runWebBatteries() {
   runIndexedDbPlaintextHandlesBattery();
   runIndexedDbCommitBattery();
   runIndexedDbCommitProofBattery();
+  runIndexedDbNoValueBattery();
   runIndexedDbVolumeKeyPathBattery();
   runIndexedDbConditionsBattery();
   runIndexedDbTwoInstancesBattery();

@@ -326,5 +326,29 @@ void runIndexedDbCommitProofBattery() {
       expect(await backend.read('k'), body);
       await expectIndexedDbNoResidue(name);
     }, timeout: t(20));
+
+    test('a copy of an old object whose connection closes while its body is '
+        'read is a ReadError, and the key keeps its object', () async {
+      final drainGo = Completer<void>();
+      debugBeforeDrain = () => drainGo.future;
+      addTearDown(() {
+        debugBeforeDrain = null;
+        drainGo.complete();
+      });
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'from', body, chunkSize: 1024 * 1024);
+      await backend.write('k', before);
+      _afterPart(name, 'k', 0, _Fault.closed);
+
+      await expectLater(
+        backend.copy('from', 'k'),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'from')),
+      );
+
+      expect(await backend.read('k'), before);
+      await expectIndexedDbNoResidue(name);
+      await backend.copy('from', 'k');
+      expect(await backend.read('k'), body);
+    }, timeout: t(20));
   });
 }

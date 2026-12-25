@@ -1665,7 +1665,11 @@ meanwhile. A read whose record has gone when it takes the lease fails with
 when a `count` of the same key, in the same transaction, answers 0. A count of
 1 asks for the row once more. If that answers nothing as well, the transaction
 fails with `ReadError` and changes nothing (`rowIn` in
-`format/from_1/indexed_db_from_1_rows.dart`).
+`format/from_1/indexed_db_from_1_rows.dart`). A part of a current object that
+answers no value is counted in the same way: a count of 1 is a `ReadError`, and
+a count of 0 is a missing part. A value that is neither bytes nor a Blob is a
+`CorruptedObjectError`. Held by
+`test/platform/web/indexed_db_no_value_battery.dart`.
 
 **The drain.** At the first operation that needs old objects, the engine drains
 each reader's objects, 64 at a time. A move that finds an object's lease held by

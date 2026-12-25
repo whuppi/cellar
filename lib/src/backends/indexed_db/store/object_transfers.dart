@@ -175,7 +175,10 @@ final class ObjectTransfers {
           var offset = 0;
           while (offset < old.size) {
             final length = min(bodyPartSize, old.size - offset);
-            final piece = await read.part(offset, length);
+            final piece = await _transactions.read(
+              sourceKey,
+              () => read.part(offset, length),
+            );
             put.add(partCount);
             await _leases.putPart(
               destKey,

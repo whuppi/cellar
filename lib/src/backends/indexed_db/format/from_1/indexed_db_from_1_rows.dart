@@ -6,6 +6,8 @@ import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_tx_views.dart'
+    show requestFailure;
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/contract/errors.dart' show ReadError;
 import 'package:web/web.dart' as web;
@@ -52,10 +54,10 @@ Future<JSAny?> rowOf(web.IDBDatabase db, String store, String key) async {
 /// The rule of [rowIn], for a read of [objects], a store of a transaction that
 /// only reads.
 Future<JSAny?> rowFrom(web.IDBObjectStore objects, String key) async {
-  final row = await replyOf(objects.get(key.toJS));
+  final row = await replyOf(objects.get(key.toJS), key);
   if (row != null) return row;
-  if (countOf(await replyOf(objects.count(key.toJS))) == 0) return null;
-  final again = await replyOf(objects.get(key.toJS));
+  if (countOf(await replyOf(objects.count(key.toJS), key)) == 0) return null;
+  final again = await replyOf(objects.get(key.toJS), key);
   if (again != null) return again;
   throw _noValue(key);
 }
@@ -81,7 +83,7 @@ Future<void> eachRecord(
 }) async {
   final request = store.openKeyCursor(range);
   while (true) {
-    final cursor = await replyOf(request) as web.IDBCursor?;
+    final cursor = await replyOf(request, '') as web.IDBCursor?;
     if (cursor == null) return;
     final recordKey = (cursor.key! as JSString).toDart;
     if (!chunkRowKey.hasMatch(recordKey) && (wants?.call(recordKey) ?? true)) {
@@ -92,14 +94,15 @@ Future<void> eachRecord(
   }
 }
 
-/// The reply of [request], a request of a transaction that only reads.
-Future<JSAny?> replyOf(web.IDBRequest request) {
+/// The reply of [request], a request of a transaction that only reads. One
+/// that fails is a [ReadError] of [key].
+Future<JSAny?> replyOf(web.IDBRequest request, String key) {
   final done = Completer<JSAny?>();
   request.onsuccess = ((web.Event _) {
     if (!done.isCompleted) done.complete(request.result);
   }).toJS;
   request.onerror = ((web.Event _) {
-    if (!done.isCompleted) done.completeError(StateError('request failed'));
+    if (!done.isCompleted) done.completeError(requestFailure(key, request));
   }).toJS;
   return done.future;
 }
