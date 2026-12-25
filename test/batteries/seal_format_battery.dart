@@ -717,8 +717,16 @@ void _streamTests() {
         for (var i = 0; i < plaintext.length; i += size)
           plaintext.sublist(i, min(i + size, plaintext.length)),
       ];
-      final body = _joined(await _sealedEvents(Stream.fromIterable(events)));
-      expect(_hex(body), _hex(whole), reason: 'events of $size');
+      for (final shape in [
+        events,
+        [
+          <int>[],
+          for (final event in events) ...[event, <int>[]],
+        ],
+      ]) {
+        final body = _joined(await _sealedEvents(Stream.fromIterable(shape)));
+        expect(_hex(body), _hex(whole), reason: 'events of $size');
+      }
     }
   }, timeout: t(30));
 

@@ -497,8 +497,10 @@ final class EncryptedReads {
     } on InvalidHeaderError {
       // The header is damaged, or a plain object replaced this one before its
       // header was read: head below tells which.
-    } on StorageError catch (error) {
-      if (!_isUndescribed(error)) rethrow;
+    } on StorageError catch (error, stack) {
+      if (!_isUndescribed(error)) {
+        Error.throwWithStackTrace(error, stack);
+      }
       return _seen.entryWith(entry, null);
     }
     try {
@@ -510,8 +512,10 @@ final class EncryptedReads {
         lastModified: now.lastModified,
         info: now,
       );
-    } on StorageError catch (error) {
-      if (!_isUndescribed(error)) rethrow;
+    } on StorageError catch (error, stack) {
+      if (!_isUndescribed(error)) {
+        Error.throwWithStackTrace(error, stack);
+      }
       return _seen.entryWith(entry, null);
     }
   }
