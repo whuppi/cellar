@@ -67,6 +67,7 @@ import '../platform/web/later_minor_indexed_db_battery.dart';
 import '../platform/web/indexed_db_mark_writer_battery.dart';
 import '../platform/web/indexed_db_mark_born_battery.dart';
 import '../platform/web/indexed_db_row_copy_battery.dart';
+import '../platform/web/indexed_db_row_etag_battery.dart';
 import '../platform/web/indexed_db_row_kept_battery.dart';
 import '../platform/web/indexed_db_row_locks_battery.dart';
 import '../platform/web/indexed_db_row_parts_battery.dart';
@@ -222,6 +223,7 @@ void runWebBatteries() {
   registerIndexedDbRowVolumeTests();
   registerIndexedDbRowKeptTests();
   registerIndexedDbRowCopyTests();
+  registerIndexedDbRowEtagTests();
   registerRecordBuildTests();
   registerNameCheckTests();
   registerFileSystemNamesTests();
