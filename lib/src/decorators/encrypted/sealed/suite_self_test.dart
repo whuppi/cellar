@@ -28,6 +28,7 @@ Future<void> selfTestSuite(CipherSuite suite) async {
       named == null || named == suite.nonceLength,
       'its nonce length is not the one of its number',
     );
+    await _testLists(suite);
     await _testBehaviour(suite);
     await _testKeyIsCopied(suite);
     await _testKnownAnswers(suite);
@@ -78,6 +79,35 @@ Future<void> _withKey(
   } finally {
     key.dispose();
   }
+}
+
+/// The suite answers in lists of its own, and leaves the ones it is given as
+/// they are.
+Future<void> _testLists(CipherSuite suite) async {
+  final keyBytes = _bytes(sealKeyLength, 1);
+  final nonce = _bytes(suite.nonceLength, 65);
+  final plaintext = _bytes(33, 97);
+  final data = _bytes(5, 161);
+  await _withKey(suite, keyBytes, (key) async {
+    final given = Uint8List.fromList(plaintext);
+    final sealed = await suite.seal(key, nonce, given, data);
+    final result = Uint8List.fromList(sealed);
+    final input = Uint8List.fromList(sealed);
+    final opened = await suite.open(key, nonce, input, data);
+    final unchanged =
+        _same(keyBytes, _bytes(sealKeyLength, 1)) &&
+        _same(nonce, _bytes(suite.nonceLength, 65)) &&
+        _same(data, _bytes(5, 161)) &&
+        _same(given, plaintext) &&
+        _same(input, result);
+    given.fillRange(0, given.length, 0);
+    input.fillRange(0, input.length, 0);
+    _expect(
+      _same(sealed, result) && _same(opened, plaintext),
+      'an answer shares memory with its input',
+    );
+    _expect(unchanged, 'it changes a list it is given');
+  });
 }
 
 Future<void> _testBehaviour(CipherSuite suite) async {

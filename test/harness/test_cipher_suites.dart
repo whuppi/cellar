@@ -84,6 +84,21 @@ final Map<String, CipherSuite> brokenSuites = {
     key: (key) => Uint8List.fromList(key)..last = 0,
   ),
   'checks 8 bytes of the tag': _ShortCheck(),
+  'opens in place': _OpensInPlace(),
+  'changes the nonce it is given': _Changed(
+    nonce: (nonce) {
+      final used = Uint8List.fromList(nonce);
+      nonce[11] ^= 1;
+      return used;
+    },
+  ),
+  'changes the key it is given': _Changed(
+    key: (key) {
+      final used = Uint8List.fromList(key);
+      key.fillRange(0, key.length, 0);
+      return used;
+    },
+  ),
 };
 
 CipherSuite _chaCha20(int id) => _LibrarySuite(
@@ -266,6 +281,21 @@ final class _KeepsTheList extends _Changed {
     sealed,
     associatedData,
   );
+}
+
+/// Writes the plaintext over its input and answers a view of it.
+final class _OpensInPlace extends _Changed {
+  @override
+  Future<Uint8List> open(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) async {
+    final plaintext = await _real.open(suiteKey, nonce, sealed, associatedData);
+    sealed.setAll(0, plaintext);
+    return Uint8List.sublistView(sealed, 0, plaintext.length);
+  }
 }
 
 /// Compares the first 8 bytes of the tag alone.

@@ -365,6 +365,7 @@ def vectors():
             'grant': grant.hex(),
             'entry': entry_of(header, grant, long_table),
         },
+        'hints': hints(),
         'nonces': [
             {
                 'nonceLength': width,
@@ -402,6 +403,41 @@ def vectors():
             for exponent, stored in frames
         ],
     }
+
+
+def carried(metadata):
+    """The hints a carry keeps: a prefix of them in name order."""
+    kept, size = [], 0
+    names = [name for name in metadata if name.startswith(HINT)]
+    for name in sorted(names, key=lambda n: n.encode('utf-16-be'))[:8]:
+        size += len((name + metadata[name]).encode('utf-8'))
+        if size > 1024:
+            break
+        kept.append(name)
+    return kept
+
+
+def hints():
+    def of(**values):
+        return {HINT + name: value for name, value in values.items()}
+
+    # The prefix of a hint's name is 16 bytes, so "a" and 483 are 500 bytes.
+    rows = [
+        ('nine names', {**{HINT + c: c for c in 'ihgfedcba'},
+                        'cellar.enc.seal': 'x', 'title': 'x'}, 'abcdefgh'),
+        ('exactly 1,024 bytes', of(a='v' * 483, b='v' * 507), 'ab'),
+        ('one byte more', of(a='v' * 483, b='v' * 508), 'a'),
+        ('the first that does not fit ends it, though a later one fits',
+         of(a='v' * 483, b='v' * 600, c='v'), 'a'),
+        ('the first does not fit', of(a='v' * 1008, b='v'), ''),
+        ('bytes are counted, not characters', of(a='\u00e9' * 504), ''),
+    ]
+    for name, metadata, kept in rows:
+        assert carried(metadata) == [HINT + c for c in kept], name
+    return [
+        {'name': name, 'metadata': metadata, 'kept': carried(metadata)}
+        for name, metadata, _ in rows
+    ]
 
 
 # ── A reader, to prove each stated refusal ─────────────────────────────

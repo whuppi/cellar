@@ -4,7 +4,9 @@ import 'dart:typed_data';
 /// An AEAD cipher with a 256-bit key and a 16-byte tag, as cellar calls one.
 ///
 /// An implementation keeps no state between calls and may be called for
-/// several chunks at once.
+/// several chunks at once. It neither keeps nor changes a list it is given: a
+/// key, a nonce, associated data or an input. The caller uses each again once
+/// the call has completed.
 ///
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
@@ -33,8 +35,9 @@ abstract interface class CipherSuite {
     Uint8List associatedData,
   );
 
-  /// Decrypts what [seal] answered, or throws [SealAuthenticationError] when
-  /// the tag does not verify. Throws an [ArgumentError] when [nonce] is not
+  /// Decrypts what [seal] answered, in a new list that shares no memory with
+  /// [sealed], or throws [SealAuthenticationError] when the tag does not verify
+  /// or [sealed] is shorter than 16 bytes. Throws an [ArgumentError] when [nonce] is not
   /// [nonceLength] bytes.
   FutureOr<Uint8List> open(
     SuiteKey suiteKey,

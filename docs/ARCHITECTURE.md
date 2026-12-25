@@ -2485,7 +2485,7 @@ sealed = grantSuite.seal(grantKey, nonce: all zero, D, associated data: aad)
 
 **The id is a security decision.** The id in a grant is written by whoever wrote the record, and it selects the key that opens the grant. `withId(id, place)` therefore answers a key only if that key is allowed to seal objects at that place, and null otherwise. A key source that answers by id alone lets every holder of one of its keys write objects that read as valid at every place it serves. An id is untrusted text, and an application never uses it as a path.
 
-**Hints.** A name that begins `cellar.enc.hint.` is carried with the body by a move, a carried copy and a metadata change, up to the bound of section 2; it is never believed and never a reason to refuse. A hint name does not make an object sealed. A new write starts with none. 2.0.0 writes none.
+**Hints.** A name that begins `cellar.enc.hint.` is carried with the body by a move, a carried copy and a metadata change, up to the bound of section 2: a prefix of the hints in order of name by code unit, which the first that does not fit ends; it is never believed and never a reason to refuse. A hint name does not make an object sealed. A new write starts with none. 2.0.0 writes none.
 
 #### 9. What vouches for what
 
@@ -2610,7 +2610,7 @@ cellar keeps nothing outside the store, so it cannot tell an older, once-valid c
 When a cellar with encryption opens, for every suite given to it; a failure throws `StateError` naming the suite, before any object is read or written.
 
 1. **Behaviour, every suite.** Seal 33 bytes with 5 bytes of associated data: 49 bytes come back, and the first 33 differ from the plaintext; they open to the input; sealing twice gives the same bytes. The result does not open, with `SealAuthenticationError`, after one bit is flipped in each byte of the nonce in turn, in each of the 16 tag bytes, in a ciphertext byte, or in the associated data; nor under a key that differs in any one byte, each of the 32 in turn. Inputs of 0 and 15 bytes to `open` are refused with `SealAuthenticationError`. An empty plaintext with empty associated data seals to 16 bytes, opens, and does not open with one bit flipped or under another nonce. This step cannot see where a suite puts its tag: for suites 1 to 3 the known answers hold the order "ciphertext, then tag", and for an application's own suite a sealed chunk is the suite's output, exactly 16 bytes longer than its plaintext and opened by the same suite, whose inner layout is the suite's own.
-2. **The key is copied.** Import a key, overwrite the caller's list with zeros, seal: the result equals the one made before the overwrite.
+2. **The lists.** A `seal` and an `open` change none of the lists they are given, and an answer stays as it is when its input is overwritten after the call. **The key is copied.** Import a key, overwrite the caller's list with zeros, seal: the result equals the one made before the overwrite.
 3. **Known answers, suites 1 to 3.** Suite 1: test cases 13 (an empty message) and 16 of McGrew and Viega, "The Galois/Counter Mode of Operation"; suite 2: RFC 8439, section 2.8.2; suite 3: draft-irtf-cfrg-xchacha-03, appendix A.3.1; and for each, one full 4 KiB chunk of the vector file by its SHA-256.
 4. **The hash, once.** RFC 4231, test case 2; and RFC 5869, test case 1 (the first 32 bytes of its output), for the object's schedule.
 
@@ -2635,6 +2635,7 @@ Three files, written by `tool/seal_vectors.py` and checked by the Dart code unde
 | runs case B | `N = 8192`; run 1 at chunk 2, which is `n`, with salt `B0 … BF` |
 | runs case C | a table alone, with one start of 4,294,967,301 |
 | the longest entry | an entry alone: a 40-character id, the grant in suite 3 over a header of suite 1, a table of 32 runs |
+| hint cases | nine names; names and values of exactly 1,024 bytes, and one byte more; one that does not fit before one that does; a first that does not fit; two-byte characters |
 | nonce cases | counters 255; 256; 4,294,967,295; 4,294,967,296; 4,294,967,301; 1,099,511,627,777; each with `last` false and true, for lengths 12 and 24 |
 | end mark case | under the fixed `chunkKey_0`, at counter 4,294,967,301 |
 | frame cases | at `e` = 12: `L` of 0, 15, 16, 17, 32, 33, 4,128. At `e` of 12, 16 and 24: the `L` of `N = 2^48`, and that plus 1. `L` of 2^49 + 1 |

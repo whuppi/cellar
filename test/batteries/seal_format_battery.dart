@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -540,6 +541,17 @@ void _vectorTests() {
     expect(read.runs, hasLength(sealMaxRuns));
   });
 
+  test('vector: the hints a carry keeps', () {
+    for (final row in _rows(_vectors, 'hints')) {
+      final metadata = (row['metadata']! as _Json).cast<String, String>();
+      expect(
+        carriedSealHints(metadata).keys.toList(),
+        row['kept'],
+        reason: '${row['name']}',
+      );
+    }
+  });
+
   test('vector: the nonces', () {
     for (final row in _rows(_vectors, 'nonces')) {
       expect(
@@ -806,6 +818,36 @@ void _streamTests() {
     expect(silent.hasListener, isFalse);
   });
 
+  test('a plaintext above 2^48 bytes is refused, and one of 2^48 is '
+      'read', () async {
+    Future<void> seal(List<List<int>> events) async => sealStream(
+      Stream.fromIterable(events),
+      suite: testChaCha20Poly1305,
+      chunkKey: (await _keysOf(_header(suite: 2), const [])).single,
+      chunkExponent: 12,
+    ).drain<void>();
+    final refused = throwsA(
+      isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        'plaintext above the seal format limit',
+      ),
+    );
+    await expectLater(seal([_LongList(281474976710657)]), refused);
+    await expectLater(
+      seal([
+        [1],
+        _LongList(281474976710656),
+      ]),
+      refused,
+      reason: 'the bytes before it count',
+    );
+    await expectLater(
+      seal([_LongList(281474976710656)]),
+      throwsA(isA<_WasRead>()),
+    );
+  });
+
   test('an error of the source ends the body with it', () async {
     final source = StreamController<List<int>>()
       ..add(_plaintext(5000))
@@ -991,6 +1033,28 @@ void _streamTests() {
       throwsStateError,
     );
   });
+}
+
+/// Thrown by a [_LongList] whose bytes are asked for.
+final class _WasRead implements Exception {}
+
+/// A list with a length and no bytes.
+final class _LongList extends ListBase<int> {
+  _LongList(this._length);
+
+  final int _length;
+
+  @override
+  int get length => _length;
+
+  @override
+  set length(int value) => throw UnsupportedError('fixed');
+
+  @override
+  int operator [](int index) => throw _WasRead();
+
+  @override
+  void operator []=(int index, int value) => throw UnsupportedError('fixed');
 }
 
 /// Suite 2, which counts its seals and keeps the last list of plaintext that
@@ -1550,6 +1614,20 @@ void _suiteTests() {
       await selfTestSuite(suite);
     }, timeout: t(30));
   }
+
+  test('the self-test says that an answer shares memory with its '
+      'input', () async {
+    await expectLater(
+      selfTestSuite(brokenSuites['opens in place']!),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('shares memory'),
+        ),
+      ),
+    );
+  });
 
   for (final MapEntry(key: name, value: suite) in brokenSuites.entries) {
     test('the self-test refuses a suite that $name', () async {

@@ -318,6 +318,9 @@ final class SealEntry {
 /// The hint names of [metadata] that a carry keeps: in order of name by code
 /// unit, at most 8, and while the UTF-8 bytes of the names and values kept
 /// stay at or below 1,024.
+///
+/// They are a prefix of the hints in that order: the first that does not fit
+/// ends it, also when a later one would fit, so a second reader keeps the same.
 Map<String, String> carriedSealHints(Map<String, String> metadata) {
   final names = [
     for (final name in metadata.keys)
