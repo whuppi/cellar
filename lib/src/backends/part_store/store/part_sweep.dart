@@ -47,11 +47,15 @@ final class PartSweep {
     return run;
   }
 
+  /// The generations the records name. A damaged record that still tells its
+  /// generation counts; one that does not ends the sweep with its error, since
+  /// any generation could be its own.
   Future<Set<String>> _namedGenerations() async {
     final named = <String>{};
     for (final key in await _records.listAllKeys('')) {
-      final rec = await _records.read(key);
-      if (rec != null) named.add(rec.generation);
+      final standing = await _records.standing(key);
+      if (standing == null) continue;
+      named.add(standing.generation ?? standing.whole.generation);
     }
     String? cursor;
     do {

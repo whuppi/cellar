@@ -8,6 +8,9 @@ import 'package:cellar/src/format/record_check.dart';
 /// One object's record, parsed from the `objects` store.
 typedef ParsedRecord = IndexedDbObjectRecord;
 
+/// What stands at a key of the `objects` store, damaged or not.
+typedef StandingRow = StandingObjectRow;
+
 /// One `objects` row: built, parsed, and what a caller sees of it. It touches
 /// no database.
 final class ObjectRows {
@@ -47,6 +50,11 @@ final class ObjectRows {
   ParsedRecord parse(String key, JSAny raw) =>
       parseIndexedDbObjectRecord(key, raw.dartify());
 
+  /// What stands at [key] as the row [raw], damaged or not: a change that needs
+  /// nothing of the old row removes or replaces a damaged one.
+  StandingRow standing(String key, JSAny raw) =>
+      StandingObjectRow.of(key, raw.dartify());
+
   /// What a caller sees of [record].
   ObjectInfo infoOf(ParsedRecord record) => ObjectInfo(
     key: record.key,
@@ -60,16 +68,17 @@ final class ObjectRows {
     agedFrom: record.agedFrom,
   );
 
-  /// Throws when the row there now does not meet the condition.
+  /// Throws when the row there now does not meet the condition. An etag cannot
+  /// be compared with a row that cannot be read: its error is thrown.
   void checkCondition(
     String key,
-    ParsedRecord? current, {
+    StandingRow? current, {
     required bool ifAbsent,
     required String? ifMatch,
   }) {
     if (!ifAbsent && ifMatch == null) return;
-    final actual = current?.etag;
-    if (ifAbsent ? actual == null : actual == ifMatch) return;
+    final actual = ifAbsent ? current?.readable?.etag : current?.whole.etag;
+    if (ifAbsent ? current == null : actual == ifMatch) return;
     throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
   }
 

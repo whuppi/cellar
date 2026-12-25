@@ -445,6 +445,13 @@ final class UpgradeDrain {
             (found.live.isNotEmpty || found.removed.isNotEmpty)) {
           _alone.unsafe = true;
         }
+        // One that cannot be read moves nowhere now and holds up no other: it is
+        // left to the next sweep or open.
+        for (final key in found.unreadable) {
+          if (!skipped.add(key)) continue;
+          drainSkipped = true;
+          left++;
+        }
         final keys = {...found.live, ...found.removed}.toList()..sort();
         final pending = [
           for (final key in keys)

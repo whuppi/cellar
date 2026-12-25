@@ -2,6 +2,7 @@
 library;
 
 import 'dart:js_interop';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
@@ -187,6 +188,26 @@ From1Record parseOld(String key, JSAny raw) {
     removed: removed,
   );
 }
+
+/// The object of [key] whose record [raw] cannot be read, for [damage], with
+/// the size and the time the record still tells.
+OldObject damagedObject(String key, JSAny raw, CorruptedObjectError damage) {
+  final rec = raw as _V1Record;
+  final size = _metadataOf(rec)[indexedDbFrom1TotalSizeField];
+  final writtenMs = wholeNumberOf(rec.writtenAt?.dartify());
+  return OldObject.damaged(
+    key: key,
+    size: size is String ? max(int.tryParse(size) ?? 0, 0) : 0,
+    writtenAt: DateTime.fromMillisecondsSinceEpoch(
+      writtenMs == null || writtenMs.abs() > _latestMillis ? 0 : writtenMs,
+      isUtc: true,
+    ),
+    damage: damage,
+  );
+}
+
+/// The furthest instant a [DateTime] can hold, in milliseconds.
+const int _latestMillis = 8640000000000000;
 
 /// The key of the manifest of [key].
 String manifestKey(String key) => '$key$indexedDbFrom1ManifestSuffix';

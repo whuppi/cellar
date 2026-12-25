@@ -44,14 +44,15 @@ final class PartListing {
     final entries = <ObjectEntry>[];
     for (final key in page.keys) {
       if (isReservedRecordName(key)) continue;
-      final rec = await _records.read(key);
-      if (rec == null) continue;
+      final standing = await _records.listed(key);
+      if (standing == null) continue;
+      final rec = standing.readable;
       entries.add(
         ObjectEntry(
           key: key,
-          storedBytes: rec.size,
-          lastModified: rec.writtenAt,
-          info: withInfo ? _records.info(key, rec) : null,
+          storedBytes: standing.size,
+          lastModified: standing.writtenAt,
+          info: withInfo && rec != null ? _records.info(key, rec) : null,
         ),
       );
     }

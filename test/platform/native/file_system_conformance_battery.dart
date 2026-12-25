@@ -15,6 +15,7 @@ import 'package:test/test.dart';
 import '../../batteries/capability_law_battery.dart';
 import '../../batteries/conformance_battery.dart';
 import '../../batteries/jump_battery.dart';
+import '../../harness/damageable_store.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
@@ -52,12 +53,21 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
       for (final level in Durability.values) {
         runStorageBackendConformance(
           'FileSystemBackend at $level',
-          create: () => tracked(
-            FileSystemBackend(
-              '${tempRoot.path}/${counter++}',
-              durability: level,
-            ),
-          ),
+          create: () {
+            final root = '${tempRoot.path}/${counter++}';
+            return tracked(
+              damageable(
+                FileSystemBackend(root, durability: level),
+                (key) async => expect(
+                  Process.runSync('chmod', [
+                    '000',
+                    '$root/$key.meta.json',
+                  ]).exitCode,
+                  0,
+                ),
+              ),
+            );
+          },
           supportsMaterialize: true,
         );
       }
@@ -66,9 +76,9 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     for (final level in Durability.values) {
       runStorageBackendConformance(
         'FileSystemBackend over VolatileFileSystem at $level',
-        create: () => fileSystemBackendWithSeams(
+        create: () => _volatileStack(
           _volatileBase(windowsStyle, '${counter++}'),
-          os: VolatileFileSystem(windowsStyle: windowsStyle),
+          VolatileFileSystem(windowsStyle: windowsStyle),
           durability: level,
         ),
         supportsMaterialize: true,
@@ -77,9 +87,9 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
 
     runStorageBackendConformance(
       'FileSystemBackend over VolatileFileSystem',
-      create: () => fileSystemBackendWithSeams(
+      create: () => _volatileStack(
         _volatileBase(windowsStyle, '${counter++}'),
-        os: VolatileFileSystem(windowsStyle: windowsStyle),
+        VolatileFileSystem(windowsStyle: windowsStyle),
       ),
       supportsMaterialize: true,
     );
@@ -88,10 +98,9 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     // instance does, and no write fails because a lock is missing.
     runStorageBackendConformance(
       'FileSystemBackend over a disk without file locks',
-      create: () => fileSystemBackendWithSeams(
+      create: () => _volatileStack(
         _volatileBase(windowsStyle, '${counter++}'),
-        os: VolatileFileSystem(windowsStyle: windowsStyle)
-          ..lockSupported = false,
+        VolatileFileSystem(windowsStyle: windowsStyle)..lockSupported = false,
       ),
       supportsMaterialize: true,
     );
@@ -100,9 +109,9 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     // are one file there, so the store must keep the keys apart by their names.
     runStorageBackendConformance(
       'FileSystemBackend over a disk that folds case',
-      create: () => fileSystemBackendWithSeams(
+      create: () => _volatileStack(
         _volatileBase(windowsStyle, '${counter++}'),
-        os: VolatileFileSystem(foldsCase: true, windowsStyle: windowsStyle),
+        VolatileFileSystem(foldsCase: true, windowsStyle: windowsStyle),
       ),
       supportsMaterialize: true,
     );
@@ -111,13 +120,12 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     // the files.
     runStorageBackendConformance(
       'EncryptedBackend over FileSystemBackend',
-      create: () => EncryptedBackend(
-        inner: fileSystemBackendWithSeams(
+      create: () => damageableEncrypted(
+        _volatileStack(
           _volatileBase(windowsStyle, '${counter++}'),
-          os: VolatileFileSystem(windowsStyle: windowsStyle),
+          VolatileFileSystem(windowsStyle: windowsStyle),
         ),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('conformance-key'),
+        'conformance-key',
       ),
     );
 
@@ -192,3 +200,14 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     }, closeInner: () => jumpEncryptedFiles.dispose());
   });
 }
+
+/// A store on [disk], whose objects a test damages by taking the metadata file
+/// away from its reader.
+FileSystemBackend _volatileStack(
+  String root,
+  VolatileFileSystem disk, {
+  Durability durability = Durability.relaxed,
+}) => damageable(
+  fileSystemBackendWithSeams(root, os: disk, durability: durability),
+  (key) async => disk.makeUnreadable('$root/$key.meta.json'),
+);

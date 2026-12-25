@@ -323,9 +323,9 @@ final class VolumeFolders {
 
   /// Deletes the volume at [key]: one rename to the trash under the volume
   /// lock, and the removal of the tree with no lock held. A folder of the key
-  /// that is no volume goes with it where it can: an engine that holds a file
-  /// open in one does not refuse the delete, which has nothing to do with it,
-  /// and the sweep at open removes the folder.
+  /// that is no volume goes with it where it can ([isVolumeRemains]): an engine
+  /// that holds a file open in one does not refuse the delete, which has nothing
+  /// to do with it, and the sweep at open removes the folder.
   Future<void> delete(String key) async {
     _context.checkNotDisposed();
     keys.validateKey(key);
@@ -344,6 +344,7 @@ final class VolumeFolders {
           }
           for (final wrapper in unmarked) {
             try {
+              if (!await isVolumeRemains(_context, wrapper)) continue;
               trashed.add(await _trashIncarnation(change, key, wrapper));
             } on VolumeInUseError {
               // Left for the sweep at open.
@@ -601,6 +602,8 @@ final class VolumeFolders {
           if (now == null) throw ObjectNotFoundError(key);
           if (now != crossing) throw VolumeInUseError([key]);
           await dest._adopt(destChange, copy, destKey);
+          // Every file and folder of the copy is flushed, its marker included.
+          await dest._flusher.orderBefore(then: _context.baseDir);
           await dest._clock.count(destChange);
           try {
             trashed.add((this, await _trashIncarnation(change, key, crossing)));

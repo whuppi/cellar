@@ -4,6 +4,7 @@
 # tool: a scheduled pass, a bound against a hang, or a wait on something
 # outside that sends no event. No row can name a from_N/ path: old-format
 # code holds no timer.
+lib/src/cellar/cellar_stores.dart	timeout	1	the bound of the open's wait for a permission's answer: a backend that never answers sends no event
 lib/src/cellar/lifecycle/bucket_records.dart	timer	1	the scheduled save
 lib/src/cellar/lifecycle/lifecycle_runner.dart	timer	1	the scheduled pass
 lib/src/cellar/lifecycle/lifecycle_runner.dart	timeout	3	the bounds on a pass, a sweep and the last save at dispose

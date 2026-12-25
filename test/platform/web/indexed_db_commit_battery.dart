@@ -885,8 +885,8 @@ void runIndexedDbCommitBattery() {
     group('a callback that throws settles its call', () {
       final patience = t(10);
 
-      test('list over a record whose body is not bytes is a '
-          'CorruptedObjectError', () async {
+      test('head of a damaged record is a CorruptedObjectError, and a listing '
+          'over it ends', () async {
         await raw.write('good', _bytes(4));
         await _putRecord(
           databaseName,
@@ -895,11 +895,13 @@ void runIndexedDbCommitBattery() {
           _recordWithBody(42.toJS),
         );
         await expectLater(
-          _orHang(raw.list(''), 'list'),
+          _orHang(raw.head('bad'), 'head'),
           throwsA(
             isA<CorruptedObjectError>().having((e) => e.key, 'key', 'bad'),
           ),
         );
+        final page = await _orHang(raw.listPage('', limit: 9), 'listPage');
+        expect(page.entries.map((entry) => entry.key), ['bad', 'good']);
       }, timeout: patience);
 
       // Safari never sends the abort event of a transaction whose connection is

@@ -540,11 +540,12 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - Test your `ObjectEncryptor` with `ObjectEncryptorConformance` from `package:cellar/testing.dart` before you store anything with it. Give it your encryptor and two encryption keys.
 - The example's `ObjectEncryptor` passes this check, but its cipher is a toy and not secure. The check finds a wrong format. It cannot find a weak cipher.
 
-**What encryption protects.** cellar gives each object to your encryptor in chunks, and an encrypted object stays encrypted when you copy or move it. Use an encryptor with a sound cipher that also passes the check. Then a person who can read your stored files cannot read the bytes of an object. And a person who can change the files cannot change, reorder or mix the chunks of an object unseen: a read that needs a wrong chunk fails.
+**What encryption protects.** cellar gives each object to your encryptor in chunks, and an encrypted object stays encrypted when you copy or move it. Use an encryptor with a sound cipher that also passes the check. Then a person who can read your stored files cannot read the bytes of an object. And a person who can change the files cannot change, cut, reorder or mix the chunks of an object unseen: a read that needs a wrong or missing chunk fails.
 
 **What encryption does not protect.** cellar encrypts the bytes of an object and nothing else. These limits matter when another person or program can read or change your stored files:
 
-- The key name, the content type, the metadata and the size are stored as plain text, and nothing detects a change of them. The size from `head` and `list` can then be wrong, and an object can read as empty.
+- The key name, the content type, the metadata and the size are stored as plain text. `head` and `list` decrypt nothing. They work out the size from the metadata and the stored length, so a person who changes those can make them show a wrong size. A read finds that: it fails if the stored length and the size do not fit.
+- If an encrypted object lost its end, a read that reaches the end fails. A `readRange` of an earlier part can still give you that part.
 - A person can replace an encrypted object with plain bytes. `read` returns those bytes, with no error.
 - An encrypted object is not tied to its key name. If your resolver gives two objects the same encryption key, a person can put the encrypted bytes of one in the place of the other. `read` returns the wrong object, with no error.
 - A person can put back an older version of an object.
@@ -656,6 +657,12 @@ Future<void> main() async {
 }
 ```
 
+`StorageBackendConformance` takes these arguments:
+
+- `create` makes a new, empty backend for each check.
+- `damageObject` makes one object of your store impossible to read, for example with random bytes in place of its record. The tests then check that a damaged object stays in the listing, and that you can delete it and write it again. Without this argument, cellar does not run these checks and reports them as not applicable.
+- `checkBound` and `timeFactor` set how long one check can take.
+
 Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/).
 
 For your own tests you need no backend. `memoryCellar()` from `package:cellar/testing.dart` gives you a cellar that keeps everything in memory.
@@ -677,7 +684,7 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
 - A volume without a journal or a write barrier (FAT, exFAT, a network share) does not hold the power failure promise, at either level.
-- cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once.
+- cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Volumes have the same limit: if two instances create a volume at one key at the same time, one of them can get a path that later calls ignore.
 - The last two rows are true inside one major version. Before you go to a new major version, read the [migration guide](docs/MIGRATION.md). Do not go back to an older one: the guide says why.
 
 ### What a later 2.x may change
@@ -785,7 +792,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `WriteError` | The write failed, for example no permission, or a device error. |
 | `StorageFullError` | A `WriteError`: the disk or the browser's quota is full, at a write or when the store opens. Nothing was written. |
 | `ReadError` | cellar could not read the store. A missing key is never this error. |
-| `CorruptedObjectError` | The bytes are damaged, or they do not match their checksum. |
+| `CorruptedObjectError` | The object is damaged, or its bytes do not match their checksum. Write the key again to replace the object, or delete it. |
 | `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
 | `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your resolver returned no key. |
 | `ChunkVerificationError` | A chunk of an encrypted object was changed, or the encryption key is wrong. `chunkIndex` says which chunk. |

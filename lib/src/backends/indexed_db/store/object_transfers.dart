@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:meta/meta.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
+import 'package:cellar/src/backends/indexed_db/format/standing_old_object.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_read.dart';
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
@@ -19,7 +20,6 @@ import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart';
@@ -59,7 +59,7 @@ final class ObjectTransfers {
 
   /// Commits the copy at [destKey] and answers what it replaced, with the size
   /// the transaction saw there (0 for no object).
-  Future<({ParsedRecord? replaced, int before})> _commitCopiedRecord({
+  Future<({StandingRow? replaced, int before})> _commitCopiedRecord({
     required String destKey,
     required String token,
     required int size,
@@ -70,7 +70,7 @@ final class ObjectTransfers {
     required String? crc32,
     required int noted,
   }) async {
-    ParsedRecord? replaced;
+    StandingRow? replaced;
     var before = 0;
     var overOld = false;
     final rung = _older.engine;
@@ -88,7 +88,7 @@ final class ObjectTransfers {
         tx.read(objects.get(destKey.toJS), (currentRaw) {
           final current = currentRaw == null
               ? null
-              : _rows.parse(destKey, currentRaw);
+              : _rows.standing(destKey, currentRaw);
           void place() {
             replaced = current;
             tx.put(
@@ -119,7 +119,7 @@ final class ObjectTransfers {
             if (rung != null) rung.reapIn(tx, destKey);
             return;
           }
-          void whenOld(ObjectInfo? old) {
+          void whenOld(StandingOldObject? old) {
             if (old != null) {
               before = old.size;
               place();
@@ -152,9 +152,9 @@ final class ObjectTransfers {
     await _older.ensure(destKey);
     final rung = _older.engine;
     final found = await _records.find(sourceKey);
-    final sourceRec = found.current;
+    final sourceRec = found.current?.whole;
     if (sourceRec == null) {
-      final old = found.old;
+      final old = found.old?.whole;
       if (old == null) throw ObjectNotFoundError(sourceKey);
       final OldRead read;
       try {
@@ -199,7 +199,7 @@ final class ObjectTransfers {
             final found = await _records.find(destKey);
             final before = found.current?.size ?? found.old?.size ?? 0;
             _records.reports.changing(destKey, before: before);
-            ParsedRecord? replaced;
+            StandingRow? replaced;
             try {
               final committed = await _commitCopiedRecord(
                 destKey: destKey,
@@ -223,7 +223,7 @@ final class ObjectTransfers {
               Error.throwWithStackTrace(error, stack);
             }
             if (replaced != null && globalLockManager() != null) {
-              await _leases.sweep(destKey, replaced.generation);
+              await _leases.sweepReplaced(destKey, replaced.generation);
             }
           });
         } catch (error, stack) {
@@ -275,7 +275,7 @@ final class ObjectTransfers {
         final found = await _records.find(destKey);
         final before = found.current?.size ?? found.old?.size ?? 0;
         _records.reports.changing(destKey, before: before);
-        ParsedRecord? replaced;
+        StandingRow? replaced;
         try {
           final committed = await _commitCopiedRecord(
             destKey: destKey,
@@ -300,7 +300,7 @@ final class ObjectTransfers {
         }
         await v.release();
         if (replaced != null && !bare) {
-          await _leases.sweep(destKey, replaced.generation);
+          await _leases.sweepReplaced(destKey, replaced.generation);
         }
       });
     } catch (error, stack) {
@@ -320,7 +320,7 @@ final class ObjectTransfers {
 
   /// Commits the move of [source] to [destKey] and answers the record it
   /// replaced there, with the size the transaction saw at [destKey].
-  Future<({ParsedRecord? replaced, int before})> _commitMovedRecord({
+  Future<({StandingRow? replaced, int before})> _commitMovedRecord({
     required String sourceKey,
     required String destKey,
     required String token,
@@ -328,7 +328,7 @@ final class ObjectTransfers {
     required String expectedEtag,
     required int noted,
   }) async {
-    ParsedRecord? replaced;
+    StandingRow? replaced;
     var before = 0;
     var overOld = false;
     final rung = _older.engine;
@@ -358,7 +358,9 @@ final class ObjectTransfers {
             return;
           }
           tx.read(objects.get(destKey.toJS), (destRaw) {
-            final dest = destRaw == null ? null : _rows.parse(destKey, destRaw);
+            final dest = destRaw == null
+                ? null
+                : _rows.standing(destKey, destRaw);
             void place() {
               replaced = dest;
               tx.put(
@@ -394,7 +396,7 @@ final class ObjectTransfers {
               if (rung != null) rung.reapIn(tx, destKey);
               return;
             }
-            void whenOld(ObjectInfo? old) {
+            void whenOld(StandingOldObject? old) {
               if (old != null) {
                 before = old.size;
                 place();
@@ -454,7 +456,7 @@ final class ObjectTransfers {
 
       final put = <int>[];
       var retry = false;
-      String? replacedGen;
+      StandingRow? overwritten;
       try {
         final noted = await _host.noteConnection(destKey);
         for (var i = 0; i < v.parts.length; i++) {
@@ -476,14 +478,14 @@ final class ObjectTransfers {
             retry = true;
             return;
           }
-          final destNow = await _records.read(destKey);
+          final destNow = (await _records.find(destKey)).current;
           final destBefore =
               destNow?.size ??
               (rung == null ? 0 : (await rung.recordOf(destKey))?.size ?? 0);
           final sourceSize = sourceNow.size;
           _records.reports.changing(destKey, before: destBefore);
           _records.reports.changing(sourceKey, before: sourceSize);
-          ParsedRecord? replaced;
+          StandingRow? replaced;
           try {
             final committed = await _commitMovedRecord(
               sourceKey: sourceKey,
@@ -526,7 +528,7 @@ final class ObjectTransfers {
             );
             Error.throwWithStackTrace(error, stack);
           }
-          replacedGen = replaced?.generation;
+          overwritten = replaced;
         });
         await v.release();
         if (retry) {
@@ -540,9 +542,9 @@ final class ObjectTransfers {
           continue;
         }
         if (bare) return;
-        final replacedGenNow = replacedGen;
-        if (replacedGenNow != null) {
-          await _leases.sweep(destKey, replacedGenNow);
+        final gone = overwritten;
+        if (gone != null) {
+          await _leases.sweepReplaced(destKey, gone.generation);
         }
         await _leases.sweep(sourceKey, v.record.generation);
         return;

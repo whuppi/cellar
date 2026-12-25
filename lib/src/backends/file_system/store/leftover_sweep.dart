@@ -16,6 +16,7 @@ import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// Removes what dead instances left: temps, metadata with no object, staged and
@@ -269,16 +270,22 @@ final class LeftoverSweep {
     await _owners.forgetDead(dead);
   }
 
+  /// What is directly in [folder], a folder of cellar's own, under a name the
+  /// format lists. Every sweep of such a folder lists it here: anything else in
+  /// it was put there by someone else and stays, with no notice, since nobody
+  /// has to act on it.
+  Future<List<FolderEntry>> _ownEntries(String folder) async => [
+    await for (final entry in _context.os.listFolder(folder, recursive: false))
+      if (_context.os.isOwnName(entry.path)) entry,
+  ];
+
   /// Removes the format mark temps a crash left in the reserved folder, by the
   /// rule the object temps follow: a temp goes when its owner is gone. Only the
   /// opening runs it, before any write of this instance's mark.
   Future<void> _sweepMarkTemps(MayChange change, DateTime? deletionNow) async {
     if (!await _context.os.folderExists(_paths.reservedFolder)) return;
     final temps = [
-      await for (final entry in _context.os.listFolder(
-        _paths.reservedFolder,
-        recursive: false,
-      ))
+      for (final entry in await _ownEntries(_paths.reservedFolder))
         if (entry.isFile && formatMarkTempName.hasMatch(nameOf(entry.path)))
           entry.path,
     ];
@@ -374,10 +381,7 @@ final class LeftoverSweep {
   }) async {
     if (!await _context.os.folderExists(_paths.handlesFolder)) return;
     final instances = [
-      await for (final entry in _context.os.listFolder(
-        _paths.handlesFolder,
-        recursive: false,
-      ))
+      for (final entry in await _ownEntries(_paths.handlesFolder))
         if (!entry.isFile) entry.path,
     ];
     for (final key in instances) {
@@ -420,13 +424,7 @@ final class LeftoverSweep {
   }) async {
     for (final folder in [_paths.trashFolder, _paths.stagingFolder]) {
       if (!await _context.os.folderExists(folder)) continue;
-      final entries = [
-        await for (final entry in _context.os.listFolder(
-          folder,
-          recursive: false,
-        ))
-          entry,
-      ];
+      final entries = await _ownEntries(folder);
       if (folder == _paths.trashFolder && entries.isNotEmpty) {
         // An object folder in the trash may come from a delete that stopped
         // before it flushed its rename. A power cut that lost the rename and
@@ -464,7 +462,8 @@ final class LeftoverSweep {
 
   /// Removes the folders named as a volume that hold no marker, then the key
   /// folders that emptied. Such a folder is one an engine made again at its old
-  /// path, or a create that a crash cut.
+  /// path, or a create that a crash cut, and holds nothing beside `data`. One
+  /// that does stays.
   ///
   /// The proof is the volume lock, which every create holds from its first
   /// folder to its flush: under it a folder without a marker is no create in
@@ -501,10 +500,7 @@ final class LeftoverSweep {
   Future<List<String>> _unmarkedUnder(String folder) async {
     if (!await _context.os.folderExists(folder)) return const [];
     final folders = [
-      await for (final entry in _context.os.listFolder(
-        folder,
-        recursive: false,
-      ))
+      for (final entry in await _ownEntries(folder))
         if (!entry.isFile) entry.path,
     ];
     final found = <String>[];
@@ -520,8 +516,9 @@ final class LeftoverSweep {
     return found;
   }
 
-  /// Removes [wrapper] when it still holds no marker, and the key folders above
-  /// it that emptied. The caller holds the volume lock.
+  /// Removes [wrapper] when it still holds nothing but the engine's folder
+  /// ([isVolumeRemains]), and the key folders above it that emptied. The caller
+  /// holds the volume lock.
   Future<void> _removeUnmarked(
     MayChange change,
     String wrapper,
@@ -537,9 +534,7 @@ final class LeftoverSweep {
           return;
         }
       }
-      if (await _context.os.fileExists(StorePaths.volumeMarkerOf(wrapper))) {
-        return;
-      }
+      if (!await isVolumeRemains(_context, wrapper)) return;
       await change.os.deleteFolder(wrapper, recursive: true);
     } on FileSystemException {
       // An engine holds a file open in it: left for a later open.

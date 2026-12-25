@@ -15,7 +15,8 @@ import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/format/name_check.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
-import 'package:cellar/src/rules/key_validation.dart' show reservedFolderName;
+import 'package:cellar/src/rules/key_validation.dart'
+    show reservedFolderName, tombstoneSuffix;
 
 /// A [FileSystemOs] for one bucket whose files live under the base folder.
 final class SpecCheckedFileSystemOs implements FileSystemOs {
@@ -69,6 +70,46 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     }
     _check(path, call);
   }
+
+  /// Whether the format lists the name of [path], which lies in the reserved
+  /// folder. Everything in that folder with another name was put there by
+  /// someone else, a file manager or an application, and is not cellar's to
+  /// delete or rename: every sweep that lists a folder of cellar's asks this
+  /// first and leaves the name alone.
+  bool isOwnName(String path) {
+    final relative = path.substring(_base.length + 1);
+    return _ownNames.any((name) => name.hasMatch(relative));
+  }
+
+  /// The rules of the format for the names in the reserved folder. A sweep asks
+  /// at every open, so the rules of the objects are not tried.
+  static final List<RegExp> _ownNames = [
+    for (final rule in _spec.names)
+      if (rule.pattern.startsWith('^${RegExp.escape(reservedFolderName)}/'))
+        RegExp(rule.pattern),
+  ];
+
+  /// Whether the file at [path] is a tombstone of this format, or outside the
+  /// reserved folder one of the first format's. A file in the folder of an
+  /// engine is the engine's, whatever its name.
+  bool isTombstone(String path) {
+    final relative = path.substring(_base.length + 1);
+    if (_engineFile.hasMatch(relative)) return false;
+    if (_tombstoneName.hasMatch(relative)) return true;
+    return !relative.startsWith('$reservedFolderName/') &&
+        ruleFor(_oldest, relative)?.id == _tombstone;
+  }
+
+  static const String _tombstone = 'tombstone';
+
+  /// The name of a tombstone of this format, in any folder.
+  static final RegExp _tombstoneName = RegExp(
+    '(?:^|/)${RegExp.escape(tombstoneSuffix)}[0-9a-f]{16}\$',
+  );
+
+  static final RegExp _engineFile = RegExp(
+    '^${RegExp.escape(reservedFolderName)}/volumes/.*/\\.v[0-9a-f]{16}/data/',
+  );
 
   /// Checks that [path] names something the file-system spec lists, relative
   /// to the base folder. [baseAllowed] lets the base folder itself through,
@@ -165,9 +206,12 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
       _inner.sameFile(pathA, pathB);
 
   @override
-  Future<void> sweepTombstones(String baseDir) {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) {
     _check(baseDir, 'sweepTombstones', baseAllowed: true);
-    return _inner.sweepTombstones(baseDir);
+    return _inner.sweepTombstones(baseDir, isTombstone: isTombstone);
   }
 
   @override
