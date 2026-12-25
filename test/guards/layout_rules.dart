@@ -65,8 +65,11 @@ String _layerOfTarget(String target) {
   return layerOf(target) ?? 'other';
 }
 
-bool _eventLoopFoundation(String path) =>
-    path.startsWith('lib/src/foundation/event_loop/');
+/// Whether [path] is in one of the two seams of the foundation: the turn of the
+/// event loop, and the elapsed-time reading behind the clock.
+bool _foundationSeam(String path) =>
+    path.startsWith('lib/src/foundation/event_loop/') ||
+    path.startsWith('lib/src/foundation/monotonic/');
 
 /// The breach of one import [uri] written in [path], which is in [layer], under
 /// the layer law, or null.
@@ -75,9 +78,7 @@ String? _lawBreach(String path, String layer, String uri) {
     final library = uri.substring('dart:'.length);
     final banned = switch (layer) {
       'foundation' =>
-        _eventLoopFoundation(path)
-            ? const <String>[]
-            : const ['io', 'js_interop'],
+        _foundationSeam(path) ? const <String>[] : const ['io', 'js_interop'],
       'contract' || 'rules' || 'format' => const ['io', 'js_interop', 'ffi'],
       _ => const <String>[],
     };
@@ -88,7 +89,7 @@ String? _lawBreach(String path, String layer, String uri) {
     const pure = {'foundation', 'contract', 'rules', 'format'};
     final package = uri.split('/').first.substring('package:'.length);
     final allowed =
-        package == 'meta' || (_eventLoopFoundation(path) && package == 'web');
+        package == 'meta' || (_foundationSeam(path) && package == 'web');
     return pure.contains(layer) && !allowed ? 'imports $uri (a package)' : null;
   }
   final target = _layerOfTarget(resolved);

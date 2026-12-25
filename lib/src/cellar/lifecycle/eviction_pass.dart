@@ -258,7 +258,12 @@ final class EvictionPass {
         return estimate;
       }
     }
-    final failed = <String>{};
+    // The keys this pass does not try: those the stopped passes before it
+    // failed on, and each it fails on itself. A pass with no rule is a count,
+    // and leaves them for the next one.
+    final failed = rules.maxAge == null && rules.byteLimit == null
+        ? <String>{}
+        : bucket.takeStuck();
     final refusals = RefusalRun();
     final heads = HeadsSeen();
     final maxAge = rules.maxAge;
@@ -290,6 +295,11 @@ final class EvictionPass {
     // local count follows only what this pass deletes.
     int current() =>
         bucket.known ?? (reports ? bucket.estimate : null) ?? estimate;
+
+    int stop() {
+      bucket.keepStuck(failed);
+      return current();
+    }
 
     while (true) {
       if (_stopped.isCompleted) return current();
@@ -402,7 +412,7 @@ final class EvictionPass {
               cleared: outcome != _Outcome.kept,
               failed: failed.contains(judged.key),
             );
-            if (refusals.stopped) return current();
+            if (refusals.stopped) return stop();
             if (outcome != _Outcome.kept) {
               // With reports the delete's own report takes it off the sum.
               if (!reports) walk.sum -= judged.storedBytes;
@@ -467,7 +477,7 @@ final class EvictionPass {
           cleared: outcome != _Outcome.kept,
           failed: failed.contains(victim.key),
         );
-        if (refusals.stopped) return current();
+        if (refusals.stopped) return stop();
         if (outcome != _Outcome.kept) {
           estimate -= victim.storedBytes;
           removed = true;

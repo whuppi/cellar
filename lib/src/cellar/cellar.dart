@@ -63,7 +63,7 @@ import 'package:meta/meta.dart';
 ///
 /// // Pre-built backends (tests, DynamoDB, any substrate).
 /// final cellar = Cellar.withBackends(
-///   {'main': InMemoryBackend()},
+///   {'main': myBackend},
 ///   defaultBucket: 'main',
 /// );
 /// await cellar.open();
@@ -340,7 +340,8 @@ final class Cellar {
   ///
   /// What an engine keeps in a volume belongs to the engine that holds it
   /// open, and a volume is no object, so nothing this cellar does to one
-  /// is announced here. The stream ends at [dispose], when a listener next runs.
+  /// is announced here. Nor is the clear of a bucket with
+  /// `Lifecycle.clearOnOpen`, which runs inside [open]. The stream ends at [dispose], when a listener next runs.
   Stream<CellarChange> get changes => _stores.changes;
 
   /// The store access of this cellar: the worst of its buckets' accesses,
@@ -980,7 +981,8 @@ final class Cellar {
 
   /// Run a lifecycle pass now instead of waiting for the next timer tick —
   /// e.g. after a bulk import that blew past a cache cap. Completes when the
-  /// pass has ended, and throws what made it fail.
+  /// pass has ended, and throws what made it fail. A [dispose] that starts
+  /// meanwhile ends the wait with no error, also when the pass did not run.
   ///
   /// With no [bucket], runs a pass for every bucket that has a `maxAge` or
   /// `maxBytes`, one after another, and returns at once when none has. A bucket
@@ -1013,7 +1015,9 @@ final class Cellar {
   ///
   /// The answer is more than [bytes] when what is left may not be evicted
   /// (see `Lifecycle.canEvict`). Age rules do not apply, and each evicted
-  /// object reaches `Lifecycle.onEvicted` with `EvictionReason.shrinkTo`.
+  /// object reaches `Lifecycle.onEvicted` with `EvictionReason.shrinkTo`. With a
+  /// [trustedNow] the pass still asks it first, and waits up to 3 seconds for
+  /// its answer.
   /// The bucket's lifecycle can have no rules at all.
   ///
   /// Throws [ArgumentError] when [bytes] is negative, [bucket] is unknown, or
@@ -1042,7 +1046,8 @@ final class Cellar {
   /// `BackendCapabilities.otherWriters`), it counts
   /// the bucket with one walk that evicts nothing, after any pass that runs
   /// now. A bucket whose backend reports nothing is counted again on every
-  /// call. The bucket can have no [Lifecycle].
+  /// call. The bucket can have no [Lifecycle]. A count is a pass: with a
+  /// [trustedNow] it asks that first, and waits up to 3 seconds for its answer.
   ///
   /// With a [prefix] (a raw string prefix, the empty one included), it is the
   /// stored bytes of the objects whose key starts with it, as the caller wrote
