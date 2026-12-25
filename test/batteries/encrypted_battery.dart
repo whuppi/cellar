@@ -121,6 +121,36 @@ final class _FailsOnFirstChunk extends ForwardingBackend {
   }
 }
 
+/// A store in which another writer creates the encryption mark between this
+/// instance's look for the mark and its own write.
+final class _MarkAppearsAfterLook extends ForwardingBackend {
+  _MarkAppearsAfterLook(super.inner, this._once);
+
+  final Future<void> Function() _once;
+  bool _ran = false;
+
+  Future<void> _afterLook(String key) async {
+    if (key == encryptedStateKey && !_ran) {
+      _ran = true;
+      await _once();
+    }
+  }
+
+  @override
+  Future<bool> exists(String key) async {
+    final found = await inner.exists(key);
+    await _afterLook(key);
+    return found;
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    await _afterLook(key);
+    return info;
+  }
+}
+
 /// A store that runs [_once] before its first delete, and whose own
 /// delete is the one a move of the layer makes.
 final class _RunsBeforeDelete extends InMemoryBackend {
@@ -207,9 +237,8 @@ void runEncryptedBattery() {
     // chunks of 4 bytes and a 4-byte MAC, so the cut points are 32 (the
     // header only) and 40 (after the first chunk).
     Future<InMemoryBackend> storeCut(int keep) async {
-      final bytes = await FakeEncryptor(
-        streamChunkSize: 4,
-      ).encryptBytes(Uint8List.fromList(List.generate(12, (i) => i)), 'k');
+      final bytes = await FakeEncryptor(streamChunkSize: 4)
+          .encryptBytes(Uint8List.fromList(List.generate(12, (i) => i)), 'k');
       final inner = InMemoryBackend();
       await inner.write(
         'k',
@@ -388,6 +417,34 @@ void runEncryptedBattery() {
         throwsA(isA<StateError>()),
       );
       unawaited(source.close());
+      await enc.dispose();
+    });
+
+    test('a mark that another writer creates after this one looked is not '
+        'overwritten', () async {
+      final raw = InMemoryBackend();
+      final enc = EncryptedBackend(
+        inner: _MarkAppearsAfterLook(
+          raw,
+          () => raw.write(
+            encryptedStateKey,
+            Uint8List.fromList(
+              utf8.encode(
+                jsonEncode({'v': 2, 'born': 2, 'minor': 1, 'future': 'keep'}),
+              ),
+            ),
+          ),
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await enc.write('a', Uint8List.fromList([1, 2, 3]));
+      expect(jsonDecode(utf8.decode(await raw.read(encryptedStateKey))), {
+        'v': 2,
+        'born': 2,
+        'minor': 1,
+        'future': 'keep',
+      });
       await enc.dispose();
     });
 

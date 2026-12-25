@@ -420,6 +420,7 @@ final class _EncryptedClearer implements StoreClearer {
         _backend._inner,
         existing: mark,
         fresh: false,
+        afterClear: true,
       );
     }
   }
