@@ -660,6 +660,60 @@ void runChunkDrainRaceBattery() {
         timeout: t(30),
       );
 
+      test(
+        'over $name: while a write is open the drain still removes the old '
+        'side of an object that was replaced, and calls it no write',
+        () async {
+          final inner = InMemoryBackend();
+          await writeOldTwoChunks(inner, 'k', 0);
+          final store = makeStore();
+          await store.write('k', Uint8List.fromList([9]));
+          final old = FailingManifests(inner)..failing = true;
+          final current = GapStore(store, CopyGap.afterTheCopy);
+          final notices = <String>[];
+          final up = ChunkedBackendUpgrade(
+            oldStore: old,
+            current: current,
+            onNotice: notices.add,
+          );
+          await chunkedBackendUpgradeDrained(up);
+          expect(await keysOf(inner), isNotEmpty, reason: 'its removal failed');
+          await current.openStream(up);
+          old.failing = false;
+          notices.clear();
+          await up.capabilities.leftovers!.sweep();
+          expect(await keysOf(inner), isEmpty);
+          expect(notices.join(), isNot(contains('being written')));
+          expect(await up.read('k'), [9]);
+          await current.commit();
+          await current.written;
+          expect(await up.read('k'), GapStore.bytes);
+          await up.dispose();
+        },
+        timeout: t(30),
+      );
+
+      test('over $name: replaceMetadata while a write is open changes the old '
+          'object, and the write then replaces it', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'k', 0);
+        final current = GapStore(makeStore(), CopyGap.afterTheCopy);
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        await chunkedBackendUpgradeDrained(up);
+        await current.openStream(up);
+        await up.replaceMetadata('k', contentType: 'a/b', metadata: {'a': 'b'});
+        final info = (await up.head('k'))!;
+        expect(info.metadata, {'a': 'b'});
+        expect(info.contentType, 'a/b');
+        expect(await up.read('k'), [1, 2, 3, 4]);
+        await current.commit();
+        await current.written;
+        expect(await up.read('k'), GapStore.bytes);
+        expect((await up.head('k'))!.metadata, {'by': 'the user'});
+        expect(await keysOf(old), isEmpty);
+        await up.dispose();
+      }, timeout: t(30));
+
       // The documented limit of the layer: without `conditions` on both stores
       // it takes no locks and is safe for one instance only.
       final left = {

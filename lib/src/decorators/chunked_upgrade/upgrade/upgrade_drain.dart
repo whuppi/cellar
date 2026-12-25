@@ -478,10 +478,10 @@ final class UpgradeDrain {
 
   /// The drain's work on [key]: a live manifest moves, and a key with only a
   /// removal record is finished. Answers busy when the key's change lock is
-  /// held by another instance, and writing when a streamed write of it is open
-  /// here over a store without conditions; the key then waits for the next run.
+  /// held by another instance, and writing when the object has to move while a
+  /// streamed write of it is open here over a store without conditions; the key
+  /// then waits for the next run.
   Future<Move> _drainKey(String key) async {
-    if (_filling.containsKey(key)) return Move.writing;
     final answer = await _alone.aloneNoWait(key, () => _drainInner(key));
     return answer ?? Move.busy;
   }
