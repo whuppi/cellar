@@ -1119,10 +1119,10 @@ the origin (`lib/src/backends/indexed_db/browser/web_locks_coordination.dart`):
   it reads its parts; and the sweep takes a generation exclusive with
   `ifAvailable` to delete parts no record names. A generation any reader or
   writer holds is left alone, and its parts go when a later sweep finds it free.
-  The lock is not the proof: the commit of a write, a copy or a move counts the
-  parts of its new generation in its own transaction, and fails with
-  `WriteError` and changes nothing when there are fewer than the record says
-  (`partsKept`). Held by `test/platform/web/indexed_db_commit_proof_battery.dart`.
+  A commit does not trust the lock alone. The commit of a write, a copy or a
+  move counts the parts of its new generation in its own transaction. When
+  there are fewer than the record says, it fails with `WriteError` and changes
+  nothing (`partsKept`). Held by `test/platform/web/indexed_db_commit_proof_battery.dart`.
 - `cellar h <db> <instance>`, the handle lock. A backend object holds it
   exclusively from before its first materialized file is made until its last
   handle is released, so a sweep that is granted it knows the instance is gone.
