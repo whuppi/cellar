@@ -4,8 +4,8 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 
 import '../batteries/checksum_battery.dart';
-import 'fake_encryptor.dart';
 import 'hold.dart';
+import 'test_encryption.dart';
 import './forwarding_part_store.dart';
 
 /// The part size the stacks use, so an object of a few hundred bytes is
@@ -54,13 +54,6 @@ typedef PureChecksumStack = ({
   bool encrypts,
 });
 
-/// [inner] under the encryption layer, with chunks of the stacks' size.
-EncryptedBackend encryptedForChecksum(StorageBackend inner) => EncryptedBackend(
-  inner: inner,
-  encryptor: FakeEncryptor(streamChunkSize: checksumChunkSize),
-  keyResolver: const FixedKeyResolver('checksum'),
-);
-
 /// A [PartStoreBackend] over one shared [ForwardingPartStore], under the
 /// encryption layer when [encrypted] is set.
 ChecksumStack chunkedChecksumStack({required bool encrypted}) {
@@ -73,7 +66,7 @@ ChecksumStack chunkedChecksumStack({required bool encrypted}) {
         checksum: checksum,
         verifyReads: verifyReads,
       );
-      return encrypted ? encryptedForChecksum(chunked) : chunked;
+      return encrypted ? encryptedOver(chunked) : chunked;
     },
     corrupt: (key) => flipPartOf(store, key),
     holdNextBodyRead: () {

@@ -14,8 +14,8 @@ import 'package:test/test.dart';
 
 import '../../tool/compat/api_2/encryptor.dart';
 import '../../tool/compat/core/test_encryptor.dart';
-import 'fake_encryptor.dart';
 import 'header_reads.dart';
+import 'test_encryption.dart';
 import 'timeouts.dart';
 
 final _text = Uint8List.fromList(utf8.encode('the secret text'));
@@ -55,10 +55,11 @@ void runTransferredObjects(
     late HeaderReads reads;
     late EncryptedBackend layer;
 
-    EncryptedBackend over(StorageBackend inner) => EncryptedBackend(
-      inner: inner,
-      encryptor: encryptor,
-      keyResolver: const FixedKeyResolver('key'),
+    EncryptedBackend over(StorageBackend inner) => encryptedOver(
+      inner,
+      encryption: testEncryption(
+        legacy: testLegacy(encryptor: encryptor, key: 'key'),
+      ),
     );
 
     setUp(() async {

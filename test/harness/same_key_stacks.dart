@@ -8,9 +8,9 @@ import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
 import 'package:test/test.dart';
 
 import '../batteries/same_key_battery.dart';
-import 'fake_encryptor.dart';
 import 'faulty_backend.dart';
 import 'in_memory_backend.dart';
+import 'test_encryption.dart';
 import './forwarding_part_store.dart';
 
 Future<void> _nothing() async {}
@@ -18,9 +18,6 @@ Future<void> _nothing() async {}
 /// The part size the stacks use, so an object of a few hundred bytes is
 /// several parts long.
 const int sameKeyChunkSize = 64;
-
-/// The encryption chunk size the encrypted stacks use, for the same reason.
-const int sameKeyEncryptionChunkSize = 64;
 
 /// A plain [InMemoryBackend].
 InstrumentedSameKeyStack memorySameKeyStack() => (
@@ -86,11 +83,7 @@ const bool chunkStackHoldsPrefixDelete = false;
 /// the encrypted layer's calls to its inner backend can be held.
 InstrumentedSameKeyStack encryptedSameKeyStack(InstrumentedSameKeyStack inner) {
   final faulty = FaultyBackend(inner.backend);
-  final backend = EncryptedBackend(
-    inner: faulty,
-    encryptor: FakeEncryptor(streamChunkSize: sameKeyEncryptionChunkSize),
-    keyResolver: const FixedKeyResolver('same-key'),
-  );
+  final backend = encryptedOver(faulty);
   return (
     backend: backend,
     checkResidue: inner.checkResidue,

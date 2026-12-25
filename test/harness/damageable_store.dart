@@ -6,10 +6,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
-import './fake_encryptor.dart';
 import './forwarding_part_store.dart';
 import './in_memory_backend.dart';
 import './part_stacks.dart';
+import './test_encryption.dart';
 
 /// What the damage of a record leaves.
 enum RecordDamage {
@@ -61,15 +61,8 @@ StorageBackend damageableBackend(
 ]) => damageable(store.backend, (key) => store.damage(key, how));
 
 /// An encryption layer over [inner], damaged where [inner] is.
-EncryptedBackend damageableEncrypted(StorageBackend inner, String key) =>
-    damageable(
-      EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: FixedKeyResolver(key),
-      ),
-      (key) => damageObject(inner, key),
-    );
+EncryptedBackend damageableEncrypted(StorageBackend inner) =>
+    damageable(encryptedOver(inner), (key) => damageObject(inner, key));
 
 /// A part store whose records a test can damage.
 DamageableStore damageablePartStore({
