@@ -447,7 +447,7 @@ If an eviction fails, cellar calls the `onEvictionError` function that you gave 
 
 </details>
 
-**`maxAge` and the clock.** `maxAge` deletes data, and the clock of a device can be wrong. So cellar never deletes by age after only one reading of the clock. If you have a better clock, for example the time from your server, give it as `trustedNow`. cellar then uses only that time for age.
+**`maxAge` and the clock.** `maxAge` deletes data, and the clock of a device can be wrong. So cellar never deletes by age after only one reading of the clock. If you have a better clock, for example the time from your server, give it as `trustedNow`. cellar then uses only that time for age. Each object keeps a stamp of the time of its write. A stamp written while the cellar had no `trustedNow` is believed as it is.
 
 ```dart
 final cellar = Cellar(
@@ -584,7 +584,7 @@ Future<Object> openProfile(Cellar cellar) async {
 | keeps its pages in IndexedDB, in a browser (drift does this) | the name of a database | `VolumeIndexedDb` |
 | opens files in a worker of your own, in a browser | a folder of the origin private file system | `VolumeOpfsDirectory` |
 
-- Close every engine on a volume before you move, delete or copy it. On Windows cellar refuses a move and a delete with `VolumeInUseError` while a file of the volume is open. On other systems it cannot see an open engine: after a move within one filesystem the engine keeps writing into the volume at its new key; after a move to another filesystem, or a delete, it writes into files that are gone when it closes. A volume created later under the old key is never touched by it.
+- Close every engine on a volume before you move, delete or copy it; cellar does not coordinate with an engine that has the volume's files open. On Windows cellar refuses a move and a delete with `VolumeInUseError` while a file of the volume is open. On other systems it does not promise to see the engine. After a move within one filesystem, the files the engine has open are the volume at its new key, and a file the engine creates by its old path fails. After a move to another filesystem the engine writes into files that are gone when it closes, and a volume copied while the engine wrote may be damaged. After a delete it writes into files that are gone when it closes. A volume created later under the old key is never touched by it.
 - A volume is not an object. Listings, limits and the encryption of the bucket do not apply to it.
 - A bucket in the cache folder (`purgeable: true`) cannot have a volume.
 

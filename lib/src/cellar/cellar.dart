@@ -237,7 +237,8 @@ final class Cellar {
   ///
   /// It protects against a clock that is wrong at a write and at a look: an
   /// object written while the clock was wrong ages from the trusted time, and
-  /// keeps the date it was given for display. Cellar never contacts a time
+  /// keeps the date it was given for display. A stamp written while the cellar
+  /// had no `trustedNow` is believed as it is. Cellar never contacts a time
   /// service itself.
   ///
   /// For example, the time your own server sends with each answer. On Android,

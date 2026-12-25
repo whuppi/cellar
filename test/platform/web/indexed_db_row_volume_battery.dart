@@ -35,6 +35,36 @@ void registerIndexedDbRowVolumeTests() {
       expect(await volumes.size('db/a'), isA<int>());
     });
 
+    test('a move and a copy of a volume keep a field a later build added to '
+        'its row', () async {
+      final name = 'cellar_row_volume_field_${_databases++}';
+      final other = IndexedDbBackend(databaseName: '${name}_other');
+      addTearDown(other.dispose);
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      final volumes = backend.capabilities.volumes!;
+      final made = await volumes.create('a') as VolumeIndexedDb;
+      await rawPut(
+        name,
+        'reserved',
+        'volumes/a'.toJS,
+        <String, Object?>{
+          'name': made.databaseName,
+          'futureField': 'kept',
+        }.jsify()!,
+      );
+      Future<Object?> fieldOf(String database, String key) async =>
+          ((await rawGet(database, 'reserved', 'volumes/$key'.toJS))!.dartify()!
+              as Map)['futureField'];
+
+      await volumes.moveTo('a', volumes, 'b');
+      expect(await fieldOf(name, 'b'), 'kept');
+      await volumes.copyTo('b', volumes, 'c');
+      expect(await fieldOf(name, 'c'), 'kept');
+      await volumes.moveTo('c', other.capabilities.volumes!, 'd');
+      expect(await fieldOf('${name}_other', 'd'), 'kept');
+    });
+
     test('a volume row whose form is idb is refused', () async {
       final name = 'cellar_row_volume_idb_${_databases++}';
       final backend = IndexedDbBackend(databaseName: name);
