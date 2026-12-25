@@ -819,7 +819,13 @@ After:
 BucketConfig(excludeFromBackup: true);
 ```
 
-**`StorageRoots.support`** and `StorageRoots.cache` — The arguments of `StorageRoots(support:, cache:)` are `persistent:` and `purgeable:`, and `noBackup:` is new and optional: a folder the system's backup skips. When you give it, every bucket with `excludeFromBackup: true` that is not `purgeable` is in that folder and not under `persistent`, on every system. Cellar does not move an older bucket there: one that 1.0.0 kept under `support` opens empty until you move its folder `<support>/<name>/<bucket>` to `<noBackup>/<name>/<bucket>` yourself, before the first open.
+**`StorageRoots.support`** and `StorageRoots.cache` — The arguments of `StorageRoots(support:, cache:)` are `persistent:` and `purgeable:`, and `noBackup:` is new and optional: a folder the system's backup skips.
+
+When you add `StorageRoots.noBackup`, a bucket with `excludeFromBackup: true` that already has its folder under `persistent` (the `support` of 1.0.0) opens there, with all its objects. Cellar does not move it. A new bucket is made under `noBackup`. On iOS and macOS the bucket is left out of the backup in either place. On Android it stays in the backup until you move its folder, and `onNotice` says so at each open, with both paths.
+
+To move the bucket, move the folder `<persistent>/<name>/<bucket>` to `<noBackup>/<name>/<bucket>` while no process has the store open, before you open the cellar. Take both paths from the notice, since a bucket named like a Windows device has an encoded folder name. From the next open the bucket is there, and the notice stops. If both folders exist, cellar opens the one under `noBackup`, and `onNotice` names the other.
+
+When you change `Lifecycle.purgeable` of a bucket that has objects, cellar opens the bucket under the root the new setting names, as 1.0.0 did. The objects under the other root are not in the bucket. They stay on the disk, and `onNotice` names their folder at each open. To keep them, move the folder to the other root before the first open with the new setting. Do not change `purgeable` to false and add `noBackup` in one release: the bucket may then open on an older copy under `persistent`. Make the two changes in two releases, or move the folder first.
 
 Before:
 ```dart before:storageRoots
