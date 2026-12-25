@@ -2,7 +2,7 @@
   "tag": "v1.0.0",
   "commit": "430784710654f9ea329067e1978e82e7b6f91fec",
   "dartSdk": "3.12.2",
-  "host": "unknown",
+  "host": "macos-arm64",
   "packs": {
     "chunked/seed_1.cellarpack.gz": "9323d9c424a1ae67c2a6f4117ec4df4c5a136b31fa74e6c972868c5fded1b484",
     "chunked/seed_101.cellarpack.gz": "604376013d86ffec36aacb1c9e0fd415ab1705cc472af059106a53f80041aebd",
