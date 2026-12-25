@@ -54,13 +54,13 @@ abstract interface class PartHolds {
 /// and a part space.
 ///
 /// The author maps them onto the store's own structure (a sort key, a
-/// subcollection, a second table, or a prefix the engine never sees). The
-/// engine names the largest value it takes in [maxValueBytes] and never sends
-/// a record or a part above it. A record is read, conditionally written and
-/// conditionally deleted by its key. A part is put, read and deleted by its
-/// generation and index, unconditionally. The only atomicity asked of the
-/// store is that one conditional write or delete of one record takes effect
-/// whole.
+/// subcollection, a second table, or a prefix the engine never sees). The store
+/// names the largest value it takes in [maxValueBytes], and the engine never
+/// sends a record or a part above it. A record is read, conditionally written
+/// and conditionally deleted by its key. A part is put and read by its
+/// generation and index, and the parts of a generation are deleted together,
+/// all unconditionally. The only atomicity asked of the store is that one
+/// conditional write or delete of one record takes effect whole.
 abstract interface class PartStore {
   /// The largest value, in bytes, this store accepts for one record or one
   /// part. The engine never exceeds it.

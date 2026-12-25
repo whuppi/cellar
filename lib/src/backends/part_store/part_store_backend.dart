@@ -33,12 +33,12 @@ export 'format/part_store_format.dart';
 /// The engine that turns a [PartStore] into a whole [StorageBackend].
 ///
 /// Each object is one record in the record space, naming a generation, a part
-/// size and a part count, and its bytes are the parts of that generation in
-/// the part space. A write puts its parts first, then commits with one
-/// conditional write of the record. A replace and a delete change only the
-/// record; the parts of the generation it named are removed afterwards, or by
-/// the sweep. A move writes the destination's record and deletes the source's,
-/// and copies no part.
+/// size and a part count, and its bytes are the parts of that generation in the
+/// part space. A write puts its parts first, then commits with one write of the
+/// record, conditional when the store checks conditions. A delete removes the
+/// record alone. The parts of the generation that a replaced or deleted record
+/// named are removed afterwards, or by the sweep. A move writes the
+/// destination's record and deletes the source's, and copies no part.
 final class PartStoreBackend
     with DisposeGuard
     implements
@@ -49,8 +49,9 @@ final class PartStoreBackend
         StoreClearer {
   /// A backend over [store].
   ///
-  /// [partSize] is the largest part it writes; absent it is the store's
-  /// [PartStore.maxValueBytes]. It may not exceed that limit.
+  /// [partSize] is the largest part a write makes; absent it is the store's
+  /// [PartStore.maxValueBytes]. It may not exceed that limit. A copy keeps the
+  /// part size of its source.
   ///
   /// With [checksum] every object is stored with the CRC-32 of its bytes in
   /// its record; with [verifyReads] a whole read and a streamed read are
@@ -153,7 +154,7 @@ final class PartStoreBackend
   /// Whether the store checks conditions in its own writes.
   final bool _conditional;
 
-  /// The largest part this engine writes.
+  /// The largest part a write makes; a copy keeps the part size of its source.
   final int partSize;
 
   /// Whether every record keeps the CRC-32 of its object's bytes.

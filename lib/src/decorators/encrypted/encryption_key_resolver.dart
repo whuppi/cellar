@@ -17,6 +17,8 @@
 ///
 /// ```dart
 /// class MyKeyResolver implements EncryptionKeyResolver {
+///   MyKeyResolver(this.db);
+///
 ///   final MyDatabase db;
 ///
 ///   @override
@@ -32,7 +34,7 @@
 ///   }
 ///
 ///   @override
-///   void clearCache() { _cache.clear(); }
+///   void clearCache() {} // This resolver keeps no key.
 /// }
 /// ```
 //

@@ -22,11 +22,11 @@ import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// Web stub for the native-only filesystem backend — constructor throws.
 ///
-/// Mirrors the io variant's public surface, with the same parameter forms,
-/// so code compiled for both targets analyzes against one shape. The gaps:
-/// the native constructor's `os:` seam and its `lockWait:` default are typed
-/// and defined through `dart:io`, which this file cannot import; white-box
-/// tests of the native impl import them directly.
+/// Mirrors the io variant's public surface, with the same parameter forms, so
+/// code compiled for both targets analyzes against one shape. The gap: the test
+/// functions beside the native class, such as `fileSystemBackendWithSeams`,
+/// have no stub here. Their types come through `dart:io`, which this file
+/// cannot import; white-box tests of the native class import them directly.
 final class FileSystemBackend
     with DisposeGuard
     implements

@@ -50,23 +50,26 @@ import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:meta/meta.dart';
 
 /// Native filesystem [StorageBackend]; every file operation goes through
-/// the [FileSystemOs] port, whose default implementation uses `dart:io`.
+/// the [FileSystemOs] port, whose implementation for each operating system uses
+/// `dart:io` and the system's own calls.
 ///
 /// Keys are `/`-separated paths resolved relative to a base directory:
-/// `"device/model/abc/gguf"` → `"{baseDir}/device/model/abc/gguf"`.
+/// `"device/model/abc/gguf"` → `"{baseDir}/device/model/abc/gguf"`. A name on
+/// the disk holds no upper-case letter and no other character that a disk may
+/// fold or refuse: the segment `Cat.JPG` is stored as `!cat.!j!p!g`.
 ///
 /// Per-object metadata (content type, custom metadata) lives in sibling
 /// `.meta.json` sidecar files next to each object. Sidecars travel with
 /// the body on `copy` and `move`; no external database is involved. A `move`
 /// renames the body, so it costs no copy of the object's bytes.
 ///
-/// A sidecar names the body it was written with by size, modification time
-/// and, for bytes that passed through Dart, CRC-32, and it also keeps the
-/// entry of the object it replaced. A replace commits the sidecar first and
-/// then renames the body, so after a crash [head] and the listing return the
-/// metadata of the bytes that are there: the new object's, or the previous
-/// one's, never a mix. A body that matches neither identity (changed or
-/// restored from outside) keeps the metadata last written.
+/// A sidecar names the body it was written with by size, modification time and,
+/// when the write kept one (see `checksum`), CRC-32. The sidecar of a replace
+/// also keeps the entry of the object it replaced. A replace commits the
+/// sidecar first and then renames the body, so after a crash [head] and the
+/// listing return the metadata of the bytes that are there: the new object's,
+/// or the previous one's, never a mix. A body that matches neither identity
+/// (changed or restored from outside) keeps the metadata last written.
 ///
 /// `dart:io` only — this class never compiles on web. The web build
 /// gets the throwing stub via the conditional re-export in
@@ -91,10 +94,10 @@ import 'package:meta/meta.dart';
 ///
 /// [materialize] makes a hard link of the object's file, or a copy with
 /// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one
-/// instance folder per backend object, one folder per handle, the key's last
-/// segment as the name. A delete or a write of the key does not wait for a
-/// program that reads the handle, and the handle keeps the bytes it had;
-/// `dispose` removes the link.
+/// instance folder per backend object, one folder per handle, and the name that
+/// the key's last segment has on the disk. A delete or a write of the key does
+/// not wait for a program that reads the handle, and the handle keeps the bytes
+/// it had; `dispose` removes the link.
 ///
 /// Each instance keeps its handles in a folder named by its owner. The [sweep]
 /// of another instance removes that folder, with its links, once the owner's
@@ -125,18 +128,18 @@ import 'package:meta/meta.dart';
 /// backup: on iOS and macOS the raw attribute
 /// `com.apple.metadata:com_apple_backup_excludeItem`, with the value the
 /// system's own property layer writes, read back through
-/// `kCFURLIsExcludedFromBackupKey`. The folder carries the setting at the
-/// bucket's opening step and again
-/// on its first write, so a changed setting holds from the next open:
-/// `excludeFromBackup: false` takes off the exclusion cellar set, and no other.
-/// An exclusion the app or the user set stays. When the setting changes, the
-/// open or first write makes it hold: `true` excludes the folder, and `false`
-/// removes cellar's own exclusion and its mark. When cellar cannot apply the
-/// setting, `onNotice` names the failure and the next open tries again; a
-/// backup flag never fails a write. A failed removal leaves the bucket excluded
-/// until then, and a failed exclusion leaves it backed up. On Linux, Android
-/// and Windows there is no backup exclusion to apply, and `true` tells
-/// `onNotice` once.
+/// `kCFURLIsExcludedFromBackupKey`. The setting is applied at the bucket's
+/// opening step, or at its first write when the folder did not exist yet, so a
+/// changed setting holds from the next open: `excludeFromBackup: false` takes
+/// off the exclusion cellar set, and no other. An exclusion the app or the user
+/// set stays, unless the bucket was opened with `true` while it was there:
+/// cellar then marks it as its own. When the setting changes, the open or first
+/// write makes it hold: `true` excludes the folder, and `false` removes
+/// cellar's own exclusion and its mark. When cellar cannot apply the setting,
+/// `onNotice` says so and the next open tries again; a backup flag never fails
+/// a write. A failed removal leaves the bucket excluded until then, and a
+/// failed exclusion leaves it backed up. On Linux, Android and Windows there is
+/// no backup exclusion to apply, and `true` tells `onNotice` once.
 final class FileSystemBackend
     with DisposeGuard
     implements
@@ -158,11 +161,9 @@ final class FileSystemBackend
   /// system has no way to exclude a folder, or a change cannot be applied,
   /// `onNotice` says so; the next open retries, and a write still goes on.
   /// `durability` is what a power cut may take back from a write; see
-  /// [Durability]. `checksum` stores the CRC-32 of every body
-  /// with the object: every commit writes a sidecar, also for an object with no
-  /// content type and no metadata, which costs one more small file, with its
-  /// temp and rename, per such object. Without it only an object that has a
-  /// sidecar anyway holds a checksum. `verifyReads` checks a whole
+  /// [Durability]. `checksum` stores the CRC-32 of every body with the object.
+  /// Without it only an object written with a content type or with metadata
+  /// holds a checksum, and a [copy] holds none. `verifyReads` checks a whole
   /// [read] and [readStream] against the checksum kept with the object, when it
   /// has one. [purgeable] says the folder is placed where the system may
   /// reclaim it to free space; [capabilities].persistence answers `bestEffort`
@@ -438,17 +439,21 @@ final class FileSystemBackend
   @override
   Future<void> settle() => _clock.settle();
 
-  /// Sweep up tombstone files (Windows delete-while-open leftovers), and what
-  /// a crash left behind: write temps, and metadata files whose object is
-  /// gone. A metadata file whose object is there is never removed, and neither
-  /// is a file that is not recognisably cellar's own: a name that only
-  /// resembles a temp's, or a metadata file whose content is not a sidecar as
-  /// cellar writes one. A leftover goes only when a lock proves its owner gone;
-  /// on a store with no locks nothing goes during a run.
+  /// Sweep up tombstone files (Windows delete-while-open leftovers), and what a
+  /// crash left behind: write temps, and metadata files whose object is gone. A
+  /// metadata file whose object is there is never removed, and neither is a
+  /// file that is not recognisably cellar's own: a name that only resembles a
+  /// temp's, or a metadata file whose content is not a sidecar as cellar writes
+  /// one. A metadata file goes only under the lock of its key. A write temp
+  /// goes only when a lock proves that its writer is gone, or, with a
+  /// [deletionNow], when its owner's file is missing and it has not changed for
+  /// 24 hours before that time. On a store with no locks neither goes during a
+  /// run.
   ///
   /// It also empties the folders where a delete of a volume and a copy of one
-  /// work, which hold only what a crash left: the trash at once, and a staging
-  /// folder whose owner's lock is free.
+  /// work, which hold only what a crash left, and the handle folders: the trash
+  /// at once, and a staging folder or a handle folder by the rule of the write
+  /// temps.
   ///
   /// A failure is a [WriteError] with an empty key: no object is the cause.
   @override
@@ -511,15 +516,16 @@ final class FileSystemBackend
   @override
   Future<void> deletePrefix(String prefix) => _deletes.deletePrefix(prefix);
 
-  /// Removes every object and the reserved space, strangers included, except
-  /// the lock files and the owners folder that live instances hold; the commit
-  /// counter is kept and counts this clear. Leaves the bucket at this build's
-  /// format mark. A volume that cannot
-  /// be removed stays and is named in one [VolumeInUseError] after everything
-  /// else is gone. A store whose format mark is newer than this build is
-  /// refused with [IncompatibleStoreError] before anything changes: this build
-  /// does not know what a newer major keeps in the reserved folder, so it would
-  /// leave those files beside its own mark.
+  /// Removes every object and the reserved space, strangers and the files of
+  /// live handles included, except the lock files and the owners folder that
+  /// live instances hold; the commit counter is kept and counts this clear, and
+  /// the format mark stays as it is. A file in the bucket's folder whose name
+  /// is no key's stays too. A volume that cannot be removed stays and is named
+  /// in one [VolumeInUseError] after everything else is gone. A store whose
+  /// format mark is newer than this build is refused with
+  /// [IncompatibleStoreError] before anything changes: this build does not know
+  /// what a newer major keeps in the reserved folder, so it would leave those
+  /// files beside its own mark.
   @override
   Future<void> clear() => _clearing.clear();
 
@@ -538,10 +544,11 @@ final class FileSystemBackend
   /// folders it enters to fill the page.
   ///
   /// The cost is one `statFile` for each entry returned, issued in bounded
-  /// batches, and no sidecar is read; with `withInfo`, each entry also reads
-  /// its sidecar once, in the same batch. The memory is the names of one folder
-  /// for each level of depth the walk is in: a single folder that holds a very
-  /// large number of objects is held as that many names while it is walked.
+  /// batches, and no sidecar is read; with `withInfo`, each entry that has a
+  /// sidecar also reads it, in the same batch. The memory is the names of one
+  /// folder for each level of depth the walk is in: a single folder that holds
+  /// a very large number of objects is held as that many names while it is
+  /// walked.
   @override
   Future<ListPage> listPage(
     String prefix, {
@@ -606,8 +613,8 @@ final class FileSystemBackend
   /// nothing. Conditional on [ifMatch]: a missing object or another etag is a
   /// [PreconditionFailedError] and changes nothing.
   ///
-  /// The sidecar's own modification time is put back as it was (the epoch
-  /// when the object had no sidecar), so an object with no rev keeps the weak
+  /// For an object with no rev, the sidecar's own modification time is put back
+  /// as it was (the epoch when the object had no sidecar), so it keeps the weak
   /// etag it had before the stamp.
   @override
   Future<void> stamp(
@@ -633,8 +640,9 @@ final class FileSystemBackend
     bool privateCopy = false,
   }) => _handles.materialize(key, decrypt: decrypt, privateCopy: privateCopy);
 
-  /// Makes a handle of [stream] in a new folder of the handles folder, named as
-  /// the key's last segment. A stream that fails leaves no file.
+  /// Makes a handle of [stream] in a new folder of the handles folder, with the
+  /// name that the key's last segment has on the disk. A stream that fails
+  /// leaves no file.
   @override
   Future<MaterializedFile> materializeStream(
     Stream<List<int>> stream, {
@@ -649,15 +657,19 @@ final class FileSystemBackend
   /// file up for the sweep; five seconds, and a test seam only.
   late final Duration _disposeWait;
 
-  /// Set when dispose's wait has ended: no commit point passes after it.
+  /// Set when dispose's wait has ended: no change starts after it. A change
+  /// that holds its locks already runs to its end.
   bool _stopped = false;
 
   void _checkNotStopped() {
     if (_stopped) throw StateError('FileSystemBackend has been disposed');
   }
 
+  /// Waits at most five seconds for the calls in flight.
+  ///
   /// On Windows a store's folder cannot be deleted or moved until every backend
-  /// on it is disposed: each holds the lock of its owner file until then.
+  /// on it is disposed and every handle of theirs is disposed too: each backend
+  /// holds the lock of its owner file until then.
   @override
   Future<void> dispose() => _disposing ??= _disposeOnce();
 
