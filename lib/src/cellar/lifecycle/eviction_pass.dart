@@ -497,7 +497,11 @@ final class EvictionPass {
           cutoff: null,
           trusted: trusted,
         );
-        refusals = _nextRefusals(refusals, outcome, failed.contains(victim.key));
+        refusals = _nextRefusals(
+          refusals,
+          outcome,
+          failed.contains(victim.key),
+        );
         if (refusals == refusalsThatStopAPass) return current();
         if (outcome != _Outcome.kept) {
           estimate -= victim.storedBytes;
