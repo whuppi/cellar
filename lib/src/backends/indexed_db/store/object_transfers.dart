@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:meta/meta.dart';
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
@@ -18,6 +19,11 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart';
+
+/// Test hook: awaited once the copy has pinned the source's version and before
+/// it reads that version's parts. Null outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeCopyBody;
 
 /// Copies and moves an object.
 final class ObjectTransfers {
@@ -204,6 +210,7 @@ final class ObjectTransfers {
       return;
     }
     final v = await _reads.pin(sourceKey);
+    await debugBeforeCopyBody?.call();
     final token = newIncarnation();
     final letGo = await _leases.holdWriter(token);
     var released = false;
