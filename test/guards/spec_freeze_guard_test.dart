@@ -137,8 +137,7 @@ List<String> missingSpellings(
   for (final entry in spellings.entries)
     for (final spelling in entry.value)
       if (!(specs[entry.key] ?? '').contains(spelling))
-        '${entry.key} no longer spells $spelling: a stored name or a word a '
-            'later build reads is frozen',
+        '${entry.key} no longer spells $spelling: a stored name or a word a later build reads is frozen',
 ];
 
 bool _resolves(String tag) =>
@@ -207,20 +206,27 @@ void main() {
   group('red samples', () {
     const spec = '$_specsFolder/file_system/format_2_0.dart';
 
-    test('a spec that drops a frozen spelling fails naming the file and it', () {
-      final problems = missingSpellings(
-        {'lib/x.dart': "const a = 'b';"},
-        {'lib/x.dart': ["'epoch'"]},
-      );
-      expect(problems, hasLength(1));
-      expect(problems.single, contains("lib/x.dart no longer spells 'epoch'"));
-    });
+    test(
+      'a spec that drops a frozen spelling fails naming the file and it',
+      () {
+        final problems = missingSpellings(
+          {'lib/x.dart': "const a = 'b';"},
+          {
+            'lib/x.dart': ["'epoch'"],
+          },
+        );
+        expect(problems, hasLength(1));
+        expect(
+          problems.single,
+          contains("lib/x.dart no longer spells 'epoch'"),
+        );
+      },
+    );
 
     test('a spec file that is missing altogether fails for each spelling', () {
-      final problems = missingSpellings(
-        const {},
-        {'lib/y.dart': ["'a'", "'b'"]},
-      );
+      final problems = missingSpellings(const {}, {
+        'lib/y.dart': ["'a'", "'b'"],
+      });
       expect(problems, hasLength(2));
     });
 

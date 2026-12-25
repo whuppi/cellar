@@ -97,8 +97,7 @@ void main() {
         },
       );
       expect(problems, [
-        'v9.9.9/plain/seed_2.cellarpack.gz is a pack with no row in '
-            '$manifestName',
+        'v9.9.9/plain/seed_2.cellarpack.gz is a pack with no row in $manifestName',
       ]);
     });
 

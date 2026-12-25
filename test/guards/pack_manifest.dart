@@ -95,9 +95,7 @@ String sha256Hex(List<int> input) {
     h[6] = (h[6] + g) & _mask;
     h[7] = (h[7] + hh) & _mask;
   }
-  return [
-    for (final word in h) word.toRadixString(16).padLeft(8, '0'),
-  ].join();
+  return [for (final word in h) word.toRadixString(16).padLeft(8, '0')].join();
 }
 
 /// The packs of [tagDir] (a folder under test/fixtures/compat/), keyed by their
