@@ -37,6 +37,8 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
+import '../batteries/header_read_battery.dart';
+import '../batteries/locked_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
@@ -130,6 +132,7 @@ import '../platform/web/indexed_db_reserved_space_battery.dart';
 import '../platform/web/indexed_db_spec_battery.dart';
 import '../platform/web/indexed_db_storage_battery.dart';
 import '../platform/web/indexed_db_stranger_battery.dart';
+import '../platform/web/indexed_db_transferred_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/indexed_db_volume_key_path_battery.dart';
 import '../platform/web/support_probe_battery.dart';
@@ -263,6 +266,9 @@ void runWebBatteries() {
   );
   runCellarBattery();
   runEncryptionMarkClearBattery();
+  registerLockedTests();
+  registerIndexedDbTransferredTests();
+  runHeaderReadBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();
   runChangesBattery();
@@ -318,6 +324,10 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runHeaderReadBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_header_reads_${dbCounter++}'),
+  );
   for (final encrypted in [false, true]) {
     final layer = encrypted ? 'EncryptedBackend over ' : '';
     runOwnRecordsBattery(
