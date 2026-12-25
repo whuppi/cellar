@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart' show FileFacts;
 import 'package:test/test.dart';
 
 import '../../harness/volatile_file_system.dart';
@@ -23,6 +24,29 @@ Future<List<String>> _temps(VolatileFileSystem disk) async => [
   for (final entry in await disk.listFolder(_root, recursive: true).toList())
     if (entry.isFile && entry.path.contains('.cellar_write.')) entry.path,
 ];
+
+/// A disk on which a watched temp is rewritten after every stat of it, longer
+/// each time, so two stats of it in a row never agree: whichever two the sweep
+/// compares, a change lies between them.
+final class _RewrittenAfterEveryStat extends VolatileFileSystem {
+  _RewrittenAfterEveryStat({required super.now});
+
+  String? watched;
+  int statsOfWatched = 0;
+
+  @override
+  Future<FileFacts?> statFile(String path) async {
+    final facts = await super.statFile(path);
+    if (path == watched) {
+      statsOfWatched++;
+      await super.writeFile(
+        path,
+        Uint8List.fromList(List.filled(statsOfWatched, 0x78)),
+      );
+    }
+    return facts;
+  }
+}
 
 void registerFileSystemLostOwnerTests() {
   group('a leftover whose owner file is missing', () {
@@ -95,4 +119,20 @@ void registerFileSystemLostOwnerTests() {
       },
     );
   });
+
+    test('a temp that changes between the sweep\'s stat and its delete is kept', () async {
+      final disk = _RewrittenAfterEveryStat(now: () => DateTime.utc(2026));
+      const temp = '$_root/x.cellar_write.aaaaaaaaaaaaaaaa';
+      await disk.createFolder(_root);
+      await disk.writeFile(temp, _bytes('half'));
+      disk.watched = temp;
+      final b = fileSystemBackendWithSeams(_root, os: disk, ownerId: _ownerB);
+
+      // The owner file of the temp is missing, and the time is far past its
+      // grace: only the change between the two stats keeps the temp.
+      await b.sweep(deletionNow: DateTime.utc(2026).add(const Duration(days: 30)));
+
+      expect(disk.statsOfWatched, greaterThanOrEqualTo(2), reason: 'the sweep stat once');
+      expect(await disk.fileExists(temp), isTrue, reason: 'a changed temp was removed');
+    });
 }
