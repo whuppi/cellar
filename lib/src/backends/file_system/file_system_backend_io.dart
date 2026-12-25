@@ -77,8 +77,9 @@ import 'package:meta/meta.dart';
 /// A second instance on the same folder, in another isolate or another
 /// process, is coordinated with this one: every change takes the lock file of
 /// each key it changes, in the folder `.cellar` at the root, for the length of
-/// the commit, and each commit takes a time from the bucket's clock that no
-/// other commit of the bucket has; the times are the objects' `lastModified`.
+/// the commit, and each commit raises the bucket's commit counter. An object's
+/// `lastModified` is its body's own modification time, which a commit moves one
+/// step later only when it would tie the body it replaces.
 /// On a filesystem with no file locks the instances are not coordinated, and
 /// `onNotice` hears of it once.
 ///
@@ -95,11 +96,11 @@ import 'package:meta/meta.dart';
 /// program that reads the handle, and the handle keeps the bytes it had;
 /// `dispose` removes the link.
 ///
-/// While any handle is held, the file `lease` in the instance folder is
-/// touched every ten minutes. The sweep ([sweep]) of another backend
-/// object removes an instance folder, with its links, when its owner's lock is
-/// free; a held handle keeps a `Timer` alive until it is released or the
-/// backend is disposed. [dispose] does not remove the links.
+/// Each instance keeps its handles in a folder named by its owner. The [sweep]
+/// of another instance removes that folder, with its links, once the owner's
+/// lock is free. While a handle is counted, the owner's file stays after
+/// [dispose], and the last handle released gives it up. [dispose] does not
+/// remove the links.
 ///
 /// On Linux and Android, where links are refused (Android refuses them to
 /// apps), the handle is the path of a descriptor the backend keeps open,
@@ -116,17 +117,16 @@ import 'package:meta/meta.dart';
 /// This class is OS-blind. Everything that differs between operating
 /// systems (delete-while-open semantics, rename-over rules, backup
 /// exclusion) goes through the [FileSystemOs] seam — common behavior in
-/// `DartIoFileSystemOs`, one subclass per OS overriding only its own
-/// quirk. Inject a specific OS in tests to exercise its paths anywhere.
+/// `DartIoFileSystemOs`, one subclass per OS overriding only its own quirk.
 ///
 /// ## iCloud / Time Machine backup exclusion
 ///
-/// Passing `excludeFromBackup: true` excludes `_baseDir` from the platform
+/// Passing `excludeFromBackup: true` excludes `baseDir` from the platform
 /// backup: on iOS and macOS the raw attribute
 /// `com.apple.metadata:com_apple_backup_excludeItem`, with the value the
 /// system's own property layer writes, read back through
-/// `kCFURLIsExcludedFromBackupKey`. On Android / Linux / Windows the flag is a
-/// no-op. The folder carries the setting at the bucket's opening step and again
+/// `kCFURLIsExcludedFromBackupKey`. The folder carries the setting at the
+/// bucket's opening step and again
 /// on its first write, so a changed setting holds from the next open:
 /// `excludeFromBackup: false` takes off the exclusion cellar set, and no other.
 /// An exclusion the app or the user set stays. When the setting changes, the
@@ -157,12 +157,12 @@ final class FileSystemBackend
   /// takes off only an exclusion cellar set, and `true` sets one. Where the
   /// system has no way to exclude a folder, or a change cannot be applied,
   /// `onNotice` says so; the next open retries, and a write still goes on.
-  /// [StoreContext.durability] is what a power cut may take back from a write;
-  /// see [Durability]. [StoreContext.checksum] stores the CRC-32 of every body
+  /// `durability` is what a power cut may take back from a write; see
+  /// [Durability]. `checksum` stores the CRC-32 of every body
   /// with the object: every commit writes a sidecar, also for an object with no
   /// content type and no metadata, which costs one more small file, with its
   /// temp and rename, per such object. Without it only an object that has a
-  /// sidecar anyway holds a checksum. [StoreContext.verifyReads] checks a whole
+  /// sidecar anyway holds a checksum. `verifyReads` checks a whole
   /// [read] and [readStream] against the checksum kept with the object, when it
   /// has one. [purgeable] says the folder is placed where the system may
   /// reclaim it to free space; [capabilities].persistence answers `bestEffort`
@@ -656,6 +656,8 @@ final class FileSystemBackend
     if (_stopped) throw StateError('FileSystemBackend has been disposed');
   }
 
+  /// On Windows a store's folder cannot be deleted or moved until every backend
+  /// on it is disposed: each holds the lock of its owner file until then.
   @override
   Future<void> dispose() => _disposing ??= _disposeOnce();
 
