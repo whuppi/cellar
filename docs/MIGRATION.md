@@ -713,6 +713,8 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 
 **A prefix delete keeps volumes.** `deletePrefix`, the empty prefix included, deletes objects only. Volumes under the prefix and everything in the reserved space stay where they are; `volumes.delete` removes a volume. `Cellar.clearBucket` clears the whole store through `BackendCapabilities.clearer` (`StoreClearer.clear()`), which removes every object and the whole reserved space, strangers included. On a backend without `clearer`, `clearBucket` removes the objects and the volumes it knows, and leaves the rest of the reserved space as it is.
 
+**A prefix delete and a power cut, on the filesystem.** `deletePrefix` over a whole folder leaves that folder whole or gone after a power cut. A prefix that covers several folders or single files can be cut between them. A volume without a journal or a write barrier (FAT, exFAT, a network share) does not hold this.
+
 **A handle keeps its bytes.** On the filesystem, a delete or a write of the key does not wait for a program that reads the handle, and the handle keeps the bytes it had.
 
 **`clear` on the web does not wait for a blocked browser request.** Each volume removal waits at most one second for the browser to release it, and the removal still happens after that.

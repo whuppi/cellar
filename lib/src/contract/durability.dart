@@ -4,7 +4,8 @@
 /// Both levels keep every object whole: after a power cut a key holds the
 /// object it held before a write, or the new object, never a short, empty
 /// or mixed one. The levels differ in one promise only: whether a write
-/// that has returned is still there afterwards.
+/// that has returned is still there afterwards. A volume without a journal or
+/// a write barrier (FAT, exFAT, a network share) holds neither level's promise.
 ///
 /// Where the store is a database, the level is the `durability` option of
 /// every write transaction. The store may treat it as a hint, and may evict

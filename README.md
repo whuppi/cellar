@@ -651,6 +651,7 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 | An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
 
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
+- A volume without a journal or a write barrier (FAT, exFAT, a network share) does not hold the power failure promise, at either level.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once.
 - An upgrade from 1.0.0 has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object with the key `data.meta.json` cannot be read after the upgrade.
 - The last row is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.

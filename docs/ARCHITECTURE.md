@@ -764,6 +764,13 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   operations can proceed". The promise that a rename cannot reach the disk
   before the data it names rests on these and on the behavior of the disk,
   which no test here can observe.
+- Windows has no flush of a folder here, so the order of its renames rests on
+  the SDK. In the source of Dart 3.14.0, `File.rename` sets
+  `DWORD flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING;`
+  (`runtime/bin/file_win.cc`) and `Directory.rename` sets
+  `DWORD flags = MOVEFILE_WRITE_THROUGH;` (`runtime/bin/directory_win.cc`),
+  each for `MoveFileExW`. Microsoft documents the flag: "The function does not
+  return until the file is actually moved on the disk."
 - On a filesystem that has no barrier command (FAT, a network share),
   `relaxed` on Apple platforms is a plain `fsync` there: the call is made
   when `F_BARRIERFSYNC` fails with an error number that says it is not
