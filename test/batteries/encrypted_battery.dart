@@ -1206,6 +1206,93 @@ void runEncryptedBattery() {
     });
   });
 
+  group(
+    'a cellar. name of a later version in an encrypted object\'s record',
+    () {
+      const later = 'cellar.later';
+
+      /// An encrypted object at `src` whose record holds [later].
+      Future<(CountingMemory, EncryptedBackend)> seeded(
+        Map<String, Object> encryptionKeys,
+      ) async {
+        final inner = CountingMemory();
+        final enc = EncryptedBackend(
+          inner: inner,
+          encryptor: FakeEncryptor(),
+          keyResolver: MapKeyResolver(encryptionKeys),
+        );
+        await enc.write(
+          'src',
+          seqBytes(20),
+          const WriteOptions(metadata: {'m': '1'}),
+        );
+        await inner.replaceMetadata(
+          'src',
+          metadata: {...(await inner.head('src'))!.metadata, later: 'x'},
+        );
+        inner.calls.clear();
+        return (inner, enc);
+      }
+
+      test('stays when the metadata is replaced', () async {
+        final (inner, enc) = await seeded({'src': 'one'});
+        await enc.replaceMetadata('src', metadata: {'m': '2'});
+        expect((await inner.head('src'))!.metadata, containsPair(later, 'x'));
+        expect((await enc.head('src'))!.metadata, {'m': '2'});
+      });
+
+      test('stays in a move that keeps the encrypted bytes', () async {
+        final (inner, enc) = await seeded({'src': 'one', 'dst': 'one'});
+        await enc.capabilities.mover!.move('src', 'dst');
+        expect(inner.calls, ['move']);
+        expect((await inner.head('dst'))!.metadata, containsPair(later, 'x'));
+        expect((await enc.head('dst'))!.metadata, {'m': '1'});
+      });
+
+      test('goes in a copy and a move that encrypt again', () async {
+        final (inner, enc) = await seeded({
+          'src': 'one',
+          'copied': 'two',
+          'moved': 'three',
+        });
+        await enc.copy('src', 'copied');
+        await enc.capabilities.mover!.move('src', 'moved');
+        for (final key in ['copied', 'moved']) {
+          final stored = (await inner.head(key))!.metadata;
+          expect(stored, isNot(contains(later)), reason: key);
+          expect((await enc.head(key))!.metadata, {'m': '1'}, reason: key);
+          expect(await enc.read(key), seqBytes(20), reason: key);
+        }
+      });
+
+      test('goes in a copy and a move to another bucket', () async {
+        final (_, enc) = await seeded({'src': 'one'});
+        final target = InMemoryBackend();
+        final cellar = Cellar.withBackends({
+          'a': enc,
+          'b': EncryptedBackend(
+            inner: target,
+            encryptor: FakeEncryptor(),
+            keyResolver: const FixedKeyResolver('two'),
+          ),
+        }, defaultBucket: 'a');
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        await cellar.copy('src', 'copied', toBucket: 'b');
+        await cellar.move('src', 'moved', toBucket: 'b');
+        for (final key in ['copied', 'moved']) {
+          final stored = (await target.head(key))!.metadata;
+          expect(stored, isNot(contains(later)), reason: key);
+          expect(
+            await cellar.read(key, bucket: 'b'),
+            seqBytes(20),
+            reason: key,
+          );
+        }
+      });
+    },
+  );
+
   group('the names of cellar that a layer above keeps', () {
     for (final name in [metaCrc32, metaRemoved]) {
       test(
