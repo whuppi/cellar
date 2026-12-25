@@ -1168,8 +1168,10 @@ starts without holding the open.
 **Without Web Locks** (a page that is not a secure context, or an old browser)
 `IndexedDbBackend` coordinates one instance and nothing else, and tells
 `onNotice` once that two tabs on that store are not coordinated. The generation
-sweep walks and deletes nothing; the only generations removed are this
-instance's own replaced or deleted ones, under its own `_leases` check. A
+sweep walks and deletes nothing. A change of this page that un-names a
+generation removes its parts in the same transaction, or, when the page still
+reads it, at the release of the last read. A part that no record ever named may
+be another tab's unfinished write, and stays. A
 copy's tombstone is left alone until it is a day old, and a second tab's
 writer or reader is not seen.
 
