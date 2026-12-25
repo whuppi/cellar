@@ -14,8 +14,6 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
-import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
-    show readEncryptedFormatMark;
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
@@ -430,11 +428,10 @@ final class _EncryptedClearer implements StoreClearer {
 
   @override
   Future<void> clear() async {
-    await _backend._opening.refuseWrite();
-    final mark = await readEncryptedFormatMark(_backend._inner);
-    _backend._opening.owe(mark.present ? mark : null);
+    await _backend._opening.refuseWrite('');
+    await _backend._opening.oweAsStored('');
     await _inner.clear();
-    await _backend._opening.ensureMark();
+    await _backend._opening.ensureMark('');
   }
 }
 

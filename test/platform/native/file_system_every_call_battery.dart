@@ -15,7 +15,6 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
@@ -430,10 +429,58 @@ final _operations = <_Operation>[
   }),
   _Operation('materialize of an encrypted object, shared', (b) async {
     await (await _layer(b).materialize('e')).dispose();
-  }, keys: _layerKeys),
+  }, keys: {'e'}),
   _Operation('materialize of an encrypted object, a private copy', (b) async {
     await (await _layer(b).materialize('e', privateCopy: true)).dispose();
-  }, keys: _layerKeys),
+  }, keys: {'e'}),
+  _Operation('encrypted: read', (b) => _layer(b).read('e'), keys: {'e'}),
+  _Operation(
+    'encrypted: readStream',
+    (b) => _layer(b).readStream('e').drain<void>(),
+    keys: {'e'},
+  ),
+  _Operation(
+    'encrypted: readRange',
+    (b) => _layer(b).readRange('e', start: 1, length: 3),
+    keys: {'e'},
+  ),
+  _Operation('encrypted: head', (b) => _layer(b).head('e'), keys: {'e'}),
+  _Operation(
+    'encrypted: listPage',
+    (b) => _layer(b).listPage('d/', limit: 10, withInfo: true),
+    keys: {'d/'},
+  ),
+  _Operation(
+    'encrypted: write',
+    (b) => _layer(b).write('e', _body),
+    keys: {'e'},
+  ),
+  _Operation(
+    'encrypted: writeStream',
+    (b) => _layer(b).writeStream('e', _chunks()),
+    keys: {'e'},
+  ),
+  _Operation('encrypted: delete', (b) => _layer(b).delete('e'), keys: {'e'}),
+  _Operation(
+    'encrypted: deletePrefix',
+    (b) => _layer(b).deletePrefix(''),
+    keys: {''},
+  ),
+  _Operation(
+    'encrypted: copy',
+    (b) => _layer(b).copy('e', 'e2'),
+    keys: {'e', 'e2'},
+  ),
+  _Operation(
+    'encrypted: replaceMetadata',
+    (b) => _layer(b).replaceMetadata('e', metadata: {'a': '2'}),
+    keys: {'e'},
+  ),
+  _Operation(
+    'encrypted: clear',
+    (b) => _layer(b).capabilities.clearer!.clear(),
+    keys: {''},
+  ),
   _Operation('a handle that ends after its backend', (b) async {
     final handle = await b.materialize('k');
     await b.dispose();
@@ -443,10 +490,6 @@ final _operations = <_Operation>[
 ];
 
 late String _etag;
-
-/// The keys an encrypted object's failure may name: the object's own, or the
-/// layer's record, which its opening reads and which no object is the cause of.
-const _layerKeys = {'e', encryptedStateKey};
 
 /// A run: the disk, and the backend the operation is called on.
 typedef _Run = ({_RefusingDisk disk, FileSystemBackend backend});
@@ -578,6 +621,14 @@ void registerFileSystemEveryCallTests() {
         (FileSystemBackend b) => b.readStream('k') as Stream<Object>,
       ),
       ('walk', (FileSystemBackend b) => b.walk('') as Stream<Object>),
+      (
+        'encrypted readStream',
+        (FileSystemBackend b) => _layer(b).readStream('k') as Stream<Object>,
+      ),
+      (
+        'encrypted walk',
+        (FileSystemBackend b) => _layer(b).walk('') as Stream<Object>,
+      ),
     ]) {
       test('$name of a store that does not open, listened to late, gives the '
           'error to its listener alone', () async {

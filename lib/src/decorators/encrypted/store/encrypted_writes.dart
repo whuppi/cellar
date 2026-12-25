@@ -13,8 +13,6 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
-import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
-    show readEncryptedFormatMark;
 import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
     show encryptedName1_0;
 import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
@@ -58,7 +56,7 @@ final class EncryptedWrites {
   ]) async {
     checkNotDisposed();
     _opening.refuseTempKey(key);
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
@@ -98,7 +96,7 @@ final class EncryptedWrites {
   ]) async {
     checkNotDisposed();
     _opening.refuseTempKey(key);
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
@@ -130,31 +128,30 @@ final class EncryptedWrites {
   /// What `EncryptedBackend.delete` does.
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(key);
     return _queue.run(key, () => _inner.delete(key, ifMatch: ifMatch));
   }
 
   /// What `EncryptedBackend.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(prefix);
     // A delete that covers the layer's mark is a clear of the store as far as
     // the mark goes: the mark is owed with the facts it had, and written before
     // the delete returns, or the delete throws.
     if (!encryptedStateKey.startsWith(prefix)) {
       return _inner.deletePrefix(prefix);
     }
-    final mark = await readEncryptedFormatMark(_inner);
-    _opening.owe(mark.present ? mark : null);
+    await _opening.oweAsStored(prefix);
     await _inner.deletePrefix(prefix);
-    await _opening.ensureMark();
+    await _opening.ensureMark(prefix);
   }
 
   /// What `EncryptedBackend.copy` does.
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(destKey);
     await _queue.run(destKey, () => _copy(sourceKey, destKey));
   }
 
@@ -279,7 +276,7 @@ final class EncryptedWrites {
   ) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(destKey);
     return _queue.runAll([
       sourceKey,
       destKey,
@@ -329,7 +326,7 @@ final class EncryptedWrites {
     String? ifMatch,
   }) async {
     checkNotDisposed();
-    await _opening.refuseWrite();
+    await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, metadata);
     // Preserve the internal encryption names. metadata is REPLACED, not
     // merged, so passing only user metadata would strip

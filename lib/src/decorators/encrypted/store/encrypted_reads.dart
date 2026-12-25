@@ -42,7 +42,7 @@ final class EncryptedReads {
   /// What `EncryptedBackend.read` does.
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(key);
     for (var attempt = 1; ; attempt++) {
       final info = await _inner.head(key);
       if (info == null) throw ObjectNotFoundError(key);
@@ -112,7 +112,7 @@ final class EncryptedReads {
 
   /// What `EncryptedBackend.readStream` does.
   Stream<List<int>> readStream(String key) {
-    return _readStreamWhenReady(key, _opening.forStream());
+    return _readStreamWhenReady(key, _opening.forStream(key));
   }
 
   Stream<List<int>> _readStreamWhenReady(
@@ -185,7 +185,7 @@ final class EncryptedReads {
     required int length,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(key);
     Object? earlier;
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
       final before = await _inner.head(key);
@@ -324,7 +324,7 @@ final class EncryptedReads {
   /// What `EncryptedBackend.head` does.
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(key);
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
       final before = await _inner.head(key);
       if (before == null) return null;
@@ -338,7 +338,7 @@ final class EncryptedReads {
   /// What `EncryptedBackend.exists` does.
   Future<bool> exists(String key) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(key);
     return _inner.exists(key);
   }
 
@@ -347,7 +347,7 @@ final class EncryptedReads {
     return _walkWhenReady(
       prefix,
       withInfo: withInfo,
-      ready: _opening.forStream(),
+      ready: _opening.forStream(prefix),
     );
   }
 
@@ -375,7 +375,7 @@ final class EncryptedReads {
     bool withInfo = false,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(prefix);
     final page = await _inner.listPage(
       prefix,
       cursor: cursor,

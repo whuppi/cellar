@@ -13,6 +13,7 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isDecryptedTempKey, provenFresh, runEncryptedOpening;
 import 'package:cellar/src/format/mark_law.dart'
     show buildMinorOf, encryptionOwner, gateRefusal, mayWrite;
+import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/key_validation.dart'
     show encryptedStateKey, isStateKey;
 
@@ -32,7 +33,7 @@ final class EncryptedOpening {
   final void Function() checkNotDisposed;
 
   /// What `EncryptedBackend.openingDone` does.
-  Future<void> get openingDone => ready();
+  Future<void> get openingDone => ready('');
 
   /// The opening step's rung runs once per instance.
   Future<void>? opening;
@@ -41,9 +42,25 @@ final class EncryptedOpening {
   /// while the opening rung could not remove every leftover.
   bool hidesOldTemps = false;
 
-  /// The one-time opening step, awaited by every operation. A failure clears
-  /// the step so the next operation tries again.
-  Future<void> ready() => opening ??= _runOpening();
+  /// The one-time opening step, awaited by every operation, for a call on
+  /// [key], a key or a prefix. A failure names [key] and clears the step, so
+  /// the next operation tries again.
+  Future<void> ready(String key) =>
+      _naming(key, () => opening ??= _runOpening());
+
+  /// Runs [body], work on the layer's own records for a call on [key]. A
+  /// failure of the store names [key], since a caller never used the key of
+  /// such a record. An error about the mark itself keeps the mark's key.
+  Future<T> _naming<T>(String key, Future<T> Function() body) async {
+    try {
+      return await body();
+    } on StorageError catch (error, stack) {
+      Error.throwWithStackTrace(switch (error) {
+        CorruptedMetadataError() || IncompatibleStoreError() => error,
+        _ => rekeyed(error, key),
+      }, stack);
+    }
+  }
 
   /// The format the store was born at: 1 for a store made before 2.0.0 (and for
   /// one with no mark), 2 for a store 2.0.0 made. Set once the opening step has
@@ -66,7 +83,7 @@ final class EncryptedOpening {
       if (complete &&
           mark.version < encryptedStoreVersion &&
           mayWrite(encryptionOwner, mark.writer)) {
-        owe(mark.present ? mark : null);
+        _owe(mark.present ? mark : null);
       }
       _storeBorn = mark.born;
     } catch (error, stack) {
@@ -81,20 +98,30 @@ final class EncryptedOpening {
   /// The mark as it stood when it became owed, or null when there was none.
   EncryptedFormatMark? _owedFacts;
 
+  /// Owes the encryption mark as the store holds it now, for a call on [key]
+  /// that is about to remove it.
+  Future<void> oweAsStored(String key) async {
+    final mark = await _naming(key, () => readEncryptedFormatMark(_inner));
+    _owe(mark.present ? mark : null);
+  }
+
   /// Owes the encryption mark, [facts] being the mark as it stood (null when
   /// none). A change writes it first, see [ensureMark].
-  void owe(EncryptedFormatMark? facts) {
+  void _owe(EncryptedFormatMark? facts) {
     _owes = true;
     _owedFacts = facts;
   }
 
-  /// Writes the owed mark, if one is owed, before a change of the store. A mark
+  /// Writes the owed mark, if one is owed, before a change of [key]. A mark
   /// another instance wrote meanwhile is merged with the owed facts, never
   /// replaced by them, so a later build's gates survive an older build that
   /// opened meanwhile. Throws a [WriteError] when the mark cannot be written,
   /// and the owed mark stays owed.
-  Future<void> ensureMark() async {
-    if (!_owes) return;
+  Future<void> ensureMark(String key) async {
+    if (_owes) await _naming(key, _writeOwedMark);
+  }
+
+  Future<void> _writeOwedMark() async {
     for (var attempt = 1; ; attempt++) {
       final found = await readEncryptedFormatMark(_inner);
       final owed = _owedFacts;
@@ -145,13 +172,14 @@ final class EncryptedOpening {
   /// that this build may write the store.
   bool _writeChecked = false;
 
-  /// Refuses a change when the mark says this build may not write: the change
-  /// is refused before it is made, and the mark is read at the first change
-  /// only, as the opening reads it. A mark owed is written before the change.
-  Future<void> refuseWrite() async {
-    await ready();
+  /// Refuses a change of [key] when the mark says this build may not write: the
+  /// change is refused before it is made, and the mark is read at the first
+  /// change only, as the opening reads it. A mark owed is written before the
+  /// change.
+  Future<void> refuseWrite(String key) async {
+    await ready(key);
     if (!_writeChecked) {
-      final mark = await readEncryptedFormatMark(_inner);
+      final mark = await _naming(key, () => readEncryptedFormatMark(_inner));
       if (!mayWrite(encryptionOwner, mark.writer)) {
         throw gateRefusal(
           owner: encryptionOwner,
@@ -164,7 +192,7 @@ final class EncryptedOpening {
       }
       _writeChecked = true;
     }
-    await ensureMark();
+    await ensureMark(key);
   }
 
   /// Whether [key] is a name an older build left, which no caller sees.
@@ -183,11 +211,12 @@ final class EncryptedOpening {
 
   /// Starts the opening step before a stream-returning operation returns. A
   /// disposed backend answers null, and the stream reports the error when it
-  /// is listened to.
-  Future<void>? forStream() {
+  /// is listened to. A failed opening is reported there too, and only there: a
+  /// stream that is listened to late, or never, leaves no uncaught error.
+  Future<void>? forStream(String key) {
     try {
       checkNotDisposed();
-      return ready();
+      return ready(key)..ignore();
     } catch (_) {
       return null;
     }
