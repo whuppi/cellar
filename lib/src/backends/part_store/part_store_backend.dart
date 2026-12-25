@@ -172,6 +172,14 @@ final class PartStoreBackend
   @visibleForTesting
   static set random(Random value) => PartRecords.random = value;
 
+  /// The time a new generation is named for; a test replaces it.
+  @visibleForTesting
+  static DateTime Function() get generationTime => PartRecords.generationTime;
+
+  @visibleForTesting
+  static set generationTime(DateTime Function() value) =>
+      PartRecords.generationTime = value;
+
   @override
   String get disposeLabel => 'PartStoreBackend';
 

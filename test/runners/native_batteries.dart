@@ -9,7 +9,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
@@ -88,6 +87,7 @@ import '../harness/same_key_stacks.dart';
 import '../harness/shuffled_walk_backend.dart';
 import '../harness/volatile_file_system.dart';
 import '../platform/native/compat_driver_native.dart';
+import '../harness/forwarding_part_store.dart';
 
 void registerNativeBatteries() {
   runPureKeyLengthBatteries();
@@ -279,14 +279,14 @@ void registerNativeBatteries() {
     return () => memory;
   }, fakeTime: true);
   runStateRecordBattery('PartStoreBackend over MemoryPartStore', () {
-    final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+    final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
     return () => PartStoreBackend(store: store, partSize: 64);
   }, fakeTime: true);
   runStackBattery();
   runPersistenceBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveTimeBattery('PartStoreBackend over MemoryPartStore', () {
-    final store = MemoryPartStore(maxValueBytes: 256 * 1024);
+    final store = ForwardingPartStore.memory(maxValueBytes: 256 * 1024);
     return (
       stack: PartStoreBackend(store: store, partSize: 64 * 1024),
       store: store,

@@ -15,7 +15,6 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/key_validation.dart'
     show stateKey, encryptedStateKey;
 import 'package:cellar/src/testing/kit/list_all.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
@@ -25,6 +24,7 @@ import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
+import '../harness/forwarding_part_store.dart';
 
 void runLifecycleBattery() {
   _walk();
@@ -1396,8 +1396,8 @@ final class _CountingReporter implements StoredBytesReporter {
 
 /// A part store whose record write can pause in the gap after the record is
 /// visible and before its call returns, and can take a few turns.
-final class _SlowPartStore extends MemoryPartStore {
-  _SlowPartStore() : super(maxValueBytes: 64 * 1024);
+final class _SlowPartStore extends ForwardingPartStore {
+  _SlowPartStore() : super.memory(maxValueBytes: 64 * 1024);
 
   Future<void> Function()? inGap;
   int turns = 3;

@@ -12,6 +12,7 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreObjectRecord1_0;
+import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/key_validation.dart';
@@ -135,6 +136,12 @@ final class PartRecords {
   /// Where generations and revisions come from; a test replaces it to make
   /// two writers draw the same one.
   static Random random = Random.secure();
+
+  /// The time a new generation is named for; a test replaces it to fix the
+  /// time part of the tokens it expects.
+  static DateTime Function() generationTime = _systemTime;
+
+  static DateTime _systemTime() => systemClock.now();
 
   static String _hex(int words) {
     final buffer = StringBuffer();

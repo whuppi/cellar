@@ -14,7 +14,7 @@ import 'package:cellar/src/contract/list_page.dart';
 /// stays under the limit. It also keeps the locks of [PartHolds] in memory,
 /// shared by every engine that is given this store, so two engines on one
 /// store see each other as two tabs do.
-class MemoryPartStore implements PartStore, PartHolds {
+final class MemoryPartStore implements PartStore, PartHolds {
   /// A store that takes values up to [maxValueBytes] bytes.
   ///
   /// With [conditions] true (the default) every record has a revision that

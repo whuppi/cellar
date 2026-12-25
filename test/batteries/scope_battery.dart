@@ -2,12 +2,12 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
+import '../harness/forwarding_part_store.dart';
 
 /// StorageScope key-prefixing — pure, runs on every platform.
 void runScopeBattery() {
@@ -222,7 +222,7 @@ void runScopeBattery() {
     // A move gives one result whether the stack renames or copies: each
     // case runs over a stack of each kind and checks what the move stores
     // and what a read finds, not only what it returns.
-    late MemoryPartStore partStore;
+    late ForwardingPartStore partStore;
     Future<void> restampInMemory(
       StorageBackend stack,
       String key,
@@ -232,7 +232,7 @@ void runScopeBattery() {
     }
 
     StorageBackend createPart() {
-      partStore = MemoryPartStore(maxValueBytes: 64 * 1024);
+      partStore = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       return partStoreBackend(partSize: 4, store: partStore);
     }
 

@@ -4,7 +4,6 @@ import 'package:cellar/src/backends/part_store/part_store.dart';
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/backends/part_store/store/part_records.dart';
 import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/generation.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
@@ -231,7 +230,10 @@ final class GenerationHolds {
     state.fills++;
     try {
       for (var draw = 0; draw < 8; draw++) {
-        final token = newGeneration(systemClock.now());
+        final token = newGeneration(
+          PartRecords.generationTime(),
+          random: PartRecords.random,
+        );
         if (filling.contains(token)) continue;
         filling.add(token);
         Future<void> Function()? held;

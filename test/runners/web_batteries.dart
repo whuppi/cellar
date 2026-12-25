@@ -9,7 +9,6 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show Cellar;
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
-import 'package:cellar/testing.dart' show MemoryPartStore;
 
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
@@ -111,6 +110,7 @@ import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/indexed_db_volume_key_path_battery.dart';
 import '../platform/web/support_probe_battery.dart';
 import '../platform/web/volumes_battery.dart';
+import '../harness/forwarding_part_store.dart';
 
 void runWebBatteries() {
   runPureKeyLengthBatteries();
@@ -260,13 +260,13 @@ void runWebBatteries() {
     return () => memory;
   }, fakeTime: true);
   runStateRecordBattery('PartStoreBackend over MemoryPartStore', () {
-    final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+    final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
     return () => PartStoreBackend(store: store, partSize: 64);
   }, fakeTime: true);
   runStackBattery();
   runPersistenceBattery();
   runMoveTimeBattery('PartStoreBackend over MemoryPartStore', () {
-    final store = MemoryPartStore(maxValueBytes: 256 * 1024);
+    final store = ForwardingPartStore.memory(maxValueBytes: 256 * 1024);
     return (
       stack: PartStoreBackend(store: store, partSize: 64 * 1024),
       store: store,

@@ -5,7 +5,6 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/rules/key_validation.dart' show stateKey;
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
@@ -14,6 +13,7 @@ import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import 'key_namespace_battery.dart';
 import 'legacy_pair_battery.dart';
+import '../harness/forwarding_part_store.dart';
 
 /// Decorator composition tests: Encrypted over PartStoreBackend,
 /// PartStoreBackend over Encrypted, the Cellar facade over them, caller
@@ -33,11 +33,11 @@ void runStackBattery() {
         Uint8List.fromList(List.generate(n, (i) => i % 256));
 
     group('Encrypted over PartStoreBackend', () {
-      late MemoryPartStore store;
+      late ForwardingPartStore store;
       late StorageBackend stack;
 
       setUp(() {
-        store = MemoryPartStore(maxValueBytes: 64 * 1024);
+        store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
         stack = EncryptedBackend(
           inner: partStoreBackend(store: store, partSize: 64),
           encryptor: FakeEncryptor(),
@@ -61,11 +61,11 @@ void runStackBattery() {
     });
 
     group('Cellar facade wraps the stack transparently', () {
-      late MemoryPartStore store;
+      late ForwardingPartStore store;
       late Cellar cellar;
 
       setUp(() async {
-        store = MemoryPartStore(maxValueBytes: 64 * 1024);
+        store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
         final stack = EncryptedBackend(
           inner: partStoreBackend(store: store, partSize: 64),
           encryptor: FakeEncryptor(),
@@ -115,7 +115,7 @@ void _legacyPairs() {
       );
     },
     'PartStoreBackend over MemoryPartStore': () {
-      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       return (
         stack: partStoreBackend(store: store, partSize: 64),
         plant: (String key, Uint8List bytes) =>
@@ -136,7 +136,7 @@ void _legacyPairs() {
       );
     },
     'Encrypted over PartStoreBackend': () {
-      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       return (
         stack: EncryptedBackend(
           inner: partStoreBackend(store: store, partSize: 64),

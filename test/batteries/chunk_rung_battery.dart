@@ -9,7 +9,6 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart
     show chunkedUpgradeSlice;
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../../tool/compat/api_2/encryptor.dart';
@@ -20,6 +19,7 @@ import '../harness/in_memory_backend.dart';
 import '../harness/no_timers.dart';
 import '../harness/timeouts.dart';
 import 'encrypted_chunk_record.dart';
+import '../harness/forwarding_part_store.dart';
 
 Future<void> _oldObject(
   StorageBackend old,
@@ -395,7 +395,7 @@ void runChunkRungBattery() {
       () async {
         final old = InMemoryBackend();
         final current = PartStoreBackend(
-          store: MemoryPartStore(maxValueBytes: 64 * 1024),
+          store: ForwardingPartStore.memory(maxValueBytes: 64 * 1024),
           partSize: 64,
           checksum: true,
         );
@@ -423,7 +423,7 @@ void runChunkRungBattery() {
       () async {
         final old = InMemoryBackend();
         final current = PartStoreBackend(
-          store: MemoryPartStore(maxValueBytes: 64 * 1024),
+          store: ForwardingPartStore.memory(maxValueBytes: 64 * 1024),
           partSize: 64,
           checksum: true,
         );

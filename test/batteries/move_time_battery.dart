@@ -2,14 +2,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
+
+import '../harness/forwarding_part_store.dart';
 
 /// A stack built for [runMoveTimeBattery], with what the battery cannot reach
 /// through the contract.
 typedef MoveTimeStack = ({
   StorageBackend stack,
-  MemoryPartStore store,
+  ForwardingPartStore store,
 
   /// Stores [key]'s object as written at [when], without touching its bytes.
   Future<void> Function(String key, DateTime when) restamp,

@@ -1,18 +1,20 @@
-/// A [MemoryPartStore] with the faults a part-store test names: a delete that
-/// fails once, a read that fails on its second call, a short part, a hook after
-/// each record write, and a store without holds. Never shipped.
+/// Part stores with the faults a part-store test names: a delete that fails
+/// once, a read that fails on its second call, a short part, a hook after each
+/// record write, a store without holds, and a hole at one index. Each extends
+/// the forwarding store, so a fault is one override. Never shipped.
 library;
 
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/part_store/part_store.dart';
 import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
+
+import 'forwarding_part_store.dart';
 
 /// A memory part store that fails and counts as a test asks.
-final class FailingPartStore extends MemoryPartStore {
+final class FailingPartStore extends ForwardingPartStore {
   /// A store with holds, unless [holdless] is true.
-  FailingPartStore({this.holdless = false}) : super();
+  FailingPartStore({this.holdless = false}) : super.memory();
 
   /// Whether this store offers no [PartHolds], as a store across processes
   /// without locks does.
@@ -44,7 +46,7 @@ final class FailingPartStore extends MemoryPartStore {
   }
 
   @override
-  PartHolds? get holds => holdless ? null : super.holds;
+  PartHolds? get holds => holdless ? null : memory;
 
   @override
   Future<PartRecord?> readRecord(String key) async {
@@ -104,4 +106,23 @@ final class FailingPartStore extends MemoryPartStore {
     if (!shortFirstPart || index != 0 || bytes == null) return bytes;
     return Uint8List.sublistView(bytes, 0, bytes.length - 1);
   }
+}
+
+/// A store that answers "no such part" for the one part the test names, as a
+/// hole in the middle of an object does. Everything else is forwarded.
+final class HoledPartStore extends ForwardingPartStore {
+  /// A store over [inner] with part [index] of [generation] missing.
+  HoledPartStore(super.inner, {required this.generation, required this.index});
+
+  /// The generation with the hole.
+  final String generation;
+
+  /// The index of the missing part.
+  final int index;
+
+  @override
+  Future<Uint8List?> readPart(String generation, int index) =>
+      generation == this.generation && index == this.index
+      ? Future<Uint8List?>.value(null)
+      : super.readPart(generation, index);
 }
