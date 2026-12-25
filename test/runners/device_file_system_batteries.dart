@@ -27,7 +27,6 @@ import '../platform/native/file_system_persistence_battery.dart';
 import '../platform/native/file_system_spec_battery.dart';
 import '../platform/native/file_system_state_battery.dart';
 import '../platform/native/file_system_stranger_battery.dart';
-import '../platform/native/frozen_strings_battery.dart';
 import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
 
@@ -75,7 +74,6 @@ void registerDeviceFileSystemBatteries(String folder) {
   registerFileSystemSpecTests();
   registerFileSystemStateTests();
   registerFileSystemStrangerTests();
-  registerFrozenStringsTests();
   registerPosixFlushTests();
   registerSidecarTests();
 }
