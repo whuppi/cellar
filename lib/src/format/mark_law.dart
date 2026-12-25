@@ -56,3 +56,11 @@ const writerField = 'writer';
 /// is the lowest minor that may: a build whose minor is below it reads only.
 bool mayWrite(String owner, int? writer) =>
     (writer ?? 0) <= buildMinorOf(owner);
+
+/// The mark field naming the lowest minor of its owner that may use the store.
+/// Absent means 0.
+const readerField = 'reader';
+
+/// Whether a build may use the store of [owner] when the mark says [reader] is
+/// the lowest minor that may: a build below it refuses every call.
+bool mayRead(String owner, int? reader) => (reader ?? 0) <= buildMinorOf(owner);

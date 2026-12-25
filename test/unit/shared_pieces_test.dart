@@ -64,4 +64,11 @@ void main() {
     expect(mayWrite('file_system', minor), isTrue);
     expect(mayWrite('file_system', minor + 1), isFalse);
   });
+
+  test('mayRead refuses a reader above this build\'s minor', () {
+    final minor = buildMinorOf('file_system');
+    expect(mayRead('file_system', null), isTrue);
+    expect(mayRead('file_system', minor), isTrue);
+    expect(mayRead('file_system', minor + 1), isFalse);
+  });
 }
