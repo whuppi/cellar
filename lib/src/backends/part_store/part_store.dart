@@ -152,8 +152,9 @@ abstract interface class PartStore {
   /// Without holds, a clear or a sweep by one instance can remove the parts of a
   /// write that another is still filling. So the engine reads the first part of
   /// an object of more than one part again just before it writes the record, and
-  /// the write fails with `WriteError` when that part is gone. Parts that go between that read and the record write are not seen: the
-  /// record then names parts that are missing, and a read of the object throws
+  /// the write fails with `WriteError` when that part is gone. Parts that go
+  /// between that read and the record write are not seen: the record then names
+  /// parts that are missing, and a read of the object throws
   /// `CorruptedObjectError`. For an object of one part, that time runs from the
   /// put of the part.
   ///
