@@ -93,6 +93,9 @@ final class OldObjectsEngine {
 
   /// Objects the drain gave up on and so left old, counted in the notice.
   int _unmoved = 0;
+
+  /// The keys of the objects the drain passed by because a reader held them.
+  final Set<String> _passed = {};
   final Set<String> _noticedUnknown = {};
 
   /// The old spaces of every present reader, in order.
@@ -590,10 +593,12 @@ final class OldObjectsEngine {
 
   /// Moves the object at [key], or leaves it old and counts it: one object that
   /// cannot be moved does not stop the drain, and it is never left in silence.
-  /// An object a reader holds is passed by for this open and is not counted.
+  /// An object that a reader holds is passed by for this open and counted apart,
+  /// as being read.
   Future<void> _moveOrSkip(String key, void Function() noRoom) async {
     try {
       final answer = await moveNow(key);
+      if (answer == OldMove.held) _passed.add(key);
       if (answer != OldMove.changed) return;
       // Changed or gone by another hand is done; still there is not moved.
       if (await _find(key) != null) _unmoved++;
@@ -613,6 +618,7 @@ final class OldObjectsEngine {
     if (!await _host.mayDrain()) return;
     _draining = true;
     _unmoved = 0;
+    _passed.clear();
     await debugBeforeDrain?.call();
     var noRoom = false;
     try {
@@ -643,10 +649,16 @@ final class OldObjectsEngine {
       }
     } finally {
       _draining = false;
-      if (_moved > 0 || _unmoved > 0) {
+      if (_moved > 0 || _unmoved > 0 || _passed.isNotEmpty) {
+        final passed =
+            '${_passed.length} were being read and stay in the older layout '
+            'until a later open';
         final tail = _unmoved > 0 ? '; $_unmoved could not be moved' : '';
         _host.notice(
-          'this store held objects in an older layout; $_moved were moved$tail',
+          _moved == 0 && _unmoved == 0
+              ? 'this store holds objects in an older layout; $passed'
+              : 'this store held objects in an older layout; $_moved were moved'
+                    '$tail${_passed.isEmpty ? '' : '; $passed'}',
         );
       }
     }
