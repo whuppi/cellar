@@ -19,9 +19,10 @@ CapabilityMissingError rekeyedCapability(
 ///
 /// A decorator uses it when a [StorageError] from the store below names a
 /// key the caller never used (one of the records the decorator keeps an
-/// object in). Nothing is lost: an error that carries a `cause` keeps it,
-/// and one that has none gets [error] itself as its cause, so the original
-/// key stays readable there.
+/// object in). An error keeps its own fields. In a type that has a `cause`, an
+/// error that carries one keeps it, and one that has none gets [error] itself
+/// as its cause, so the original key stays readable there. In a type without a
+/// `cause` the original key is not kept.
 StorageError rekeyed(StorageError error, String key) => switch (error) {
   ObjectNotFoundError() => ObjectNotFoundError(key),
   EncryptionKeyMissingError() => EncryptionKeyMissingError(key),

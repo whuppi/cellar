@@ -1,7 +1,7 @@
 /// The clock of lib/src. Every wall-clock read and every elapsed-time read in
 /// lib/src goes through this file: `test/guards/clock_guard_test.dart` refuses
-/// `DateTime.now` and `Stopwatch` anywhere else, so a test that fixes a [Clock]
-/// fixes every read it reaches.
+/// `DateTime.now` and `Stopwatch` anywhere else but in lib/src/testing, so a
+/// test that fixes a [Clock] fixes every read it reaches.
 library;
 
 /// The two readings of time a backend makes.

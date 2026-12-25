@@ -8,9 +8,9 @@ library;
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptedName, encryptionChunkSizeName, originalSizeName;
 
-/// The checksum of an object's whole stored body: eight lower-case hex
-/// digits. The name carries the algorithm, so a stronger checksum is another
-/// name and an old object is never misread.
+/// A name kept for the checksum of an object's whole stored body. This build
+/// writes no metadata under it: each store keeps the checksum in a field of the
+/// object's own record.
 const String metaCrc32 = 'cellar.crc32';
 
 /// The name a removal record keeps in an old chunk manifest's place.
@@ -45,8 +45,8 @@ const String reservedMetadataPrefix = 'cellar.';
 /// including a name a later version adds that this build does not list.
 bool isCellarName(String name) => name.startsWith(reservedMetadataPrefix);
 
-/// The names cellar keeps that this build writes or reads through a layer: the
-/// layer above finds its own facts under them.
+/// The names cellar keeps that this build knows and that a layer passes on: the
+/// layer above can find its own facts under them.
 const Set<String> _knownCellarNames = {metaCrc32, metaRemoved, metaCarriedEtag};
 
 /// Whether [name] is one cellar keeps that this build does not know: a later

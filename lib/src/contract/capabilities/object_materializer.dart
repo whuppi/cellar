@@ -38,11 +38,13 @@ abstract interface class ObjectMaterializer {
   /// | File      | no        | any     | true      | Copy in the bucket's handles folder |
   /// | File      | yes       | true    | false     | Decrypted into a handle of the plaintext store's own handles folder, shared by the callers of this instance that hold one version (removed at the last dispose) |
   /// | File      | yes       | true    | true      | Decrypted into a handle of the plaintext store's own handles folder, which the caller owns (removed at dispose) |
-  /// | File      | yes       | false   | false     | Original encrypted path       |
-  /// | File      | yes       | false   | true      | Copy encrypted to temp        |
-  /// | IndexedDB | no        | any     | any       | Blob URL of a file of the origin private file system (a Blob in memory where the page cannot make files) |
-  /// | IndexedDB | yes       | true    | any       | Decrypt + the same Blob URL   |
-  /// | IndexedDB | yes       | false   | any       | Raw, the same Blob URL        |
+  /// | File      | yes       | false   | any       | The ciphertext, as an unencrypted object is handed out |
+  /// | IndexedDB | no        | any     | any       | Blob URL of the object's stored parts, with no file of its own |
+  /// | IndexedDB | yes       | true    | any       | Decrypted into a file of the origin private file system, and its Blob URL (a Blob in memory where the page cannot make files) |
+  /// | IndexedDB | yes       | false   | any       | Blob URL of the stored parts, the ciphertext |
+  ///
+  /// An `EncryptedBackend` that was given no plaintext store decrypts into the
+  /// handles folder of its inner backend.
   ///
   /// ## Lifecycle
   ///
@@ -54,17 +56,21 @@ abstract interface class ObjectMaterializer {
   ///   the handles of this instance that hold the same version, and removed
   ///   when the last of them is disposed. Another instance decrypts its own.
   /// - File, `privateCopy: true`: the copy is removed.
-  /// - IndexedDB: the blob URL is revoked and the file is removed. The file
-  ///   uses the origin's storage until then, so dispose every handle.
+  /// - IndexedDB: the blob URL is revoked. The file of a decrypted object is
+  ///   removed; the stored parts of any other object are no longer held for the
+  ///   handle. Both use the origin's storage until then, so dispose every
+  ///   handle.
   ///
-  /// A handle is protected from another instance's sweep until its own
-  /// `dispose`. Its backend's `dispose` does not end that: a handle outlives
+  /// Where the store has locks, a handle is protected from another instance's
+  /// sweep until its own `dispose`; on a filesystem with no file locks, the
+  /// next instance that opens the store removes it. Its backend's `dispose`
+  /// does not end the protection: a handle outlives
   /// the backend that made it, and a handle's `dispose` works after the
   /// backend's. A process or page that ends with a handle live leaves the
   /// handle to the next sweep, on every platform.
   ///
-  /// On Windows, a program that holds the handle's file open without sharing
-  /// deletes blocks a delete of the key for as long as it holds it.
+  /// A delete or a write of the key does not wait for a program that reads the
+  /// handle, and the handle keeps the bytes it had.
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,

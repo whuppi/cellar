@@ -45,7 +45,7 @@ final class ConditionsConformance {
     this.timeFactor = 1,
   });
 
-  /// How long one check may run before it fails naming itself, at a desk.
+  /// How long one check may run before it fails, at a desk.
   final Duration checkBound;
 
   /// Multiplies [checkBound], for a machine slower than a desk.

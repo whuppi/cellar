@@ -30,8 +30,9 @@ final class ContractCheck {
   /// The name, with the names of its groups before it, separated by one space.
   final String name;
 
-  /// How long a run may take. A run past it fails naming this check, and the
-  /// backend it used is never reused: the next check gets a fresh one.
+  /// How long a run may take. A run past it fails with a [ConformanceFailure]
+  /// that gives this bound, and the backend it used is never reused: the next
+  /// check gets a fresh one.
   final Duration timeout;
 
   /// What the suite's adapters read to tell one kind of check from another.

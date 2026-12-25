@@ -122,7 +122,8 @@ void _validateKeyShape(String key) {
 }
 
 /// The folder at the root of a filesystem bucket that holds cellar's own
-/// files (its lock files and its clock). Frozen: stored names carry it. No
+/// files (its format mark, lock files, commit counter, handles and volumes).
+/// Frozen: stored names carry it. No
 /// key can lie in it, since a segment starts with a letter or a digit.
 const String reservedFolderName = '.cellar';
 
@@ -134,13 +135,13 @@ const String reservedFolderName = '.cellar';
 const String stateKey = '.cellar-state';
 
 /// The key of the record the encryption layer keeps beside the bucket's
-/// objects: the mark that its version-one leftovers are gone. Hidden from
-/// callers as [stateKey] is.
+/// objects: its format mark, with the version of its layout and the format the
+/// store was created at. Hidden from callers as [stateKey] is.
 const String encryptedStateKey = '.cellar-state-encrypted';
 
 /// Whether [name] is a record of a backend's reserved space: under the
-/// [reservedFolderName] prefix. No caller key can begin with a dot (S5), so
-/// every enumerating operation skips such a name whole and never decodes it.
+/// [reservedFolderName] prefix. No caller key can begin with a dot, so every
+/// enumerating operation skips such a name whole and never decodes it.
 bool isReservedRecordName(String name) =>
     name.startsWith('$reservedFolderName/');
 

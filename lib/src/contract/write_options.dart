@@ -133,17 +133,20 @@ final class WriteOptions {
   /// reports plaintext bytes consumed, not ciphertext bytes landed, so a
   /// progress bar over the source size stays accurate.
   ///
-  /// Only meaningful for `StorageBackend.writeStream`.
-  /// Ignored for `StorageBackend.write` (single buffer, no progress).
+  /// Only meaningful for `StorageBackend.writeStream`. `StorageBackend.write`
+  /// has one buffer and no progress to report: the filesystem and the part
+  /// store do not call it there, and IndexedDB calls it once, with the whole
+  /// size.
   final void Function(int bytesWritten, int? totalBytes)? onProgress;
 
   /// The time the object ages from, in UTC, stored with the object as its
   /// `ObjectInfo.agedFrom`, or null when it gets no stamp and ages from its
   /// last-modified time.
   ///
-  /// A write through `Cellar` or a bucket's `StorageScope` gets it from the
-  /// bucket's age rule; a caller that writes a backend directly leaves it
-  /// null unless it stamps the object itself.
+  /// A write through `Cellar` gets the time the cellar believes, in every
+  /// bucket, with an age rule or without one; a caller that writes a backend
+  /// or a `StorageScope` of its own leaves it null unless it stamps the object
+  /// itself.
   final DateTime? agedFrom;
 
   /// Create a copy with some fields replaced.

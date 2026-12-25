@@ -45,7 +45,10 @@ final class ObjectNotFoundError extends StorageError {
   String toString() => 'ObjectNotFoundError($key)';
 }
 
-/// Encryption was requested but no key could be resolved.
+/// No key could be resolved for an object that must be encrypted or decrypted.
+///
+/// Thrown by a write that encrypts, by a read of an encrypted object, and by a
+/// copy or a move of one when a key resolves for only one of the two places.
 final class EncryptionKeyMissingError extends StorageError {
   /// [key] is the object whose encryption key failed to resolve.
   const EncryptionKeyMissingError(String key)
@@ -69,14 +72,15 @@ final class CorruptedObjectError extends StorageError {
       'CorruptedObjectError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
-/// Sidecar metadata is corrupted or unreadable.
+/// A record cellar keeps about a store or a volume cannot be read: the store's
+/// format mark, or the record that names a volume.
 ///
-/// The object's bytes may still be intact. Metadata can be reconstructed
-/// by re-reading the object's header (for encrypted objects) or re-writing
-/// the metadata.
+/// The bytes of the objects may still be intact. The metadata of one object
+/// never throws this error. On the filesystem, an object whose metadata file
+/// cannot be parsed is answered with no content type and no metadata.
 final class CorruptedMetadataError extends StorageError {
-  /// [key] is the object whose sidecar, or the store whose format mark, failed
-  /// to parse.
+  /// [key] names the record that failed to parse: the format mark, or the
+  /// volume.
   const CorruptedMetadataError(String key, {this.cause})
     : super('Metadata corrupted', key: key);
 
@@ -120,7 +124,9 @@ final class InvalidHeaderError extends StorageError {
 ///
 /// Valid keys: segments separated by `/`. Each segment matches
 /// `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No path traversal (`.` or `..`),
-/// no leading/trailing `/`, no consecutive `//`, no null bytes.
+/// no leading/trailing `/`, no consecutive `//`, no null bytes. A segment
+/// shaped like a name cellar gives its own files is refused too: `validateKey`
+/// lists those shapes.
 final class InvalidKeyError extends StorageError {
   /// [key] is the rejected key; `reason` names the violated rule.
   const InvalidKeyError(String key, super.reason) : super(key: key);
@@ -132,8 +138,8 @@ final class InvalidKeyError extends StorageError {
 /// A key cannot be created because it is longer than the store keeps. The
 /// limit counts the characters of the key a backend is given, a scope's prefix
 /// included, and is the same on every platform. A call that would create the
-/// key is refused before the backend is called, and an object already stored
-/// under a longer key is only read, listed, deleted or, when overwritten, kept.
+/// key is refused before anything is written. An object that is already stored
+/// under a longer key can still be read, listed, overwritten and deleted.
 ///
 /// A backend whose system refuses the path as too long throws this error too,
 /// with [limit] null: the limit is then the system's own.
@@ -180,7 +186,9 @@ final class KeyTooLongError extends InvalidKeyError {
 final class KeyConflictError extends StorageError {
   /// [key] is the key that was refused; [conflictsWith] is the key of an
   /// object that stands in its way: the nearest ancestor of [key] that is an
-  /// object, or, when [key] is the folder of other objects, one of them.
+  /// object, or, when [key] is the folder of other objects, one of them. For a
+  /// volume that is copied or moved to a key that has a volume, it is [key]
+  /// itself.
   const KeyConflictError(String key, {required this.conflictsWith})
     : super('Key conflicts with an existing object', key: key);
 
@@ -198,8 +206,10 @@ final class WriteError extends StorageError {
   const WriteError(String key, {this.cause}) : super('Write failed', key: key);
 
   /// The underlying failure. On the filesystem backend it is a
-  /// `FileSystemException` whose `osError.errorCode` is the system's code and
-  /// whose `path` is the file.
+  /// `FileSystemException` whose `path` is the file, and whose
+  /// `osError.errorCode` is the system's code when the system refused the
+  /// write. When cellar itself gave the write up, it can be a text that says
+  /// why.
   final Object? cause;
 
   @override
@@ -234,8 +244,10 @@ final class ReadError extends StorageError {
   const ReadError(String key, {this.cause}) : super('Read failed', key: key);
 
   /// The underlying failure. On the filesystem backend it is a
-  /// `FileSystemException` whose `osError.errorCode` is the system's code and
-  /// whose `path` is the file.
+  /// `FileSystemException` whose `path` is the file, and whose
+  /// `osError.errorCode` is the system's code when the system refused the
+  /// read. When cellar itself gave the read up, because the object kept
+  /// changing, it is a text that says so.
   final Object? cause;
 
   @override
@@ -246,9 +258,10 @@ final class ReadError extends StorageError {
 /// The store could not be opened.
 ///
 /// The store itself refused to open: the system or the page gave an error
-/// with its own name and message before any object could be read. Nothing was
+/// with its own name and message before any object could be read. No object was
 /// read or written. [causeName] and [causeMessage] hold the system's own
-/// words, when it gave them.
+/// words, when it gave them. For a database that opens and lacks a part cellar
+/// needs, [causeName] is null and [causeMessage] says what is missing.
 final class StoreOpenError extends StorageError {
   /// [key] names the store when one is named; [causeName] and [causeMessage]
   /// are the system's own words for the failure, when it gave them.
@@ -271,13 +284,17 @@ final class StoreOpenError extends StorageError {
 ///
 /// The open of this build's store stays pending while an older tab holds the
 /// database; a call that waited [waited] gave up and changed nothing. The open
-/// goes on until the older tab lets go, so a later call works then.
+/// goes on until the older tab lets go, so a later call works then. A store
+/// that this build must repair waits in the same way for the other tabs that
+/// hold it, those of this build included.
 final class StoreHeldError extends StorageError {
-  /// [waited] is the time the open had been pending when the call gave up.
+  /// [waited] is the time from the moment the hold was noticed to the moment
+  /// the call gave up.
   const StoreHeldError({super.key, required this.waited})
     : super('Store is held by an older build of this application');
 
-  /// The time the open had been pending when the call gave up.
+  /// The time from the moment the hold was noticed to the moment the call gave
+  /// up.
   final Duration waited;
 
   @override
@@ -285,11 +302,14 @@ final class StoreHeldError extends StorageError {
       'StoreHeldError${key != null ? '($key)' : ''}, waited ${waited.inMilliseconds} ms';
 }
 
-/// The store is newer than this build of cellar.
+/// The store is newer than this build of cellar, or a newer build has limited
+/// what this build may do with it.
 ///
-/// Thrown when a build opens a store that carries a format version above the
+/// Thrown when a build uses a store that carries a format version above the
 /// versions this build knows: an old tab beside a newer one, or a downgrade.
-/// Nothing in the store was read or changed.
+/// Thrown too when a newer build has written into the store that this build
+/// must not use it, or, with [readable] true, that this build may read it and
+/// must not change it. The object the call names was not changed.
 final class IncompatibleStoreError extends StorageError {
   /// [found] is the store's format version; this build opens versions
   /// [opensOldest] to [opensNewest]. [key] names the mark or key when one is
@@ -353,6 +373,10 @@ final class IncompatibleStoreError extends StorageError {
 /// metadata change with `ifMatch`. Nothing was changed: the object, its
 /// etag and its time are as they were. Read the object again and decide
 /// again; `Cellar.patchMetadata` does it for you.
+///
+/// A move that copies the object and then deletes the source throws it too,
+/// for a source that was changed after it was copied. The copy is then at the
+/// destination, and the source stays with its newer version.
 final class PreconditionFailedError extends StorageError {
   /// [key] is the object the condition named. [expected] is the etag the
   /// caller asked for, null when the condition was `ifAbsent`. [actual] is
@@ -377,10 +401,12 @@ final class PreconditionFailedError extends StorageError {
 /// present or absent, and absence is declared, never thrown from inside an
 /// operation. The layer the application talks to turns a call that needs an
 /// absent ability into this error, before it changes anything. A backend
-/// itself throws it for one thing only: a write, a delete or a metadata change
-/// that carries `ifAbsent` or `ifMatch` when its `capabilities.conditions` is
-/// false. It never performs such a call without the condition: a caller that
-/// asked for "only if unchanged" is never given "whatever the state".
+/// itself throws it for a write, a delete or a metadata change that carries
+/// `ifAbsent` or `ifMatch` when its `capabilities.conditions` is false. It
+/// never performs such a call without the condition: a caller that asked for
+/// "only if unchanged" is never given "whatever the state". A backend that
+/// hosts volumes throws it too, for a volume it cannot make or copy in the
+/// form it has.
 ///
 /// It is a mistake of the calling code, so it is an [Error] and not a
 /// [StorageError]: `on StorageError` does not catch it. Ask the backend's
@@ -416,10 +442,12 @@ final class CapabilityMissingError extends Error {
       '${needed == null ? '' : ' ($needed)'}';
 }
 
-/// A volume cannot be deleted from under the engine that holds it open.
+/// A volume cannot be deleted, moved or copied while an engine uses it.
 ///
 /// Thrown by a delete or a move of a volume when the system refuses to rename
-/// the volume's folder because files in it are open. Nothing was changed:
+/// the volume's folder because files in it are open, and by a copy of a volume
+/// that is a folder when a file in it changed during the copy. A move that has
+/// to copy the folder throws it for that reason too. Nothing was changed:
 /// the volume is whole and usable at its place. Close the engine,
 /// then ask again. A bulk operation deletes every volume that does not refuse
 /// and then throws one of these naming those that did.
@@ -436,12 +464,13 @@ final class VolumeInUseError extends StorageError {
   String toString() => 'VolumeInUseError(${keys.join(', ')})';
 }
 
-/// Thrown by `Cellar.dispose` when a bucket's lifecycle pass does not stop
-/// within the bound its runner was given. The store is slow or stuck; the
-/// program is not wrong, so this is a storage error, catchable as one. [step]
-/// is what the pass was doing when the bound ran out.
+/// Thrown by `Cellar.dispose` when the lifecycle work of a bucket (a pass, a
+/// sweep of leftovers or the save of its record) does not stop within the
+/// bound its runner was given. The store is slow or stuck; the program is not
+/// wrong, so this is a storage error, catchable as one. [step] is what the
+/// work was doing when the bound ran out.
 final class LifecycleStopTimeoutError extends StorageError {
-  /// [bucket] is the bucket whose pass did not stop, [step] what it was doing,
+  /// [bucket] is the bucket whose work did not stop, [step] what it was doing,
   /// and [bound] the time it was given.
   LifecycleStopTimeoutError({
     required this.bucket,
@@ -452,12 +481,12 @@ final class LifecycleStopTimeoutError extends StorageError {
          '$bound; the pass was $step',
        );
 
-  /// The bucket whose pass did not stop.
+  /// The bucket whose work did not stop.
   final String bucket;
 
-  /// What the pass was doing when the bound ran out.
+  /// What the work was doing when the bound ran out.
   final String step;
 
-  /// The time the runner gave the pass to stop.
+  /// The time the runner gave the work to stop.
   final Duration bound;
 }

@@ -5,9 +5,7 @@ enum VerifyOutcome {
   /// The stored bytes match the checksum kept with the object.
   verified,
 
-  /// The object has no checksum: nothing was checked. On the filesystem this
-  /// is also the answer for a file another program rewrote, which has another
-  /// modification time than the one the checksum was kept for.
+  /// The object has no checksum: nothing was checked.
   noChecksum,
 }
 
@@ -16,9 +14,9 @@ enum VerifyOutcome {
 ///
 /// The checksum is a CRC-32 of the bytes as the layer stores them, so under
 /// encryption it is of the ciphertext. It notices damage; it does not say who
-/// wrote the bytes or whether two objects are equal. On the filesystem only
-/// damage that leaves the body's size and modification time as they were is
-/// noticed, since the checksum is kept for the body they name.
+/// wrote the bytes or whether two objects are equal. On the filesystem a file
+/// that another program rewrote does not match either, whatever its size and
+/// modification time are now.
 abstract interface class ObjectVerifier {
   /// Reads the stored bytes of [key] once and compares them with the
   /// checksum kept with the object. Throws `ObjectNotFoundError` when there is

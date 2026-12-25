@@ -110,14 +110,17 @@ final class StoredBytesChanging extends StoredBytesReport {
 ///   backend cannot say what happened. A failure after the commit point still
 ///   closes the notice with what is true.
 /// - A mutation that changes nothing a listing answers and never starts a
-///   commit (a delete of a key that does not exist, a refused key, a failure
-///   before `before` is read) makes neither.
+///   commit (a refused key, a failure before `before` is read) makes neither.
+///   A delete of a key that does not exist makes neither on the filesystem
+///   and the part store; on IndexedDB it makes a notice and closes it with 0
+///   before and after.
 /// - The closing [StoredBytesChanged] is made before the mutation's future
 ///   completes, synchronously. A caller that awaits a write and then asks a
 ///   listener's total sees the write in it.
-/// - Reports for one key arrive in the order the mutations committed, and
-///   each one's `before` is the previous one's `after`: the size is read
-///   inside the key's commit queue, never before it.
+/// - Reports for one key arrive in the order the mutations committed. The size
+///   is read inside the key's commit queue, never before it, so each one's
+///   `before` is the previous one's `after`, unless another instance or a
+///   delete of a prefix changed the key between the two.
 /// - A change of many keys by an amount the backend does not measure is
 ///   reported as [StoredBytesUnknown] before the work starts and again after
 ///   it ends, so a count that began in between is spoiled by the second.

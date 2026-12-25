@@ -32,11 +32,10 @@ sealed class MaterializedObject {
   /// [dispose] is called.
   Uri get uri;
 
-  /// Whether this is a copy of the object as it was when it was made, which
-  /// a later write or delete of [key] does not change and that stays until
-  /// [dispose]. When false it is a file the store still owns (the stored
-  /// object's own, or a cache entry): a write of the key can change what it
-  /// holds, and a delete or an eviction can take its stored object away.
+  /// Whether this names the object as it was when it was made, which a later
+  /// write or delete of [key] does not change and that stays until [dispose].
+  /// When false it is the stored object's own file: a write of the key can
+  /// change what it holds, and a delete or an eviction can take it away.
   final bool isSnapshot;
 
   /// The storage key this was materialized from.
@@ -54,7 +53,8 @@ sealed class MaterializedObject {
   ///   all, the stored file is what was returned and stays.
   /// - A file + `privateCopy: true`: deletes the copy.
   /// - A file + `privateCopy: false` + decrypted: the decrypted copy is deleted
-  ///   when the last handle of the object is disposed.
+  ///   when the last handle that shares it is disposed: the handles this
+  ///   instance gave out for one version of the object.
   /// - A URI: revokes the URL; a decrypted object's private file is deleted,
   ///   and a stored object's bytes stay.
   ///
@@ -87,9 +87,11 @@ final class MaterializedFile extends MaterializedObject {
 }
 
 /// A URI; today a `blob:` URL, with its [dispose]: no file of this device.
-/// A Blob URL (`blob:https://app.example.com/uuid`) of a file of the origin
-/// private file system, which a page reads at any size and which uses the
-/// origin's storage until [dispose].
+/// A Blob URL (`blob:https://app.example.com/uuid`) names the stored bytes of
+/// the object. For a decrypted object it names a private file of the origin
+/// private file system, or a Blob in memory where the page cannot make such a
+/// file. What the URL names uses the origin's storage, or the page's memory,
+/// until [dispose].
 final class MaterializedUri extends MaterializedObject {
   /// What [uri] names.
   MaterializedUri({

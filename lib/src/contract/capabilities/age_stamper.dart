@@ -1,11 +1,11 @@
 /// Writes the time an object ages from, without changing the object.
 ///
 /// `BackendCapabilities.ageStamps`, offered by the backends that keep an age
-/// stamp beside each object — the filesystem, IndexedDB and the part store —
-/// and passed through by the decorators that change neither the keys nor the
-/// bytes. A backend that offers none keeps no stamps: its objects have no
-/// `ObjectInfo.agedFrom`, and an age rule counts them from
-/// `ObjectInfo.lastModified`.
+/// stamp beside each object — the filesystem, IndexedDB, and the part store
+/// when its store checks conditions — and passed through by the encryption
+/// layer, which changes neither the keys nor the etags. An object of a backend
+/// that offers none gets no stamp after its write, and an age rule counts an
+/// object without a stamp from `ObjectInfo.lastModified`.
 ///
 /// The stamp changes no fact of the object it is written on:
 ///
