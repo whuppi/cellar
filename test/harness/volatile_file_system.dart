@@ -211,6 +211,9 @@ class VolatileFileSystem implements FileSystemOs {
   bool _crashed = false;
   int? _throwAt;
   FileSystemException? _throwError;
+  int _flushes = 0;
+  int? _throwAtFlush;
+  FileSystemException? _throwFlushError;
   final Map<String, FileSystemException> _readErrors = {};
   final Map<String, FileSystemException> _existenceErrors = {};
   int _tempCounter = 0;
@@ -286,6 +289,17 @@ class VolatileFileSystem implements FileSystemOs {
     _throwAt = _mutations + n;
     _throwError = error;
   }
+
+  /// Make the [n]-th flush from now, file or folder, throw [error] before it
+  /// does anything, as [throwAt] does for a mutation. The process lives on.
+  void throwAtFlush(int n, FileSystemException error) {
+    if (n < 1) throw ArgumentError.value(n, 'n', 'must be at least 1');
+    _throwAtFlush = _flushes + n;
+    _throwFlushError = error;
+  }
+
+  /// How many flushes, file and folder, have been called.
+  int get flushCount => _flushes;
 
   /// Make every read of the content of [path] throw [error]: [readFile],
   /// [readFileRange], [openRead] and, for a folder, [listFolder]. The file
@@ -671,6 +685,7 @@ class VolatileFileSystem implements FileSystemOs {
       final failing = _lookup(path);
       if (failing is _Inode) failing.dropped = true;
     }
+    _countFlush();
     _mutate();
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
@@ -692,6 +707,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<void> flushFolder(String path) async {
     await eventLoopTurn();
     await beforeFlush?.call(path);
+    _countFlush();
     _mutate();
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
@@ -1416,6 +1432,18 @@ class VolatileFileSystem implements FileSystemOs {
 
   void _alive() {
     if (_crashed) throw SimulatedCrash(_mutations);
+  }
+
+  /// Counts one flush, and throws the injected flush fault when it is the one.
+  void _countFlush() {
+    _alive();
+    _flushes++;
+    if (_throwAtFlush == _flushes) {
+      final error = _throwFlushError!;
+      _throwAtFlush = null;
+      _throwFlushError = null;
+      throw error;
+    }
   }
 
   void _mutate() {

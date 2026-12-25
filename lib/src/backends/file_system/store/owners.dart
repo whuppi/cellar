@@ -185,10 +185,13 @@ final class Owners {
     }
     try {
       _ownerLock = await _context.os.lockFile(_ownerPath);
-      // The owner file and its folders are on the disk before any temp of this
-      // instance, so a power cut never keeps a temp and loses its owner. The
-      // chain names the owners folder and the reserved folder whether this
-      // instance made them or found them.
+      // The owner file is flushed, with its folder chain, before any temp of
+      // this instance is made. Where the folder flush is durable, a power cut
+      // cannot keep a temp and lose its owner's entry. Where it is not (a
+      // relaxed flush on a disk that orders but does not persist entries), a
+      // power cut can, and the sweep removes that temp once it has gone
+      // unchanged for lostOwnerGrace. The chain names the owners folder and the
+      // reserved folder whether this instance made them or found them.
       await _context.os.flush(
         files: [_ownerPath],
         folders: _flusher.chainOf(_paths.ownersFolder),
