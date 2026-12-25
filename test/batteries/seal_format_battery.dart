@@ -18,6 +18,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_wrap.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/suite_self_test.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:test/test.dart';
 
@@ -765,6 +766,7 @@ void _streamTests() {
     final suite = _LastListSuite();
     late final StreamSubscription<Uint8List> listener;
     final first = Completer<void>();
+    final second = Completer<void>();
     var events = 0;
     listener =
         sealStream(
@@ -775,16 +777,17 @@ void _streamTests() {
         ).listen((_) {
           events++;
           listener.pause();
-          if (!first.isCompleted) first.complete();
+          (first.isCompleted ? second : first).complete();
         });
     source.add(_plaintext(3 * 4096));
     await first.future;
-    await pumpEventQueue();
+    await eventLoopTurn();
     expect(events, 1);
     expect(suite.seals, 1, reason: 'the second chunk is not sealed yet');
     expect(source.isPaused, isTrue);
     listener.resume();
-    await pumpEventQueue();
+    await second.future;
+    await eventLoopTurn();
     expect(events, 2);
     expect(suite.seals, 2);
     await listener.cancel();
@@ -798,7 +801,7 @@ void _streamTests() {
       chunkKey: key,
       chunkExponent: 12,
     ).listen(null);
-    await pumpEventQueue();
+    await eventLoopTurn();
     await waiting.cancel();
     expect(silent.hasListener, isFalse);
   });
