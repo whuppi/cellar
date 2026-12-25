@@ -7,8 +7,9 @@ import 'package:cellar/src/contract/write_options.dart';
 
 /// Platform-agnostic object storage interface.
 ///
-/// Every backend in cellar (local filesystem, IndexedDB, plus the
-/// `Encrypted` and `Chunked` decorators) implements this interface.
+/// Every backend in cellar (the local filesystem, IndexedDB and the part
+/// store) and every decorator (`EncryptedBackend`, `ForwardingBackend`,
+/// `ChunkedBackendUpgrade`) implements this interface.
 /// `Cellar` orchestrates one or more backends; backends themselves are
 /// flat key/value stores that know nothing about buckets or scoping.
 ///
@@ -26,8 +27,7 @@ import 'package:cellar/src/contract/write_options.dart';
 ///
 /// Every method here MUST be implementable by every backend cellar
 /// supports. If a feature can't honor that contract on every backend,
-/// it doesn't belong on this interface — push it onto the concrete
-/// backend or onto a decorator — never onto this interface.
+/// it is a field of `BackendCapabilities`, never a method here.
 ///
 /// When non-Dart code needs to consume stored bytes (FFI, OS file
 /// pickers, browser APIs taking a URL, native plugins taking a `File`),
@@ -57,6 +57,7 @@ import 'package:cellar/src/contract/write_options.dart';
 /// delete / deletePrefix  — remove by key or prefix
 /// listPage               — enumerate keys under prefix, a page at a time
 /// copy                   — duplicate from one key to another
+/// walk                   — enumerate keys under prefix, as a stream
 /// replaceMetadata        — change content-type / metadata in place
 /// dispose                — end the backend, and only what it built
 /// capabilities           — getter: what the backend offers beyond these
@@ -74,8 +75,8 @@ import 'package:cellar/src/contract/write_options.dart';
 //    no getFilePath(). Paths leak the local backend's implementation
 //    detail. IndexedDB has no paths; remote stores have none. When non-Dart
 //    code needs to consume stored bytes, use the `materializer` capability —
-//    it returns a platform-local handle (blob URL on web, original path on
-//    local files) on a backend that has one.
+//    it returns a platform-local handle (blob URL on web, a hard link of the
+//    file on native) on a backend that has one.
 //
 // 2. No disk-space queries. `availableDiskSpace()` was always a lie —
 //    IndexedDB can't report it, and native answers vary by OS quota.
@@ -243,10 +244,6 @@ abstract interface class StorageBackend {
 
   /// Update metadata for an existing object without touching its bytes.
   ///
-  /// Used after streaming writes where some metadata field (e.g. the
-  /// original-plaintext size for an encrypted file) is only known once
-  /// the stream completes.
-  ///
   /// - Local: rewrites the `.meta.json` sidecar.
   /// - IndexedDB: re-reads the record and writes it back with the
   ///   updated metadata fields.
@@ -285,7 +282,7 @@ abstract interface class StorageBackend {
   /// after the work this backend started by itself has stopped.
   ///
   /// Ownership rule: a backend disposes ONLY what it created. Decorators
-  /// (`EncryptedBackend`, `PartStoreBackend`) never dispose the backend
+  /// (`EncryptedBackend`, `ForwardingBackend`, `ChunkedBackendUpgrade`) never dispose the backend
   /// they wrap — whoever constructed the inner backend disposes it.
   /// `Cellar.dispose()` follows the same rule: it disposes the backends it
   /// built, and leaves `Cellar.withBackends`-provided ones to the caller.

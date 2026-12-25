@@ -228,6 +228,38 @@ final class Lifecycle {
   /// Items older than this (by the object's age stamp, `ObjectInfo.agedFrom`;
   /// by `ObjectInfo.lastModified` for an object that has none) are evicted.
   /// Null means no age cap.
+  ///
+  /// A `maxAge` rule is a deletion rule on the device's clock. Cellar keeps
+  /// these promises about it:
+  ///
+  /// - It happens. An object past its `maxAge` is deleted by the second time
+  ///   cellar looks at the clock after it became old: the first pass of the
+  ///   next run (the pass shortly after `open`), or the timer pass one
+  ///   `runInterval` after the last look while one run keeps going. This holds
+  ///   on a phone, in a tab and in a short session alike.
+  /// - One reading is never believed. A pass ages against a time an earlier
+  ///   look saved, never against a reading it sees for the first time. A first
+  ///   run with no saved time deletes nothing by age.
+  /// - A clock set back deletes nothing extra. The clock is believed at once,
+  ///   and objects age less, never more.
+  /// - A clock put right undoes its claim. A saved time ahead of the clock is
+  ///   replaced by the clock at once.
+  /// - Late is allowed, early is not. With a `trustedNow`, an object is never
+  ///   deleted before its `maxAge` has passed since cellar could first vouch
+  ///   for it: the trusted time of its write, or of the first pass that saw it.
+  ///   Without one, an object is never deleted earlier than the device's own
+  ///   dates say; a date written while the device's clock was wrong is
+  ///   believed, since no device can tell it from a right one.
+  ///
+  /// An object dated ahead of the clock is deleted at most one `maxAge` after
+  /// the first pass that sees it.
+  ///
+  /// Not promised: that an object is deleted the moment it is old, and, without
+  /// a `trustedNow`, protection from a clock that is wrong at a write or at a
+  /// look. A clock that is wrong at two looks is believed, since no device can
+  /// tell a wrong clock from days that passed. An application that must not
+  /// lose data to a wrong clock gives cellar a `trustedNow`, or sets no
+  /// `maxAge` on that bucket: `maxAge` is for what may be lost.
   final Duration? maxAge;
 
   /// Clear the whole bucket when `Cellar.open` runs. Useful for

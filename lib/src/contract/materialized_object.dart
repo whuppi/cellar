@@ -55,8 +55,8 @@ sealed class MaterializedObject {
   /// - A file + `privateCopy: true`: deletes the copy.
   /// - A file + `privateCopy: false` + decrypted: the decrypted copy is deleted
   ///   when the last handle of the object is disposed.
-  /// - A URI of a stored database: revokes the URL and deletes the stored
-  ///   file that it names.
+  /// - A URI: revokes the URL; a decrypted object's private file is deleted,
+  ///   and a stored object's bytes stay.
   ///
   /// Not for: a player, or anything that reads ranges from a URL.
   /// Not for: anything that can call Dart.

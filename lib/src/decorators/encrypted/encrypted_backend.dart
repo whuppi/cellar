@@ -55,8 +55,7 @@ import 'package:meta/meta.dart';
 /// key while its stream runs: it commits once, when the stream ends, and the
 /// last commit wins. `deletePrefix` takes no queue, since it would wait for a
 /// stream: a streamed write that a prefix delete crosses ends as the inner
-/// backend's own streamed write does (over the chunk layer, with a
-/// [WriteError]).
+/// backend's own streamed write does (over the part-store engine).
 ///
 /// The store is born 2 only when a complete walk finds nothing but cellar's own
 /// state records, and born 1 otherwise. A clear or a delete of everything writes
@@ -69,9 +68,13 @@ import 'package:meta/meta.dart';
 /// record agree, so nothing detects it; a reader that answers the etag it read
 /// would close it, and the contract cannot yet say so.
 ///
-/// A read sees one object. `read` and `readStream` consume one read of the
-/// inner object, cut it into chunks and decide from its first bytes whether
-/// it is encrypted. `readRange` needs several inner calls, so it compares
+/// A read sees one object. `read` and `readStream` take the object's record and
+/// the first bytes of its body, and the two must agree on whether it is
+/// encrypted. When they do not, the read takes a second head: a changed etag
+/// starts the read over, at most four attempts, then fails with a [ReadError].
+/// An unchanged object that is plain is read as it is, and a record that says
+/// encrypted over bytes with no header throws [CorruptedObjectError].
+/// `readRange` needs several inner calls, so it compares
 /// the inner head before and after and starts over, at most four times, when
 /// the object changed under it; then it fails with a [ReadError].
 ///

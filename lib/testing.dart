@@ -1,6 +1,6 @@
 /// The checks a backend of the application's own must pass, as code to run.
 ///
-/// Three suites ship here, with no test framework behind them:
+/// Five suites ship here, with no test framework behind them:
 ///
 /// - `StorageBackendConformance`: the `StorageBackend` contract. Round trips,
 ///   missing keys, metadata, listing, copy and move, ranges, key conflicts and
@@ -16,6 +16,9 @@
 ///   last leaves one whole object, never a mix of two. Its `serialisesStreams`
 ///   flag says whether the stack holds a key for the whole of a streamed
 ///   write; no capability says it, so the caller states it.
+/// - `IdentityConformance`: the etags of stored objects. An etag never repeats
+///   for two states of a key, over a run of writes, metadata changes, moves
+///   and deletes.
 ///
 /// A suite asserts nothing. It builds a fresh backend for each check, runs the
 /// check, and leaves the verdict to the caller, in one of two ways. A report,

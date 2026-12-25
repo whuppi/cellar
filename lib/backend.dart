@@ -47,7 +47,7 @@ export 'src/contract/durability.dart' show Durability;
 export 'src/contract/store_access.dart' show StoreAccess, StoreAccessReporter;
 
 // What a backend can do beyond the contract, as a value read from
-// `StorageBackend.capabilities`. The volume host is the first.
+// `StorageBackend.capabilities`: thirteen fields. The volume host is the first.
 export 'src/contract/backend_capabilities.dart' show BackendCapabilities;
 export 'src/contract/volume.dart'
     show
@@ -94,13 +94,13 @@ export 'src/cellar/storage_roots.dart';
 // Concrete backends. The platform-specific backends are exported via
 // conditional re-exports — on the wrong platform they resolve to a
 // throwing stub so this barrel is still loadable everywhere (e.g. for
-// VM tests that exercise the chunking algorithm without touching JS).
+// VM tests that use the library without touching JS).
 export 'src/backends/file_system/file_system_backend.dart'
     show FileSystemBackend;
 export 'src/backends/indexed_db/indexed_db_backend.dart' show IndexedDbBackend;
 
 // Bring-your-own-crypto interfaces — implement these to plug encryption into
-// EncryptedBackend (cipher_kit, or any crypto lib, provides implementations).
+// EncryptedBackend (any crypto library can provide the implementations).
 export 'src/decorators/encrypted/object_encryptor.dart'
     show EncryptionHeader, ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
