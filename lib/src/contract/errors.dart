@@ -1,7 +1,7 @@
 /// Typed error hierarchy for storage operations.
 ///
-/// Every storage error is a sealed subtype of [StorageError] and carries
-/// the storage [key] that caused it (when applicable). Pattern-match on
+/// Every storage error is one of the final subtypes of [StorageError] and
+/// carries the storage [key] that caused it (when applicable). Pattern-match on
 /// the concrete type for granular handling; catch [StorageError] as a
 /// final fallback.
 ///
@@ -16,7 +16,7 @@
 ///   print('Storage error: ${e.message}');
 /// }
 /// ```
-sealed class StorageError implements Exception {
+abstract final class StorageError implements Exception {
   const StorageError(this.message, {this.key});
 
   /// Human-readable error description.
@@ -31,7 +31,7 @@ sealed class StorageError implements Exception {
 }
 
 /// No object at the given key.
-class ObjectNotFoundError extends StorageError {
+final class ObjectNotFoundError extends StorageError {
   /// [key] is the missing object's key.
   const ObjectNotFoundError(String key) : super('Object not found', key: key);
 
@@ -40,7 +40,7 @@ class ObjectNotFoundError extends StorageError {
 }
 
 /// Encryption was requested but no key could be resolved.
-class EncryptionKeyMissingError extends StorageError {
+final class EncryptionKeyMissingError extends StorageError {
   /// [key] is the object whose encryption key failed to resolve.
   const EncryptionKeyMissingError(String key)
     : super('Encryption requested but no key available', key: key);
@@ -50,7 +50,7 @@ class EncryptionKeyMissingError extends StorageError {
 }
 
 /// Object is corrupted — cannot be read or decrypted.
-class CorruptedObjectError extends StorageError {
+final class CorruptedObjectError extends StorageError {
   /// [key] is the unreadable object; [cause] the underlying evidence.
   const CorruptedObjectError(String key, {this.cause})
     : super('Object corrupted or unreadable', key: key);
@@ -68,7 +68,7 @@ class CorruptedObjectError extends StorageError {
 /// The object's bytes may still be intact. Metadata can be reconstructed
 /// by re-reading the object's header (for encrypted objects) or re-writing
 /// the metadata.
-class CorruptedMetadataError extends StorageError {
+final class CorruptedMetadataError extends StorageError {
   /// [key] is the object whose sidecar, or the store whose format mark, failed
   /// to parse.
   const CorruptedMetadataError(String key, {this.cause})
@@ -83,7 +83,7 @@ class CorruptedMetadataError extends StorageError {
 
 /// Per-chunk MAC verification failed — chunk has been tampered with
 /// or the wrong key was used.
-class ChunkVerificationError extends StorageError {
+final class ChunkVerificationError extends StorageError {
   /// [key] is the object; [chunkIndex] the chunk that failed its MAC.
   const ChunkVerificationError(String key, this.chunkIndex)
     : super('Chunk MAC verification failed', key: key);
@@ -96,7 +96,7 @@ class ChunkVerificationError extends StorageError {
 }
 
 /// The encrypted object's header is invalid or from an unsupported version.
-class InvalidHeaderError extends StorageError {
+final class InvalidHeaderError extends StorageError {
   /// [key] is the object with the bad header (or a placeholder when the
   /// key isn't known at parse time).
   const InvalidHeaderError(String key, {this.cause})
@@ -115,7 +115,7 @@ class InvalidHeaderError extends StorageError {
 /// Valid keys: segments separated by `/`. Each segment matches
 /// `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No path traversal (`.` or `..`),
 /// no leading/trailing `/`, no consecutive `//`, no null bytes.
-class InvalidKeyError extends StorageError {
+final class InvalidKeyError extends StorageError {
   /// [key] is the rejected key; `reason` names the violated rule.
   const InvalidKeyError(String key, super.reason) : super(key: key);
 
@@ -171,7 +171,7 @@ final class KeyTooLongError extends InvalidKeyError {
 /// the same limit, so an app that works in one works in the other.
 /// The write did not happen and both objects are as they were. Delete one of
 /// them, or choose another key.
-class KeyConflictError extends StorageError {
+final class KeyConflictError extends StorageError {
   /// [key] is the key that was refused; [conflictsWith] is the key of an
   /// object that stands in its way: the nearest ancestor of [key] that is an
   /// object, or, when [key] is the folder of other objects, one of them.
@@ -186,12 +186,14 @@ class KeyConflictError extends StorageError {
 }
 
 /// A write operation failed (disk full, permission denied, etc.).
-class WriteError extends StorageError {
+final class WriteError extends StorageError {
   /// [key] is the object whose write failed; [cause] the transport or
   /// filesystem error underneath.
   const WriteError(String key, {this.cause}) : super('Write failed', key: key);
 
-  /// The underlying failure.
+  /// The underlying failure. On the filesystem backend it is a
+  /// `FileSystemException` whose `osError.errorCode` is the system's code and
+  /// whose `path` is the file.
   final Object? cause;
 
   @override
@@ -204,7 +206,7 @@ class WriteError extends StorageError {
 /// The write did not happen: the object holds what it held before, or does
 /// not exist. Free space, or tell the user, then write again. A store may
 /// also refuse the write because its quota is used up.
-class StorageFullError extends WriteError {
+final class StorageFullError extends WriteError {
   /// [key] is the object whose write was refused; [cause] the underlying
   /// failure.
   const StorageFullError(super.key, {super.cause});
@@ -220,12 +222,14 @@ class StorageFullError extends WriteError {
 /// device error, a connection to the store that was closed. A key that is not
 /// there is never this: that is [ObjectNotFoundError], decided by whether the
 /// key exists, not by the kind of failure the store reported.
-class ReadError extends StorageError {
+final class ReadError extends StorageError {
   /// [key] is the object (or prefix) whose read failed; [cause] the
   /// transport or filesystem error underneath.
   const ReadError(String key, {this.cause}) : super('Read failed', key: key);
 
-  /// The underlying failure.
+  /// The underlying failure. On the filesystem backend it is a
+  /// `FileSystemException` whose `osError.errorCode` is the system's code and
+  /// whose `path` is the file.
   final Object? cause;
 
   @override
@@ -239,7 +243,7 @@ class ReadError extends StorageError {
 /// with its own name and message before any object could be read. Nothing was
 /// read or written. [causeName] and [causeMessage] hold the system's own
 /// words, when it gave them.
-class StoreOpenError extends StorageError {
+final class StoreOpenError extends StorageError {
   /// [key] names the store when one is named; [causeName] and [causeMessage]
   /// are the system's own words for the failure, when it gave them.
   const StoreOpenError({super.key, this.causeName, this.causeMessage})
@@ -262,7 +266,7 @@ class StoreOpenError extends StorageError {
 /// The open of this build's store stays pending while an older tab holds the
 /// database; a call that waited [waited] gave up and changed nothing. The open
 /// goes on until the older tab lets go, so a later call works then.
-class StoreHeldError extends StorageError {
+final class StoreHeldError extends StorageError {
   /// [waited] is the time since the hold was proven, when the call gave up.
   const StoreHeldError({super.key, required this.waited})
     : super('Store is held by an older build of this application');
@@ -280,7 +284,7 @@ class StoreHeldError extends StorageError {
 /// Thrown when a build opens a store that carries a format version above the
 /// versions this build knows: an old tab beside a newer one, or a downgrade.
 /// Nothing in the store was read or changed.
-class IncompatibleStoreError extends StorageError {
+final class IncompatibleStoreError extends StorageError {
   /// [found] is the store's format version; this build opens versions
   /// [opensOldest] to [opensNewest]. [key] names the mark or key when one is
   /// known.
@@ -289,6 +293,7 @@ class IncompatibleStoreError extends StorageError {
     required this.found,
     required this.opensOldest,
     required this.opensNewest,
+    this.readable = false,
   }) : super('Store is newer than this build');
 
   /// The store's format version.
@@ -299,6 +304,9 @@ class IncompatibleStoreError extends StorageError {
 
   /// The newest format version this build opens.
   final int opensNewest;
+
+  /// True when this build may read the store and must not change it.
+  final bool readable;
 
   @override
   String toString() =>
@@ -314,7 +322,7 @@ class IncompatibleStoreError extends StorageError {
 /// metadata change with `ifMatch`. Nothing was changed: the object, its
 /// etag and its time are as they were. Read the object again and decide
 /// again; `Cellar.patchMetadata` does it for you.
-class PreconditionFailedError extends StorageError {
+final class PreconditionFailedError extends StorageError {
   /// [key] is the object the condition named. [expected] is the etag the
   /// caller asked for, null when the condition was `ifAbsent`. [actual] is
   /// the etag the object has now, null when the key holds no object.
@@ -348,8 +356,7 @@ class PreconditionFailedError extends StorageError {
 /// `capabilities` before the call, or know the stack you built.
 final class CapabilityMissingError extends Error {
   /// [capability] is the name of the `BackendCapabilities` field that is
-  /// absent (`conditions`, `volumes`, `storedBytes`, `verifier` or
-  /// `materializer`); [backend] names the stack that lacks it, for the
+  /// absent; [backend] names the stack that lacks it, for the
   /// message a developer reads; [needed] says in a sentence what asked for it.
   /// [key] is the object or volume the call named, or null for a call that
   /// names none.
@@ -363,7 +370,7 @@ final class CapabilityMissingError extends Error {
   /// The object or volume the call named, or null for a call that names none.
   final String? key;
 
-  /// The name of the `BackendCapabilities` field the backend lacks.
+  /// The name of a `BackendCapabilities` field.
   final String capability;
 
   /// A label for the backend that lacks it (its class name).
@@ -385,7 +392,7 @@ final class CapabilityMissingError extends Error {
 /// the volume is whole and usable at its place. Close the engine,
 /// then ask again. A bulk operation deletes every volume that does not refuse
 /// and then throws one of these naming those that did.
-class VolumeInUseError extends StorageError {
+final class VolumeInUseError extends StorageError {
   /// [keys] are the volumes that refused, at least one. [key] is the first.
   VolumeInUseError(List<String> keys)
     : keys = List.unmodifiable(keys),
@@ -402,7 +409,7 @@ class VolumeInUseError extends StorageError {
 /// within the bound its runner was given. The store is slow or stuck; the
 /// program is not wrong, so this is a storage error, catchable as one. [step]
 /// is what the pass was doing when the bound ran out.
-class LifecycleStopTimeoutError extends StorageError {
+final class LifecycleStopTimeoutError extends StorageError {
   /// [bucket] is the bucket whose pass did not stop, [step] what it was doing,
   /// and [bound] the time it was given.
   LifecycleStopTimeoutError({
