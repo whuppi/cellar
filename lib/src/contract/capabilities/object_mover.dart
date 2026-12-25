@@ -1,3 +1,21 @@
+import 'package:cellar/src/contract/object_info.dart';
+import 'package:meta/meta.dart';
+
+/// A mover that writes some objects again, and then cannot keep the store date
+/// an object with no age stamp ages from. Only the scope knows whether that
+/// date counts, and only the mover knows whether it writes the object again, so
+/// the scope hands its rule over and no move reads a head to find out.
+@internal
+abstract interface class AgeKeepingMover implements ObjectMover {
+  /// [move], where an object that is written again gets the age stamp that
+  /// [ageToKeep] answers for the source, in the commit that writes it.
+  Future<void> moveKeepingAge(
+    String sourceKey,
+    String destKey,
+    DateTime? Function(ObjectInfo source) ageToKeep,
+  );
+}
+
 /// A backend that moves an object to another key as one call, and keeps the
 /// time the object was written.
 ///

@@ -439,7 +439,7 @@ final class _EncryptedClearer implements StoreClearer {
 }
 
 /// The mover [EncryptedBackend] offers over an inner backend that has one.
-final class _EncryptedMover implements ObjectMover {
+final class _EncryptedMover implements AgeKeepingMover {
   _EncryptedMover(this._backend, this._inner);
 
   final EncryptedBackend _backend;
@@ -447,5 +447,12 @@ final class _EncryptedMover implements ObjectMover {
 
   @override
   Future<void> move(String sourceKey, String destKey) =>
-      _backend._writes.moveObject(sourceKey, destKey, _inner);
+      moveKeepingAge(sourceKey, destKey, (source) => source.agedFrom);
+
+  @override
+  Future<void> moveKeepingAge(
+    String sourceKey,
+    String destKey,
+    DateTime? Function(ObjectInfo source) ageToKeep,
+  ) => _backend._writes.moveObject(sourceKey, destKey, _inner, ageToKeep);
 }

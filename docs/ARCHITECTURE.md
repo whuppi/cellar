@@ -2210,15 +2210,19 @@ generations; a crash before that step leaves the source whole and an orphan
 generation that the sweep removes, and after it the destination only. In a
 part-store engine a move writes the destination record naming the same parts
 generation and deletes the source record, copying no part. A move that
-re-encrypts (two different keys) writes new bytes and takes a new time, and
-keeps the age stamp, as every move does.
+re-encrypts (two different keys) writes new bytes and takes a new
+`lastModified`; it keeps the object's age, as every move does.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
 offers one, and copies then deletes the source when not; both go through the
 scope's error wrapper, and `Cellar.move` announces the same keys either way.
-A move that copies gives the destination the source's age stamp; an object with
-no stamp ages from its store date, which a copy does not keep, so the
-destination gets that date as its stamp, unless a trusted source is given.
+A move that copies or re-encrypts gives the destination the source's age stamp;
+an object with no stamp ages from its store date, which new bytes do not keep,
+so the destination gets that date as its stamp. With a trusted source such an
+object has no age yet: after the move it ages from the first trusted time it is
+given, at the move or at a later pass, and never from its store date. The scope
+hands this rule to the encryption layer's mover (`AgeKeepingMover`), which knows
+when it re-encrypts and stamps in that commit, so no move reads a head for it.
 `ObjectMover`'s promise: afterwards the destination holds the object with its
 content type, metadata and last-modified time and the source holds none (a move
 writes no bytes, so the time the object was written stays, as it does for a
@@ -2233,7 +2237,7 @@ and the same key on both sides are the inner backend's move, since the
 ciphertext does not depend on the storage key; exactly one resolved key throws
 `EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
 into the destination and then delete the source; that move writes new bytes,
-so it is the one move that takes a new time. Held by the "the mover
+so it is the one move that takes a new `lastModified`. Held by the "the mover
    capability" group of `move_law.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
 result whether the stack renames or copies), the "move key-resolution matrix"
@@ -3328,8 +3332,8 @@ bucket:)` re-reads for itself. A lifecycle pass announces each key it
 evicted, on the timer's tick as well as `runLifecycle()`, so a pass
 that deletes nothing wakes nobody; the volume operations announce nothing,
 since a volume is no object and the facade never writes what an engine keeps
-there. A `deletePrefix`, `clearBucket` or `clearOnOpen` announces its prefix as
-before. A call that fails announces the events of its success when one of its
+there. A `deletePrefix` or `clearBucket` announces its prefix; `clearOnOpen` runs
+before the cellar is open and announces nothing. A call that fails announces the events of its success when one of its
 changes was made, or may have been: `ChangeSteps` (`cellar_change.dart`) follows
 each commit of the call, so a refusal at the first object of a `movePrefix`
 announces nothing and the same refusal at the second announces both prefixes.
