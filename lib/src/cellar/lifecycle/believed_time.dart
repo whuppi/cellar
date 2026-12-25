@@ -26,15 +26,19 @@ final class BelievedTime {
   /// Hears what a pass or a save could not do.
   final EvictionErrorCallback? onEvictionError;
 
-  /// The latest answer [_trustedSource] gave in this run, with the monotonic
-  /// reading when it came; null until the first answer.
+  /// The latest answer [_trustedSource] gave in this run, with the readings of
+  /// the device's two clocks when it came; null until the first answer.
   TrustedAnswer? heard;
 
   /// The age stamp a write of [bucket] gets, or null for none.
   ///
-  /// With a trusted source: the time of the source's latest answer this run
-  /// plus the monotonic time since it came (A-1), or null when the source has
-  /// not answered in this run. Without one: the later of the device's clock
+  /// With a trusted source a stamp is an upper bound of the write's time, or
+  /// absent: the time of the source's latest answer this run plus the time since
+  /// it came (A-1), the larger of what the monotonic clock and the wall clock
+  /// say. It is null when the source has not answered in this run, and when the
+  /// two differ by more than [stampClockTolerance]: the device slept or its clock
+  /// was set, and no one knows how long ago the answer came. The next pass that
+  /// hears an answer dates the object. Without one: the later of the device's clock
   /// and [bucket]'s believed time (B-2). Each stamp of a bucket is later than
   /// the one given before it in this run: a stamp in the same clock step as
   /// the last one is a microsecond later.
@@ -52,7 +56,10 @@ final class BelievedTime {
     if (_trustedSource != null) {
       final heard = this.heard;
       if (heard == null) return null;
-      return heard.time.toUtc().add(_clock.monotonic() - heard.at);
+      final elapsed = _clock.monotonic() - heard.at;
+      final wall = _now().difference(heard.wall); // clock-ok: withholds a stamp
+      if ((wall - elapsed).abs() > stampClockTolerance) return null;
+      return heard.time.toUtc().add(wall > elapsed ? wall : elapsed);
     }
     final now = _now().toUtc(); // clock-ok: stamps a date
     final believed = bucket.believed;

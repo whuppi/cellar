@@ -45,7 +45,7 @@
 ///     'image_cache': BucketConfig(
 ///       lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
 ///     ),
-///     'pending_uploads': BucketConfig(
+///     'previews': BucketConfig(
 ///       lifecycle: Lifecycle.scratch(),
 ///     ),
 ///   },

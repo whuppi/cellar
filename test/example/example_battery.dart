@@ -25,7 +25,8 @@ void registerExampleTests() {
 
   for (final check in const ObjectEncryptorConformance(
     create: XorEncryptor.new,
-    key: 'key',
+    encryptionKey: 'key',
+    otherEncryptionKey: 'other',
   ).checks) {
     test('its encryptor: ${check.name}', check.run);
   }

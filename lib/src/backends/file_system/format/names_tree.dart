@@ -63,7 +63,7 @@ final class NamesTree {
         if (fsnames.segmentOf(names) != null) {
           folders.add((path: path, pieces: names, plain: false));
         }
-      } else if (!PlainNames.isStranger(name)) {
+      } else if (!PlainNames.isStrangerFolder(name)) {
         final plain = PlainNames.isPlainFolder(name);
         folders.add((
           path: path,

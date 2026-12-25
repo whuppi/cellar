@@ -107,9 +107,10 @@ final class StorageScope {
   /// `'$keyPrefix/$key'`. When null, keys reach the backend unchanged.
   final String? keyPrefix;
 
-  /// The time a new object of this scope ages from, or null when the scope
-  /// has no age rule behind it; set by the lifecycle runner that registered
-  /// the bucket. Its writes and copies fill `WriteOptions.agedFrom` with it.
+  /// The time a new object of this scope ages from; set by the lifecycle runner
+  /// for every bucket it registers, with or without rules, so that a rule added
+  /// later finds dated objects. Null in a scope no runner registered. Its
+  /// writes and copies fill `WriteOptions.agedFrom` with what it answers.
   DateTime? Function()? _writeStamp;
 
   /// Sets the source of the age stamp a write or a copy of this scope gets,
