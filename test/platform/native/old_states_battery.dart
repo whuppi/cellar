@@ -396,4 +396,24 @@ void registerOldStatesTests() {
     expect(await _text(backend.read('d/secret')), 'the plain text');
     expect(files.listSync(recursive: true).where(isTemp), isEmpty);
   });
+
+  test('the objects of a 1.0.0 cellar whose keyPrefix had an empty part or a '
+      'dot first are found as the migration guide says', () async {
+    final folder = await planted('prefixForms');
+    Future<List<String>> keysUnder(String prefix) async =>
+        (await _open(folder, keyPrefix: prefix)).listKeys('');
+
+    // The guide's step for a dot, before the first open.
+    Directory('$folder/.dot').renameSync('$folder/dot');
+
+    expect(await keysUnder('plain'), ['doc']);
+    expect(await keysUnder('a b'), ['doc']);
+    // 1.0.0's path had no empty part, and 2.0.0 looks for one.
+    expect(await keysUnder('slash/'), isEmpty);
+    expect(await keysUnder('slash'), ['doc']);
+    expect(await keysUnder('two//parts'), isEmpty);
+    expect(await keysUnder('two/parts'), ['doc']);
+    expect(await keysUnder('.dot'), isEmpty);
+    expect(await keysUnder('dot'), ['doc']);
+  });
 }
