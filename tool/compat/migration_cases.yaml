@@ -13,7 +13,7 @@ cases:
         - ["'/var/lib/my_service/data'", "folder"]
     after:
       replace:
-        - ["'/var/lib/my_service/data/exports'", "'$folder/exports'"]
+        - ["'/var/lib/my_service/data/default'", "'$folder/default'"]
   partitions:
     mode: cellar
     before:

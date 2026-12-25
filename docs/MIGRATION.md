@@ -73,13 +73,13 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `ObjectEncryptor` implements, and changes what a failed read or write throws. Your stored data stays readable. On the filesystem the first open renames the files whose keys hold a capital letter ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. 1.0.0-dev.0 writes the same format as 1.0.0, so its stores open the same way. Twelve ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, changes one method every custom `ObjectEncryptor` implements, and changes what a failed read or write throws. Your stored data stays readable. On the filesystem the first open renames the files whose keys hold a capital letter ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. 1.0.0-dev.0 writes the same format as 1.0.0, so its stores open the same way. These ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
 2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
-5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write that uses one of those names throws.
+5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write whose metadata name begins `cellar.` throws.
 6. [Keys](#keys): a write refuses a key that names one of cellar's own files, and a key that would be both an object and a folder of objects.
 7. [Custom backends](#custom-backends): `StorageBackend` has a new member, `capabilities`, and `delete` and `replaceMetadata` take `ifMatch`.
 8. [Lifecycle](#lifecycle): `runLifecycleNow` is `runLifecycle`.
@@ -87,6 +87,7 @@ Each section covers one release that broke something, newest first; a release th
 10. [Other renames](#other-renames): the stored thing is an object (`FileNotFoundError`, `CorruptedFileError`, `FileEncryptor`), and `updateMetadata`, `totalSize`, `StorageScope.key` and `prefix`, `IndexedDbBackend(dbName:)`, `Cellar.close` and `MaterializedFile.release` have new names.
 11. [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors): the chunk layer is gone in favour of the part-store kit, and `StoreOpenError`, `IncompatibleStoreError`, `ChunkedBackendUpgrade` and the format marks arrive.
 12. [Files on disk](#files-on-disk): `aA` and `aa` are two objects on every system, and a file's name on the disk is no longer the key.
+13. [Backends and your own folder](#backends-leftovers-and-your-own-folder): `Cellar.atPath` is removed, and each partition is a `FileSystemBackend` you build.
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed in 2.0.0](#renamed-in-200).
 
@@ -259,14 +260,14 @@ try {
 }
 ```
 
-`StorageError` is sealed, so a `switch` over it that has no default branch no longer compiles until it handles `ReadError`:
+`StorageError` is no longer sealed, so a `switch` over it must end with a `default` branch, or it no longer compiles. The new `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `KeyConflictError`, `PreconditionFailedError`, `VolumeInUseError`, `LifecycleStopTimeoutError` and `KeyTooLongError` types are the reason to add it:
 
 ```dart
 final text = switch (error) {
   ObjectNotFoundError() => 'not found',
   ReadError() => 'could not read',
   WriteError() => 'could not write', // also covers StorageFullError
-  // ... every other StorageError type
+  _ => 'other storage error',
 };
 ```
 
@@ -300,7 +301,7 @@ return ObjectInfo(
 
 **Names that begin `cellar.`** — A 1.0.0 object whose metadata holds such a name keeps it in the store, but `head` and `list` no longer show it and an app can no longer write it. Rename the name before the upgrade.
 
-**`generation`** — Three metadata names are cellar's own now: `encrypted`, `originalSize`, and every name that begins `cellar.` (`cellar.encryptionChunkSize` is the first). A write, `replaceMetadata` or `patchMetadata` that uses one throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through, and a caller's `encrypted` could make an object unreadable. `generation`, `chunkCount` and `totalSize` are no longer reserved: the 1.0.0 chunk layer that used them is gone (see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors)), so a caller may use those three names. `validateMetadata` runs the same check on a map before you write it.
+**`generation`** — Only names that begin `cellar.` are cellar's own now (`cellar.encryptionChunkSize` is the first). A write, `replaceMetadata` or `patchMetadata` that uses one throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through. Your own `encrypted` and `originalSize` are free: 2.0.0 writes `cellar.encrypted` and `cellar.originalSize` for an encrypted object. In a store that 1.0.0 created, an object that 1.0.0 wrote with a bare `encrypted` is still read as encrypted. `generation`, `chunkCount` and `totalSize` are no longer reserved: the 1.0.0 chunk layer that used them is gone (see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors)), so a caller may use those three names. `validateMetadata` runs the same check on a map before you write it.
 
 Before:
 ```dart before:generationMetadata
@@ -353,8 +354,6 @@ Volumes are new in 2.0.0, so nothing migrates. Three things a consumer meets:
 
 **A custom `VolumeHost` takes `create(key, {form})`** with a `VolumeForm?`, null for the host's default, and implements `forms()`, which answers the `VolumeForm`s the host can make.
 
-**`deletePrefix`** — A prefix delete, the empty prefix included, deletes objects only. Volumes under the prefix and everything in the reserved space stay where they are; `volumes.delete` removes a volume. `Cellar.clearBucket` and `Lifecycle.clearOnOpen` clear the whole store through `BackendCapabilities.clearer` (`StoreClearer.clear()`), which removes every object and the whole reserved space, strangers included, leaving a store a fresh open treats as new. On a backend without `clearer`, a clear removes the objects and the known volumes and leaves the rest of the reserved space as it is: the capability's absence is the declared answer.
-
 ### Part stores, removed names and new errors
 
 **`ChunkedBackend`** — The chunk decorator and its 1.0.0 record layer (`<key>__manifest`, `<key>__g<G>__c<i>`) are removed, with `ChunkedManifest`. A store that caps the size of one value implements `PartStore` and passes it to `PartStoreBackend` (see [Custom backends](#custom-backends)); objects are stored plainly on any other backend; a hand-built 1.0.0 chunk stack opens through `ChunkedBackendUpgrade(oldStore:, current:)`, which reads the old records once and writes every object through the current path. `MemoryPartStore` in `package:cellar/testing.dart` is an in-memory `PartStore` for tests. The three metadata names `generation`, `chunkCount` and `totalSize` are freed: only `encrypted`, `originalSize` and names beginning `cellar.` stay reserved.
@@ -389,19 +388,21 @@ final backend = ChunkedBackendUpgrade(
 
 **`IncompatibleStoreError`** — A new `StorageError` for a store newer than this build: a format mark or database version above the one this code knows, or a part-store record whose `v` is above it. It carries `found`, `opensOldest` and `opensNewest`; nothing in the store is read or changed, and `clearBucket` refuses it too. To reset such a store, use a build that knows its format, or delete its folder outside cellar. Add a case for both new errors to any exhaustive `switch` over `StorageError`.
 
-**`BackendCapabilities.clearer`** — A new capability field, `StoreClearer` with one method `Future<void> clear()`: removes every object and the whole reserved space of the store (strangers included), leaving an empty store a fresh open treats as new; a volume an engine holds open throws `VolumeInUseError` naming it after everything else is removed. The filesystem, IndexedDB and part-store backends offer it, `ForwardingBackend` and the encryption layer pass it through (the encryption layer also clears its own mark), and a custom backend that offers none passes `clearer: null`; `Cellar.clearBucket` then removes objects and known volumes only.
+**`BackendCapabilities.clearer`** — A new capability field, `StoreClearer` with one method `Future<void> clear()`: removes every object and the whole reserved space of the store (strangers included), leaving an empty store a fresh open treats as new; a volume an engine holds open throws `VolumeInUseError` naming it after everything else is removed. The filesystem, IndexedDB and part-store backends offer it, and the encryption layer passes the inner backend's `clearer` through and clears its own mark as well. `ForwardingBackend` does not pass it through: its `capabilities` sets `clearer` to `null`. A custom backend that offers none passes `clearer: null`; `Cellar.clearBucket` then removes objects and known volumes only.
 
 **`BackendCapabilities.keyLocks`** — A new required field, `KeyLocks?`: `take(key, space, exclusive:, wait:)` answers a `KeyLock` that holds between instances of the store, or null when `wait` is false and the key is held. The filesystem backend and `IndexedDbBackend` offer it; a custom backend that offers none passes `keyLocks: null`, and a wrapper passes `inner.capabilities.keyLocks` only when its keys are the inner backend's keys. `BackendCapabilities.none()` sets it to null.
 
-**Format marks and records** — A filesystem store writes `<bucket>/.cellar/format` (`{"v": 2}`; an absent mark reads as version 1) and runs its backup-exclusion takeover as a schema rung; the encryption layer keeps its state mark (`{"v": 2}`); the part-store engine writes `.cellar/format` as the record `{"v": 1}`. Every record keeps fields a later build adds: the sidecar carries the mark field `v: 1` and unknown fields are kept through a rewrite, as are unknown properties of the IndexedDB `objects` and `volumes` rows and of a part-store record. A bucket state record of another version or garbage is dropped and the bucket counted again. 1.0.0 data opens and is moved forward by itself in the background.
+**Format marks and records** — A filesystem store writes a format mark, `.cellar/format` in each bucket: a JSON map with the fields `v`, `born` and `minor`, and the fields a later build adds (the file system's own spec, `lib/src/format/specs/file_system/format_2_0.dart`, lists them). A store that 1.0.0 wrote has no mark, and 2.0.0 reads that as version 1. The encryption layer keeps its own state mark, and the part-store engine writes `.cellar/format` as its record. Every record keeps fields a later build adds: unknown fields are kept through a rewrite, as are unknown properties of the IndexedDB `objects` and `volumes` rows and of a part-store record. A bucket state record of another version or garbage is dropped and the bucket counted again. 1.0.0 data opens and is moved forward by itself in the background.
 
 ### Custom backends
 
-**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host volumes (`volumes`), move an object to another key as one step of its store, keeping the time it was written (`mover`, an `ObjectMover`), report the stored bytes of its objects (`storedBytes`), check conditions (`conditions`, a bool), count the commits of other instances (`otherWriters`), check one object's stored bytes against a checksum kept with it (`verifier`, an `ObjectVerifier`), hand out a platform-local handle of an object (`materializer`, an `ObjectMaterializer`), read or request the persistence of the storage its bytes live in (`persistence`, a `PersistencePermission`), remove the leftovers of dead work during a long run (`leftovers`, a `LeftoverSweeper`) and write the time an object ages from (`ageStamps`, an `AgeStamper`), clear the whole store including its reserved space (`clearer`, a `StoreClearer`), and take locks on keys that hold between instances of the store (`keyLocks`, a `KeyLocks`). Each field but `conditions` is the object to call, or null. A method of `StorageBackend` works on every backend; what a backend may lack is one of these fields, and a call that needs a missing one throws `CapabilityMissingError`. A backend that offers nothing extra answers `BackendCapabilities.none()`: every field `null` and `conditions` false. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: pass `null` for `volumes` unless your wrapper offers it itself, and the rest as the paragraphs below say, `inner.capabilities.<field>` only where they allow it. When cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
+**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host volumes (`volumes`), move an object to another key as one step of its store, keeping the time it was written (`mover`, an `ObjectMover`), report the stored bytes of its objects (`storedBytes`), check conditions (`conditions`, a bool), count the commits of other instances (`otherWriters`), check one object's stored bytes against a checksum kept with it (`verifier`, an `ObjectVerifier`), hand out a platform-local handle of an object (`materializer`, an `ObjectMaterializer`), read or request the persistence of the storage its bytes live in (`persistence`, a `PersistencePermission`), remove the leftovers of dead work during a long run (`leftovers`, a `LeftoverSweeper`) and write the time an object ages from (`ageStamps`, an `AgeStamper`), clear the whole store including its reserved space (`clearer`, a `StoreClearer`), and take locks on keys that hold between instances of the store (`keyLocks`, a `KeyLocks`). Each field but `conditions` is the object to call, or null. A method of `StorageBackend` works on every backend; what a backend may lack is one of these fields, and a call that needs a missing one throws `CapabilityMissingError`. A backend that offers nothing extra answers `BackendCapabilities.none()`: every field `null` and `conditions` false. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: pass `null` for `volumes` unless your wrapper offers it itself, and the rest as the paragraphs below say, `inner.capabilities.<field>` only where they allow it. When cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding. A subclass offers the inner backend's `conditions`, `leftovers` and `storeAccess`, and no longer offers its `clearer`, `ageStamps` or `keyLocks`: those are `null` until you override `capabilities`. Its `dispose()` leaves the inner backend to whoever built it.
+
+Each class in this part is `abstract` only so the sample compiles on its own: your class implements every other member of the interface, as before.
 
 Before:
 ```dart before:countingBackend
-class CountingBackend implements StorageBackend {
+abstract class CountingBackend implements StorageBackend {
   CountingBackend(this.inner);
   final StorageBackend inner;
   int writes = 0;
@@ -441,7 +442,7 @@ A backend that implements the interface itself adds the member:
 @override
 BackendCapabilities get capabilities => const BackendCapabilities.none();
 ```
-A wrapper that keeps its inner backend's capabilities, because it changes no byte a capability depends on:
+A wrapper that keeps its inner backend's capabilities, because it changes no byte a capability depends on. It passes `clearer: null`, as `ForwardingBackend` does:
 ```dart
 @override
 BackendCapabilities get capabilities => BackendCapabilities(
@@ -474,19 +475,18 @@ BackendCapabilities get capabilities => BackendCapabilities(
 
 Before:
 ```dart before:materializeBackend
-class MyFileBackend implements StorageBackend {
+abstract class MyFileBackend implements StorageBackend {
   @override
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,
     bool exclusive = false,
-  }) async => /* a file of the object */;
+  }) => throw UnimplementedError(); // your code makes the file
 
-  @override
-  BackendCapabilities get capabilities => const BackendCapabilities.none();
+  // ... every other method
 }
 
-class MyRemoteBackend implements StorageBackend {
+abstract class MyRemoteBackend implements StorageBackend {
   @override
   Future<MaterializedFile> materialize(
     String key, {
@@ -497,13 +497,13 @@ class MyRemoteBackend implements StorageBackend {
 ```
 After:
 ```dart after:materializeBackend
-class MyFileBackend implements StorageBackend, ObjectMaterializer {
+abstract class MyFileBackend implements StorageBackend, ObjectMaterializer {
   @override
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,
     bool privateCopy = false,
-  }) async => /* a file of the object */;
+  }) => throw UnimplementedError(); // your code makes the file
 
   @override
   BackendCapabilities get capabilities => BackendCapabilities(
@@ -523,7 +523,7 @@ class MyFileBackend implements StorageBackend, ObjectMaterializer {
   );
 }
 
-class MyRemoteBackend implements StorageBackend {
+abstract class MyRemoteBackend implements StorageBackend {
   // No materialize: the capability is absent, and a call that needs it
   // throws CapabilityMissingError.
   @override
@@ -537,45 +537,52 @@ class MyRemoteBackend implements StorageBackend {
 
 Before:
 ```dart before:conditions
-@override
-Future<void> delete(String key) => inner.delete(key);
+abstract class MyWrapper implements StorageBackend {
+  MyWrapper(this.inner);
+  final StorageBackend inner;
 
-@override
-Future<void> updateMetadata(
-  String key, {
-  String? contentType,
-  Map<String, String> metadata = const {},
-}) => inner.updateMetadata(key, contentType: contentType, metadata: metadata);
+  @override
+  Future<void> delete(String key) => inner.delete(key);
+
+  @override
+  Future<void> updateMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+  }) => inner.updateMetadata(key, contentType: contentType, metadata: metadata);
+}
 ```
 After, for a backend that has no conditions:
 ```dart after:conditions
-@override
-Future<void> delete(String key, {String? ifMatch}) async {
-  if (ifMatch != null) {
-    throw CapabilityMissingError(
-      key: key,
-      capability: 'conditions',
-      backend: runtimeType.toString(),
-    );
+abstract class MyBackend implements StorageBackend {
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    if (ifMatch != null) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'conditions',
+        backend: runtimeType.toString(),
+      );
+    }
+    // ... delete as before
   }
-  // ... delete as before
-}
 
-@override
-Future<void> replaceMetadata(
-  String key, {
-  String? contentType,
-  Map<String, String> metadata = const {},
-  String? ifMatch,
-}) async {
-  if (ifMatch != null) {
-    throw CapabilityMissingError(
-      key: key,
-      capability: 'conditions',
-      backend: runtimeType.toString(),
-    );
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) async {
+    if (ifMatch != null) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'conditions',
+        backend: runtimeType.toString(),
+      );
+    }
+    // ... change as before
   }
-  // ... change as before
 }
 ```
 and in `write` and `writeStream`, the same throw when `options.ifAbsent || options.ifMatch != null`. A wrapper forwards `ifMatch: ifMatch` in both calls.
@@ -651,7 +658,12 @@ await cellar.runLifecycle(bucket: 'image_cache');
 Before:
 ```dart before:enforceOnWrite
 await cellar.write(key, bytes);
-if (await cellar.totalSize('') > limit) await cellar.shrinkTo(limit);
+var total = await cellar.totalSize('');
+for (final item in await cellar.list('')) {
+  if (total <= limit) break;
+  await cellar.delete(item.key);
+  total -= item.size;
+}
 ```
 After:
 ```dart after:enforceOnWrite
@@ -720,6 +732,34 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 - **The metadata file of an object with no metadata.** Every object on the filesystem now has a metadata file, even one with no metadata, and a clear of metadata writes it again rather than removing it. A 1.0.0 object gains its file at its next write. Its reads and its metadata are the same.
 - **The etag.** On the filesystem an etag is an opaque token of `r` and 32 lowercase hex digits, written with every commit. 1.0.0 had no etag; an object it wrote has one in a time form until its next write. Compare etags for equality only.
 
+**The etag does not move by itself.** An etag changes only when one of your own calls changes the object's bytes, content type or metadata. Work that cellar does by itself, such as moving an object during an upgrade, never changes it, and an upgrade of an old store keeps every etag. Equal etags mean an equal object; two etags that differ may still be one object written twice. Two `ObjectInfo` are equal only when every field is equal, the etag included.
+
+**A backup tool must keep file times exactly.** The `modified` time of an object is compared exactly, to the microsecond. A backup tool that does not keep file times to the microsecond resets the etags and the checksum proof of what it restores. The objects read as before.
+
+**Events mean "may have changed".** An event from `changes` means the key or prefix may have changed. A call that failed can still announce, so read the key again.
+
+**Callbacks that only hear cannot fail cellar's work.** A callback that only hears (`onNotice`, `onEvictionError`, `onEvicted`, `onProgress`) can no longer fail cellar's work: what it throws goes to the zone's error handler. Do not await a call of the same cellar inside `canEvict` or `trustedNow`. A `canEvict` that throws or takes more than three seconds keeps that object and is reported.
+
+**Moves keep the age.** A move into another bucket keeps the object's age.
+
+**Two streamed writes of one encrypted key** no longer wait for each other; the one that ends last wins, as on an unencrypted bucket. A `delete` no longer waits for a write in progress.
+
+**`dispose` waits for the calls in flight.** `dispose()` completes after the calls that were running have ended, and waits up to five seconds for a write in progress. While it runs, the cellar is closed: calls throw `StateError`. Cancel or finish a `readStream` before you await it.
+
+**Whether an object is encrypted is decided by its record**, never by its first bytes.
+
+**Enums can grow.** A minor version may add a value to an enum. Give every `switch` over one a `default` branch.
+
+**Among objects of equal age no order is promised** for an eviction pass, and an object's age counts from the moment its write was called, not from its commit.
+
+**A prefix delete keeps volumes.** `deletePrefix`, the empty prefix included, deletes objects only. Volumes under the prefix and everything in the reserved space stay where they are; `volumes.delete` removes a volume. `Cellar.clearBucket` and `Lifecycle.clearOnOpen` clear the whole store through `BackendCapabilities.clearer` (`StoreClearer.clear()`), which removes every object and the whole reserved space, strangers included, leaving a store a fresh open treats as new. On a backend without `clearer`, a clear removes the objects and the known volumes and leaves the rest of the reserved space as it is.
+
+**A handle keeps its bytes.** A delete or a write of the key does not wait for a program that reads the handle, and the handle keeps the bytes it had.
+
+**`clear` returns.** `clear` returns in bounded time. When it returns, every object and every volume's entry is gone.
+
+**`cellar.crc32`** in a 1.0.0 object's metadata is kept as your own metadata. Earlier 2.0 pre-releases removed it.
+
 ### Files on disk
 
 This section is about native platforms. On web nothing here applies: IndexedDB always kept `aA` and `aa` apart.
@@ -732,7 +772,7 @@ In 1.0.0 the path of an object's file was its key. macOS, Windows and Android's 
 
 Before:
 ```dart before:filesOnDisk
-nativeLib.open('${roots.persistent}/my_app/default/Photos/IMG_1.JPG');
+nativeLib.open('${roots.support}/my_app/default/Photos/IMG_1.JPG');
 ```
 After:
 ```dart after:filesOnDisk
@@ -746,11 +786,11 @@ await photo.dispose();
 
 **A key that ends in a dot, on Windows.** Windows drops the dots at the end of a file name, so 1.0.0 kept the object `v1.` in a file named `v1` and listed it as `v1`. An object with a content type or metadata is listed as `v1.` after the upgrade, since its metadata file still holds the full name; read it by that key, not by `v1`. An object with neither stays `v1`, as 1.0.0 listed it. The same goes for a folder in a key: `Mr./photo` stays `Mr/photo`. When in doubt, list the bucket and read by the keys you get.
 
-**1.0.0 does not find these objects afterwards.** Going back to 1.0.0 is not supported. If a 1.0.0 build opens the store anyway, it does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one. Never run both versions on one store at the same time.
+**1.0.0 does not find these objects afterwards.** See [Going back to 1.0.0](#going-back-to-100). If a 1.0.0 build opens the store anyway, it does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one. Never run both versions on one store at the same time.
 
 ### Backends, leftovers and your own folder
 
-**`Cellar.atPath`** — It is removed. Build a `FileSystemBackend` per bucket under your folder and pass the map to `Cellar.withBackends`, which now takes `onNotice` and leaves the backends to you to dispose. For an encrypted bucket, wrap its backend in an `EncryptedBackend` with a `plaintextMaterializer` of your own.
+**`Cellar.atPath`** — It is removed. In 1.0.0 the folder held one folder per partition, and the `name:` you gave was not part of any path. The default partition was in `<folder>/default`, so a 1.0.0 store opened with `Cellar.atPath(folder, name: 'exports')` is the folder `<folder>/default`. Build a `FileSystemBackend` for each partition, at `<folder>/<partition>`, and pass the map to `Cellar.withBackends`. If you had other partitions, map each one the same way: `image_cache` was `<folder>/image_cache`. Then `Cellar.withBackends` leaves the backends to you: dispose the cellar first, then each backend you built. For an encrypted bucket, wrap its backend in an `EncryptedBackend` with a `plaintextMaterializer` of your own.
 
 Before:
 ```dart before:atPath
@@ -762,15 +802,14 @@ final cellar = Cellar.atPath(
 After:
 ```dart after:atPath
 final backends = {
-  'exports': FileSystemBackend('/var/lib/my_service/data/exports'),
+  'default': FileSystemBackend('/var/lib/my_service/data/default'),
 };
 final cellar = Cellar.withBackends(
   backends,
-  defaultBucket: 'exports',
-  onNotice: myNotice,
+  defaultBucket: 'default',
 );
 await cellar.open();
-// Dispose the backends yourself when you are done.
+// When you are done: await cellar.dispose(); then dispose each backend.
 ```
 
 **`sweepTombstones`** — It is gone from `FileSystemBackend`. A backend runs its open sweep and applies its backup setting at its first operation by itself, and offers the sweep during a long run as `capabilities.leftovers`, a `LeftoverSweeper` with `sweep()`; `Cellar` calls it beside a use, at most once an hour. Replace `backend.sweepTombstones()` with `backend.capabilities.leftovers!.sweep()`. On a store with no file locks, the opening step removes every other instance's leftovers and a run sweep removes none; with file locks, a leftover goes only when its owner's lock or its key's stripe lock is free.
@@ -779,7 +818,7 @@ await cellar.open();
 
 ### Other renames
 
-`StorageBackend.list` is gone. `listPage` takes `withInfo`; when it is true each entry's `info` is what `head` answers for the object. A backend of your own deletes `list` and fills `info` with `fillInfo(page, head)`, or in its own pass when it has the information at hand. `Cellar.list` and `StorageScope.list` keep their names and their results, and a corrupt encrypted object is listed with its stored size, as `head` names the corruption.
+`StorageBackend.list` is gone, and so are `FileSystemBackend.list`, `FileSystemBackend.updateMetadata`, `EncryptedBackend.list` and `EncryptedBackend.updateMetadata`: use `listPage` and `replaceMetadata` on them. `listPage` takes `withInfo`; when it is true each entry's `info` is what `head` answers for the object. A backend of your own deletes `list` and fills `info` with `fillInfo(page, head)`, or in its own pass when it has the information at hand. `Cellar.list` and `StorageScope.list` keep their names and their results, and a corrupt encrypted object is listed with its stored size, as `head` names the corruption.
 
 Each name below has a new spelling and the same behaviour, unless the entry says otherwise. The analyzer finds every use.
 
@@ -849,26 +888,26 @@ final stored = scope.backendKey('photos/a');
 final storedPrefix = scope.backendPrefix('photos/');
 ```
 
-**`BucketConfig(osBackup:)`** — The argument is `excludeFromBackup`, and it is inverted: `true` keeps the bucket out of the system's backup, and the default is `false`. On a system that cannot leave a folder out, `onNotice` says so once.
+**`BucketConfig(osBackup:)`** — `PartitionConfig` is `BucketConfig`, and its `osBackup` argument is `excludeFromBackup`, which is inverted: `true` keeps the bucket out of the system's backup, and the default is `false`. On a system that cannot leave a folder out, `onNotice` says so once. An exclusion that is already on the folder when you open with `true` becomes cellar's, and a later `false` takes it off. One that cellar has only met at opens with `false` is never touched. If 1.0.0 excluded a bucket from backup and you want it backed up now, open it with `excludeFromBackup: true` first, then with `false`.
 
 Before:
 ```dart before:osBackup
-BucketConfig(osBackup: false)
+PartitionConfig(osBackup: false);
 ```
 After:
 ```dart after:osBackup
-BucketConfig(excludeFromBackup: true)
+BucketConfig(excludeFromBackup: true);
 ```
 
 **`StorageRoots(support:, cache:)`** — The arguments are `persistent:` and `purgeable:`, and `noBackup:` is new and optional: a folder the system's backup skips, used by a bucket with `excludeFromBackup: true` where no flag can do it.
 
 Before:
 ```dart before:storageRoots
-StorageRoots(support: '/var/lib/my_app', cache: '/var/cache/my_app')
+StorageRoots(support: '/var/lib/my_app', cache: '/var/cache/my_app');
 ```
 After:
 ```dart after:storageRoots
-StorageRoots(persistent: '/var/lib/my_app', purgeable: '/var/cache/my_app')
+StorageRoots(persistent: '/var/lib/my_app', purgeable: '/var/cache/my_app');
 ```
 
 **`Lifecycle.osManaged`** — The argument is `purgeable`. It says which folder holds the bucket: `StorageRoots.purgeable` when true, `StorageRoots.persistent` when false. What the system does with its cache folder is the platform's.
@@ -890,6 +929,17 @@ final web = IndexedDbBackend(dbName: 'my_app_main');
 ```
 After:
 ```dart after:dbName
+final web = IndexedDbBackend(databaseName: 'my_app_main');
+```
+
+**`IndexedDbBackend(chunkSize:)`** — The argument is removed. Drop it: a store written with any chunk size opens and is upgraded.
+
+Before:
+```dart before:chunkSize
+final web = IndexedDbBackend(dbName: 'my_app_main', chunkSize: 1024 * 1024);
+```
+After:
+```dart after:chunkSize
 final web = IndexedDbBackend(databaseName: 'my_app_main');
 ```
 
@@ -916,6 +966,19 @@ final handle = MaterializedFile(
 await handle.dispose();
 await cellar.dispose();
 ```
+
+### Going back to 1.0.0
+
+Going back is not supported. A 1.0.0 build can open a store that 2.0.0 has written, but it gets some things wrong:
+
+- On the filesystem and on web there is no way back after the first open of 2.0.0. Ship every process and tab on 2.0.0 together.
+- A 1.0.0 build does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one.
+- A 1.0.0 build reads an encrypted object that 2.0.0 wrote as its stored bytes, with the stored size, and throws nothing. What the 1.0.0 build then writes, 2.0.0 hands out as stored bytes.
+- A 1.0.0 build that reads an object that 2.0.0 moved sees `cellar.carriedEtag` in its metadata.
+- On web, a 1.0.0 build cannot open a database that 2.0.0 has upgraded: it fails with a version error.
+- Never run both versions on one store at the same time.
+
+To go back, keep a copy of each store folder, or of the browser's database, taken before the first open of 2.0.0. Put that copy back, and run only the 1.0.0 build on it. Anything written to the store since the first open is lost with the copy.
 
 ### Renamed in 2.0.0
 
