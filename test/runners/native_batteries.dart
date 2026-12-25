@@ -101,7 +101,6 @@ import '../format/record_build_battery.dart';
 import '../format/store_validator_battery.dart';
 import '../harness/damageable_store.dart';
 import '../harness/checksum_stacks.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/key_length_stacks.dart';
 import '../harness/part_stacks.dart';
@@ -110,6 +109,7 @@ import '../harness/shuffled_walk_backend.dart';
 import '../harness/volatile_file_system.dart';
 import '../platform/native/compat_driver_native.dart';
 import '../harness/forwarding_part_store.dart';
+import '../harness/test_encryption.dart';
 
 void registerNativeBatteries() {
   runPureKeyLengthBatteries();
@@ -122,10 +122,8 @@ void registerNativeBatteries() {
   runKeyLengthBattery(
     'EncryptedBackend over FileSystemBackend',
     () async => keyLengthStackOf(
-      EncryptedBackend(
-        inner: fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('key-length-key'),
+      encryptedOver(
+        fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
       ),
     ),
   );
@@ -149,7 +147,7 @@ void registerNativeBatteries() {
   }
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
-    create: () => damageableEncrypted(InMemoryBackend(), 'conformance-key'),
+    create: () => damageableEncrypted(InMemoryBackend()),
   );
 
   // ── What each stack declares, and what a scope does without it ──
@@ -172,11 +170,7 @@ void registerNativeBatteries() {
   );
   runCapabilityLaw(
     'EncryptedBackend over InMemory',
-    () => EncryptedBackend(
-      inner: InMemoryBackend(),
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('conformance-key'),
-    ),
+    () => encryptedOver(InMemoryBackend()),
     offers: {'mover', 'storedBytes', 'conditions', 'encryption', 'ageStamps'},
   );
 
@@ -291,11 +285,7 @@ void registerNativeBatteries() {
   late InMemoryBackend encryptedJumpMemory;
   runJumpBattery(
     'EncryptedBackend over InMemory',
-    () => EncryptedBackend(
-      inner: encryptedJumpMemory = InMemoryBackend(),
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('jump-key'),
-    ),
+    () => encryptedOver(encryptedJumpMemory = InMemoryBackend()),
     closeInner: () => encryptedJumpMemory.dispose(),
   );
   runAskLawBattery();
@@ -311,10 +301,8 @@ void registerNativeBatteries() {
   );
   runWalkBattery(
     'EncryptedBackend over FileSystemBackend',
-    () => EncryptedBackend(
-      inner: fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('walk-key'),
+    () => encryptedOver(
+      fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
     ),
   );
   runListContractBattery();
@@ -396,11 +384,7 @@ void registerNativeBatteries() {
   runConditionsBattery(
     'EncryptedBackend over InMemory',
     () => ConditionsStack(
-      stack: EncryptedBackend(
-        inner: InMemoryBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('conditions-key'),
-      ),
+      stack: encryptedOver(InMemoryBackend()),
       files: null,
       dispose: null,
     ),
@@ -409,11 +393,7 @@ void registerNativeBatteries() {
   runConditionsBattery(
     'EncryptedBackend over InMemory without conditions',
     () => ConditionsStack(
-      stack: EncryptedBackend(
-        inner: InMemoryBackend(conditions: false),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('conditions-key'),
-      ),
+      stack: encryptedOver(InMemoryBackend(conditions: false)),
       files: null,
       dispose: null,
     ),
@@ -463,11 +443,7 @@ void registerNativeBatteries() {
   );
   runBulkOverlapBattery(
     'EncryptedBackend over InMemoryBackend',
-    () => EncryptedBackend(
-      inner: InMemoryBackend(),
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('k'),
-    ),
+    () => encryptedOver(InMemoryBackend()),
   );
   runMovePrefixBattery(
     'PartStoreBackend over MemoryPartStore',
