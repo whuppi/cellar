@@ -41,16 +41,20 @@ final class ObjectReads {
     _context.checkNotDisposed();
     if (ready != null) await ready;
     final file = _paths.file(key);
-    await _opening.reading(key, () async {
+    Future<void> look() async {
       if (await _context.os.fileExists(file)) return;
       await _gate.checkEpoch();
       throw ObjectNotFoundError(key);
-    });
+    }
+
+    // The body is opened after this look, so it can be gone by then: an open
+    // that fails looks again.
+    await _opening.reading(key, look);
     final kept = _context.verifyReads
         ? await _opening.reading(key, () => _keptCrc(file))
         : null;
     if (kept == null) {
-      yield* _failures.stream(key, _context.os.openRead(file));
+      yield* _failures.stream(key, _context.os.openRead(file), onUnread: look);
       return;
     }
     // The bytes go to the caller as they are read; the check comes when the
@@ -59,6 +63,7 @@ final class ObjectReads {
     await for (final chunk in _failures.stream(
       key,
       _context.os.openRead(file),
+      onUnread: look,
     )) {
       crc.add(chunk);
       yield chunk;
