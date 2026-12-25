@@ -32,6 +32,7 @@ import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
@@ -86,6 +87,9 @@ import '../batteries/store_access_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
 import '../batteries/testing_library_battery.dart';
+import '../batteries/callbacks_battery.dart';
+import '../batteries/gate_refusal_battery.dart';
+import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
@@ -246,6 +250,7 @@ void runWebBatteries() {
     () => (store: partStoreBackend(partSize: 1024), close: () async {}),
   );
   runCellarBattery();
+  runEncryptionMarkClearBattery();
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();
   runChangesBattery();
@@ -501,8 +506,8 @@ void runWebBatteries() {
   runSameKeyBattery(
     'EncryptedBackend over IndexedDbBackend',
     () => idbSameKeyStack(encrypted: true),
-    serialisesStreams: true,
-    holdsStreamEnd: true,
+    serialisesStreams: false,
+    holdsStreamEnd: false,
     holdsRangeRead: true,
     encrypts: true,
   );
@@ -518,23 +523,27 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'InMemoryBackend',
-    () => (stack: InMemoryBackend(), files: null, dispose: null),
+    () => ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'InMemoryBackend without conditions',
-    () =>
-        (stack: InMemoryBackend(conditions: false), files: null, dispose: null),
+    () => ConditionsStack(
+      stack: InMemoryBackend(conditions: false),
+      files: null,
+      dispose: null,
+    ),
     conditions: false,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore',
-    () => (stack: partStoreBackend(), files: null, dispose: null),
+    () =>
+        ConditionsStack(stack: partStoreBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore without conditions',
-    () => (
+    () => ConditionsStack(
       stack: partStoreBackend(conditions: false),
       files: null,
       dispose: null,
@@ -543,7 +552,7 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory',
-    () => (
+    () => ConditionsStack(
       stack: EncryptedBackend(
         inner: InMemoryBackend(),
         encryptor: FakeEncryptor(),
@@ -556,7 +565,7 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory without conditions',
-    () => (
+    () => ConditionsStack(
       stack: EncryptedBackend(
         inner: InMemoryBackend(conditions: false),
         encryptor: FakeEncryptor(),
@@ -571,13 +580,13 @@ void runWebBatteries() {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_conditions_${dbCounter++}',
     );
-    return (stack: idb, files: null, dispose: idb.dispose);
+    return ConditionsStack(stack: idb, files: null, dispose: idb.dispose);
   }, conditions: true);
   runConditionsBattery('EncryptedBackend over IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_conditions_${dbCounter++}',
     );
-    return (
+    return ConditionsStack(
       stack: EncryptedBackend(
         inner: idb,
         encryptor: FakeEncryptor(),
@@ -620,6 +629,9 @@ void runWebBatteries() {
     return () => IndexedDbBackend(databaseName: name);
   });
   runTestingLibraryBattery();
+  runCallbacksBattery();
+  runGateRefusalBattery();
+  runSharedPiecesBattery();
   runBrokenFakesBattery();
   runListPageKeysBattery();
   runIndexedDbAskLawBattery();

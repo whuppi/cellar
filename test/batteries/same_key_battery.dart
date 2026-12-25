@@ -78,7 +78,7 @@ void runSameKeyBattery(
       timeFactor: kitTimeFactor,
       create: () async {
         final built = await create();
-        return (
+        return SameKeyStack(
           stack: built.backend,
           checkResidue: built.checkResidue,
           dispose: null,

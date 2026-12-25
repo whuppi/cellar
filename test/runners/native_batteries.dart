@@ -33,6 +33,7 @@ import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
@@ -69,6 +70,8 @@ import '../batteries/store_access_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
 import '../batteries/testing_library_battery.dart';
+import '../batteries/gate_refusal_battery.dart';
+import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
@@ -162,6 +165,8 @@ void registerNativeBatteries() {
 
   // ── The feature batteries ──
   runTestingLibraryBattery();
+  runGateRefusalBattery();
+  runSharedPiecesBattery();
   runBrokenFakesBattery();
   runListPageKeysBattery();
   runFakeTimeBattery();
@@ -232,6 +237,7 @@ void registerNativeBatteries() {
     () => (store: partStoreBackend(partSize: 1024), close: () async {}),
   );
   runCellarBattery();
+  runEncryptionMarkClearBattery();
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();
   runChangesBattery();
@@ -300,23 +306,27 @@ void registerNativeBatteries() {
   });
   runConditionsBattery(
     'InMemoryBackend',
-    () => (stack: InMemoryBackend(), files: null, dispose: null),
+    () => ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'InMemoryBackend without conditions',
-    () =>
-        (stack: InMemoryBackend(conditions: false), files: null, dispose: null),
+    () => ConditionsStack(
+      stack: InMemoryBackend(conditions: false),
+      files: null,
+      dispose: null,
+    ),
     conditions: false,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore',
-    () => (stack: partStoreBackend(), files: null, dispose: null),
+    () =>
+        ConditionsStack(stack: partStoreBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore without conditions',
-    () => (
+    () => ConditionsStack(
       stack: partStoreBackend(conditions: false),
       files: null,
       dispose: null,
@@ -325,7 +335,7 @@ void registerNativeBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory',
-    () => (
+    () => ConditionsStack(
       stack: EncryptedBackend(
         inner: InMemoryBackend(),
         encryptor: FakeEncryptor(),
@@ -338,7 +348,7 @@ void registerNativeBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory without conditions',
-    () => (
+    () => ConditionsStack(
       stack: EncryptedBackend(
         inner: InMemoryBackend(conditions: false),
         encryptor: FakeEncryptor(),

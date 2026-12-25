@@ -651,7 +651,7 @@ void runChunkRemovalBattery() {
             () => ChunkedBackendUpgrade(oldStore: old, current: current),
             zoneValues: {walkGateKey: held.future},
           );
-          return (
+          return SameKeyStack(
             stack: up,
             checkResidue: null,
             dispose: () async {

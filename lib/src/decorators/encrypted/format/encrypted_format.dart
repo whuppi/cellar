@@ -17,6 +17,7 @@ import 'package:cellar/src/contract/errors.dart'
     show
         CorruptedMetadataError,
         IncompatibleStoreError,
+        PreconditionFailedError,
         StorageError,
         WriteError;
 import 'package:cellar/src/contract/storage_backend.dart';
@@ -198,7 +199,63 @@ Future<void> writeEncryptedFormatMark(
     // waits for it, so a write that fails throws. Otherwise the rung is
     // idempotent and runs again at the next open, and this open is still usable.
     if (!mustLand) return;
-    if (error is WriteError) Error.throwWithStackTrace(error, stack);
+    if (error is WriteError || error is PreconditionFailedError) {
+      Error.throwWithStackTrace(error, stack);
+    }
     throw WriteError(encryptedStateKey, cause: error);
   }
 }
+
+/// Writes the mark that the owing instance's [owed] facts and the [found] mark
+/// merge into, when the two differ: `born` the lower, `minor` the highest of the
+/// two and this build's, `writer` and `reader` the higher of each pair, and the
+/// unknown fields of both, [found]'s winning where both have a name. Answers
+/// whether it wrote. The write is conditional on [found]'s etag, so a
+/// [PreconditionFailedError] says the mark changed since it was read.
+Future<bool> writeMergedFormatMark(
+  StorageBackend inner, {
+  required EncryptedFormatMark found,
+  EncryptedFormatMark? owed,
+  required int buildMinor,
+}) async {
+  final writer = _higher(found.writer, owed?.writer);
+  final reader = _higher(found.reader, owed?.reader);
+  final born = owed == null || found.born <= owed.born ? found.born : owed.born;
+  var minor = found.minor > buildMinor ? found.minor : buildMinor;
+  if (owed != null && owed.minor > minor) minor = owed.minor;
+  final merged = <String, Object?>{
+    ...?owed?.carried.fields,
+    ...found.carried.fields,
+    _versionField: encryptedStoreVersion,
+    _bornField: born,
+    _minorField: minor,
+    if (writer != null) writerField: writer,
+    if (reader != null) readerField: reader,
+  };
+  final current = <String, Object?>{
+    ...found.carried.fields,
+    _versionField: found.version,
+    _bornField: found.born,
+    _minorField: found.minor,
+    if (found.writer != null) writerField: found.writer,
+    if (found.reader != null) readerField: found.reader,
+  };
+  if (_canonical(merged) == _canonical(current)) return false;
+  await inner.write(
+    encryptedStateKey,
+    Uint8List.fromList(utf8.encode(jsonEncode(merged))),
+    WriteOptions(
+      encrypt: false,
+      ifMatch: inner.capabilities.conditions ? found.etag : null,
+    ),
+  );
+  return true;
+}
+
+int? _higher(int? a, int? b) => a == null ? b : (b == null || a >= b ? a : b);
+
+/// [fields] as JSON with its names in order, so two maps of the same fields
+/// compare equal whatever order they were built in.
+String _canonical(Map<String, Object?> fields) => jsonEncode({
+  for (final name in fields.keys.toList()..sort()) name: fields[name],
+});

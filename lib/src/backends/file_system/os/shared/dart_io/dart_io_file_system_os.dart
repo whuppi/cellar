@@ -115,6 +115,10 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   @override
   bool isFolderInUse(FileSystemException error) => false;
 
+  /// `dart:io` names a missing file or folder with [PathNotFoundException].
+  @override
+  bool isAbsent(FileSystemException error) => error is PathNotFoundException;
+
   /// Removes the tombstones a delete left under [baseDir] on any system: a file
   /// held open at its delete is renamed to a tombstone, and removed here once
   /// the holder lets go.

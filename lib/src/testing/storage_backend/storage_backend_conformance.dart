@@ -5,6 +5,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/report.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
+import 'package:cellar/src/testing/storage_backend/capabilities_law.dart';
 import 'package:cellar/src/testing/storage_backend/copy_law.dart';
 import 'package:cellar/src/testing/storage_backend/dispose_law.dart';
 import 'package:cellar/src/testing/storage_backend/key_shape_law.dart';
@@ -90,4 +91,5 @@ void storageBackendChecks(Suite s, FutureOr<StorageBackend> Function() create) {
   disposeLaw(s, () => backend);
   letterCaseLaw(s, () => backend);
   specialNamesLaw(s, () => backend);
+  capabilitiesLaw(s, () => backend);
 }

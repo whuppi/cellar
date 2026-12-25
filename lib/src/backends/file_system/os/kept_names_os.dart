@@ -490,6 +490,9 @@ final class KeptNamesOs implements FileSystemOs {
   bool isPathTooLong(FileSystemException error) => _inner.isPathTooLong(error);
 
   @override
+  bool isAbsent(FileSystemException error) => _inner.isAbsent(error);
+
+  @override
   Future<bool> sameFile(String pathA, String pathB) async =>
       _inner.sameFile(await _found(pathA), await _found(pathB));
 

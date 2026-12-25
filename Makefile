@@ -285,7 +285,9 @@ test-guards: words-guard
 	    test/platform/web/*) \
 	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
 	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart && bad="$$bad$$f (web-only battery in native file system runner)\n"; \
-	      grep -q "$$rel" test/runners/web_batteries.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
+	      grep -q "$$rel" test/runners/web_batteries.dart \
+	        || grep -q "$$rel" test/runners/web_no_blob_put_runner_test.dart \
+	        || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	    test/platform/native/*) \
 	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart || bad="$$bad$$f (missing from native file system runner)\n"; \
 	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \

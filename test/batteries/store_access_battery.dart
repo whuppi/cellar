@@ -183,7 +183,9 @@ final class _ReportingBackend extends ForwardingBackend {
   final StoreAccessReporter _reporter;
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: inner.capabilities.volumes,
     mover: inner.capabilities.mover,
     storedBytes: inner.capabilities.storedBytes,

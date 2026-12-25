@@ -14,14 +14,11 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
 import 'package:cellar/src/contract/capabilities/volume_host.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/volume.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
-
-/// What a copy reads of a tree: its files with their
-/// facts, and its folders, each by its path below the tree.
-typedef _TreeFacts = ({Map<String, FileFacts> files, Set<String> folders});
 
 /// The volumes a [VolumeFolders] hosts. A host of its own, not the backend
 /// itself, since the backend's `delete` is an object's.
@@ -415,7 +412,7 @@ final class VolumeFolders {
   /// can change a file after the second look. The folder is left in place
   /// on every other failure for [_discardStaging] by the caller.
   Future<String> _stage(String key, String source, VolumeFolders dest) async {
-    final before = await _treeFacts(source);
+    final before = await volumeTreeFacts(_context, source);
     await dest._owners.take();
     final staging = '${dest._paths.stagingFolder}/${dest._owners.tempName()}';
     final fill = await dest._gate.mayFill();
@@ -449,8 +446,8 @@ final class VolumeFolders {
           folders.add(path);
         }
       }
-      final after = await _treeFacts(source);
-      if (!_sameFacts(before, after)) {
+      final after = await volumeTreeFacts(_context, source);
+      if (!sameVolumeTreeFacts(before, after)) {
         // A folder that is gone was deleted meanwhile, which is no engine's
         // write.
         if (!await _context.os.folderExists(source)) {
@@ -478,53 +475,6 @@ final class VolumeFolders {
       }
       Error.throwWithStackTrace(error, stack);
     }
-  }
-
-  /// The size and modification time of every file under [folder], and every
-  /// folder below it, by path below it. A folder that is gone by the time it is
-  /// listed has none. Folders count: an empty one is a volume's incarnation or
-  /// a key's folder, which a copy must not lose.
-  Future<_TreeFacts> _treeFacts(String folder) async {
-    final root = folder;
-    final files = <String, FileFacts>{};
-    final folders = <String>{};
-    try {
-      await for (final entry in _context.os.listFolder(
-        folder,
-        recursive: true,
-      )) {
-        final below = entry.path.substring(root.length);
-        if (!entry.isFile) {
-          folders.add(below);
-          continue;
-        }
-        final stat = await _context.os.statFile(entry.path);
-        if (stat != null) files[below] = stat;
-      }
-    } on FileSystemException catch (error, stack) {
-      if (!await _context.os.folderExists(folder)) {
-        return (files: <String, FileFacts>{}, folders: <String>{});
-      }
-      Error.throwWithStackTrace(error, stack);
-    }
-    return (files: files, folders: folders);
-  }
-
-  bool _sameFacts(_TreeFacts a, _TreeFacts b) {
-    if (a.folders.length != b.folders.length ||
-        !a.folders.containsAll(b.folders)) {
-      return false;
-    }
-    if (a.files.length != b.files.length) return false;
-    for (final MapEntry(:key, :value) in a.files.entries) {
-      final other = b.files[key];
-      if (other == null ||
-          other.size != value.size ||
-          other.modified != value.modified) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /// Renames the staged folder [staging] into place as the new incarnation of

@@ -15,7 +15,6 @@ import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
-import 'encryption_mark_clear_battery.dart';
 
 void runCellarBattery() {
   _facade();
@@ -23,7 +22,6 @@ void runCellarBattery() {
   _lifecycleConfig();
   _lifecycleEviction();
   _encryptedClear();
-  runEncryptionMarkClearBattery();
 }
 
 /// Test helper: construct + open an in-memory Cellar in one await.

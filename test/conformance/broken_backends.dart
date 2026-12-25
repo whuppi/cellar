@@ -24,6 +24,13 @@ enum Fault {
   /// A ranged read longer than the object throws instead of clamping.
   rangeNoClamp,
 
+  /// A range that starts at or past the end answers the object's last bytes
+  /// instead of none.
+  rangePastEndAnswers,
+
+  /// The capabilities value is a new object on every read.
+  capabilitiesRebuilt,
+
   /// A read of a missing key returns no bytes instead of throwing.
   missingReadsEmpty,
 
@@ -453,8 +460,13 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
 
   // ── the StorageBackend contract ─────────────────────────────────────
 
+  late final BackendCapabilities _offered = _capabilitiesOf();
+
   @override
-  BackendCapabilities get capabilities {
+  BackendCapabilities get capabilities =>
+      fault == Fault.capabilitiesRebuilt ? _capabilitiesOf() : _offered;
+
+  BackendCapabilities _capabilitiesOf() {
     final real = _memory.capabilities;
     final mover = real.mover;
     return BackendCapabilities(
@@ -891,6 +903,13 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     checkNotDisposed();
     key = _stored(key);
     switch (fault) {
+      case Fault.rangePastEndAnswers:
+        final whole = await _memory.read(key);
+        if (start < whole.length) {
+          return _memory.readRange(key, start: start, length: length);
+        }
+        final tail = whole.length > length ? whole.length - length : 0;
+        return Uint8List.fromList(whole.sublist(tail));
       case Fault.missingReadsEmpty:
         if (!await _memory.exists(key)) return Uint8List(0);
         return _memory.readRange(key, start: start, length: length);
