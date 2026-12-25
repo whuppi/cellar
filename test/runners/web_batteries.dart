@@ -635,6 +635,18 @@ void runWebBatteries() {
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_move_prefix_${dbCounter++}'),
   );
+  runBulkOverlapBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_overlap_${dbCounter++}'),
+  );
+  runBulkOverlapBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () => EncryptedBackend(
+      inner: IndexedDbBackend(databaseName: 'cellar_overlap_${dbCounter++}'),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('k'),
+    ),
+  );
   runLegacyPairBattery('IndexedDbBackend', () {
     final name = 'cellar_legacy_${dbCounter++}';
     final backend = IndexedDbBackend(databaseName: name);

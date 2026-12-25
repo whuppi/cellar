@@ -3072,10 +3072,12 @@ rev, `lastModified`, bytes, metadata or stored-bytes reports; a backend that
 offers no `ageStamps` keeps none and ages by `lastModified`. With a
 `trustedNow`, a write is stamped with the source's latest answer plus the
 monotonic time since it came, or gets no stamp when the source has not
-answered in this run; a pass that has an answer T stamps an object with no
+answered in this run; a pass that hears an answer T stamps an object with no
 stamp, or with a stamp later than T, with T and keeps it in that pass; a stamp
 written while the cellar had no `trustedNow` is believed as it is; a pass
-with no answer leaves such an object alone; and `lastModified` is never read
+that hears no answer leaves such an object alone, even when it believes an
+earlier answer, since a stamp must never be earlier than the write; it still ages
+the objects whose stamp is not later than the time it believes; and `lastModified` is never read
 for age. Without a trusted source the
 bucket's record keeps `believed`, the highest time any pass has used as
 `deletionNow`; a write is stamped with the later of the device's clock
