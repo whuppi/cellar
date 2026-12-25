@@ -9,7 +9,6 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/store_access.dart';
 import 'package:cellar/src/contract/write_options.dart';
-import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_ladder.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
@@ -20,6 +19,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_view.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_writes.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:meta/meta.dart';
 
 /// The chunk owner's engine and public decorator: it serves and drains the
