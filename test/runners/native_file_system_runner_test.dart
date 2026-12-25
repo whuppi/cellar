@@ -34,6 +34,7 @@ import '../platform/native/file_system_clear_crash_battery.dart';
 import '../platform/native/file_system_names_etag_battery.dart';
 import '../platform/native/file_system_move_time_battery.dart';
 import '../platform/native/file_system_refused_sweep_battery.dart';
+import '../platform/native/file_system_sweep_permission_battery.dart';
 import '../platform/native/file_system_lost_owner_battery.dart';
 import '../platform/native/file_system_copy_battery.dart';
 import '../platform/native/file_system_materialize_name_battery.dart';
@@ -143,6 +144,7 @@ void main() {
   registerFileSystemNamesEtagTests();
   registerFileSystemMoveTimeTests();
   registerFileSystemRefusedSweepTests();
+  registerFileSystemSweepPermissionTests();
   registerFileSystemLostOwnerTests();
   registerFileSystemCopyTests();
   registerFileSystemMaterializeNameTests();

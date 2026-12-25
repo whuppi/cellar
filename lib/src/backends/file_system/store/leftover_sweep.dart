@@ -244,14 +244,21 @@ final class LeftoverSweep {
   /// One whole sweep. [atOpen] says it is the opening step's, the only one that
   /// removes anything where the system has no file locks.
   Future<void> sweep({required bool atOpen, DateTime? deletionNow}) async {
-    final change = await _gate.mayRunSweep();
+    // One epoch check, here: a sweep an older build began before a raise may
+    // finish, since it removes only names the spec lets any build remove.
+    final change = await _gate.mayFillOrNull();
     if (change == null) return;
     final dead = _owners.sweeping = DeadOwners();
     try {
+      if (_context.isDisposed) return;
       await change.os.sweepTombstones(_context.baseDir);
+      if (_context.isDisposed) return;
       await _sweepWriteTemps(change, deletionNow, atOpen: atOpen);
+      if (_context.isDisposed) return;
       await _sweepVolumeSpaces(change, deletionNow, atOpen: atOpen);
+      if (_context.isDisposed) return;
       await _sweepHandles(change, deletionNow, atOpen: atOpen);
+      if (_context.isDisposed) return;
       if (atOpen) await _sweepMarkTemps(change, deletionNow);
     } finally {
       _owners.sweeping = null;
@@ -308,6 +315,7 @@ final class LeftoverSweep {
       (files, _) = await _sweepWalk();
     }
     for (final path in files) {
+      if (_context.isDisposed) return;
       if (_paths.isWriteTemp(path)) {
         await _removeIfOld(
           change,
@@ -370,6 +378,7 @@ final class LeftoverSweep {
         if (!entry.isFile) entry.path,
     ];
     for (final key in instances) {
+      if (_context.isDisposed) return;
       final owner = key.substring(_paths.handlesFolder.length + 1);
       if (owner == _owners.id) continue;
       try {
@@ -416,6 +425,7 @@ final class LeftoverSweep {
           entry,
       ];
       for (final entry in entries) {
+        if (_context.isDisposed) return;
         try {
           if (folder == _paths.stagingFolder) {
             if (!await _stagingGone(

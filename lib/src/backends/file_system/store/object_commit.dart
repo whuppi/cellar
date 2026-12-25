@@ -482,6 +482,7 @@ final class ObjectCommit {
       );
     } catch (error, stack) {
       await _pairs.removeTemps(change, temps);
+      await _restoreMovedTime(change, bodyPath, movedFacts);
       Error.throwWithStackTrace(error, stack);
     } finally {
       if (destKey != null) {
@@ -526,6 +527,25 @@ final class ObjectCommit {
     Duration(seconds: 1),
     Duration(seconds: 2),
   ];
+
+  /// Gives a moved body back its own time when the move fails after its time
+  /// step: the source's sidecar describes the body by the time it had, so a
+  /// changed time would turn the source's etag weak. A source already renamed
+  /// away is left alone: the destination holds the body.
+  Future<void> _restoreMovedTime(
+    MayChange change,
+    String bodyPath,
+    FileFacts? movedFacts,
+  ) async {
+    if (movedFacts == null) return;
+    final now = await _context.os.statFile(bodyPath);
+    if (now == null) return;
+    if (now.modified.microsecondsSinceEpoch ==
+        movedFacts.modified.microsecondsSinceEpoch) {
+      return;
+    }
+    await change.os.setModified(bodyPath, movedFacts.modified);
+  }
 
   /// The facts of the body at [bodyPath], a temp or a moved file, moved to a
   /// time the replaced body [replaced] does not have when the two tie by size

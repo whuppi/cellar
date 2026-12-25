@@ -92,7 +92,9 @@ const _formatMark = RecordSpec(
 );
 
 // The clock file `.cellar/clock`: sixteen bytes, the epoch and the commit
-// counter.
+// counter. A sweep an older instance began before a raise of `epoch` may
+// finish: it removes only names this spec lets any build remove, and its next
+// sweep obeys the mark.
 /// The clock file `.cellar/clock`, as the commit counter reads and writes it.
 const fileSystemClockLayout2_0 = _clockFile;
 

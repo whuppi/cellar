@@ -364,9 +364,16 @@ void registerFileSystemForeignFilesTests() {
 
           await disk.backend.capabilities.leftovers!.sweep();
 
-          expect(disk.disk.calls['readFile'], isNull);
-          expect(disk.disk.calls['readFileRange'], isNull);
-          expect(disk.disk.calls['openRead'], isNull);
+          expect(
+            disk.disk.readPaths.where((p) => p.endsWith('.meta.json')),
+            isEmpty,
+            reason: 'a sweep read a metadata file of an object',
+          );
+          expect(
+            disk.disk.readPaths.where((p) => p.endsWith('/.cellar/clock')),
+            hasLength(1),
+            reason: 'a sweep reads the clock once',
+          );
         },
       );
 
@@ -376,6 +383,9 @@ void registerFileSystemForeignFilesTests() {
           final content = Uint8List.fromList(
             const Sidecar(current: SidecarEntry.none).encode(),
           );
+          // One commit first, and its object gone again: the clock stays.
+          await disk.backend.write('warm', bytes('w'));
+          await disk.backend.delete('warm');
           await disk.plant('old.meta.json', content, old);
           await disk.plant('young.meta.json', content, young);
           await disk.plant('kept', bytes('object'), old);
@@ -384,7 +394,15 @@ void registerFileSystemForeignFilesTests() {
 
           await disk.backend.capabilities.leftovers!.sweep();
 
-          expect(disk.disk.calls['readFile'], 4);
+          expect(
+            disk.disk.readPaths.where((p) => p.endsWith('.meta.json')),
+            hasLength(4),
+          );
+          expect(
+            disk.disk.readPaths.where((p) => p.endsWith('/.cellar/clock')),
+            hasLength(1),
+            reason: 'a sweep reads the clock once',
+          );
           expect(await disk.files(), ['kept', 'kept.meta.json']);
         },
       );

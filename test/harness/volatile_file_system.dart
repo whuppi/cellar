@@ -226,6 +226,10 @@ class VolatileFileSystem implements FileSystemOs {
   /// `openRead` and `listFolder`.
   final Map<String, int> calls = {};
 
+  /// The path of every read of the content of a file, in order: `readFile`,
+  /// `readFileRange` and `openRead`.
+  final List<String> readPaths = [];
+
   /// Every file a flush named, in order, so a test can count flushes of one.
   final List<String> flushLog = [];
 
@@ -269,6 +273,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// Forgets the counts of calls made so far; the disk is untouched.
   void resetCounts() {
     calls.clear();
+    readPaths.clear();
     listings.clear();
     maxReadsInFlight = 0;
   }
@@ -1099,6 +1104,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<Uint8List> readFile(String path) async {
     await eventLoopTurn();
     _count('readFile');
+    readPaths.add(path);
     _alive();
     if (path.length > pathLimit) {
       throw FileSystemException(
@@ -1124,6 +1130,7 @@ class VolatileFileSystem implements FileSystemOs {
   Stream<List<int>> openRead(String path) async* {
     await eventLoopTurn();
     _count('openRead');
+    readPaths.add(path);
     _alive();
     _readable(path);
     final run = hook;
@@ -1166,6 +1173,7 @@ class VolatileFileSystem implements FileSystemOs {
   }) async {
     await eventLoopTurn();
     _count('readFileRange');
+    readPaths.add(path);
     _alive();
     _readable(path);
     final node = _lookup(path);
