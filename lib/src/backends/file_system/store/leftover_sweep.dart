@@ -16,6 +16,7 @@ import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// Removes what dead instances left: temps, metadata with no object, staged and
@@ -464,7 +465,8 @@ final class LeftoverSweep {
 
   /// Removes the folders named as a volume that hold no marker, then the key
   /// folders that emptied. Such a folder is one an engine made again at its old
-  /// path, or a create that a crash cut.
+  /// path, or a create that a crash cut, and holds nothing beside `data`. One
+  /// that does stays.
   ///
   /// The proof is the volume lock, which every create holds from its first
   /// folder to its flush: under it a folder without a marker is no create in
@@ -520,8 +522,9 @@ final class LeftoverSweep {
     return found;
   }
 
-  /// Removes [wrapper] when it still holds no marker, and the key folders above
-  /// it that emptied. The caller holds the volume lock.
+  /// Removes [wrapper] when it still holds nothing but the engine's folder
+  /// ([isVolumeRemains]), and the key folders above it that emptied. The caller
+  /// holds the volume lock.
   Future<void> _removeUnmarked(
     MayChange change,
     String wrapper,
@@ -537,9 +540,7 @@ final class LeftoverSweep {
           return;
         }
       }
-      if (await _context.os.fileExists(StorePaths.volumeMarkerOf(wrapper))) {
-        return;
-      }
+      if (!await isVolumeRemains(_context, wrapper)) return;
       await change.os.deleteFolder(wrapper, recursive: true);
     } on FileSystemException {
       // An engine holds a file open in it: left for a later open.

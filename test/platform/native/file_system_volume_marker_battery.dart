@@ -334,6 +334,51 @@ void registerFileSystemVolumeMarkerTests() {
       expect(await again.capabilities.volumes!.size('live'), 4);
     });
 
+    for (final (what, folders, files, goes) in [
+      ('nothing', <String>[], <String>[], true),
+      ('an empty data', ['data'], <String>[], true),
+      ('a data the engine wrote in', ['data/sub'], ['data/sub/f'], true),
+      ('a file beside data', ['data'], ['data-lock'], false),
+      ('a folder beside data', ['data', 'other'], <String>[], false),
+      ('a file alone', <String>[], ['f'], false),
+      ('a file named data', <String>[], ['data'], false),
+    ]) {
+      test('one that holds $what ${goes ? 'goes' : 'stays whole'}, at an open '
+          'and at a delete of its key', () async {
+        const wrapper = '$_volumesFolder/k/.v0000000000000001';
+        Future<void> put() async {
+          await disk.createFolder(wrapper);
+          for (final folder in folders) {
+            await disk.createFolder('$wrapper/$folder');
+          }
+          for (final file in files) {
+            await disk.writeFile('$wrapper/$file', _bytes('x'));
+          }
+        }
+
+        Future<void> check() async {
+          expect(await disk.folderExists(wrapper), !goes);
+          if (goes) return;
+          for (final folder in folders) {
+            expect(await disk.folderExists('$wrapper/$folder'), isTrue);
+          }
+          for (final file in files) {
+            expect(await disk.readFile('$wrapper/$file'), _bytes('x'));
+          }
+        }
+
+        await create('live');
+        await put();
+        await reopen();
+        await check();
+        await put();
+        await host.create('k');
+        await host.delete('k');
+        await check();
+        expect(await host.keys(''), ['live']);
+      });
+    }
+
     test('it keeps a key\'s folder that still holds a volume, or another '
         'key\'s', () async {
       final (live: _, :stale) = await arrange();
