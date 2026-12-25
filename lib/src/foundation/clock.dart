@@ -4,12 +4,15 @@
 /// test that fixes a [Clock] fixes every read it reaches.
 library;
 
+import 'package:cellar/src/foundation/monotonic/monotonic.dart';
+
 /// The two readings of time a backend makes.
 abstract interface class Clock {
   /// The wall-clock time.
   DateTime now();
 
-  /// The time elapsed since the clock started. It never goes back.
+  /// The time elapsed since the clock started. It never goes back, and on some
+  /// systems it stands still while the device sleeps.
   Duration monotonic();
 }
 
@@ -18,13 +21,11 @@ final class SystemClock implements Clock {
   /// The clocks of the device, which start at their first read.
   const SystemClock();
 
-  static final Stopwatch _elapsed = Stopwatch()..start();
-
   @override
   DateTime now() => DateTime.now();
 
   @override
-  Duration monotonic() => _elapsed.elapsed;
+  Duration monotonic() => monotonicNow();
 }
 
 /// The clock a backend reads when it is given none.

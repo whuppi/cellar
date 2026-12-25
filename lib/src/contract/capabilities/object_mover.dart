@@ -32,6 +32,9 @@ abstract interface class AgeKeepingMover implements ObjectMover {
 /// it reads `backend.capabilities.mover`, which is the mover to call or null.
 /// A decorator offers its inner backend's mover only when moving through the
 /// decorator gives the same result as moving through the inner backend.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class ObjectMover {
   /// Moves the object at [sourceKey] to [destKey]. A move onto the same key
   /// leaves the object as it is, its etag, age stamp and last-modified time

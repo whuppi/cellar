@@ -401,6 +401,10 @@ class VolatileFileSystem implements FileSystemOs {
   final Set<_Folder> _flushedFolders = {};
   final Set<_Inode> _orderedInodes = {};
 
+  /// Awaited before a full flush does anything, with the folders it names: what
+  /// a power cut could still lose just before is on the disk after it.
+  Future<void> Function(List<String> folders)? beforeFullFlush;
+
   /// Makes the folder at [path] the root of a second device, as a mounted disk
   /// is. A barrier or a full flush on one device says nothing of another, and
   /// nothing is renamed between them.
@@ -632,11 +636,17 @@ class VolatileFileSystem implements FileSystemOs {
     return states;
   }
 
-  /// How many pending name changes lie in the folders whose path [relevant]
-  /// accepts, and the disk a power cut leaves when it keeps those in `mask`
-  /// (bit i keeps change i) and every change that is not counted. Null for a
-  /// mask that [crashStates] forbids. The bytes a kept change names are whole.
-  ({int count, VolatileFileSystem? Function(int mask) cut}) nameChanges({
+  /// The pending name changes in the folders whose path [relevant] accepts:
+  /// how many there are, and each disk that a power cut may leave of them. A
+  /// state keeps every change that is not counted, and the bytes a kept change
+  /// names are whole.
+  ///
+  /// The walk decides the changes in the order they were made, and leaves a
+  /// branch as soon as it is forbidden: it would keep a change after losing one
+  /// of the same device that a barrier had put on the disk before it. Nothing
+  /// further down that branch can be a state, so the walk visits the states of
+  /// [crashStates] and no more, and its length follows them, not the subsets.
+  ({int count, Iterable<VolatileFileSystem> states}) nameChanges({
     required bool Function(String folder) relevant,
   }) {
     final paths = <_Folder, String>{};
@@ -655,23 +665,23 @@ class VolatileFileSystem implements FileSystemOs {
     final ops = [
       for (final MapEntry(key: folder, value: path) in paths.entries)
         if (relevant(path)) ...folder.pending,
-    ];
-    return (
-      count: ops.length,
-      cut: (mask) {
-        final kept = <_EntryOp>{
-          for (var i = 0; i < ops.length; i++)
-            if (mask >> i & 1 == 1) ops[i],
-        };
-        final dropped = ops.toSet().difference(kept);
+    ]..sort((a, b) => a.madeAfter.compareTo(b.madeAfter));
+    Iterable<VolatileFileSystem> from(int index, Set<_EntryOp> lost) sync* {
+      if (index == ops.length) {
         // The changes left out are kept in every state, so they forbid none.
-        if (!_mayKeep(kept, ops)) return null;
-        return _copy(
-          keep: (folder, index) => !dropped.contains(folder.pending[index]),
+        if (!_mayKeep(ops.toSet().difference(lost), ops)) return;
+        yield _copy(
+          keep: (folder, at) => !lost.contains(folder.pending[at]),
           dataOf: (i) => i.pending ?? i.ordered ?? i.durable ?? Uint8List(0),
         );
-      },
-    );
+        return;
+      }
+      final op = ops[index];
+      if (!lost.any((gone) => _before(gone, op))) yield* from(index + 1, lost);
+      yield* from(index + 1, {...lost, op});
+    }
+
+    return (count: ops.length, states: from(0, const {}));
   }
 
   /// The state after a process kill: everything pending applied, nothing
@@ -1053,6 +1063,13 @@ class VolatileFileSystem implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == 18;
 
+  @override
+  Future<bool> keepsOrder(String first, {required String? then}) async {
+    if (flushModel == FlushModel.durable) return true;
+    final device = _lookup(first)?.device;
+    return then != null && device != null && device == _lookup(then)?.device;
+  }
+
   /// The fake's disk is a Mac's: a path too long answers `ENAMETOOLONG`, 63.
   @override
   bool isAbsent(FileSystemException error) => error is PathNotFoundException;
@@ -1099,6 +1116,7 @@ class VolatileFileSystem implements FileSystemOs {
   }) async {
     await eventLoopTurn();
     final full = level == Durability.strict;
+    if (full) await beforeFullFlush?.call(folders);
     for (final path in files) {
       flushLog.add(path);
       await _syncFile(path, full: full);

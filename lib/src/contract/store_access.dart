@@ -25,6 +25,9 @@ enum StoreAccess {
 /// it. A backend on a store with no other opener offers no reporter
 /// (`capabilities.storeAccess` is null), and a caller reads that as
 /// [StoreAccess.free].
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class StoreAccessReporter {
   /// The access now.
   StoreAccess get access;

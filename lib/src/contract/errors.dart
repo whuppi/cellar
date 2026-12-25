@@ -48,7 +48,9 @@ final class ObjectNotFoundError extends StorageError {
 /// No key could be resolved for an object that must be encrypted or decrypted.
 ///
 /// Thrown by a write that encrypts, by a read of an encrypted object, and by a
-/// copy or a move of one when a key resolves for only one of the two places.
+/// copy or a move of an encrypted object when a key does not resolve for either
+/// of the two places. A cellar with no encryption throws it for a read, a copy
+/// or a move of an object that a cellar with encryption stored encrypted.
 final class EncryptionKeyMissingError extends StorageError {
   /// [key] is the object whose encryption key failed to resolve.
   const EncryptionKeyMissingError(String key)
@@ -75,12 +77,15 @@ final class CorruptedObjectError extends StorageError {
 /// A record cellar keeps about a store or a volume cannot be read: the store's
 /// format mark, or the record that names a volume.
 ///
-/// The bytes of the objects may still be intact. The metadata of one object
-/// never throws this error. On the filesystem, an object whose metadata file
-/// cannot be parsed is answered with no content type and no metadata.
+/// The bytes of the objects may still be intact. On the filesystem, an object
+/// whose metadata file cannot be parsed is answered with no content type and no
+/// metadata, and `onNotice` hears of it. The metadata of one object throws this
+/// error in one case: a cellar with no encryption reads, copies or moves it in
+/// a bucket that a cellar with encryption opened, where the object may be
+/// encrypted and nothing can say so. [cause] then says what to do.
 final class CorruptedMetadataError extends StorageError {
-  /// [key] names the record that failed to parse: the format mark, or the
-  /// volume.
+  /// [key] names the record that failed to parse: the format mark, the volume,
+  /// or the object.
   const CorruptedMetadataError(String key, {this.cause})
     : super('Metadata corrupted', key: key);
 
@@ -88,7 +93,8 @@ final class CorruptedMetadataError extends StorageError {
   final Object? cause;
 
   @override
-  String toString() => 'CorruptedMetadataError($key)';
+  String toString() =>
+      'CorruptedMetadataError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
 /// Per-chunk MAC verification failed — chunk has been tampered with

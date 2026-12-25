@@ -42,10 +42,11 @@ const String _fCrc32 = 'crc32';
 /// Whether the record's parts are shared with another record.
 const String fShared = 'shared';
 
-/// The bytes a record keeps free for the fields of a later 2.x version. A store
-/// that has taken a record can never give it more room, so a later version
-/// cannot raise this.
-const int partRecordHeadroom = 64;
+/// The bytes a record keeps free for the fields of a later 2.x version: enough
+/// for a mark on the age stamp, a commit number and a SHA-256 together. A store
+/// that has taken a full record can never give it more room, so this number can
+/// never be raised.
+const int partRecordHeadroom = 256;
 
 final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 
@@ -176,6 +177,12 @@ final class PartRecords {
 
   /// [stored] checked; a record that breaks its shape is an error of [key].
   StoredPartRecord parse(String key, PartRecord stored) {
+    if (_conditional && stored.etag == null) {
+      throw StateError(
+        'the PartStore says it checks conditions, and answered a record with '
+        'no etag: PartStore.readRecord must give one with every record',
+      );
+    }
     final Map<String, Object?> raw;
     try {
       final decoded = jsonDecode(utf8.decode(stored.value));

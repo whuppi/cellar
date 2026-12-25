@@ -165,8 +165,20 @@ ObjectEncryptorConformance	encryptBytes frames an empty plaintext as a header an
 ObjectEncryptorConformance	encryptBytes makes a ciphertext whose length tells the plaintext size, and gives the plaintext back
 ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when it was cut to its header
 ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when it was cut at a chunk edge
+ObjectEncryptorConformance	encryptBytes makes another header and another ciphertext each time, of the same bytes
+ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when a chunk was changed, moved or taken out
+ObjectEncryptorConformance	encryptBytes makes a ciphertext whose chunks are refused in another ciphertext of the same encryption key
+ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused with another encryption key
+ObjectEncryptorConformance	encryptBytes makes a ciphertext of which decryptStream gives no byte from the first refused chunk on
+ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when a byte of its header was changed
 ObjectEncryptorConformance	encryptStream frames an empty plaintext as a header and one final chunk that holds only its MAC
 ObjectEncryptorConformance	encryptStream makes a ciphertext whose length tells the plaintext size, and gives the plaintext back
 ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when it was cut to its header
 ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when it was cut at a chunk edge
+ObjectEncryptorConformance	encryptStream makes another header and another ciphertext each time, of the same bytes
+ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when a chunk was changed, moved or taken out
+ObjectEncryptorConformance	encryptStream makes a ciphertext whose chunks are refused in another ciphertext of the same encryption key
+ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused with another encryption key
+ObjectEncryptorConformance	encryptStream makes a ciphertext of which decryptStream gives no byte from the first refused chunk on
+ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when a byte of its header was changed
 ObjectEncryptorConformance	bytes that are no header are not taken for one

@@ -96,6 +96,28 @@ Future<List<String>> _listed(ChunkedBackendUpgrade backend) =>
 _Gate? _readGate;
 
 void runChunkDrainRaceBattery() {
+  test('the drain moves a record beside the objects as it moves an object, '
+      'and the scope hides it before and after', () async {
+    const records = ['.cellar-state', '.cellar-later', 'p/.cellar-later'];
+    final old = InMemoryBackend();
+    final current = InMemoryBackend();
+    for (final key in ['a', ...records]) {
+      await _oldObject(old, key, [1, 2, 3]);
+    }
+    final backend = ChunkedBackendUpgrade(oldStore: old, current: current);
+    final scope = StorageScope(backend);
+    expect(await scope.listKeys(''), ['a']);
+    await chunkedBackendUpgradeDrained(backend);
+    expect(await scope.listKeys(''), ['a']);
+    for (final record in records) {
+      expect(await current.read(record), [1, 2, 3], reason: record);
+    }
+    expect((await old.listPage('', limit: 1)).entries, isEmpty);
+    await backend.dispose();
+    await old.dispose();
+    await current.dispose();
+  });
+
   setUp(() {
     debugBeforeMoveWrite = (key) => _pauseAt(key, 'before');
     debugAfterMoveWrite = (key) => _pauseAt(key, 'after');

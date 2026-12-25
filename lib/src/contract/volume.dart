@@ -32,7 +32,8 @@
 /// opens the engine. Application code above that point holds a [Volume] and
 /// names no platform.
 ///
-/// Closed: no minor adds a subtype.
+/// A minor version may add a subtype for a new kind of store. Name the forms
+/// your engine can open, and refuse any other one.
 sealed class Volume {
   const Volume({required this.key});
 

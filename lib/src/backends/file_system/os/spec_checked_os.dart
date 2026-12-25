@@ -151,6 +151,10 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) => _inner.isCrossDevice(error);
 
   @override
+  Future<bool> keepsOrder(String first, {required String? then}) =>
+      _inner.keepsOrder(first, then: then);
+
+  @override
   bool isPathTooLong(FileSystemException error) => _inner.isPathTooLong(error);
 
   @override

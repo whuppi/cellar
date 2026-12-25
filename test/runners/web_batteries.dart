@@ -25,6 +25,7 @@ import '../batteries/chunk_pin_battery.dart';
 import '../batteries/chunk_random_battery.dart';
 import '../batteries/chunk_removal_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
+import '../batteries/chunk_short_body_battery.dart';
 import '../batteries/chunk_two_instance_battery.dart';
 import '../batteries/chunk_unchecked_copy_battery.dart';
 import '../batteries/chunk_window_battery.dart';
@@ -36,6 +37,8 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
+import '../batteries/header_read_battery.dart';
+import '../batteries/locked_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
@@ -59,7 +62,9 @@ import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
 import '../batteries/own_key_battery.dart';
 import '../batteries/pack_battery.dart';
+import '../batteries/own_records_battery.dart';
 import '../batteries/part_store_battery.dart';
+import '../batteries/part_store_faults_battery.dart';
 import '../batteries/part_store_moves_battery.dart';
 import '../batteries/rev_law_battery.dart';
 import '../format/binary_layout_battery.dart';
@@ -128,6 +133,7 @@ import '../platform/web/indexed_db_reserved_space_battery.dart';
 import '../platform/web/indexed_db_spec_battery.dart';
 import '../platform/web/indexed_db_storage_battery.dart';
 import '../platform/web/indexed_db_stranger_battery.dart';
+import '../platform/web/indexed_db_transferred_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/indexed_db_volume_key_path_battery.dart';
 import '../platform/web/support_probe_battery.dart';
@@ -206,6 +212,7 @@ void runWebBatteries() {
   runWholeNumberBattery();
   runChunkRungBattery();
   runChunkUncheckedCopyBattery();
+  registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();
   runChunkRemovalBattery();
   runChunkMemoryLockBatteries();
@@ -225,6 +232,7 @@ void runWebBatteries() {
   runPartStoreBattery();
   registerPartStoreSpecTests();
   registerPartStoreMovesBattery();
+  registerPartStoreFaultsBattery();
   registerLaterMinorEncryptionTests();
   registerLaterMinorPartStoreTests();
   registerLaterMinorCellarStateTests();
@@ -259,6 +267,9 @@ void runWebBatteries() {
   );
   runCellarBattery();
   runEncryptionMarkClearBattery();
+  registerLockedTests();
+  registerIndexedDbTransferredTests();
+  runHeaderReadBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();
   runChangesBattery();
@@ -314,6 +325,23 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runHeaderReadBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_header_reads_${dbCounter++}'),
+  );
+  for (final encrypted in [false, true]) {
+    final layer = encrypted ? 'EncryptedBackend over ' : '';
+    runOwnRecordsBattery(
+      '${layer}PartStoreBackend',
+      partStoreBackend,
+      encrypted: encrypted,
+    );
+    runOwnRecordsBattery(
+      '${layer}IndexedDbBackend',
+      () => IndexedDbBackend(databaseName: 'cellar_own_records_${dbCounter++}'),
+      encrypted: encrypted,
+    );
+  }
   runKeyLengthBattery(
     'IndexedDbBackend',
     () async => keyLengthStackOf(
@@ -641,6 +669,18 @@ void runWebBatteries() {
   runMovePrefixBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_move_prefix_${dbCounter++}'),
+  );
+  runBulkOverlapBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_overlap_${dbCounter++}'),
+  );
+  runBulkOverlapBattery(
+    'EncryptedBackend over IndexedDbBackend',
+    () => EncryptedBackend(
+      inner: IndexedDbBackend(databaseName: 'cellar_overlap_${dbCounter++}'),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('k'),
+    ),
   );
   runLegacyPairBattery('IndexedDbBackend', () {
     final name = 'cellar_legacy_${dbCounter++}';

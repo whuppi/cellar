@@ -107,8 +107,10 @@ final class EvictionPass {
   /// the age stamp, never from `lastModified` while there is a trusted source.
   /// With a trusted source (`trustedNow`), the pass ages against the time
   /// `deletionNow` believes and never against the device's clock: an object
-  /// with no stamp, or a stamp later than that time, is stamped with it and
-  /// kept in that pass; a pass with no time to believe leaves every object
+  /// with no stamp, or a stamp later than that time, is kept, and is stamped
+  /// with it when it is an answer the pass heard itself; a pass that heard none
+  /// believes a time from before, which is no date for an object written since,
+  /// so it stamps nothing; a pass with no time to believe leaves every object
   /// alone; an answer is saved in the record as witnessed, and the device's
   /// clock is read only for the size order's ceiling. Without a trusted source
   /// a pass ages against the observation stamp: the time an earlier observation
@@ -155,7 +157,8 @@ final class EvictionPass {
           bucket,
           rules,
           writesOnly: writesOnly,
-          ageNow: believed,
+          ageNow: believed.time,
+          heard: believed.heard,
           now: deviceNow,
           trusted: true,
         );
@@ -175,7 +178,8 @@ final class EvictionPass {
       stop: _stopped.future,
       onAnswer: (_) {},
     );
-    final now = (answer is Future<DateTime?> ? await answer : answer)!.toUtc();
+    final now = (answer is Future<BelievedNow> ? await answer : answer).time!
+        .toUtc();
     var moved = false;
     // The highest time any pass has used as deletionNow without a trusted
     // source, kept in the bucket's record: a write stamps its age from it
@@ -216,6 +220,7 @@ final class EvictionPass {
         rules,
         writesOnly: writesOnly,
         ageNow: bucket.ageStamp,
+        heard: true,
         now: now,
         trusted: false,
       );
@@ -240,6 +245,7 @@ final class EvictionPass {
     EvictionRules rules, {
     required bool writesOnly,
     required DateTime? ageNow,
+    required bool heard,
     required DateTime now,
     required bool trusted,
   }) async {
@@ -252,7 +258,12 @@ final class EvictionPass {
         return estimate;
       }
     }
-    final failed = <String>{};
+    // The keys this pass does not try: those the stopped passes before it
+    // failed on, and each it fails on itself. A pass with no rule is a count,
+    // and leaves them for the next one.
+    final failed = rules.maxAge == null && rules.byteLimit == null
+        ? <String>{}
+        : bucket.takeStuck();
     final refusals = RefusalRun();
     final heads = HeadsSeen();
     final maxAge = rules.maxAge;
@@ -284,6 +295,11 @@ final class EvictionPass {
     // local count follows only what this pass deletes.
     int current() =>
         bucket.known ?? (reports ? bucket.estimate : null) ?? estimate;
+
+    int stop() {
+      bucket.keepStuck(failed);
+      return current();
+    }
 
     while (true) {
       if (_stopped.isCompleted) return current();
@@ -339,8 +355,10 @@ final class EvictionPass {
                 if (info != null &&
                     (stamp == null || stamp.isAfter(trustedNow))) {
                   // A-2 and C-1: no stamp, or a stamp later than the trusted
-                  // time, is stamped with that time and kept in this pass.
-                  if (stampsLeft > 0 && info.etag != null) {
+                  // time, is kept in this pass, and stamped with that time when
+                  // this pass heard it. A time from before may be earlier than
+                  // the write, and would age the object too soon.
+                  if (heard && stampsLeft > 0 && info.etag != null) {
                     stampsLeft--;
                     final stamped = await _stamp(bucket, entry, trustedNow);
                     if (stamped != null) judged = stamped;
@@ -394,7 +412,7 @@ final class EvictionPass {
               cleared: outcome != _Outcome.kept,
               failed: failed.contains(judged.key),
             );
-            if (refusals.stopped) return current();
+            if (refusals.stopped) return stop();
             if (outcome != _Outcome.kept) {
               // With reports the delete's own report takes it off the sum.
               if (!reports) walk.sum -= judged.storedBytes;
@@ -459,7 +477,7 @@ final class EvictionPass {
           cleared: outcome != _Outcome.kept,
           failed: failed.contains(victim.key),
         );
-        if (refusals.stopped) return current();
+        if (refusals.stopped) return stop();
         if (outcome != _Outcome.kept) {
           estimate -= victim.storedBytes;
           removed = true;

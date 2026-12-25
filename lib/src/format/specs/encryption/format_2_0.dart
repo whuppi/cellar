@@ -5,6 +5,12 @@
 /// spec); its metadata names are fields of those objects, not names. The
 /// geometry codec is not in this spec: no code in
 /// `lib/` calls its encoder or its parser, so nothing it describes is written.
+///
+/// A rule for every later major: a later major that changes how a record says
+/// an object is encrypted also raises the major of the store's own format mark,
+/// so a build that cannot read the encryption mark cannot open the store. A
+/// cellar with no encryption goes on over a mark it cannot read, and knows only
+/// the names of this file.
 library;
 
 import 'package:cellar/src/format/spec_types.dart';
@@ -54,6 +60,15 @@ const encryptedObjectMetadata2_0 = RecordSpec(
 );
 
 // The state mark `.cellar-state-encrypted`.
+//
+// Read and obeyed by this build, never written by it, and kept as an unknown
+// field through every rewrite of the mark:
+//   writer  a whole number: the lowest minor of this owner that may change the
+//           store. Absent means 0.
+//   reader  a whole number: the lowest minor of this owner that may use the
+//           store. Absent means 0.
+// They are no fields of the spec below, since a build cannot carry a field that
+// its spec lists.
 const _stateMark = RecordSpec(
   'state mark',
   fields: [
