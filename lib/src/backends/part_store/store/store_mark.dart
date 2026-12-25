@@ -7,6 +7,16 @@ import 'package:cellar/src/format/mark_law.dart' show mayRead, mayWrite;
 
 const String _owner = 'part_store';
 
+/// The right to change one part store, made only by [StoreMark] after it has
+/// read the format mark. Every change of the store takes one, and it names the
+/// door it was made for, so it cannot change another store.
+final class MayChange {
+  const MayChange._(this.store);
+
+  /// The door this right is for.
+  final SpecCheckedPartStore store;
+}
+
 /// The format mark of the store, read once and written with the first change.
 final class StoreMark {
   /// Made once by the backend, after the parts it works with.
@@ -40,7 +50,9 @@ final class StoreMark {
       _reader = 0;
       if (create) {
         try {
+          final leave = MayChange._(_store);
           await _store.writeRecord(
+            leave,
             partStoreFormatMarkKey,
             encodePartStoreFormatMark(born: partStoreFormatVersion),
             ifAbsent: _conditional,
@@ -60,19 +72,29 @@ final class StoreMark {
     markWritten = true;
   }
 
-  /// [check], then refuses every call when this build may not read the store.
+  /// [check], then refuses every read when this build may not read the store.
   Future<void> checkRead() async {
     await check(create: false);
-    if (!readable) throw _refusal(readable: false);
+    if (!readable) throw refusePartStoreMinor(readable: false);
   }
 
-  /// [check], then refuses a change when this build may not change the store.
-  Future<void> checkWrite({required bool create}) async {
+  /// The right to change the store, after the mark is read. A refusal is an
+  /// [IncompatibleStoreError]: `readable` is true when this build may still
+  /// read the store, and false when it may not.
+  Future<MayChange> mayChange({required bool create}) async {
     await check(create: create);
-    if (!readable) throw _refusal(readable: false);
-    if (!writable) throw _refusal(readable: true);
+    if (!readable) throw refusePartStoreMinor(readable: false);
+    if (!writable) throw refusePartStoreMinor(readable: true);
+    return MayChange._(_store);
   }
 
-  IncompatibleStoreError _refusal({required bool readable}) =>
-      refusePartStoreMinor(readable: readable);
+  /// [mayChange], answering null for a refusal: background work returns in
+  /// silence when the store may not be changed.
+  Future<MayChange?> mayChangeOrNull({required bool create}) async {
+    try {
+      return await mayChange(create: create);
+    } on IncompatibleStoreError {
+      return null;
+    }
+  }
 }

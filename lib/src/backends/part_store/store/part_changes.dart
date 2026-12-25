@@ -53,7 +53,7 @@ final class PartChanges {
     if (!_conditional) {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
-    await _mark.checkWrite(create: false);
+    final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
         final rec = await _records.read(key);
@@ -67,9 +67,9 @@ final class PartChanges {
         _records.checkRecordSize(key, bytes.length);
         try {
           if (_conditional) {
-            await _store.writeRecord(key, bytes, ifRev: rec.storeRev);
+            await _store.writeRecord(leave, key, bytes, ifRev: rec.storeRev);
           } else {
-            await _store.writeRecord(key, bytes);
+            await _store.writeRecord(leave, key, bytes);
           }
           return;
         } on PreconditionFailedError catch (error, stack) {
@@ -88,7 +88,7 @@ final class PartChanges {
     if (!_conditional) {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
-    await _mark.checkWrite(create: false);
+    final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
         final rec = await _records.read(key);
@@ -98,9 +98,9 @@ final class PartChanges {
         _reports.changing(key, before: before);
         try {
           if (_conditional) {
-            await _store.deleteRecord(key, ifRev: rec.storeRev);
+            await _store.deleteRecord(leave, key, ifRev: rec.storeRev);
           } else {
-            await _store.deleteRecord(key);
+            await _store.deleteRecord(leave, key);
           }
         } on PreconditionFailedError catch (error, stack) {
           _reports.changed(key, before: before, after: before);
@@ -114,7 +114,7 @@ final class PartChanges {
           Error.throwWithStackTrace(error, stack);
         }
         _reports.changed(key, before: before, after: 0);
-        await _holds.afterSwapRemove(key, rec);
+        await _holds.afterSwapRemove(leave, key, rec);
         return;
       }
       throw WriteError(key, cause: 'the object kept changing');
@@ -124,7 +124,7 @@ final class PartChanges {
   /// What `PartStoreBackend.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
-    await _mark.checkWrite(create: false);
+    final leave = await _mark.mayChange(create: false);
     _reports.unknown(prefix);
     try {
       await _queue.runPrefix(prefix, () async {
@@ -135,14 +135,14 @@ final class PartChanges {
           if (rec == null) continue;
           try {
             if (_conditional) {
-              await _store.deleteRecord(key, ifRev: rec.storeRev);
+              await _store.deleteRecord(leave, key, ifRev: rec.storeRev);
             } else {
-              await _store.deleteRecord(key);
+              await _store.deleteRecord(leave, key);
             }
           } on StorageError catch (error) {
             throw rekeyed(error, prefix);
           }
-          await _holds.afterSwapRemove(key, rec);
+          await _holds.afterSwapRemove(leave, key, rec);
         }
       });
     } finally {
@@ -153,7 +153,7 @@ final class PartChanges {
   /// What `PartStoreBackend.clear` does.
   Future<void> clear() async {
     checkNotDisposed();
-    await _mark.checkWrite(create: false);
+    final leave = await _mark.mayChange(create: false);
     _reports.unknown('');
     try {
       await _queue.runPrefix('', () async {
@@ -163,7 +163,7 @@ final class PartChanges {
           for (final key in page.keys) {
             if (key == partStoreFormatMarkKey) continue;
             try {
-              await _store.unchecked.deleteRecord(key);
+              await _store.deleteRecord(leave, key, reserved: true);
             } on StorageError catch (error) {
               throw rekeyed(error, '');
             }
@@ -174,7 +174,7 @@ final class PartChanges {
         do {
           final page = await _store.listGenerations(cursor: cursor, limit: 256);
           for (final generation in page.keys) {
-            await _store.deleteParts(generation);
+            await _store.deleteParts(leave, generation);
           }
           cursor = page.cursor;
         } while (cursor != null);
@@ -190,11 +190,12 @@ final class PartChanges {
   /// What `PartStoreBackend.copy` does.
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
-    await _mark.checkWrite(create: true);
+    final leave = await _mark.mayChange(create: true);
     final held = await _holds.holdRecord(sourceKey);
     try {
       final rec = held.rec;
       await _writes.writeChunkedStream(
+        leave,
         destKey,
         contentType: rec.contentType,
         metadata: rec.metadata,
@@ -214,7 +215,7 @@ final class PartChanges {
   /// What `PartStoreBackend.move` does.
   Future<void> move(String sourceKey, String destKey) async {
     checkNotDisposed();
-    await _mark.checkWrite(create: true);
+    final leave = await _mark.mayChange(create: true);
     await _queue.runAll([sourceKey, destKey], () async {
       for (var round = 0; round < 8; round++) {
         final source = await _records.read(sourceKey);
@@ -232,12 +233,13 @@ final class PartChanges {
           try {
             if (_conditional) {
               await _store.writeRecord(
+                leave,
                 sourceKey,
                 marked,
                 ifRev: source.storeRev,
               );
             } else {
-              await _store.writeRecord(sourceKey, marked);
+              await _store.writeRecord(leave, sourceKey, marked);
             }
           } on PreconditionFailedError catch (error, stack) {
             if (error.key != sourceKey) Error.throwWithStackTrace(error, stack);
@@ -255,13 +257,14 @@ final class PartChanges {
         try {
           if (_conditional) {
             await _store.writeRecord(
+              leave,
               destKey,
               bytes,
               ifRev: destOld?.storeRev,
               ifAbsent: destOld == null,
             );
           } else {
-            await _store.writeRecord(destKey, bytes);
+            await _store.writeRecord(leave, destKey, bytes);
           }
         } on PreconditionFailedError catch (error, stack) {
           _reports.changed(sourceKey, before: source.size, after: source.size);
@@ -279,14 +282,15 @@ final class PartChanges {
         }
         try {
           if (_conditional) {
-            await _store.deleteRecord(sourceKey, ifRev: source.storeRev);
+            await _store.deleteRecord(leave, sourceKey, ifRev: source.storeRev);
           } else {
-            await _store.deleteRecord(sourceKey);
+            await _store.deleteRecord(leave, sourceKey);
           }
         } on PreconditionFailedError {
           _reports.changed(sourceKey, before: source.size, after: source.size);
           _reports.changed(destKey, before: destBefore, after: source.size);
           await _holds.afterSwapRemove(
+            leave,
             destKey,
             destOld,
             keep: source.generation,
@@ -299,7 +303,12 @@ final class PartChanges {
         }
         _reports.changed(sourceKey, before: source.size, after: 0);
         _reports.changed(destKey, before: destBefore, after: source.size);
-        await _holds.afterSwapRemove(destKey, destOld, keep: source.generation);
+        await _holds.afterSwapRemove(
+          leave,
+          destKey,
+          destOld,
+          keep: source.generation,
+        );
         return;
       }
       throw WriteError(sourceKey, cause: 'the object kept changing');
@@ -313,7 +322,7 @@ final class PartChanges {
     required String ifMatch,
   }) async {
     checkNotDisposed();
-    await _mark.checkWrite(create: false);
+    final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
         final rec = await _records.read(key);
@@ -328,7 +337,7 @@ final class PartChanges {
           fAgedFrom: agedFrom.toUtc().microsecondsSinceEpoch,
         });
         try {
-          await _store.writeRecord(key, bytes, ifRev: rec.storeRev);
+          await _store.writeRecord(leave, key, bytes, ifRev: rec.storeRev);
           return;
         } on PreconditionFailedError catch (error, stack) {
           if (error.key != key) Error.throwWithStackTrace(error, stack);

@@ -81,10 +81,11 @@ final class PartSweep {
   /// Removes the parts of generations no record names. The record set is read
   /// again after each candidate's exclusive hold is taken, so a writer that
   /// committed before releasing its hold is seen; a generation token is never
-  /// reused, so no later commit can name it.
+  /// reused, so no later commit can name it. A store this build may not change
+  /// is left alone in silence.
   Future<void> _sweep(DateTime? deletionNow) async {
-    await _mark.check(create: false);
-    if (!_mark.writable) return;
+    final leave = await _mark.mayChangeOrNull(create: false);
+    if (leave == null) return;
     final named = await _namedGenerations();
     final generations = <String>[];
     String? cursor;
@@ -114,7 +115,7 @@ final class PartSweep {
         if (namedNow.contains(generation)) continue;
         if (_holds.filling.contains(generation)) continue;
         if ((_holds.readers[generation] ?? 0) > 0) continue;
-        await _store.deleteParts(generation);
+        await _store.deleteParts(leave, generation);
       }
     } finally {
       for (final (_, letGo) in held.reversed) {

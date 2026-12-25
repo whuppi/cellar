@@ -21,6 +21,25 @@ Uint8List _bytes(int length, [int salt = 0]) =>
 Uint8List _encode(Map<String, Object?> map) =>
     Uint8List.fromList(utf8.encode(jsonEncode(map)));
 
+/// Every record and every part the store holds, as bytes, for a before and
+/// after comparison.
+Future<Map<String, Object?>> _dump(FailingPartStore store) async {
+  final records = <String, Object?>{};
+  for (final key in store.recordKeys) {
+    records[key] = (await store.readRecord(key))!.value.toList();
+  }
+  final parts = <String, Object?>{};
+  for (final generation in store.partGenerations) {
+    for (final index in store.partIndices(generation)) {
+      parts['$generation/$index'] = (await store.readPart(
+        generation,
+        index,
+      ))!.toList();
+    }
+  }
+  return {'records': records, 'parts': parts};
+}
+
 Future<Map<String, Object?>> _rawRecord(
   FailingPartStore store,
   String key,
@@ -155,6 +174,56 @@ void registerPartStoreMovesBattery() {
       expect(store.deletePartsCalls, 1);
       expect(store.partReads, readsBefore);
       expect(await backend.read('k'), _bytes(200, 3));
+    });
+
+    test('with a writer above this build, every mutator throws and changes '
+        'nothing, and the sweep changes nothing', () async {
+      final store = FailingPartStore();
+      final writer = _engine(store);
+      addTearDown(writer.dispose);
+      await writer.write('a', _bytes(200));
+      await writer.write('b', _bytes(10, 2));
+      await store.putPart(newGeneration(DateTime.now().toUtc()), 0, _bytes(5));
+      await store.writeRecord(
+        '.cellar/format',
+        _encode({'v': 1, 'born': 1, 'minor': 0, 'writer': 1}),
+      );
+      final refused = _engine(store);
+      addTearDown(refused.dispose);
+      final before = await _dump(store);
+      final etag = (await refused.head('a'))!.etag!;
+      final mutators = <String, Future<void> Function()>{
+        'write': () => refused.write('c', _bytes(4)),
+        'writeStream': () => refused.writeStream('c', Stream.value(_bytes(4))),
+        'replaceMetadata': () =>
+            refused.replaceMetadata('a', metadata: const {'m': '1'}),
+        'stamp': () =>
+            refused.stamp('a', agedFrom: DateTime.utc(2024), ifMatch: etag),
+        'delete': () => refused.delete('a'),
+        'deletePrefix': () => refused.deletePrefix('a'),
+        'copy': () => refused.copy('a', 'x'),
+        'move': () => refused.move('a', 'x'),
+        'clear': () => refused.clear(),
+      };
+      for (final entry in mutators.entries) {
+        await expectLater(
+          entry.value(),
+          throwsA(
+            isA<IncompatibleStoreError>().having(
+              (e) => e.readable,
+              'readable',
+              isTrue,
+            ),
+          ),
+          reason: entry.key,
+        );
+        expect(await _dump(store), before, reason: entry.key);
+      }
+      await refused.capabilities.leftovers!.sweep(
+        deletionNow: DateTime.now().toUtc().add(const Duration(days: 30)),
+      );
+      expect(await _dump(store), before);
+      expect(await refused.read('a'), _bytes(200));
     });
 
     test('a clear leaves the format mark\'s bytes as they were', () async {
