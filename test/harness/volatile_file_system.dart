@@ -1569,8 +1569,13 @@ class VolatileFileSystem implements FileSystemOs {
     }
   }
 
-  FileSystemException _missing(String path) =>
-      FileSystemException('No such file or directory', path);
+  /// A missing file or folder fails as `dart:io` fails it: a
+  /// [PathNotFoundException] with the OS error 2, so a catch of the base type
+  /// holds and a catch of the subtype holds too.
+  PathNotFoundException _missing(String path) => PathNotFoundException(
+    path,
+    const OSError('No such file or directory', 2),
+  );
 
   FileSystemException _notAFile(String path) =>
       FileSystemException('Is a directory', path);
