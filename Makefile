@@ -27,7 +27,7 @@ VERBOSE := $(if $(CI),--verbose,)
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
-        ask-mutation clean
+        ask-mutation migration-before migration-after clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -372,6 +372,39 @@ test-cross-version:
 	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/cross-version $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -t cross-version
 	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome test/runners/cross_version_web_runner_test.dart -t cross-version
 	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome -c dart2wasm test/runners/cross_version_web_runner_test.dart -t cross-version
+	@$(MAKE) --no-print-directory migration-before DART="$(DART)" FLUTTER="$(FLUTTER)"
+
+# make migration-before  The Before samples of docs/MIGRATION.md compile against
+#                  the 1.0.0 tag: tag_worktree.sh checks the tag out under the
+#                  test results, with the SDK its .fvmrc pins, the samples are
+#                  written into it and analysed there. Part of test-cross-version.
+# make migration-after  The After samples compile against lib/, as test-guards
+#                  checks them: written under .dart_tool and analysed.
+migration-before:
+	@set -e; \
+	mkdir -p $(TEST_RESULTS_DIR)/migration; \
+	tag=$(TEST_RESULTS_DIR)/migration/tag; \
+	git worktree remove --force $$tag >/dev/null 2>&1 || true; \
+	info=$$(bash tool/compat/tag_worktree.sh v1.0.0 $$tag); \
+	dir=$$(printf '%s\n' "$$info" | sed -n 1p); sdk=$$(printf '%s\n' "$$info" | sed -n 2p); \
+	out=$$dir/.dart_tool/migration_samples/before; \
+	$(DART) run tool/compat/migration_samples.dart before $$out; \
+	(cd $$dir && { $$sdk pub get --offline >/dev/null 2>&1 || $$sdk pub get >/dev/null; }); \
+	(cd $$dir && $$sdk analyze --format=machine $$out/*.dart > $(CURDIR)/$(TEST_RESULTS_DIR)/migration/before.log 2>&1 || true); \
+	git worktree remove --force $$tag >/dev/null 2>&1 || true; git worktree prune; \
+	if grep -q '^ERROR|' $(TEST_RESULTS_DIR)/migration/before.log; then \
+	  grep '^ERROR|' $(TEST_RESULTS_DIR)/migration/before.log; exit 1; fi; \
+	echo "migration-before: every Before sample compiles against v1.0.0"
+
+migration-after:
+	@set -e; \
+	mkdir -p $(TEST_RESULTS_DIR)/migration; \
+	out=.dart_tool/migration_samples/after; \
+	$(DART) run tool/compat/migration_samples.dart after $$out; \
+	$(DART) analyze --format=machine $$out/*.dart > $(TEST_RESULTS_DIR)/migration/after.log 2>&1 || true; \
+	if grep -q '^ERROR|' $(TEST_RESULTS_DIR)/migration/after.log; then \
+	  grep '^ERROR|' $(TEST_RESULTS_DIR)/migration/after.log; exit 1; fi; \
+	echo "migration-after: every After sample compiles against lib/"
 
 # Writes the committed compat fixtures from the release tags' real code, by hand.
 # TAG=<tag> names one tag of tool/compat/core/fixture_stacks.dart; without it every
