@@ -255,6 +255,18 @@ final class EvictionPass {
   /// stamp is never aged.
   static const int _ageStampsPerPass = 256;
 
+  /// How many deletes in a row may fail before a pass stops. A store where
+  /// every delete is refused would otherwise be asked once per object, each a
+  /// refusal of a second; after this many the pass stops, and the next pass
+  /// starts again from the oldest object.
+  static const int refusalsThatStopAPass = 8;
+
+  /// The refusals in a row after one more call of [_evict]: an outcome that
+  /// removed or found no object clears them, a failure adds one, and a kept
+  /// object that did not fail leaves them.
+  static int _nextRefusals(int refusals, _Outcome outcome, bool failed) =>
+      outcome != _Outcome.kept ? 0 : (failed ? refusals + 1 : refusals);
+
   /// The later of [time] and [stamp], which is [time] when [stamp] is null.
   static DateTime _later(DateTime time, DateTime? stamp) =>
       stamp != null && stamp.isAfter(time) ? stamp : time;
@@ -277,6 +289,7 @@ final class EvictionPass {
       }
     }
     final failed = <String>{};
+    var refusals = 0;
     final heads = _HeadsSeen();
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null || ageNow == null
@@ -412,6 +425,12 @@ final class EvictionPass {
               trusted: trusted,
               walk: reports ? walk : null,
             );
+            refusals = _nextRefusals(
+              refusals,
+              outcome,
+              failed.contains(judged.key),
+            );
+            if (refusals == refusalsThatStopAPass) return current();
             if (outcome != _Outcome.kept) {
               // With reports the delete's own report takes it off the sum.
               if (!reports) walk.sum -= judged.storedBytes;
@@ -472,6 +491,8 @@ final class EvictionPass {
           cutoff: null,
           trusted: trusted,
         );
+        refusals = _nextRefusals(refusals, outcome, failed.contains(victim.key));
+        if (refusals == refusalsThatStopAPass) return current();
         if (outcome != _Outcome.kept) {
           estimate -= victim.storedBytes;
           removed = true;
