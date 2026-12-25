@@ -21,9 +21,9 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
     show chunkedBackendUpgradeDrained;
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
 import '../../harness/name_change_states.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -137,21 +137,28 @@ final class _WithoutMover extends ForwardingBackend {
   );
 }
 
-/// Another encryption key for every storage key, so that a move re-encrypts.
-final class _KeyPerObject implements EncryptionKeyResolver {
+/// Another wrapping key for every storage key, so that a move seals the object's
+/// data key again.
+final class _KeyPerObject implements WrappingKeys {
   const _KeyPerObject();
 
   @override
-  Future<Object?> resolveKey(String storageKey) async => 'key of $storageKey';
+  WrappingKey current(ObjectPlace place) {
+    final name = place.key.replaceAll('/', '-');
+    final bytes = Uint8List(32)..setAll(0, 'key of $name'.codeUnits);
+    return WrappingKey(name, bytes);
+  }
 
   @override
-  void clearCache() {}
+  WrappingKey? withId(String id, ObjectPlace place) {
+    final own = current(place);
+    return own.id == id ? own : null;
+  }
 }
 
-StorageBackend _encrypted(VolatileFileSystem disk) => EncryptedBackend(
-  inner: _open(disk, '/a'),
-  encryptor: FakeEncryptor(),
-  keyResolver: const _KeyPerObject(),
+StorageBackend _encrypted(VolatileFileSystem disk) => encryptedOver(
+  _open(disk, '/a'),
+  encryption: testEncryption(wrappingKeys: const _KeyPerObject()),
 );
 
 /// A disk on which the flush of a commit's folder between its two renames does
@@ -226,10 +233,9 @@ StorageBackend _store(
 }) {
   final raw = _open(disk, folder, level);
   if (!encrypted) return raw;
-  return EncryptedBackend(
-    inner: raw,
-    encryptor: FakeEncryptor(),
-    keyResolver: const _KeyPerObject(),
+  return encryptedOver(
+    raw,
+    encryption: testEncryption(wrappingKeys: const _KeyPerObject()),
   );
 }
 

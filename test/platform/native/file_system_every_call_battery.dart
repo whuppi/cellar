@@ -17,7 +17,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
@@ -307,11 +307,7 @@ final class _Operation {
 
 VolumeHost _volumes(FileSystemBackend b) => b.capabilities.volumes!;
 
-EncryptedBackend _layer(FileSystemBackend b) => EncryptedBackend(
-  inner: b,
-  encryptor: FakeEncryptor(),
-  keyResolver: const FixedKeyResolver('key'),
-);
+EncryptedBackend _layer(FileSystemBackend b) => encryptedOver(b);
 
 Future<void> _ignoreMissing(Future<Object?> call) async {
   try {

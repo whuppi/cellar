@@ -8,7 +8,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show
-        EncryptedBackend,
         ObjectNotFoundError,
         KeyConflictError,
         StorageBackend,
@@ -21,7 +20,7 @@ import 'package:test/test.dart';
 import '../../batteries/key_namespace_battery.dart';
 import '../../batteries/move_bucket_battery.dart';
 import '../../batteries/move_prefix_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -228,15 +227,13 @@ void registerFileSystemKeyNamespaceTests() {
     runKeyNamespaceBattery(
       'EncryptedBackend over FileSystemBackend',
       () => tracked(
-        EncryptedBackend(
-          inner: tracked(
+        encryptedOver(
+          tracked(
             fileSystemBackendWithSeams(
               '/volatile/${counter++}',
               os: VolatileFileSystem(),
             ),
           ),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('namespace-key'),
         ),
       ),
     );
@@ -248,10 +245,8 @@ void registerFileSystemKeyNamespaceTests() {
     runBulkOverlapBattery(
       'EncryptedBackend over FileSystemBackend',
       () => tracked(
-        EncryptedBackend(
-          inner: tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('namespace-key'),
+        encryptedOver(
+          tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
         ),
       ),
     );
@@ -262,10 +257,8 @@ void registerFileSystemKeyNamespaceTests() {
     runMoveBucketBattery(
       'EncryptedBackend over FileSystemBackend',
       () => tracked(
-        EncryptedBackend(
-          inner: tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('namespace-key'),
+        encryptedOver(
+          tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
         ),
       ),
     );

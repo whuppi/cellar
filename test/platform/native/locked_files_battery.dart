@@ -11,6 +11,7 @@ import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
@@ -31,12 +32,13 @@ void registerLockedFilesTests() {
       final cellar = Cellar(
         name: 'app',
         roots: StorageRoots(persistent: '$base/p', purgeable: '$base/c'),
-        buckets: const {'main': BucketConfig()},
+        buckets: const {
+          'main': BucketConfig(encryptionMode: EncryptionMode.byDefault),
+        },
         defaultBucket: 'main',
         encryption: encrypted
-            ? CellarEncryption(
-                encryptor: FakeEncryptor(),
-                keyResolver: const FixedKeyResolver('key'),
+            ? testEncryption(
+                legacy: testLegacy(encryptor: FakeEncryptor(), key: 'key'),
               )
             : null,
         onNotice: notices.add,

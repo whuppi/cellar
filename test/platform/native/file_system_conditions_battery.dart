@@ -12,7 +12,6 @@ import 'package:cellar/backend.dart'
     show
         BackendCapabilities,
         CapabilityMissingError,
-        EncryptedBackend,
         ObjectNotFoundError,
         ForwardingBackend,
         ObjectInfo,
@@ -28,7 +27,7 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/conditions_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/holding_disk.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
@@ -85,13 +84,7 @@ void registerFileSystemConditionsTests() {
     );
     runConditionsBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => onVolatile(
-        wrap: (backend) => EncryptedBackend(
-          inner: backend,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('conditions-key'),
-        ),
-      ),
+      () => onVolatile(wrap: (backend) => encryptedOver(backend)),
       conditions: true,
     );
     _twoInstances();

@@ -16,69 +16,76 @@ import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_cipher_suites.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/file_of.dart';
 import '../../harness/volatile_file_system.dart';
 import '../../harness/whole_second_disk.dart';
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
-/// Counts the decrypts the layer runs: each of these objects is one chunk.
-final class _CountingEncryptor extends FakeEncryptor {
+/// Suite 1, counting the decrypts that give one of [_bodies], the plaintexts of
+/// a test: each is one chunk. The layer opens grants and end marks with the same
+/// suite, and tests the suite itself before the first use.
+final class _CountingSuite implements CipherSuite {
+  _CountingSuite(this._bodies);
+
+  final Set<String> _bodies;
   int decrypts = 0;
 
   @override
-  Future<Uint8List> decryptChunk(
-    Uint8List chunkWithMac,
-    Object key,
+  int get id => testAes256Gcm.id;
+
+  @override
+  int get nonceLength => testAes256Gcm.nonceLength;
+
+  @override
+  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+      testAes256Gcm.importKey(keyBytes);
+
+  @override
+  FutureOr<Uint8List> seal(
+    SuiteKey suiteKey,
     Uint8List nonce,
-    int chunkIndex, {
-    required bool isFinalChunk,
-  }) {
-    decrypts++;
-    return super.decryptChunk(
-      chunkWithMac,
-      key,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) => testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData);
+
+  @override
+  Future<Uint8List> open(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) async {
+    final opened = await testAes256Gcm.open(
+      suiteKey,
       nonce,
-      chunkIndex,
-      isFinalChunk: isFinalChunk,
+      sealed,
+      associatedData,
     );
+    if (_bodies.contains(String.fromCharCodes(opened))) decrypts++;
+    return opened;
   }
-}
-
-/// A resolver with one encryption key, until it is [locked].
-final class _LockableResolver implements EncryptionKeyResolver {
-  bool locked = false;
-
-  @override
-  Future<Object?> resolveKey(String storageKey) async => locked ? null : 'key';
-
-  @override
-  void clearCache() {}
 }
 
 /// One process's instance of the layer over [disk]: its own backends, which
 /// [die] lets go of as a killed process does, leaving its handles behind.
 final class _Instance {
-  _Instance(
-    this.disk, {
-    ObjectEncryptor? encryptor,
-    this.resolver = const FixedKeyResolver('key'),
-  }) : inner = fileSystemBackendWithSeams('/data', os: disk),
-       plain = fileSystemBackendWithSeams('/plain', os: disk),
-       _encryptor = encryptor ?? FakeEncryptor();
+  _Instance(this.disk, {CipherSuite? suite, WrappingKeys? wrappingKeys})
+    : inner = fileSystemBackendWithSeams('/data', os: disk),
+      plain = fileSystemBackendWithSeams('/plain', os: disk),
+      _encryption = testEncryption(suite: suite, wrappingKeys: wrappingKeys);
 
   final VolatileFileSystem disk;
   final FileSystemBackend inner;
   final FileSystemBackend plain;
-  final ObjectEncryptor _encryptor;
-  final EncryptionKeyResolver resolver;
+  final CellarEncryption _encryption;
 
-  late final EncryptedBackend layer = EncryptedBackend(
-    inner: inner,
-    encryptor: _encryptor,
-    keyResolver: resolver,
-    plaintextMaterializer: plain,
+  late final EncryptedBackend layer = encryptedOver(
+    inner,
+    encryption: _encryption,
+    plaintextStore: plain,
   );
 
   Future<void> die() async {
@@ -306,8 +313,8 @@ void registerPlaintextHandlesTests() {
         'materialize decrypts again and the old handle keeps the old bytes',
         () async {
           final disk = VolatileFileSystem();
-          final counting = _CountingEncryptor();
-          final a = _Instance(disk, encryptor: counting);
+          final counting = _CountingSuite({'first', 'second!'});
+          final a = _Instance(disk, suite: counting);
           await a.layer.write('k', _text('first'));
           final h1 = fileOf(await a.layer.materialize('k'));
           final h2 = fileOf(await a.layer.materialize('k'));
@@ -424,8 +431,8 @@ void registerPlaintextHandlesTests() {
 
       test('concurrent materializes of one etag share one decrypt', () async {
         final disk = VolatileFileSystem();
-        final counting = _CountingEncryptor();
-        final a = _Instance(disk, encryptor: counting);
+        final counting = _CountingSuite({'shared'});
+        final a = _Instance(disk, suite: counting);
         await a.layer.write('k', _text('shared'));
 
         final handles = await Future.wait([
@@ -445,11 +452,11 @@ void registerPlaintextHandlesTests() {
         'holds a handle of the same bytes',
         () async {
           final disk = VolatileFileSystem();
-          final resolver = _LockableResolver();
-          final a = _Instance(disk, resolver: resolver);
+          final wrappingKeys = TestWrappingKeys();
+          final a = _Instance(disk, wrappingKeys: wrappingKeys);
           await a.layer.write('k', _text('secret'));
           final held = await a.layer.materialize('k');
-          resolver.locked = true;
+          wrappingKeys.locked = true;
           final noKey = throwsA(
             isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'k'),
           );
@@ -485,12 +492,7 @@ void registerPlaintextHandlesTests() {
             fileSystemBackendWithSeams('/plain', os: disk),
           );
           final a = _Instance(disk);
-          final layer = EncryptedBackend(
-            inner: a.inner,
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('key'),
-            plaintextMaterializer: store,
-          );
+          final layer = encryptedOver(a.inner, plaintextStore: store);
           await layer.write('k', _text('after the failure'));
 
           final failing = layer.materialize('k');
@@ -560,8 +562,8 @@ void registerPlaintextHandlesTests() {
 
       test('a materialize after the last release decrypts again', () async {
         final disk = VolatileFileSystem();
-        final counting = _CountingEncryptor();
-        final a = _Instance(disk, encryptor: counting);
+        final counting = _CountingSuite({'again'});
+        final a = _Instance(disk, suite: counting);
         await a.layer.write('k', _text('again'));
         await (await a.layer.materialize('k')).dispose();
         final h = fileOf(await a.layer.materialize('k'));
@@ -652,12 +654,7 @@ void registerPlaintextHandlesTests() {
           ),
         );
         final refusing = _RefusesDeleteOnce(inner);
-        final first = EncryptedBackend(
-          inner: refusing,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-          plaintextMaterializer: plain,
-        );
+        final first = encryptedOver(refusing, plaintextStore: plain);
         await first.exists('k');
         expect(refusing.refused, isTrue);
         expect(await inner.exists(leftover), isTrue);
@@ -669,12 +666,7 @@ void registerPlaintextHandlesTests() {
         expect((await listAll(first, '')).map((o) => o.key), isEmpty);
         await first.dispose();
 
-        final second = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-          plaintextMaterializer: plain,
-        );
+        final second = encryptedOver(inner, plaintextStore: plain);
         await second.exists('k');
         expect(await inner.exists(leftover), isFalse);
         expect(await inner.exists(keys.encryptedStateKey), isTrue);
@@ -692,11 +684,7 @@ void registerPlaintextHandlesTests() {
           _text('{"v":1,"future":"keep"}'),
           const WriteOptions(encrypt: false),
         );
-        final layer = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        );
+        final layer = encryptedOver(inner);
         await layer.write('k', _text('data'));
         final mark = jsonDecode(
           utf8.decode(await inner.read(keys.encryptedStateKey)),
@@ -716,12 +704,7 @@ void registerPlaintextHandlesTests() {
           _text('{"v":3}'),
           const WriteOptions(encrypt: false),
         );
-        final layer = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-          plaintextMaterializer: plain,
-        );
+        final layer = encryptedOver(inner, plaintextStore: plain);
         final refused = throwsA(
           isA<IncompatibleStoreError>()
               .having((e) => e.found, 'found', 3)
@@ -765,11 +748,7 @@ void registerPlaintextHandlesTests() {
           );
           final keysBefore = [for (final o in await listAll(inner, '')) o.key];
           final markBefore = await inner.read(keys.encryptedStateKey);
-          final layer = EncryptedBackend(
-            inner: inner,
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('key'),
-          );
+          final layer = encryptedOver(inner);
           await expectLater(
             layer.exists('k'),
             throwsA(isA<CorruptedMetadataError>()),

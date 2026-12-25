@@ -14,7 +14,7 @@ import 'package:test/test.dart';
 
 import '../../batteries/ask_law.dart';
 import '../../harness/backup_model_os.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
@@ -294,13 +294,7 @@ void _registerDefaultConstructorAsks() {
 
   _askNative(
     'ask: Cellar.encryption',
-    <Object?>[
-      null,
-      CellarEncryption(
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      ),
-    ],
+    <Object?>[null, testEncryption()],
     (value) => _inBase((base) async {
       final cellar = await _openDefault(
         base,
@@ -548,10 +542,7 @@ void _registerMaterializeAsks() {
       final cellar = Cellar.withBackends(
         {'a': backend},
         defaultBucket: 'a',
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('k'),
-        ),
+        encryption: testEncryption(),
       );
       await cellar.open();
       await cellar.write('k', Uint8List.fromList('plain'.codeUnits));
