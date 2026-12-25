@@ -213,11 +213,11 @@ void registerFileSystemKeyNamespaceTests() {
 
     runKeyNamespaceBattery(
       'FileSystemBackend',
-      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+      (_) => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runKeyNamespaceBattery(
       'FileSystemBackend over VolatileFileSystem',
-      () => tracked(
+      (_) => tracked(
         fileSystemBackendWithSeams(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
@@ -226,8 +226,9 @@ void registerFileSystemKeyNamespaceTests() {
     );
     runKeyNamespaceBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => tracked(
+      (bucket) => tracked(
         encryptedOver(
+          bucket: bucket,
           tracked(
             fileSystemBackendWithSeams(
               '/volatile/${counter++}',
@@ -240,24 +241,26 @@ void registerFileSystemKeyNamespaceTests() {
 
     runBulkOverlapBattery(
       'FileSystemBackend',
-      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+      (_) => FileSystemBackend('${tempRoot.path}/${counter++}'),
     );
     runBulkOverlapBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => tracked(
+      (bucket) => tracked(
         encryptedOver(
+          bucket: bucket,
           tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
         ),
       ),
     );
     runMoveBucketBattery(
       'FileSystemBackend',
-      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+      (_) => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runMoveBucketBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => tracked(
+      (bucket) => tracked(
         encryptedOver(
+          bucket: bucket,
           tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
         ),
       ),

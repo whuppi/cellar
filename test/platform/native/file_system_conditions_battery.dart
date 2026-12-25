@@ -76,15 +76,20 @@ void registerFileSystemConditionsTests() {
       );
     }
 
-    runConditionsBattery('FileSystemBackend', onDisk, conditions: true);
+    runConditionsBattery(
+      'FileSystemBackend',
+      (_) => onDisk(),
+      conditions: true,
+    );
     runConditionsBattery(
       'FileSystemBackend over VolatileFileSystem',
-      onVolatile,
+      (_) => onVolatile(),
       conditions: true,
     );
     runConditionsBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => onVolatile(wrap: (backend) => encryptedOver(backend)),
+      (bucket) =>
+          onVolatile(wrap: (backend) => encryptedOver(backend, bucket: bucket)),
       conditions: true,
     );
     _twoInstances();
