@@ -314,17 +314,10 @@ final class BucketTransfers {
       await dst.checkCreatable('$toPrefix${key.substring(fromPrefix.length)}');
     }
     await _checkVolumeTargets(src, dst, fromPrefix, toPrefix);
-    final mover = src.backend.capabilities.mover;
     for (final key in keys) {
       final target = '$toPrefix${key.substring(fromPrefix.length)}';
       if (sameBucket) {
-        if (mover != null) {
-          await src.moveInSteps(steps, key, target);
-          continue;
-        }
-        final etag = (await src.head(key))?.etag;
-        await src.copyInSteps(steps, key, target);
-        await steps.step(() => src.delete(key, ifMatch: etag));
+        await src.moveInSteps(steps, key, target);
       } else {
         await _moveAcrossBuckets(
           steps,
