@@ -178,6 +178,14 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == notSameDevice;
 
+  /// Windows says a missing file as file-not-found and a missing folder as
+  /// path-not-found, with or without the `dart:io` type.
+  @override
+  bool isAbsent(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return error is PathNotFoundException || code == 2 || code == 3;
+  }
+
   @override
   bool isPathTooLong(FileSystemException error) {
     final code = error.osError?.errorCode;

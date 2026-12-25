@@ -126,6 +126,12 @@ abstract interface class FileSystemOs {
   /// copied.
   bool isCrossDevice(FileSystemException error);
 
+  /// Whether [error], thrown by a read or a look at a path, says the path names
+  /// no file or folder. The system's own error for it differs; each OS class
+  /// answers for its own, so a store never has to know what a missing file looks
+  /// like.
+  bool isAbsent(FileSystemException error);
+
   /// Whether [error] says the system refused a path as too long: a name or a
   /// whole path over the limit the system keeps. The numbers differ between
   /// operating systems, so each OS class answers for its own.
