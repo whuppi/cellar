@@ -128,7 +128,7 @@ final cellar = Cellar(
 await cellar.write('thumb/abc', bytes, bucket: 'image_cache');
 ```
 
-**`copyAcrossPartitions`** — Copying to another bucket is `copy` with `toBucket:`, and moving to another bucket is `move` with `toBucket:`: the source bucket is `bucket:`, as on every other data method, and a `toBucket:` that is null or the same bucket is the copy or move inside one bucket. `wipePartition` is `clearBucket`, and `movePartition` is `moveBucket`.
+**`Cellar.copyAcrossPartitions`** and `Cellar.moveAcrossPartitions` — Copying to another bucket is `copy` with `toBucket:`, and moving to another bucket is `move` with `toBucket:`: the source bucket is `bucket:`, as on every other data method, and a `toBucket:` that is null or the same bucket is the copy or move inside one bucket. `wipePartition` is `clearBucket`, and `movePartition` is `moveBucket`.
 
 Before:
 ```dart before:copyAcrossPartitions
@@ -225,7 +225,7 @@ try {
 }
 ```
 
-**A 1.0.0 tab still open on the upgrade day.** The 1.0.0 tab keeps working until it is closed or reloaded, so its user can still read and write there while the new tab waits. The new tab reports `StoreAccess.heldByOlderBuild` after about one second. Its `open()` throws `StoreHeldError` after ten seconds, unless you set `heldStoreWait: null`, and then it waits. When the old tab closes, the new tab opens the store, and `storeAccess` returns to `StoreAccess.free`. A tab that starts 1.0.0 after that, from a cached page, cannot use the store: each read and write fails with a message such as `The requested version (1) is less than the existing version (2000)`, and nothing in the store changes. Show a notice while the state is `heldByOlderBuild`, and ask the person to close or reload the other tab. [When your app is open in two tabs](../README.md#when-your-app-is-open-in-two-tabs) has the code.
+**A 1.0.0 tab still open on the upgrade day.** The 1.0.0 tab keeps working until it is closed or reloaded, so its user can still read and write there while the new tab waits. The new tab reports `StoreAccess.heldByOlderBuild` after about one second. Its `open()` throws `StoreHeldError` after ten seconds, unless you set `heldStoreWait: null`, and then it waits. When the old tab closes, the new tab opens the store, and `storeAccess` returns to `StoreAccess.free`. A tab that starts 1.0.0 after that, from a cached page, cannot use the store: each read and write fails with a message such as `The requested version (1) is less than the existing version (2000)`, and nothing in the store changes. Show a notice while the state is `heldByOlderBuild`, and ask the person to close or reload the other tab. [On the web](../README.md#on-the-web) in the README has the code.
 
 ### Storage errors
 
@@ -367,6 +367,8 @@ final backend = ChunkedBackendUpgrade(
 );
 ```
 
+If your 1.0.0 app wrote through `IndexedDbBackend.backing` an object whose key ends in `__g<number>__c<number>`, 2.0.0 reads, replaces and deletes it by its key but does not list it. Read it and write it again under the same key once, and it is an ordinary object. Do this before you write or delete the key that stands before `__g<number>`, since that removes it.
+
 **`EncryptedBackend.decryptTempMarker`** — The 1.0.0 leftover marker is removed from the public API. A caller that matched temp keys by the marker has no 1.0.0 leftovers to match once the layer opens: the reader removes them.
 
 **`StoreOpenError`** — A new `StorageError` carrying the browser's own name and message when an IndexedDB database cannot be opened; nothing was read or written.
@@ -437,7 +439,7 @@ A wrapper that keeps its inner backend's capabilities, because it changes no byt
 
 **`mover`** is an `ObjectMover`, or null. Pass `mover: null` and `StorageScope.move` keeps copying the object and then deleting the source, which is what it did before. Pass `inner.capabilities.mover` only when moving through your wrapper gives the same result as moving through the inner backend: the inner mover is called with the keys as they are, and your wrapper never sees the call. A wrapper that stores an object under a name derived from its key (as a chunk layer does) passes `mover: null`. A backend that can rename an object implements `ObjectMover` (`Future<void> move(String sourceKey, String destKey)`, whose documentation states the promise: the destination holds the object with its content type, metadata and last-modified time and the source none, a crash leaves the source or both and never neither, a missing source is a `ObjectNotFoundError`, and the key rule applies to the destination) and offers itself as `mover: this`; `StorageBackendConformance` from `package:cellar/testing.dart` then checks it.
 
-**`materialize`** is no method of `StorageBackend` any more: a backend that cannot hand out a handle (an in-memory store, a remote store) had to throw from it, which nothing could check. It is `ObjectMaterializer.materialize`, offered as `capabilities.materializer`, an `ObjectMaterializer` or null. A backend of your own that hands out handles implements `ObjectMaterializer`, keeps its method and offers itself; a backend that threw from `materialize` deletes the method and passes `materializer: null`. A wrapper passes `inner.capabilities.materializer` only when its objects keep the inner backend's keys and bytes, since the handle is of what the inner backend stores; an extension of `ForwardingBackend` no longer forwards `materialize`, so it passes the inner one through in its `capabilities`. `Cellar.materialize` and `StorageScope.materialize` keep their signatures and throw `CapabilityMissingError` for `materializer` over a stack that offers none. A plaintext store you give an `EncryptedBackend` must offer a materializer, or the constructor throws `ArgumentError`.
+**`StorageBackend.materialize`** — It is no method of `StorageBackend` any more: a backend that cannot hand out a handle (an in-memory store, a remote store) had to throw from it, which nothing could check. It is `ObjectMaterializer.materialize`, offered as `capabilities.materializer`, an `ObjectMaterializer` or null. A backend of your own that hands out handles implements `ObjectMaterializer`, keeps its method and offers itself; a backend that threw from `materialize` deletes the method and passes `materializer: null`. A wrapper passes `inner.capabilities.materializer` only when its objects keep the inner backend's keys and bytes, since the handle is of what the inner backend stores; an extension of `ForwardingBackend` no longer forwards `materialize`, so it passes the inner one through in its `capabilities`. `Cellar.materialize` and `StorageScope.materialize` keep their signatures and throw `CapabilityMissingError` for `materializer` over a stack that offers none. A plaintext store you give an `EncryptedBackend` must offer a materializer, or the constructor throws `ArgumentError`.
 
 Before:
 ```dart before:materializeBackend
@@ -664,7 +666,7 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 
 **Two streamed writes of one encrypted key** do not wait for each other: a streamed write holds no key while its stream runs, and the last commit wins, as on an unencrypted bucket. So a `delete` does not wait for a streamed write in progress either.
 
-**`dispose` ends the calls in flight first.** `Cellar.dispose()` waits for an open that is running, waits at most five seconds for each running lifecycle pass (and throws `LifecycleStopTimeoutError` if one does not stop), then disposes each backend. A file system backend waits at most five seconds for its calls in flight (`disposeWait`, five seconds by default), then leaves its owner file for the sweep. An IndexedDB backend does not wait for calls in flight. Once `dispose` has begun, a call on the cellar throws `StateError`.
+**`dispose` ends the calls in flight first.** `Cellar.dispose()` waits for an open that is running, waits at most five seconds for each running lifecycle pass (and throws `LifecycleStopTimeoutError` if one does not stop), then disposes each backend. A file system backend waits at most five seconds for its calls in flight (`disposeWait`, five seconds by default), then leaves its owner file for the sweep. An IndexedDB backend does not wait for calls in flight. Once `dispose` has begun, a call on the cellar throws `StateError`. On Windows, a store's folder cannot be deleted or moved until every backend you built is disposed.
 
 **Enums can grow.** A minor version may add a value to an enum. Give every `switch` over one a `default` branch.
 
@@ -684,7 +686,7 @@ In 1.0.0 the path of an object's file was its key. macOS, Windows and Android's 
 
 **The first open takes longer, once.** The first operation on a bucket that 1.0.0 wrote renames every file whose key holds a capital letter, and every other operation waits for it. A Mac renames 20,000 objects in about 5 seconds; a slow phone needs longer. `onNotice` gets a message with the count before it starts, one every 5,000 names, and one at the end. When the app is closed in the middle, the next open continues. A name that the system refuses to rename (the disk is full, another program has the file open) keeps its old name: you can read, list and delete that object, a write of it tries the rename again, and so does each later open. A bucket with only small letters in its keys renames nothing.
 
-**Do not build a file path from a key.** Code that opened `<folder>/<key>` by itself does not find the file any more. Use `materialize`, which gives you a path whose last part is still the key's own name (`IMG_1.JPG`). On a filesystem without hard links the path is the stored file's own, and its last part is the encoded name (`!i!m!g_1.!j!p!g` for `IMG_1.JPG`).
+**Do not build `<root>/<name>/<bucket>/<key>` yourself.** Code that built that path by itself does not find the object any more: the root is `persistent`, `purgeable` or `noBackup` by the bucket's settings, a bucket named like a Windows device has an encoded folder, and a key's file name follows the store's rule. Use `materialize`, which gives you a path whose last part is still the key's own name (`IMG_1.JPG`). On a filesystem without hard links the path is the stored file's own, and its last part is the encoded name (`!i!m!g_1.!j!p!g` for `IMG_1.JPG`).
 
 Before:
 ```dart before:filesOnDisk
@@ -728,7 +730,7 @@ await cellar.open();
 // When you are done: await cellar.dispose(); then dispose each backend.
 ```
 
-**`sweepTombstones`** — It is gone from `FileSystemBackend`. A backend runs its open sweep and applies its backup setting at its first operation by itself, and offers the sweep during a long run as `capabilities.leftovers`, a `LeftoverSweeper` with `sweep()`; `Cellar` calls it beside a use, at most once an hour. Replace `backend.sweepTombstones()` with `backend.capabilities.leftovers!.sweep()`. On a store with no file locks, the opening step removes every other instance's leftovers and a run sweep removes none; with file locks, a leftover goes only when its owner's lock or its key's stripe lock is free.
+**`sweepTombstones`** — It is gone from `FileSystemBackend`. A backend runs its open sweep and applies its backup setting at its first operation by itself, and offers the sweep during a long run as `capabilities.leftovers`, a `LeftoverSweeper` with `sweep()`; `Cellar` calls it beside a use, at most once an hour, and only for a bucket with no lifecycle timer. Replace `backend.sweepTombstones()` with `backend.capabilities.leftovers!.sweep()`. On a store with no file locks, the opening step removes every other instance's leftovers and a run sweep removes none; with file locks, a leftover goes only when its owner's lock or its key's stripe lock is free.
 
 **`BackendCapabilities`** — The full constructor has a new required field, `leftovers`, and `LeftoverSweeper` is exported from `package:cellar/backend.dart`. A backend of your own that sweeps nothing passes `leftovers: null`; one that sweeps passes a `LeftoverSweeper`; a decorator passes `inner.capabilities.leftovers` through. `BackendCapabilities.none()` sets it to null.
 
@@ -763,7 +765,7 @@ try {
 abstract class MyEncryptor implements ObjectEncryptor {}
 ```
 
-**`updateMetadata`** — It is `replaceMetadata`, on `Cellar`, `StorageScope` and `StorageBackend`. It replaces all metadata, and `patchMetadata` merges. Rename it in your calls and in every backend and wrapper you write.
+**`Cellar.updateMetadata`** — It is `replaceMetadata`, on `Cellar`, `StorageScope` and `StorageBackend`. It replaces all metadata, and `patchMetadata` merges. Rename it in your calls and in every backend and wrapper you write.
 
 Before:
 ```dart before:updateMetadata
@@ -815,7 +817,7 @@ After:
 BucketConfig(excludeFromBackup: true);
 ```
 
-**`StorageRoots(support:, cache:)`** — The arguments are `persistent:` and `purgeable:`, and `noBackup:` is new and optional: a folder the system's backup skips, used by a bucket with `excludeFromBackup: true` where no flag can do it.
+**`StorageRoots.support`** and `StorageRoots.cache` — The arguments of `StorageRoots(support:, cache:)` are `persistent:` and `purgeable:`, and `noBackup:` is new and optional: a folder the system's backup skips, used by a bucket with `excludeFromBackup: true` where no flag can do it.
 
 Before:
 ```dart before:storageRoots
@@ -835,6 +837,30 @@ final rules = Lifecycle.cache(maxBytes: 100 * 1024 * 1024, osManaged: false);
 After:
 ```dart after:osManaged
 final rules = Lifecycle.cache(maxBytes: 100 * 1024 * 1024, purgeable: false);
+```
+
+**`Lifecycle(wipeOnOpen:)`** and the getter `Lifecycle.wipeOnOpen` — The argument and the getter are `clearOnOpen`. A bucket with `clearOnOpen: true` removes its objects every time `Cellar.open` runs, as `Lifecycle.scratch()` did in 1.0.0.
+
+Before:
+```dart before:wipeOnOpen
+final scratch = Lifecycle(wipeOnOpen: true);
+```
+After:
+```dart after:wipeOnOpen
+final scratch = Lifecycle(clearOnOpen: true);
+```
+
+**`Lifecycle.hasRules`** — It is no longer public. It was true when `maxBytes`, `maxAge` or `wipeOnOpen` was set. Test those fields yourself, with `clearOnOpen` in place of `wipeOnOpen`.
+
+Before:
+```dart before:hasRules
+final active = Lifecycle.cache(maxBytes: limit).hasRules;
+```
+After:
+```dart after:hasRules
+final lifecycle = Lifecycle.cache(maxBytes: limit);
+final active =
+    lifecycle.maxBytes != null || lifecycle.maxAge != null || lifecycle.clearOnOpen;
 ```
 
 **`ChunkedBackend`** — The class is removed, with `ChunkedManifest`; see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors).
@@ -883,6 +909,18 @@ final handle = MaterializedFile(
 );
 await handle.dispose();
 await cellar.dispose();
+```
+
+**`Cellar.materialize(exclusive:)`** — The argument is `privateCopy:`, on `Cellar.materialize`, `StorageScope.materialize` and `EncryptedBackend.materialize`, and every `ObjectMaterializer` takes it too. It asks for a copy of the object that you may change or delete, where `exclusive` read as a lock.
+
+Before:
+```dart before:materializeExclusive
+final handle = await cellar.materialize('models/tiny', exclusive: true);
+```
+After:
+```dart after:materializeExclusive
+final handle = await cellar.materialize('models/tiny', privateCopy: true);
+await handle.dispose();
 ```
 
 **`Cellar`** — `Cellar` is `final` now, so a class of yours cannot implement it. A fake for your tests is `memoryCellar()` from `package:cellar/testing.dart`: an in-memory cellar with the same methods, which your tests can open and use in place of the fake.
