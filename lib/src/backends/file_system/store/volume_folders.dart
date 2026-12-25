@@ -132,20 +132,17 @@ final class VolumeFolders {
   /// buckets are locked in the order of their folders' names, so two changes
   /// that name the same two buckets in opposite order never wait on each
   /// other; two instances of one folder hold its lock once. [body] is given the
-  /// proof for this bucket, then the one for [other].
+  /// proof for this bucket, then the one for [other]: for two spellings of one
+  /// folder, that proof is issued under the same lock by [other]'s own checked
+  /// disk, so each path goes through the door of the store it lies in.
   Future<T> _underVolumeLocks<T>(
     VolumeFolders other,
     Future<T> Function(MayChange change, MayChange otherChange) body,
   ) async {
     if (identical(other, this) || await _isSameFolder(other)) {
-      return _underVolumeLock((change) async {
-        // One lock file for both spellings: the other spelling's paths go
-        // through its own checked disk, issued under this lock.
-        final otherChange = identical(other, this)
-            ? change
-            : await other._gate.underSameLocks();
-        return body(change, otherChange);
-      });
+      return _underVolumeLock(
+        (change) async => body(change, await other._gate.underSameLocks()),
+      );
     }
     if (_context.baseDir.compareTo(other._context.baseDir) < 0) {
       return _underVolumeLock(
