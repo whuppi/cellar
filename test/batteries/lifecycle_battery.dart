@@ -13,6 +13,7 @@ import 'package:cellar/src/cellar/lifecycle/believed_time.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart'
     show EvictionCandidates;
+import 'package:cellar/src/cellar/lifecycle/bucket_state.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
@@ -221,6 +222,33 @@ class _Probe extends ForwardingBackend {
     await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
+}
+
+/// A backend whose stored-bytes reports are the ones a test makes.
+final class _OwnReports extends ForwardingBackend {
+  _OwnReports(super.inner, this._reports);
+
+  final StoredBytesEmitter _reports;
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: _reports,
+    conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    leftovers: null,
+    ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
 }
 
 /// A saved record that could not be read is never written over, and it is
@@ -1551,6 +1579,53 @@ void _knownTotal() {
       expect(rig.known, isNull);
       await rig.pass();
       expect(rig.known, await rig.walk());
+    });
+
+    test('a report that takes the count below zero proves it wrong: it is not '
+        'known, and the record that is saved can be read', () async {
+      final memory = InMemoryBackend();
+      final reports = StoredBytesEmitter();
+      final scope = StorageScope(_OwnReports(memory, reports));
+      const lifecycle = Lifecycle(
+        maxAge: Duration(days: 7),
+        runInterval: Duration(days: 1),
+      );
+      final runner = LifecycleRunner();
+      runner.register('b', scope, lifecycle);
+      await runner.loadStates();
+      await runner.passesIdle;
+      memory.plant('own', _bytes(100));
+      await runner.evaluate('b');
+      expect(runner.estimatedBytes('b'), 100);
+
+      // Another instance wrote 500 bytes, which this one was not told of, and
+      // then this one deletes them.
+      reports
+        ..changing('theirs', before: 500)
+        ..changed('theirs', before: 500, after: 0);
+      expect(runner.estimatedBytes('b'), isNull);
+
+      await runner.dispose();
+      final saved = BucketState.parse(await memory.read(stateKey));
+      expect(saved, isNotNull, reason: 'the record is still readable');
+      expect(saved!.estimate, isNull);
+      expect(saved.lastPassAt, isNotNull, reason: 'what else it held is kept');
+    });
+
+    test('a record never holds a negative count', () {
+      final state = BucketState(
+        bits: 0,
+        current: Uint8List(0),
+        previous: Uint8List(0),
+        turnBytes: 0,
+        estimate: -400,
+        objects: null,
+        lastPassAt: DateTime.utc(2026, 12, 16),
+      );
+      final read = BucketState.parse(state.toBytes());
+      expect(read, isNotNull);
+      expect(read!.estimate, isNull);
+      expect(read.lastPassAt, DateTime.utc(2026, 12, 16));
     });
 
     test('over a stack that reports nothing it is never known', () async {

@@ -254,6 +254,13 @@ class LifecycleRunner {
         final estimate = bucket.estimate;
         if (estimate != null) bucket.estimate = estimate + change;
         bucket.walk?.changed(report);
+        if ((bucket.estimate ?? 0) < 0 || (bucket.known ?? 0) < 0) {
+          // No store holds fewer than no bytes: another instance wrote what
+          // this one was not told of, so the count is wrong.
+          bucket.known = null;
+          bucket.estimate = null;
+          bucket.walk?.spoiled = true;
+        }
         if (change != 0) _records.changed(bucket);
         if (change > 0) _enforce(bucket);
       case StoredBytesChanging():
