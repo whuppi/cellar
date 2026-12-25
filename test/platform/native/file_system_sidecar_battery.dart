@@ -635,12 +635,15 @@ void registerFileSystemSidecarTests() {
   // carries the same modification time. The commit moves the new body's time
   // off that tie by one microsecond, and the reader tells the two bodies apart
   // by their times, exactly: no tolerance of a grain may make them one. The
-  // clock is run at a whole second, and at a time that is not a whole
-  // millisecond, where a tolerance of a grain would not fire.
+  // clock is run at a whole second, where a tolerance of a grain fires, and on
+  // a clock off a whole millisecond, where exact matching still tells a
+  // microsecond tie apart. That second case is green with or without the
+  // tolerance: the tolerance fires only when the older time is itself a whole
+  // millisecond or second, and this one is not.
   for (final (label, tick) in [
     ('a whole second', DateTime.fromMillisecondsSinceEpoch(1000, isUtc: true)),
     (
-      'a time that is not a whole millisecond',
+      'a clock off a whole millisecond',
       DateTime.fromMicrosecondsSinceEpoch(1234567, isUtc: true),
     ),
   ]) {
