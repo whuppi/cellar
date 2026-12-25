@@ -3,7 +3,9 @@ import 'package:cellar/src/format/mark_law.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:test/test.dart';
 
-void main() {
+/// Unit checks of the gate refusal's shape: what a writer or reader refusal says,
+/// and what its message names.
+void runGateRefusalBattery() {
   test('a writer gate refusal is readable, names the minor, and says so', () {
     final error = gateRefusal(
       owner: 'file_system',

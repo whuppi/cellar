@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
-import 'volatile_file_system.dart';
+import '../../harness/volatile_file_system.dart';
 
 /// Eight bytes, so that its zero-filled state has the same length.
 final Uint8List _body = Uint8List.fromList('new body'.codeUnits);

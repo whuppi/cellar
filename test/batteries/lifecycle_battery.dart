@@ -1067,7 +1067,12 @@ void _steering() {
         },
         onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
       );
-      await cellar.open();
+      // Open starts a pass of its own, in the zone that opens the cellar, so
+      // the guard covers the open as well as the run.
+      await runZonedGuarded(
+        () => cellar.open(),
+        (error, stack) => heard.add(error),
+      );
       addTearDown(cellar.dispose);
       await _fill(cellar, probe, 3, 10);
       final changed = <String>[];
@@ -1347,7 +1352,9 @@ final class _PageHook extends CapabilityWrapper {
   );
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: inner.capabilities.mover,
     storedBytes: reporter,
@@ -1944,7 +1951,9 @@ final class _SweepCount extends ForwardingBackend implements LeftoverSweeper {
   }
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: inner.capabilities.storedBytes,

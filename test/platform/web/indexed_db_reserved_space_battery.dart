@@ -360,7 +360,13 @@ void runIndexedDbReservedSpaceBattery() {
         );
 
         await backend.capabilities.clearer!.clear();
-        expect(await rawStringKeys(name, 'reserved'), ['commits', 'format']);
+        // The tombstone of a removal the browser has not finished is kept by
+        // a clear with the counter and the mark: a removal is still due.
+        expect(await rawStringKeys(name, 'reserved'), [
+          'commits',
+          'format',
+          'volumes/.tombstone/odd',
+        ]);
       },
       timeout: t(30),
     );

@@ -5,6 +5,9 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cellar/src/format/binary_layout.dart';
+import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
+    show fileSystemClockLayout2_0;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/contract/errors.dart' show IncompatibleStoreError;
 import 'package:test/test.dart';
@@ -32,9 +35,14 @@ Future<void> _addToMark(
 /// Writes the epoch of the clock file of the bucket: its first eight bytes.
 Future<void> _raiseEpoch(VolatileFileSystem disk, int epoch) async {
   final path = '$_root/.cellar/clock';
-  final bytes = await disk.readFile(path);
-  ByteData.sublistView(bytes, 0, 8).setUint64(0, epoch, Endian.little);
-  await disk.writeFile(path, bytes);
+  final fields = decodeLayout(
+    fileSystemClockLayout2_0,
+    await disk.readFile(path),
+  );
+  await disk.writeFile(
+    path,
+    encodeLayout(fileSystemClockLayout2_0, {...fields, 'epoch': epoch}),
+  );
 }
 
 /// A disk that reports each removal of a write temp to [onTenth] after the

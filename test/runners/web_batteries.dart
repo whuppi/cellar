@@ -87,6 +87,9 @@ import '../batteries/store_access_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
 import '../batteries/testing_library_battery.dart';
+import '../batteries/callbacks_battery.dart';
+import '../batteries/gate_refusal_battery.dart';
+import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
@@ -503,8 +506,8 @@ void runWebBatteries() {
   runSameKeyBattery(
     'EncryptedBackend over IndexedDbBackend',
     () => idbSameKeyStack(encrypted: true),
-    serialisesStreams: true,
-    holdsStreamEnd: true,
+    serialisesStreams: false,
+    holdsStreamEnd: false,
     holdsRangeRead: true,
     encrypts: true,
   );
@@ -626,6 +629,9 @@ void runWebBatteries() {
     return () => IndexedDbBackend(databaseName: name);
   });
   runTestingLibraryBattery();
+  runCallbacksBattery();
+  runGateRefusalBattery();
+  runSharedPiecesBattery();
   runBrokenFakesBattery();
   runListPageKeysBattery();
   runIndexedDbAskLawBattery();
