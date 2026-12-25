@@ -213,7 +213,7 @@ Future<List<String>> watchShowcase(String path) async {
 // ── encrypt — bring your own cipher ────────────────────────────────────
 
 Future<List<String>> encryptShowcase(String path) async {
-  final encryptor = _XorEncryptor();
+  final encryptor = XorEncryptor();
   final inner = FileSystemBackend('$path/default');
   final plaintext = FileSystemBackend('$path/.cellar-plaintext/default');
   final backends = {
@@ -376,7 +376,7 @@ class _FixedKey implements EncryptionKeyResolver {
   void clearCache() {}
 }
 
-class _XorEncryptor implements ObjectEncryptor {
+class XorEncryptor implements ObjectEncryptor {
   static const _magic = [0x58, 0x4F, 0x52, 0x21]; // "XOR!"
 
   @override

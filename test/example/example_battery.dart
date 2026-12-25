@@ -4,6 +4,7 @@
 // claim on the Example tab stays proven. When the showcase gains a section,
 // pin its lines here in the same commit.
 
+import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 
 import '../../example/main.dart';
@@ -21,6 +22,13 @@ void registerExampleTests() {
         ),
     };
   });
+
+  for (final check in const ObjectEncryptorConformance(
+    create: XorEncryptor.new,
+    key: 'key',
+  ).checks) {
+    test('its encryptor: ${check.name}', check.run);
+  }
 
   test('showcase covers every section with unique labels', () {
     expect(
