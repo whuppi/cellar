@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show Cellar, CellarEncryption;
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
+    show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
 import 'package:cellar/src/format/mark_law.dart' show encryptionOwner;
@@ -1246,6 +1248,221 @@ void runEncryptedBattery() {
         }
       }
     });
+  });
+
+  group('bytes that are a header alone', () {
+    // 1.0.0 took them for an empty object, and an application's encryptor may
+    // have written them so.
+    final headerAlone = FakeEncryptor(streamChunkSize: 4)
+        .encryptBytes(Uint8List(0), 'one')
+        .then((cipher) => cipher.sublist(0, 32));
+    final reads = <String, Future<Object?> Function(EncryptedBackend enc)>{
+      'read': (enc) => enc.read('k'),
+      'readStream': (enc) => enc.readStream('k').toList(),
+      'readRange': (enc) => enc.readRange('k', start: 0, length: 4),
+      'readRange past the end': (enc) =>
+          enc.readRange('k', start: 9, length: 4),
+    };
+
+    EncryptedBackend over(
+      StorageBackend inner, {
+      Map<String, Object> encryptionKeys = const {
+        'k': 'one',
+        'same': 'one',
+        'other': 'two',
+      },
+    }) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(streamChunkSize: 4),
+      keyResolver: MapKeyResolver(encryptionKeys),
+    );
+
+    /// A store born at [born] that holds the header alone under [metadata].
+    Future<InMemoryBackend> storeOf(
+      int born,
+      Map<String, String> metadata,
+    ) async {
+      final inner = InMemoryBackend();
+      if (born == 2) await over(inner).write('other', seqBytes(3));
+      await inner.write(
+        'k',
+        await headerAlone,
+        WriteOptions(metadata: metadata),
+      );
+      return inner;
+    }
+
+    Future<void> expectEmpty(EncryptedBackend enc, String key) async {
+      expect(await enc.read(key), isEmpty);
+      expect(await enc.readStream(key).toList(), isEmpty);
+      expect(await enc.readRange(key, start: 0, length: 4), isEmpty);
+      final info = (await enc.head(key))!;
+      expect(info.size, 0);
+      expect(info.encrypted, isTrue);
+      final listed = await enc.listPage(key, limit: 1, withInfo: true);
+      expect(listed.entries.single.info?.size, 0);
+    }
+
+    Future<void> expectCorrupt(EncryptedBackend enc) async {
+      final corrupt = throwsA(isA<CorruptedObjectError>());
+      for (final MapEntry(key: name, value: read) in reads.entries) {
+        await expectLater(read(enc), corrupt, reason: name);
+      }
+      await expectLater(enc.head('k'), corrupt);
+      final listed = await enc.listPage('k', limit: 1, withInfo: true);
+      expect(listed.entries.single.info, isNull);
+    }
+
+    const emptyNames = <String, Map<String, String>>{
+      'the bare names and size 0': {'encrypted': 'true', 'originalSize': '0'},
+      'the bare name and no size': {'encrypted': 'true'},
+      "cellar's names and size 0": {
+        metaEncrypted: 'true',
+        metaOriginalSize: '0',
+      },
+      "cellar's name and no size": {metaEncrypted: 'true'},
+    };
+
+    for (final MapEntry(key: what, value: names) in emptyNames.entries) {
+      test('are an empty object in a store born at 1, under $what', () async {
+        await expectEmpty(over(await storeOf(1, names)), 'k');
+      });
+
+      test('stay an empty object in a store born at 1 after each change, under '
+          '$what', () async {
+        final inner = await storeOf(1, names);
+        final enc = over(inner);
+        await enc.replaceMetadata('k', metadata: {'m': '1'});
+        await expectEmpty(enc, 'k');
+        await enc.replaceMetadata('k', contentType: 'a/b');
+        await expectEmpty(enc, 'k');
+        await enc.capabilities.ageStamps!.stamp(
+          'k',
+          agedFrom: DateTime.utc(2020),
+          ifMatch: (await enc.head('k'))!.etag!,
+        );
+        await expectEmpty(enc, 'k');
+        await enc.copy('k', 'other');
+        await expectEmpty(enc, 'other');
+        await enc.capabilities.mover!.move('k', 'same');
+        await expectEmpty(enc, 'same');
+        await enc.capabilities.mover!.move('same', 'other');
+        await expectEmpty(enc, 'other');
+      });
+
+      test('move to another bucket as an empty object, and stay where they are '
+          'when that bucket cannot store one, under $what', () async {
+        final inner = await storeOf(1, names);
+        Future<Cellar> withTarget(ObjectEncryptor encryptor) async {
+          final cellar = Cellar.withBackends({
+            'a': over(inner),
+            'b': EncryptedBackend(
+              inner: InMemoryBackend(),
+              encryptor: encryptor,
+              keyResolver: const FixedKeyResolver('three'),
+            ),
+          }, defaultBucket: 'a');
+          await cellar.open();
+          return cellar;
+        }
+
+        final refusing = await withTarget(_EmptyFraming(framesEmpty: false));
+        await expectLater(
+          refusing.move('k', 'k', toBucket: 'b'),
+          throwsA(isA<WriteError>()),
+        );
+        expect(await refusing.exists('k', bucket: 'b'), isFalse);
+        expect(await refusing.read('k'), isEmpty);
+
+        final framing = await withTarget(FakeEncryptor());
+        await framing.move('k', 'k', toBucket: 'b');
+        expect(await framing.read('k', bucket: 'b'), isEmpty);
+        expect((await framing.head('k', bucket: 'b'))!.size, 0);
+        expect(await framing.exists('k'), isFalse);
+      });
+
+      test('stay an empty object when the chunk layer of 1.0.0 is moved out, '
+          'under $what', () async {
+        final old = InMemoryBackend();
+        await old.write('k__g0__c0', await headerAlone);
+        await old.write(
+          'k__manifest',
+          Uint8List(0),
+          WriteOptions(
+            metadata: {
+              ...names,
+              'generation': '0',
+              'chunkCount': '1',
+              'totalSize': '32',
+            },
+          ),
+        );
+        final upgrade = ChunkedBackendUpgrade(
+          oldStore: old,
+          current: InMemoryBackend(),
+        );
+        final enc = over(upgrade);
+        await expectEmpty(enc, 'k');
+        await chunkedBackendUpgradeDrained(upgrade);
+        expect(await old.exists('k__g0__c0'), isFalse, reason: 'moved');
+        await expectEmpty(enc, 'k');
+      });
+    }
+
+    for (final MapEntry(key: what, value: names) in {
+      "cellar's names and size 0": emptyNames["cellar's names and size 0"]!,
+      "cellar's name and no size": emptyNames["cellar's name and no size"]!,
+    }.entries) {
+      test('are damage in a store born at 2, under $what', () async {
+        await expectCorrupt(over(await storeOf(2, names)));
+      });
+    }
+
+    test(
+      'are damage in a store born at 1 under a record that names a size or a '
+      'chunk size',
+      () async {
+        for (final names in [
+          {'encrypted': 'true', 'originalSize': '9'},
+          {metaEncrypted: 'true', metaOriginalSize: '9'},
+          {metaEncrypted: 'true', metaEncryptionChunkSize: '4'},
+        ]) {
+          await expectCorrupt(over(await storeOf(1, names)));
+        }
+      },
+    );
+
+    test('in a store whose mark is gone are an empty object: the store counts '
+        'as born at 1', () async {
+      final inner = await storeOf(2, {metaEncrypted: 'true'});
+      await inner.delete(encryptedStateKey);
+      await expectEmpty(over(inner), 'k');
+    });
+
+    test(
+      'in a store whose mark cannot be read are not read at all, and nothing '
+      'is changed: the opening fails',
+      () async {
+        final inner = await storeOf(2, {metaEncrypted: 'true'});
+        final damaged = Uint8List.fromList(utf8.encode('{"v":2,"bo'));
+        await inner.write(encryptedStateKey, damaged);
+        final enc = over(inner);
+        final refused = throwsA(
+          isA<CorruptedMetadataError>().having(
+            (e) => e.key,
+            'key',
+            encryptedStateKey,
+          ),
+        );
+        for (final MapEntry(key: name, value: read) in reads.entries) {
+          await expectLater(read(enc), refused, reason: name);
+        }
+        await expectLater(enc.head('k'), refused);
+        await expectLater(enc.write('k', seqBytes(3)), refused);
+        expect(await inner.read(encryptedStateKey), damaged);
+        expect(await inner.read('k'), await headerAlone);
+      },
+    );
   });
 
   group('an object cut at a chunk edge or with a changed header', () {

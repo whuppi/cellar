@@ -187,7 +187,14 @@ final class SeenInfo {
     final size = _geometryOf(
       info,
       first,
-      namesEmpty: _namesEmpty(info, born),
+      namesEmpty: _headerAloneIsEmpty(
+        info.metadata,
+        // A record of an earlier build counts as one of a store of its own, and
+        // that build never wrote cellar's names.
+        info is UnboundObjectInfo && !info.metadata.containsKey(metaEncrypted)
+            ? 1
+            : _storeBorn(),
+      ),
     ).originalSize;
     final metadata = {
       ...callerMetadata(info.metadata, born, allCellarNames: false),
@@ -252,19 +259,29 @@ final class SeenInfo {
   bool needsHeader(ObjectInfo info) =>
       isEncrypted(info) && _namedSize(info, strict: true) == null;
 
-  /// Whether the metadata of the encrypted object [info] names a plaintext of
-  /// no bytes. Only such an object may end at its header: with no size named, a
-  /// header alone is a ciphertext that was cut.
-  bool namesEmpty(ObjectInfo info) => _namesEmpty(info, _storeBorn());
+  /// Whether the encrypted object [info] is an empty one when its bytes are a
+  /// header alone; otherwise such bytes are a ciphertext that was cut. A record
+  /// that does not describe its body was judged by the bytes before
+  /// ([judged]), so the size it names now is the answer.
+  bool namesEmpty(ObjectInfo info) => info is UnboundObjectInfo
+      ? _sizeNamed(info) == 0
+      : _headerAloneIsEmpty(info.metadata, _storeBorn());
 
-  /// [namesEmpty] in a store born at [storeBorn]. The bare name with no size is
-  /// the first of the two commits an earlier build made of a streamed object:
-  /// its ciphertext is whole, so a header alone there is an empty object.
-  bool _namesEmpty(ObjectInfo info, int storeBorn) =>
-      _namedSizeOf(info, storeBorn, strict: false) == 0 ||
-      isBareEncrypted(info.metadata, storeBorn) &&
-          namedOriginalSize(info.metadata, storeBorn) == null &&
-          info.metadata[metaEncryptionChunkSize] == null;
+  /// Whether bytes that are a header alone are an empty object under the record
+  /// [metadata] in a store born at [storeBorn].
+  ///
+  /// The encryptor of an application may have written an empty object so in
+  /// 1.0.0, which took it for one. This build stores no header alone, so in a
+  /// store born at 2 it is always a cut. In one born before, the record decides:
+  /// it names the size 0, or neither a size nor a chunk size, which is the first
+  /// of the two commits 1.0.0 made of a streamed object. The names may be this
+  /// build's: a change of the metadata writes them anew over the old bytes.
+  static bool _headerAloneIsEmpty(Map<String, String> metadata, int storeBorn) {
+    if (storeBorn >= 2 || !isEncryptedRecord(metadata, storeBorn)) return false;
+    final size = namedOriginalSize(metadata, storeBorn);
+    if (size != null) return int.tryParse(size) == 0;
+    return metadata[metaEncryptionChunkSize] == null;
+  }
 
   /// The information of the version [listed] describes, its plaintext size read
   /// from the header. Both inner heads must name that version around the read,
