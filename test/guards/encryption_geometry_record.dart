@@ -4,7 +4,6 @@
 /// nothing it describes is written.
 library;
 
-
 /// One stored geometry record as the corpus holds it.
 final class EncryptedGeometryRecord {
   /// Builds a parsed geometry record.
