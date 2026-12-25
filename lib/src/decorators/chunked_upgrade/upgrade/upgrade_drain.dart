@@ -119,6 +119,10 @@ final class UpgradeDrain {
   bool drainSkipped = false;
   int _moved = 0;
 
+  /// What the last notice said was left old: a later run that moves nothing and
+  /// leaves the same does not say it again.
+  ({int left, int busy}) _told = (left: 0, busy: 0);
+
   /// Moves one old object to the current backend, checks the copy, and removes
   /// its old side. The caller holds the key's door, so the copy has no writer
   /// but this instance; a mismatch is corruption.
@@ -309,6 +313,7 @@ final class UpgradeDrain {
     _moved = 0;
     _sliceStart = systemClock.monotonic();
     var left = 0;
+    var busy = 0;
     try {
       final skipped = <String>{};
       while (!closing) {
@@ -342,6 +347,7 @@ final class UpgradeDrain {
               // the next sweep or open tries it again. No spin.
               skipped.add(key);
               drainSkipped = true;
+              busy++;
             } else if (answer == Move.oldLeft) {
               // The copy stands and its old side waits: not tried again here,
               // but the next sweep or open does.
@@ -357,6 +363,7 @@ final class UpgradeDrain {
           } on StorageFullError {
             skipped.add(key);
             drainSkipped = true;
+            left++;
           } on CorruptedObjectError {
             skipped.add(key);
             left++;
@@ -375,16 +382,24 @@ final class UpgradeDrain {
       _draining = false;
       final unsafe = _alone.unsafe && !_unsafeNoticed;
       if (unsafe) _unsafeNoticed = true;
-      if (_moved > 0 || left > 0 || unsafe) {
+      final stays = (left: left, busy: busy);
+      final news = (left > 0 || busy > 0) && stays != _told;
+      _told = stays;
+      if (_moved > 0 || news || unsafe) {
+        final held =
+            '$busy were held by another instance and are left to it or to a '
+            'later open';
         final tail = left > 0 ? '; $left could not be moved' : '';
+        final text = _moved == 0 && left == 0 && busy > 0
+            ? 'this store holds objects in an older layout; $held'
+            : 'this store held objects in an older layout; $_moved were moved'
+                  '$tail${busy > 0 ? '; $held' : ''}';
         final lockNote = unsafe
             ? '. This backend has no key locks: another instance on this store '
                   'is not kept out while old objects remain, so keep one '
                   'instance open until the store has no old objects'
             : '';
-        _onNotice?.call(
-          'this store held objects in an older layout; $_moved were moved$tail$lockNote',
-        );
+        _onNotice?.call('$text$lockNote');
       }
     }
   }
