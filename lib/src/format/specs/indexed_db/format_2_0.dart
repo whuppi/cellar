@@ -110,6 +110,42 @@ const indexedDbVolumeRow2_0 = _volumeRow;
 /// A tombstone row `reserved/volumes/.tombstone/<name>`.
 const indexedDbTombstoneRow2_0 = _tombstoneRow;
 
+/// The Web Lock names of the browser store and the modes each is taken in.
+/// A database name or key inside a name is `Uri.encodeComponent` of it: that
+/// leaves `!` and the characters `'()*~` as they are and encodes a space as
+/// `%20`, which the browser's own `encodeURIComponent` does not.
+const indexedDbLocks2_0 = [
+  (
+    name: 'handle',
+    pattern: r"^cellar h (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ \S+$",
+    modes: ['exclusive'],
+  ),
+  (
+    name: 'generation',
+    pattern: r"^cellar-gen:(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+:\S+$",
+    modes: ['exclusive', 'shared'],
+  ),
+  (
+    name: 'copy',
+    pattern:
+        r"^cellar c (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ "
+        r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive'],
+  ),
+  (
+    name: 'held',
+    pattern: r"^cellar held (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive', 'shared'],
+  ),
+  (
+    name: 'key',
+    pattern:
+        r"^cellar k (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ [a-z]+ "
+        r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive', 'shared'],
+  ),
+];
+
 const _bucketDatabaseName = r'^databases/(?!.*__volume__[0-9a-f]{16}$)[^/]+$';
 const _volumeDatabaseName = r'^databases/[^/]+__volume__[0-9a-f]{16}$';
 const _opfsVolumeName = r'^opfs/cellar-volumes/d-[^/]+/v[0-9a-f]{16}$';
