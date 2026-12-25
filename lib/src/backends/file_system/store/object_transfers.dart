@@ -29,49 +29,61 @@ final class ObjectTransfers {
   final ObjectPairs _pairs;
   final StorePaths _paths;
 
-  /// What `FileSystemBackend.copy` does.
+  /// What `FileSystemBackend.copy` does. The source is read, its body copied,
+  /// and the source checked again: a source committed in between gives a
+  /// destination of the other commit's bytes and metadata, never a mix, so the
+  /// copy is made again from a new read, at most [_copyAttempts] times.
   Future<void> copy(String sourceKey, String destKey) async {
     _context.checkNotDisposed();
     final dest = _paths.file(destKey);
     final source = _paths.file(sourceKey);
-    final (sourceFacts, entry) = await _opening.reading(
-      sourceKey,
-      () => _gate.readingPair(sourceKey, () async {
-        final sourceFacts = await _context.os.statFile(source);
-        if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
-        final read = await _pairs.readEntry(source, sourceFacts);
-        return (sourceFacts, read.entry);
-      }, ifAbsent: () => throw ObjectNotFoundError(sourceKey)),
-    );
-    final sourceCrc = _pairs.crcIfSame(entry, sourceFacts);
-    await _opening.writing(destKey, () async {
-      await _commits.replace(
-        dest,
-        FilledBody((temp, {required wantCrc}) async {
-          await _pairs.copyBody(
-            source,
-            sourceKey,
-            temp,
-            (await _gate.mayFill()).os.copyFile,
-          );
-          // The operating system copied the bytes: only a bucket that keeps a
-          // checksum takes one.
-          if (!_context.checksum) return null;
-          if (sourceCrc != null) {
-            // The checksum is the source body's only while the source is still
-            // that body; a source replaced since the entry was read may have
-            // been copied whole after it.
-            final now = await _context.os.statFile(source);
-            if (now != null && _pairs.sameBody(now, sourceFacts)) {
-              return sourceCrc;
-            }
-          }
-          return _pairs.crcOf(temp);
-        }),
-        contentType: entry.contentType,
-        metadata: entry.metadata,
+    for (var attempt = 1; ; attempt++) {
+      final (sourceFacts, entry) = await _opening.reading(
+        sourceKey,
+        () => _gate.readingPair(sourceKey, () async {
+          final sourceFacts = await _context.os.statFile(source);
+          if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
+          final read = await _pairs.readEntry(source, sourceFacts);
+          return (sourceFacts, read.entry);
+        }, ifAbsent: () => throw ObjectNotFoundError(sourceKey)),
       );
-    });
+      final sourceCrc = _pairs.crcIfSame(entry, sourceFacts);
+      try {
+        await _opening.writing(destKey, () async {
+          await _commits.replace(
+            dest,
+            FilledBody((temp, {required wantCrc}) async {
+              await _pairs.copyBody(
+                source,
+                sourceKey,
+                temp,
+                (await _gate.mayFill()).os.copyFile,
+              );
+              final now = await _context.os.statFile(source);
+              if (now == null) throw ObjectNotFoundError(sourceKey);
+              if (!_pairs.sameBody(now, sourceFacts)) {
+                throw const _SourceMoved();
+              }
+              // The operating system copied the bytes: only a bucket that keeps a
+              // checksum takes one.
+              if (!_context.checksum) return null;
+              if (sourceCrc != null) return sourceCrc;
+              return _pairs.crcOf(temp);
+            }),
+            contentType: entry.contentType,
+            metadata: entry.metadata,
+          );
+        });
+        return;
+      } on _SourceMoved {
+        if (attempt == _copyAttempts) {
+          throw WriteError(
+            destKey,
+            cause: 'the source changed during every copy of it',
+          );
+        }
+      }
+    }
   }
 
   /// What `FileSystemBackend.move` does.
@@ -121,4 +133,13 @@ final class ObjectTransfers {
       ),
     );
   }
+}
+
+/// How many times a copy reads its source again when the source changes under
+/// it.
+const int _copyAttempts = 3;
+
+/// The source changed between its read and the copy of its body.
+final class _SourceMoved implements Exception {
+  const _SourceMoved();
 }
