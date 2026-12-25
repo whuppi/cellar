@@ -14,12 +14,18 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_view.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
+import 'package:meta/meta.dart';
 
 /// The chunks of an old object's body as the list-typed stream that a store's
 /// writeStream reads: its element type is what the store casts to.
 Stream<List<int>> listChunks(Stream<Uint8List> chunks) async* {
   yield* chunks;
 }
+
+/// Test hook: awaited by a conditional delete after it has its `ifMatch` and
+/// before it takes the key's change lock. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeConditionLock;
 
 /// The etag a condition names in the store, given the object [current] the
 /// store holds under the key. An etag a drain carried names the object it was
@@ -302,6 +308,7 @@ final class UpgradeWrites {
   /// What `ChunkedBackendUpgrade.delete` does.
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
+    if (ifMatch != null) await debugBeforeConditionLock?.call(key);
     await _doors.run(
       key,
       () => _alone.aloneWait(key, () => _deleteNow(key, ifMatch)),
