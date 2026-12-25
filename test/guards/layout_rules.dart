@@ -51,6 +51,7 @@ String? layerOf(String path) {
     'rules' ||
     'cellar' ||
     'testing' ||
+    'encryption' ||
     'format' => parts.first,
     'backends' ||
     'decorators' when parts.length > 2 => '${parts[0]}/${parts[1]}',
@@ -79,14 +80,17 @@ String? _lawBreach(String path, String layer, String uri) {
     final banned = switch (layer) {
       'foundation' =>
         _foundationSeam(path) ? const <String>[] : const ['io', 'js_interop'],
-      'contract' || 'rules' || 'format' => const ['io', 'js_interop', 'ffi'],
+      'contract' ||
+      'rules' ||
+      'format' ||
+      'encryption' => const ['io', 'js_interop', 'ffi'],
       _ => const <String>[],
     };
     return banned.contains(library) ? 'imports $uri' : null;
   }
   final resolved = resolveTarget(path, uri);
   if (resolved == null) {
-    const pure = {'foundation', 'contract', 'rules', 'format'};
+    const pure = {'foundation', 'contract', 'rules', 'format', 'encryption'};
     final package = uri.split('/').first.substring('package:'.length);
     final allowed =
         package == 'meta' || (_foundationSeam(path) && package == 'web');
@@ -104,9 +108,24 @@ String? _lawBreach(String path, String layer, String uri) {
     'contract' => const {'contract', 'foundation'},
     'rules' => const {'rules', 'format', 'contract', 'foundation'},
     'format' => const {'format', 'contract', 'foundation'},
-    _ => {layer, 'foundation', 'contract', 'rules', 'format'},
+    'encryption' => const {'encryption', 'contract', 'foundation'},
+    _ => {
+      layer,
+      'foundation',
+      'contract',
+      'rules',
+      'format',
+      if (layer.startsWith('decorators/')) 'encryption',
+    },
   };
   return allowed.contains(target) ? null : 'imports $uri ($target)';
+}
+
+/// The breach of the layer law when [path] imports [uri], or null when the law
+/// allows it or does not place [path].
+String? layerBreach(String path, String uri) {
+  final layer = layerOf(path);
+  return layer == null ? null : _lawBreach(path, layer, uri);
 }
 
 RuleRun _l1(List<String> files) {

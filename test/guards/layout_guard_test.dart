@@ -7,6 +7,53 @@ import 'package:test/test.dart';
 import 'layout_rules.dart';
 
 void main() {
+  group('the layer law on encryption/', () {
+    const suite = 'lib/src/encryption/cipher_suite.dart';
+    const suiteUri = 'package:cellar/src/encryption/cipher_suite.dart';
+
+    test('refuses what the folder may not import', () {
+      for (final uri in [
+        'package:cellar/src/rules/reserved_metadata.dart',
+        'package:cellar/src/format/spec_types.dart',
+        'package:cellar/src/backends/part_store/part_store_backend.dart',
+        'package:cellar/src/decorators/encrypted/encrypted_backend.dart',
+        'package:cellar/src/cellar/cellar.dart',
+        'package:crypto/crypto.dart',
+        'dart:io',
+      ]) {
+        expect(layerBreach(suite, uri), isNotNull, reason: uri);
+      }
+      for (final uri in [
+        'package:cellar/src/foundation/clock.dart',
+        'package:cellar/src/contract/errors.dart',
+        'package:cellar/src/encryption/wrapping_keys.dart',
+        'package:meta/meta.dart',
+        'dart:typed_data',
+      ]) {
+        expect(layerBreach(suite, uri), isNull, reason: uri);
+      }
+    });
+
+    test('refuses an importer that may not reach the folder', () {
+      for (final path in [
+        'lib/src/foundation/clock.dart',
+        'lib/src/contract/errors.dart',
+        'lib/src/format/spec_types.dart',
+        'lib/src/rules/reserved_metadata.dart',
+        'lib/src/backends/part_store/part_store_backend.dart',
+      ]) {
+        expect(layerBreach(path, suiteUri), isNotNull, reason: path);
+      }
+      for (final path in [
+        'lib/src/decorators/encrypted/encrypted_backend.dart',
+        'lib/src/cellar/cellar.dart',
+        'lib/src/testing/kit/report.dart',
+      ]) {
+        expect(layerBreach(path, suiteUri), isNull, reason: path);
+      }
+    });
+  });
+
   for (final run in runLayoutRules()) {
     test('${run.rule}: ${run.description} (checked ${run.checked} files)', () {
       expect(run.checked, isPositive, reason: 'the rule looks at no file');
