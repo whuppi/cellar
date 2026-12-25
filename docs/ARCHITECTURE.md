@@ -2657,13 +2657,18 @@ throws `CapabilityMissingError` for `volumes` on a null.
 
 **The contract.** A delete or move of a volume either succeeds, or throws
 `VolumeInUseError` having changed nothing. It never waits on an engine. Close
-every engine on a volume before you move or delete it. On Windows cellar refuses
-with `VolumeInUseError` while a file of the volume is open. On other systems it
-cannot see an open engine: after a move within one filesystem the engine keeps
-writing into the volume at its new key; after a move to another filesystem, or a
-delete, it writes into files that are gone when it closes. A volume created
-later under the old key is never touched by it. No system call takes a
-descriptor from the program that holds it, so cellar cannot cut an engine off.
+every engine on a volume before you move or delete it; cellar does not
+coordinate with an engine that has the volume's files open. On Windows cellar
+refuses with `VolumeInUseError` while a file of the volume is open. On other
+systems it does not promise to see the engine. After a move within one
+filesystem, the files the engine has open are the volume at its new key, and a
+file the engine creates by its old path fails. After a move to another
+filesystem the engine writes into files that are gone when it closes, and a
+volume copied while the engine wrote may be damaged. After a delete it writes
+into files that are gone when it closes. A volume created later under the old
+key is never touched by it. What carries that last promise is the folder's name:
+each volume, and each move, gets a new random one, so cellar never makes the old
+name again.
 
 **Fencing by incarnation.** Each time a volume comes into being it gets a
 random incarnation id (16 hex digits from `Random.secure()`), which is part of
@@ -2759,8 +2764,9 @@ Rules that follow from the table:
 
 - **Close the engine before deleting or moving its volume.** On Windows an open
   file makes the call throw. On POSIX the engine's open files stay open: after a
-  delete they are in a folder that is gone from the volume space, and after a
-  move they are in the moved volume. On web the browser deletes the
+  delete, or a move to another filesystem, they are gone when the engine closes
+  them, and after a move within one filesystem they are in the moved volume. A
+  file it creates by its old path fails. On web the browser deletes the
   database when the last connection closes, and a tab that closes first leaves
   a tombstone for the next sweep.
 - **`size` on web is a byte count, not the engine's notion of file size.** It

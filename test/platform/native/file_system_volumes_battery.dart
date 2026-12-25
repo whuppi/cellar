@@ -187,9 +187,20 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
             expect(_filesOf(moved), {
               '/data': crossing ? [1, 2, 3] : [1, 2, 3, 4, 5],
             });
-            expect(Directory(old.path).existsSync(), isFalse);
+            // An engine makes files by path while it runs, a journal for one:
+            // the old folder is gone, and no later volume has its name.
+            Future<void> expectOldPathGone() async {
+              expect(Directory(old.path).existsSync(), isFalse);
+              await expectLater(
+                File('${old.path}/data-journal').create(),
+                throwsA(isA<FileSystemException>()),
+              );
+            }
+
+            await expectOldPathGone();
             final fresh = await from.create('db/a') as VolumeDirectory;
             expect(fresh.path, isNot(old.path));
+            await expectOldPathGone();
             expect(_filesOf(fresh), isEmpty);
           },
           skip: Platform.isWindows
