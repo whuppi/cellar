@@ -10,6 +10,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
 
 /// The chunk size of a write that replaces an object with one chunk: the
@@ -59,7 +60,10 @@ final class OldSide {
     size: manifest.size,
     storedBytes: manifest.size,
     contentType: manifest.contentType,
-    metadata: manifest.metadata,
+    metadata: {
+      for (final entry in manifest.metadata.entries)
+        if (entry.key != metaCarriedEtag) entry.key: entry.value,
+    },
     lastModified: manifest.lastModified,
     encrypted: false,
     etag: oldEtag(manifest),

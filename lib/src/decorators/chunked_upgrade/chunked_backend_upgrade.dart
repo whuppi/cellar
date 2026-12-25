@@ -66,6 +66,11 @@ import 'package:meta/meta.dart';
 ///
 /// Retirement: never (a store any released version wrote opens in every later
 /// version).
+///
+/// Keep this layer in the stack for as long as anything of yours holds an etag
+/// from before the drain. When you take it out, each object the drain moved
+/// shows a new etag once, with nothing written; a call with the old etag fails
+/// with `PreconditionFailedError` and changes nothing.
 final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   /// Serves and drains the old chunk records of `oldStore` into `current`.
   ChunkedBackendUpgrade({
@@ -205,20 +210,32 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     return ifMatch;
   }
 
+  /// The options a write goes down with: the condition in the store's terms,
+  /// and a metadata map without the carried name, so that a map read from a
+  /// raw head and written back cannot keep an old etag.
   Future<WriteOptions> _storeOptions(String key, WriteOptions options) async {
     final ifMatch = await _storeEtag(key, options.ifMatch);
-    if (ifMatch == options.ifMatch) return options;
+    final metadata = _withoutCarried(options.metadata);
+    if (ifMatch == options.ifMatch && metadata.length == options.metadata.length) {
+      return options;
+    }
     return WriteOptions(
       encrypt: options.encrypt,
       encryptionKey: options.encryptionKey,
       contentType: options.contentType,
-      metadata: options.metadata,
+      metadata: metadata,
       onProgress: options.onProgress,
       ifAbsent: options.ifAbsent,
       ifMatch: ifMatch,
       agedFrom: options.agedFrom,
     );
   }
+
+  /// [metadata] without the name that carries an etag.
+  Map<String, String> _withoutCarried(Map<String, String> metadata) => {
+    for (final entry in metadata.entries)
+      if (entry.key != metaCarriedEtag) entry.key: entry.value,
+  };
 
   /// The object as a caller sees it: an etag a drain carried is its etag, and
   /// the name that carries it is not in its metadata.
@@ -233,10 +250,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
       lastModified: info.lastModified,
       encrypted: info.encrypted,
       contentType: info.contentType,
-      metadata: {
-        for (final entry in info.metadata.entries)
-          if (entry.key != metaCarriedEtag) entry.key: entry.value,
-      },
+      metadata: _withoutCarried(info.metadata),
       etag: carried,
       agedFrom: info.agedFrom,
     );
@@ -333,7 +347,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }) async => _writes.replaceMetadata(
     key,
     contentType: contentType,
-    metadata: metadata,
+    metadata: _withoutCarried(metadata),
     ifMatch: await _storeEtag(key, ifMatch),
   );
 

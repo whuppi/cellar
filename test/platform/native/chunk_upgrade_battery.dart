@@ -1285,6 +1285,113 @@ void runChunkUpgradeTests() {
         await current.dispose();
       }
     }, timeout: t(20));
+
+    test('a metadata map that holds the carried name, given to replaceMetadata, '
+        'does not keep it: the object takes a new etag', () async {
+      final old = InMemoryBackend();
+      await writeOldTwoChunks(old, 'a', 0);
+      final current = InMemoryBackend();
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      try {
+        final before = (await up.head('a'))!.etag!;
+        await chunkedBackendUpgradeDrained(up)
+            .boundedStep(_bound, 'the drain ends');
+        await up.replaceMetadata(
+          'a',
+          metadata: {'m': '1', 'cellar.carriedEtag': before},
+        );
+        final after = (await up.head('a'))!;
+        expect(after.etag, isNot(before));
+        expect(after.metadata, {'m': '1'});
+        expect((await current.head('a'))!.metadata, {'m': '1'});
+      } finally {
+        await up.dispose();
+        await old.dispose();
+        await current.dispose();
+      }
+    }, timeout: t(20));
+
+    test('a metadata map that holds the carried name, given to write, does not '
+        'keep it: the object takes a new etag', () async {
+      final old = InMemoryBackend();
+      await writeOldTwoChunks(old, 'a', 0);
+      final current = InMemoryBackend();
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      try {
+        final before = (await up.head('a'))!.etag!;
+        await chunkedBackendUpgradeDrained(up)
+            .boundedStep(_bound, 'the drain ends');
+        await up.write(
+          'a',
+          Uint8List.fromList([9]),
+          WriteOptions(metadata: {'cellar.carriedEtag': before}),
+        );
+        expect((await up.head('a'))!.etag, isNot(before));
+        expect((await current.head('a'))!.metadata, isEmpty);
+      } finally {
+        await up.dispose();
+        await old.dispose();
+        await current.dispose();
+      }
+    }, timeout: t(20));
+  });
+
+  group('a 1.0.0 object whose own metadata holds a cellar. name', () {
+    Future<InMemoryBackend> oldWithUserName() async {
+      final old = InMemoryBackend();
+      await old.write('a__g0__c0', Uint8List.fromList([1, 2]));
+      await old.write(
+        'a__manifest',
+        Uint8List(0),
+        WriteOptions(
+          metadata: {
+            'generation': '0',
+            'chunkCount': '1',
+            'totalSize': '2',
+            'cellar.carriedEtag': 'deadbeef',
+          },
+        ),
+      );
+      return old;
+    }
+
+    test('is never read as the etag the drain carried', () async {
+      final old = await oldWithUserName();
+      final current = InMemoryBackend();
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      try {
+        final info = (await up.head('a'))!;
+        expect(info.etag, isNot('deadbeef'));
+        expect(info.metadata.containsKey('cellar.carriedEtag'), isFalse);
+      } finally {
+        await up.dispose();
+        await old.dispose();
+        await current.dispose();
+      }
+    }, timeout: t(20));
+
+    test('stays in the old layout when the drain runs, with its etag and its '
+        'metadata unchanged', () async {
+      final old = await oldWithUserName();
+      final current = InMemoryBackend();
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      try {
+        final before = (await up.head('a'))!.etag;
+        await chunkedBackendUpgradeDrained(up)
+            .boundedStep(_bound, 'the drain ends');
+        expect(await current.head('a'), isNull);
+        expect(await old.head('a__manifest'), isNotNull);
+        expect((await up.head('a'))!.etag, before);
+        expect(
+          (await old.head('a__manifest'))!.metadata['cellar.carriedEtag'],
+          'deadbeef',
+        );
+      } finally {
+        await up.dispose();
+        await old.dispose();
+        await current.dispose();
+      }
+    }, timeout: t(20));
   });
 
   group('the drain streams, and a write over a 1.0.0 object keeps its chunk size',
