@@ -43,6 +43,7 @@ library;
 // use — a custom backend must be writable against this entrypoint alone.
 export 'src/contract/storage_backend.dart' show StorageBackend;
 export 'src/contract/object_info.dart' show ObjectInfo;
+export 'src/contract/object_seal.dart' show ObjectSeal;
 export 'src/contract/list_page.dart' show ListPage, ObjectEntry, fillInfo;
 export 'src/contract/materialized_object.dart'
     show MaterializedFile, MaterializedObject, MaterializedUri;

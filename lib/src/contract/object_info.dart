@@ -1,3 +1,4 @@
+import 'package:cellar/src/contract/object_seal.dart';
 import 'package:meta/meta.dart';
 
 /// Metadata about a stored object.
@@ -42,6 +43,7 @@ final class ObjectInfo {
     this.metadata = const {},
     this.etag,
     this.agedFrom,
+    this.seal,
   });
 
   /// The storage key (e.g. `"user/u1/photos/sunset"`).
@@ -126,6 +128,15 @@ final class ObjectInfo {
   /// returns, and for an object written as plaintext.
   final bool encrypted;
 
+  /// What the record says about the encryption of a sealed object, or null: for
+  /// a plain object, and for an encrypted one that `LegacyEncryption` reads.
+  ///
+  /// So in a bucket with encryption, an object with [encrypted] true and no seal
+  /// still needs that reader. A bucket without encryption also shows no seal for
+  /// a record this version cannot read. No key is asked for a seal, and it is
+  /// there while the keys are locked. Nothing has proven it: see [ObjectSeal].
+  final ObjectSeal? seal;
+
   /// An opaque tag of the object's current state, for `ifMatch`.
   ///
   /// Two reads give equal etags exactly when the object's bytes and
@@ -154,6 +165,7 @@ final class ObjectInfo {
     bool? encrypted,
     String? etag,
     DateTime? agedFrom,
+    ObjectSeal? seal,
   }) => ObjectInfo(
     key: key ?? this.key,
     size: size ?? this.size,
@@ -164,6 +176,7 @@ final class ObjectInfo {
     encrypted: encrypted ?? this.encrypted,
     etag: etag ?? this.etag,
     agedFrom: agedFrom ?? this.agedFrom,
+    seal: seal ?? this.seal,
   );
 
   /// Equal when every field is equal, the etag and [metadata] included.
@@ -179,6 +192,7 @@ final class ObjectInfo {
           encrypted == other.encrypted &&
           etag == other.etag &&
           agedFrom == other.agedFrom &&
+          seal == other.seal &&
           _sameMetadata(other.metadata);
 
   bool _sameMetadata(Map<String, String> other) =>
@@ -216,6 +230,7 @@ final class UnboundObjectInfo extends ObjectInfo {
     super.metadata,
     super.etag,
     super.agedFrom,
+    super.seal,
     this.damaged = false,
     this.namesAnotherBody = false,
     this.recordStands = false,
@@ -249,6 +264,7 @@ final class UnboundObjectInfo extends ObjectInfo {
     bool? encrypted,
     String? etag,
     DateTime? agedFrom,
+    ObjectSeal? seal,
     bool? recordStands,
   }) => UnboundObjectInfo(
     key: key ?? this.key,
@@ -260,6 +276,7 @@ final class UnboundObjectInfo extends ObjectInfo {
     encrypted: encrypted ?? this.encrypted,
     etag: etag ?? this.etag,
     agedFrom: agedFrom ?? this.agedFrom,
+    seal: seal ?? this.seal,
     damaged: damaged,
     namesAnotherBody: namesAnotherBody,
     recordStands: recordStands ?? this.recordStands,

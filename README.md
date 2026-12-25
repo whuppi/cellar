@@ -581,6 +581,8 @@ buckets: {
 | `onRequest` | is plain, unless you pass `encrypt: true` | is read |
 | `none` | is plain. With `encrypt: true` it throws `CapabilityMissingError`. | is read |
 
+`Cellar.withBackends` takes the modes as a map: `encryptionModes: {'thumbnails': EncryptionMode.onRequest}`. A bucket that you do not name is `required`.
+
 Keep `required` where you can. cellar cannot tell a plain object that you wrote from one that somebody else put there, so only a `required` bucket refuses both.
 
 #### Use more than one key
@@ -597,7 +599,19 @@ encryption: CellarEncryption(
 ),
 ```
 
-An object keeps its old key until you write, copy or move it again. Do not delete the old key before that. A backup from before the change needs the old key too.
+An object keeps its old key until you write, copy or move it. `head` and the listings say which key it has, in `info.seal`, and they need no key for that. So this loop finds the objects that the old key still wraps, and gives them the new one:
+
+```dart
+await for (final object in cellar.walk('', withInfo: true)) {
+  if (object.info?.seal?.wrappingKeyId == '2026') {
+    await cellar.copy(object.key, object.key);  // onto itself: the bytes stay as they are
+  }
+}
+```
+
+- A copy writes the stored bytes again and does not decrypt them. The object starts a new age. A move onto the same key does nothing, so use `copy`.
+- Run it for each bucket, with a cellar that has no `keyPrefix`. When it finds nothing more, and no other device or tab writes with the old key, you can delete that key. A backup from before the change still needs it.
+- A person who has the old key and an old copy of your files can still read that copy.
 
 For one key for each user, or for a key that you can lock, implement `WrappingKeys`. cellar asks it at every write and every read. Answer null while the key is locked: the call then throws `EncryptionKeyMissingError`, and your store stays as it was. `withId` gets the id of a key from the stored object, and another person can have changed that id. So answer a key only if it can be used for that bucket and that key name.
 
@@ -626,7 +640,7 @@ These limits matter when another person or program can read or change your store
 
 **They can do this, and no read fails:**
 
-- delete an object, or put back an older version of it with its record. To notice an older version, keep a version number inside the bytes, and the newest number in a place that the other person cannot change.
+- delete an object, or put back an older version of it with its record. To notice an older version, remember its `info.seal!.sealId` in a place that the other person cannot change. Every write gives a new one. `head` only repeats what the record says, so trust the id only for an object that you then read without an error.
 - make `head` and the listings show a wrong size. A read that reaches the end of the object finds it.
 - change the content type or the metadata. Do not decide what to do with an object by its content type alone.
 - in a bucket that is not `required`: put a plain object in the place of an encrypted one.

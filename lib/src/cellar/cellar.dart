@@ -6,6 +6,7 @@ import 'package:cellar/src/cellar/bucket_transfers.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
+import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/cellar_stores.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
@@ -127,9 +128,16 @@ final class Cellar {
   /// makes the decrypted copy a handle of the bucket's own backend, in its
   /// handles folder, outside the bucket's objects.
   ///
-  /// With `encryption:` here every bucket is `EncryptionMode.required`. For
-  /// another mode, pass an `EncryptedBackend` with that `mode`, and with the name
-  /// the bucket has in the map as its `bucket`, and leave `encryption:` out.
+  /// [encryptionModes] says what each bucket holds when [encryption] is given;
+  /// one that is not named is [EncryptionMode.required]. It is a map of its own
+  /// because the other settings of a `BucketConfig` belong to the backend you
+  /// built. A name that is no bucket is an [ArgumentError].
+  ///
+  /// The name of its bucket is part of every object an `EncryptedBackend`
+  /// seals, so one built for another name than its bucket's here is an
+  /// [ArgumentError], and so is one beside [encryption], which would seal each
+  /// object twice. Both are seen through a `ForwardingBackend`; a wrapper of
+  /// your own that is none hides them.
   ///
   /// [onNotice] is the cellar's own notice callback, as in the standard
   /// constructor. A held store is waited for by the `heldStoreWait` of the
@@ -146,18 +154,25 @@ final class Cellar {
     Map<String, StorageBackend> backends, {
     required String defaultBucket,
     this.keyPrefix,
-    this._encryption,
+    CellarEncryption? encryption,
     Map<String, Lifecycle>? lifecycles,
+    Map<String, EncryptionMode>? encryptionModes,
     this.onEvictionError,
     this.onNotice,
     this.trustedNow,
   }) : name = null,
-       _buckets = CellarAssembly.bucketConfigsFor(backends, lifecycles),
+       _encryption = encryption,
+       _buckets = CellarAssembly.bucketConfigsFor(
+         backends,
+         lifecycles,
+         encryptionModes,
+       ),
        _defaultBucket = defaultBucket,
        _origin = CellarOrigin.withBackends,
        _providedBackends = CellarAssembly.validateBackends(
          backends,
          defaultBucket,
+         encrypts: encryption != null,
        ),
        _roots = null,
        heldStoreWait = null;

@@ -2131,7 +2131,8 @@ the value it must parse to, plus the F3 unknown-field survival check. The
 corpus only grows (wall 13).
 
 The fixtures are under `test/fixtures/compat/<tag>/<stack>/`, one folder for each
-stack a release tag's own code wrote, and the tag's code writes them (F10).
+stack a release tag's own code wrote, and the tag's code writes them, with the one
+exception of F10.
 
 `IncompatibleStoreError` is only for a store **newer** than this build: a
 format number above the one this code knows (a format mark, the IndexedDB
@@ -2259,7 +2260,7 @@ law for every converter.
 | F7 | A store carries a version number, its minor and `writer`, the lowest minor that may write, in one map. A build never lowers a mark's `minor`, a clear included; `writer` and `reader` may go down. | each mark is a JSON map: this build writes `v`, `born` and `minor`, and reads, obeys and carries `writer` and `reader`, which it never writes (`lib/src/format/mark_law.dart`), each stack's mark named by its spec file under `lib/src/format/specs/`: the filesystem format mark, the IndexedDB reserved `format` row, the encryption state mark, the part-store mark; the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
 | F8 | Derived data is dropped, never migrated. A hint of a newer version is left alone and not used. | the G8 state-record law; a hint or leftover of another version is discarded |
 | F9 | A new layout needs a written reason why F1 to F4 cannot carry the change, in the same change as its reader and fixture; the list of truths is four. | `tool/formats.yaml`: every format row states its reason, every `from_N/` folder is a row's reader, and a new one fails wall 1 until added with its reason |
-| F10 | A format that a release tag's code writes has committed stores written by that code, one folder per stack; the set only grows. | `test/guards/format_rules_guard_test.dart`, `test/guards/compat_fixtures_guard_test.dart` |
+| F10 | A format that a release tag's code writes has committed stores written by that code, one folder per stack; the set only grows. One exception: the stores of a format that is new in a release are written at the frozen commit just before the release's first tag, in that tag's folder and with that commit in its manifest, because a format must be protected by committed stores before its first tag exists, and no tag's own code can write them earlier. The code of each later tag writes that tag's folder. | `test/guards/format_rules_guard_test.dart`, `test/guards/compat_fixtures_guard_test.dart` |
 | F11 | Read before write: the release before a layout's writer reads it fully and never creates or converts one. In a store of the new layout it reads, writes and deletes. | the downgrade law (`make test-downgrade`), S6 |
 | F12 | A converter deletes or hides a record only when it can prove the record is the old format's: the old format's own index names it, or the converter keeps the old format's key shapes reserved in that store, so that no current writer can make one. It deletes only under the guard the old writer held while it wrote, rechecked in the same atomic step as the delete, or, where the old store has no such guard, only by the old format's own reclaim rule. A record it cannot prove is the old format's is left where it is and shown as what it is. A leftover is a cost; lost or hidden data is a failure. | `test/batteries/chunk_rung_battery.dart`, wall 14 in `test/platform/native/chunk_upgrade_battery.dart` and `test/platform/web/indexed_db_migrations_battery.dart` |
 
@@ -2626,7 +2627,7 @@ So the body of an object written in one run is STREAM's output for that segmente
 
 **A body carries no mark of its own.** Without its record it cannot be recognised as sealed, and nobody can open it. In a bucket whose mode is not `required`, a sealed object whose seal entry was lost reads, without an error, as a plain object whose content is the encrypted bytes. Copy and back up the record together with the body.
 
-cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember. It names content against a person without the wrapping key.
+cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember: `ObjectInfo.seal.sealId`, trusted only for an object that was then read. It names content against a person without the wrapping key.
 
 **Possible** for anyone who holds a wrapping key: read and write every object at every place that key is answered for, with no proof of who wrote, and write other content with the same seal id. A wrapping key is bytes in the application's memory for as long as the application answers it; a keystore can protect it at rest. A re-wrap does not shut out a person who copied an old grant and holds the old wrapping key; only sealing the object again does. The same bucket name and key in two stores opened with one wrapping key are interchangeable.
 
@@ -3508,8 +3509,10 @@ every constructor:
   (the low-level kit's entry; caller disposes what it provided). A folder
   of your own is a `FileSystemBackend` per bucket here, and an encrypted
   bucket an `EncryptedBackend` with a `plaintextStore` of its own. With
-  `encryption:` here every bucket is `EncryptionMode.required`, since this
-  constructor takes no `BucketConfig`.
+  `encryption:`, `encryptionModes:` gives the mode of each bucket, and one it
+  does not name is `required`. An `EncryptedBackend` built for another
+  bucket's name, and one beside `encryption:`, are refused with an
+  `ArgumentError`.
 
 Decorator application per constructor: `Cellar(name:)` and
 `Cellar.withBackends` apply only `EncryptedBackend` (when `encryption:` is

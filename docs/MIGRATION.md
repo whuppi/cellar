@@ -237,7 +237,7 @@ final cellar = Cellar(
 );
 ```
 
-`Cellar.withBackends` takes no `BucketConfig`. There, `encryption:` makes every bucket `required`. For another mode, wrap the backend yourself: `EncryptedBackend(inner: ..., bucket: ..., encryption: ..., mode: ...)`. The `bucket` is the name of the bucket in the map. Every encrypted object is tied to that name, so an object does not open under another one.
+`Cellar.withBackends` takes the modes as `encryptionModes:`, a map from the name of a bucket to its mode. A bucket that is not in it is `required`, and a name that is no bucket throws `ArgumentError`.
 
 **Move everything to the new format.** While a cellar has `legacy:`, a person who can change your stored files can put an object of the old format under any key, and the read gives back what your old encryptor accepts. So the promise of a `required` bucket holds only after `legacy:` is gone. This loop encrypts every old object again, and every plain one. Run it while the bucket is `byDefault`:
 
@@ -265,7 +265,18 @@ await for (final object in cellar.walk('', withInfo: true)) {
 }
 ```
 
-When the loop has ended for a bucket without an error, take `legacy:` and the `encryptionMode` away. A `PreconditionFailedError` means that your app changed the object during the loop: run the loop again. An old encrypted object keeps its age; a plain one that is written again starts a new age.
+Then look for what is left. An object that only your old encryptor can read is encrypted and has no `seal`:
+
+```dart after:legacyLeft
+var left = 0;
+await for (final object in cellar.walk('', withInfo: true)) {
+  final info = object.info;
+  // An object with no info is damaged: head(object.key) says how.
+  if (info == null || !info.encrypted || info.seal == null) left++;
+}
+```
+
+Run both loops for each bucket, with a cellar that has no `keyPrefix`, since a cellar with one sees only its own objects. When `left` is 0 for every bucket, take `legacy:` and the `encryptionMode` away. If a bucket must keep plain objects, count only those with `encrypted` true and no `seal`, and take only `legacy:` away. A `PreconditionFailedError` means that your app changed the object during the loop: run the loop again. An old encrypted object keeps its age; a plain one that is written again starts a new age.
 
 **`EncryptionKeyResolver`** — A new object gets its key from a `WrappingKeys`, which is asked with the bucket and the key name. `WrappingKeys.single` has one key for everything and `WrappingKeys.ring` has a current key and older ones. If your resolver chose a key by the key name, implement the interface:
 

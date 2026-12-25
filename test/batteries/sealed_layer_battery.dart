@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart' show Cellar;
 import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/contract/object_info.dart' show UnboundObjectInfo;
 import 'package:cellar/src/rules/key_validation.dart'
@@ -571,6 +572,134 @@ void runSealedLayerBattery(
       );
     });
 
+    test('an info says what its record tells of the seal, and nothing for a '
+        'plain or an old object', () async {
+      await plantOld('old', _bytes(30));
+      final box = layer(EncryptionMode.byDefault, legacy: _legacy);
+      await box.write('sealed', _bytes(5000));
+      await box.write('plain', _bytes(5), const WriteOptions.plaintext());
+      keys.locked = true;
+      final listed = {
+        await for (final entry in box.walk('', withInfo: true))
+          entry.key: entry.info!,
+      };
+      for (final key in ['old', 'plain', 'sealed']) {
+        final info = (await box.head(key))!;
+        expect(listed[key], info, reason: key);
+        expect(info.encrypted, key != 'plain', reason: key);
+        expect(info.seal, key == 'sealed' ? isNotNull : isNull, reason: key);
+      }
+      final seal = listed['sealed']!.seal!;
+      expect(seal.sealId, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(seal.wrappingKeyId, 'k1');
+      expect((seal.suiteId, seal.grantSuiteId), (1, 1));
+      expect(seal.chunkSize, 4096);
+      keys.locked = false;
+
+      final locked = LockedBackend(store, storeBorn: 1);
+      expect((await locked.head('sealed'))!.seal, seal);
+      expect((await locked.head('old'))!.seal, isNull);
+      final record = (await store.head('sealed'))!.metadata;
+      await store.write(
+        'later',
+        await store.read('sealed'),
+        WriteOptions(metadata: {...record, 'cellar.enc.later': 'x'}),
+      );
+      final later = (await locked.head('later'))!;
+      expect((later.encrypted, later.seal), (true, null));
+      await store.delete('later');
+
+      // Its content keeps the id; a new write of the same bytes has another.
+      await box.replaceMetadata('sealed', metadata: {'a': 'b'});
+      expect((await box.head('sealed'))!.seal, seal);
+      await box.write('sealed', _bytes(5000));
+      expect((await box.head('sealed'))!.seal!.sealId, isNot(seal.sealId));
+    });
+
+    test('a move under other settings changes the grant alone', () async {
+      final box = layer(EncryptionMode.required);
+      await box.write('a', _bytes(5000));
+      final before = (await box.head('a'))!.seal!;
+      final other = EncryptedBackend(
+        inner: store,
+        bucket: 'photos',
+        encryption: CellarEncryption(
+          suite: testChaCha20Poly1305,
+          alsoReads: [testAes256Gcm],
+          wrappingKeys: WrappingKeys.ring(
+            current: WrappingKey('k2', _bytes(32, 5)),
+            retired: [WrappingKey('k1', _bytes(32))],
+          ),
+        ),
+      );
+      opened.add(other);
+      if (other.capabilities.mover case final mover?) {
+        await mover.move('a', 'b');
+      } else {
+        await other.copy('a', 'b');
+      }
+      final after = (await other.head('b'))!.seal!;
+      expect(after.wrappingKeyId, 'k2');
+      expect((after.suiteId, after.grantSuiteId), (1, 2));
+      expect(after.sealId, before.sealId);
+      expect(after.chunkSize, 4096);
+      expect(await other.read('b'), _bytes(5000));
+    });
+
+    test('a changed record shows the changed seal, and a read then '
+        'fails', () async {
+      final box = layer(EncryptionMode.required);
+      await box.write('a', _bytes(10));
+      await box.write('b', _bytes(10, 9));
+      final shown = (await box.head('b'))!.seal!;
+      await store.write(
+        'a',
+        await store.read('a'),
+        WriteOptions(metadata: (await store.head('b'))!.metadata),
+      );
+      expect((await box.head('a'))!.seal, shown);
+      await expectLater(
+        box.read('a'),
+        throwsA(isA<EncryptionKeyRejectedError>()),
+      );
+    });
+
+    test('a cellar over given backends has a mode for each '
+        'bucket', () async {
+      final other = InMemoryBackend();
+      final settings = CellarEncryption(
+        suite: testAes256Gcm,
+        wrappingKeys: keys,
+      );
+      final cellar = Cellar.withBackends(
+        {'one': store, 'two': other},
+        defaultBucket: 'one',
+        encryption: settings,
+        encryptionModes: {'two': EncryptionMode.none},
+      );
+      await cellar.open();
+      await expectLater(
+        cellar.write('a', _bytes(3), encrypt: false),
+        throwsArgumentError,
+      );
+      await cellar.write('a', _bytes(3));
+      await cellar.write('a', _bytes(3), bucket: 'two');
+      expect((await cellar.head('a'))!.seal, isNotNull);
+      expect(await other.read('a'), _bytes(3));
+      // A sealed object in the bucket with no layer is refused, mark or not.
+      final record = (await store.head('a'))!;
+      await other.write(
+        'b',
+        await store.read('a'),
+        WriteOptions(metadata: record.metadata),
+      );
+      await expectLater(
+        cellar.read('b', bucket: 'two'),
+        throwsA(isA<EncryptionKeyMissingError>()),
+      );
+      await cellar.dispose();
+    });
+
     test('a shared handle: a locked key lets no caller join', () async {
       if (store.capabilities.materializer == null) {
         markTestSkipped('the store hands out no handle');
@@ -735,6 +864,52 @@ void runSealedLayerBattery(
         throwsA(isA<ArgumentError>().having((e) => e.name, 'name', name)),
       );
     }
+  });
+
+  test('a cellar refuses an encryption layer bound to another bucket, a second '
+      'layer, and a mode for no bucket', () {
+    final settings = CellarEncryption(
+      suite: testAes256Gcm,
+      wrappingKeys: _Keys(),
+    );
+    EncryptedBackend named(String bucket) => EncryptedBackend(
+      inner: InMemoryBackend(),
+      bucket: bucket,
+      encryption: settings,
+    );
+    Cellar make(
+      StorageBackend backend, {
+      CellarEncryption? encryption,
+      Map<String, EncryptionMode>? modes,
+    }) => Cellar.withBackends(
+      {'one': backend},
+      defaultBucket: 'one',
+      encryption: encryption,
+      encryptionModes: modes,
+    );
+    Matcher refuses(String argument) =>
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', argument));
+    make(named('one'));
+    make(_Unbound(named('one')));
+    make(InMemoryBackend(), encryption: settings);
+    expect(() => make(named('other')), refuses('backends'));
+    expect(() => make(_Unbound(named('other'))), refuses('backends'));
+    expect(
+      () => make(named('one'), encryption: settings),
+      refuses('encryption'),
+    );
+    expect(
+      () => make(_Unbound(named('one')), encryption: settings),
+      refuses('encryption'),
+    );
+    expect(
+      () => make(
+        InMemoryBackend(),
+        encryption: settings,
+        modes: {'two': EncryptionMode.byDefault},
+      ),
+      refuses('encryptionModes'),
+    );
   });
 
   test('the settings refuse what they cannot use', () {
