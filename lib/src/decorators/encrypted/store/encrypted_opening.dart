@@ -55,10 +55,9 @@ final class EncryptedOpening {
     try {
       return await body();
     } on StorageError catch (error, stack) {
-      Error.throwWithStackTrace(switch (error) {
-        CorruptedMetadataError() || IncompatibleStoreError() => error,
-        _ => rekeyed(error, key),
-      }, stack);
+      final ofTheMark =
+          error is CorruptedMetadataError || error is IncompatibleStoreError;
+      Error.throwWithStackTrace(ofTheMark ? error : rekeyed(error, key), stack);
     }
   }
 
