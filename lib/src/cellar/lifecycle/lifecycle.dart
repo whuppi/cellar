@@ -340,6 +340,10 @@ final class Lifecycle {
   /// `Cellar.onEvictionError` hears of it with the object's key, and the pass
   /// goes on. An object it keeps never ends a pass, however many there are: the
   /// pass goes past each and evicts newer ones.
+  ///
+  /// After eight calls in a row that have not answered in time the pass asks no
+  /// more and keeps every object it would have asked about; the next pass asks
+  /// again, from the object after those eight.
   final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
 
   /// Called once for each object the runner deleted, after the delete, with
