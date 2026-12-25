@@ -18,9 +18,11 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendOpening;
+    show indexedDbBackendOpening, indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart'
     show awaitClosedConnections, connectionClosed, connectionOpened;
+import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart'
+    show mayChangeOverForTests;
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart'
     show commit, mapReadFailure, mapWriteFailure;
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -684,6 +686,9 @@ void runIndexedDbCommitBattery() {
         final volume = await volumes.create('db/a') as VolumeIndexedDb;
         _failRequests('deleteDatabase', className: 'IDBFactory');
         await volumes.delete('db/a');
+        // The removal runs after `delete` returns, so the failure must stay in
+        // force until the backend's own work has settled.
+        await indexedDbBackendSettled(backend);
         _restorePatches();
         expect(await volumes.keys(''), isEmpty);
         expect(await _storeKeys(databaseName, 'reserved'), [
@@ -873,7 +878,7 @@ void runIndexedDbCommitBattery() {
           final db = await opened.future;
           connectionOpened(name, db, onVersionChange: () {});
           final write = commit<void>(
-            db,
+            mayChangeOverForTests(db),
             ['parts'],
             'k',
             (tx) {
@@ -1130,7 +1135,7 @@ void runIndexedDbCommitBattery() {
 
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
-          ['parts', 'reserved'],
+          ['parts'],
           ['objects', 'reserved'],
         ]);
       });
@@ -1298,7 +1303,7 @@ void runIndexedDbCommitBattery() {
 
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
-          ['parts', 'reserved'],
+          ['parts'],
           ['objects', 'reserved'],
         ]);
       });
