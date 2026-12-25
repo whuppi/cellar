@@ -108,11 +108,11 @@ final class ObjectTransfers {
                 return (sourceFacts, read.entry, read.carried);
               },
             );
-            await _opening.ensureFormatMark();
-            if (await _commits.createFolderOf(dest)) {
+            await _opening.ensureFormatMark(held: change);
+            if (await _commits.createFolderOf(dest, held: change)) {
               _opening.forget();
               await _owners.forget();
-              await _opening.ensureFormatMark();
+              await _opening.ensureFormatMark(held: change);
             }
             await _commits.commitLocked(
               change,

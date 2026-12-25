@@ -120,12 +120,14 @@ final class StoreOpening {
     try {
       await _gate.changing(
         [for (var i = 0; i <= CommitGate.stripeCount; i++) i],
-        (_) async {
+        (change) async {
           final mark = await readFileSystemFormatMark(
             _context.os,
             _paths.reservedFolder,
           );
-          if (mark.version < fileSystemFormatVersion) await ensureFormatMark();
+          if (mark.version < fileSystemFormatVersion) {
+            await ensureFormatMark(held: change);
+          }
           marked = true;
         },
         wait: NamesUpgrade.lockWait,
@@ -156,8 +158,12 @@ final class StoreOpening {
   /// exist and their names are flushed by [StoreFlush.baseNames]. The commit of
   /// an object calls it under the key's lock, before the object's first rename.
   /// A mark that cannot be written throws, and the commit fails with it.
-  Future<void> ensureFormatMark() async {
-    final change = await _gate.mayFill();
+  ///
+  /// A caller already inside a change passes that change's token as [held]: the
+  /// epoch cannot move while its stripes are held, and the change checked the
+  /// mark before its body, so no second token is asked for.
+  Future<void> ensureFormatMark({MayChange? held}) async {
+    final change = held ?? await _gate.mayFill();
     if (!formatMarked) {
       await change.os.createFolder(_context.baseDir);
       await change.os.createFolder(_paths.reservedFolder);

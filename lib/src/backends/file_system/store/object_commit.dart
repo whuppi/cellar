@@ -212,11 +212,10 @@ final class ObjectCommit {
   /// Creates the folder of [path], and answers whether this call made the
   /// bucket itself: then the store this instance knew is gone, see
   /// [StoreOpening.forget].
-  Future<bool> createFolderOf(String path) async {
+  Future<bool> createFolderOf(String path, {MayChange? held}) async {
     try {
-      final created = await (await _gate.mayFill()).os.createFolder(
-        parentOf(path),
-      );
+      final change = held ?? await _gate.mayFill();
+      final created = await change.os.createFolder(parentOf(path));
       return created.contains(_context.baseDir);
     } on FileSystemException catch (error, stack) {
       // A path the system refuses as too long goes up unchanged to the one

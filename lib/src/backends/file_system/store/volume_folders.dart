@@ -201,7 +201,7 @@ final class VolumeFolders {
         final existing = await _incarnationOf(key);
         if (existing != null) return existing;
         final fresh = '${folderOf(key)}/.v${Owners.randomName()}';
-        await _opening.ensureFormatMark();
+        await _opening.ensureFormatMark(held: change);
         await change.os.createFolder(fresh);
         await _flusher.chain(fresh);
         await _clock.count(change);
