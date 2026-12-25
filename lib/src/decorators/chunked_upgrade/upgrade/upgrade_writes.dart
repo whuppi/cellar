@@ -20,6 +20,12 @@ Stream<List<int>> listChunks(Stream<Uint8List> chunks) async* {
   yield* chunks;
 }
 
+/// The refusal of a key shaped like a record of the old chunk layout.
+InvalidKeyError _oldShapeError(String key) => InvalidKeyError(
+  key,
+  'This key shape belongs to the old chunk layout in this store',
+);
+
 /// Writes, copies and changes objects while old ones remain.
 final class UpgradeWrites {
   /// Made once by the backend, after the parts it works with.
@@ -49,12 +55,7 @@ final class UpgradeWrites {
   Future<void> _checkReservedWrite(String key) async {
     if (!_oldSide.isReservedKey(key)) return;
     if (await _oldSide.oldManifest(key) != null) return;
-    if (await _oldSide.isHiddenRecord(key)) {
-      throw InvalidKeyError(
-        key,
-        'This key shape belongs to the old chunk layout in this store',
-      );
-    }
+    if (await _oldSide.isHiddenRecord(key)) throw _oldShapeError(key);
   }
 
   void _checkWriteConditions(String key, WriteOptions options) {
@@ -109,12 +110,9 @@ final class UpgradeWrites {
         ifAbsent: options.ifAbsent,
         ifMatch: options.ifMatch,
       );
-      await _oldSide.writeOldObject(
-        key,
-        bytes,
-        options,
-        await _oldSide.oldManifest(key),
-      );
+      final previous = await _oldSide.oldManifest(key);
+      if (previous == null) throw _oldShapeError(key);
+      await _oldSide.writeOldObject(key, bytes, options, previous);
       return;
     }
     final oldOnly = info != null && await _view.currentVisible(key) == null;

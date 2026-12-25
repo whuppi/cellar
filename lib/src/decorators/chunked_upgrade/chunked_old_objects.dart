@@ -21,7 +21,6 @@ final class OldChunkObject {
     required this.contentType,
     required this.metadata,
     required this.lastModified,
-    this.crc32,
   });
 
   /// The object's key.
@@ -44,9 +43,6 @@ final class OldChunkObject {
 
   /// The time the object was last written.
   final DateTime lastModified;
-
-  /// The checksum the manifest kept, or null.
-  final String? crc32;
 }
 
 /// Frozen code that reads one old chunk layout over a [StorageBackend].
@@ -61,13 +57,12 @@ abstract interface class OldChunkReader {
   String chunkKey(String key, int generation, int index);
 
   /// The manifest metadata recording a write of [generation], [chunkCount]
-  /// and [totalSize] with user [metadata] and [crc32].
+  /// and [totalSize] with user [metadata].
   Map<String, String> manifestMetadata({
     required Map<String, String> metadata,
     required int generation,
     required int chunkCount,
     required int totalSize,
-    String? crc32,
   });
 
   /// The manifest held for [key] in [store], or null.
@@ -81,10 +76,10 @@ abstract interface class OldChunkReader {
   /// is not one.
   OldChunkObject? manifestOfEntry(String recordKey, ObjectInfo info);
 
-  /// The whole body of [object], checked against its size and checksum.
+  /// The whole body of [object], checked against its size.
   Future<Uint8List> read(StorageBackend store, OldChunkObject object);
 
-  /// The chunks of [object]'s body in order.
+  /// The chunks of [object]'s body in order, each read as a stream.
   Stream<Uint8List> body(StorageBackend store, OldChunkObject object);
 
   /// The bytes `[start, start+length)` of [object]'s body.

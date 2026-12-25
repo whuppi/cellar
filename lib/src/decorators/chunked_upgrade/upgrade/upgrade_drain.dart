@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
@@ -138,38 +137,82 @@ final class UpgradeDrain {
       // removal of the old side): the old side is garbage.
       return _retireAfterCopy(key);
     }
-    final Uint8List bytes;
-    try {
-      bytes = await _oldSide.oldRead(key, manifest);
-    } on ObjectNotFoundError {
-      return Move.moved;
-    }
     final read = await _oldSide.oldManifest(key);
     if (read == null) return Move.moved;
     if (read.generation != manifest.generation) return Move.stale;
     await debugBeforeMoveWrite?.call(key);
-    final crc = Crc32.of(bytes);
+    final copied = await _streamCopy(key, manifest);
+    if (copied != null) return copied;
+    await debugAfterMoveWrite?.call(key);
+    return _retireAfterCopy(key);
+  }
+
+  /// Streams the old object [manifest] into the current store, then checks the
+  /// copy by a second stream of it against the bytes that were sent. Answers
+  /// how a move that ended early went, or null when the copy stands and
+  /// matches. The old manifest is read again after the last chunk, so a
+  /// change to the object fails the write before the store commits it.
+  Future<Move?> _streamCopy(String key, OldChunkObject manifest) async {
+    final sent = Crc32();
+    var sentBytes = 0;
+    Move? changed;
+    Object? oldFault;
+    StackTrace? oldFaultStack;
+    Stream<List<int>> source() async* {
+      try {
+        await for (final piece in _oldSide.oldBody(manifest)) {
+          sent.add(piece);
+          sentBytes += piece.length;
+          yield piece;
+        }
+      } on Object catch (error, stack) {
+        oldFault = error;
+        oldFaultStack = stack;
+        rethrow;
+      }
+      final again = await _oldSide.oldManifest(key);
+      if (again == null) {
+        changed = Move.moved;
+        throw const ManifestMoved();
+      }
+      if (again.generation != manifest.generation) {
+        changed = Move.stale;
+        throw const ManifestMoved();
+      }
+    }
+
     try {
-      await _writeIfAbsent(key, bytes, manifest);
-    } on PreconditionFailedError {
-      // A user wrote the current object meanwhile: the old side is stale.
-      return _retireAfterCopy(key);
-    } on StorageFullError catch (error, stack) {
+      await _writeStreamIfAbsent(key, source(), manifest);
+    } on Object catch (error, stack) {
+      if (changed case final answer?) return answer;
+      final fault = oldFault;
+      if (fault is ObjectNotFoundError) return Move.moved;
+      if (fault != null) Error.throwWithStackTrace(fault, oldFaultStack!);
+      if (error is PreconditionFailedError) {
+        // A user wrote the current object meanwhile: the old side is stale.
+        return _retireAfterCopy(key);
+      }
+      if (error is KeyConflictError) {
+        // The current store cannot hold the key beside an object above or below
+        // it (a folder and an object cannot share a name). The object stays in
+        // the old layout: the drain skips it, and a replaceMetadata of it writes
+        // there.
+        return Move.cannotMove;
+      }
       Error.throwWithStackTrace(error, stack);
-    } on KeyConflictError {
-      // The current store cannot hold the key beside an object above or below
-      // it (a folder and an object cannot share a name). The object stays in
-      // the old layout: the drain skips it, and a replaceMetadata of it writes
-      // there.
-      return Move.cannotMove;
     }
-    Uint8List? back;
+    final landed = Crc32();
+    var landedBytes = 0;
+    var readable = true;
     try {
-      back = await _current.read(key);
+      await for (final piece in _current.readStream(key)) {
+        landed.add(piece);
+        landedBytes += piece.length;
+      }
     } on CorruptedObjectError {
-      back = null;
+      readable = false;
     }
-    if (back == null || back.length != bytes.length || Crc32.of(back) != crc) {
+    if (!readable || landedBytes != sentBytes || landed.value != sent.value) {
       // Delete the bad copy, so the old object is the visible one. If this
       // delete fails too, the next open finds the bad copy current and takes it
       // for a finished move: the old side goes and the object reads the bad
@@ -180,8 +223,7 @@ final class UpgradeDrain {
         cause: 'the moved copy did not match the bytes read',
       );
     }
-    await debugAfterMoveWrite?.call(key);
-    return _retireAfterCopy(key);
+    return null;
   }
 
   /// The old side of [key] after its copy stands: step 1, then steps 2 and 3
@@ -226,12 +268,12 @@ final class UpgradeDrain {
     unawaited(done.whenComplete(() => _finishing.remove(done)));
   }
 
-  /// Writes the copy of an old object into the current backend, only when no
+  /// Streams the copy of an old object into the current backend, only when no
   /// current object of the key exists. Where the backend cannot check that
   /// atomically, the caller's door is the only guard.
-  Future<void> _writeIfAbsent(
+  Future<void> _writeStreamIfAbsent(
     String key,
-    Uint8List bytes,
+    Stream<List<int>> copy,
     OldChunkObject manifest,
   ) async {
     final options = WriteOptions(
@@ -239,9 +281,9 @@ final class UpgradeDrain {
       metadata: manifest.metadata,
     );
     if (_current.capabilities.conditions) {
-      await _current.write(
+      await _current.writeStream(
         key,
-        bytes,
+        copy,
         WriteOptions(
           contentType: options.contentType,
           metadata: options.metadata,
@@ -253,7 +295,7 @@ final class UpgradeDrain {
     if (await _current.head(key) != null) {
       throw PreconditionFailedError(key);
     }
-    await _current.write(key, bytes, options);
+    await _current.writeStream(key, copy, options);
   }
 
   /// Moves every old object, one key at a time.

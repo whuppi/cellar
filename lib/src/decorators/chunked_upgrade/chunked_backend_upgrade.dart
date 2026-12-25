@@ -65,7 +65,7 @@ import 'package:meta/meta.dart';
 ///
 /// Retirement: never (a store any released version wrote opens in every later
 /// version).
-class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
+final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   /// Serves and drains the old chunk records of `oldStore` into `current`.
   ChunkedBackendUpgrade({
     required StorageBackend oldStore,
