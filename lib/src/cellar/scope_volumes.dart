@@ -1,3 +1,4 @@
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/scope_errors.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/capabilities/volume_host.dart';
@@ -27,7 +28,7 @@ extension ScopeVolumes on StorageScope {
       throw CapabilityMissingError(
         key: key,
         capability: 'volumes',
-        backend: backend.runtimeType.toString(),
+        backend: LockedBackend.nameOf(backend),
         needed: 'a volume needs a substrate an engine can open in place',
       );
     }
