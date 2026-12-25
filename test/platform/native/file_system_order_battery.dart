@@ -147,6 +147,30 @@ StorageBackend _encrypted(VolatileFileSystem disk) => EncryptedBackend(
   keyResolver: const _KeyPerObject(),
 );
 
+/// A disk on which the flush of a commit's folder between its two renames does
+/// not happen: the first flush of folders alone, outside `.cellar`, after
+/// [armed] is set.
+final class _SkipsFlushBetweenRenames extends VolatileFileSystem {
+  _SkipsFlushBetweenRenames() : super(flushModel: FlushModel.barrier);
+
+  bool armed = false;
+
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) async {
+    if (armed &&
+        files.isEmpty &&
+        folders.any((folder) => !folder.contains('/.cellar'))) {
+      armed = false;
+      return;
+    }
+    await super.flush(files: files, folders: folders, level: level);
+  }
+}
+
 /// A disk that orders names as Windows documents it: no flush of a folder, a
 /// rename that is on the disk when it returns, and a delete that is not. A
 /// file is deleted as the Windows port deletes it: renamed to a tombstone
@@ -381,6 +405,24 @@ void registerFileSystemOrderTests() {
         return null;
       },
     );
+
+    test('the model bites: a commit without the folder flush between its two '
+        'renames loses the metadata, and only then', () async {
+      for (final skips in [false, true]) {
+        final disk = _SkipsFlushBetweenRenames();
+        final store = _open(disk, '/a');
+        await _put(store, 'k', _old);
+        disk.armed = skips;
+        final counted = await enumerateNameChanges(
+          disk,
+          act: () => _put(store, 'k', _new),
+          lost: (state) => _check([(_open(state, '/a'), 'k')], [_new, _old]),
+        );
+        expect(disk.armed, isFalse, reason: 'the flush was met');
+        expect(counted.bodies, 0);
+        expect(counted.metadata, skips ? greaterThan(0) : 0);
+      }
+    });
   });
 
   group('a power cut on a disk that orders names as Windows does', () {
