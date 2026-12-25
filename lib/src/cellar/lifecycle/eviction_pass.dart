@@ -14,6 +14,12 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
+import 'package:meta/meta.dart';
+
+/// Test hook: awaited by an eviction after it has read the object's head and
+/// before it deletes on that etag. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeEvictionDelete;
 
 /// The heads read before `canEvict` was asked in one pass, by key. A delete
 /// takes its head from here when there is one, so it is made on the etag the
@@ -679,6 +685,7 @@ final class EvictionPass {
         return _Outcome.kept;
       }
       if (_stopped.isCompleted) return _Outcome.kept;
+      await debugBeforeEvictionDelete?.call(entry.key);
       // The delete is made on that head's etag, so a write since the head is
       // refused by the condition: that is "changed". A backend without
       // conditions has no etag and takes the delete unconditionally.

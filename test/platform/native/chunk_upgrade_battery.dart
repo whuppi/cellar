@@ -17,6 +17,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
     show chunkedUpgradeRungLog;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_pass.dart'
+    show debugBeforeEvictionDelete;
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_writes.dart'
     show debugBeforeConditionLock;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
@@ -1538,6 +1540,122 @@ void runChunkUpgradeTests() {
         timeout: t(30),
       );
     }
+  });
+
+  group('the eviction and moveBucket callers on an etag read before a drain', () {
+    Future<
+      ({
+        Cellar cellar,
+        ChunkedBackendUpgrade up,
+        InMemoryBackend old,
+        InMemoryBackend current,
+        InMemoryBackend other,
+      })
+    >
+    rig({required int maxBytes}) async {
+      final old = InMemoryBackend();
+      await writeOldTwoChunks(old, 'a', 0);
+      final current = InMemoryBackend();
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      final other = InMemoryBackend();
+      final cellar = Cellar.withBackends(
+        {'default': up, 'other': other},
+        defaultBucket: 'default',
+        lifecycles: {
+          'default': Lifecycle(
+            maxBytes: maxBytes,
+            runInterval: const Duration(days: 30),
+          ),
+        },
+      );
+      await cellar.open();
+      return (
+        cellar: cellar,
+        up: up,
+        old: old,
+        current: current,
+        other: other,
+      );
+    }
+
+    Future<void> close(
+      ({
+        Cellar cellar,
+        ChunkedBackendUpgrade up,
+        InMemoryBackend old,
+        InMemoryBackend current,
+        InMemoryBackend other,
+      })
+      r,
+    ) async {
+      debugBeforeEvictionDelete = null;
+      debugBeforeConditionLock = null;
+      await chunkedBackendUpgradeDrained(r.up)
+          .boundedStep(_bound, 'the background drain ends');
+      await r.cellar.dispose();
+      await r.old.dispose();
+      await r.current.dispose();
+      await r.other.dispose();
+    }
+
+    test('an eviction deletes on the etag read before a drain that moves the '
+        'object', () async {
+      final r = await rig(maxBytes: 1);
+      try {
+        final before = (await r.up.head('a'))!.etag!;
+        debugBeforeEvictionDelete = (_) => chunkedBackendUpgradeDrained(r.up)
+            .boundedStep(_bound, 'the drain ends');
+        await r.cellar.runLifecycle();
+        expect(await r.up.exists('a'), isFalse, reason: 'etag $before');
+      } finally {
+        await close(r);
+      }
+    }, timeout: t(30));
+
+    test('an eviction after a real write keeps the write', () async {
+      final r = await rig(maxBytes: 1);
+      try {
+        debugBeforeEvictionDelete = (_) async {
+          debugBeforeEvictionDelete = null;
+          await r.up.write('a', Uint8List.fromList([9]));
+        };
+        await r.cellar.runLifecycle();
+        expect(await r.up.read('a'), [9]);
+      } finally {
+        await close(r);
+      }
+    }, timeout: t(30));
+
+    test('moveBucket deletes its source on the etag read before a drain that '
+        'moves the object', () async {
+      final r = await rig(maxBytes: 1 << 30);
+      try {
+        debugBeforeConditionLock = (_) => chunkedBackendUpgradeDrained(r.up)
+            .boundedStep(_bound, 'the drain ends');
+        await r.cellar.moveBucket(fromBucket: 'default', toBucket: 'other');
+        expect(await r.up.exists('a'), isFalse);
+        expect(await r.other.exists('a'), isTrue);
+      } finally {
+        await close(r);
+      }
+    }, timeout: t(30));
+
+    test('moveBucket after a real write fails and keeps the write', () async {
+      final r = await rig(maxBytes: 1 << 30);
+      try {
+        debugBeforeConditionLock = (_) async {
+          debugBeforeConditionLock = null;
+          await r.up.write('a', Uint8List.fromList([9]));
+        };
+        await expectLater(
+          r.cellar.moveBucket(fromBucket: 'default', toBucket: 'other'),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        expect(await r.up.read('a'), [9]);
+      } finally {
+        await close(r);
+      }
+    }, timeout: t(30));
   });
 
   group('the store after a drain, opened with and without the layer', () {
