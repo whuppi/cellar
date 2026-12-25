@@ -160,12 +160,12 @@ final class EncryptedWrites {
 
   /// [copy], for a caller that holds [destKey]. Answers the etag of the source
   /// it copied, or null when the copy was the inner backend's own. With
-  /// [keepAge] a re-encrypted destination keeps the source's age stamp, as a
-  /// move does; a copy is a new object and carries none.
+  /// [ageToKeep] a re-encrypted destination gets the age stamp it answers for
+  /// the source, as a move does; a copy is a new object and carries none.
   Future<String?> _copy(
     String sourceKey,
     String destKey, {
-    bool keepAge = false,
+    DateTime? Function(ObjectInfo source)? ageToKeep,
   }) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
@@ -208,7 +208,7 @@ final class EncryptedWrites {
           destKey,
           current,
           destEncKey,
-          agedFrom: keepAge ? current.agedFrom : null,
+          agedFrom: ageToKeep?.call(current),
         );
         return current.etag;
       } on _SourceMoved {
@@ -266,12 +266,16 @@ final class EncryptedWrites {
   /// exactly one key throws `EncryptionKeyMissingError`, and two different
   /// keys re-encrypt the object into the destination, then delete the source.
   /// The inner moves keep the time the object was written; the re-encrypting
-  /// move writes new bytes, so the destination takes a new time. It is the one
-  /// move that does not keep it. Every move keeps the object's age stamp.
+  /// move writes new bytes, so the destination takes a new `lastModified`. It
+  /// is the one move that does not keep that date. Every move keeps the
+  /// object's age: the re-encrypted object gets the stamp [ageToKeep] answers
+  /// for the source, which is its own stamp or, for an object with none in a
+  /// cellar with no `trustedNow`, the date it was written.
   Future<void> moveObject(
     String sourceKey,
     String destKey,
     ObjectMover inner,
+    DateTime? Function(ObjectInfo source) ageToKeep,
   ) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
@@ -279,7 +283,7 @@ final class EncryptedWrites {
     return _queue.runAll([
       sourceKey,
       destKey,
-    ], () => _moveHeld(sourceKey, destKey, inner));
+    ], () => _moveHeld(sourceKey, destKey, inner, ageToKeep));
   }
 
   /// [moveObject], for a caller that holds both keys.
@@ -287,6 +291,7 @@ final class EncryptedWrites {
     String sourceKey,
     String destKey,
     ObjectMover inner,
+    DateTime? Function(ObjectInfo source) ageToKeep,
   ) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
@@ -309,7 +314,7 @@ final class EncryptedWrites {
     // The source goes only if it is still the version that was copied: a
     // write that landed on it meanwhile is kept, and the move ends with the
     // conflict.
-    final copied = await _copy(sourceKey, destKey, keepAge: true);
+    final copied = await _copy(sourceKey, destKey, ageToKeep: ageToKeep);
     await _inner.delete(
       sourceKey,
       ifMatch: _inner.capabilities.conditions ? copied : null,

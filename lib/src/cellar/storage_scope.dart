@@ -8,6 +8,7 @@ import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/volumes.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/capabilities/other_writers.dart';
 import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
@@ -606,8 +607,8 @@ final class StorageScope {
   /// an encryption layer whose two keys resolve to different encryption keys:
   /// it writes the object again. Any other backend copies, then deletes the
   /// source, and a crash between the two steps leaves both: the copy's time is
-  /// then its own. Either way a move keeps the object's age stamp. A write of
-  /// the source that lands between the copy and the delete stays at the source,
+  /// then its own. Either way a move keeps the object's age, as `Cellar.move`
+  /// says. A write of the source that lands between the copy and the delete stays at the source,
   /// the older content is at the destination, and the call ends there with
   /// `PreconditionFailedError` naming that key. A backend that keeps no etags
   /// cannot make that check.
@@ -640,7 +641,11 @@ final class StorageScope {
     final mover = _backend.capabilities.mover;
     if (mover != null) {
       await steps.manyCommits(
-        () => _forCaller(() => mover.move(source, dest)),
+        () => _forCaller(
+          () => mover is AgeKeepingMover
+              ? mover.moveKeepingAge(source, dest, ageToKeep)
+              : mover.move(source, dest),
+        ),
         _backend.capabilities.storedBytes,
       );
       return;

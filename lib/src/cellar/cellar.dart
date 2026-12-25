@@ -756,7 +756,10 @@ final class Cellar {
   /// throws [PreconditionFailedError] naming [toKey] and leaves the
   /// destination and the source as they were.
   ///
-  /// A move keeps the object's age, as `ObjectInfo.agedFrom` says.
+  /// A move keeps the object's age, as `ObjectInfo.agedFrom` says. With a
+  /// [trustedNow], an object with no age stamp has no age yet: after the move it
+  /// ages from the first trusted time it is given, at the move or at a later
+  /// pass, and never from the date it was written.
   ///
   /// A move onto the same key in the same bucket leaves the object as it is
   /// and announces nothing on [changes]; a missing object still throws

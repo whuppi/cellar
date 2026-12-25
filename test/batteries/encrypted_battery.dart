@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart' show Cellar, CellarEncryption;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
 import 'package:cellar/src/format/mark_law.dart' show encryptionOwner;
@@ -1592,6 +1593,62 @@ void runEncryptedBattery() {
         await backend.capabilities.mover!.move('src', 'dst');
         expect(counting.calls, isNot(contains('move')));
         expect((await backend.head('dst'))!.agedFrom, stamp);
+      });
+
+      // Every move keeps the age, and none reads a head more than the layer
+      // needs to pick how it moves: one, and for a re-encrypting move the
+      // ones its copy takes, whether the object has a stamp or not.
+      group('through a cellar', () {
+        final written = DateTime.utc(2020, 1, 1);
+        for (final (name, encrypt, dest, heads) in [
+          ('a plain object', false, 'other', 1),
+          ('one encryption key', true, 'same', 1),
+          ('two encryption keys', true, 'other', 4),
+        ]) {
+          for (final stamped in [true, false]) {
+            for (final trusted in [false, true]) {
+              test('$name, ${stamped ? 'a stamp' : 'no stamp'}, '
+                  '${trusted ? 'a trustedNow' : 'no trustedNow'}', () async {
+                final store = CountingMemory();
+                final cellar = Cellar.withBackends(
+                  {'main': store},
+                  defaultBucket: 'main',
+                  encryption: CellarEncryption(
+                    encryptor: FakeEncryptor(),
+                    keyResolver: const MapKeyResolver({
+                      'src': 'test-key',
+                      'same': 'test-key',
+                      'other': 'other-key',
+                    }),
+                  ),
+                  trustedNow: trusted
+                      ? () async => DateTime.utc(2030, 1, 1)
+                      : null,
+                );
+                await cellar.open();
+                await cellar.write('src', plain, encrypt: encrypt);
+                store
+                  ..setAgedFrom('src', stamped ? written : null)
+                  ..setStoreDate('src', written)
+                  ..reads.clear();
+
+                await cellar.move('src', dest);
+
+                expect(store.reads.where((r) => r == 'head'), hasLength(heads));
+                expect(await cellar.read(dest), plain);
+                final after = (await cellar.head(dest))!;
+                if (stamped) {
+                  expect(after.agedFrom, written);
+                } else if (trusted) {
+                  expect(after.agedFrom, isNull);
+                } else {
+                  expect(after.agedFrom ?? after.lastModified, written);
+                }
+                await cellar.dispose();
+              });
+            }
+          }
+        }
       });
 
       test('only the source resolves: throws for the destination, nothing '
