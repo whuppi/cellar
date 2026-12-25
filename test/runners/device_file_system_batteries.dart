@@ -1,7 +1,8 @@
-/// The filesystem batteries a phone runs: the StorageBackend contract over a
-/// [FileSystemBackend] whose stores live in a folder the app owns. The phone
-/// suite in example_flutter/integration_test calls this with the app's support
-/// folder, so the contract runs on the device's own disk.
+/// The filesystem batteries a phone runs: the file-system batteries of
+/// test/platform/native that need only a folder and the real OS, and the
+/// StorageBackend contract over a [FileSystemBackend] whose stores live in a
+/// folder the app owns. The phone suite in example_flutter/integration_test
+/// calls this with the app's support folder.
 library;
 
 import 'dart:io';
@@ -10,10 +11,30 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
 import '../batteries/conformance_battery.dart';
+import '../platform/native/compat_driver_native.dart';
+import '../platform/native/crc32_battery.dart';
+import '../platform/native/encrypted_metadata_spec_battery.dart';
+import '../platform/native/file_system_backend_battery.dart';
+import '../platform/native/file_system_dispose_battery.dart';
+import '../platform/native/file_system_encrypted_one_commit_battery.dart';
+import '../platform/native/file_system_enforce_on_write_battery.dart';
+import '../platform/native/file_system_epoch_battery.dart';
+import '../platform/native/file_system_later_build_battery.dart';
+import '../platform/native/file_system_lifecycle_battery.dart';
+import '../platform/native/file_system_mark_battery.dart';
+import '../platform/native/file_system_partial_state_battery.dart';
+import '../platform/native/file_system_persistence_battery.dart';
+import '../platform/native/file_system_spec_battery.dart';
+import '../platform/native/file_system_state_battery.dart';
+import '../platform/native/file_system_stranger_battery.dart';
+import '../platform/native/frozen_strings_battery.dart';
+import '../platform/native/posix_flush_battery.dart';
+import '../platform/native/sidecar_battery.dart';
 
-/// Registers the contract over a filesystem store in [folder]. [folder] is a
-/// folder the app owns; the batteries make their stores under a folder of
-/// their own inside it and remove that folder when they end.
+/// Registers the device's file-system batteries. The contract runs over a
+/// filesystem store in [folder]: each check gets a store of its own under it,
+/// and the folder is removed once the checks end. The batteries below take no
+/// folder of their own; they make their temp folders as the VM run does.
 void registerDeviceFileSystemBatteries(String folder) {
   group('StorageBackend conformance on the device disk', () {
     final root = Directory('$folder/device-conformance');
@@ -37,4 +58,24 @@ void registerDeviceFileSystemBatteries(String folder) {
       supportsMaterialize: true,
     );
   });
+
+  registerCompatFileSystemTests();
+  registerCrc32Tests();
+  registerEncryptedMetadataSpecTests();
+  registerFileSystemBackendTests();
+  registerFileSystemDisposeTests();
+  registerFileSystemEncryptedOneCommitTests();
+  registerFileSystemEnforceOnWriteTests();
+  registerFileSystemEpochTests();
+  registerFileSystemLaterBuildTests();
+  registerFileSystemLifecycleTests();
+  registerFileSystemMarkTests();
+  registerFileSystemPartialStateTests();
+  registerFileSystemPersistenceTests();
+  registerFileSystemSpecTests();
+  registerFileSystemStateTests();
+  registerFileSystemStrangerTests();
+  registerFrozenStringsTests();
+  registerPosixFlushTests();
+  registerSidecarTests();
 }
