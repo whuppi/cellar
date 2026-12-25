@@ -643,7 +643,7 @@ A `maxBytes` limit counts the bytes a bucket stores, where 1.0.0 counted the len
 
 `storedBytes(prefix: prefix)` counts the bytes the objects occupy in the store, where `totalSize(prefix)` in 1.0.0 added the length a read returns. The two differ for an encrypted object, which counts its stored size, so a total you compared with a plain size now reads larger. The plain sizes are the sum of `ObjectInfo.size` over `list(prefix)`. It walks the prefix a page at a time, so it holds no listing of the whole prefix.
 
-The first open of a bucket on web upgrades its IndexedDB database in place. A 1.0.0 build opening an upgraded database fails with a version error, so ship every tab and deployment on 2.0.0 together.
+The first open of a bucket on web upgrades its IndexedDB database in place. A 1.0.0 build opening an upgraded database fails with a version error, so ship every tab and deployment on 2.0.0 together. An object that is held by a read or by another tab when the upgrade reaches it is moved by that tab or at a later open; until then it reads, lists and changes as any other object, and the upgrade's notice counts it.
 
 `replaceMetadata` on a filesystem key that holds no object now throws `ObjectNotFoundError`. In 1.0.0 it wrote a metadata file for an object that did not exist. Web already threw, so code that runs on both platforms needs no change. Write the object first, or catch `ObjectNotFoundError`.
 
