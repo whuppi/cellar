@@ -2941,7 +2941,7 @@ void _tie() {
         now: () => frozen.wall,
         stopped: Completer<void>(),
         onEvictionError: null,
-      )..heard = (time: frozen.wall, at: Duration.zero);
+      )..heard = (time: frozen.wall, at: Duration.zero, wall: frozen.wall);
       final bucket = BucketLedger(
         'cache',
         StorageScope(InMemoryBackend()),
