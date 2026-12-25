@@ -50,7 +50,7 @@ final class ObjectChanges {
   /// What `IndexedDbStore.delete` does.
   Future<void> delete(String key, {String? ifMatch}) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     await _records.queue.run(key, () async {
       final rung = _older.engine;
       await debugBeforeDeleteLookup?.call(key);
@@ -137,7 +137,7 @@ final class ObjectChanges {
     _connection.checkNotDisposed();
     _records.reports.unknown(prefix);
     try {
-      await _older.ensure();
+      await _older.ensure(prefix);
       final rung = _older.engine;
       await _transactions.write(
         [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
@@ -157,9 +157,7 @@ final class ObjectChanges {
   /// What `IndexedDbStore.clearStore` does.
   Future<void> clearStore() async {
     _connection.checkNotDisposed();
-    final leave = await _connection.mayChange(
-      failed: (failure) => _transactions.writeFailed('', failure),
-    );
+    final leave = await _connection.mayChange('');
     _records.reports.unknown('');
     _connection.born = indexedDbFormatVersion;
     _connection.markCarried = Carried.none;
@@ -250,7 +248,7 @@ final class ObjectChanges {
     String? ifMatch,
   }) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     final rung = _older.engine;
     final pre = await _records.find(key);
     if (rung != null && pre.current == null && pre.old != null) {
@@ -326,7 +324,7 @@ final class ObjectChanges {
     required String ifMatch,
   }) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     final rung = _older.engine;
     final pre = await _records.find(key);
     if (rung != null && pre.current == null && pre.old != null) {

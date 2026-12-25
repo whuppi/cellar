@@ -410,7 +410,7 @@ If your 1.0.0 app wrote through `IndexedDbBackend.backing` an object whose key e
 
 **`EncryptedBackend.decryptTempMarker`** — The 1.0.0 leftover marker is removed from the public API. A caller that matched temp keys by the marker has no 1.0.0 leftovers to match once the layer opens: the reader removes them.
 
-**`StoreOpenError`** — A new `StorageError` carrying the browser's own name and message when an IndexedDB database cannot be opened; nothing was read or written.
+**`StoreOpenError`** — A new `StorageError` that any call throws, a read or a write, when the system or the browser refuses to open the store; nothing was read or written. It names the key of the call, carries the system's own name and message, and has the failure underneath in `cause`. When the store cannot open because the disk or the quota is full, the call throws `StorageFullError` instead, also for a read.
 
 **`StoreHeldError`** — A new `StorageError` with `waited`, the time that the open had waited: an open on the web that waits for a database an older tab or build holds gives up with it after `heldStoreWait` (`Cellar(heldStoreWait:)`, 10 seconds by default; `null` for no limit). Nothing was read or written → catch it where a web open can wait, and end any `switch` over `StorageError` with a `default`.
 

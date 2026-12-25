@@ -45,18 +45,13 @@ final class StoreHost implements OldObjectsHost {
   /// forbids a change.
   @override
   Future<bool> mayDrain() async =>
-      await _connection.mayChangeOrNull(
-        failed: (failure) => _transactions.writeFailed('', failure),
-      ) !=
-      null;
+      await _connection.mayChangeOrNull('') != null;
 
   /// The connection count now, once the connection is open: a write notes it
   /// before its first part.
   @override
   Future<int> noteConnection(String key) async {
-    await _connection.open(
-      (failure) => _transactions.writeFailed(key, failure),
-    );
+    await _connection.open(key);
     return _connection.connections;
   }
 
@@ -97,7 +92,7 @@ final class StoreHost implements OldObjectsHost {
   }
 
   @override
-  Future<web.IDBDatabase> rungDatabase(String key) => _connection.toRead(key);
+  Future<web.IDBDatabase> rungDatabase(String key) => _connection.open(key);
 
   @override
   Future<T> rungWrite<T>(
@@ -169,7 +164,7 @@ final class StoreHost implements OldObjectsHost {
     int partCount,
     void Function(int length) onPart,
   ) async {
-    final db = await _connection.toRead(key);
+    final db = await _connection.open(key);
     final crc = Crc32();
     var size = 0;
     for (var i = 0; i < partCount; i++) {

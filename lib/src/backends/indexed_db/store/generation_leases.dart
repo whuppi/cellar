@@ -231,7 +231,7 @@ final class GenerationLeases {
     final locks = globalLockManager();
     if (locks == null) return;
     final orphans = await _transactions.read('', () async {
-      final db = await _connection.toRead('');
+      final db = await _connection.open('');
       final tx = transactionOn(
         db,
         [indexedDbObjectsStore.toJS, indexedDbPartsStore.toJS].toJS,

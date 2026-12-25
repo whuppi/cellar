@@ -138,7 +138,7 @@ final class ObjectTransfers {
   /// What `IndexedDbStore.copy` does.
   Future<void> copy(String sourceKey, String destKey) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(destKey);
     final rung = _older.engine;
     final found = await _records.find(sourceKey);
     final sourceRec = found.current;
@@ -394,7 +394,7 @@ final class ObjectTransfers {
   /// What `IndexedDbStore.move` does.
   Future<void> move(String sourceKey, String destKey) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(destKey);
     if (sourceKey == destKey) {
       if (await _reads.exists(sourceKey)) return;
       throw ObjectNotFoundError(sourceKey);

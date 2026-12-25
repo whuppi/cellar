@@ -59,7 +59,7 @@ final class ObjectWrites {
   ]) async {
     _connection.checkNotDisposed();
     checkConditionsExclusive(options);
-    await _older.ensure();
+    await _older.ensure(key);
     await _writeStream(key, byteStream, options);
   }
 

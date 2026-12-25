@@ -144,7 +144,7 @@ final class _RawCalls extends RecursiveAstVisitor<void> {
         if (call is MethodInvocation) {
           final name = call.methodName.name;
           if (_typing.contains(name)) return true;
-          if (const {'write', 'read', 'stream'}.contains(name) &&
+          if (const {'write', 'read', 'stream', 'opening'}.contains(name) &&
               _typeOf(call.target) == 'FailureMapping') {
             return true;
           }
@@ -349,8 +349,8 @@ void main() {
       ),
       (
         'store_clear.dart',
-        "await _failures.write(\n      '',\n      () => _context.os",
-        "await _unmapped(\n      '',\n      () => _context.os",
+        'await _failures.opening(\n      () => _context.os',
+        'await _unmapped(\n      () => _context.os',
         'clear',
       ),
       (

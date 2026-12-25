@@ -22,6 +22,7 @@ import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/caller_stream.dart';
+import 'package:cellar/src/rules/error_rekeying.dart';
 
 /// The opening step every operation waits for, and the format mark.
 final class StoreOpening {
@@ -71,15 +72,17 @@ final class StoreOpening {
   Carried storeCarried = Carried.none;
 
   /// The one-time opening step, started by the first operation; every operation
-  /// waits for it.
-  Future<void> ready() => _opening ??= _runOpening();
+  /// waits for it, and a failure names [key], the key or prefix of its call. An
+  /// error about the format mark keeps the mark's own path.
+  Future<void> ready(String key) =>
+      namingFailedOpening(key, () => _opening ??= _runOpening());
 
   /// Runs the schema rungs, the open sweep and applies the backup setting,
   /// once. A failure clears the step so the next operation tries again.
   Future<void> _runOpening() async {
     _names.ranThisOpen = false;
     try {
-      await _failures.write('', () async {
+      await _failures.opening(() async {
         await _gate.checkEpoch();
         await _runSchemaRungs();
         await _leftovers.sweep(atOpen: true);
@@ -213,7 +216,7 @@ final class StoreOpening {
   /// or over quota, else a [WriteError].
   Future<T> writing<T>(String key, Future<T> Function() body) =>
       _counted(() async {
-        await ready();
+        await ready(key);
         return _failures.write(key, body);
       });
 
@@ -230,7 +233,7 @@ final class StoreOpening {
   /// never this.
   Future<T> reading<T>(String key, Future<T> Function() body) =>
       _counted(() async {
-        await ready();
+        await ready(key);
         return _failures.read(key, body);
       });
 
@@ -274,10 +277,10 @@ final class StoreOpening {
   /// disposed backend answers null, and the stream reports the error when it
   /// is listened to. A failed opening is reported there too, and only there: a
   /// stream that is listened to late, or never, leaves no uncaught error.
-  Future<void>? forStream() {
+  Future<void>? forStream(String key) {
     try {
       _context.checkNotDisposed();
-      return ready()..ignore();
+      return ready(key)..ignore();
     } catch (_) {
       return null;
     }

@@ -3,7 +3,8 @@ import 'dart:io' show FileSystemException;
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
-import 'package:cellar/src/contract/errors.dart' show StoreOpenError;
+import 'package:cellar/src/backends/file_system/store/failure_mapping.dart'
+    show openFailureOf;
 import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Where the folder of [bucket] lies: its name on the disk, whether a folder
@@ -25,20 +26,13 @@ final class BucketFolders {
   String get _encoded => fsnames.fileNameOf(bucket);
 
   /// Whether there is a folder at [path]. A look that the system refuses is a
-  /// [StoreOpenError] naming the bucket: without it nobody knows which folder is
+  /// failed open that names the bucket: without it nobody knows which folder is
   /// the bucket's.
   Future<bool> _isThere(String path) async {
     try {
       return await os.folderExists(path);
     } on FileSystemException catch (error, stack) {
-      Error.throwWithStackTrace(
-        StoreOpenError(
-          key: bucket,
-          causeName: 'FileSystemException',
-          causeMessage: '$error',
-        ),
-        stack,
-      );
+      Error.throwWithStackTrace(openFailureOf(os, bucket, error), stack);
     }
   }
 

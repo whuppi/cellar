@@ -54,6 +54,7 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     key: key,
     causeName: error.causeName,
     causeMessage: error.causeMessage,
+    cause: error.cause,
   ),
   StoreHeldError() => StoreHeldError(key: key, waited: error.waited),
   IncompatibleStoreError() => IncompatibleStoreError(
@@ -78,3 +79,21 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
   LifecycleStopTimeoutError() => error,
   _ => throw StateError('rekeyed has no case for ${error.runtimeType}'),
 };
+
+/// Runs [opening], the one opening step that every call of a store waits for,
+/// for a call on [key]. The step serves all calls, so its failure names the
+/// empty key; the caller gets it naming [key]. An error that names a record of
+/// the store, such as the format mark, passes as it is.
+Future<T> namingFailedOpening<T>(
+  String key,
+  Future<T> Function() opening,
+) async {
+  try {
+    return await opening();
+  } on StorageError catch (error, stack) {
+    Error.throwWithStackTrace(
+      error.key == '' ? rekeyed(error, key) : error,
+      stack,
+    );
+  }
+}

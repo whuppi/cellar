@@ -127,9 +127,7 @@ final class VolumeHostStore {
     }
 
     Future<void> send() async {
-      final leave = await _raw.mayChangeOrNull(
-        (failure) => mapWriteFailure(name, failure),
-      );
+      final leave = await _raw.mayChangeOrNull('');
       if (leave == null) {
         answered();
         giveUp();
@@ -423,9 +421,7 @@ final class VolumeHostStore {
       if (form == VolumeForm.directory) {
         await _copyVolumeFolder(key, source.name, dest, name, destKey);
       } else {
-        final leave = await dest._raw.mayChange(
-          (failure) => mapWriteFailure(destKey, failure),
-        );
+        final leave = await dest._raw.mayChange(destKey);
         await copyVolumeDb(
           source.name,
           key,
@@ -433,10 +429,7 @@ final class VolumeHostStore {
           destKey,
           dest._raw.durability,
           leave: leave,
-          volumeYes: (volume) => dest._raw.mayChangeOfVolume(
-            volume,
-            (failure) => mapWriteFailure(destKey, failure),
-          ),
+          volumeYes: (volume) => dest._raw.mayChangeOfVolume(volume, destKey),
         );
         await volumeCopyBeforeCommit?.call(destKey);
       }

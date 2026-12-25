@@ -65,7 +65,7 @@ final class ObjectReads {
 
   /// What `IndexedDbStore.pin` does.
   Future<ObjectVersion> pin(String key) => _transactions.read(key, () async {
-    await _older.ensure();
+    await _older.ensure(key);
     while (true) {
       final first = await _records.read(key);
       if (first == null) throw ObjectNotFoundError(key);
@@ -109,7 +109,7 @@ final class ObjectReads {
   Future<({ParsedRecord? record, List<PartBody> parts, bool complete})>
   _readUnderLease(String key, ParsedRecord first) =>
       _transactions.read(key, () async {
-        final db = await _connection.toRead(key);
+        final db = await _connection.open(key);
         final tx = transactionOn(
           db,
           [indexedDbObjectsStore.toJS, indexedDbPartsStore.toJS].toJS,
@@ -187,7 +187,7 @@ final class ObjectReads {
   /// What `IndexedDbStore.read` does.
   Future<Uint8List> read(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       for (var attempt = 0; attempt < 4; attempt++) {
         final found = await _records.find(key);
@@ -226,7 +226,7 @@ final class ObjectReads {
   /// What `IndexedDbStore.readStream` does.
   Stream<List<int>> readStream(String key) async* {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     for (var attempt = 0; attempt < 4; attempt++) {
       final found = await _transactions.read(key, () => _records.find(key));
       final rec = found.current;
@@ -296,7 +296,7 @@ final class ObjectReads {
     required int length,
   }) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       for (var attempt = 0; attempt < 4; attempt++) {
         final found = await _records.find(key);
@@ -351,7 +351,7 @@ final class ObjectReads {
   /// What `IndexedDbStore.head` does.
   Future<ObjectInfo?> head(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       final found = await _records.find(key);
       if (found.current != null) return _rows.infoOf(found.current!);
@@ -362,9 +362,9 @@ final class ObjectReads {
   /// What `IndexedDbStore.exists` does.
   Future<bool> exists(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
-      final db = await _connection.toRead(key);
+      final db = await _connection.open(key);
       final store = transactionOn(
         db,
         indexedDbObjectsStore.toJS,
@@ -384,7 +384,7 @@ final class ObjectReads {
   /// What `IndexedDbStore.verify` does.
   Future<VerifyOutcome> verify(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       final found = await _records.find(key);
       final rec = found.current;
@@ -420,7 +420,7 @@ final class ObjectReads {
   /// What `IndexedDbStore.materializeKey` does.
   Future<MaterializedUri> materializeKey(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       final rung = _older.engine;
       final rec = await _records.read(key);

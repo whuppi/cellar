@@ -1,8 +1,25 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/contract/errors.dart';
+
+/// The error of a store that [os] could not open for a call on [key]: a
+/// [StorageFullError] when the system says the disk is full or over quota, else
+/// a [StoreOpenError] with the system's words.
+StorageError openFailureOf(
+  FileSystemOs os,
+  String key,
+  FileSystemException error,
+) => os.isStoreFull(error)
+    ? StorageFullError(key, cause: error)
+    : StoreOpenError(
+        key: key,
+        causeName: 'FileSystemException',
+        causeMessage: '$error',
+        cause: error,
+      );
 
 /// Turns a [FileSystemException] into a [StorageError]; nothing else does.
 ///
@@ -16,6 +33,16 @@ final class FailureMapping {
   /// Made once by the backend, after the parts it works with.
   FailureMapping({required this._context});
   final StoreContext _context;
+
+  /// Runs [body], the opening of the store, with a failure typed by
+  /// [openFailureOf]. No call is named yet: `StoreOpening.ready` names it.
+  Future<T> opening<T>(Future<T> Function() body) async {
+    try {
+      return await body();
+    } on FileSystemException catch (error, stack) {
+      Error.throwWithStackTrace(openFailureOf(_context.os, '', error), stack);
+    }
+  }
 
   /// Runs [body], a write of the object (or prefix) [key], with its failures
   /// typed: a [StorageFullError] when the system says the disk is full or over

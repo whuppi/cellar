@@ -23,7 +23,7 @@ import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart'
     show SpecCheckedFileSystemOs;
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart' show ObjectNotFoundError;
-import 'package:cellar/src/contract/errors.dart' show WriteError;
+import 'package:cellar/src/contract/errors.dart' show StoreOpenError;
 import 'package:cellar/src/contract/materialized_object.dart'
     show MaterializedFile;
 import 'package:cellar/src/contract/write_options.dart';
@@ -1620,7 +1620,10 @@ void _namesRungTests() {
         );
         final backend = fileSystemBackendWithSeams(_rootArg, os: failing);
         addTearDown(backend.dispose);
-        await expectLater(backend.exists('aA'), throwsA(isA<WriteError>()));
+        await expectLater(
+          backend.exists('aA'),
+          throwsA(isA<StoreOpenError>().having((e) => e.key, 'key', 'aA')),
+        );
         failing.allowRename('$_root/aA');
         for (final object in old) {
           expect(await backend.read(object.key), _bytes(object.body));

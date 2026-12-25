@@ -222,7 +222,8 @@ void registerBucketFolderTests() {
           throwsA(
             isA<StoreOpenError>()
                 .having((e) => e.key, 'key', 'con')
-                .having((e) => e.causeMessage, 'cause', '$refused'),
+                .having((e) => e.causeMessage, 'message', '$refused')
+                .having((e) => e.cause, 'cause', same(refused)),
           ),
         );
         expect(disk.mutations, 0, reason: 'nothing was made');
