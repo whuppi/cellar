@@ -450,6 +450,8 @@ If an eviction fails, cellar calls the `onEvictionError` function that you gave 
 
 **`maxAge` and the clock.** `maxAge` deletes data, and the clock of a device can be wrong. So cellar never deletes by age after only one reading of the clock. If you have a better clock, for example the time from your server, give it as `trustedNow`. cellar then uses only that time for age. Each object keeps a stamp of the time of its write. A stamp written while the cellar had no `trustedNow` is believed as it is.
 
+A size limit always holds, but the order needs dates too. If the clock of the device is set back between two answers of your `trustedNow`, an object written in between can look older than it is until a check gives it a date. Such an object can then be deleted for `maxBytes` before an older one.
+
 ```dart
 final cellar = Cellar(
   name: 'my_app',

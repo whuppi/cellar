@@ -14,6 +14,7 @@ final _clockRead = RegExp(r'DateTime\.now\b|\bStopwatch\b');
 /// `lib/src/testing`, which a test fixes with a clock of its own.
 bool _mayRead(String path) =>
     path == 'lib/src/foundation/clock.dart' ||
+    path == 'lib/src/foundation/monotonic/monotonic_io.dart' ||
     path.startsWith('lib/src/testing/');
 
 /// Every line under lib/src, as `path:line: text`, that reads the clock

@@ -163,6 +163,11 @@ final class Lifecycle {
   /// oldest items are evicted until the bucket holds at most [evictTo]. Null
   /// means no size cap.
   ///
+  /// The size is the promise, and the order is by the best date cellar has. With
+  /// a `trustedNow`, an object written after the device's clock was set back
+  /// between two answers of that source can be taken for older than it is, until
+  /// a pass dates it.
+  ///
   /// Without [enforceOnWrite] the cap is met at the end of a pass: shortly
   /// after `Cellar.open`, on the timer, or when the application calls
   /// `Cellar.runLifecycle`, and a
@@ -258,6 +263,12 @@ final class Lifecycle {
   ///   and objects age less, never more.
   /// - A clock put right undoes its claim. A saved time ahead of the clock is
   ///   replaced by the clock at once.
+  /// - With a `trustedNow`, a write takes its age from the last answer plus the
+  ///   time the device measured since. When the device's two clocks disagree
+  ///   about that time, because it slept or its clock was set, the write is not
+  ///   dated until the next pass that hears an answer, and ages from there. A
+  ///   sleep and a clock set back by the same length, within five seconds, are
+  ///   not seen.
   /// - Late is allowed, early is not. With a `trustedNow`, an object written
   ///   while the cellar had one is never deleted before its `maxAge` has passed
   ///   since the trusted time of its write, or since the answer of the first

@@ -11,7 +11,9 @@
 ///    [trustedNowWait]: an earlier answer this run plus the monotonic time since
 ///    it came; else the witnessed time saved in the record; else nothing, and
 ///    nothing is deleted by age. A late answer or error is ignored.
-/// 3. While a source is given, the device's clock is never consulted for age.
+/// 3. While a source is given, the device's clock never makes an object older:
+///    it can only withhold the stamp of a write, or make it later by at most
+///    [stampClockTolerance].
 /// 4. An error from the source is reported and not rethrown: a deletion never
 ///    fails because its source failed.
 /// 5. Only an answer heard by this call may be written onto an object as its
@@ -33,9 +35,14 @@ const Duration trustedNowWait = Duration(seconds: 3);
 /// right now.
 typedef TrustedNow = Future<DateTime?> Function();
 
+/// How far the device's two clocks may differ about the time since the last
+/// answer before a write gets no stamp: more than the system's usual corrections
+/// of its clock, and far less than any `maxAge`.
+const Duration stampClockTolerance = Duration(seconds: 5);
+
 /// A trusted answer heard in this run: the time it gave, and the monotonic
-/// reading when it came.
-typedef TrustedAnswer = ({DateTime time, Duration at});
+/// reading and the wall clock's when it came.
+typedef TrustedAnswer = ({DateTime time, Duration at, DateTime wall});
 
 /// What a deletion believes: a `time`, or null for nothing, and whether it is an
 /// answer this call `heard` itself, not one from before (rule 5). A reading of
@@ -73,6 +80,7 @@ FutureOr<BelievedNow> deletionNow({
 }) {
   if (trustedNow == null) return (time: deviceNow(), heard: true);
   return _trustedDeletionNow(
+    deviceNow: deviceNow,
     clock: clock,
     trustedNow: trustedNow,
     heard: heard,
@@ -85,6 +93,7 @@ FutureOr<BelievedNow> deletionNow({
 }
 
 Future<BelievedNow> _trustedDeletionNow({
+  required DateTime Function() deviceNow,
   required Clock clock,
   required TrustedNow trustedNow,
   required TrustedAnswer? heard,
@@ -127,7 +136,7 @@ Future<BelievedNow> _trustedDeletionNow({
       if (failure != null) {
         onError?.call(failure!);
       } else if (answer != null) {
-        onAnswer((time: answer, at: clock.monotonic()));
+        onAnswer((time: answer, at: clock.monotonic(), wall: deviceNow()));
         return (time: answer, heard: true);
       }
     }
