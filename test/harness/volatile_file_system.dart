@@ -1614,6 +1614,40 @@ class VolatileFileSystem implements FileSystemOs {
     });
   }
 
+  @override
+  Future<bool?> isLockFree(String path) async {
+    if (!lockSupported) return null;
+    if (_lookup(path) is! _Inode) return false;
+    try {
+      await (await lockFile(path, wait: Duration.zero)).release();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Holds the lock while it deletes, as the POSIX ports do.
+  @override
+  Future<bool> deleteFreeLock(String path) async {
+    if (!lockSupported) {
+      await deleteFile(path);
+      return true;
+    }
+    if (_lookup(path) is! _Inode) return false;
+    final StoreLock lock;
+    try {
+      lock = await lockFile(path, wait: Duration.zero);
+    } on FileSystemException {
+      return false;
+    }
+    try {
+      await deleteFile(path);
+    } finally {
+      await lock.release();
+    }
+    return true;
+  }
+
   /// One mutation: the bytes replace the first bytes of the file, pending
   /// until a flush, and a longer file keeps its tail.
   @override

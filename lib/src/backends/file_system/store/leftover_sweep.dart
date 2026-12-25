@@ -182,8 +182,9 @@ final class LeftoverSweep {
     DateTime? deletionNow,
     String path,
     FileFacts facts,
-    String owner,
-  ) async {
+    String owner, {
+    required bool atOpen,
+  }) async {
     if (owner == _owners.id) return false;
     // A name that carries an owner whose owner file is missing is not provably
     // this build's: it stays.
@@ -191,6 +192,7 @@ final class LeftoverSweep {
       owner,
       modified: facts.modified,
       deletionNow: deletionNow,
+      atOpen: atOpen,
     )) {
       return false;
     }
@@ -222,7 +224,14 @@ final class LeftoverSweep {
     }
     final owner = Owners.ownerOf(path);
     if (owner != null) {
-      return _removeOwnedTempIfGone(change, deletionNow, path, facts, owner);
+      return _removeOwnedTempIfGone(
+        change,
+        deletionNow,
+        path,
+        facts,
+        owner,
+        atOpen: atOpen,
+      );
     }
     final key = _paths.keyOfWriteTemp(path);
     if (key == null) return false;
@@ -291,7 +300,14 @@ final class LeftoverSweep {
         final facts = await _context.os.statFile(path);
         if (facts == null) continue;
         final owner = formatMarkTempName.firstMatch(nameOf(path))!.group(1)!;
-        await _removeOwnedTempIfGone(change, deletionNow, path, facts, owner);
+        await _removeOwnedTempIfGone(
+          change,
+          deletionNow,
+          path,
+          facts,
+          owner,
+          atOpen: true,
+        );
       } on FileSystemException {
         // Left for the next open.
       }
@@ -394,6 +410,7 @@ final class LeftoverSweep {
             owner,
             modified: modified,
             deletionNow: deletionNow,
+            atOpen: atOpen,
           )) {
             continue;
           }
@@ -587,6 +604,7 @@ final class LeftoverSweep {
       owner,
       modified: modified,
       deletionNow: deletionNow,
+      atOpen: atOpen,
     );
   }
 

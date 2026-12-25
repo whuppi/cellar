@@ -10,10 +10,8 @@ import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
-/// A read of a key's pair (its body and its sidecar) that saw the pair change
-/// in each of its rounds. It is never an answer: a read without the key's
-/// stripe The owners a sweep found dead while it removes their temps, and those
-/// of them with a temp it left.
+/// The owners a sweep found dead while it removes their temps, and those of
+/// them with a temp it left.
 final class DeadOwners {
   /// The owners found dead.
   final Set<String> owners = {};
@@ -37,9 +35,13 @@ const Duration lostOwnerGrace = Duration(hours: 24);
 /// file and gives the lock up. A sweep asks the owner's lock without waiting:
 /// a lock that is taken means the owner lives, and its leftovers stay however
 /// old they look; a free lock means the owner is gone, so its file goes and
-/// its leftovers go with it. Where the system has no file locks an owner
-/// cannot be told from a gone one, so no sweep of another instance removes
-/// its leftovers: the opening step removes them, and no sweep reads an age.
+/// its leftovers go with it. The file goes only under its own lock
+/// ([FileSystemOs.deleteFreeLock]), and an owner that was granted the lock
+/// looks for the file's name before it relies on it: a sweep can delete a file
+/// that is made and not locked yet. An age decides for one leftover alone, one
+/// whose owner file is missing ([lostOwnerGrace]). Where the system has no file
+/// locks an owner cannot be told from a gone one: the opening step removes the
+/// leftovers of every other instance, and no other sweep removes any.
 /// The first commit on such a system gives the notice that says so.
 final class Owners {
   /// Made once by the backend, after the parts it works with.
@@ -95,12 +97,14 @@ final class Owners {
   /// Whether the owner [owner] is provably gone: its owner file exists and its
   /// lock is free. A sweep that finds one records it in [sweeping], and
   /// the sweep removes its file once every leftover of it is gone
-  /// ([forgetDead]). A missing owner file is never gone.
-  Future<bool> isGone(String owner) async {
-    if (!await _context.os.fileExists('${_paths.ownersFolder}/$owner')) {
-      return false;
-    }
-    if (!await _ownerIsFree(owner)) return false;
+  /// ([forgetDead]). A missing owner file is never gone. Where this very
+  /// question finds that the system has no file locks, the rule of such a
+  /// system decides: at an opening ([atOpen]) every other owner counts as gone,
+  /// and none does later.
+  Future<bool> isGone(String owner, {required bool atOpen}) async {
+    final path = '${_paths.ownersFolder}/$owner';
+    if (!await _context.os.fileExists(path)) return false;
+    if (!(await _context.os.isLockFree(path) ?? atOpen)) return false;
     sweeping?.owners.add(owner);
     return true;
   }
@@ -113,8 +117,9 @@ final class Owners {
     String owner, {
     required DateTime modified,
     required DateTime? deletionNow,
+    required bool atOpen,
   }) async {
-    if (await isGone(owner)) return true;
+    if (await isGone(owner, atOpen: atOpen)) return true;
     if (deletionNow == null) return false;
     if (await _context.os.fileExists('${_paths.ownersFolder}/$owner')) {
       return false;
@@ -122,31 +127,16 @@ final class Owners {
     return modified.add(lostOwnerGrace).isBefore(deletionNow);
   }
 
-  /// Whether the owner [owner]'s lock is free. It leaves the owner file in
-  /// place: the sweep removes the file ([forgetDead]).
-  Future<bool> _ownerIsFree(String owner) async {
-    final StoreLock lock;
-    try {
-      lock = await _context.os.lockFile(
-        '${_paths.ownersFolder}/$owner',
-        wait: Duration.zero,
-      );
-    } on FileSystemException {
-      return false;
-    }
-    await lock.release();
-    return true;
-  }
-
   /// The dead owners of the sweep that runs now, null outside a sweep.
   DeadOwners? sweeping;
 
   /// Removes the owner file of each dead owner that has no temp left, once the
-  /// sweep is done with them all.
+  /// sweep is done with them all. One whose lock is held by now is not dead: its
+  /// owner was between the making of the file and the lock when it was asked.
   Future<void> forgetDead(DeadOwners dead) async {
     for (final owner in dead.owners.difference(dead.kept)) {
       try {
-        await _context.os.deleteFile('${_paths.ownersFolder}/$owner');
+        await _context.os.deleteFreeLock('${_paths.ownersFolder}/$owner');
       } on FileSystemException {
         // Left for the next sweep: the file has no lock and no temp.
       }
@@ -184,7 +174,7 @@ final class Owners {
       await _context.os.createFolder(_paths.ownersFolder);
     }
     try {
-      _ownerLock = await _context.os.lockFile(_ownerPath);
+      _ownerLock = await _lockOwnFile();
       // The owner file is flushed, with its folder chain, before any temp of
       // this instance is made. Where the folder flush is durable, a power cut
       // cannot keep a temp and lose its owner's entry. Where it is not (a
@@ -214,6 +204,31 @@ final class Owners {
     }
   }
 
+  /// How often [_lockOwnFile] makes the file again. A sweep must fall between
+  /// the making and the lock each time for one more round.
+  static const int _ownFileRounds = 16;
+
+  /// Makes this instance's owner file and takes its lock, and answers it only
+  /// while the file has its name. Nobody else makes a file of this name, so a
+  /// name that is there names the locked file.
+  Future<StoreLock> _lockOwnFile() async {
+    for (var round = 1; ; round++) {
+      final StoreLock lock;
+      try {
+        lock = await _context.os.lockFile(_ownerPath);
+      } on FileSystemException catch (error, stack) {
+        // Deleted between its making and its open.
+        if (round < _ownFileRounds && _context.os.isAbsent(error)) continue;
+        Error.throwWithStackTrace(error, stack);
+      }
+      if (await _context.os.fileExists(_ownerPath)) return lock;
+      await lock.release();
+      if (round == _ownFileRounds) {
+        throw FileSystemException('The owner file does not stay', _ownerPath);
+      }
+    }
+  }
+
   /// The owner a leftover's name carries: the 16 characters before its last 16,
   /// when the name ends in 32 lower-case hex characters; null otherwise.
   static String? ownerOf(String path) {
@@ -226,24 +241,8 @@ final class Owners {
 
   /// Whether the owner [owner] is gone: its lock is free. A gone owner's file
   /// goes with its lock, since no instance can take that id again.
-  Future<bool> removeIfDead(String owner) async {
-    final path = '${_paths.ownersFolder}/$owner';
-    final StoreLock lock;
-    try {
-      lock = await _context.os.lockFile(path, wait: Duration.zero);
-    } on FileSystemException {
-      return false;
-    }
-    // Windows cannot delete a file while its lock handle is open, and the
-    // owner id is never reused, so releasing first is safe.
-    await lock.release();
-    try {
-      await _context.os.deleteFile(path);
-    } on FileSystemException {
-      // Left for the next sweep: the owner is gone either way.
-    }
-    return true;
-  }
+  Future<bool> removeIfDead(String owner) =>
+      _context.os.deleteFreeLock('${_paths.ownersFolder}/$owner');
 
   /// Gives the owner lock up and removes the owner file: no sweep can judge
   /// this owner alive after it. A failure to remove the file is left to the

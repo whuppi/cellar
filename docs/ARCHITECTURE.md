@@ -1013,9 +1013,15 @@ for the commit and released when the commit ends, on every way out. The owner
 lock of an instance is held while the instance is open (see **Owners (native)**
 under [The key rule](#the-key-rule)). iOS ends a suspended app that holds a
 file lock on a file in a container that processes share, so a lock held for
-longer than a commit would end the app. A lock file is never deleted, not by
-`deletePrefix('')` nor by a sweep: a lock file deleted while another instance
-holds it open would silently stop excluding anyone. A descriptor whose isolate
+longer than a commit would end the app. The file of a stripe, of the clock or of
+a key lock is never deleted, not by `deletePrefix('')` nor by a sweep: a lock
+file deleted while another instance holds it open would silently stop excluding
+anyone. An owner file is deleted, by its owner at `dispose` and by a sweep that
+finds the owner gone, and a sweep deletes it only while it holds the file's lock
+(`FileSystemOs.deleteFreeLock`). An owner makes its file and locks it in two
+steps, so a sweep can still delete the file between them: once an owner holds
+the lock it looks for the file's name, and makes the file again when the name is
+gone. A descriptor whose isolate
 was killed in the middle of a commit stays open, and its lock with it, until
 the process ends.
 

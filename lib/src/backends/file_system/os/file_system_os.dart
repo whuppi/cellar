@@ -284,13 +284,28 @@ abstract interface class FileSystemOs {
   /// store is busy. Where the system says it has no file locks, it answers a
   /// handle that holds nothing and [lockSupported] becomes false.
   ///
-  /// A lock file is never deleted: a lock on a file that another instance
-  /// deleted while it held it open would exclude nobody.
+  /// A lock on a file that another instance deleted while it was held open
+  /// excludes nobody. So a lock file is never deleted, but for an owner's: that
+  /// one goes through [deleteFreeLock] alone, and its owner looks for its name
+  /// once it holds the lock.
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
     bool shared = false,
   });
+
+  /// Whether nobody holds the lock of the file at [path], asked without
+  /// waiting. It makes no file: a missing one, and one that cannot be asked,
+  /// is not known to be free, which answers false. Null where the system has
+  /// no file locks, so that nothing is known.
+  Future<bool?> isLockFree(String path);
+
+  /// Deletes the lock file at [path] when nobody holds its lock, and answers
+  /// whether it did. On POSIX it holds the lock while it deletes the name, so
+  /// an instance that is granted the lock either still has the file's name or
+  /// finds the name gone. On Windows a file that is open refuses the delete.
+  /// Where the system has no file locks it deletes the file.
+  Future<bool> deleteFreeLock(String path);
 
   /// False once [lockFile] found that the system has no file locks here.
   bool get lockSupported;

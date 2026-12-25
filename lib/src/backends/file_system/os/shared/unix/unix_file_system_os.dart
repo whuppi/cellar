@@ -51,6 +51,12 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == crossDevice;
 
+  /// The native calls report a missing file by its number, without the
+  /// `dart:io` type.
+  @override
+  bool isAbsent(FileSystemException error) =>
+      super.isAbsent(error) || error.osError?.errorCode == noSuchFile;
+
   @override
   bool isPathTooLong(FileSystemException error) =>
       error.osError?.errorCode == numbers.pathTooLong;
@@ -87,6 +93,53 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
       _locksSupported = false;
       return const NoStoreLock();
     }
+  }
+
+  /// The lock of the file at [path], asked once and with no file made; null
+  /// when it is held or the file cannot be opened. Throws [LockUnsupported]
+  /// where the system has no file locks.
+  StoreLock? _lockIfFree(String path) {
+    if (!_locksSupported) throw const LockUnsupported();
+    try {
+      return tryFlock(path, numbers);
+    } on LockOpenFailed {
+      return null;
+    } on LockUnsupported {
+      _locksSupported = false;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<bool?> isLockFree(String path) async {
+    final StoreLock? lock;
+    try {
+      lock = _lockIfFree(path);
+    } on LockUnsupported {
+      return null;
+    } on FileSystemException {
+      return false;
+    }
+    await lock?.release();
+    return lock != null;
+  }
+
+  @override
+  Future<bool> deleteFreeLock(String path) async {
+    final StoreLock? lock;
+    try {
+      lock = _lockIfFree(path);
+    } on LockUnsupported {
+      await deleteFile(path);
+      return true;
+    }
+    if (lock == null) return false;
+    try {
+      await deleteFile(path);
+    } finally {
+      await lock.release();
+    }
+    return true;
   }
 
   @override

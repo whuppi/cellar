@@ -640,6 +640,12 @@ final class KeptNamesOs implements FileSystemOs {
   );
 
   @override
+  Future<bool?> isLockFree(String path) => _inner.isLockFree(path);
+
+  @override
+  Future<bool> deleteFreeLock(String path) => _inner.deleteFreeLock(path);
+
+  @override
   bool get lockSupported => _inner.lockSupported;
 
   @override

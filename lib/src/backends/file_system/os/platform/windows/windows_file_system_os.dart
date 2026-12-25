@@ -232,6 +232,27 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     return retryLock(path, wait, tryOpenAndLock);
   }
 
+  @override
+  Future<bool?> isLockFree(String path) async {
+    if (!await fileExists(path)) return false;
+    try {
+      await (await lockFile(path, wait: Duration.zero)).release();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// A file whose lock handle is open refuses the delete, this instance's own
+  /// included, so the lock is let go first; an instance that takes it in
+  /// between has the file open, and the delete is refused.
+  @override
+  Future<bool> deleteFreeLock(String path) async {
+    if (await isLockFree(path) != true) return false;
+    await deleteFile(path);
+    return true;
+  }
+
   Future<bool> _isThere(Future<bool> Function() ask) async {
     try {
       return await ask();

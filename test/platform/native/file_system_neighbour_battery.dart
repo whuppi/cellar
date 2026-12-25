@@ -4,16 +4,22 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show FileSystemException, OSError;
+import 'dart:io' show Directory, File, FileSystemException, OSError, Platform;
 import 'dart:typed_data';
 
+import 'package:cellar/backend.dart' show WriteError;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
+import '../../harness/hold.dart';
 import '../../harness/holding_disk.dart';
 import '../../harness/step_log.dart';
+import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 4);
@@ -62,6 +68,56 @@ final class _CountsLocks extends VolatileFileSystem {
     return super.lockFile(path, wait: wait, shared: shared);
   }
 }
+
+/// The system's port with points a test reaches into: the creation of a lock
+/// file, held after the file exists and before it is locked, and the creation
+/// of a folder, held before its caller hears of it.
+mixin _Reached on UnixFileSystemOs {
+  Hold? _create;
+  bool Function(String path)? _createMatches;
+
+  Hold holdAfterCreating(bool Function(String path) matches) {
+    _createMatches = matches;
+    return _create = Hold();
+  }
+
+  @override
+  Future<void> createLockFile(String path) async {
+    await super.createLockFile(path);
+    final hold = _create;
+    if (hold != null && _createMatches!(path)) {
+      _create = null;
+      await hold.arrive();
+    }
+  }
+
+  Hold? _folder;
+  String? _folderName;
+
+  /// Holds the call that creates the folder that ends in [name], after it made
+  /// the folder and before its caller hears of it.
+  Hold holdAfterFolder(String name) {
+    _folderName = name;
+    return _folder = Hold();
+  }
+
+  @override
+  Future<List<String>> createFolder(String path) async {
+    final created = await super.createFolder(path);
+    final hold = _folder;
+    if (hold != null && path.endsWith(_folderName!)) {
+      _folder = null;
+      await hold.arrive();
+    }
+    return created;
+  }
+}
+
+final class _Mac extends MacosFileSystemOs with _Reached {}
+
+final class _Linux extends LinuxFileSystemOs with _Reached {}
+
+_Reached _reachedOs() => Platform.isMacOS ? _Mac() : _Linux();
 
 void registerFileSystemNeighbourTests() {
   test('a mark a newer build writes while the first write of this one is about '
@@ -184,4 +240,84 @@ void registerFileSystemNeighbourTests() {
     expect((await unread.head('k'))!.size, 3);
     expect(await disk.fileExists(orphan), isTrue);
   });
+
+  group('on this system', () {
+    late Directory folder;
+    late String root;
+
+    setUp(() async {
+      folder = await makeTempDir('cellar_faults_');
+      root = '${folder.path}/bucket';
+    });
+    tearDown(() async => folder.delete(recursive: true));
+
+    test('an owner file that is made and not locked yet survives a sweep of '
+        'another instance', () async {
+      final os = _reachedOs();
+      final held = os.holdAfterCreating((p) => p.endsWith('/owners/$_ownerA'));
+      final a = fileSystemBackendWithSeams(root, os: os, ownerId: _ownerA);
+      final write = a.write('k', _bytes('one'));
+      await held.reached.boundedStep(_bound, 'the owner file is made');
+      final b = fileSystemBackendWithSeams(root, os: _reachedOs());
+      await b.sweep(deletionNow: DateTime.now());
+      held.release();
+      await write;
+      expect(File('$root/.cellar/owners/$_ownerA').existsSync(), isTrue);
+    });
+
+    test('an owner file made again in a bucket made again survives a sweep of '
+        'another instance', () async {
+      final os = _reachedOs();
+      final a = fileSystemBackendWithSeams(root, os: os, ownerId: _ownerA);
+      await a.write('k', _bytes('one'));
+      // The application removes the bucket's folder under the instance.
+      await Directory(root).delete(recursive: true);
+
+      final held = os.holdAfterCreating((p) => p.endsWith('/owners/$_ownerA'));
+      final made = os.holdAfterFolder('/x');
+      final deep = a.write('x/a', _bytes('one'));
+      await made.reached.boundedStep(_bound, 'the bucket is made again');
+      final source = StreamController<List<int>>();
+      final fills = Completer<void>();
+      source.onListen = fills.complete;
+      final filling = a.writeStream('b', source.stream);
+      unawaited(filling.catchError((Object _) {}));
+      await fills.future.boundedStep(_bound, 'the other write fills');
+      made.release();
+      await held.reached.boundedStep(_bound, 'the owner file is made again');
+      final temps = [
+        for (final entry in Directory(root).listSync())
+          if (entry.path.contains('.cellar_write.')) entry.path,
+      ];
+      expect(temps, hasLength(1), reason: 'a temp of A stands in the gap');
+      final b = fileSystemBackendWithSeams(root, os: _reachedOs());
+      await b.sweep(deletionNow: DateTime.now());
+      held.release();
+      await deep;
+      expect(File('$root/.cellar/owners/$_ownerA').existsSync(), isTrue);
+      // The lock it holds is the lock of the file that has the name.
+      expect(
+        await fileSystemBackendOwnerIsGone(b, _ownerA),
+        isFalse,
+        reason: 'another instance is granted the lock of a live owner',
+      );
+      // The temp stood under an owner file that nobody had locked yet, so the
+      // sweep may take it: the write then fails and stores nothing.
+      source.add(_bytes('two'));
+      await source.close();
+      var stored = true;
+      try {
+        await filling;
+      } on WriteError {
+        stored = false;
+      }
+      expect(await a.exists('b'), stored);
+
+      // From here on the owner lives, however long a leftover of it stands.
+      final handle = await a.materialize('x/a');
+      await b.sweep(deletionNow: DateTime.now().add(const Duration(days: 2)));
+      expect(File(handle.path).existsSync(), isTrue);
+      await handle.dispose();
+    });
+  }, testOn: 'linux || mac-os');
 }
