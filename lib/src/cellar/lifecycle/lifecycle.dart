@@ -290,9 +290,10 @@ final class Lifecycle {
   /// under `StorageRoots.persistent` (false; `StorageRoots.noBackup`, when that
   /// root is given, for a bucket with `BucketConfig.excludeFromBackup`). A
   /// place where the system may free space may lose files one at a time when
-  /// space runs low, so the caller asks for a bucket it can rebuild; `Cellar.persistence()` reports
-  /// what the bucket's place allows, which may be `bestEffort` even without
-  /// the flag. With `Cellar.withBackends` there are no roots to choose from.
+  /// space runs low, so the caller asks for a bucket it can rebuild;
+  /// `Cellar.persistence()` reports what the bucket's place allows, which may
+  /// be `bestEffort` even without the flag. With `Cellar.withBackends`
+  /// there are no roots to choose from.
   ///
   /// Cellar's lifecycle rules ([maxBytes], [maxAge], [clearOnOpen]) run on
   /// every backend regardless.

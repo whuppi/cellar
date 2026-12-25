@@ -123,11 +123,12 @@ final class EvictionPass {
   /// timer pass after a measured `runInterval` in this process (see
   /// [BelievedTime.observes]). An observation moves the stamp to the clock and
   /// saves it at once. So an object past `maxAge` is aged by the second run
-  /// after it is old, and a clock set forward is believed only when a second observation
-  /// of it saved it, never by one reading. A pass that fails by its own error
-  /// still saves a stamp it moved. Without a trusted source the pass saves the
-  /// highest time it has believed in the record (`believed`), which a write
-  /// stamps its age from when that is later than the device's clock.
+  /// after it is old, and a clock set forward is believed only when a second
+  /// observation of it saved it, never by one reading. A pass that
+  /// fails by its own error still saves a stamp it moved. Without a
+  /// trusted source the pass saves the highest time it has believed in the
+  /// record (`believed`), which a write stamps its age from when that is later
+  /// than the device's clock.
   Future<int> run(
     BucketLedger bucket,
     EvictionRules rules, {
