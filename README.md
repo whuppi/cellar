@@ -131,9 +131,9 @@ Call `open()` before any other call. A call before `open()` or after `dispose()`
 | Step | Call | What happens |
 |:---|:---|:---|
 | Construct | `Cellar(...)` | Checks your configuration. Reads and writes nothing. |
-| Open | `await cellar.open()` | Creates the folders, clears the scratch buckets, starts the lifecycle timer. |
+| Open | `await cellar.open()` | Clears the scratch buckets, starts the lifecycle timer. The first write of a bucket creates its folder. |
 | Use | `write`, `read`, `list`, ... | Every call is asynchronous. |
-| Dispose | `await cellar.dispose()` | Stops the timer, waits for running work, and closes what cellar built. |
+| Dispose | `await cellar.dispose()` | Stops the timer, waits for a lifecycle check that is running, and closes what cellar built. Await your own calls first: in a browser, `dispose()` does not wait for them. |
 
 A second `open()` returns at once. You cannot open a cellar again after `dispose()`: construct a new one.
 
@@ -155,10 +155,10 @@ A second `open()` returns at once. You cannot open a cellar again after `dispose
 ### Keys
 
 - A key has segments with `/` between them: `photos/sunset-1.png`.
-- A segment starts with a letter or a digit. After that it can have letters, digits, `.`, `_` and `-`.
+- A segment starts with a letter (`a` to `z`, `A` to `Z`) or a digit. After that it can have letters, digits, `.`, `_` and `-`.
 - Upper and lower case are different on every platform: `photos/a` and `Photos/a` are two objects.
 - A prefix is plain text. `list('photos')` also matches `photos_old/b`. End it with `/` to mean one folder.
-- Do not build a file path from a key. The file on disk has another name.
+- Do not build a file path from a key. The file on disk can have another name.
 
 <details>
 <summary><b>Every key rule, and the error for each</b></summary>
@@ -168,7 +168,7 @@ A second `open()` returns at once. You cannot open a cellar again after `dispose
 | If your key | You get |
 |:---|:---|
 | has an empty segment, or `/` at the start or at the end | `InvalidKeyError` |
-| has a character other than letters, digits, `.`, `_` and `-` | `InvalidKeyError` |
+| has a character other than letters, digits, `.`, `_` and `-`, or a segment that starts with `.`, `_` or `-` | `InvalidKeyError` |
 | is longer than 320 characters with the `keyPrefix`, in a call that creates it | `KeyTooLongError` |
 | is already a folder of objects, or is under a key that is an object | `KeyConflictError` |
 | has a segment that ends in `.meta.json` | `InvalidKeyError` |
@@ -334,7 +334,7 @@ await cellar.movePrefix('inbox/', 'done/');                           // every o
 await cellar.copy('docs/a', 'docs/b', ifAbsent: true);                // never replaces an object
 ```
 
-- A move inside one bucket on the filesystem is a rename. No bytes are copied.
+- A move inside one bucket on the filesystem is a rename. No bytes are copied, unless you pass `ifAbsent: true` or your resolver gives the new key another encryption key.
 - A move into another bucket copies the object and then deletes the source.
 - With `ifAbsent: true`, cellar never replaces an object. It throws `PreconditionFailedError`.
 - You also have `copyPrefix` and `moveBucket`.
@@ -434,7 +434,7 @@ final buckets = {
 |:---|:---|
 | keep the bucket under a size | `maxBytes` |
 | delete objects after some time | `maxAge` |
-| hold the size limit after every write, not only at a check | `enforceOnWrite: true` |
+| check the size limit after every write, not only on the timer | `enforceOnWrite: true` |
 | keep the objects that your app read recently | `order: EvictionOrder.unreadFirst` |
 | never evict some objects | `canEvict`, your function |
 | know which objects were evicted | `onEvicted`, your function |
@@ -527,8 +527,8 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 ```
 
 - cellar encrypts an object in chunks. So `readStream` and `readRange` work on an encrypted object too.
-- If your resolver has no key, a read throws `EncryptionKeyMissingError`. You never get encrypted bytes by mistake.
-- If a chunk was changed, a read throws `ChunkVerificationError`.
+- If your resolver has no key, a read throws `EncryptionKeyMissingError`. But a cellar that you open without `encryption:` returns the encrypted bytes, with no error.
+- If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
 - The [example](https://pub.dev/packages/cellar/example) has a complete `ObjectEncryptor`. Its cipher is not secure. It only shows how the class works.
 
 ### Give other code a file path or a URL
@@ -549,7 +549,7 @@ await handle.dispose();
 ```
 
 - Always call `dispose()`. Do not use the path or the URL after it.
-- cellar does not copy an object that is not encrypted. The path is a hard link to the stored file.
+- cellar does not copy an object that is not encrypted. The path is a hard link to the stored file. Where Android or Linux refuses the link, it is the path of an open file under `/proc`.
 - If you write or delete the key later, the handle still reads the old bytes. `isSnapshot` is false on the rare filesystem where this does not hold.
 - **For an encrypted object, cellar writes the decrypted bytes to a file on disk.** The file exists until you call `dispose()`. Pass `decrypt: false` to get the encrypted bytes.
 
@@ -641,17 +641,18 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 
 | If this happens | You get |
 |:---|:---|
-| Your app crashes during a write | The old object, complete. You never get half an object. |
+| Your app crashes during a write | The old object or the new one, complete. You never get half an object. |
 | The stream of a `writeStream` fails | The old object, unchanged. |
 | The power fails | Every object is complete. The last writes before the failure can be lost. |
 | Two writes reach one key at the same time | One of them, complete: the one that commits last. |
 | Two isolates, processes or tabs use one store | cellar coordinates them with locks. |
-| A key is replaced or deleted while you read it | Your read gives you one complete version. |
+| A key is replaced or deleted while you read it | Your read gives you one complete version or an error, never a mix of two versions. |
 | You install a newer version of cellar | Every key, every byte and every metadata entry is as you wrote it. |
 | An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
 
-- To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more.
+- To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once.
+- An upgrade from 1.0.0 has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object with the key `data.meta.json` cannot be read after the upgrade.
 - The last row is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
 
 ---
@@ -666,7 +667,7 @@ cellar does these things by itself:
 
 Only your app can do two things.
 
-**1. Open the store behind your first screen.** If an older version of your app is open in another tab, `open()` waits for that tab, and then throws `StoreHeldError`. This sample waits until the other tab closes, and opens then:
+**1. Open the store behind your first screen.** If an older version of your app holds the store in another tab, `open()` waits 10 seconds for that tab, and then throws `StoreHeldError`. This sample waits until the other tab closes, and opens then:
 
 <!-- readme-drift: lib/old_tab.dart -->
 ```dart
@@ -729,21 +730,21 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 |:---|:---|
 | `ObjectNotFoundError` | The key has no object. |
 | `InvalidKeyError` | The key breaks a [key rule](#keys). |
-| `KeyTooLongError` | The call creates a key of more than 320 characters. Nothing was written. |
-| `KeyConflictError` | The key is already a folder of objects, or is under a key that is an object. Nothing was written. |
-| `PreconditionFailedError` | An `ifAbsent` or `ifMatch` condition was false. Nothing was changed. |
-| `WriteError` | The write failed: no permission, or a device error. |
+| `KeyTooLongError` | The call creates a key of more than 320 characters, or a path that the system refuses as too long. Nothing was written. |
+| `KeyConflictError` | The key is already a folder of objects, or is under a key that is an object. Or you copy or move a volume to a key that has a volume. Nothing was written. |
+| `PreconditionFailedError` | An `ifAbsent` or `ifMatch` condition was false. Nothing was changed. A `copy` or a `move` also throws it when another writer changes the source during the call. The older version can then be at the destination. |
+| `WriteError` | The write failed, for example no permission, or a device error. |
 | `StorageFullError` | A `WriteError`: the disk or the browser's quota is full. Nothing was written. |
 | `ReadError` | cellar could not read the store. A missing key is never this error. |
 | `CorruptedObjectError` | The bytes are damaged, or they do not match their checksum. |
-| `CorruptedMetadataError` | The metadata is damaged, and cellar cannot build it again. |
-| `EncryptionKeyMissingError` | The object is encrypted and your resolver returned no key. |
-| `ChunkVerificationError` | A chunk of an encrypted object was changed. `chunkIndex` says which. |
+| `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
+| `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your resolver returned no key. |
+| `ChunkVerificationError` | A chunk of an encrypted object was changed, or the encryption key is wrong. `chunkIndex` says which chunk. |
 | `InvalidHeaderError` | cellar cannot read the header of an encrypted object. |
-| `VolumeInUseError` | An engine has the volume open, so cellar did not move or delete it. |
+| `VolumeInUseError` | An engine has the volume open, so cellar did not copy, move or delete it. |
 | `StoreOpenError` | The system or the browser refused to open the store. |
 | `StoreHeldError` | An older version of your app in another tab has the store, and the wait ended. |
-| `IncompatibleStoreError` | A newer cellar wrote this store. Nothing was read or changed. |
+| `IncompatibleStoreError` | A newer cellar wrote this store, and this one cannot use it or can only read it. Nothing was changed. |
 | `LifecycleStopTimeoutError` | `dispose()` waited for a lifecycle check, and the check did not stop. |
 
 `StorageError` is not sealed. A `switch` over it needs a `default` case.
@@ -799,7 +800,7 @@ Do you need something else? [Open an issue](https://github.com/whuppi/cellar/iss
 | You want to | Read |
 |:---|:---|
 | look up a call or a class | [API reference](https://pub.dev/documentation/cellar/latest/) |
-| see every feature run | [Example](https://pub.dev/packages/cellar/example) |
+| see the main features run | [Example](https://pub.dev/packages/cellar/example) |
 | upgrade from an older version | [Migration](docs/MIGRATION.md) |
 | check your system or your browser | [Support](docs/SUPPORT.md) |
 | know what is planned, and what cellar will not do | [Capabilities](docs/CAPABILITY_ROADMAP.md) |

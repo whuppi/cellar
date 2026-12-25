@@ -37,14 +37,14 @@ Ten sections, one per part of the tour:
 | Section | Surface | What it covers |
 |---|---|---|
 | **store** | `write`, `read`, `head`, `list`, `copy`, `deletePrefix` | Content type and metadata, body-free listing, bulk delete by prefix |
-| **stream** | `writeStream`, `readStream`, `readRange` | A 64 KiB object written and read in chunks, a four-byte range |
+| **stream** | `writeStream`, `readStream`, `readRange` | A 64 KiB object written and read as a stream, a four-byte range |
 | **buckets** | `BucketConfig`, `Lifecycle`, `clearBucket` | A size-capped cache bucket evicts, a cleared bucket empties, the main bucket stays |
 | **scope** | `keyPrefix` | Keys come back scope-relative while the object rests under `user/ada/` |
 | **watch** | `Cellar.changes` | `KeyChanged` for a write, `PrefixChanged` for a prefix delete |
 | **encrypt** | `CellarEncryption`, `ObjectEncryptor`, `EncryptionKeyResolver` | A toy cipher behind both seams: reads decrypt, bytes at rest are ciphertext, `encrypt: false` stays plain |
 | **materialize** | `materialize`, `MaterializedObject.dispose` | A real file path for code that cannot take Dart bytes |
 | **volume** | `Cellar.volumes`, `VolumeDirectory` | A space an engine rewrites in place; cellar makes, lists, sizes and deletes it, and no object listing sees it |
-| **backend** | `Cellar.withBackends`, `FileSystemBackend` | A hand-built stack under a key prefix |
+| **backend** | `Cellar.withBackends`, `PartStoreBackend` | A hand-built stack under a key prefix |
 | **errors** | `ObjectNotFoundError`, `InvalidKeyError` | Typed errors from reads and key validation |
 
 ## One file on purpose
