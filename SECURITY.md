@@ -24,6 +24,10 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 - **Network attacks** — cellar makes no network requests; a remote backend you implement owns its own transport security.
 
+## What the encryption layer does not cover
+
+Keys, content types, your own metadata, sizes and dates are stored in the clear. So are the bucket's state record and everything in a volume. A handle from `materialize(decrypt: true)` is a plain file until its `dispose()`, or until the next open after a crash. Whoever can change the store can swap two objects encrypted under one key, or put back an older one; cellar does not detect either.
+
 ## Operational notes (known, accepted)
 
 - **CI runs Chrome with `--no-sandbox`** — standard for CI runners (no SUID sandbox available); only the repo's own test suites are ever loaded, and the runner is ephemeral.
