@@ -33,14 +33,17 @@ var _databases = 0;
 
 /// Raises the database [name] to [version] and puts [mark] at `reserved/format`
 /// in that upgrade, the way a newer build does; the open connections of the
-/// page get `versionchange` first.
-Future<void> _raiseMark(String name, int version, Object mark) async {
+/// page get `versionchange` first. A null [mark] deletes the row.
+Future<void> _raiseMark(String name, int version, Object? mark) async {
   final opened = Completer<void>();
   final request = web.window.indexedDB.open(name, version);
   request.onupgradeneeded = (web.IDBVersionChangeEvent event) {
-    request.transaction!
-        .objectStore('reserved')
-        .put((mark as Map<String, Object?>).jsify(), 'format'.toJS);
+    final reserved = request.transaction!.objectStore('reserved');
+    if (mark == null) {
+      reserved.delete('format'.toJS);
+    } else {
+      reserved.put((mark as Map<String, Object?>).jsify(), 'format'.toJS);
+    }
   }.toJS;
   request.onsuccess = (web.Event event) {
     (request.result as web.IDBDatabase).close();
@@ -360,6 +363,68 @@ void registerIndexedDbMarkWriterTests() {
         expect(await tab.read('k'), orderedEquals([1, 2, 3]));
       },
     );
+
+    for (final gone in [false, true]) {
+      test('the end of read-only is told once, however many backends read the '
+          'mark, and changes work again, the mark gone $gone', () async {
+        final name = await _seededAndRaised('cellar_mark_ends_${_databases++}');
+        final a = IndexedDbBackend(databaseName: name);
+        final b = IndexedDbBackend(databaseName: name);
+        final heard = <StoreAccess>[];
+        final subscription = a.capabilities.storeAccess!.changes.listen(
+          heard.add,
+        );
+        addTearDown(() async {
+          await subscription.cancel();
+          await a.dispose();
+          await b.dispose();
+        });
+        await a.read('k');
+        await b.read('k');
+        expect(heard, [StoreAccess.readOnlyByNewerBuild]);
+        expect(
+          a.capabilities.storeAccess!.access,
+          StoreAccess.readOnlyByNewerBuild,
+        );
+
+        final allowed = (await _markOf(name))..remove('writer');
+        final next = nextRepairOf(
+          nextRepairOf(databaseVersionOf(indexedDbSchemaVersion)),
+        );
+        await _raiseMark(name, next, gone ? null : allowed);
+        await a.write('k2', _bytes(9));
+        await b.write('k3', _bytes(8));
+
+        expect(heard, [StoreAccess.readOnlyByNewerBuild, StoreAccess.free]);
+        expect(a.capabilities.storeAccess!.access, StoreAccess.free);
+        expect(await a.read('k3'), _bytes(8));
+      });
+    }
+
+    test('a cellar tells its app when read-only ends', () async {
+      final name = await _seededAndRaised('cellar_mark_facade_${_databases++}');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      final cellar = Cellar.withBackends({
+        'main': backend,
+      }, defaultBucket: 'main');
+      addTearDown(cellar.dispose);
+      final heard = <StoreAccess>[];
+      final subscription = cellar.storeAccessChanges.listen(heard.add);
+      addTearDown(subscription.cancel);
+      await cellar.open();
+      await cellar.read('k');
+      final allowed = (await _markOf(name))..remove('writer');
+      await _raiseMark(
+        name,
+        nextRepairOf(nextRepairOf(databaseVersionOf(indexedDbSchemaVersion))),
+        allowed,
+      );
+      await cellar.write('k2', _bytes(9));
+      await Future<void>.delayed(Duration.zero);
+      expect(heard, [StoreAccess.readOnlyByNewerBuild, StoreAccess.free]);
+      expect(cellar.storeAccess, StoreAccess.free);
+    });
 
     test('a mark whose writer is above this build, found at open, reads and '
         'changes nothing', () async {
