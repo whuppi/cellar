@@ -7,6 +7,11 @@ import 'package:meta/meta.dart';
 /// the scope hands its rule over and no move reads a head to find out.
 @internal
 abstract interface class AgeKeepingMover implements ObjectMover {
+  /// Whether a move of an encrypted object keeps the time it was written. It
+  /// does where the store below offers a [MetadataRewritingMover]; over any
+  /// other mover the object is written again and may take the time of the move.
+  bool get keepsTimeOfSealed;
+
   /// [move], where an object that is written again gets the age stamp that
   /// [ageToKeep] answers for the source, in the commit that writes it.
   Future<void> moveKeepingAge(

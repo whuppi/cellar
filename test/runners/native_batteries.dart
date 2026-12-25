@@ -41,6 +41,7 @@ import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_types_battery.dart';
 import '../batteries/seal_format_battery.dart';
+import '../batteries/sealed_move_time_battery.dart';
 import '../batteries/sealed_objects_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/header_read_battery.dart';
@@ -134,6 +135,7 @@ void registerNativeBatteries() {
   runRevLaw('InMemoryBackend', InMemoryBackend.new);
   runMoveRewritingBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarNamesStampBattery('InMemoryBackend', InMemoryBackend.new);
+  runSealedMoveTimeBattery();
   runRevLaw('PartStoreBackend', () => partStoreBackend(partSize: 1024));
   runRevLaw(
     'FileSystemBackend',
