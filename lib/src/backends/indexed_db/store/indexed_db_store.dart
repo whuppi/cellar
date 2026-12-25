@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_transfers.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_writes.dart';
+import 'package:web/web.dart' as web;
 import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_registry.dart';
@@ -143,6 +144,22 @@ class IndexedDbStore
   late final ObjectTransfers _transfers;
   late final ObjectWrites _writes;
   late final VolumeRegistry _registry;
+
+  /// The yes to change this bucket's store, or its mark's refusal.
+  Future<MayChange> mayChange(
+    StorageError Function(Object? failure) failed,
+  ) => _connection.mayChange(failed: failed);
+
+  /// [mayChange] for background work: null, in silence, when the mark forbids.
+  Future<MayChange?> mayChangeOrNull(
+    StorageError Function(Object? failure) failed,
+  ) => _connection.mayChangeOrNull(failed: failed);
+
+  /// The yes to change one volume database of this bucket.
+  Future<MayChange> mayChangeOfVolume(
+    web.IDBDatabase volume,
+    StorageError Function(Object? failure) failed,
+  ) => _connection.mayChangeOfVolume(volume, failed: failed);
 
   /// The bucket's database name — the stem every volume this bucket owns is
   /// named from.

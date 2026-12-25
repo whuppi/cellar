@@ -37,6 +37,15 @@ final class StoreHost implements OldObjectsHost {
   @override
   bool get keepsChecksums => checksum;
 
+  /// Whether a drain may move objects now: false, in silence, when the mark
+  /// forbids a change.
+  @override
+  Future<bool> mayDrain() async =>
+      await _connection.mayChangeOrNull(
+        failed: (failure) => _transactions.writeFailed('', failure),
+      ) !=
+      null;
+
   /// The connection count now, once the connection is open: a write notes it
   /// before its first part.
   @override

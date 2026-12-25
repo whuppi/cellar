@@ -129,9 +129,14 @@ class IndexedDbBackend
   /// A failure is ignored: the next commit or delete of a key removes what a
   /// sweep would have.
   Future<void> _sweepLeftovers({DateTime? deletionNow}) async {
-    await _raw.ensureOlder();
-    await _volumes.sweepTombstones(deletionNow: deletionNow);
-    await _raw.sweepGenerations();
+    try {
+      await _raw.ensureOlder();
+      await _volumes.sweepTombstones(deletionNow: deletionNow);
+      await _raw.sweepGenerations();
+    } on IncompatibleStoreError catch (error) {
+      // A mark that forbids changes skips the sweep in silence.
+      if (!error.readable) rethrow;
+    }
   }
 
   /// The same sweep as [sweep], on the long run.

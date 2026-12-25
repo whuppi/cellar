@@ -146,8 +146,8 @@ final class ObjectChanges {
   /// What `IndexedDbStore.clearStore` does.
   Future<void> clearStore() async {
     _connection.checkNotDisposed();
-    final db = await _connection.open(
-      (failure) => _transactions.writeFailed('', failure),
+    final leave = await _connection.mayChange(
+      failed: (failure) => _transactions.writeFailed('', failure),
     );
     _records.reports.unknown('');
     _connection.born = indexedDbFormatVersion;
@@ -158,7 +158,7 @@ final class ObjectChanges {
       ];
       await _transactions.unlessSuperseded(
         () => commit<void>(
-          db,
+          leave,
           [
             ...[
               indexedDbObjectsStore,

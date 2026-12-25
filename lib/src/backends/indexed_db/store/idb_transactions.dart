@@ -113,7 +113,9 @@ final class IdbTransactions {
     required bool marks,
     required void Function()? onCommitted,
   }) async {
-    final db = await _connection.open((failure) => writeFailed(key, failure));
+    final leave = await _connection.mayChange(
+      failed: (failure) => writeFailed(key, failure),
+    );
     final writeMark = marks && !_connection.formatMarked;
     final txStores = <String>{
       ...stores,
@@ -121,7 +123,7 @@ final class IdbTransactions {
       if (writeMark) indexedDbReservedStore,
     }.toList();
     final result = await commit(
-      db,
+      leave,
       txStores,
       key,
       (tx) {

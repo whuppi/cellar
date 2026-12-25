@@ -115,8 +115,10 @@ Future<void> copyVolumeDb(
   String sourceKey,
   String dest,
   String destKey,
-  Durability durability,
-) async {
+  Durability durability, {
+  required MayChange leave,
+  required Future<MayChange> Function(web.IDBDatabase volume) volumeYes,
+}) async {
   final from = await _openExistingDatabase(source, sourceKey);
   if (from == null) return;
   final _DatabaseSchema schema;
@@ -137,11 +139,12 @@ Future<void> copyVolumeDb(
     connectionClosed(from);
   }
 
-  final to = await _createDatabase(dest, schema, destKey);
+  final to = await _createDatabase(leave, dest, schema, destKey);
   try {
+    final write = await volumeYes(to);
     for (final store in schema.stores) {
       await _writeAllRecords(
-        to,
+        write,
         store,
         records[store.name]!,
         destKey,
@@ -192,6 +195,7 @@ _DatabaseSchema _readSchema(web.IDBDatabase db) {
 }
 
 Future<web.IDBDatabase> _createDatabase(
+  MayChange leave,
   String name,
   _DatabaseSchema schema,
   String key,
@@ -201,7 +205,7 @@ Future<web.IDBDatabase> _createDatabase(
   StorageError failed(Object? failure) => mapWriteFailure(key, failure);
   final web.IDBOpenDBRequest request;
   try {
-    request = indexedDb.open(name, schema.version);
+    request = openAtVersion(leave, name, schema.version);
   } catch (error) {
     return Future<web.IDBDatabase>.error(failed(error));
   }
@@ -291,7 +295,7 @@ Future<List<_StoredRecord>> _readAllRecords(
 }
 
 Future<void> _writeAllRecords(
-  web.IDBDatabase db,
+  MayChange leave,
   _StoreSchema store,
   List<_StoredRecord> records,
   String key,
@@ -300,7 +304,7 @@ Future<void> _writeAllRecords(
   if (records.isEmpty) return Future<void>.value();
 
   return commit(
-    db,
+    leave,
     [store.name],
     key,
     (tx) {
