@@ -3,8 +3,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
-    show ChunkedBackendUpgrade;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
 import 'package:cellar/src/format/mark_law.dart' show encryptionOwner;

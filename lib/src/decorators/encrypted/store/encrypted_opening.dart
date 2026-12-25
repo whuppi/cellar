@@ -91,7 +91,7 @@ final class EncryptedOpening {
   /// Writes the owed mark, if one is owed, before a change of the store. A mark
   /// another instance wrote meanwhile is merged with the owed facts, never
   /// replaced by them, so a later build's gates survive an older build that
-  /// opened in the window. Throws a [WriteError] when the mark cannot be written,
+  /// opened meanwhile. Throws a [WriteError] when the mark cannot be written,
   /// and the owed mark stays owed.
   Future<void> ensureMark() async {
     if (!_owes) return;
