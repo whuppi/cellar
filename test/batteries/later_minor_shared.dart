@@ -126,7 +126,7 @@ abstract interface class LaterMinorOwner {
 StorageBackend laterMinorStack(StorageBackend inner, Stack stack) =>
     switch (stack) {
       Stack.plain => inner,
-      Stack.encrypted => encryptedOver(inner),
+      Stack.encrypted => encryptedOver(inner, bucket: 'default'),
     };
 
 /// Runs [ops] from [from] to [to] against [store] and [model], in step. Fails

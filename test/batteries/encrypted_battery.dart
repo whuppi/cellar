@@ -37,10 +37,12 @@ import '../harness/timeouts.dart';
 /// the reader of 1.0.0's objects.
 EncryptedBackend _reading(
   StorageBackend inner, {
+  String bucket = 'test',
   ObjectEncryptor? encryptor,
   EncryptionKeyResolver keyResolver = const FixedKeyResolver('k'),
 }) => encryptedOver(
   inner,
+  bucket: bucket,
   encryption: testEncryption(
     legacy: LegacyEncryption(
       encryptor: encryptor ?? FakeEncryptor(),
@@ -1151,11 +1153,13 @@ void runEncryptedBattery() {
           enc.readRange('k', start: 9, length: 4),
     };
 
-    EncryptedBackend over(StorageBackend inner) => _reading(
-      inner,
-      encryptor: FakeEncryptor(streamChunkSize: 4),
-      keyResolver: const FixedKeyResolver('one'),
-    );
+    EncryptedBackend over(StorageBackend inner, {String bucket = 'test'}) =>
+        _reading(
+          inner,
+          bucket: bucket,
+          encryptor: FakeEncryptor(streamChunkSize: 4),
+          keyResolver: const FixedKeyResolver('one'),
+        );
 
     /// A store born at [born] that holds the header alone under [metadata].
     Future<InMemoryBackend> storeOf(
@@ -1247,9 +1251,10 @@ void runEncryptedBattery() {
         final inner = await storeOf(1, names);
         Future<Cellar> withTarget(TestWrappingKeys keys) async {
           final cellar = Cellar.withBackends({
-            'a': over(inner),
+            'a': over(inner, bucket: 'a'),
             'b': encryptedOver(
               InMemoryBackend(),
+              bucket: 'b',
               encryption: testEncryption(wrappingKeys: keys),
             ),
           }, defaultBucket: 'a');
@@ -1731,8 +1736,11 @@ void runEncryptedBattery() {
 
     /// A layer over [raw] with an encrypted object at `src` whose record holds
     /// [later].
-    Future<EncryptedBackend> seeded(StorageBackend raw) async {
-      final enc = encryptedOver(raw);
+    Future<EncryptedBackend> seeded(
+      StorageBackend raw, {
+      String bucket = 'test',
+    }) async {
+      final enc = encryptedOver(raw, bucket: bucket);
       await enc.write(
         'src',
         seqBytes(20),
@@ -1780,11 +1788,11 @@ void runEncryptedBattery() {
     });
 
     test('goes in a copy and a move to another bucket', () async {
-      final enc = await seeded(InMemoryBackend());
+      final enc = await seeded(InMemoryBackend(), bucket: 'a');
       final target = InMemoryBackend();
       final cellar = Cellar.withBackends({
         'a': enc,
-        'b': encryptedOver(target),
+        'b': encryptedOver(target, bucket: 'b'),
       }, defaultBucket: 'a');
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -2694,7 +2702,12 @@ void runEncryptedBattery() {
                   await _plant(store, 'src', plain);
                 }
                 final cellar = Cellar.withBackends(
-                  {'main': _reading(_Moves(store, rewrites: rewrites))},
+                  {
+                    'main': _reading(
+                      _Moves(store, rewrites: rewrites),
+                      bucket: 'main',
+                    ),
+                  },
                   defaultBucket: 'main',
                   trustedNow: trusted
                       ? () async => DateTime.utc(2030, 1, 1)
