@@ -264,6 +264,10 @@ Future<JSAny?> readRequest(web.IDBRequest request, String key) {
   return completer.future;
 }
 
+/// The cause of a [ReadError] for a row that counts as present and whose read
+/// answered no value.
+const String noValueCause = 'the browser returned no value for a stored row';
+
 /// Runs [body], a read of [key], with an error of the browser typed as a
 /// [ReadError].
 Future<T> readTyped<T>(String key, Future<T> Function() body) async {

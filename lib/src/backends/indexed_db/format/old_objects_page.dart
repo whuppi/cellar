@@ -28,7 +28,7 @@ void placeOldPage(
   required int limit,
   required Completer<OldObjectsPage> into,
 }) {
-  final oldTx = ReadOldTx(tx, spaces.toSet(), (error, stack) {
+  final oldTx = ReadOldTx(tx, spaces.toSet(), prefix, (error, stack) {
     if (!into.isCompleted) into.completeError(error, stack);
   });
   final scanned = <OldObject>[];

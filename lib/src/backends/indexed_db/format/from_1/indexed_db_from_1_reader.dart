@@ -83,6 +83,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final count = await replyOf(
       tx.objectStore(indexedDbFrom1FilesStore).count(),
+      '',
     );
     final files =
         wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
