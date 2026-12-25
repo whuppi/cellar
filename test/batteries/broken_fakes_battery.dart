@@ -379,6 +379,10 @@ final Map<Fault, Set<String>> _table = {
     'writes eight buffered writes started together leave one writer whole',
     'writes three writers in turn leave the one that commits last',
   },
+  Fault.encryptionAskedStoredPlain: {
+    'a write that asks for encryption is never stored plain write',
+    'a write that asks for encryption is never stored plain writeStream',
+  },
   Fault.overwriteKeepsContentType: {
     'writes a streamed write that commits last wins whole over a buffered one',
     'writes a streamed write that commits last wins whole over a streamed one',

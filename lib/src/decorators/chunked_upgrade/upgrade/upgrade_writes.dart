@@ -5,7 +5,6 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
-import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
@@ -14,6 +13,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_view.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:cellar/src/rules/write_conditions.dart';
 import 'package:meta/meta.dart';
 
@@ -86,6 +87,13 @@ final class UpgradeWrites {
     if (await _oldSide.isHiddenRecord(key)) throw _oldShapeError(key);
   }
 
+  /// Refuses a write that asks for encryption when the current store has none,
+  /// before this layer moves an old object: a refused call changes no layout.
+  void _refuseEncryptionAsked(String key, WriteOptions options) {
+    if (_current.capabilities.encryption) return;
+    refuseEncryptionAsked(key, options, 'ChunkedBackendUpgrade');
+  }
+
   void _checkWriteConditions(String key, WriteOptions options) {
     if (_current.capabilities.conditions) {
       checkConditionsExclusive(options);
@@ -113,6 +121,7 @@ final class UpgradeWrites {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseEncryptionAsked(key, options);
     await _doors.run(
       key,
       () => _alone.aloneWait(key, () => _writeNow(key, bytes, options)),
@@ -180,6 +189,7 @@ final class UpgradeWrites {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseEncryptionAsked(key, options);
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       final bytes = await _collect(byteStream, options);
       await _doors.run(

@@ -10,8 +10,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
-import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 
 /// The chunk size of a write that replaces an object with one chunk: the
 /// size the old layout has always written.
@@ -164,7 +164,11 @@ final class OldSide {
       await _old.write(
         _reader.chunkKey(key, generation, i),
         Uint8List.sublistView(bytes, start, end),
-        WriteOptions(contentType: options.contentType),
+        WriteOptions(
+          encrypt: options.encrypt,
+          encryptionKey: options.encryptionKey,
+          contentType: options.contentType,
+        ),
       );
       await breathe();
     }

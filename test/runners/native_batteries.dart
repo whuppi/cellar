@@ -34,6 +34,7 @@ import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encryption_asked_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
@@ -161,7 +162,7 @@ void registerNativeBatteries() {
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('conformance-key'),
     ),
-    offers: {'mover', 'storedBytes', 'conditions', 'ageStamps'},
+    offers: {'mover', 'storedBytes', 'conditions', 'encryption', 'ageStamps'},
   );
 
   // ── The feature batteries ──
@@ -361,6 +362,25 @@ void registerNativeBatteries() {
     ),
     conditions: false,
   );
+  runEncryptionAskedBattery(
+    'InMemoryBackend',
+    () => (backend: InMemoryBackend(), files: null),
+  );
+  runEncryptionAskedBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => (backend: partStoreBackend(), files: null),
+  );
+  runEncryptionAskedBattery('FileSystemBackend over VolatileFileSystem', () {
+    final disk = VolatileFileSystem();
+    return (
+      backend: fileSystemBackendWithSeams('/store', os: disk),
+      files: () async => [
+        await for (final entry in disk.listFolder('/store', recursive: true))
+          entry.path,
+      ]..sort(),
+    );
+  });
+  runEncryptionAskedUpgradeBattery();
   runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveBucketBattery(
     'PartStoreBackend over MemoryPartStore',

@@ -19,6 +19,7 @@ import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/metadata_validation.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
@@ -288,6 +289,13 @@ final class StorageScope {
     return check == null ? call() : check.then((_) => call());
   }
 
+  /// Refuses a write that asks for encryption when the backend has none, before
+  /// the backend is called.
+  void _refuseEncryptionAsked(String key, WriteOptions options) {
+    if (_backend.capabilities.encryption) return;
+    refuseEncryptionAsked(key, options, _backend.runtimeType.toString());
+  }
+
   /// Validate [key] and the metadata in [options], apply the prefix, write
   /// [bytes] at the scoped key.
   ///
@@ -300,6 +308,7 @@ final class StorageScope {
   ]) {
     validateKey(key);
     validateMetadata(options.metadata);
+    _refuseEncryptionAsked(key, options);
     return _whenCreatable(
       key,
       () => _forCaller(
@@ -316,6 +325,7 @@ final class StorageScope {
   ]) {
     validateKey(key);
     validateMetadata(options.metadata);
+    _refuseEncryptionAsked(key, options);
     return _whenCreatable(
       key,
       () => _forCaller(

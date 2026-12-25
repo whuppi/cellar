@@ -29,6 +29,7 @@ final class BackendCapabilities {
     required this.mover,
     required this.storedBytes,
     required this.conditions,
+    required this.encryption,
     required this.otherWriters,
     required this.verifier,
     required this.materializer,
@@ -50,6 +51,7 @@ final class BackendCapabilities {
       mover = null,
       storedBytes = null,
       conditions = false,
+      encryption = false,
       otherWriters = null,
       verifier = null,
       materializer = null,
@@ -83,6 +85,13 @@ final class BackendCapabilities {
   /// null etags. A wrapper answers true only when it passes every
   /// condition to a backend that does.
   final bool conditions;
+
+  /// Whether this backend stores an object encrypted when a write asks for it
+  /// with `WriteOptions.encrypt` true: `EncryptedBackend` does. A backend that
+  /// answers false throws `CapabilityMissingError` for such a write, before a
+  /// byte is stored. A wrapper that passes the options of a write on answers
+  /// what its inner backend answers.
+  final bool encryption;
 
   /// What this backend knows of other instances that change the same store,
   /// or null when it cannot tell: a caller that keeps a total then works as

@@ -416,8 +416,10 @@ final class PreconditionFailedError extends StorageError {
 /// itself throws it for a write, a delete or a metadata change that carries
 /// `ifAbsent` or `ifMatch` when its `capabilities.conditions` is false. It
 /// never performs such a call without the condition: a caller that asked for
-/// "only if unchanged" is never given "whatever the state". A backend that
-/// hosts volumes throws it too, for a volume it cannot make or copy in the
+/// "only if unchanged" is never given "whatever the state". A backend with no
+/// encryption layer throws it for a write that carries `encrypt: true`, before
+/// a byte is stored: a caller that asked for an encrypted object is never given
+/// a plain one. A backend that hosts volumes throws it too, for a volume it cannot make or copy in the
 /// form it has.
 ///
 /// It is a mistake of the calling code, so it is an [Error] and not a

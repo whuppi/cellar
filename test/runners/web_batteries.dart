@@ -33,6 +33,7 @@ import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encryption_asked_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
@@ -191,7 +192,7 @@ void runWebBatteries() {
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('conformance-key'),
     ),
-    offers: {'mover', 'storedBytes', 'conditions', 'ageStamps'},
+    offers: {'mover', 'storedBytes', 'conditions', 'encryption', 'ageStamps'},
   );
 
   // ── The same feature batteries ──
@@ -381,6 +382,7 @@ void runWebBatteries() {
       'mover',
       'storedBytes',
       'conditions',
+      'encryption',
       'verifier',
       'materializer',
       'persistence',
@@ -601,6 +603,24 @@ void runWebBatteries() {
       dispose: idb.dispose,
     );
   }, conditions: true);
+  runEncryptionAskedBattery(
+    'InMemoryBackend',
+    () => (backend: InMemoryBackend(), files: null),
+  );
+  runEncryptionAskedBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => (backend: partStoreBackend(), files: null),
+  );
+  runEncryptionAskedBattery(
+    'IndexedDbBackend',
+    () => (
+      backend: IndexedDbBackend(
+        databaseName: 'cellar_encryption_asked_${dbCounter++}',
+      ),
+      files: null,
+    ),
+  );
+  runEncryptionAskedUpgradeBattery();
   runMoveBucketBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_move_bucket_${dbCounter++}'),

@@ -722,6 +722,12 @@ final class Cellar {
   /// of the body, and after three attempts it throws
   /// [PreconditionFailedError] naming the key.
   ///
+  /// An encrypted object stays encrypted. The destination encrypts it under its
+  /// own key, or the call fails before a byte is stored and the source is
+  /// untouched. cellar never decrypts it on the way without being asked:
+  /// [CapabilityMissingError] when the destination has no encryption,
+  /// `EncryptionKeyMissingError` when its resolver has no key.
+  ///
   /// With [ifAbsent] the copy lands only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,
   /// throws [PreconditionFailedError] naming [toKey] and leaves the
@@ -752,6 +758,8 @@ final class Cellar {
   /// two buckets are two backends, so the object's bytes are copied and the
   /// source is deleted afterwards, whatever the backends are; a crash between
   /// the two leaves the object in both buckets.
+  ///
+  /// An encrypted object stays encrypted, as [copy] says.
   ///
   /// With [ifAbsent] the move happens only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,
@@ -795,6 +803,9 @@ final class Cellar {
   /// destination key throws `KeyConflictError`. A volume that is written
   /// meanwhile and refuses the copy (see [VolumeInUseError]) does not stop
   /// the rest, and one error names those that were not copied.
+  ///
+  /// An encrypted object stays encrypted, as [copy] says. The call stops at the
+  /// first object it cannot carry, and the objects before it are done.
   Future<void> copyPrefix(
     String fromPrefix,
     String toPrefix, {
@@ -827,6 +838,9 @@ final class Cellar {
   /// error names those that were not moved.
   ///
   /// Each object keeps its age.
+  ///
+  /// An encrypted object stays encrypted, as [copy] says. The call stops at the
+  /// first object it cannot carry, and the objects before it are done.
   ///
   /// A move that fails or is interrupted partway leaves every object either
   /// at its source or at its destination, never in neither: one object is
@@ -888,6 +902,9 @@ final class Cellar {
   /// rest, and one error names those that stayed.
   ///
   /// Each object keeps its age.
+  ///
+  /// An encrypted object stays encrypted, as [copy] says. The call stops at the
+  /// first object it cannot carry, and the objects before it are done.
   ///
   /// [fromBucket] and [toBucket] must differ: moving a bucket onto itself
   /// throws [ArgumentError] before anything moves.

@@ -23,6 +23,7 @@ final class MapBackend with DisposeGuard implements StorageBackend {
     mover: null,
     storedBytes: null,
     conditions: true,
+    encryption: false,
     otherWriters: null,
     verifier: null,
     materializer: null,
@@ -56,6 +57,13 @@ final class MapBackend with DisposeGuard implements StorageBackend {
   ]) async {
     checkNotDisposed();
     validateKey(key);
+    if (options.encrypt ?? false) {
+      throw CapabilityMissingError(
+        key: key,
+        capability: 'encryption',
+        backend: 'MapBackend',
+      );
+    }
     if (options.ifAbsent && options.ifMatch != null) {
       throw ArgumentError('ifAbsent and ifMatch cannot both be set');
     }

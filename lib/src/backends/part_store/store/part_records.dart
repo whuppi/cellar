@@ -14,6 +14,7 @@ import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreObjectRecord1_0;
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
@@ -359,8 +360,10 @@ final class PartRecords {
     agedFrom: rec.agedFrom,
   );
 
-  /// Refuses a condition the store cannot check.
+  /// Refuses what the store cannot do for a write: a condition it cannot
+  /// check, and encryption, which no part store has.
   void checkWriteConditions(String key, WriteOptions options) {
+    refuseEncryptionAsked(key, options, 'PartStoreBackend');
     if (_conditional) {
       checkConditionsExclusive(options);
     } else {

@@ -16,12 +16,12 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
     show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
     show chunkedUpgradeRungLog;
-import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_pass.dart'
     show debugBeforeEvictionDelete;
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_writes.dart'
     show debugBeforeConditionLock;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:test/test.dart';
 
 import '../../batteries/chunk_drain_race_battery.dart'

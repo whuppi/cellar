@@ -337,6 +337,7 @@ await cellar.copy('docs/a', 'docs/b', ifAbsent: true);                // never r
 - A move inside one bucket on the filesystem is a rename. No bytes are copied, unless you pass `ifAbsent: true` or your resolver gives the new key another encryption key.
 - A move into another bucket copies the object and then deletes the source.
 - With `ifAbsent: true`, cellar never replaces an object. It throws `PreconditionFailedError`.
+- An encrypted object stays encrypted when you copy or move it. The other bucket encrypts it with its own key. If that bucket has no encryption, the call throws `CapabilityMissingError`, and cellar stores nothing.
 - You also have `copyPrefix` and `moveBucket`.
 
 ### Know when something changes
@@ -526,6 +527,8 @@ final entry = await cellar.read('diary/today');           // you get the plain b
 await cellar.write('cache/thumb', data, encrypt: false);  // this object is not encrypted
 ```
 
+- `encrypt: true` in a cellar without `encryption:` throws `CapabilityMissingError`. cellar never stores such an object unencrypted.
+- To make a copy that is not encrypted, read the object and write it with `encrypt: false`.
 - cellar encrypts an object in chunks. So `readStream` and `readRange` work on an encrypted object too.
 - If your resolver has no key, a read throws `EncryptionKeyMissingError`. But a cellar that you open without `encryption:` returns the encrypted bytes, with no error.
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.

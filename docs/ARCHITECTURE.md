@@ -340,7 +340,7 @@ never used for another.
 | disk | The hardware under a filesystem: where a flush makes data arrive, the cache it keeps, the room it has. Never "drive", except in a vendor's own words. |
 | volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Sealed type `Volume` (`lib/src/contract/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
 | incarnation | The identity a volume gets when it is made: a random id in the folder name on native and in the database name on web. A delete removes it, and a later `create` makes a new one. |
-| capability | Something a backend may lack, offered as a field of `BackendCapabilities` (`lib/src/contract/backend_capabilities.dart`): the object to call, or null (`volumes`, `mover`, `storedBytes`, `otherWriters`, `verifier`, `materializer`, `persistence`, `leftovers`, `ageStamps`, `clearer`, `keyLocks`, `storeAccess`; `conditions` is a bool). Read from `StorageBackend.capabilities`, never found by a type test. A call that needs a missing one throws `CapabilityMissingError`. |
+| capability | Something a backend may lack, offered as a field of `BackendCapabilities` (`lib/src/contract/backend_capabilities.dart`): the object to call, or null (`volumes`, `mover`, `storedBytes`, `otherWriters`, `verifier`, `materializer`, `persistence`, `leftovers`, `ageStamps`, `clearer`, `keyLocks`, `storeAccess`; `conditions` and `encryption` are bools). Read from `StorageBackend.capabilities`, never found by a type test. A call that needs a missing one throws `CapabilityMissingError`. |
 | persistence | Whether the system may delete a bucket's bytes on its own, as the enum `StoragePersistence` (`lib/src/contract/capabilities/storage_persistence.dart`): `persistent` (only the user or the application deletes them), `bestEffort` (the system may delete them to free space) or `unknown` (cellar cannot tell). Asked with `Cellar.persistence`, requested with `Cellar.requestPersistence`. |
 | PersistencePermission | The capability behind `persistence` (`lib/src/contract/capabilities/storage_persistence.dart`), offered as `capabilities.persistence`: `state()` reads what holds now and `request()` asks the system for the grant. `IndexedDbBackend` offers one over `navigator.storage`; a refusal is `bestEffort`, never an error. |
 | world | One of the two runtime targets: native (`dart.library.io`) or web (`dart.library.js_interop`). |
@@ -2230,13 +2230,15 @@ absent. Absence is declared, never thrown from inside an operation, and the
 layer the application talks to (`StorageScope`, `Cellar`) turns a call that
 needs a missing capability into one error, `CapabilityMissingError`
 (`lib/src/contract/errors.dart`), whose `capability` names the field (`conditions`,
-`volumes`, `storedBytes`, `verifier` or `materializer`), `backend` names the
+`encryption`, `volumes`, `storedBytes`, `verifier` or `materializer`), `backend` names the
 stack and `needed` says what asked for it. The one place a backend itself
 refuses is a parameter that asks for a capability it declared absent: a write,
 a delete or a metadata change that carries `ifAbsent` or `ifMatch` on a
 backend whose `conditions` is false throws the same error, before it changes
 anything, through `refuseWriteConditions` and `refuseMatchCondition`
-(`lib/src/rules/write_conditions.dart`). Two walls hold it: `make test-guards`
+(`lib/src/rules/write_conditions.dart`), and so does a write that carries
+`encrypt: true` on a backend whose `encryption` is false, through
+`refuseEncryptionAsked` (`lib/src/rules/encryption_asked.dart`). Two walls hold it: `make test-guards`
 refuses a `throw UnsupportedError` or `throw UnimplementedError` in `lib/`
 outside a `*_unsupported.dart`, and `test/batteries/capability_law_battery.dart`
 states, by hand for every stack the runners build, the exact set of
@@ -2252,18 +2254,18 @@ true, and the in-memory test backing, which can be built without it;
 has false. `ForwardingBackend` answers its inner backend's `conditions` and
 null for the rest of the table below.
 
-| Backend | `volumes` | `mover` | `storedBytes` | `conditions` | `otherWriters` | `verifier` | `materializer` | `persistence` | `leftovers` | `ageStamps` | `clearer` | `keyLocks` | `storeAccess` |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `FileSystemBackend` (native) | a host of its own | itself: a rename | its own reports | true | itself | itself | itself | its own: `persistent`, or `bestEffort` when `purgeable` and the system cleans that folder file by file | itself | itself | itself | itself: a lock file per key space and stripe | null |
-| `FileSystemBackend` (web stub) | null | null | null | false | null | null | null | null | null | null | null | null | null |
-| `IndexedDbBackend` | a host of its own | itself: records of a new generation, written time kept | its own reports | true | itself | itself | itself | its own: a `BrowserPersistence` over `navigator.storage` | itself | itself | itself | itself: a Web Lock per key and space; null where the page has no lock manager | its own |
-| `PartStoreBackend` | null | itself: the destination's record, no part copied | its own reports | the store's `conditions` | null | itself | null | null | itself | itself when `conditions`, else null | itself | null | null |
-| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | the inner backend's | the inner backend's | itself when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and its own mark | the inner backend's | the inner backend's |
-| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise | null, likewise | the inner backend's |
-| `InMemoryBackend` (test helper) | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | null | null | null | null | null | itself | null | null | null |
+| Backend | `volumes` | `mover` | `storedBytes` | `conditions` | `encryption` | `otherWriters` | `verifier` | `materializer` | `persistence` | `leftovers` | `ageStamps` | `clearer` | `keyLocks` | `storeAccess` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `FileSystemBackend` (native) | a host of its own | itself: a rename | its own reports | true | false | itself | itself | itself | its own: `persistent`, or `bestEffort` when `purgeable` and the system cleans that folder file by file | itself | itself | itself | itself: a lock file per key space and stripe | null |
+| `FileSystemBackend` (web stub) | null | null | null | false | false | null | null | null | null | null | null | null | null | null |
+| `IndexedDbBackend` | a host of its own | itself: records of a new generation, written time kept | its own reports | true | false | itself | itself | itself | its own: a `BrowserPersistence` over `navigator.storage` | itself | itself | itself | itself: a Web Lock per key and space; null where the page has no lock manager | its own |
+| `PartStoreBackend` | null | itself: the destination's record, no part copied | its own reports | the store's `conditions` | false | null | itself | null | null | itself | itself when `conditions`, else null | itself | null | null |
+| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | itself when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and its own mark | the inner backend's | the inner backend's |
+| `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | the inner backend's | the inner backend's | null, likewise | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise | null, likewise | the inner backend's |
+| `InMemoryBackend` (test helper) | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | false | null | null | null | null | null | itself | null | null | null |
 
-`ForwardingBackend` passes its inner backend's `conditions`, `leftovers` and
-`storeAccess` through since it changes neither what the store holds nor the
+`ForwardingBackend` passes its inner backend's `conditions`, `encryption`,
+`leftovers` and `storeAccess` through since it changes neither what the store holds nor the
 objects' keys and bytes; it does not pass `ageStamps` or `clearer` through, so
 a wrapper that needs them must offer them itself; a decorator of your own overrides
 `capabilities` to narrow that. It offers no `keyLocks`, since a subclass may
@@ -2335,8 +2337,8 @@ Two rules:
    `BackendCapabilities` constructor is required, so a capability added later
    stops every wrapper from compiling until it decides to offer or hide it.
    `BackendCapabilities.none()` is the answer of a backend that offers
-   nothing, and `ForwardingBackend` takes `conditions`, `leftovers` and `storeAccess`
-   from its inner backend. `make test-guards`
+   nothing, and `ForwardingBackend` takes `conditions`, `encryption`,
+   `leftovers` and `storeAccess` from its inner backend. `make test-guards`
    refuses an `is` test that names one of the backend classes it lists
    (`EncryptedBackend`, `FileSystemBackend`, `ForwardingBackend`,
    `IndexedDbBackend`, `PartStoreBackend`) in the facade's code, outside the switch

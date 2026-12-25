@@ -460,6 +460,7 @@ final class _RecordingBackend extends ForwardingBackend implements ObjectMover {
     mover: this,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: null,

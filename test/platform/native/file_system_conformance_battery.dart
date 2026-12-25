@@ -161,6 +161,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
         'mover',
         'storedBytes',
         'conditions',
+        'encryption',
         'verifier',
         'materializer',
         'persistence',

@@ -21,6 +21,7 @@ import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 
@@ -59,6 +60,7 @@ final class ObjectWrites {
   ]) async {
     _connection.checkNotDisposed();
     checkConditionsExclusive(options);
+    refuseEncryptionAsked(key, options, 'IndexedDbBackend');
     await _older.ensure(key);
     await _writeStream(key, byteStream, options);
   }

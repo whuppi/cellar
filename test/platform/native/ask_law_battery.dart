@@ -848,6 +848,7 @@ final class _BestEffortWrapper extends ForwardingBackend {
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: null,

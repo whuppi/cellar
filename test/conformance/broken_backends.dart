@@ -140,6 +140,9 @@ enum Fault {
   /// A read after dispose still answers.
   disposeReadsLive,
 
+  /// A write that asks for encryption is stored plain, with no error.
+  encryptionAskedStoredPlain,
+
   /// A write ignores `ifAbsent`.
   ignoresIfAbsent,
 
@@ -478,6 +481,7 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
       mover: mover == null ? null : _FaultMover(this, mover),
       storedBytes: null,
       conditions: real.conditions,
+      encryption: real.encryption,
       otherWriters: null,
       verifier: null,
       materializer: fault == Fault.missingKeyHandle
@@ -593,6 +597,8 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
             ? Uint8List.fromList([...bytes, ...old.sublist(bytes.length)])
             : bytes;
         await _memory.write(key, torn, options);
+      case Fault.encryptionAskedStoredPlain:
+        await _memory.write(key, bytes, options.copyWith(encrypt: false));
       case Fault.overwriteKeepsContentType:
         final replaced = await _memory.head(key);
         await _memory.write(
