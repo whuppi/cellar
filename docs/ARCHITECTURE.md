@@ -1773,7 +1773,11 @@ reader, a fault at every write, a fresh store runs no reader).
 
 An old object whose chunks do not add up to the size its manifest names is
 refused by every whole read, and the drain leaves it where it is and counts it
-among those that could not be moved. A range read asks for the lengths of the
+among those that could not be moved. A caller's metadata could replace the names
+of the 1.0.0 layer in the manifest, which is no damage: a size that is no number,
+or that ends before the last chunk, is the caller's and the chunks are read whole;
+a chunk after the counted ones says that the count is the caller's, so the object
+is read as 1.0.0 read it, and neither moved nor reaped. A range read asks for the lengths of the
 first and the last chunk and refuses every range when they do not fit the
 manifest's size; a chunk between them is checked when a range reads it. Held by
 `test/batteries/chunk_short_body_battery.dart`.
