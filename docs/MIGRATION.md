@@ -524,7 +524,7 @@ final backend = ChunkedBackendUpgrade(
 
 If your 1.0.0 app wrote through `IndexedDbBackend.backing` an object whose key ends in `__g<number>__c<number>`, 2.0.0 reads, replaces and deletes it by its key but does not list it. Read it and write it again under the same key once, and it is an ordinary object. Do this before you write or delete the key that stands before `__g<number>`, since that removes it.
 
-**`EncryptedBackend.decryptTempMarker`** — The 1.0.0 leftover marker is removed from the public API. A caller that matched temp keys by the marker has no 1.0.0 leftovers to match once the layer opens: the reader removes them.
+**`EncryptedBackend.decryptTempMarker`** — The 1.0.0 leftover marker is removed from the public API. A caller that matched temp keys by the marker has no 1.0.0 leftovers to match once the layer opens: the first open removes them, also one that a crash left without its metadata. In 1.0.0 a key of your own that contained `.__decrypted.` was hidden from listings, and the next `materialize` of an encrypted object deleted it. 2.0.0 lists such an object, unless its key ends as a 1.0.0 leftover's does (`.__decrypted.`, 16 digits, `-` and a number) and it has no content type and no metadata.
 
 **`StoreOpenError`** — A new `StorageError` that any call throws, a read or a write, when the system or the browser refuses to open the store; nothing was read or written. It names the key of the call, carries the system's own name and message, and has the failure underneath in `cause`. When the store cannot open because the disk or the quota is full, the call throws `StorageFullError` instead, also for a read.
 

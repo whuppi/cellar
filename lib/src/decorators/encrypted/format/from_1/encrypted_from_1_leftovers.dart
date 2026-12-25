@@ -22,6 +22,9 @@ const String decryptTempMarker = '.__decrypted.';
 /// microseconds, a dash and the counter.
 final RegExp _versionOneTemp = RegExp(r'\.__decrypted\.\d+-\d+$');
 
+/// [_versionOneTemp] with a clock of its own time: 16 digits from 2001 to 2286.
+final RegExp _versionOneTempOfNow = RegExp(r'\.__decrypted\.\d{16}-\d+$');
+
 /// The shape of a version 1.0.0 cache entry's key: one escaped flat segment,
 /// the marker `.dec.`, the time in microseconds, a dash and the size.
 final RegExp _versionOneCacheEntry = RegExp(
@@ -41,7 +44,7 @@ const int _tempSweepPage = 500;
 bool isDecryptedTempKey(String key) => _versionOneTemp.hasMatch(key);
 
 /// Removes only the decrypted cache entries and temp objects that version
-/// 1.0.0 wrote, in [plaintext] and [inner]; answers false when a leftover
+/// 1.0.0 wrote (a temp whose metadata a crash left out included), in [plaintext] and [inner]; answers false when a leftover
 /// could not be removed so the next open runs the sweep again.
 Future<bool> removeEncryptedFrom1Leftovers({
   required StorageBackend inner,
@@ -75,10 +78,20 @@ Future<bool> _removeLeftovers(
       final isCache = cacheEntries && _versionOneCacheEntry.hasMatch(key);
       final isTemp = _versionOneTemp.hasMatch(key);
       if (!isCache && !isTemp) continue;
-      final source = (await store.head(key))?.metadata['source'];
+      final info = await store.head(key);
+      if (info == null) continue;
+      final source = info.metadata['source'];
+      // The body of a temp landed before its metadata file did. One that was
+      // cut between the two says nothing of itself, and its name decides, as it
+      // did in 1.0.0.
+      final isCut =
+          info.metadata.isEmpty &&
+          info.contentType == null &&
+          _versionOneTempOfNow.hasMatch(key);
       final remove =
           (isCache && source == _versionOneCacheSource) ||
-          (isTemp && source == _versionOneSource);
+          (isTemp && source == _versionOneSource) ||
+          isCut;
       if (!remove) continue;
       try {
         await store.delete(key);

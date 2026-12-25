@@ -12,7 +12,10 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import '../../../tool/compat/api_2/encryptor.dart';
+import '../../../tool/compat/core/test_encryptor.dart' show testEncryptionKey;
 import '../../../tool/compat/native/old_states.dart';
+import '../../harness/fake_encryptor.dart' show FixedKeyResolver;
 import '../../harness/in_memory_backend.dart';
 
 Future<String> _text(Future<Uint8List> read) async => utf8.decode(await read);
@@ -366,5 +369,31 @@ void registerOldStatesTests() {
       await upgrade.delete('k.meta.json');
       expect(await upgrade.exists('k.meta.json'), isFalse);
     });
+  });
+
+  test('a decrypted temp 1.0.0 left with no metadata is no object: the first '
+      'open removes it', () async {
+    final folder = await planted('decryptedTemp');
+    bool isTemp(FileSystemEntity entry) => entry.path.contains('__decrypted');
+    final files = Directory(folder);
+    expect(files.listSync(recursive: true).where(isTemp), hasLength(1));
+
+    final inner = FileSystemBackend(folder);
+    final backend = EncryptedBackend(
+      inner: inner,
+      encryptor: const TestObjectEncryptorV2(),
+      keyResolver: const FixedKeyResolver(testEncryptionKey),
+    );
+    addTearDown(() async {
+      await backend.dispose();
+      await inner.dispose();
+    });
+
+    expect(
+      [await for (final entry in backend.walk('')) entry.key],
+      ['d/secret'],
+    );
+    expect(await _text(backend.read('d/secret')), 'the plain text');
+    expect(files.listSync(recursive: true).where(isTemp), isEmpty);
   });
 }
