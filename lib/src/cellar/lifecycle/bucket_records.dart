@@ -9,7 +9,7 @@ import 'package:cellar/src/foundation/callbacks.dart';
 
 /// The saved record of each bucket: loaded once, saved a while after a change.
 final class BucketRecords {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by the runner, after the parts it works with.
   BucketRecords({
     required this._stopped,
     required this.stateInterval,

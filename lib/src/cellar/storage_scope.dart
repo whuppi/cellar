@@ -40,8 +40,10 @@ Future<void> clearStore(StorageBackend backend) async {
 /// Tenant-scoping wrapper around a [StorageBackend].
 ///
 /// `Cellar` builds one `StorageScope` per bucket and routes calls
-/// through it. The scope's only job: prepend [keyPrefix] to every key
-/// before delegating to the backend, and validate the key.
+/// through it. The scope checks each key and its metadata, prepends
+/// [keyPrefix] to the key before delegating to the backend, and takes the
+/// prefix off the keys of results and errors. The names and records cellar
+/// keeps for itself never reach the caller.
 ///
 /// ```dart
 /// // Unscoped — keys pass straight through:
@@ -65,9 +67,9 @@ Future<void> clearStore(StorageBackend backend) async {
 /// ## Encryption
 ///
 /// Encryption is per-write via [WriteOptions]. The scope passes
-/// `WriteOptions` through to the backend unchanged; encryption is
-/// applied (or not) by an `EncryptedBackend` decorator further down
-/// the stack.
+/// `WriteOptions` through to the backend and fills in only an absent
+/// `agedFrom`; encryption is applied (or not) by an `EncryptedBackend`
+/// decorator further down the stack.
 //
 // DESIGN NOTE — the scope is deliberately thin.
 //
@@ -170,10 +172,9 @@ final class StorageScope {
 
   /// Reads the stored bytes of the scoped key once and compares them with the
   /// checksum kept with the object. Throws [CapabilityMissingError] for
-  /// `verifier` when the backend keeps no checksums. On the filesystem a file
-  /// another program rewrote has another modification time than the checksum
-  /// was kept for, and answers [VerifyOutcome.noChecksum]: only damage that
-  /// leaves the size and time as they were is found.
+  /// `verifier` when the backend offers no verifier. On the filesystem a file
+  /// that another program rewrote fails the check as any other damage does,
+  /// whatever its modification time is.
   Future<VerifyOutcome> verify(String key) {
     validateKey(key);
     final verifier = this.verifier;
@@ -385,7 +386,7 @@ final class StorageScope {
   /// writes the merged map in one [replaceMetadata] that is conditional on the
   /// etag it read, so a crash leaves the old metadata or the new, never a
   /// mix, and a change another writer makes between the read and the write is
-  /// never lost: the patch reads again and repeats, at most 16 times, then
+  /// never lost: the patch starts over, and after 16 attempts it
   /// throws a `WriteError`. With [ifMatch] it makes one attempt on that
   /// etag instead: a missing object or another etag throws
   /// `PreconditionFailedError`.
@@ -570,14 +571,17 @@ final class StorageScope {
 
   /// Move within this scope, metadata included.
   ///
-  /// A backend that offers `capabilities.mover` renames the object, which
-  /// costs no copy of its bytes, and the object keeps the time it was written.
-  /// Any other backend copies, then deletes the source, and a crash between
-  /// the two steps leaves both: the copy's time is then its own. Either way a
-  /// move keeps the object's age stamp. A write of the source that lands
-  /// during the move stays at the source, the older content is at the
-  /// destination, and the call ends there with `PreconditionFailedError`
-  /// naming that key.
+  /// A backend that offers `capabilities.mover` moves the object as one
+  /// operation, which costs no copy of its bytes where the store can rename an
+  /// object, and the object keeps the time it was written. The exception is
+  /// an encryption layer whose two keys resolve to different encryption keys:
+  /// it writes the object again. Any other backend copies, then deletes the
+  /// source, and a crash between the two steps leaves both: the copy's time is
+  /// then its own. Either way a move keeps the object's age stamp. A write of
+  /// the source that lands between the copy and the delete stays at the source,
+  /// the older content is at the destination, and the call ends there with
+  /// `PreconditionFailedError` naming that key. A backend that keeps no etags
+  /// cannot make that check.
   ///
   /// A move onto the same key does nothing to the object: it stays as it
   /// is, and a missing object still throws `ObjectNotFoundError`.

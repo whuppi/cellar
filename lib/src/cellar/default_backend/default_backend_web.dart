@@ -7,9 +7,9 @@ import 'package:cellar/src/contract/storage_backend.dart';
 ///
 /// Each bucket gets its own IndexedDB database named `{name}__{bucket}`,
 /// so the browser tracks buckets as separate storage units. (Note:
-/// `Cellar.clearBucket` currently clears records via `deletePrefix('')`
-/// rather than `indexedDB.deleteDatabase` — same end state, done through
-/// the backend interface.)
+/// `Cellar.clearBucket` deletes the records and the volumes through the
+/// backend's `clear`, not with `indexedDB.deleteDatabase`: the database stays,
+/// with its format mark.)
 ///
 /// `purgeable` is accepted for API uniformity with native but is a no-op
 /// on web — IndexedDB quota is origin-wide, not per-DB.
@@ -53,8 +53,9 @@ Future<StorageBackend> initBackendForBucket({
 }
 
 /// The store an encrypted bucket decrypts into for `materialize`: none on
-/// the web, so it keeps today's path (the plaintext goes into the bucket's
-/// own database) until the web handle is rebuilt.
+/// the web. The bucket's own backend makes the handle there: a file of the
+/// origin private file system, or a Blob in memory where the page cannot make
+/// files. The plaintext never goes into the bucket's database.
 Future<StorageBackend?> initPlaintextBackend({
   required String root,
   required String bucket,

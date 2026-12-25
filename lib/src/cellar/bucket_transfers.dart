@@ -9,7 +9,7 @@ import 'package:cellar/src/rules/write_conditions.dart';
 
 /// Copies and moves objects within a bucket and between two.
 final class BucketTransfers {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by `Cellar`, after the parts it works with.
   BucketTransfers({
     required this._defaultBucket,
     required this._scopeFor,
@@ -95,7 +95,7 @@ final class BucketTransfers {
     );
   }
 
-  /// How many times a cross-bucket copy reads again when the source moves
+  /// How many attempts a cross-bucket copy makes when the source changes
   /// between the head that named its version and the end of its body.
   static const int _copyAcrossBucketsAttempts = 3;
 
@@ -105,15 +105,16 @@ final class BucketTransfers {
   ///
   /// The body and the metadata come from one version of the source: the head
   /// that names the metadata carries the etag the body is checked against at
-  /// its end. A source that changed meanwhile is read again, at most
-  /// [_copyAcrossBucketsAttempts] times, and then fails with
+  /// its end. A source that changed meanwhile is read again, in at most
+  /// [_copyAcrossBucketsAttempts] attempts, and then the copy fails with
   /// [PreconditionFailedError] naming the key. With [ifAbsent] the
   /// destination is written only when [toKey] holds no object: one that is
   /// there, or that appears before the commit, fails with
   /// [PreconditionFailedError] naming [toKey]. The source's etag is read again
   /// after the body's last chunk, before the destination commits, so a source
-  /// that moved commits nothing. With [keepAge] the destination keeps the
-  /// source's age stamp, as a move does.
+  /// that changed by then commits nothing. It is read once more after the
+  /// commit, and a source that changed by then is copied again. With [keepAge]
+  /// the destination keeps the source's age stamp, as a move does.
   Future<String?> _copyAcrossBuckets({
     required String fromBucket,
     required String fromKey,

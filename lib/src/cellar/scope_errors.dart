@@ -4,8 +4,9 @@ import 'package:cellar/src/rules/error_rekeying.dart';
 /// Turns the backend key of an error into the key the caller used.
 ///
 /// The tenant prefix is how a scope stores keys, and nothing a caller sees.
-/// Every call that reaches the backend runs in `_forCaller` or
-/// `_forCallerStream` of the scope, which rethrow a [StorageError] that names a
+/// Every call of the scope that reaches the backend runs in `_forCaller` or
+/// `_forCallerStream` of the scope, or, for a walk, in the walk's own error
+/// handler. They rethrow a [StorageError] that names a
 /// key under the prefix as the same error naming the key the caller wrote. A
 /// call that involves two scopes says which key belongs to which: `known` maps
 /// the backend keys the call used to the caller's, and `prefix` is taken off
