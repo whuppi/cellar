@@ -90,10 +90,15 @@ abstract interface class PartStore {
   ///
   /// The content type and the metadata of an object are in its one record, and
   /// each record keeps 256 bytes free for the fields of a later 2.x version. So
-  /// a store needs at least 545 bytes to take an object that has neither. Under
-  /// the encryption layer an object of 100 bytes needs 598, and each further
-  /// digit of the size needs one more. An object whose record does not fit is
-  /// refused with a `WriteError` before anything is stored.
+  /// a store needs at least 545 bytes to take an object that has neither, and at
+  /// least 809 to take one that the encryption layer seals: its seal entry is
+  /// counted at its longest, so that a later move or change of the wrapping key
+  /// always fits. An object whose record does not fit is refused with a
+  /// `WriteError` before anything is stored.
+  ///
+  /// For a remote store it is the largest value you can store for one record, as
+  /// a small object of its own for example. Do not keep a record in the metadata
+  /// a provider offers beside an object: that room is often only 2 KB.
   int get maxValueBytes;
 
   /// Whether the store checks the revision of a record in its own write and

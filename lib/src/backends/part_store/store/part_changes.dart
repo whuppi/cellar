@@ -13,6 +13,8 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show withoutCellarNames;
 import 'package:cellar/src/rules/write_conditions.dart';
 
 /// Copies, moves and deletes objects, and changes what a record says.
@@ -244,8 +246,15 @@ final class PartChanges {
     }
   }
 
-  /// What `PartStoreBackend.move` does.
-  Future<void> move(String sourceKey, String destKey) async {
+  /// What `PartStoreBackend.move` does: the destination's record holds what
+  /// [rewrite] answers for the source's metadata. A rewrite that throws, or
+  /// whose record the store could not take, changes nothing: it runs before the
+  /// source is marked shared.
+  Future<void> move(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
     checkNotDisposed();
     final leave = await _mark.mayChange(create: true);
     await _queue.runAll([sourceKey, destKey], () async {
@@ -254,6 +263,8 @@ final class PartChanges {
         if (source == null) throw ObjectNotFoundError(sourceKey);
         if (sourceKey == destKey) return;
         await _records.requireFreeKey(destKey);
+        final metadata = rewrite(Map.of(source.metadata));
+        _records.checkProjectedRecord(destKey, source.contentType, metadata);
         if (!source.shared) {
           // The source's parts are about to be named by two records, so the
           // source is marked shared before the destination is written.
@@ -282,7 +293,10 @@ final class PartChanges {
         }
         final destOld = await _records.read(destKey);
         final rev = PartRecords.newRev();
-        final bytes = _records.rewritten(source, {fRev: rev});
+        final bytes = _records.rewritten(source, {
+          fRev: rev,
+          fMetadata: metadata,
+        });
         _records.checkRecordSize(destKey, bytes.length);
         final destBefore = destOld?.size ?? 0;
         _reports.changing(sourceKey, before: source.size);
@@ -361,6 +375,63 @@ final class PartChanges {
       throw WriteError(sourceKey, cause: 'the object kept changing');
     });
   }
+
+  /// Rewrites cellar's own names in the metadata of [key] and keeps the record's
+  /// rev, so the object keeps its etag, and every other field. Reports nothing:
+  /// no stored bytes change.
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+  }) async {
+    checkNotDisposed();
+    if (!_conditional) {
+      refuseMatchCondition(key, ifMatch, 'PartStoreBackend');
+    }
+    final leave = await _mark.mayChange(create: false);
+    await _queue.run(key, () async {
+      for (var round = 0; round < 32; round++) {
+        final rec = await _records.read(key);
+        _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
+        if (rec == null) throw ObjectNotFoundError(key);
+        final metadata = rewrite(Map.of(rec.metadata));
+        if (!_sameNames(
+          withoutCellarNames(metadata),
+          withoutCellarNames(rec.metadata),
+        )) {
+          throw StateError(
+            "a rewrite of cellar's own metadata names changed another name",
+          );
+        }
+        _records.checkProjectedRecord(key, rec.contentType, metadata);
+        final bytes = _records.rewritten(rec, {fMetadata: metadata});
+        try {
+          if (_conditional) {
+            await _store.writeRecord(leave, key, bytes, ifRev: rec.storeRev);
+          } else {
+            await _store.writeRecord(leave, key, bytes);
+          }
+          return;
+        } on StorageError catch (error, stack) {
+          // The rev stays, so the change landed when the record of that rev has
+          // the names written for it.
+          final now = (await _recordNow(key)).rec;
+          if (now != null &&
+              now.rev == rec.rev &&
+              _sameNames(now.metadata, metadata)) {
+            return;
+          }
+          if (error is! PreconditionFailedError) throw rekeyed(error, key);
+          if (error.key != key) Error.throwWithStackTrace(error, stack);
+        }
+      }
+      throw WriteError(key, cause: 'the object kept changing');
+    });
+  }
+
+  static bool _sameNames(Map<String, String> one, Map<String, String> other) =>
+      one.length == other.length &&
+      one.entries.every((entry) => other[entry.key] == entry.value);
 
   /// What `PartStoreBackend.stamp` does.
   Future<void> stamp(

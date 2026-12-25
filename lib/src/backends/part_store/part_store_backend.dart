@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/part_store/store/part_writes.dart';
 import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/backend_capabilities.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
@@ -191,7 +192,7 @@ final class PartStoreBackend
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
-    mover: this,
+    mover: _PartMover(this),
     storedBytes: _reports,
     conditions: _conditional,
     encryption: false,
@@ -200,7 +201,7 @@ final class PartStoreBackend
     materializer: null,
     persistence: null,
     leftovers: _leftovers,
-    ageStamps: _conditional ? this : null,
+    ageStamps: _conditional ? _PartStamper(this) : null,
     clearer: this,
     keyLocks: null,
     storeAccess: null,
@@ -306,7 +307,16 @@ final class PartStoreBackend
 
   @override
   Future<void> move(String sourceKey, String destKey) =>
-      _keyed([sourceKey, destKey], () => _changes.move(sourceKey, destKey));
+      _moveRewriting(sourceKey, destKey, (metadata) => metadata);
+
+  Future<void> _moveRewriting(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => _keyed([
+    sourceKey,
+    destKey,
+  ], () => _changes.move(sourceKey, destKey, rewrite));
 
   // ── Age stamp ───────────────────────────────────────────────────────
 
@@ -358,6 +368,49 @@ InvalidKeyError _partShapeError(String key) => InvalidKeyError(
 @visibleForTesting
 Future<void> partStoreSettled(PartStoreBackend backend) =>
     backend._holds.settled();
+
+/// The mover the engine offers as `capabilities.mover`.
+final class _PartMover implements MetadataRewritingMover {
+  _PartMover(this._backend);
+
+  final PartStoreBackend _backend;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      _backend.move(sourceKey, destKey);
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => _backend._moveRewriting(sourceKey, destKey, rewrite);
+}
+
+/// The stamper the engine offers as `capabilities.ageStamps`.
+final class _PartStamper implements AgeStamper, CellarNamesStamper {
+  _PartStamper(this._backend);
+
+  final PartStoreBackend _backend;
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) => _backend.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
+
+  /// A part store has no durability levels, so [durable] changes nothing here.
+  @override
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) => _keyed([
+    key,
+  ], () => _backend._changes.stampCellarNames(key, rewrite, ifMatch: ifMatch));
+}
 
 /// The sweeper the engine offers as `capabilities.leftovers`.
 final class _PartLeftovers implements LeftoverSweeper {
