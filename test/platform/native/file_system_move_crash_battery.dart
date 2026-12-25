@@ -261,19 +261,52 @@ void registerFileSystemMoveCrashTests() {
         // so S doubles every point after it.
         //   source only 1 + 2 x 113 = 227; destination only 2 x 16 = 32.
         //
-        // Two folders, a free key: 23 mutations. The stripe lock file, the three
-        // flushes of the instance, then folder b is created. Its name B is x2
-        // until the chain's flush of the bucket: after b's creation, after the
-        // clock and after the flush of b itself.
-        //   both 2 x 9 = 18 becomes 2 x 12 = 24 (the block's 3 + 3 + 3 becomes
-        //   4 + 4 + 4); destination only 2 x 18 = 36 becomes 2 x 24 = 48 (the
-        //   block's 3 + 3 + 3 + 3 + 6 becomes 4 + 4 + 4 + 4 + 8).
-        //   source only 1 + 2 x (1 + 3 + B 2 + B C 6 + B C 6 + C 3 + owner 21
-        //   + temp 42 + flush b 3 + rename 3) = 181 before the zero-filled
-        //   choice. NOT DERIVED: the terms "owner 21" and "temp 42" do not name
-        //   the pending files they multiply, so their new values cannot be
-        //   computed from these rules. The source-only expectation is left at its
-        //   old value, so this case fails until the terms are derived.
+        // Two folders, a free key: 23 mutations, so 24 points, the last one
+        // the completed move. Each row names what is pending at that point and
+        // computes its states from the factors: 2 for a pending name (kept or
+        // not), 2 for a pending rename or unlink of a name, 3 for the atomic
+        // rename between the two folders (none, the link only, or both), 4 for
+        // a file's bytes that no flush has ordered (what was there, the first
+        // half, the whole, the zero-filled length), and 1 for bytes already
+        // durable. Columns: the states that give source only, both, and
+        // destination only.
+        //
+        //   point  what is pending                       states  src  both  dst
+        //     1    nothing                                  1      1    0     0
+        //     2    lock L pending (2)                       2      2    0     0
+        //     3    lock L pending (2)                       2      2    0     0
+        //     4    lock L pending (2)                       2      2    0     0
+        //     5    lock L pending (2)                       2      2    0     0
+        //     6    lock L (2), folder b pending (2)         4      4    0     0
+        //     7    L (2), b (2), clock bytes (4)           16     16    0     0
+        //     8    L (2), b (2), clock bytes (4)           16     16    0     0
+        //     9    b flushed; L (2), clock (4)              8      8    0     0
+        //    10    L (2), clock (4), owner name (2)        16     16    0     0
+        //    11    L (2), clock (4), owner name (2)        16     16    0     0
+        //    12    owner flushed; L (2), clock (4)          8      8    0     0
+        //    13    L (2), clock (4)                         8      8    0     0
+        //    14    L (2), clock (4)                         8      8    0     0
+        //    15    L (2), clock (4), temp name (2)         16     16    0     0
+        //    16    L (2), clock (4), temp name (2),
+        //          temp bytes unordered (4)                64     64    0     0
+        //    17    L (2), clock (4), temp name (2),
+        //          temp bytes durable                      16     16    0     0
+        //    18    L (2), clock (4), temp name (2),
+        //          temp rename to dst.meta.json (2)        32     32    0     0
+        //    19    L (2), clock (4)                         8      8    0     0
+        //    20    L (2), clock (4), atomic rename of
+        //          the body across b and a (3)            24      8    8     8
+        //    21    L (2), clock (4), unlink of the
+        //          source name (2)                        16      0    8     8
+        //    22    as 21                                  16      0    8     8
+        //    23    L (2), clock (4)                         8      0    0     8
+        //    24    completed: unlink of the source
+        //          sidecar (2), L (2), clock (4)          16      0    0    16
+        //
+        // Column sums: source only 253, both 24, destination only 48.
+        // Source-only rows 1 to 20 are 1+2+2+2+2+4+16+16+8+16+16+8+8+8+16+64+16
+        // +32+8+8 = 253; the rows with both are 20, 21 and 22: 8+8+8 = 24;
+        // destination only is 20 to 24: 8+8+8+8+16 = 48.
         expect(classes, switch ((
           placement,
           before == null,
@@ -292,7 +325,7 @@ void registerFileSystemMoveCrashTests() {
             'destination only': 16,
           },
           (_, true, _) => {
-            'source only': 181,
+            'source only': 253,
             'both': 24,
             'destination only': 48,
           },
