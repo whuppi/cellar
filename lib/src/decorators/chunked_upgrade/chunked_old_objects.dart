@@ -75,7 +75,7 @@ abstract interface class OldChunkReader {
   /// is not one.
   OldChunkObject? manifestOfEntry(String recordKey, ObjectInfo info);
 
-  /// The whole body of [object], checked against its size.
+  /// The whole body of [object]: every chunk its manifest counts.
   Future<Uint8List> read(StorageBackend store, OldChunkObject object);
 
   /// The chunks of [object]'s body in order, each read as a stream.

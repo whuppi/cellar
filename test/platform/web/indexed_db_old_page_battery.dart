@@ -382,4 +382,65 @@ void registerOldPageTests() {
     }
     expect(await deleting.listKeys(''), isEmpty);
   }, timeout: t(60));
+
+  test('an object whose own metadata uses a name of the 1.0.0 chunk layer has '
+      'the bytes the 1.0.0 page answered', () async {
+    final page = await _builtPage();
+    if (page.isEmpty) {
+      markTestSkipped(_notBuilt);
+      return;
+    }
+    final name = _nameFor('chunk_names');
+    final old = OldPageWorker.start(page);
+    addTearDown(old.terminate);
+    await old.open(name);
+    const metadata = <String, Map<String, String>>{
+      'sizeText': {'totalSize': '12 MB', 'owner': 'ada'},
+      'sizeNumber': {'totalSize': '5'},
+      'generationText': {'generation': 'v2'},
+      'generationNumber': {'generation': '3'},
+      'countText': {'chunkCount': 'x'},
+    };
+    final answers = <String, String?>{};
+    for (final MapEntry(:key, value: own) in metadata.entries) {
+      await old.write(key, 'text of $key', metadata: own);
+      try {
+        answers[key] = await old.read(key);
+      } on StateError catch (error) {
+        expect('$error', contains('CorruptedFileError'), reason: key);
+        answers[key] = null;
+      }
+    }
+    expect(answers, {
+      'sizeText': 'text of sizeText',
+      'sizeNumber': 'text of sizeNumber',
+      'generationText': 'text of generationText',
+      'generationNumber': null,
+      'countText': '',
+    });
+    await old.close();
+    old.terminate();
+
+    // The first open can meet the old rows, the second the moved ones.
+    for (var opened = 0; opened < 2; opened++) {
+      final cellar = _today(name, heldStoreWait: null);
+      addTearDown(cellar.dispose);
+      await cellar.open();
+      for (final MapEntry(:key, value: text) in answers.entries) {
+        if (text == null) {
+          await expectLater(
+            cellar.read(key),
+            throwsA(isA<CorruptedObjectError>()),
+            reason: key,
+          );
+          continue;
+        }
+        expect(utf8.decode(await cellar.read(key)), text, reason: key);
+        expect((await cellar.head(key))!.metadata, {
+          if (key == 'sizeText') 'owner': 'ada',
+        }, reason: key);
+      }
+      await cellar.dispose();
+    }
+  }, timeout: t(60));
 }

@@ -13,6 +13,7 @@ import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 import '../../../tool/compat/native/old_states.dart';
+import '../../harness/in_memory_backend.dart';
 
 Future<String> _text(Future<Uint8List> read) async => utf8.decode(await read);
 
@@ -36,6 +37,26 @@ Future<Cellar> _open(
   });
   await cellar.open();
   return cellar;
+}
+
+/// A store with no room: nothing moves into it, so an upgrade over it answers
+/// from the old layout.
+final class _FullStore extends ForwardingBackend {
+  _FullStore(super.inner);
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async => throw StorageFullError(key, cause: 'full');
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) async => throw StorageFullError(key, cause: 'full');
 }
 
 void registerOldStatesTests() {
@@ -292,6 +313,48 @@ void registerOldStatesTests() {
       await upgrade.capabilities.leftovers!.sweep();
       return (upgrade, current);
     }
+
+    test('an object whose own metadata uses a name of the chunk layer has the '
+        'bytes 1.0.0 answered, before the drain and after it', () async {
+      final said = states['chunkNames']!.answers! as Map<String, Object?>;
+      final before = ChunkedBackendUpgrade(
+        oldStore: FileSystemBackend(await planted('chunkNames')),
+        current: _FullStore(InMemoryBackend()),
+      );
+      addTearDown(before.dispose);
+      final (after, _) = await drained();
+      for (final MapEntry(:key, value: answer) in said.entries) {
+        if (key == 'list') continue;
+        final text = (answer! as Map<String, Object?>)['read'];
+        for (final upgrade in [before, after]) {
+          expect(await upgrade.exists(key), isTrue, reason: key);
+          if (text == 'CorruptedFileError') {
+            await expectLater(
+              upgrade.read(key),
+              throwsA(isA<CorruptedObjectError>()),
+              reason: key,
+            );
+            continue;
+          }
+          expect(await _text(upgrade.read(key)), text, reason: key);
+          expect(
+            utf8.decode([
+              await for (final piece in upgrade.readStream(key)) ...piece,
+            ]),
+            text,
+            reason: key,
+          );
+        }
+        final info = (await after.head(key))!;
+        expect(info.metadata, {
+          if ({'plain', 'sizeText', 'k.meta.json'}.contains(key))
+            'owner': 'ada',
+        }, reason: key);
+        if (text is String && text != 'CorruptedFileError') {
+          expect(info.size, text.length, reason: key);
+        }
+      }
+    });
 
     test('an object whose key the current store may not create stays readable '
         'in the old layout, and the drain goes on past it', () async {

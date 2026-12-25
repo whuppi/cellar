@@ -81,12 +81,14 @@ final class ChunkedFrom1Reader implements OldChunkReader {
   OldChunkObject? _parseManifest(String recordKey, ObjectInfo info) {
     if (!recordKey.endsWith(chunkedManifestSuffix)) return null;
     final metadata = info.metadata;
-    final generation = int.tryParse(metadata[chunkedMetaGeneration] ?? '');
-    final chunkCount = int.tryParse(metadata[chunkedMetaChunkCount] ?? '');
-    final totalSize = int.tryParse(metadata[chunkedMetaTotalSize] ?? '');
-    if (generation == null || chunkCount == null || totalSize == null) {
-      return null;
-    }
+    // 1.0.0 wrote all three names in every manifest, and the caller's metadata
+    // over them: a caller's own value stands in the layer's place, and 1.0.0
+    // read one that is no number as 0.
+    if (!_layerNames.every(metadata.containsKey)) return null;
+    int named(String name) => int.tryParse(metadata[name]!) ?? 0;
+    final generation = named(chunkedMetaGeneration);
+    final chunkCount = named(chunkedMetaChunkCount);
+    final totalSize = named(chunkedMetaTotalSize);
     final userMetadata = {
       for (final entry in metadata.entries)
         if (!_layerNames.contains(entry.key)) entry.key: entry.value,
@@ -142,22 +144,16 @@ final class ChunkedFrom1Reader implements OldChunkReader {
     }
   }
 
+  /// The chunks the manifest counts, whole: a missing one is corruption. The
+  /// size the manifest states is not compared, since a caller's metadata can
+  /// have replaced it.
   @override
   Future<Uint8List> read(StorageBackend store, OldChunkObject object) async {
     final builder = BytesBuilder(copy: false);
     for (var i = 0; i < object.chunkCount; i++) {
       builder.add(await _chunk(store, object, i));
     }
-    final bytes = builder.takeBytes();
-    if (bytes.length != object.size) {
-      throw CorruptedObjectError(
-        object.key,
-        cause:
-            'the chunks hold ${bytes.length} bytes, the manifest says '
-            '${object.size}',
-      );
-    }
-    return bytes;
+    return builder.takeBytes();
   }
 
   /// The chunks of [object]'s body, each read as a stream, so a chunk is never
