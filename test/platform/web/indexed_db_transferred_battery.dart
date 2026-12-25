@@ -68,17 +68,13 @@ void registerIndexedDbTransferredTests() {
         ((metadata as Map)[field] as Map)['v'] = value;
       }
     });
-    final backend = IndexedDbBackend(databaseName: name);
-    addTearDown(() async {
-      await backend.dispose();
-      await deleteDatabases([name]);
-    });
-    final layer = EncryptedBackend(
+    addTearDown(() => deleteDatabases([name]));
+    EncryptedBackend over(IndexedDbBackend backend) => EncryptedBackend(
       inner: backend,
       encryptor: const TestObjectEncryptorV2(),
       keyResolver: const FixedKeyResolver('key'),
     );
-    Future<void> expectEmpty() async {
+    Future<void> expectEmpty(EncryptedBackend layer) async {
       expect(await layer.read('real'), isEmpty);
       expect(await layer.readStream('real').toList(), isEmpty);
       expect(await layer.readRange('real', start: 0, length: 4), isEmpty);
@@ -87,11 +83,20 @@ void registerIndexedDbTransferredTests() {
       expect(info.encrypted, isTrue);
     }
 
-    await expectEmpty();
+    // The move out passes a key that is being read, and takes it at a later
+    // open. So the reads before it have a backend of their own.
+    final before = IndexedDbBackend(databaseName: name);
+    await expectEmpty(over(before));
+    await before.dispose();
+
+    final backend = IndexedDbBackend(databaseName: name);
+    addTearDown(backend.dispose);
+    await backend.exists('real');
     await waitForOldStoreDrained(name, backend);
-    await expectEmpty();
+    final layer = over(backend);
+    await expectEmpty(layer);
     await layer.replaceMetadata('real', metadata: {'m': '1'});
-    await expectEmpty();
+    await expectEmpty(layer);
   });
 
   for (final state in ['transferDefaultOff', 'transferNoLayer']) {
