@@ -15,7 +15,17 @@ import '../../harness/step_log.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
+import '../../harness/volatile_file_system.dart';
 import 'cellar_at_path.dart';
+
+/// The owner files under [root] on the fake [disk].
+Future<List<String>> _fakeOwnerFiles(
+  VolatileFileSystem disk,
+  String root,
+) async => [
+  for (final entry in await disk.listFolder(root, recursive: true).toList())
+    if (entry.isFile && entry.path.contains('/owners/')) entry.path,
+];
 
 final Uint8List _secret = Uint8List.fromList(
   'the plaintext of an encrypted object'.codeUnits,
@@ -138,49 +148,54 @@ void registerCellarAtPathTests() {
     });
 
     group('Cellar.atPath dispose when a pass cannot stop', () {
-      test(
-        'a stuck pass makes dispose throw, and the backends the cellar built '
-        'are still disposed',
-        () async {
-          final stuck = Completer<bool>();
-          final entered = Completer<void>();
-          final cellar = Cellar.withBackends(
-            {
-              'cache': _StuckDeletes(
-                FileSystemBackend('${tempDir.path}/stuck/cache'),
-                stuck: stuck.future,
-                entered: entered,
-              ),
-            },
-            defaultBucket: 'cache',
-            lifecycles: {'cache': const Lifecycle(maxBytes: 10)},
-          );
-          await cellar.open();
-          for (var i = 0; i < 3; i++) {
-            await cellar.write('k$i', Uint8List(10));
-          }
-          unawaited(cellar.runLifecycle());
-          await entered.future.boundedStep(
-            const Duration(seconds: 5),
-            'the pass reaches a delete',
-          );
-          expect(_ownerFiles(tempDir), isNotEmpty);
-          await expectLater(
-            cellar.dispose(),
-            throwsA(
-              isA<LifecycleStopTimeoutError>()
-                  .having((error) => error.bucket, 'bucket', 'cache')
-                  .having((error) => error.step, 'step', contains('evicting')),
-            ),
-          );
-          expect(
-            _ownerFiles(tempDir),
-            isEmpty,
-            reason: 'the built backend was not disposed: its owner file stays',
-          );
-        },
-        timeout: t(30),
-      );
+      test('a stuck pass makes dispose throw, and the backend its caller built can '
+          'still be disposed', () async {
+        final stuck = Completer<bool>();
+        final entered = Completer<void>();
+        final backend = _StuckDeletes(
+          FileSystemBackend('${tempDir.path}/stuck/cache'),
+          stuck: stuck.future,
+          entered: entered,
+        );
+        final cellar = Cellar.withBackends(
+          {'cache': backend},
+          defaultBucket: 'cache',
+          lifecycles: {'cache': const Lifecycle(maxBytes: 10)},
+        );
+        await cellar.open();
+        for (var i = 0; i < 3; i++) {
+          await cellar.write('k$i', Uint8List(10));
+        }
+        unawaited(cellar.runLifecycle());
+        await entered.future.boundedStep(
+          const Duration(seconds: 5),
+          'the pass reaches a delete',
+        );
+        expect(_ownerFiles(tempDir), isNotEmpty);
+        await expectLater(
+          cellar.dispose(),
+          throwsA(
+            isA<LifecycleStopTimeoutError>()
+                .having((error) => error.bucket, 'bucket', 'cache')
+                .having((error) => error.step, 'step', contains('evicting')),
+          ),
+        );
+        // Ruling 10: the cellar does not dispose the backend its caller built,
+        // so its owner file is still there after the cellar's dispose threw.
+        expect(
+          _ownerFiles(tempDir),
+          isNotEmpty,
+          reason: 'the cellar disposed a backend its caller built',
+        );
+        // The caller disposes what it built: the wrapper, which passes its
+        // dispose on to the file-system backend inside it.
+        await backend.dispose();
+        expect(
+          _ownerFiles(tempDir),
+          isEmpty,
+          reason: "the caller's backend was not disposed: its owner file stays",
+        );
+      }, timeout: t(30));
     });
 
     group('Cellar.atPath dispose with its backends', () {
@@ -203,6 +218,55 @@ void registerCellarAtPathTests() {
         await second.open();
         expect((await second.read('k')).length, 4);
       });
+
+      test(
+        'disposeWithBackends on a cellar whose dispose throws disposes every '
+        'backend it built, and rethrows that error',
+        () async {
+          final disk = VolatileFileSystem();
+          await disk.createFolder('/s');
+          final cellar = cellarAtPath(
+            '/s',
+            name: 'stall',
+            buckets: {
+              'cache': const BucketConfig(lifecycle: Lifecycle(maxBytes: 10)),
+            },
+            defaultBucket: 'cache',
+            os: disk,
+          );
+          await cellar.open();
+          for (var i = 0; i < 3; i++) {
+            await cellar.write('k$i', Uint8List(10));
+          }
+          expect(await _fakeOwnerFiles(disk, '/s'), isNotEmpty);
+
+          // The pass lists the bucket before it evicts; the listing waits here.
+          final entered = Completer<void>();
+          final stall = Completer<void>();
+          var armed = true;
+          disk.beforeList = (path) async {
+            if (!armed) return;
+            armed = false;
+            entered.complete();
+            await stall.future;
+          };
+          unawaited(cellar.runLifecycle());
+          await entered.future.boundedStep(
+            const Duration(seconds: 5),
+            'the pass lists the bucket',
+          );
+          await expectLater(
+            cellar.disposeWithBackends(),
+            throwsA(isA<LifecycleStopTimeoutError>()),
+          );
+          expect(
+            await _fakeOwnerFiles(disk, '/s'),
+            isEmpty,
+            reason: 'the helper did not dispose the backend it built',
+          );
+        },
+        timeout: t(30),
+      );
     });
 
     group('Cellar.atPath with encryption', () {
