@@ -14,7 +14,6 @@ import '../../../tool/compat/web/idb_io.dart';
 import '../../batteries/sealed_fixtures_battery.dart';
 import '../../batteries/sealed_on_disk_battery.dart';
 import '../../harness/timeouts.dart';
-import 'indexed_db_helpers.dart';
 
 /// The `objects` row of a sealed object.
 const String _row =
@@ -22,6 +21,14 @@ const String _row =
     '"metadata":{"album":"x","cellar.enc.seal":"<seal>"},"writtenAt":<time>,'
     '"agedFrom":null,"generation":"<token 16>","lease":"<token 16>",'
     '"partCount":1,"crc32":null}';
+
+/// The `objects` row at [key] of the database [name], as its text.
+Future<String> _rowOf(String name, String key) async {
+  final dump = utf8.decode(await dumpDatabases([name]));
+  final objects = decodeIdbDump(dump).single.stores
+      .singleWhere((store) => store.name == 'objects');
+  return jsonEncode(objects.rows.singleWhere((row) => row.key == key).value);
+}
 
 void registerSealedFormatWebTests() {
   var counter = 0;
@@ -36,8 +43,7 @@ void registerSealedFormatWebTests() {
     final store = IndexedDbBackend(databaseName: name);
     return (
       store: store,
-      record: (String key) async =>
-          jsonEncode(await rawObjectRecord(name, key)),
+      record: (String key) => _rowOf(name, key),
       close: () async {
         await store.dispose();
         await deleteDatabases([name]);
