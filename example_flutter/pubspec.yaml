@@ -19,6 +19,8 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
+  # The batteries of ../test, which this app runs, seal with it
+  cryptography: ^2.9.0
   flutter_lints: ^6.0.0
   test: any
 
