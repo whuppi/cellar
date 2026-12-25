@@ -237,6 +237,10 @@ final Map<Fault, Set<String>> _table = {
   Fault.rangeReadTears: {
     'reads a read and a range read issued before an overwrite completes give one whole object',
   },
+  Fault.rangePastEndAnswers: {
+    'readRange a start at or past the end answers no bytes',
+  },
+  Fault.capabilitiesRebuilt: {'capabilities is the same object on every read'},
   Fault.missingReadsEmpty: {
     'missing key read throws ObjectNotFoundError',
     'missing key readStream throws ObjectNotFoundError',
