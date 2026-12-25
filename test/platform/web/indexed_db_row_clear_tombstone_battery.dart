@@ -49,34 +49,38 @@ Future<JSAny?> _tombstone(String name, String volume) =>
 /// Registers the P52 tests of IndexedDB.
 void registerIndexedDbRowClearTombstoneTests() {
   group('IndexedDB removals the browser has blocked', () {
-    test('a tombstone the browser has not finished survives clear, a write, '
-        'a sweep and a reopen; the database goes once the holder lets go', () async {
-      final name = 'cellar_row_clear_tombstone_${_databases++}';
-      final backend = IndexedDbBackend(databaseName: name);
-      final volumes = backend.capabilities.volumes!;
-      final made = await volumes.create('db/a') as VolumeIndexedDb;
-      await backend.write('k', Uint8List.fromList([1]));
-      final volumeName = made.databaseName;
-      final holder = await _holdOpen(volumeName);
+    test(
+      'a tombstone the browser has not finished survives clear, a write, '
+      'a sweep and a reopen; the database goes once the holder lets go',
+      () async {
+        final name = 'cellar_row_clear_tombstone_${_databases++}';
+        final backend = IndexedDbBackend(databaseName: name);
+        final volumes = backend.capabilities.volumes!;
+        final made = await volumes.create('db/a') as VolumeIndexedDb;
+        await backend.write('k', Uint8List.fromList([1]));
+        final volumeName = made.databaseName;
+        final holder = await _holdOpen(volumeName);
 
-      await volumes.delete('db/a');
-      await backend.clear();
-      await backend.dispose();
+        await volumes.delete('db/a');
+        await backend.clear();
+        await backend.dispose();
 
-      final reopened = IndexedDbBackend(databaseName: name);
-      addTearDown(reopened.dispose);
-      expect(
-        await _tombstone(name, volumeName),
-        isNotNull,
-        reason: 'clear removed the tombstone of an unfinished deletion',
-      );
-      await reopened.write('w', Uint8List.fromList([2]));
-      await reopened.sweep();
+        final reopened = IndexedDbBackend(databaseName: name);
+        addTearDown(reopened.dispose);
+        expect(
+          await _tombstone(name, volumeName),
+          isNotNull,
+          reason: 'clear removed the tombstone of an unfinished deletion',
+        );
+        await reopened.write('w', Uint8List.fromList([2]));
+        await reopened.sweep();
 
-      holder.close();
-      await indexedDbBackendSettled(reopened);
-      expect(await databasesNamed(volumeName), isEmpty);
-    }, timeout: t(5));
+        holder.close();
+        await indexedDbBackendSettled(reopened);
+        expect(await databasesNamed(volumeName), isEmpty);
+      },
+      timeout: t(5),
+    );
 
     test('with no holder, clear leaves no database and no tombstone', () async {
       final name = 'cellar_row_clear_free_${_databases++}';

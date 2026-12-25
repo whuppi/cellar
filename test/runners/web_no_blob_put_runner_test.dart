@@ -37,8 +37,5 @@ void _refuseBlobPuts() {
                 ' return original.apply(this, arguments); }'
             .toJS,
       );
-  store.setProperty(
-    'put'.toJS,
-    factory.callAsFunction(null, original),
-  );
+  store.setProperty('put'.toJS, factory.callAsFunction(null, original));
 }

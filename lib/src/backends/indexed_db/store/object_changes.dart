@@ -184,7 +184,8 @@ final class ObjectChanges {
                     // stay with the counter and the mark: a removal is still due.
                     final tombstones = web.IDBKeyRange.bound(
                       '$indexedDbVolumesKind$indexedDbTombstonePrefix'.toJS,
-                      '$indexedDbVolumesKind$indexedDbTombstonePrefix\uffff'.toJS,
+                      '$indexedDbVolumesKind$indexedDbTombstonePrefix\uffff'
+                          .toJS,
                     );
                     final reserved = tx.store(indexedDbReservedStore);
                     tx.read(reserved.getAllKeys(tombstones), (keys) {

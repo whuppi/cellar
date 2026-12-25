@@ -512,12 +512,14 @@ void runVolumesBattery() {
         expect(await _workerAsk(worker, _message('open', held.path)), 'open');
         await volumes.delete('f/c');
 
-        await backend
-            .clear()
-            .boundedStep(_bound, 'clear returns with the folder held');
-        await backend.capabilities.leftovers!
-            .sweep()
-            .boundedStep(_bound, 'a sweep returns with the folder held');
+        await backend.clear().boundedStep(
+          _bound,
+          'clear returns with the folder held',
+        );
+        await backend.capabilities.leftovers!.sweep().boundedStep(
+          _bound,
+          'a sweep returns with the folder held',
+        );
 
         expect(await _workerAsk(worker, _message('close')), 'closed');
         await backend.capabilities.leftovers!.sweep();

@@ -8,12 +8,17 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendHoldsOlderObjects, indexedDbBackendOpening, indexedDbBackendSettled;
+    show
+        indexedDbBackendHoldsOlderObjects,
+        indexedDbBackendOpening,
+        indexedDbBackendSettled;
 import 'package:test/test.dart';
 
 import '../../harness/timeouts.dart';
+
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
     show debugBeforeDrain;
+
 import 'indexed_db_helpers.dart';
 
 var _databases = 0;
@@ -21,7 +26,6 @@ var _databases = 0;
 /// Registers the etag-law tests of IndexedDB.
 void registerIndexedDbRowEtagTests() {
   group('IndexedDB etag law: the drain keeps every etag', () {
-
     test('a 1.0.0 object keeps its etag through the drain, and conditional '
         'calls made with it after the drain succeed', () async {
       final name = 'cellar_row_etag_${_databases++}';
@@ -43,10 +47,18 @@ void registerIndexedDbRowEtagTests() {
       addTearDown(() => debugBeforeDrain = null);
       final before = (await backend.head('k'))!.etag!;
       await indexedDbBackendOpening(backend);
-      expect(indexedDbBackendHoldsOlderObjects(backend), isTrue, reason: 'no rung');
+      expect(
+        indexedDbBackendHoldsOlderObjects(backend),
+        isTrue,
+        reason: 'no rung',
+      );
       await indexedDbBackendSettled(backend);
       expect(drainStarted, isTrue, reason: 'the drain never reached its hook');
-      expect(await rawAllKeys(name, 'files'), isEmpty, reason: 'the drain did not move k; notices: $notices');
+      expect(
+        await rawAllKeys(name, 'files'),
+        isEmpty,
+        reason: 'the drain did not move k; notices: $notices',
+      );
 
       expect(
         (await backend.head('k'))!.etag,
@@ -61,19 +73,23 @@ void registerIndexedDbRowEtagTests() {
       expect(await backend.read('k'), orderedEquals([7]));
     }, timeout: t(40));
 
-    test('a delete made with the etag read before the drain succeeds', () async {
-      final name = 'cellar_row_etag_delete_${_databases++}';
-      await makeOldStore(name);
-      await plantOldChunkedObject(name, 'k', Uint8List.fromList([8]));
+    test(
+      'a delete made with the etag read before the drain succeeds',
+      () async {
+        final name = 'cellar_row_etag_delete_${_databases++}';
+        await makeOldStore(name);
+        await plantOldChunkedObject(name, 'k', Uint8List.fromList([8]));
 
-      final backend = IndexedDbBackend(databaseName: name);
-      addTearDown(backend.dispose);
-      final before = (await backend.head('k'))!.etag!;
-      await indexedDbBackendOpening(backend);
-      await indexedDbBackendSettled(backend);
+        final backend = IndexedDbBackend(databaseName: name);
+        addTearDown(backend.dispose);
+        final before = (await backend.head('k'))!.etag!;
+        await indexedDbBackendOpening(backend);
+        await indexedDbBackendSettled(backend);
 
-      await backend.delete('k', ifMatch: before);
-      expect(await backend.head('k'), isNull);
-    }, timeout: t(40));
+        await backend.delete('k', ifMatch: before);
+        expect(await backend.head('k'), isNull);
+      },
+      timeout: t(40),
+    );
   });
 }
