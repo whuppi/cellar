@@ -192,6 +192,27 @@ void runEncryptedBattery() {
       await behind.dispose();
     });
 
+    test('a streamed write that has not ended holds no key: a delete and a '
+        'write of the key complete', () async {
+      final enc = EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final controller = StreamController<List<int>>();
+      controller.add([1, 2, 3]);
+      final pending = enc.writeStream('k', controller.stream);
+
+      await enc.delete('k').timeout(const Duration(seconds: 2));
+      await enc
+          .write('k', Uint8List.fromList([9]))
+          .timeout(const Duration(seconds: 2));
+      await controller.close();
+      await pending.timeout(const Duration(seconds: 2));
+      expect(await enc.read('k'), [1, 2, 3]);
+      await enc.dispose();
+    });
+
     test('a clear keeps the mark, with the facts it read', () async {
       final inner = PartStoreBackend(store: MemoryPartStore());
       final enc = EncryptedBackend(

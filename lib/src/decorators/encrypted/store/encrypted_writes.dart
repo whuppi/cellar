@@ -93,15 +93,12 @@ final class EncryptedWrites {
     _seen.refuseOwnNames(key, options.metadata);
     final shouldEncrypt = options.encrypt ?? encryptByDefault;
 
-    // The key is held until the caller's stream ends, so no other change of
-    // the key lands while the stream fills.
+    // No hold on the key: the inner backend commits once, when the stream
+    // ends, and the last commit wins as on every plain backend.
     if (!shouldEncrypt) {
-      return _queue.run(
-        key,
-        () => _inner.writeStream(key, byteStream, options),
-      );
+      return _inner.writeStream(key, byteStream, options);
     }
-    return _queue.run(key, () => _cipher.write(key, byteStream, options));
+    return _cipher.write(key, byteStream, options);
   }
 
   /// What `EncryptedBackend.delete` does.

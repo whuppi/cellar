@@ -51,10 +51,9 @@ import 'package:meta/meta.dart';
 /// ## Operations on one key at the same time
 ///
 /// Every change of one key runs inside a queue for the key: `write`,
-/// `writeStream` (the encrypted one is one call of the inner backend),
-/// `replaceMetadata`, `delete`, `copy` and `move`. A streamed write therefore
-/// holds its key until its stream ends, and every other change of the key
-/// waits for it. `deletePrefix` takes no queue, since it would wait for a
+/// `replaceMetadata`, `delete`, `copy` and `move`. A streamed write holds no
+/// key while its stream runs: it commits once, when the stream ends, and the
+/// last commit wins. `deletePrefix` takes no queue, since it would wait for a
 /// stream: a streamed write that a prefix delete crosses ends as the inner
 /// backend's own streamed write does (over the chunk layer, with a
 /// [WriteError]).
