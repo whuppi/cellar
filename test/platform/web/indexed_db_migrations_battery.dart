@@ -1776,6 +1776,47 @@ void runIndexedDbMigrationsBattery() {
     );
   });
 
+  group('P22 removal record: a change while a read is open', () {
+    final bytes = Uint8List.fromList(List.generate(3 * 64 * 1024, (i) => i % 251));
+
+    test('a delete while a stream is open: the stream finishes whole, and the key '
+        'stays deleted after the stream and after a reopen', () async {
+      final name = _name('p22_delete_stream');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'k', bytes);
+      final hold = await _holdLeases(name, ['k']);
+      final backend = IndexedDbBackend(databaseName: name);
+      final out = BytesBuilder(copy: false);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        for (final release in hold) {
+          await release();
+        }
+        var deleted = false;
+        await for (final piece in backend.readStream('k')) {
+          out.add(piece);
+          if (!deleted) {
+            deleted = true;
+            await backend.delete('k');
+          }
+        }
+        expect(sha256Hex(out.takeBytes()), sha256Hex(bytes));
+        expect(await backend.exists('k'), isFalse);
+      } finally {
+        await backend.dispose();
+      }
+      final again = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await again.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(again);
+        expect(await again.exists('k'), isFalse);
+      } finally {
+        await again.dispose();
+      }
+    }, timeout: t(60));
+  });
+
   group('a generation collision', () {
     test('moveNow leaves the old object unmoved and writes nothing', () async {
       final name = _name('collision');
