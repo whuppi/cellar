@@ -13,8 +13,11 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
+    show readEncryptedFormatMark, writeEncryptedFormatMark;
 import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
     show encryptedName1_0;
+import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// Writes, copies, moves and changes objects.
@@ -135,7 +138,20 @@ final class EncryptedWrites {
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
     await _opening.refuseWrite();
-    return _inner.deletePrefix(prefix);
+    // A delete that covers the layer's mark is a clear of the store as far as
+    // the mark goes: the mark is written back with the facts it read.
+    if (!encryptedStateKey.startsWith(prefix))
+      return _inner.deletePrefix(prefix);
+    final mark = await readEncryptedFormatMark(_inner);
+    await _inner.deletePrefix(prefix);
+    if (mark.present) {
+      await writeEncryptedFormatMark(
+        _inner,
+        existing: mark,
+        fresh: false,
+        afterClear: true,
+      );
+    }
   }
 
   /// What `EncryptedBackend.copy` does.
