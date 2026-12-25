@@ -15,7 +15,8 @@ import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/format/name_check.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
-import 'package:cellar/src/rules/key_validation.dart' show reservedFolderName;
+import 'package:cellar/src/rules/key_validation.dart'
+    show reservedFolderName, tombstoneSuffix;
 
 /// A [FileSystemOs] for one bucket whose files live under the base folder.
 final class SpecCheckedFileSystemOs implements FileSystemOs {
@@ -93,11 +94,11 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   /// The name of a tombstone of this format, in any folder.
   static final RegExp _tombstoneName = RegExp(
-    '(?:^|/)\\.cellar_tombstone\\.[0-9a-f]{16}\$',
+    '(?:^|/)${RegExp.escape(tombstoneSuffix)}[0-9a-f]{16}\$',
   );
 
   static final RegExp _engineFile = RegExp(
-    '^\\.cellar/volumes/.*/\\.v[0-9a-f]{16}/data/',
+    '^${RegExp.escape(reservedFolderName)}/volumes/.*/\\.v[0-9a-f]{16}/data/',
   );
 
   /// Checks that [path] names something the file-system spec lists, relative
