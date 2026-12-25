@@ -255,10 +255,12 @@ void registerFileSystemChecksumTests() {
       final dir = await makeTempDir('checksum_cellar_');
       addTearDown(() => dir.delete(recursive: true));
       final os = currentFileSystemOs();
+      final cellar = cellarAtPath(dir.path, name: 'app', buckets: buckets);
       return (
-        cellar: cellarAtPath(dir.path, name: 'app', buckets: buckets),
+        cellar: cellar,
         corrupt: (String bucket, String key) =>
             _flipThroughPort(os, '${dir.path}/$bucket/$key'),
+        dispose: cellar.disposeWithBackends,
       );
     });
   });

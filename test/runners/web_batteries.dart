@@ -457,6 +457,7 @@ void runWebBatteries() {
       cellar: cellar,
       corrupt: (String bucket, String key) =>
           flipStoredBodyByte('${name}__$bucket', key),
+      dispose: cellar.dispose,
     );
   });
   runStoredBytesBattery('IndexedDbBackend', () {
