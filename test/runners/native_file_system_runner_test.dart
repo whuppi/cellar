@@ -65,6 +65,7 @@ import '../platform/native/file_system_mark_battery.dart';
 import '../platform/native/file_system_migrations_battery.dart';
 import '../platform/native/file_system_move_battery.dart';
 import '../platform/native/file_system_move_crash_battery.dart';
+import '../platform/native/file_system_neighbour_battery.dart';
 import '../platform/native/file_system_order_battery.dart';
 import '../platform/native/file_system_os_battery.dart';
 import '../platform/native/file_system_other_writers_battery.dart';
@@ -207,6 +208,7 @@ void main() {
   registerFileSystemStateTests();
   registerFileSystemStoredBytesTests();
   registerFileSystemTwoInstancesTests();
+  registerFileSystemNeighbourTests();
   registerKeptNamesOsTests();
   runOwnerTempsBattery();
   runOwnerTempsBattery(windowsStyle: true);

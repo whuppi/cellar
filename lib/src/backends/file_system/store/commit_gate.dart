@@ -47,22 +47,40 @@ final class HeldStripes {
   const HeldStripes._();
 }
 
+/// Which lock files the holder of a [MayChange] has.
+enum LocksHeld {
+  /// None: a fill, which writes temps and folders only.
+  none,
+
+  /// Those of keys, without the volume lock.
+  keys,
+
+  /// The volume lock, alone or with those of keys.
+  volume,
+}
+
 /// The proof that a body may change the store: its lock files are held, the
 /// store's epoch is the one this instance last read, and the mark lets this
 /// build write. Only [CommitGate] makes one; a mutating call of the disk is
 /// reachable only through [os].
 final class MayChange {
-  const MayChange._(this.os);
+  const MayChange._(this.os, this.locks);
 
   /// The disk's mutating calls. Reads go through the store's context.
   final ChangingOs os;
+
+  /// The lock files held. The format mark is written under the volume lock,
+  /// and a holder of key locks cannot take that one later: the queue of this
+  /// instance joins every lane a call names at once, so a call for all of them
+  /// that waits for the holder would stand before it, and both would wait.
+  final LocksHeld locks;
 }
 
 /// A [MayChange] for a test that changes a folder directly, without a
 /// [CommitGate]. Production code never calls it: a store change takes its
 /// token from [CommitGate.changing] or [CommitGate.mayFill].
 MayChange mayChangeForTesting(SpecCheckedFileSystemOs os) =>
-    MayChange._(ChangingOs(os));
+    MayChange._(ChangingOs(os), LocksHeld.none);
 
 /// What a change attempt answers: its body's value, or the epoch it found
 /// moved, so the mark is read again before the body runs.
@@ -192,6 +210,9 @@ final class CommitGate {
     FutureOr<T> Function()? ifAbsent,
     Duration? wait,
   }) async {
+    final locks = stripes.contains(volumeStripe)
+        ? LocksHeld.volume
+        : LocksHeld.keys;
     while (true) {
       if (!_markRead) await _readMarkUnderVolume();
       final attempt = await underStripes<_Attempt<T>>(
@@ -200,7 +221,7 @@ final class CommitGate {
           _context.checkNotStopped();
           if (await _readEpoch() != _epoch) return _Moved<T>();
           _checkMark();
-          final change = MayChange._(ChangingOs(_context.os));
+          final change = MayChange._(ChangingOs(_context.os), locks);
           return _Ran(await body(change));
         },
         ifAbsent: ifAbsent == null
@@ -217,7 +238,7 @@ final class CommitGate {
     }
   }
 
-  /// The proof of this store for a body that already holds the lock files of
+  /// The proof of this store for a body that already holds the volume lock of
   /// the same folder under another spelling. The lock files are one, so the
   /// proof is this store's own checked disk, issued under those stripes: the
   /// epoch and the mark are read again, as [changing] reads them before its
@@ -225,7 +246,7 @@ final class CommitGate {
   Future<MayChange> underSameLocks() async {
     await _readMarkNow();
     _checkMark();
-    return MayChange._(ChangingOs(_context.os));
+    return MayChange._(ChangingOs(_context.os), LocksHeld.volume);
   }
 
   /// Runs [body] as [changing] does, for background work: when the store may
@@ -256,7 +277,7 @@ final class CommitGate {
     _context.checkNotDisposed();
     if (!_markRead || await _readEpoch() != _epoch) await _obeyMarkNow();
     _checkMark();
-    return MayChange._(ChangingOs(_context.os));
+    return MayChange._(ChangingOs(_context.os), LocksHeld.none);
   }
 
   /// Throws the refusal of the remembered mark: a reader above this build

@@ -982,7 +982,13 @@ sixteen, always in index order. Every operation that changes what a reader can
 see takes them: a write, a copy, a streamed write, a delete, a metadata change, a
 move and a prefix delete. A body's fill takes none. A change of a volume takes
 one more file, `.cellar/locks/10`, for its whole length (see
-[Volumes](#volumes)); no object change takes it. A move and a metadata change
+[Volumes](#volumes)). So does a write of the format mark: the mark is read again
+and then written under that lock, so a mark that another instance or a newer
+build wrote first is never replaced. An object change takes it for that alone,
+in a store whose mark its instance has not seen: a fill takes it before it makes
+its temp and lets it go, and a move takes it together with the stripes of its
+keys, since a holder of stripes that asked for it later could wait on its own
+instance. A move and a metadata change
 read the object they change inside the lock, so what they read is what they
 change. Locks are taken after the instance's own queue for the key and in this
 order only: the key queue, the stripe locks, then the clock's lock. Two holders
@@ -2178,7 +2184,8 @@ ladder, and `from_1/` with the 1.0.0 chunk reader).
 
 The format marks are: `<bucket>/.cellar/format`, a JSON map with `v`, `born`,
 `minor`, `writer` and `reader` (an absent mark reads as version 1; the fields
-are named in `lib/src/format/mark_law.dart`); the IndexedDB `reserved` store's
+are named in `lib/src/format/mark_law.dart`), which a build writes only while it
+holds `.cellar/locks/10`, after it read the mark under that lock; the IndexedDB `reserved` store's
 `format` row, the same map; the encryption state mark `.cellar-state-encrypted`
 in the inner backend, a JSON map with `v`, `born` and `minor` (named by
 `lib/src/format/specs/encryption/format_2_0.dart`); the part-store mark at the
