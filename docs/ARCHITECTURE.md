@@ -1429,7 +1429,7 @@ counted commit: it is no change of an object.
   a `StorageError` or `StateError` as it is, anything else as a
   `ReadError` or `WriteError` by the path the call is on; a handler of an
   upgrade also aborts its transaction, so a half-built schema never
-  commits. The 1.0.0 reader's cursor walks go through one helper, `_eachRecord`, whose
+  commits. The 1.0.0 reader's own walks go through one helper, `_eachRecord`, whose
   step error is the walk's error. The only handler without a future is the
   connection's `onversionchange`, which has nothing to settle: it only closes
   the connection. Held by the "a callback that throws settles its call" group of
@@ -1734,7 +1734,18 @@ A reader imports only `dart:*`, `package:web`, its seam, core errors and its
 own folder, as its row in `tool/formats.yaml` allows. It never imports the
 current layout (wall 4 and wall 5), and the current code holds none of its
 words (wall 2) or its current store and field names in a second place (wall 3).
-It never writes an old space again (F5).
+It never writes an old space again, except to remove from it (F5).
+
+A change over a 1.0.0 object of IndexedDB does not wait for the streams that
+read it. In its own transaction it writes the removal record over the object's
+manifest, so the key holds no old object from the commit on; the record's exact
+shape is in `lib/src/format/specs/indexed_db/format_2_0.dart`. A stream reads
+the chunks by their keys and holds the generation's lease shared from its first
+byte to its close (`OldRead`), so it delivers the whole old object. The chunks
+and then the record are deleted under the exclusive lease, taken only when it
+is free: by the change after its commit, by the last reader's close, by a move
+that gave up, or by the drain of the next open. Held by the `P22` groups of
+`test/platform/web/indexed_db_migrations_battery.dart`.
 
 ### One table
 

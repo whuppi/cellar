@@ -170,32 +170,38 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void firstUnderIn(OldTx tx, String prefix, void Function(String? key) then) {
-    final range = keysUnder(prefix);
-    tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
+    final store = tx.store(indexedDbFrom1FilesStore);
+    tx.read(store.openKeyCursor(keysUnder(prefix)), (cursor) {
       if (cursor == null) {
         then(null);
         return;
       }
-      final c = cursor as web.IDBCursorWithValue;
+      final c = cursor as web.IDBCursor;
       final recordKey = (c.key! as JSString).toDart;
-      final value = c.value!;
-      if (!_chunkKey.hasMatch(recordKey)) {
-        final owner = _ownerOf(recordKey);
-        if (owner != null && isManifestShape(value)) {
-          if (!owner.startsWith(prefix) || parseOld(owner, value).removed) {
-            c.continue_();
-            return;
-          }
-          then(owner);
-          return;
-        }
-        if (isPlainShape(value)) {
-          then(recordKey);
-          return;
-        }
+      if (_chunkKey.hasMatch(recordKey)) {
+        c.continue_();
+        return;
       }
-      c.continue_();
+      _rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
+        final found = value == null ? null : _objectKeyAt(recordKey, value);
+        if (found != null && found.startsWith(prefix)) {
+          then(found);
+          return;
+        }
+        c.continue_();
+      });
     });
+  }
+
+  /// The key of the object that the record [value] at [recordKey] is, or null
+  /// when it is none. A plain record's body is not parsed: a damaged one still
+  /// stands at its key.
+  String? _objectKeyAt(String recordKey, JSAny value) {
+    final owner = _ownerOf(recordKey);
+    if (owner != null && isManifestShape(value)) {
+      return parseOld(owner, value).removed ? null : owner;
+    }
+    return isPlainShape(value) ? recordKey : null;
   }
 
   @override
@@ -209,26 +215,24 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final range = keysUnder(prefix, after: after);
     final objects = <OldObject>[];
     String? next;
-    await _eachRecord(
-      tx.objectStore(indexedDbFrom1FilesStore).openCursor(range),
-      (recordKey, value) {
-        final OldObject? found;
-        try {
-          found = _chunkKey.hasMatch(recordKey)
-              ? null
-              : _listedAt(recordKey, value);
-        } on CorruptedObjectError {
-          // One damaged record does not end the walk; unknownKeys names it.
-          return true;
-        }
-        // A manifest's row can be under a prefix that its object is not.
-        if (found == null || !found.key.startsWith(prefix)) return true;
-        objects.add(found);
-        if (objects.length < limit) return true;
-        next = recordKey;
-        return false;
-      },
-    );
+    await _eachRecord(tx.objectStore(indexedDbFrom1FilesStore), range, (
+      recordKey,
+      value,
+    ) {
+      final OldObject? found;
+      try {
+        found = _listedAt(recordKey, value);
+      } on CorruptedObjectError {
+        // One damaged record does not end the walk; unknownKeys names it.
+        return true;
+      }
+      // A manifest's row can be under a prefix that its object is not.
+      if (found == null || !found.key.startsWith(prefix)) return true;
+      objects.add(found);
+      if (objects.length < limit) return true;
+      next = recordKey;
+      return false;
+    });
     return (objects: objects, next: next);
   }
 
@@ -483,26 +487,24 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     String prefix,
   ) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-    final store = tx.objectStore(indexedDbFrom1FilesStore);
     final removed = <OldObject>[];
-    final request = store.openKeyCursor(keysUnder(prefix));
-    while (true) {
-      final cursor = await _one(request) as web.IDBCursor?;
-      if (cursor == null) return removed;
-      final recordKey = (cursor.key! as JSString).toDart;
-      final owner = _ownerOf(recordKey);
-      if (owner != null && owner.startsWith(prefix)) {
+    await _eachRecord(
+      tx.objectStore(indexedDbFrom1FilesStore),
+      keysUnder(prefix),
+      wants: (recordKey) => _ownerOf(recordKey)?.startsWith(prefix) ?? false,
+      (recordKey, value) {
         try {
-          final manifest = _manifestAt(owner, await _rowFrom(store, recordKey));
+          final manifest = _manifestAt(_ownerOf(recordKey)!, value);
           if (manifest != null && manifest.removed) {
             removed.add(manifest.object());
           }
         } on CorruptedObjectError {
           // A damaged row is no removal record; unknownKeys names it.
         }
-      }
-      cursor.continue_();
-    }
+        return true;
+      },
+    );
+    return removed;
   }
 
   @override
@@ -572,13 +574,12 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   Future<List<String>> unknownKeys(web.IDBDatabase db) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final out = <String>[];
-    await _eachRecord(tx.objectStore(indexedDbFrom1FilesStore).openCursor(), (
+    await _eachRecord(tx.objectStore(indexedDbFrom1FilesStore), null, (
       recordKey,
       value,
     ) {
       try {
-        if (!_chunkKey.hasMatch(recordKey) &&
-            !_isRemovalAt(recordKey, value) &&
+        if (!_isRemovalAt(recordKey, value) &&
             _listedAt(recordKey, value) == null) {
           out.add(recordKey);
         }
@@ -658,38 +659,29 @@ bool _isRemovalAt(String recordKey, JSAny value) {
   return (generation: int.parse(parts[1]), chunkCount: int.parse(parts[2]));
 }
 
-/// Calls [step] with each record of the cursor [request] opens, until it
-/// answers false. An error of [step] is the error of the walk: a throw inside
-/// a browser event reaches nobody.
+/// Calls [step] with each record of [store] in [range], in key order, until it
+/// answers false. A key cursor walks the keys: a chunk row's value is never
+/// read, nor that of a key [wants] refuses, and one value is held at a time. A
+/// row the browser gives no value for ends the walk with a [ReadError] (see
+/// [_rowFrom]), so no step takes it for an absent or an unknown record. An error
+/// of [step] is the error of the walk.
 Future<void> _eachRecord(
-  web.IDBRequest request,
-  bool Function(String recordKey, JSAny value) step,
-) {
-  final done = Completer<void>();
-  request.onsuccess = ((web.Event _) {
-    if (done.isCompleted) return;
-    try {
-      final cursor = request.result;
-      if (cursor == null) {
-        done.complete();
-        return;
-      }
-      final c = cursor as web.IDBCursorWithValue;
-      if (step((c.key! as JSString).toDart, c.value!)) {
-        c.continue_();
-      } else {
-        done.complete();
-      }
-    } catch (error, stack) {
-      done.completeError(error, stack);
+  web.IDBObjectStore store,
+  web.IDBKeyRange? range,
+  bool Function(String recordKey, JSAny value) step, {
+  bool Function(String recordKey)? wants,
+}) async {
+  final request = store.openKeyCursor(range);
+  while (true) {
+    final cursor = await _one(request) as web.IDBCursor?;
+    if (cursor == null) return;
+    final recordKey = (cursor.key! as JSString).toDart;
+    if (!_chunkKey.hasMatch(recordKey) && (wants?.call(recordKey) ?? true)) {
+      final value = await _rowFrom(store, recordKey);
+      if (value != null && !step(recordKey, value)) return;
     }
-  }).toJS;
-  request.onerror = ((web.Event _) {
-    if (!done.isCompleted) {
-      done.completeError(StateError('the old listing failed'));
-    }
-  }).toJS;
-  return done.future;
+    cursor.continue_();
+  }
 }
 
 Future<JSAny?> _one(web.IDBRequest request) {

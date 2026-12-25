@@ -474,9 +474,14 @@ List<String> Function() _countValueReads() {
   ];
 }
 
-/// Plants the 1.0.0 object [key] of [count] chunks of one byte, in one
-/// transaction.
-Future<void> _plantManyChunks(String name, String key, int count) async {
+/// Plants the 1.0.0 object [key] of [count] chunks of [chunkSize] bytes, each
+/// byte its place in the object modulo 251, in one transaction.
+Future<void> _plantManyChunks(
+  String name,
+  String key,
+  int count, {
+  int chunkSize = 1,
+}) async {
   final db = await _openDb(name);
   final done = Completer<void>();
   final tx = db.transaction('files'.toJS, 'readwrite');
@@ -484,15 +489,18 @@ Future<void> _plantManyChunks(String name, String key, int count) async {
   tx.onabort = ((web.Event _) => done.completeError(StateError('plant'))).toJS;
   final store = tx.objectStore('files');
   final when = DateTime.utc(2024, 5, 6);
-  final chunk = _oldRecord(Uint8List.fromList([1]), const {}, when);
+  final chunk = Uint8List(chunkSize);
   for (var i = 0; i < count; i++) {
-    store.put(chunk, '${key}__g0__c$i'.toJS);
+    for (var j = 0; j < chunkSize; j++) {
+      chunk[j] = (i * chunkSize + j) % 251;
+    }
+    store.put(_oldRecord(chunk, const {}, when), '${key}__g0__c$i'.toJS);
   }
   store.put(
     _oldRecord(Uint8List(0), {
       'generation': '0',
       'chunkCount': '$count',
-      'totalSize': '$count',
+      'totalSize': '${count * chunkSize}',
     }, when),
     '${key}__manifest'.toJS,
   );
@@ -2539,6 +2547,89 @@ void runIndexedDbMigrationsBattery() {
         await again.dispose();
       }
     }, timeout: t(30));
+  });
+
+  group('P22 walks: a walk of files asks for no chunk value', () {
+    const reader = IndexedDbFrom1Reader();
+
+    Future<web.IDBDatabase> openWalked(String label) async {
+      final name = _name('p22_walk_$label');
+      await makeOldStore(name);
+      await _plantManyChunks(name, 'k', 600);
+      await plantPlainOldRecord(name, 'orphan__g0__c0', _bytesOf('o'));
+      await plantPlainOldRecord(name, 'z', _bytesOf('z'));
+      final db = await _openDb(name);
+      addTearDown(() => db.close());
+      return db;
+    }
+
+    /// What [IndexedDbFrom1Reader.firstUnderIn] answers for [prefix].
+    Future<String?> firstUnder(web.IDBDatabase db, String prefix) {
+      final found = Completer<String?>();
+      final tx = db.transaction('files'.toJS, 'readonly');
+      tx.onabort = ((web.Event _) {
+        if (!found.isCompleted) found.completeError(ReadError(prefix));
+      }).toJS;
+      reader.firstUnderIn(_RawOldTx(tx), prefix, found.complete);
+      return found.future;
+    }
+
+    test('listUnder, unknownKeys, removedUnder and firstUnderIn over 600 chunk '
+        'rows', () async {
+      final db = await openWalked('count');
+      final reads = _countValueReads();
+      final listed = await reader.listUnder(db, '', limit: 64);
+      expect([for (final object in listed.objects) object.key], ['k', 'z']);
+      expect(await reader.unknownKeys(db), isEmpty);
+      expect(await reader.removedUnder(db, ''), isEmpty);
+      expect(await firstUnder(db, ''), 'k');
+      expect(reads().toSet(), {'get k__manifest', 'get z'});
+    }, timeout: t(30));
+
+    test('a row the browser gives no value for fails the walk with ReadError, '
+        'and one answer of nothing alone does not', () async {
+      final db = await openWalked('nothing');
+      final walks = <Future<void> Function()>[
+        () => reader.listUnder(db, '', limit: 64),
+        () => reader.unknownKeys(db),
+        () => reader.removedUnder(db, ''),
+        () => firstUnder(db, ''),
+      ];
+      for (final walk in walks) {
+        _answerNothingOnGet('k__manifest', [1]);
+        await walk();
+        _restorePatches();
+        _answerNothingOnGet('k__manifest', [1, 2]);
+        await expectLater(walk(), throwsA(isA<ReadError>()));
+        _restorePatches();
+      }
+    }, timeout: t(30));
+
+    test('the 1024-chunk object is streamed whole while the drain '
+        'runs', () async {
+      final name = _name('p22_1024');
+      await makeOldStore(name);
+      await _plantManyChunks(name, 'big', 1024, chunkSize: 64 * 1024);
+      final backend = IndexedDbBackend(databaseName: name);
+      final other = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await other.exists('__probe__'), isFalse);
+        var at = 0;
+        var wrong = 0;
+        await for (final piece in backend.readStream('big')) {
+          for (final byte in piece) {
+            if (byte != at % 251) wrong++;
+            at++;
+          }
+        }
+        expect(at, 1024 * 64 * 1024);
+        expect(wrong, 0);
+        await indexedDbBackendSettled(other);
+      } finally {
+        await other.dispose();
+        await backend.dispose();
+      }
+    }, timeout: t(60));
   });
 
   group('P22: the drain counts each object it gives up on', () {
