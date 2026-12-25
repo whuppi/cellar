@@ -601,6 +601,8 @@ final class VolumeFolders {
           if (now == null) throw ObjectNotFoundError(key);
           if (now != crossing) throw VolumeInUseError([key]);
           await dest._adopt(destChange, copy, destKey);
+          // Every file and folder of the copy is flushed, its marker included.
+          await dest._flusher.orderBefore(then: _context.baseDir);
           await dest._clock.count(destChange);
           try {
             trashed.add((this, await _trashIncarnation(change, key, crossing)));
