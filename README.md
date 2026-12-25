@@ -682,7 +682,7 @@ cellar does these things by itself:
 - It coordinates the tabs of your app, so two tabs can use one store.
 - It upgrades the store when a newer version of your app opens it.
 
-On a page without Web Locks (not a secure context, or an old browser), cellar frees the storage of what you delete, replace or clear. It cannot free what another tab left half written, because it cannot know that the tab is gone. Serve the application over HTTPS.
+On a page without Web Locks (not a secure context, or an old browser), cellar frees the storage of what you delete, replace or clear, unless the page closes while it still reads that object. It cannot free what another tab left half written, because it cannot know that the tab is gone. Serve the application over HTTPS.
 
 Only your app can do two things.
 

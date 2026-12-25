@@ -3,6 +3,8 @@ import 'dart:js_interop';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
+    show globalLockManager;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
@@ -142,7 +144,7 @@ final class ObjectWrites {
           _records.reports.changed(key, before: beforeSize, after: beforeSize);
           Error.throwWithStackTrace(error, stack);
         }
-        if (replaced != null) {
+        if (replaced != null && globalLockManager() != null) {
           await _leases.sweep(key, replaced.generation);
         }
       });
@@ -178,10 +180,12 @@ final class ObjectWrites {
     var before = 0;
     var overOld = false;
     final rung = _older.engine;
+    final bare = globalLockManager() == null;
     await _transactions.write(
       [
         indexedDbObjectsStore,
         indexedDbPartsStore,
+        if (bare) indexedDbReservedStore,
         if (rung != null) ...rung.spaces,
       ],
       key,
@@ -210,6 +214,9 @@ final class ObjectWrites {
               ),
               key.toJS,
             );
+            if (bare && current != null) {
+              _leases.removeUnnamedIn(tx, key, current.generation);
+            }
           }
 
           if (current != null) {
