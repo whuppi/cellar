@@ -34,8 +34,8 @@ void registerEncryptedMetadataSpecTests() {
   group('the encryption layer metadata and the clock file meet their specs', () {
     test(
       'the three names of a buffered and of a streamed encrypted object of an '
-      'older format pass the spec, before and after this build changes their '
-      'metadata, and the clock file passes its layout',
+      'older format pass the spec, a change of the object leaves none of them, '
+      'and the clock file passes its layout',
       () async {
         final temp = await makeTempDir('cellar_spec_meta_');
         addTearDown(() => temp.delete(recursive: true));
@@ -69,26 +69,25 @@ void registerEncryptedMetadataSpecTests() {
           ),
         );
 
-        for (final changed in [false, true]) {
-          for (final (name, content) in [
-            ('buffered', small),
-            ('streamed', Uint8List(300)),
-          ]) {
-            if (changed) await layer.replaceMetadata(name);
-            expect(await layer.read(name), content, reason: name);
-            expect((await layer.head(name))!.size, content.length);
-            final own = _ownNamesOf((await inner.head(name))!.metadata);
-            expect(own[metaEncrypted], 'true', reason: name);
-            expect(
-              recordProblems(encryptedObjectMetadata2_0, own),
-              isEmpty,
-              reason: name,
-            );
-          }
-          expect(_ownNamesOf((await inner.head('buffered'))!.metadata), {
-            metaEncrypted: 'true',
-            metaOriginalSize: '3',
-          });
+        for (final (name, content) in [
+          ('buffered', small),
+          ('streamed', Uint8List(300)),
+        ]) {
+          final own = _ownNamesOf((await inner.head(name))!.metadata);
+          expect(own[metaEncrypted], 'true', reason: name);
+          expect(
+            recordProblems(encryptedObjectMetadata2_0, own),
+            isEmpty,
+            reason: name,
+          );
+          expect(await layer.read(name), content, reason: name);
+          expect((await layer.head(name))!.size, content.length);
+
+          // A change of the object seals it: none of the three is written.
+          await layer.replaceMetadata(name);
+          final after = (await inner.head(name))!.metadata;
+          expect(after.keys, [metaSeal], reason: name);
+          expect(await layer.read(name), content, reason: name);
         }
 
         final clock = File('${temp.path}/.cellar/clock').readAsBytesSync();

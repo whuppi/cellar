@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaSeal;
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
@@ -185,7 +186,7 @@ void registerRecordOfBodyTests() {
         final record = jsonDecode(
           File('$folder/moved.meta.json').readAsStringSync(),
         ) as Map<String, Object?>;
-        expect((record['metadata']! as Map)['cellar.encrypted'], 'true');
+        expect((record['metadata']! as Map).keys, [metaSeal]);
       });
 
       test('a metadata change settles the object ($state)', () async {
@@ -205,8 +206,10 @@ void registerRecordOfBodyTests() {
           File('$folder/secret.meta.json').readAsStringSync(),
         ) as Map<String, Object?>;
         expect(record['v'], 1);
-        expect((record['metadata']! as Map)['cellar.encrypted'], 'true');
-        expect((record['metadata']! as Map)['cellar.originalSize'], '15');
+        expect(
+          (record['metadata']! as Map).keys,
+          unorderedEquals(['m', metaSeal]),
+        );
       });
     }
 
@@ -360,6 +363,8 @@ void registerRecordOfBodyTests() {
       expect((await at.cellar.head('empty'))!.size, 0);
       expect((await at.cellar.head('empty'))!.encrypted, isTrue);
 
+      // The change sealed it, so the object 1.0.0 stored is laid once more.
+      _copyFolder('test/fixtures/cut_1_0_0/headerAlone', folder);
       File('$folder/empty.meta.json').deleteSync();
       File('$folder/empty_stream.meta.json').writeAsStringSync('{"conte');
       final corrupt = throwsA(isA<CorruptedObjectError>());
@@ -510,7 +515,7 @@ void registerRecordOfBodyTests() {
   group('a store of this build whose file times were lost', () {
     /// `enc` encrypted, `like` a plain object that begins like a ciphertext, and
     /// `cut` an encrypted object whose bytes are then replaced by as many that
-    /// hold no header.
+    /// do not open.
     Future<Uint8List> seed(StorageBackend raw) async {
       final layer = _over(raw);
       final like = await _encryptor.encryptBytes(_bytes('not ours'), 'other');
@@ -537,7 +542,7 @@ void registerRecordOfBodyTests() {
       expect((await at.cellar.head('like'))!.encrypted, isFalse);
       await expectLater(
         at.cellar.read('cut'),
-        throwsA(isA<CorruptedObjectError>()),
+        throwsA(isA<ChunkVerificationError>()),
       );
       expect(stale(at.notices), isEmpty);
     }

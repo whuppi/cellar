@@ -11,6 +11,7 @@ import '../platform/native/compat_fixtures_battery.dart';
 import '../platform/native/cut_1_0_0_battery.dart';
 import '../platform/native/encrypted_metadata_spec_battery.dart';
 import '../platform/native/file_system_migrations_battery.dart';
+import '../platform/native/record_of_body_battery.dart';
 
 void main() {
   registerCompatFixturesTests();
@@ -19,5 +20,7 @@ void main() {
   registerCut100Tests();
   registerShortened100Tests();
   registerEncryptedMetadataSpecTests();
+  registerRecordOfBodyTests();
+  registerTransferredFileTests();
   registerCompatEncryptorTests();
 }

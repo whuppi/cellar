@@ -21,7 +21,6 @@ import 'package:cellar/src/contract/errors.dart'
         IncompatibleStoreError,
         ObjectNotFoundError,
         WriteError;
-import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:test/test.dart';
 
