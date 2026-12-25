@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:io' show FileSystemException;
+import 'dart:io' show FileSystemException, PathNotFoundException;
+import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
     show
@@ -79,6 +80,14 @@ final class _Moved<T> extends _Attempt<T> {
 
 /// Who may change what, and when: the key queue of this instance, and the
 /// sixteen stripe locks and the volume lock that every instance shares.
+///
+/// The clock file is read once for each permission and once for each tick. A
+/// permission is asked by a commit under its stripes, by a fill before it makes
+/// its temp, by a sweep at its start, by a read that is about to answer "not
+/// found" or "corrupted", and by a listing at the end of each page; a tick is
+/// made by a change that counts as a commit. The epoch is read at the
+/// permission, never at the tick: a condition is checked before a tick, and
+/// some changes never tick, so the counter cannot serve as the epoch check.
 final class CommitGate {
   /// Made once by the backend, after the parts it works with.
   CommitGate({required this._context, required this._paths});
@@ -318,8 +327,19 @@ final class CommitGate {
   /// read without the clock's lock, since it changes only under all stripes.
   Future<int> _readEpoch() async {
     final path = _paths.clockPath;
-    if (!await _context.os.fileExists(path)) return 0;
-    final bytes = await _context.os.readFile(path);
+    final Uint8List bytes;
+    try {
+      bytes = await _context.os.readFile(path);
+    } on PathNotFoundException {
+      return 0;
+    } on FileSystemException catch (error, stack) {
+      // A substrate that does not name a missing file by its type: the file is
+      // looked at, and any other failure is the error to report.
+      if (await _context.os.fileExists(path)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      return 0;
+    }
     if (bytes.length < fileSystemClockLayout2_0.length!) return 0;
     return decodeLayout(fileSystemClockLayout2_0, bytes)['epoch']!;
   }
