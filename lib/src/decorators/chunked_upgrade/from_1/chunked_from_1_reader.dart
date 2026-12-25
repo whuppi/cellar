@@ -244,4 +244,3 @@ final class ChunkedFrom1Reader implements OldChunkReader {
     return complete;
   }
 }
-

@@ -163,8 +163,7 @@ final class _WholeCalls extends ForwardingBackend {
   final String object;
   final List<String> calls = [];
 
-  bool _watches(String key) =>
-      key == object || key.startsWith('${object}__g');
+  bool _watches(String key) => key == object || key.startsWith('${object}__g');
 
   @override
   BackendCapabilities get capabilities => inner.capabilities;
@@ -355,17 +354,17 @@ Future<void> _expectRawLine(StorageBackend store, ExpectedObject obj) async {
   await expectObjectLine(store, await _rawLine(store, obj));
 }
 
-Future<ExpectedObject> _rawLine(StorageBackend store, ExpectedObject obj) async {
+Future<ExpectedObject> _rawLine(
+  StorageBackend store,
+  ExpectedObject obj,
+) async {
   final carried = (await store.head(obj.key))?.metadata[metaCarriedEtag];
   return ExpectedObject(
     key: obj.key,
     size: obj.size,
     sha256: obj.sha256,
     contentType: obj.contentType,
-    metadata: {
-      ...obj.metadata,
-      if (carried != null) metaCarriedEtag: carried,
-    },
+    metadata: {...obj.metadata, if (carried != null) metaCarriedEtag: carried},
     lastModified: obj.lastModified,
   );
 }
@@ -1183,164 +1182,183 @@ void runChunkUpgradeTests() {
     },
   );
 
-  group('the drain keeps the etag of every object, and conditions on it hold', () {
-    test('an object has the same etag before the drain and after it, in head '
-        'and in a listing', () async {
-      final old = InMemoryBackend();
-      await writeOldTwoChunks(old, 'a', 0);
-      final current = InMemoryBackend();
-      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        final before = (await up.head('a'))!.etag;
-        await chunkedBackendUpgradeDrained(up)
-            .boundedStep(_bound, 'the drain ends');
-        final after = (await up.head('a'))!;
-        expect(after.etag, before);
-        expect(after.metadata.containsKey('cellar.carriedEtag'), isFalse);
-        final page = await up.listPage('', limit: 10, withInfo: true);
-        expect(page.entries.single.info!.etag, before);
-      } finally {
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      }
-    }, timeout: t(20));
+  group(
+    'the drain keeps the etag of every object, and conditions on it hold',
+    () {
+      test('an object has the same etag before the drain and after it, in head '
+          'and in a listing', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        try {
+          final before = (await up.head('a'))!.etag;
+          await chunkedBackendUpgradeDrained(up)
+              .boundedStep(_bound, 'the drain ends');
+          final after = (await up.head('a'))!;
+          expect(after.etag, before);
+          expect(after.metadata.containsKey('cellar.carriedEtag'), isFalse);
+          final page = await up.listPage('', limit: 10, withInfo: true);
+          expect(page.entries.single.info!.etag, before);
+        } finally {
+          await up.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      }, timeout: t(20));
 
-    test('a conditional write on the etag read before the drain succeeds', () async {
-      final old = InMemoryBackend();
-      await writeOldTwoChunks(old, 'a', 0);
-      final current = InMemoryBackend();
-      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        final before = (await up.head('a'))!.etag!;
-        await chunkedBackendUpgradeDrained(up)
-            .boundedStep(_bound, 'the drain ends');
-        await up.write(
-          'a',
-          Uint8List.fromList([9]),
-          WriteOptions(ifMatch: before),
-        );
-        expect(await up.read('a'), [9]);
-      } finally {
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      }
-    }, timeout: t(20));
+      test(
+        'a conditional write on the etag read before the drain succeeds',
+        () async {
+          final old = InMemoryBackend();
+          await writeOldTwoChunks(old, 'a', 0);
+          final current = InMemoryBackend();
+          final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+          try {
+            final before = (await up.head('a'))!.etag!;
+            await chunkedBackendUpgradeDrained(up)
+                .boundedStep(_bound, 'the drain ends');
+            await up.write(
+              'a',
+              Uint8List.fromList([9]),
+              WriteOptions(ifMatch: before),
+            );
+            expect(await up.read('a'), [9]);
+          } finally {
+            await up.dispose();
+            await old.dispose();
+            await current.dispose();
+          }
+        },
+        timeout: t(20),
+      );
 
-    test('a conditional delete on the etag read before the drain succeeds', () async {
-      final old = InMemoryBackend();
-      await writeOldTwoChunks(old, 'a', 0);
-      final current = InMemoryBackend();
-      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        final before = (await up.head('a'))!.etag!;
-        await chunkedBackendUpgradeDrained(up)
-            .boundedStep(_bound, 'the drain ends');
-        await up.delete('a', ifMatch: before);
-        expect(await up.exists('a'), isFalse);
-      } finally {
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      }
-    }, timeout: t(20));
+      test(
+        'a conditional delete on the etag read before the drain succeeds',
+        () async {
+          final old = InMemoryBackend();
+          await writeOldTwoChunks(old, 'a', 0);
+          final current = InMemoryBackend();
+          final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+          try {
+            final before = (await up.head('a'))!.etag!;
+            await chunkedBackendUpgradeDrained(up)
+                .boundedStep(_bound, 'the drain ends');
+            await up.delete('a', ifMatch: before);
+            expect(await up.exists('a'), isFalse);
+          } finally {
+            await up.dispose();
+            await old.dispose();
+            await current.dispose();
+          }
+        },
+        timeout: t(20),
+      );
 
-    test('a conditional replaceMetadata on the etag read before the drain '
-        'succeeds', () async {
-      final old = InMemoryBackend();
-      await writeOldTwoChunks(old, 'a', 0);
-      final current = InMemoryBackend();
-      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        final before = (await up.head('a'))!.etag!;
-        await chunkedBackendUpgradeDrained(up)
-            .boundedStep(_bound, 'the drain ends');
-        await up.replaceMetadata('a', metadata: {'m': '1'}, ifMatch: before);
-        expect((await up.head('a'))!.metadata, {'m': '1'});
-      } finally {
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      }
-    }, timeout: t(20));
+      test('a conditional replaceMetadata on the etag read before the drain '
+          'succeeds', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        try {
+          final before = (await up.head('a'))!.etag!;
+          await chunkedBackendUpgradeDrained(up)
+              .boundedStep(_bound, 'the drain ends');
+          await up.replaceMetadata('a', metadata: {'m': '1'}, ifMatch: before);
+          expect((await up.head('a'))!.metadata, {'m': '1'});
+        } finally {
+          await up.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      }, timeout: t(20));
 
-    test('a write by the application after the head fails the conditional '
-        'call on the etag read before it', () async {
-      final old = InMemoryBackend();
-      await writeOldTwoChunks(old, 'a', 0);
-      final current = InMemoryBackend();
-      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        final before = (await up.head('a'))!.etag!;
-        await chunkedBackendUpgradeDrained(up)
-            .boundedStep(_bound, 'the drain ends');
-        await up.write('a', Uint8List.fromList([7]));
-        await expectLater(
-          up.write(
-            'a',
-            Uint8List.fromList([8]),
-            WriteOptions(ifMatch: before),
-          ),
-          throwsA(isA<PreconditionFailedError>()),
-        );
-        expect(await up.read('a'), [7]);
-      } finally {
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      }
-    }, timeout: t(20));
+      test('a write by the application after the head fails the conditional '
+          'call on the etag read before it', () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        try {
+          final before = (await up.head('a'))!.etag!;
+          await chunkedBackendUpgradeDrained(up)
+              .boundedStep(_bound, 'the drain ends');
+          await up.write('a', Uint8List.fromList([7]));
+          await expectLater(
+            up.write(
+              'a',
+              Uint8List.fromList([8]),
+              WriteOptions(ifMatch: before),
+            ),
+            throwsA(isA<PreconditionFailedError>()),
+          );
+          expect(await up.read('a'), [7]);
+        } finally {
+          await up.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      }, timeout: t(20));
 
-    test('a metadata map that holds the carried name, given to replaceMetadata, '
-        'does not keep it: the object takes a new etag', () async {
-      final old = InMemoryBackend();
-      await writeOldTwoChunks(old, 'a', 0);
-      final current = InMemoryBackend();
-      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        final before = (await up.head('a'))!.etag!;
-        await chunkedBackendUpgradeDrained(up)
-            .boundedStep(_bound, 'the drain ends');
-        await up.replaceMetadata(
-          'a',
-          metadata: {'m': '1', 'cellar.carriedEtag': before},
-        );
-        final after = (await up.head('a'))!;
-        expect(after.etag, isNot(before));
-        expect(after.metadata, {'m': '1'});
-        expect((await current.head('a'))!.metadata, {'m': '1'});
-      } finally {
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      }
-    }, timeout: t(20));
+      test(
+        'a metadata map that holds the carried name, given to replaceMetadata, '
+        'does not keep it: the object takes a new etag',
+        () async {
+          final old = InMemoryBackend();
+          await writeOldTwoChunks(old, 'a', 0);
+          final current = InMemoryBackend();
+          final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+          try {
+            final before = (await up.head('a'))!.etag!;
+            await chunkedBackendUpgradeDrained(up)
+                .boundedStep(_bound, 'the drain ends');
+            await up.replaceMetadata(
+              'a',
+              metadata: {'m': '1', 'cellar.carriedEtag': before},
+            );
+            final after = (await up.head('a'))!;
+            expect(after.etag, isNot(before));
+            expect(after.metadata, {'m': '1'});
+            expect((await current.head('a'))!.metadata, {'m': '1'});
+          } finally {
+            await up.dispose();
+            await old.dispose();
+            await current.dispose();
+          }
+        },
+        timeout: t(20),
+      );
 
-    test('a metadata map that holds the carried name, given to write, does not '
-        'keep it: the object takes a new etag', () async {
-      final old = InMemoryBackend();
-      await writeOldTwoChunks(old, 'a', 0);
-      final current = InMemoryBackend();
-      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        final before = (await up.head('a'))!.etag!;
-        await chunkedBackendUpgradeDrained(up)
-            .boundedStep(_bound, 'the drain ends');
-        await up.write(
-          'a',
-          Uint8List.fromList([9]),
-          WriteOptions(metadata: {'cellar.carriedEtag': before}),
-        );
-        expect((await up.head('a'))!.etag, isNot(before));
-        expect((await current.head('a'))!.metadata, isEmpty);
-      } finally {
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      }
-    }, timeout: t(20));
-  });
+      test(
+        'a metadata map that holds the carried name, given to write, does not '
+        'keep it: the object takes a new etag',
+        () async {
+          final old = InMemoryBackend();
+          await writeOldTwoChunks(old, 'a', 0);
+          final current = InMemoryBackend();
+          final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+          try {
+            final before = (await up.head('a'))!.etag!;
+            await chunkedBackendUpgradeDrained(up)
+                .boundedStep(_bound, 'the drain ends');
+            await up.write(
+              'a',
+              Uint8List.fromList([9]),
+              WriteOptions(metadata: {'cellar.carriedEtag': before}),
+            );
+            expect((await up.head('a'))!.etag, isNot(before));
+            expect((await current.head('a'))!.metadata, isEmpty);
+          } finally {
+            await up.dispose();
+            await old.dispose();
+            await current.dispose();
+          }
+        },
+        timeout: t(20),
+      );
+    },
+  );
 
   group('a condition read before a drain that moves the object', () {
     test('a conditional delete on the etag read before a drain that moves the '
@@ -1352,7 +1370,8 @@ void runChunkUpgradeTests() {
       try {
         final before = (await up.head('a'))!.etag!;
         debugBeforeConditionLock = (_) =>
-            chunkedBackendUpgradeDrained(up).boundedStep(_bound, 'the drain ends');
+            chunkedBackendUpgradeDrained(up)
+                .boundedStep(_bound, 'the drain ends');
         await up.delete('a', ifMatch: before);
         expect(await up.exists('a'), isFalse);
       } finally {
@@ -1368,7 +1387,15 @@ void runChunkUpgradeTests() {
     for (final encrypted in [false, true]) {
       final stack = encrypted ? 'encrypted' : 'plain';
 
-      Future<({Cellar cellar, ChunkedBackendUpgrade up, InMemoryBackend current, InMemoryBackend old})> rig() async {
+      Future<
+        ({
+          Cellar cellar,
+          ChunkedBackendUpgrade up,
+          InMemoryBackend current,
+          InMemoryBackend old,
+        })
+      >
+      rig() async {
         final old = InMemoryBackend();
         await writeOldTwoChunks(old, 'a', 0);
         final current = InMemoryBackend();
@@ -1388,7 +1415,13 @@ void runChunkUpgradeTests() {
       }
 
       Future<void> close(
-        ({Cellar cellar, ChunkedBackendUpgrade up, InMemoryBackend current, InMemoryBackend old}) r,
+        ({
+          Cellar cellar,
+          ChunkedBackendUpgrade up,
+          InMemoryBackend current,
+          InMemoryBackend old,
+        })
+        r,
       ) async {
         debugBeforeConditionLock = null;
         await chunkedBackendUpgradeDrained(r.up)
@@ -1398,18 +1431,23 @@ void runChunkUpgradeTests() {
         await r.current.dispose();
       }
 
-      test('$stack: move of the source on an etag read before a drain succeeds', () async {
-        final r = await rig();
-        try {
-          debugBeforeConditionLock = (_) => chunkedBackendUpgradeDrained(r.up)
-              .boundedStep(_bound, 'the drain ends');
-          await r.cellar.move('a', 'z');
-          expect(await r.cellar.exists('a'), isFalse);
-          expect(await r.cellar.exists('z'), isTrue);
-        } finally {
-          await close(r);
-        }
-      }, timeout: t(30));
+      test(
+        '$stack: move of the source on an etag read before a drain succeeds',
+        () async {
+          final r = await rig();
+          try {
+            debugBeforeConditionLock = (_) =>
+                chunkedBackendUpgradeDrained(r.up)
+                    .boundedStep(_bound, 'the drain ends');
+            await r.cellar.move('a', 'z');
+            expect(await r.cellar.exists('a'), isFalse);
+            expect(await r.cellar.exists('z'), isTrue);
+          } finally {
+            await close(r);
+          }
+        },
+        timeout: t(30),
+      );
 
       test('$stack: move of the source after a real write fails and keeps the '
           'write', () async {
@@ -1429,37 +1467,45 @@ void runChunkUpgradeTests() {
         }
       }, timeout: t(30));
 
-      test('$stack: patchMetadata on an etag read before a drain succeeds', () async {
-        final r = await rig();
-        try {
-          final before = (await r.cellar.head('a'))!.etag!;
-          debugBeforeConditionLock = (_) => chunkedBackendUpgradeDrained(r.up)
-              .boundedStep(_bound, 'the drain ends');
-          await r.cellar.patchMetadata('a', set: {'m': '1'}, ifMatch: before);
-          expect((await r.cellar.head('a'))!.metadata, {'m': '1'});
-        } finally {
-          await close(r);
-        }
-      }, timeout: t(30));
+      test(
+        '$stack: patchMetadata on an etag read before a drain succeeds',
+        () async {
+          final r = await rig();
+          try {
+            final before = (await r.cellar.head('a'))!.etag!;
+            debugBeforeConditionLock = (_) =>
+                chunkedBackendUpgradeDrained(r.up)
+                    .boundedStep(_bound, 'the drain ends');
+            await r.cellar.patchMetadata('a', set: {'m': '1'}, ifMatch: before);
+            expect((await r.cellar.head('a'))!.metadata, {'m': '1'});
+          } finally {
+            await close(r);
+          }
+        },
+        timeout: t(30),
+      );
 
-      test('$stack: patchMetadata on an etag read before a real write fails',
-          () async {
-        final r = await rig();
-        try {
-          final before = (await r.cellar.head('a'))!.etag!;
-          debugBeforeConditionLock = (_) async {
-            debugBeforeConditionLock = null;
-            await r.up.write('a', Uint8List.fromList([9]));
-          };
-          await expectLater(
-            r.cellar.patchMetadata('a', set: {'m': '1'}, ifMatch: before),
-            throwsA(isA<PreconditionFailedError>()),
-          );
-          expect(await r.cellar.read('a'), [9]);
-        } finally {
-          await close(r);
-        }
-      }, timeout: t(30));
+      test(
+        '$stack: patchMetadata on an etag read before a real write fails',
+        () async {
+          final r = await rig();
+          try {
+            final before = (await r.cellar.head('a'))!.etag!;
+            debugBeforeConditionLock = (_) async {
+              debugBeforeConditionLock = null;
+              await r.up.write('a', Uint8List.fromList([9]));
+            };
+            await expectLater(
+              r.cellar.patchMetadata('a', set: {'m': '1'}, ifMatch: before),
+              throwsA(isA<PreconditionFailedError>()),
+            );
+            expect(await r.cellar.read('a'), [9]);
+          } finally {
+            await close(r);
+          }
+        },
+        timeout: t(30),
+      );
     }
   });
 
@@ -1492,9 +1538,8 @@ void runChunkUpgradeTests() {
           await plain.open();
           expect((await plain.head('a'))!.etag, isNot(before));
           expect(
-            (await plain.head('a'))!.metadata.keys.where(
-              (k) => k.startsWith('cellar.'),
-            ),
+            (await plain.head('a'))!.metadata.keys
+                .where((k) => k.startsWith('cellar.')),
             isEmpty,
           );
           await expectLater(
@@ -1525,7 +1570,8 @@ void runChunkUpgradeTests() {
           await cellar.patchMetadata('a', set: {'m': '1'});
           expect((await cellar.head('a'))!.etag, isNot(before));
           expect(
-            (await current.head('a'))!.metadata.containsKey('cellar.carriedEtag'),
+            (await current.head('a'))!.metadata
+                .containsKey('cellar.carriedEtag'),
             isFalse,
           );
         } finally {
@@ -1535,53 +1581,60 @@ void runChunkUpgradeTests() {
         }
       }, timeout: t(30));
 
-      test('$stack: through a scope, no metadata name begins with cellar.',
-          () async {
-        final old = InMemoryBackend();
-        await writeOldTwoChunks(old, 'a', 0);
-        final current = InMemoryBackend();
-        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-        final cellar = scopeOver(up);
-        try {
-          await cellar.open();
-          await chunkedBackendUpgradeDrained(up)
-              .boundedStep(_bound, 'the drain ends');
-          final info = await cellar.head('a');
-          expect(
-            info!.metadata.keys.where((k) => k.startsWith('cellar.')),
-            isEmpty,
-          );
-        } finally {
-          await cellar.dispose();
-          await old.dispose();
-          await current.dispose();
-        }
-      }, timeout: t(30));
+      test(
+        '$stack: through a scope, no metadata name begins with cellar.',
+        () async {
+          final old = InMemoryBackend();
+          await writeOldTwoChunks(old, 'a', 0);
+          final current = InMemoryBackend();
+          final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+          final cellar = scopeOver(up);
+          try {
+            await cellar.open();
+            await chunkedBackendUpgradeDrained(up)
+                .boundedStep(_bound, 'the drain ends');
+            final info = await cellar.head('a');
+            expect(
+              info!.metadata.keys.where((k) => k.startsWith('cellar.')),
+              isEmpty,
+            );
+          } finally {
+            await cellar.dispose();
+            await old.dispose();
+            await current.dispose();
+          }
+        },
+        timeout: t(30),
+      );
     }
   });
 
   group('a copy of an object the drain moved', () {
-    test('keeps the etag the source had before the drain, and its bytes', () async {
-      final old = InMemoryBackend();
-      await writeOldTwoChunks(old, 'a', 0);
-      final current = InMemoryBackend();
-      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        final before = (await up.head('a'))!.etag;
-        await chunkedBackendUpgradeDrained(up)
-            .boundedStep(_bound, 'the drain ends');
-        await up.copy('a', 'b');
-        expect((await up.head('b'))!.etag, before);
-        expect(await up.read('b'), [1, 2, 3, 4]);
-        await up.delete('b', ifMatch: before);
-        expect(await up.exists('b'), isFalse);
-        expect((await up.head('a'))!.etag, before);
-      } finally {
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      }
-    }, timeout: t(20));
+    test(
+      'keeps the etag the source had before the drain, and its bytes',
+      () async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        try {
+          final before = (await up.head('a'))!.etag;
+          await chunkedBackendUpgradeDrained(up)
+              .boundedStep(_bound, 'the drain ends');
+          await up.copy('a', 'b');
+          expect((await up.head('b'))!.etag, before);
+          expect(await up.read('b'), [1, 2, 3, 4]);
+          await up.delete('b', ifMatch: before);
+          expect(await up.exists('b'), isFalse);
+          expect((await up.head('a'))!.etag, before);
+        } finally {
+          await up.dispose();
+          await old.dispose();
+          await current.dispose();
+        }
+      },
+      timeout: t(20),
+    );
   });
 
   group('a 1.0.0 object whose own metadata holds a cellar. name', () {
@@ -1642,70 +1695,69 @@ void runChunkUpgradeTests() {
     }, timeout: t(20));
   });
 
-  group('the drain streams, and a write over a 1.0.0 object keeps its chunk size',
-      () {
-    test('the drain moves a two-chunk object by streams only', () async {
-      final oldInner = InMemoryBackend();
-      await writeOldTwoChunks(oldInner, 'big', 0);
-      final old = _WholeCalls(oldInner, 'big');
-      final currentInner = InMemoryBackend();
-      final current = _WholeCalls(currentInner, 'big');
-      final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
-      try {
-        await chunkedBackendUpgradeDrained(upgrade)
-            .boundedStep(_bound, 'the drain ends');
-        expect(old.calls, isEmpty, reason: 'whole reads of the old chunks');
-        expect(current.calls, isEmpty, reason: 'whole writes of the copy');
-        expect(await upgrade.read('big'), Uint8List.fromList([1, 2, 3, 4]));
-      } finally {
-        await upgrade.dispose();
-        await oldInner.dispose();
-        await currentInner.dispose();
-      }
-    }, timeout: t(20));
+  group(
+    'the drain streams, and a write over a 1.0.0 object keeps its chunk size',
+    () {
+      test('the drain moves a two-chunk object by streams only', () async {
+        final oldInner = InMemoryBackend();
+        await writeOldTwoChunks(oldInner, 'big', 0);
+        final old = _WholeCalls(oldInner, 'big');
+        final currentInner = InMemoryBackend();
+        final current = _WholeCalls(currentInner, 'big');
+        final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+        try {
+          await chunkedBackendUpgradeDrained(upgrade)
+              .boundedStep(_bound, 'the drain ends');
+          expect(old.calls, isEmpty, reason: 'whole reads of the old chunks');
+          expect(current.calls, isEmpty, reason: 'whole writes of the copy');
+          expect(await upgrade.read('big'), Uint8List.fromList([1, 2, 3, 4]));
+        } finally {
+          await upgrade.dispose();
+          await oldInner.dispose();
+          await currentInner.dispose();
+        }
+      }, timeout: t(20));
 
-    test('a write over a 1.0.0 object takes the chunk size of the object it '
-        'replaces', () async {
-      final store = InMemoryBackend();
-      await writeOldTwoChunks(store, 'z__g1__c0', 1);
-      final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
-      try {
-        await upgrade.write(
-          'z__g1__c0',
-          Uint8List.fromList([5, 6, 7, 8, 9]),
-        );
-        expect((await store.head('z__g1__c0__g2__c0'))?.size, 2);
-        expect((await store.head('z__g1__c0__g2__c1'))?.size, 2);
-        expect((await store.head('z__g1__c0__g2__c2'))?.size, 1);
-        expect(
-          (await store.head('z__g1__c0__manifest'))?.metadata['chunkCount'],
-          '3',
-        );
-      } finally {
-        await upgrade.dispose();
-        await store.dispose();
-      }
-    }, timeout: t(20));
+      test('a write over a 1.0.0 object takes the chunk size of the object it '
+          'replaces', () async {
+        final store = InMemoryBackend();
+        await writeOldTwoChunks(store, 'z__g1__c0', 1);
+        final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
+        try {
+          await upgrade.write('z__g1__c0', Uint8List.fromList([5, 6, 7, 8, 9]));
+          expect((await store.head('z__g1__c0__g2__c0'))?.size, 2);
+          expect((await store.head('z__g1__c0__g2__c1'))?.size, 2);
+          expect((await store.head('z__g1__c0__g2__c2'))?.size, 1);
+          expect(
+            (await store.head('z__g1__c0__manifest'))?.metadata['chunkCount'],
+            '3',
+          );
+        } finally {
+          await upgrade.dispose();
+          await store.dispose();
+        }
+      }, timeout: t(20));
 
-    test('a manifest removed between the check and its read is refused, and '
-        'no manifest is written', () async {
-      final inner = InMemoryBackend();
-      await writeOldTwoChunks(inner, 'z__g1__c0', 1);
-      final store = _ManifestVanishes(inner, 'z__g1__c0__manifest', 3);
-      final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
-      try {
-        await expectLater(
-          upgrade.write('z__g1__c0', Uint8List.fromList([5])),
-          throwsA(isA<InvalidKeyError>()),
-        );
-        expect(await inner.head('z__g1__c0__manifest'), isNull);
-        expect(await inner.head('z__g1__c0__g2__c0'), isNull);
-      } finally {
-        await upgrade.dispose();
-        await inner.dispose();
-      }
-    }, timeout: t(20));
-  });
+      test('a manifest removed between the check and its read is refused, and '
+          'no manifest is written', () async {
+        final inner = InMemoryBackend();
+        await writeOldTwoChunks(inner, 'z__g1__c0', 1);
+        final store = _ManifestVanishes(inner, 'z__g1__c0__manifest', 3);
+        final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
+        try {
+          await expectLater(
+            upgrade.write('z__g1__c0', Uint8List.fromList([5])),
+            throwsA(isA<InvalidKeyError>()),
+          );
+          expect(await inner.head('z__g1__c0__manifest'), isNull);
+          expect(await inner.head('z__g1__c0__g2__c0'), isNull);
+        } finally {
+          await upgrade.dispose();
+          await inner.dispose();
+        }
+      }, timeout: t(20));
+    },
+  );
 
   group('a reserved name over another instance\'s old object', () {
     test('a write of the name of its manifest is refused', () async {

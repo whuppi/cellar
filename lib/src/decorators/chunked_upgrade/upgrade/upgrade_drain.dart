@@ -411,7 +411,9 @@ final class UpgradeDrain {
     if (manifest != null) {
       // The name is the application's own in this object: the copy would
       // write the drain's etag over it. The object stays in the old layout.
-      if (manifest.metadata.containsKey(metaCarriedEtag)) return Move.cannotMove;
+      if (manifest.metadata.containsKey(metaCarriedEtag)) {
+        return Move.cannotMove;
+      }
       return moveNow(key);
     }
     return await finishNow(key) ? Move.gone : Move.stale;

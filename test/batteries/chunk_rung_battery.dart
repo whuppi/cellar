@@ -417,7 +417,6 @@ void runChunkRungBattery() {
       },
       timeout: t(30),
     );
-
   });
 
   group('the 1.0.0 encrypted chunk record', () {

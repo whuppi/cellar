@@ -246,10 +246,7 @@ final class UpgradeWrites {
       );
     }
     await _view.requireFreeKey(key);
-    var ifMatch = conditionIn(
-      await _view.currentVisible(key),
-      options.ifMatch,
-    );
+    var ifMatch = conditionIn(await _view.currentVisible(key), options.ifMatch);
     var ifAbsent = options.ifAbsent;
     if (oldOnly) {
       var moved = false;
