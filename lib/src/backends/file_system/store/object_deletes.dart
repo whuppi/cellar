@@ -284,8 +284,9 @@ final class ObjectDeletes {
     }
   }
 
-  /// Removes the object folder [folder] and everything below it, and adds its
-  /// parent to [changed].
+  /// Removes the object folder [folder] and everything below it. Adds its
+  /// parent to [changed] only when the files go one by one: a rename into the
+  /// trash has its parent flushed here.
   ///
   /// The folder goes into the trash in one rename and is deleted from there: a
   /// power cut leaves it whole or gone, and the sweep removes what a cut leaves
@@ -306,13 +307,16 @@ final class ObjectDeletes {
         ? folder.substring(0, folder.length - 1)
         : folder;
     final parent = parentOf(dir);
-    changed.add(parent);
-    if (!_context.kept.isEmpty) return _removeFileByFile(change, dir);
+    if (!_context.kept.isEmpty) {
+      changed.add(parent);
+      return _removeFileByFile(change, dir);
+    }
     final aside = '${_paths.trashFolder}/${Owners.randomName()}';
     try {
       await _flusher.namesOf(await change.os.createFolder(_paths.trashFolder));
       await change.os.renameFolder(dir, aside);
     } on FileSystemException {
+      changed.add(parent);
       return _removeFileByFile(change, dir);
     }
     // In full at both levels: a power cut that lost the rename and kept a

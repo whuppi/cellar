@@ -246,10 +246,23 @@ void registerFileSystemFlushCallsTests() {
         await backend.write('keep', bytes('4'));
         disk.events.clear();
         await backend.deletePrefix('a');
-        expect(disk.events, ['flush ${level.name} files=[] folders=[/store]']);
+        expect(disk.events, [
+          // The name of the trash folder, only when this delete made it.
+          'flush ${level.name} files=[] folders=[/store/.cellar]',
+          // The rename of `a` into the trash: in full at both levels, before
+          // the trash is emptied.
+          'flush strict files=[] folders=[/store, /store/.cellar/trash]',
+          // The emptied trash, at the store's level.
+          'flush ${level.name} files=[] folders=[/store/.cellar/trash]',
+        ]);
         disk.events.clear();
         await backend.deletePrefix('b/');
-        expect(disk.events, ['flush ${level.name} files=[] folders=[/store]']);
+        expect(disk.events, [
+          // The rename of `b`, in full; the trash folder was there.
+          'flush strict files=[] folders=[/store, /store/.cellar/trash]',
+          // The emptied trash, at the store's level.
+          'flush ${level.name} files=[] folders=[/store/.cellar/trash]',
+        ]);
       });
 
       test('deletePrefix of many objects with metadata flushes each folder '
