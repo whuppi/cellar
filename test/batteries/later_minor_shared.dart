@@ -20,7 +20,7 @@ import '../../tool/compat/core/dump.dart';
 import '../../tool/compat/core/model.dart';
 import '../../tool/compat/core/ops.dart';
 import '../../tool/compat/core/run.dart';
-import '../harness/fake_encryptor.dart';
+import '../harness/test_encryption.dart';
 
 /// Where a field a later minor added goes, by operation (F3): an in-place
 /// change keeps it, a write over the key and a copy start with none, a move
@@ -126,11 +126,7 @@ abstract interface class LaterMinorOwner {
 StorageBackend laterMinorStack(StorageBackend inner, Stack stack) =>
     switch (stack) {
       Stack.plain => inner,
-      Stack.encrypted => EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('later-minor-key'),
-      ),
+      Stack.encrypted => encryptedOver(inner, bucket: 'default'),
     };
 
 /// Runs [ops] from [from] to [to] against [store] and [model], in step. Fails
