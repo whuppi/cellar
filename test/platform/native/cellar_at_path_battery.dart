@@ -26,6 +26,27 @@ CellarEncryption _encryption() => CellarEncryption(
   keyResolver: const FixedKeyResolver('key'),
 );
 
+/// A file-system backend whose deletes wait on [stuck], which the test never
+/// completes: the first delete a pass makes is the one that never returns.
+final class _StuckDeletes extends ForwardingBackend {
+  _StuckDeletes(super.inner, {required this.stuck, required this.entered});
+
+  final Future<bool> stuck;
+  final Completer<void> entered;
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) {
+    if (!entered.isCompleted) entered.complete();
+    return stuck.then((_) {});
+  }
+
+  @override
+  Future<void> dispose() async {
+    await super.dispose();
+    await inner.dispose();
+  }
+}
+
 /// The owner files of the cellar's instances under [root]: one per live
 /// backend object, removed by its dispose.
 List<String> _ownerFiles(Directory root) => [
@@ -123,30 +144,25 @@ void registerCellarAtPathTests() {
         () async {
           final stuck = Completer<bool>();
           final entered = Completer<void>();
-          final cellar = cellarAtPath(
-            tempDir.path,
-            name: 'stuck',
-            buckets: {
-              'cache': BucketConfig(
-                lifecycle: Lifecycle(
-                  maxBytes: 10,
-                  enforceOnWrite: true,
-                  canEvict: (_) {
-                    if (!entered.isCompleted) entered.complete();
-                    return stuck.future;
-                  },
-                ),
+          final cellar = Cellar.withBackends(
+            {
+              'cache': _StuckDeletes(
+                FileSystemBackend('${tempDir.path}/stuck/cache'),
+                stuck: stuck.future,
+                entered: entered,
               ),
             },
             defaultBucket: 'cache',
+            lifecycles: {'cache': const Lifecycle(maxBytes: 10)},
           );
           await cellar.open();
           for (var i = 0; i < 3; i++) {
             await cellar.write('k$i', Uint8List(10));
           }
+          unawaited(cellar.runLifecycle());
           await entered.future.boundedStep(
             const Duration(seconds: 5),
-            'the enforce pass reaches canEvict',
+            'the pass reaches a delete',
           );
           expect(_ownerFiles(tempDir), isNotEmpty);
           await expectLater(
@@ -154,7 +170,7 @@ void registerCellarAtPathTests() {
             throwsA(
               isA<LifecycleStopTimeoutError>()
                   .having((error) => error.bucket, 'bucket', 'cache')
-                  .having((error) => error.step, 'step', contains('canEvict')),
+                  .having((error) => error.step, 'step', contains('evicting')),
             ),
           );
           expect(

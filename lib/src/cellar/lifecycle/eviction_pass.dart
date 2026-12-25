@@ -666,8 +666,8 @@ final class EvictionPass {
       } on PreconditionFailedError {
         return _Outcome.kept;
       }
-    } on IncompatibleStoreError {
-      rethrow;
+    } on IncompatibleStoreError catch (error, stack) {
+      Error.throwWithStackTrace(error, stack);
     } catch (e) {
       failed.add(entry.key);
       tell(() => onEvictionError?.call(bucket.name, entry.key, e));

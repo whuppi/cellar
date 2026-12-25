@@ -3190,12 +3190,10 @@ void _outcomes() {
         'call after the dispose', () {
       return runFakeTime((time) async {
         final probe = _Probe();
+        final answer = Completer<DateTime?>();
         final runner = LifecycleRunner(
           clock: time.clock(frozen.wall),
-          trustedNow: () => Future<DateTime?>.delayed(
-            const Duration(seconds: 1),
-            () => frozen.wall,
-          ),
+          trustedNow: () => answer.future,
         );
         runner.register(
           'cache',
@@ -3206,7 +3204,8 @@ void _outcomes() {
 
         unawaited(runner.evaluate('cache').catchError((_) {}));
         final disposing = runner.dispose();
-        await time.elapse(const Duration(seconds: 2));
+        await time.elapse(const Duration(seconds: 1));
+        answer.complete(frozen.wall);
         await disposing;
         final callsAtDispose = probe.calls.length;
         await time.elapse(const Duration(seconds: 5));

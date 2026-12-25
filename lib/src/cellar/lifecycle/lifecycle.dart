@@ -81,7 +81,7 @@ enum EvictionOrder {
 ///
 /// An object the system refuses to delete is skipped for that pass and
 /// reported through `onEvictionError`; a newer object may go in its place,
-/// since the size limit is the promise and the order is best effort.
+/// since the size limit is the promise and the order is not.
 final class Lifecycle {
   /// A policy with no [maxBytes], [maxAge], or [clearOnOpen] has no rules
   /// and never evicts.
