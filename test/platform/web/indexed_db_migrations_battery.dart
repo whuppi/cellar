@@ -27,6 +27,10 @@ import 'package:cellar/src/backends/indexed_db/format/from_1/indexed_db_from_1_r
     show IndexedDbFrom1Reader;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
+import 'package:cellar/src/backends/indexed_db/format/from_1/indexed_db_from_1_records.dart'
+    show bodyOf;
+import 'package:cellar/src/backends/indexed_db/store/object_transfers.dart'
+    show debugBeforeCopyLease;
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart'
     show OldObject, OldObjectReader, OldTx;
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
@@ -433,6 +437,18 @@ void _answerNothingOnGet(String key, List<int> nths) {
     factory.callAsFunction(null, store.getProperty<JSFunction>('get'.toJS))!
         as JSFunction,
   );
+}
+
+/// The reply of one request, as a Dart value.
+Future<JSAny?> _replyOf(web.IDBRequest request) {
+  final answer = Completer<JSAny?>();
+  request.onsuccess = ((web.Event _) {
+    answer.complete(request.result);
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    answer.completeError(StateError('request failed'));
+  }).toJS;
+  return answer.future;
 }
 
 void runIndexedDbMigrationsBattery() {
@@ -1268,13 +1284,283 @@ void runIndexedDbMigrationsBattery() {
         for (final release in hold) {
           await release();
         }
-        largest = 0;
-        await waitForOldStoreDrained(name, backend);
-        expect(largest, lessThanOrEqualTo(bodyPartSize), reason: 'the drain');
-
-        expect(sha256Hex(await backend.read('big2')), sha256Hex(bytes));
       } finally {
         debugHostReturn = null;
+        await backend.dispose();
+      }
+      // The drain runs at an open, and the first open held the lease: the next
+      // open moves the object.
+      final second = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await second.exists('__probe__'), isFalse);
+        largest = 0;
+        debugHostReturn = (length) {
+          if (length > largest) largest = length;
+        };
+        await waitForOldStoreDrained(name, second);
+        expect(largest, lessThanOrEqualTo(bodyPartSize), reason: 'the drain');
+        expect(sha256Hex(await second.read('big2')), sha256Hex(bytes));
+      } finally {
+        debugHostReturn = null;
+        await second.dispose();
+      }
+    }, timeout: t(60));
+  });
+
+  group('P27 gap: one version of an old object under a read', () {
+    final versionA = Uint8List(3 * bodyPartSize);
+    final versionB = Uint8List(3 * bodyPartSize);
+    for (var i = 0; i < versionA.length; i++) {
+      versionA[i] = i % 251;
+      versionB[i] = (i * 7 + 3) % 253;
+    }
+
+    Future<void> replaceRaw(String name) async {
+      for (final key in await rawStringKeys(name, 'files')) {
+        if (key.startsWith('big')) {
+          await rawDelete(name, 'files', key.toJS);
+        }
+      }
+      await plantOldChunkedObject(name, 'big', versionB, generation: 1);
+    }
+
+    test('a1 a raw replacement between two parts ends the stream with '
+        'ObjectNotFoundError (the identity check; no mixed bytes)', () async {
+      final name = _name('p27_gap_raw');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', versionA);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      final out = BytesBuilder(copy: false);
+      Object? error;
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        for (final release in hold) {
+          await release();
+        }
+        var replaced = false;
+        try {
+          await for (final piece in backend.readStream('big')) {
+            out.add(piece);
+            if (!replaced) {
+              replaced = true;
+              await replaceRaw(name);
+            }
+          }
+        } catch (caught) {
+          error = caught;
+        }
+      } finally {
+        await backend.dispose();
+      }
+      expect(error, isA<ObjectNotFoundError>(), reason: 'got ${out.length} bytes');
+    }, timeout: t(60));
+
+    test('a2 the drain between two parts passes the key by: the stream delivers '
+        'the whole object', () async {
+      final name = _name('p27_gap_drain');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', versionA);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      final out = BytesBuilder(copy: false);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        for (final release in hold) {
+          await release();
+        }
+        var drained = false;
+        await for (final piece in backend.readStream('big')) {
+          out.add(piece);
+          if (!drained) {
+            drained = true;
+            final second = IndexedDbBackend(databaseName: name);
+            try {
+              expect(await second.exists('__probe__'), isFalse);
+              await indexedDbBackendSettled(second);
+            } finally {
+              await second.dispose();
+            }
+          }
+        }
+      } finally {
+        await backend.dispose();
+      }
+      expect(sha256Hex(out.takeBytes()), sha256Hex(versionA));
+    }, timeout: t(60));
+
+    test('a3 a 2.0 write between two parts waits for the stream: the stream '
+        'delivers the whole old object, then the write lands', () async {
+      final name = _name('p27_gap_write');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', versionA);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      final out = BytesBuilder(copy: false);
+      Future<void>? write;
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        for (final release in hold) {
+          await release();
+        }
+        var started = false;
+        await for (final piece in backend.readStream('big')) {
+          out.add(piece);
+          if (!started) {
+            started = true;
+            write = backend.write('big', versionB);
+          }
+        }
+        await write;
+      } finally {
+        await backend.dispose();
+      }
+      expect(sha256Hex(out.takeBytes()), sha256Hex(versionA));
+      final after = IndexedDbBackend(databaseName: name);
+      try {
+        expect(sha256Hex(await after.read('big')), sha256Hex(versionB));
+      } finally {
+        await after.dispose();
+      }
+    }, timeout: t(60));
+
+    test('c a consumer that writes its own key inside its loop gets WriteError, '
+        'and the stream still delivers the whole object', () async {
+      final name = _name('p27_gap_self');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', versionA);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      final out = BytesBuilder(copy: false);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        for (final release in hold) {
+          await release();
+        }
+        var tried = false;
+        await for (final piece in backend.readStream('big')) {
+          out.add(piece);
+          if (!tried) {
+            tried = true;
+            await expectLater(
+              backend.write('big', versionB),
+              throwsA(isA<WriteError>()),
+            );
+          }
+        }
+      } finally {
+        await backend.dispose();
+      }
+      expect(sha256Hex(out.takeBytes()), sha256Hex(versionA));
+    }, timeout: t(60));
+
+    test('d a stream cancelled after part 1 frees the lease: a second instance '
+        'moves the object', () async {
+      final name = _name('p27_gap_cancel');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', versionA);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        for (final release in hold) {
+          await release();
+        }
+        await for (final _ in backend.readStream('big')) {
+          break;
+        }
+      } finally {
+        await backend.dispose();
+      }
+      final second = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await second.exists('__probe__'), isFalse);
+        await waitForOldStoreDrained(name, second);
+        expect(sha256Hex(await second.read('big')), sha256Hex(versionA));
+      } finally {
+        await second.dispose();
+      }
+    }, timeout: t(60));
+
+    test('b a copy whose object is replaced between its parts ends with '
+        'ObjectNotFoundError, and writes no destination', () async {
+      final name = _name('p27_gap_copy');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', versionA);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      Object? error;
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        for (final release in hold) {
+          await release();
+        }
+        debugBeforeCopyLease = () async {
+          debugBeforeCopyLease = null;
+          await replaceRaw(name);
+        };
+        try {
+          await backend.copy('big', 'dst');
+        } catch (caught) {
+          error = caught;
+        }
+      } finally {
+        debugBeforeCopyLease = null;
+        await backend.dispose();
+      }
+      expect(error, isA<ObjectNotFoundError>());
+      expect(await rawAllKeys(name, 'files'), isNotEmpty);
+    }, timeout: t(60));
+  });
+
+  group('P27: a value is a copy, and the 512-chunk object is read whole', () {
+    test('e bodyOf returns bytes that do not share the browser buffer', () async {
+      final name = _name('p27_bodyof');
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'big', Uint8List.fromList([1, 2, 3, 4]));
+      final db = await _openDb(name);
+      try {
+        final tx = db.transaction('files'.toJS, 'readonly');
+        final raw = await _replyOf(tx.objectStore('files').get('big__g0__c0'.toJS));
+        final first = bodyOf('big', raw!);
+        first[0] = 99;
+        final again = bodyOf('big', raw);
+        expect(again, [1, 2, 3, 4]);
+      } finally {
+        db.close();
+      }
+    }, timeout: t(30));
+
+    test('f the 512-chunk object reads whole by readStream while the drain runs', () async {
+      final name = _name('p27_512_drain');
+      await makeOldStore(name);
+      final bytes = Uint8List(512 * 64 * 1024);
+      for (var i = 0; i < bytes.length; i++) {
+        bytes[i] = i % 251;
+      }
+      await plantOldChunkedObject(name, 'big', bytes);
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        final drain = IndexedDbBackend(databaseName: name);
+        final drained = () async {
+          expect(await drain.exists('__probe__'), isFalse);
+          await indexedDbBackendSettled(drain);
+          await drain.dispose();
+        }();
+        final out = BytesBuilder(copy: false);
+        await for (final piece in backend.readStream('big')) {
+          out.add(piece);
+        }
+        await drained;
+        expect(sha256Hex(out.takeBytes()), sha256Hex(bytes));
+      } finally {
         await backend.dispose();
       }
     }, timeout: t(60));
@@ -2705,8 +2991,12 @@ final class _NullLockHost implements OldObjectsHost {
   ) async => _write();
 
   @override
-  Future<Uint8List> readParts(String key, String token, int partCount) async =>
-      _write();
+  Future<({int size, int crc})> readParts(
+    String key,
+    String token,
+    int partCount,
+    void Function(int length) onPart,
+  ) async => _write();
 
   @override
   Future<void> sweepGeneration(String key, String generation) async => _write();
