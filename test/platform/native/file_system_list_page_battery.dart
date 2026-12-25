@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -39,6 +40,110 @@ void registerFileSystemListPageTests({bool windowsStyle = false}) {
 }
 
 void _listPageTests() {
+  group('a listing beside a change of the object it reads', () {
+    late VolatileFileSystem disk;
+    late FileSystemBackend backend;
+
+    setUp(() async {
+      disk = VolatileFileSystem(windowsStyle: _windows);
+      backend = fileSystemBackendWithSeams(_storeArg, os: disk);
+      for (final key in ['a', 'k', 'z']) {
+        await backend.write(
+          key,
+          bytes('old-$key'),
+          const WriteOptions(metadata: {'v': '1'}),
+        );
+      }
+    });
+
+    /// Replaces the sidecar of `k` at each stat of it, so the listing's own
+    /// read of the pair gives up, and runs [then] before the read of `k` under
+    /// its stripe.
+    Future<void> contend(Future<void> Function() then) async {
+      final sidecar = '$_store/k$sidecarSuffix';
+      // The sidecar of `a` describes another body, so its time is read.
+      final weak = await disk.readFile('$_store/a$sidecarSuffix');
+      await disk.writeFile(sidecar, weak);
+      var rounds = 0;
+      late Future<void> Function(String path) step;
+      step = (path) async {
+        disk.beforeStat = step;
+        if (path == sidecar) {
+          rounds++;
+          await disk.writeFile(
+            sidecar,
+            Uint8List.fromList([...weak, for (var i = 0; i < rounds; i++) 32]),
+          );
+        } else if (path == '$_store/k' && rounds >= 3) {
+          disk.beforeStat = null;
+          await then();
+        }
+      };
+      disk.beforeStat = step;
+    }
+
+    Future<List<ObjectEntry>> listed(String how) async => how == 'listPage'
+        ? (await backend.listPage('', limit: 9, withInfo: true)).entries
+        : await backend.walk('', withInfo: true).toList();
+
+    for (final how in ['listPage', 'walk']) {
+      test('$how leaves out an object that goes before it is read under its '
+          'lock', () async {
+        var ran = false;
+        await contend(() async {
+          ran = true;
+          await disk.deleteFile('$_store/k');
+          await disk.deleteFile('$_store/k$sidecarSuffix');
+        });
+        final entries = await listed(how);
+        expect(ran, isTrue);
+        expect(entries.map((entry) => entry.key), ['a', 'z']);
+        expect(entries.map((entry) => entry.info), everyElement(isNotNull));
+      });
+
+      test('$how keeps the entry, with a null info, of an object that cannot '
+          'be read under its lock', () async {
+        await contend(
+          () async => disk.makeUnreadable('$_store/k$sidecarSuffix'),
+        );
+        final entries = await listed(how);
+        expect(entries.map((entry) => entry.key), ['a', 'k', 'z']);
+        expect(entries[1].info, isNull);
+        expect(entries[1].storedBytes, 5);
+        await expectLater(backend.head('k'), throwsA(isA<ReadError>()));
+      });
+
+      test('$how gives an object replaced before it is read under its lock as '
+          'one version', () async {
+        await contend(
+          () => disk.writeFile('$_store/k', bytes('a longer body')),
+        );
+        final entry = (await listed(how))[1];
+        expect(entry.key, 'k');
+        expect(entry.info!.size, 13);
+        expect(entry.storedBytes, 13);
+        expect(entry.lastModified, entry.info!.lastModified);
+      });
+
+      test('$how leaves out an object that is gone when its information cannot '
+          'be read', () async {
+        disk.makeUnreadable('$_store/a$sidecarSuffix');
+        // The bodies of a batch are stated in order before any sidecar is read.
+        late Future<void> Function(String path) step;
+        step = (path) async {
+          if (path != '$_store/z') {
+            disk.beforeStat = step;
+            return;
+          }
+          await disk.deleteFile('$_store/a');
+        };
+        disk.beforeStat = step;
+        final entries = await listed(how);
+        expect(entries.map((entry) => entry.key), ['k', 'z']);
+      });
+    }
+  });
+
   group('listing order on the filesystem', () {
     // Names that sit around `/` in plain order: `-`, `.`, `_` and digits
     // sort before it, letters and uppercase after, and non-ASCII names
