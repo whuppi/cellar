@@ -548,6 +548,33 @@ void registerVolatileFileSystemTests() {
       expect(names, {'[]', '[/d/a]'});
     });
 
+    test('a recursive deleteFolder removes each entry on its own: a state may '
+        'keep any of them, and one that lost the folder shows none', () async {
+      final fs = await diskWithFolder();
+      await fs.createFolder('/d/sub');
+      await writeDurable(fs, '/d/a', 'a');
+      await writeDurable(fs, '/d/b', 'b');
+      await writeDurable(fs, '/d/sub/c', 'c');
+      fs.settle();
+      final before = fs.mutations;
+      await fs.deleteFolder('/d', recursive: true);
+      expect(fs.mutations - before, 1);
+      expect(await files(fs), isEmpty);
+      expect(await fs.folderExists('/d'), isFalse);
+      expect(await describe(fs.crashStates()), {
+        '',
+        '/d/a=a',
+        '/d/b=b',
+        '/d/sub/c=c',
+        '/d/a=a /d/b=b',
+        '/d/a=a /d/sub/c=c',
+        '/d/b=b /d/sub/c=c',
+        '/d/a=a /d/b=b /d/sub/c=c',
+      });
+      await fs.flushFolder('/');
+      expect(await describe(fs.crashStates()), {''});
+    });
+
     test('crash states are independent copies', () async {
       final fs = await diskWithFolder();
       await fs.writeFile('/d/a', bytes('x'));

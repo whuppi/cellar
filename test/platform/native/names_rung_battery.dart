@@ -746,6 +746,132 @@ void _registerListingProof() {
   }
 }
 
+/// A store whose folder `Photos` lies in two folders: `Photos/kept` in the
+/// canonical `!photos`, and `Photos/IMG_1.JPG` in the old `Photos`, whose
+/// rename is refused, so it keeps its plain name.
+Future<List<_Old>> _writeTwoFolders(VolatileFileSystem disk) async {
+  final kept = '$_root/!photos/kept';
+  final plain = '$_root/Photos/IMG_1.JPG';
+  await disk.createFolder('$_root/!photos');
+  await disk.createFolder('$_root/Photos');
+  await _put(disk, kept, 'kept', {'k': '1'});
+  await _put(disk, plain, 'plain', {'n': '1'});
+  disk
+    ..settle()
+    ..refuseRename(plain, _refusalOf(plain));
+  return [
+    (key: 'Photos/kept', path: kept, body: 'kept', metadata: {'k': '1'}),
+    (key: 'Photos/IMG_1.JPG', path: plain, body: 'plain', metadata: {'n': '1'}),
+  ];
+}
+
+/// A prefix delete of a folder that lies in two folders on the disk takes the
+/// objects of both: one left behind would be listed again at the next open,
+/// which renames it.
+void _registerDeleteOverTwoFolders() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    for (final prefix in ['Photos/', '']) {
+      test('deletePrefix("$prefix") of a folder in two folders on a $volume '
+          'disk leaves no file, and no key at the next open', () async {
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
+        final old = await _writeTwoFolders(disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+        expect(
+          [for (final info in await listAll(backend, '')) info.key]..sort(),
+          [for (final object in old) object.key]..sort(),
+        );
+        await backend.deletePrefix(prefix);
+        await backend.dispose();
+        expect(await _filesUnder(disk, '$_root/Photos'), isEmpty);
+        expect(await _filesUnder(disk, '$_root/!photos'), isEmpty);
+        disk.allowRename('$_root/Photos/IMG_1.JPG');
+        final next = fileSystemBackendWithSeams(_rootArg, os: disk);
+        addTearDown(next.dispose);
+        expect(await listAll(next, ''), isEmpty);
+      });
+    }
+
+    test('a deletePrefix that returned stays done after a power cut, for a '
+        'folder in two folders on a $volume disk', () async {
+      final disk = VolatileFileSystem(foldsCase: folds, windowsStyle: _windows);
+      await _writeTwoFolders(disk);
+      final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+      await listAll(backend, '');
+      disk.settle();
+      await backend.deletePrefix('Photos/');
+      for (final state in disk.crashStates()) {
+        final fresh = fileSystemBackendWithSeams(_rootArg, os: state);
+        expect(await listAll(fresh, ''), isEmpty);
+        await fresh.dispose();
+      }
+    });
+
+    test('a power cut during deletePrefix of a folder in two folders on a '
+        '$volume disk leaves each object whole or gone', () async {
+      Future<(VolatileFileSystem, FileSystemBackend, List<_Old>)> open() async {
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
+        final old = await _writeTwoFolders(disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+        await listAll(backend, '');
+        disk.settle();
+        return (disk, backend, old);
+      }
+
+      Future<void> check(
+        VolatileFileSystem state,
+        List<_Old> old,
+        String at, {
+        required bool returned,
+      }) async {
+        final fresh = fileSystemBackendWithSeams(_rootArg, os: state);
+        final listed = {
+          for (final info in await listAll(fresh, '')) info.key: info,
+        };
+        for (final object in old) {
+          final info = listed.remove(object.key);
+          if (info == null) continue;
+          expect(returned, isFalse, reason: '${object.key} is back, $at');
+          expect(
+            info.metadata,
+            object.metadata,
+            reason: '${object.key} lost its metadata, $at',
+          );
+          expect(await fresh.read(object.key), _bytes(object.body));
+        }
+        expect(listed, isEmpty, reason: 'keys nobody wrote, $at');
+        await fresh.dispose();
+      }
+
+      final (probe, probed, old) = await open();
+      final before = probe.mutations;
+      await probed.deletePrefix('Photos/');
+      final points = probe.mutations - before;
+      expect(points, greaterThan(0));
+      for (final state in probe.crashStates()) {
+        await check(state, old, 'after the call', returned: true);
+      }
+      for (var kill = 1; kill <= points; kill++) {
+        final (disk, backend, _) = await open();
+        disk.failAt(kill);
+        await expectLater(
+          backend.deletePrefix('Photos/'),
+          throwsA(isA<SimulatedCrash>()),
+        );
+        for (final state in disk.crashStates()) {
+          await check(state, old, 'at mutation $kill', returned: false);
+        }
+      }
+    });
+  }
+}
+
 /// Every rename refused as full from the k-th on, for every k of the open.
 void _registerFullFrom() {
   for (final folds in [true, false]) {
@@ -1449,6 +1575,7 @@ void _namesRungTests() {
   _registerDroppedDots();
   _registerListingProof();
   _registerNotice();
+  _registerDeleteOverTwoFolders();
   _registerFullFrom();
   _registerGuardThroughBackend();
   _registerTwoBackends();

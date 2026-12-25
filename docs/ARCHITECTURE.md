@@ -757,14 +757,21 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   are still there. Each is gone whole, never corrupt. Only `strict`
   promises a returned write survives, and only on the operating systems
   where a flush reaches the media.
-- Apple documents `F_BARRIERFSYNC` by one line in the kernel header
-  (`fsync + issue barrier to drive`). The promise that a rename cannot reach
-  the disk before the data it names rests on that line and on the
-  behavior of the disk, which no test here can observe.
+- Apple documents `F_BARRIERFSYNC` in `man 2 fcntl`: what was flushed with
+  `fsync` before it is "guaranteed to be persisted before any other I/O that
+  would follow the barrier". Its developer page "Reducing disk writes" advises
+  the barrier for an app that needs data persisted "before subsequent
+  operations can proceed". The promise that a rename cannot reach the disk
+  before the data it names rests on these and on the behavior of the disk,
+  which no test here can observe.
 - On a filesystem that has no barrier command (FAT, a network share),
-  `relaxed` on Apple platforms is a plain `fsync` there: the call after a
-  failed `F_BARRIERFSYNC` is made on any failure, whatever the error
-  number. A plain `fsync` orders nothing in the disk's cache.
+  `relaxed` on Apple platforms is a plain `fsync` there: the call is made
+  when `F_BARRIERFSYNC` fails with an error number that says it is not
+  supported (`barrierUnsupportedErrnos`). Any other failure fails the flush.
+  A plain `fsync` orders nothing in the disk's cache.
+- `F_FULLFSYNC` exists on HFS, FAT, UDF and APFS alone (`man 2 fcntl`). Where
+  the system refuses it, the full flush of a prefix delete and of the sweep
+  is a flush at the bucket's level at `relaxed`, and fails at `strict`.
 - `strict` fails rather than promise what the disk cannot do: a failed
   `F_FULLFSYNC` fails the flush, and the message says the disk could not
   make the write durable to the `strict` level and names the path.
@@ -847,7 +854,30 @@ its sidecar would be an object that lost its metadata, so the body goes
 first. `deletePrefix` removes the loose files it finds in two phases, every
 body and then every sidecar, with one flush of each folder after each
 phase, so the cost is two flushes per folder however many objects it
-removes. A prefix that ends with `/` removes a folder in one step.
+removes. A folder that the prefix covers whole goes in one rename into
+`.cellar/trash`. When all such folders are there, one flush of the trash and of
+the folders that held them makes the renames durable, in full at both levels
+(`StoreFlush.foldersInFull`), and only then are they deleted: one full flush per
+call, however many folders it takes. A power cut leaves each folder with every
+object whole, or removes it. The sweep removes what a cut leaves in the trash,
+after a full flush of its own, since a delete that was killed may not have
+flushed its rename. Two cases take a folder's files one by one, in the two
+phases above: a rename the system refuses (Windows, while a file in the folder
+is open), and a store that still holds names an earlier build wrote, whose
+folder can lie in two folders on the disk.
+
+What keeps a sidecar's removal from reaching the disk before its body's, in
+`delete`, for loose files and in those two cases:
+
+| System | Call between the two removals |
+|---|---|
+| Linux, Android | `fsync` of the folder, at both levels |
+| macOS, iOS | `fcntl` on the folder: `F_BARRIERFSYNC` at `relaxed`, `F_FULLFSYNC` at `strict` |
+| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused, the file is deleted directly, with no write-through |
+| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds: a power cut can leave an object without its metadata, or leave a deleted folder in place |
+
+Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
+`test/platform/native/names_rung_battery.dart`.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
@@ -1258,7 +1288,7 @@ sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
 
 A fifth name belongs to cellar on the filesystem: the folder `.cellar` at the
 root of a bucket, which holds the lock files and the clock (**The commit
-lock**), the volumes, their trash and staging, and the handles of
+lock**), the volumes, their staging, the trash, and the handles of
 `materialize`. No key can lie in it, for the same reason, and no walk, listing,
 count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
 and its files in place. Held by
