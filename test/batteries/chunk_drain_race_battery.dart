@@ -689,4 +689,18 @@ final class DamagedKey extends ForwardingBackend {
     if (copy.isNotEmpty) copy[0] ^= 0xFF;
     return inner.write(key, copy, options);
   }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    if (key != _damaged) return inner.writeStream(key, byteStream, options);
+    final bytes = <int>[];
+    await for (final piece in byteStream) {
+      bytes.addAll(piece);
+    }
+    return write(key, Uint8List.fromList(bytes), options);
+  }
 }

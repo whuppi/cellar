@@ -137,6 +137,14 @@ final class VerifyingStore extends ForwardingBackend {
     if (key == _key) throw CorruptedObjectError(key, cause: 'a bad checksum');
     return inner.read(key);
   }
+
+  @override
+  Stream<List<int>> readStream(String key) {
+    if (key == _key) {
+      return Stream.error(CorruptedObjectError(key, cause: 'a bad checksum'));
+    }
+    return inner.readStream(key);
+  }
 }
 
 /// A store whose heads of objects date from [_at], as the old layer reads
