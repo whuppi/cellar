@@ -2478,10 +2478,48 @@ cellar keeps nothing outside the store, so it cannot tell an older, once-valid c
 
 When a cellar with encryption opens, for every suite given to it; a failure throws `StateError` naming the suite, before any object is read or written.
 
-1. **Behaviour, every suite.** Seal 33 bytes with 5 bytes of associated data: 49 bytes come back, and the first 33 differ from the plaintext; they open to the input; sealing twice gives the same bytes. The result does not open, with `SealAuthenticationError`, after one bit is flipped in each byte of the nonce in turn, in each of the 16 tag bytes, in a ciphertext byte, or in the associated data; nor under a key that differs in any one byte, each of the 32 in turn. Inputs of 0 and 15 bytes to `open` are refused with `SealAuthenticationError`. An empty plaintext with empty associated data seals to 16 bytes, opens, and does not open with one bit flipped or under another nonce.
+1. **Behaviour, every suite.** Seal 33 bytes with 5 bytes of associated data: 49 bytes come back, and the first 33 differ from the plaintext; they open to the input; sealing twice gives the same bytes. The result does not open, with `SealAuthenticationError`, after one bit is flipped in each byte of the nonce in turn, in each of the 16 tag bytes, in a ciphertext byte, or in the associated data; nor under a key that differs in any one byte, each of the 32 in turn. Inputs of 0 and 15 bytes to `open` are refused with `SealAuthenticationError`. An empty plaintext with empty associated data seals to 16 bytes, opens, and does not open with one bit flipped or under another nonce. This step cannot see where a suite puts its tag: for suites 1 to 3 the known answers hold the order "ciphertext, then tag", and for an application's own suite a sealed chunk is the suite's output, exactly 16 bytes longer than its plaintext and opened by the same suite, whose inner layout is the suite's own.
 2. **The key is copied.** Import a key, overwrite the caller's list with zeros, seal: the result equals the one made before the overwrite.
 3. **Known answers, suites 1 to 3.** Suite 1: test cases 13 (an empty message) and 16 of McGrew and Viega, "The Galois/Counter Mode of Operation"; suite 2: RFC 8439, section 2.8.2; suite 3: draft-irtf-cfrg-xchacha-03, appendix A.3.1; and for each, one full 4 KiB chunk of the vector file by its SHA-256.
 4. **The hash, once.** RFC 4231, test case 2; and RFC 5869, test case 1 (the first 32 bytes of its output), for the object's schedule.
+
+The bytes of these vectors are copied from the documents and checked by the vector script.
+
+#### 18. Test vectors
+
+Three files, written by `tool/seal_vectors.py` and checked by the Dart code under test; the two share no code. The script uses Python's `hmac` and `hashlib`, the `cryptography` package for suites 1 and 2, and PyNaCl's `crypto_aead_xchacha20poly1305_ietf_encrypt` for suite 3. It also writes the same three texts as Dart strings, `test/vectors/seal_1.dart`, for a browser and a phone, where a test cannot open a file.
+
+**`test/vectors/seal_1.json`.**
+
+| Input | Value |
+|---|---|
+| `D`; header salt; `e` | `00 01 … 1F`; `A0 A1 … AF`; 12 |
+| plaintext | byte `j` is `j mod 251` |
+| `N` | 0, 1, 4095, 4096, 4097, 8192, and 1,052,673 (257 chunks and one byte) |
+| at `e` = 16 | `N` of 65,535, 65,536 and 65,537 |
+| wrapping key; id; grant salt | `40 41 … 5F`; `k1`; `C0 C1 … DF` |
+| place | bucket `photos`, key `user/u1/a.jpg` |
+| a second object | the same with header salt `50 51 … 5F`, `N = 1` |
+| runs case A | `N = 8193`; run 1 at chunk 1 with salt `B0 … BF`; run 2 at chunk 2 with salt `E0 … EF` |
+| runs case B | `N = 8192`; run 1 at chunk 2, which is `n`, with salt `B0 … BF` |
+| runs case C | a table alone, with one start of 4,294,967,301 |
+| the longest entry | an entry alone: a 40-character id, the grant in suite 3 over a header of suite 1, a table of 32 runs |
+| nonce cases | counters 255; 256; 4,294,967,295; 4,294,967,296; 4,294,967,301; 1,099,511,627,777; each with `last` false and true, for lengths 12 and 24 |
+| end mark case | under the fixed `chunkKey_0`, at counter 4,294,967,301 |
+| frame cases | at `e` = 12: `L` of 0, 15, 16, 17, 32, 33, 4,128. At `e` of 12, 16 and 24: the `L` of `N = 2^48`, and that plus 1. `L` of 2^49 + 1 |
+
+For each of suites 1, 2 and 3 and each object case, in hex: the header; `prk`; the commitment; each chunk key; for each of the first three and the last chunks its nonce, its first 16 bytes, its tag and its SHA-256; the end mark; `L`; the SHA-256 of the whole body; the run table; the grant key; the grant's associated data; the grant; the seal entry's text; the seal id.
+
+**`test/vectors/seal_1_refusals.json`**: from the `N = 4097` case of suite 1 (`L` = 4,145), one stated change each. Each row gives the outcome of a whole read and of a range read of byte 0.
+
+- The body: cut to nothing; cut to 4,112 (the first chunk edge); cut to 4,128; chunk 1 removed with the true end mark kept (also 4,128 bytes); one byte removed from the last chunk; one byte added with `L` raised; one byte added with `L` unchanged; chunks 0 and 1 swapped; one bit of chunk 1 changed; one bit of the end mark changed; the end mark of the `N = 4096` case.
+- The header in the entry: `e` set to 13; the version set to 2; the version set to 2 and `e` to 99 (which must be `laterFormat`); a flag set; suite 9; one bit of the salt changed; one bit of the commitment changed.
+- The grant: the grant of the second object; flags `0x05`; layout 2 with a wrong length (which must be `laterFormat`); the id changed by one letter; one bit of the grant salt, of the sealed key and of its tag changed; the place changed to bucket `photo`.
+- Runs, from case A: a table added without bit 1; bit 1 without a table; a count of 0; a start of 0; equal starts; falling starts; 33 runs; a start above `n`; two equal salts; one salt bit changed; the end mark sealed under `chunkKey_0`; chunk 2 sealed under run 1's key.
+- Names: `cellar.enc.later` added; `cellar.enc.hint` added; `cellar.enc.hint.x` added (which must pass); base64url text with a non-zero unused bit.
+- For the layer's battery: a plain body whose record has only `cellar.enc.hint.x`, in a `required` bucket (`PlainObjectError`) and in a `byDefault` bucket (reads as plain); a plain body whose record has `cellar.enc.later`, in both (`laterFormat`); a streamed read whose object is replaced after its second chunk (an error, never a mix).
+
+**`test/vectors/seal_1_resumes.json`**: the writer's rule 3 as rows of (old table, new start, new salt, resulting table): `[(5, A)]`, 5, `B` gives `[(5, B)]`; `[(10, A)]`, 8, `B` gives `[(8, B)]`; `[(3, A), (10, B)]`, 10, `C` gives `[(3, A), (10, C)]`; the same at 3 gives `[(3, C)]`; a new start of 0 is "a new write"; a 33rd entry is "a new write". 2.0.0 has no writer of tables: the rule's code is in the test that reads this file, and the later writer must pass the same rows.
 
 ---
 
