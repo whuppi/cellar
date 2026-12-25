@@ -132,6 +132,8 @@ void registerNativeBatteries() {
   // ── The contract, over every pure backend ──
   runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
   runRevLaw('InMemoryBackend', InMemoryBackend.new);
+  runMoveRewritingBattery('InMemoryBackend', InMemoryBackend.new);
+  runCellarNamesStampBattery('InMemoryBackend', InMemoryBackend.new);
   runRevLaw('PartStoreBackend', () => partStoreBackend(partSize: 1024));
   runRevLaw(
     'FileSystemBackend',
