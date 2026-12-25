@@ -1035,7 +1035,7 @@ Future<void> _runShape({
     );
   } else {
     for (final entry in _volumeFiles.entries) {
-      final file = File('${incarnations.single.path}/${entry.key}');
+      final file = File('${incarnations.single.path}/data/${entry.key}');
       if (!file.existsSync() ||
           !_sameBytes(file.readAsBytesSync(), entry.value)) {
         failures.add('$label: volume file ${entry.key} changed under 1.0.0');

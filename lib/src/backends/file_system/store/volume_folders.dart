@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
+import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show nameOf, parentOf;
@@ -80,7 +81,11 @@ final class FileSystemVolumes implements VolumeHost {
 /// no object operation looks: `volumes/<key>/.v<16 hex>/`. The `.v…` folder
 /// is the volume's incarnation; its name is made once, when the volume comes
 /// into being, and a delete removes the folder, so an engine still open on
-/// it can never touch the volume a later `create` makes. Every change of the
+/// it can never touch the volume a later `create` makes. The engine gets the
+/// folder `data` inside it. A folder is a volume by the file `made` that cellar
+/// writes last in it, never by its name alone: an engine that makes its old
+/// path again makes a folder with no `made`, which is nobody's volume. It is
+/// listed nowhere, blocks nothing, and the sweep at open removes it. Every change of the
 /// volume space of a bucket holds one lock file, `locks/10`, for its whole
 /// length: volume changes are rare, and one lock makes the key's folders,
 /// which other keys share, safe to remove.
@@ -104,10 +109,6 @@ final class VolumeFolders {
   final StoreOpening _opening;
   final Owners _owners;
   final StorePaths _paths;
-
-  /// The name of an incarnation folder: `.v` and 16 lower-case hex digits. A
-  /// key's name never starts with a dot, so no key's folder is one.
-  static final RegExp _incarnationName = RegExp(r'^\.v[0-9a-f]{16}$');
 
   /// The folder of the key's incarnations: every volume change of the key
   /// happens in it.
@@ -169,12 +170,19 @@ final class VolumeFolders {
   /// key has none. More than one exists only where file locks do not: the
   /// first by name is the volume, and the others are left as they are.
   Future<String?> _incarnationOf(String key) async {
-    final names = await _incarnationsOf(key);
-    return names.isEmpty ? null : names.first;
+    for (final wrapper in await _wrappersOf(key)) {
+      if (await _isVolume(wrapper)) return wrapper;
+    }
+    return null;
   }
 
-  /// The paths of every incarnation of [key], sorted by name.
-  Future<List<String>> _incarnationsOf(String key) async {
+  /// Whether the folder [wrapper], named as an incarnation, is one.
+  Future<bool> _isVolume(String wrapper) =>
+      _context.os.fileExists(StorePaths.volumeMarkerOf(wrapper));
+
+  /// The paths of every folder of [key] that is named as an incarnation, with
+  /// a marker or not, sorted by name.
+  Future<List<String>> _wrappersOf(String key) async {
     final folder = folderOf(key);
     final names = <String>[];
     try {
@@ -183,7 +191,9 @@ final class VolumeFolders {
         recursive: false,
       )) {
         final name = nameOf(entry.path);
-        if (!entry.isFile && _incarnationName.hasMatch(name)) names.add(name);
+        if (!entry.isFile && StorePaths.isVolumeWrapperName(name)) {
+          names.add(name);
+        }
       }
     } on FileSystemException catch (error, stack) {
       if (!await _context.os.folderExists(folder)) return const [];
@@ -200,16 +210,52 @@ final class VolumeFolders {
       await _backup.ensure();
       return _underVolumeLock((change) async {
         final existing = await _incarnationOf(key);
-        if (existing != null) return existing;
+        if (existing != null) {
+          await _ensureData(change, existing);
+          return existing;
+        }
         final fresh = '${folderOf(key)}/.v${Owners.randomName()}';
         await _opening.ensureFormatMark(held: change);
-        await change.os.createFolder(fresh);
-        await _flusher.chain(fresh);
+        await _makeVolume(change, fresh);
         await _clock.count(change);
-        return fresh;
+        // With no file locks another instance may have made one meanwhile: both
+        // answer the first by name, when each made its own before the other
+        // looks here.
+        return await _incarnationOf(key) ?? fresh;
       });
     });
-    return VolumeDirectory(key: key, path: _context.os.systemPath(path));
+    return VolumeDirectory(
+      key: key,
+      path: _context.os.systemPath(StorePaths.volumeDataOf(path)),
+    );
+  }
+
+  /// Makes the volume folder [wrapper]: the engine's folder, then the marker,
+  /// the last name made, then one flush of both and of the names above them. A
+  /// cut before the marker leaves a folder that is no volume.
+  Future<void> _makeVolume(MayChange change, String wrapper) async {
+    final data = StorePaths.volumeDataOf(wrapper);
+    final marker = StorePaths.volumeMarkerOf(wrapper);
+    await change.os.createFolder(data);
+    await change.os.writeFile(marker, _markerBytes);
+    await _context.os.flush(
+      files: [marker],
+      folders: _flusher.chainOf(data),
+      level: _context.durability,
+    );
+  }
+
+  /// What `made` holds. It is never read by this build.
+  static final Uint8List _markerBytes = Uint8List.fromList(const [0x31, 0x0a]);
+
+  /// Makes the engine's folder of the volume [wrapper] again when it is gone:
+  /// an engine that removes the folder it was given has emptied its volume, and
+  /// a power cut may keep the marker's name without the folder's.
+  Future<void> _ensureData(MayChange change, String wrapper) async {
+    final data = StorePaths.volumeDataOf(wrapper);
+    if (await _context.os.folderExists(data)) return;
+    await change.os.createFolder(data);
+    await _flusher.chain(data);
   }
 
   /// The keys of the volumes under [prefix], sorted.
@@ -242,9 +288,9 @@ final class VolumeFolders {
         }
         for (final entry in folders) {
           final name = nameOf(entry.path);
-          if (_incarnationName.hasMatch(name)) {
+          if (StorePaths.isVolumeWrapperName(name)) {
             final key = names.isEmpty ? null : fsnames.keyOf(names);
-            if (key != null) found.add(key);
+            if (key != null && await _isVolume(entry.path)) found.add(key);
           } else {
             await walk(entry.path, [...names, name]);
           }
@@ -270,16 +316,17 @@ final class VolumeFolders {
     });
   }
 
-  /// The bytes of the files under [folder]; 0 when it is gone by the time it
-  /// is listed.
+  /// The bytes of the files of the volume [folder] without its marker; 0 when
+  /// it is gone by the time it is listed.
   Future<int> _sizeOfTree(String folder) async {
+    final marker = StorePaths.volumeMarkerOf(folder);
     var total = 0;
     try {
       await for (final entry in _context.os.listFolder(
         folder,
         recursive: true,
       )) {
-        if (entry.isFile) {
+        if (entry.isFile && entry.path != marker) {
           total += (await _context.os.statFile(entry.path))?.size ?? 0;
         }
       }
@@ -291,7 +338,10 @@ final class VolumeFolders {
   }
 
   /// Deletes the volume at [key]: one rename to the trash under the volume
-  /// lock, and the removal of the tree with no lock held.
+  /// lock, and the removal of the tree with no lock held. A folder of the key
+  /// that is no volume goes with it where it can: an engine that holds a file
+  /// open in one does not refuse the delete, which has nothing to do with it,
+  /// and the sweep at open removes the folder.
   Future<void> delete(String key) async {
     _context.checkNotDisposed();
     keys.validateKey(key);
@@ -300,8 +350,22 @@ final class VolumeFolders {
       await _opening.writing(
         key,
         () => _underVolumeLock(ifAbsent: () {}, (change) async {
-          for (final incarnation in await _incarnationsOf(key)) {
-            trashed.add(await _trashIncarnation(change, key, incarnation));
+          final unmarked = <String>[];
+          for (final wrapper in await _wrappersOf(key)) {
+            if (await _isVolume(wrapper)) {
+              trashed.add(await _trashIncarnation(change, key, wrapper));
+            } else {
+              unmarked.add(wrapper);
+            }
+          }
+          for (final wrapper in unmarked) {
+            try {
+              trashed.add(await _trashIncarnation(change, key, wrapper));
+            } on VolumeInUseError {
+              // Left for the sweep at open.
+            } on FileSystemException {
+              // Left for the sweep at open.
+            }
           }
           if (trashed.isNotEmpty) await _clock.count(change);
         }),
@@ -454,6 +518,9 @@ final class VolumeFolders {
           throw ObjectNotFoundError(key);
         }
         throw VolumeInUseError([key]);
+      }
+      if (!await _isVolume(staging)) {
+        throw FileSystemException('The copy holds no volume marker', staging);
       }
       await dest._context.os.flush(
         files: copied,

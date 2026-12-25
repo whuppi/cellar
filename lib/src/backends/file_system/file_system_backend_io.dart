@@ -457,7 +457,10 @@ final class FileSystemBackend
   /// It also empties the folders where a delete of a volume and a copy of one
   /// work, which hold only what a crash left, and the handle folders: the trash
   /// at once, and a staging folder or a handle folder by the rule of the write
-  /// temps.
+  /// temps. A folder named as a volume that holds no marker goes at the opening,
+  /// under the volume lock, and never here, except on a store with no locks,
+  /// where it goes here once nothing in it changed for 24 hours before
+  /// [deletionNow].
   ///
   /// A failure is a [WriteError] with an empty key: no object is the cause.
   @override

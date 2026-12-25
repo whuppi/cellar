@@ -27,8 +27,21 @@ import 'package:cellar/src/contract/volume.dart';
 /// filesystem the engine writes into files that are gone when it closes, and a
 /// volume copied while the engine wrote may be damaged. After a delete it
 /// writes into files that are gone when it closes. A volume created later under
-/// the old key is never touched by it. A move within one IndexedDB bucket changes only the volume's key, so the
-/// engine stays on the volume.
+/// the old key is never touched by it, and a folder it makes again at its old
+/// path is not a volume. A move within one IndexedDB bucket changes only the
+/// volume's key, so the engine stays on the volume.
+///
+/// On the filesystem the path [create] answers is a folder `data` that cellar
+/// made inside the volume. Use the path you are given; do not keep it across a
+/// move, and do not make it yourself. A folder that an engine makes again at an
+/// old path is not a volume, and cellar removes it later. On Windows an engine
+/// that cannot open a path of more than 260 characters needs a short key: under
+/// a typical application folder about 140 characters of key fit, a guide and
+/// not a promise. Cellar's own calls have no such limit.
+///
+/// On IndexedDB an engine that opens a volume again after it was deleted, or
+/// moved to another bucket, can make its database or folder again, empty.
+/// Cellar never takes it for a volume, and does not remove it.
 ///
 /// [StorageBackend]: package:cellar/src/contract/storage_backend.dart
 abstract interface class VolumeHost {

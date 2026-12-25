@@ -2705,9 +2705,11 @@ file the engine creates by its old path fails. After a move to another
 filesystem the engine writes into files that are gone when it closes, and a
 volume copied while the engine wrote may be damaged. After a delete it writes
 into files that are gone when it closes. A volume created later under the old
-key is never touched by it. What carries that last promise is the folder's name:
-each volume, and each move, gets a new random one, so cellar never makes the old
-name again.
+key is never touched by it, and a folder it makes again at its old path is not a
+volume. Two things carry that last sentence. Each volume, and each move, gets a
+folder with a new random name, so cellar never makes the old name again. An
+engine can make it again, so a folder is a volume by the file `made` that cellar
+writes last in it, never by its name alone.
 
 **Fencing by incarnation.** Each time a volume comes into being it gets a
 random incarnation id (16 hex digits from `Random.secure()`), which is part of
@@ -2788,15 +2790,15 @@ The one place the two backends genuinely differ.
 
 | | Filesystem (native) | IndexedDB (web) |
 |---|---|---|
-| where a volume lives | `<bucket>/.cellar/volumes/<key>/.v<16 hex>/`, a folder where no key can lie (a key segment starts with a letter or a digit) | a database `{bucket db}__volume__{16 hex}`, registered as a `volumes/<key>` row of the `reserved` store |
-| `create(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder under the key, else create one and flush its folder chain. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
-| creates storage | the folder; the engine names its files in it | no — the engine creates the database |
-| `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
+| where a volume lives | `<bucket>/.cellar/volumes/<key>/.v<16 hex>/`, a folder where no key can lie (a key segment starts with a letter or a digit). It holds the file `made`, whose presence makes it a volume, and the folder `data`, whose path the engine gets | a database `{bucket db}__volume__{16 hex}`, registered as a `volumes/<key>` row of the `reserved` store |
+| `create(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder with a `made` under the key, and make its `data` again if the engine removed it; else create `data`, then `made`, flush both with their folder chain, and look again. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
+| creates storage | the folder `data`; the engine names its files in it | no — the engine creates the database |
+| `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed. The key's `.v…` folders with no `made` go after it, and one that cannot go is left for the sweep | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
 | `move` to another bucket | the same rename; across filesystems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
 | `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
-| `size` | the bytes of the files under the incarnation | a cursor walk over the records of the database, paid here and nowhere else |
-| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
+| `size` | the bytes of the files under the incarnation, without `made` | a cursor walk over the records of the database, paid here and nowhere else |
+| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone. A `.v…` folder with no `made`, from a create that was cut or an engine that made its old path again, goes at the open with the key folders it empties | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
 | time, commit count, stored-bytes report | none: a volume change is no object change | none: the registry writes count no commit |
 
 Rules that follow from the table:
@@ -2815,6 +2817,30 @@ Rules that follow from the table:
   filesystem keeps a file's contents in one store and its bookkeeping in
   another, and both are counted. Zero means the engine has not created the
   database yet.
+- **A folder with no marker is nobody's volume.** `keys`, `size`, `create`,
+  `copy` and `move` do not see it. The open's sweep looks for one with no lock,
+  and removes what it found under the volume lock, taken without waiting. Every
+  `create` holds that lock from its first folder to its flush, and a copy or a
+  move brings in only a folder that has its `made`, so under the lock such a
+  folder is no `create` in flight. A lock another instance holds, or an open file
+  on Windows, leaves the folder for a later open. Without file locks nothing
+  proves it, so the folder goes only in a sweep that was given a deletion time,
+  after 24 hours in which nothing in it changed. The opening has no such time.
+- **Without file locks two instances can create one key twice.** Each makes a
+  whole volume, then looks again and answers the first by name. They answer the
+  same one when each wrote its marker before the other looked. Otherwise the
+  instance that answered first can hold a path that every later call passes
+  over. Only a lock closes this, and the notice about missing locks says so.
+- **The key check counts the key, never the path.** `checkCreatable` allows 320
+  characters of key, whatever folder the bucket lies in. Cellar's own calls open
+  the longest path on Windows through the long form of `winApiPath`. An engine
+  that opens the plain path has the Windows limit of 260 characters: measured
+  under a temp folder of 53 characters, a key of 138 small letters is the longest
+  whose `app.db-journal` such an engine opens.
+- **On IndexedDB the registry row is the marker.** An engine that opens a volume
+  again after it was deleted, or moved to another bucket, can make its database
+  or folder again, empty. No row names it, so cellar never takes it for a volume,
+  and nothing removes it.
 - **A copy of a volume an engine is writing is not consistent.** Cellar cannot
   make it so. Close the engine, or use its own tool: SQLite's backup or
   `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint.
@@ -2854,10 +2880,12 @@ copy or a removal, a source that vanishes) and, on web, the "a copy in flight",
 "the sweep of tombstones" and "the schema" groups of
 `platform/web/volumes_battery.dart`.
 
-Held by `platform/native/file_system_volumes_battery.dart` (the fence, one
+Held by `platform/native/file_system_volume_marker_battery.dart` (what makes a
+folder a volume, an old path made again, the sweep of folders with no marker, two
+instances that create one key), `platform/native/file_system_volumes_battery.dart` (the fence, one
 incarnation under a race, that objects never see a volume, the operations and
 the copy net), `platform/native/file_system_volume_crash_battery.dart` (a kill or
-a power cut at every step of a delete, a move and a copy over the volatile
+a power cut at every step of a create, a delete, a move and a copy over the volatile
 disk), `platform/native/file_system_volume_bulk_battery.dart` (the bulk
 operations and the refusal), the "A stack over a backend with no volumes" group
 of `batteries/stack_battery.dart`, and `platform/web/volumes_battery.dart` in
