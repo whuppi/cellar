@@ -269,10 +269,14 @@ void runIndexedDbTwoInstancesBattery() {
         name: 'cellar_notice_${_databases++}',
         onNotice: (_) => throw StateError('the callback failed'),
       );
-      await throwing.open();
-      await throwing.write('k', Uint8List(10));
-      expect(await throwing.read('k'), Uint8List(10));
-      await throwing.dispose();
+      final heard = <Object>[];
+      await runZonedGuarded(() async {
+        await throwing.open();
+        await throwing.write('k', Uint8List(10));
+        expect(await throwing.read('k'), Uint8List(10));
+        await throwing.dispose();
+      }, (error, stack) => heard.add(error));
+      expect(heard, [isA<StateError>()]);
     });
 
     test(
