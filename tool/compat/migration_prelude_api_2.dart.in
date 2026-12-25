@@ -1,0 +1,31 @@
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+
+// The names the guide's snippets assume: the intro's bytes, photoBytes, coverBytes,
+// roots, cellar, myEncryptor and nativeLib, and the others the samples use.
+Uint8List get bytes => Uint8List(0);
+Uint8List get photoBytes => Uint8List(0);
+Uint8List get coverBytes => Uint8List(0);
+StorageRoots get roots => throw UnimplementedError();
+Cellar get cellar => throw UnimplementedError();
+ObjectEncryptor get myEncryptor => throw UnimplementedError();
+EncryptionKeyResolver get myResolver => throw UnimplementedError();
+void myNotice(String message) {}
+String get key => 'photos/a';
+int get limit => 1024;
+DateTime get modified => DateTime.now();
+Uint8List myDecrypt(
+  Uint8List chunkWithMac,
+  Object key,
+  Uint8List nonce,
+  int chunkIndex,
+) => chunkWithMac;
+
+class NativeLib {
+  void open(String path) {}
+  void load(String path) {}
+}
+
+NativeLib get nativeLib => throw UnimplementedError();
