@@ -10,6 +10,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
@@ -19,6 +20,7 @@ void runChangesBattery() {
   _scoping();
   _touches();
   _closing();
+  _failedCalls();
 }
 
 /// Test helper: construct + open an in-memory Cellar in one await.
@@ -489,4 +491,89 @@ void _closing() {
       await sub.cancel();
     });
   });
+}
+
+void _failedCalls() {
+  group('Cellar.changes after a call that fails', () {
+    test(
+      'a write that commits and then throws announces its key once',
+      () async {
+        final cellar = await _build(
+          backends: {'default': _LosesReplyOn(InMemoryBackend(), 'lost')},
+        );
+        final recorder = _Recorder(cellar);
+        await expectLater(
+          cellar.write('lost', Uint8List.fromList([1])),
+          throwsA(isA<WriteError>()),
+        );
+        expect(await recorder.drain(), ['default lost']);
+        await recorder.stop();
+        await cellar.dispose();
+      },
+    );
+
+    test('a write whose condition fails announces nothing', () async {
+      final cellar = await _build();
+      final recorder = _Recorder(cellar);
+      await expectLater(
+        cellar.write('k', Uint8List.fromList([1]), ifMatch: 'no-such-etag'),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+      expect(await recorder.drain(), isEmpty);
+      await recorder.stop();
+      await cellar.dispose();
+    });
+
+    test(
+      'a movePrefix that fails at its third key announces each side once',
+      () async {
+        final cellar = await _build(
+          backends: {
+            'one': InMemoryBackend(),
+            'two': FaultyBackend(InMemoryBackend())..failWriteAt(3),
+          },
+          defaultBucket: 'one',
+        );
+        for (final key in ['p/a', 'p/b', 'p/c']) {
+          await cellar.write(key, Uint8List.fromList([1]));
+        }
+        final recorder = _Recorder(cellar);
+        await expectLater(
+          cellar.movePrefix('p/', 'q/', bucket: 'one', toBucket: 'two'),
+          throwsA(isA<WriteError>()),
+        );
+        expect(await recorder.drain(), ['one p/*', 'two q/*']);
+        await recorder.stop();
+        await cellar.dispose();
+      },
+    );
+  });
+}
+
+/// A store that keeps every write of [_key], then fails its reply to the
+/// caller, as a store whose connection drops after the commit does.
+final class _LosesReplyOn extends ForwardingBackend {
+  _LosesReplyOn(super.inner, this._key);
+
+  final String _key;
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await inner.write(key, bytes, options);
+    if (key == _key) throw WriteError(key);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await inner.writeStream(key, byteStream, options);
+    if (key == _key) throw WriteError(key);
+  }
 }

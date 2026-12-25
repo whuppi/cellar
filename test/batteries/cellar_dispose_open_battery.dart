@@ -204,4 +204,58 @@ void runCellarDisposeOpenBattery() {
       );
     });
   });
+
+  group('Cellar.dispose waits for a pass that runs', () {
+    test(
+      'while dispose waits, isOpen is false and storedBytes throws',
+      () async {
+        final reached = Completer<void>();
+        final release = Completer<void>();
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        final cellar = Cellar.withBackends(
+          {'main': InMemoryBackend()},
+          defaultBucket: 'main',
+          lifecycles: {
+            'main': Lifecycle(
+              maxBytes: 4,
+              canEvict: (ObjectEntry entry) async {
+                if (!reached.isCompleted) reached.complete();
+                await release.future;
+                return true;
+              },
+            ),
+          },
+        );
+        await cellar.open();
+        await cellar.write('a', Uint8List.fromList([1, 2, 3, 4, 5]));
+
+        final pass = cellar.runLifecycle(bucket: 'main');
+        await reached.future.boundedStep(
+          const Duration(seconds: 5),
+          'the pass reaches canEvict',
+        );
+        final disposing = cellar.dispose();
+
+        expect(cellar.isOpen, isFalse);
+        await expectLater(cellar.storedBytes(), throwsA(isA<StateError>()));
+
+        release.complete();
+        await disposing.boundedStep(
+          const Duration(seconds: 5),
+          'dispose ends once the pass does',
+        );
+        await pass.then<void>((_) {}, onError: (Object _) {});
+      },
+    );
+
+    test('runLifecycle before open throws StateError', () async {
+      final cellar = Cellar.withBackends({
+        'main': InMemoryBackend(),
+      }, defaultBucket: 'main');
+      await expectLater(cellar.runLifecycle(), throwsA(isA<StateError>()));
+      await cellar.dispose();
+    });
+  });
 }
