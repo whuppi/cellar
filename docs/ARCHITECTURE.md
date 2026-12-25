@@ -441,6 +441,8 @@ assets/                       ← the README banner images
 
 A file imports only from its own folder and from the layers above it in this
 list, except that `cellar/` and `testing/` may use the backends and decorators.
+`encryption/` imports only `contract/` and `foundation/`, and no backend imports
+it: only the decorators, `cellar/` and `testing/` do.
 `test/guards/layout_guard_test.dart` holds it, with the other layout rules: where
 a platform may be read, where a system's symbols are looked up, that a file has
 at most 600 lines that are not doc lines.
@@ -2195,16 +2197,16 @@ version (`indexedDbSchemaVersion`).
 
 | Word | Meaning |
 |---|---|
-| sealed object | a **body** in the inner backend and one metadata entry of that object, the **seal entry** |
+| sealed object | a **body** in the inner backend and one metadata entry of that object, the **seal entry**. An object is sealed exactly when its record has the name `cellar.enc.seal` |
 | suite | one AEAD with a 256-bit key and a 16-byte tag, a `CipherSuite` |
-| data key `D` | 32 random bytes drawn by cellar for one write of one object |
-| wrapping key | a key the application supplies, by id, that seals data keys |
-| grant | `D` sealed under a wrapping key for one place |
-| place | a bucket name and a storage key, each as the exact UTF-8 bytes the encryption layer was given; the storage key includes any scope prefix |
-| run | the chunks of one object sealed by one process; a write that is never resumed has one run |
+| data key `D` | exactly 32 random bytes drawn by cellar for one write of one object |
+| wrapping key `W` | 32 uniformly random bytes that the application supplies, by id: never a password or a hash of one, and used for nothing but cellar's grants |
+| grant | `D` sealed for one place under a key derived from `W` |
+| place | a bucket name and a storage key, each as the exact UTF-8 bytes of the string the encryption layer was given, with no normalisation; the storage key includes any scope prefix |
+| run | the chunks of one object sealed under one chunk key; a write that is never resumed has one run |
 | `L`, `N`, `C`, `n` | the body's stored length; the plaintext length; the chunk size; the number of data chunks |
 
-`‖` joins bytes. `beK(x)` is `x` in `K` bits, big-endian. `HMAC(k, m)` is HMAC-SHA-256 from `package:crypto`. Text constants are ASCII with no terminator. `b64(x)` is base64url without padding. Random bytes come from `Random.secure()`.
+`‖` joins bytes. `beK(x)` is `x` in `K` bits, big-endian. `HMAC(k, m)` is HMAC-SHA-256 and `SHA-256` is SHA-256, both from `package:crypto`. Text constants are ASCII with no terminator. `b64(x)` is base64url without padding; a text whose unused last bits are not zero is refused, so that one value has one text. Each random byte is `Random.secure().nextInt(256)`; the error of a missing secure source is not caught, and there is no fallback. No length or counter is computed with a shift, `&` or `|`: compiled to JavaScript those work on 32 bits. That covers `be88`, `be64`, `be40` and the frame.
 
 #### 2. Constants
 
@@ -2212,20 +2214,18 @@ version (`indexedDbSchemaVersion`).
 |---|---|
 | mark | `63 6C 72 53` |
 | version | 1 |
-| header length; `head24` length | 56; 24 |
+| header length | 56 |
 | tag length | 16 |
-| data key, chunk key, commitment | 32 bytes each |
-| salt; run salt | 16 bytes each |
+| data key, wrapping key, chunk key, grant key, commitment, seal id, grant salt | 32 bytes each |
+| header salt; run salt | 16 bytes each |
 | chunk exponent `e` | 12 to 24; `C = 2^e`; the default is 16 |
-| least body | 72 bytes |
-| largest plaintext | 281,474,976,710,656 bytes (2^48) |
+| least body | 16 bytes |
+| largest plaintext; largest `L` a reader considers | 281,474,976,710,656 bytes (2^48); 2^49 |
 | most runs after the first | 32 |
-| commit label | `cellar seal 1 commit` (20 bytes) |
-| chunk label | `cellar seal 1 chunk` (19 bytes) |
-| grant label | `cellar seal 1 grant` (19 bytes) |
-| seal entry name | `cellar.enc.seal` |
-| family prefix; hint prefix | `cellar.enc.`; `cellar.enc.hint.` |
-| wrapping key id | 1 to 40 bytes, each of `A-Z a-z 0-9 . _ -` |
+| labels | `cellar seal 1 commit`, `cellar seal 1 chunk`, `cellar seal 1 run`, `cellar seal 1 wrap`, `cellar seal 1 grant`, `cellar seal 1 id` |
+| seal entry name; family prefix; hint prefix | `cellar.enc.seal`; `cellar.enc.`; `cellar.enc.hint.` |
+| wrapping key id | `^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$` |
+| hints carried | at most 8 names and 1,024 bytes of names and values together |
 
 #### 3. Suites
 
@@ -2237,17 +2237,17 @@ version (`indexedDbSchemaVersion`).
 | 128 to 255 | an application's own | 12 or 24 |
 | 0, 4 to 127 | not assigned; refused | |
 
-A suite returns the ciphertext followed by the 16-byte tag. A new AEAD is a new number; a new hash, key schedule or layout is a new version.
+A suite returns the ciphertext followed by the 16-byte tag. `importKey` copies the bytes it is given.
 
 #### 4. The header
 
-The first 56 bytes of the body, written once. `head24` is bytes 0 to 23.
+56 bytes, kept in the seal entry and nowhere else. `head8` is bytes 0 to 7.
 
 | Offset | Size | Field | Value |
 |---|---|---|---|
 | 0 | 4 | mark | the constant |
 | 4 | 1 | version | 1 |
-| 5 | 1 | suite | section 3 |
+| 5 | 1 | suite | the body's suite |
 | 6 | 1 | chunk exponent | `e` |
 | 7 | 1 | flags | 0; a reader refuses any set bit |
 | 8 | 16 | salt | random, new at every write |
@@ -2256,173 +2256,232 @@ The first 56 bytes of the body, written once. `head24` is bytes 0 to 23.
 #### 5. The key schedule
 
 ```
-commitment = HMAC(D, "cellar seal 1 commit" ‖ head24)                 message: 44 bytes
-chunkKey_0 = HMAC(D, "cellar seal 1 chunk"  ‖ head24)                 message: 43 bytes
-chunkKey_r = HMAC(D, "cellar seal 1 chunk"  ‖ head24 ‖ runSalt_r)     message: 59 bytes, r >= 1
+prk        = HMAC(salt, D)                                                  HKDF's first step (RFC 5869)
+commitment = HMAC(prk, "cellar seal 1 commit" ‖ head8 ‖ 0x01)
+chunkKey_0 = HMAC(prk, "cellar seal 1 chunk"  ‖ head8 ‖ 0x01)
+chunkKey_r = HMAC(prk, "cellar seal 1 run"    ‖ head8 ‖ be16(r) ‖ runSalt_r ‖ 0x01)      r >= 1
+
+grantKey   = HMAC(W,   "cellar seal 1 wrap"   ‖ suite byte ‖ grantSalt ‖ 0x01)           HKDF's second step, W as its key
+
+sealId     = SHA-256("cellar seal 1 id" ‖ commitment ‖ runs)        runs: the table's bytes, or nothing
 ```
 
-The three messages differ in length, so none equals another. Each is one block of HKDF-Expand with `D` as the key, less the counter byte; extraction is left out because `D` is uniform. The commitment commits to `D`: two data keys with one commitment for one `head24` would be a collision in HMAC-SHA-256. No two writes give the same commitment, and no later suite or version may weaken that.
+The first three derived values are HKDF-SHA-256 with both steps and one block of output. The labels differ at byte 14 or 15, so no two inputs are equal whatever their lengths. `r` is a run's position in the table, from 1. The scheme is key-committing: two data keys with one commitment for one header would need a collision in SHA-256. The seal id is computed, never stored, and never compared before the grant has opened and the commitment has matched. No two writes, and no two run tables, give the same seal id; no later suite or version may weaken that.
 
 #### 6. The body
 
 ```
-body = header ‖ chunk_0 ‖ … ‖ chunk_(n-1) ‖ endMark            n = ceil(N / C)
+body = chunk_0 ‖ … ‖ chunk_(n-1) ‖ endMark                      n = ceil(N / C)
 
 P_i = plaintext bytes [i*C, min((i+1)*C, N))        1 to C bytes; all but the last hold C
 
 nonce(counter, last) = Z ‖ be88(counter) ‖ (last ? 0x01 : 0x00)       Z: (nonce length - 12) zero bytes
 
-chunk_i = seal(key(i),     nonce(i, false), P_i,   associated data: empty)     |P_i| + 16 bytes
-endMark = seal(lastKey,    nonce(N, true),  empty, associated data: empty)     16 bytes
+chunk_i = seal(key(i),  nonce(i, false), P_i,   associated data: empty)     |P_i| + 16 bytes
+endMark = seal(lastKey, nonce(n, true),  empty, associated data: empty)     16 bytes
 ```
 
-`key(i)` is the chunk key of the last run whose start is at most `i`. `lastKey` is the chunk key of the last run in the table, or `chunkKey_0` when there is no table. Run 0 starts at chunk 0. A later run `r` starts at chunk `s_r`, with `0 < s_1 < s_2 < …`, and no start is above `n` when the object is complete. (The last run may hold no data chunk: a write resumed after its last full chunk seals only a short last chunk or the end mark. A write with no complete chunk stored is not resumed as a run; it starts again with a new data key.)
+`key(i)` is the chunk key of the last run whose start is at most `i`. `lastKey` is the chunk key of the last run in the table, or `chunkKey_0` with no table. Run 0 starts at chunk 0; a later run `r` starts at chunk `s_r`, with `0 < s_1 < s_2 < …` and no start above `n` in a complete object. The last run may hold no data chunk.
 
-`L = 56 + N + 16 * (n + 1)`. An empty object is 72 bytes. The counter of a data chunk is its index; the counter of the end mark is `N`. Runs change no byte of the body's layout.
+`L = N + 16 * (n + 1)`. An empty object is 16 bytes: the end mark at counter 0.
 
-**The rule a writer keeps:** one chunk key seals each counter at most once, and only from one process. A write that continues after a restart starts a new run at the first chunk that is not completely and durably stored, and stores the new run table before it seals a chunk. cellar 2.0.0 writes run 0 only.
+**The rules a writer keeps.** A reader accepts any well-formed table; these say which tables a writer may make.
+
+1. A chunk key seals each counter at most once, and only in the process that derived it. It seals at most one end mark, and nothing after it. A short last chunk also ends its run. A write that goes on after an end mark or a short last chunk was sealed starts a new run.
+2. The bytes of one sealing may be stored again; a plaintext is never sealed again under the same key. The sealed body is a stream that can be listened to once. A write that is tried again from its source draws a new `D` and a new header salt, and reuses no value of the failed write.
+3. A write that continues after a restart always draws a new run salt, 16 random bytes, also when no chunk was sealed since the last resume; a salt is never taken from a table that was read. It opens the last full chunk it keeps, under that chunk's run key; if the chunk does not open, it drops it and tries the one before. Its run starts after the last full chunk that opened. Every entry of the table whose start is at or after that chunk is removed; then the new entry is added. The grant is sealed again with the new table and stored durably before a chunk of the new run is sealed.
+4. A write whose table would pass 32 entries, or that has no full chunk stored, starts again with a new `D`.
+
+cellar 2.0.0 writes run 0 only, and reads any table.
 
 #### 7. The frame
 
-From `L` and `e`, with no byte read:
-
 ```
-if L < 72: refuse
-body = L - 72;  unit = C + 16
-n = ceil(body / unit)
+if L < 16 or L > 2^49: refuse
+body = L - 16;  unit = C + 16
+n = (body + unit - 1) ~/ unit                never a floating-point division
 if n > 0:  last = body - (n - 1) * unit;  if last < 17: refuse
 N = body - 16 * n
 if N > 2^48: refuse
-chunk i occupies body bytes [56 + i * unit, 56 + i * unit + (i < n - 1 ? unit : last))
+chunk i occupies body bytes [i * unit, i * unit + (i < n - 1 ? unit : last))
 the end mark occupies [L - 16, L)
 ```
 
-One `L` gives one `N` or a refusal. All of this arithmetic uses multiplication and whole division, never a shift: in a browser a Dart shift works on 32 bits.
+One `L` gives one `N` or a refusal. The frame is a claim of the store: `n` is proven by the end mark, and `N` by the last chunk and the end mark together.
 
 #### 8. The seal entry, the grant and the run table
 
-The object's metadata holds exactly one name of the family that is not a hint:
-
 ```
-cellar.enc.seal = "1." ‖ b64(head24) ‖ "." ‖ b64(grant) [ ‖ "." ‖ b64(runs) ]
+cellar.enc.seal = "1." ‖ b64(header) ‖ "." ‖ b64(grant) [ ‖ "." ‖ b64(runs) ]
 ```
 
-It matches `^1\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{87,155}(\.[A-Za-z0-9_-]{31,899})?$`. It is at most 205 bytes with its name when there is no run table.
+It matches `^1\.[A-Za-z0-9_-]{75}\.[A-Za-z0-9_-]{114,166}(\.[A-Za-z0-9_-]{31,899})?$`, and is at most 259 bytes with its name when there is no run table.
 
-**The grant.** `k` is the id's length, `w` the nonce length of the grant's suite.
+**The grant**, `k` being the id's length:
 
 | Offset | Size | Field | Value |
 |---|---|---|---|
 | 0 | 1 | grant layout | 1 |
 | 1 | 1 | flags | bit 0 set: the place is bound. Bit 1 set exactly when a run table follows. A reader refuses any other bit |
-| 2 | 1 | suite | the suite that sealed this grant |
+| 2 | 1 | suite | the suite that seals this grant |
 | 3 | 1 | id length | `k`, 1 to 40 |
 | 4 | `k` | id | the wrapping key's id |
-| 4 + k | `w` | nonce | random, new at every sealing of a grant |
-| 4 + k + w | 48 | sealed data key | below |
+| 4 + k | 32 | grant salt | random, new at every sealing of a grant |
+| 36 + k | 48 | sealed data key | below |
 
-The grant is `52 + k + w` bytes. `w` is 12 or 24, so a reader learns it from the length: `length - 52 - k`.
+The grant is `84 + k` bytes.
 
-**The run table**, present when bit 1 is set:
+**The run table**, present exactly when bit 1 is set:
 
 ```
-runs = be16(count) ‖ count × ( be40(s_r) ‖ runSalt_r )        count: 1 to 32
+runs = be16(count) ‖ count × ( be40(s_r) ‖ runSalt_r )        count: 1 to 32; no two salts equal
 ```
 
 **The sealing:**
 
 ```
 clear  = grant bytes [0, 4 + k)
-aad    = "cellar seal 1 grant" ‖ clear ‖ head24
+aad    = "cellar seal 1 grant" ‖ clear ‖ header
          ‖ be16(len(bucket)) ‖ bucket ‖ be32(len(key)) ‖ key
          [ ‖ runs ]
-sealed = grantSuite.seal(wrappingKey, nonce, D, associated data: aad)
+sealed = grantSuite.seal(grantKey, nonce: all zero, D, associated data: aad)
 ```
 
-The grant's suite may differ from the body's. A wrapping key given as bytes is imported into the suite the cellar writes in; one given as a `SuiteKey` belongs to its own suite.
+- A grant key seals one message, so its nonce is used once. No count of grants is kept or needed.
+- The sealed field is 48 bytes, so an opened grant is exactly 32 bytes.
+- The grant's suite may differ from the body's. The suite's number is in the grant key's derivation, so one wrapping key gives unrelated grant keys under two suites.
+- A bucket name above 65,535 bytes or a key above 2^32 - 1 bytes is refused, never cut. A string that is not well-formed UTF-16 is refused.
 
-**Hints.** A name that begins `cellar.enc.hint.` is carried with the body (by a move, a carried copy and a metadata change), never believed, and never a reason to refuse. A new write starts with none. 2.0.0 writes none.
+**The id is a security decision.** The id in a grant is written by whoever wrote the record, and it selects the key that opens the grant. `withId(id, place)` therefore answers a key only if that key is allowed to seal objects at that place, and null otherwise. A key source that answers by id alone lets every holder of one of its keys write objects that read as valid at every place it serves. An id is untrusted text, and an application never uses it as a path.
+
+**Hints.** A name that begins `cellar.enc.hint.` is carried with the body by a move, a carried copy and a metadata change, up to the bound of section 2; it is never believed and never a reason to refuse. A hint name does not make an object sealed. A new write starts with none. 2.0.0 writes none.
 
 #### 9. What vouches for what
 
 | Thing | Vouched for by |
 |---|---|
-| `head24` in the entry, the wrapping key's id, the place, the run table | the grant's AEAD under the wrapping key |
-| `D` | the same |
-| chunk `i`: bytes and position | its tag, under a key made from `D`, `head24` and its run's salt, with `i` in the nonce |
-| where the object ends, and `N` | the end mark |
-| the body's own header | a whole read compares bytes 0 to 23 with `head24` and bytes 24 to 55 with the commitment. A range read does not read it |
+| the header, the wrapping key's id, the place, the run table, `D` | the grant's AEAD, under a key only a holder of `W` can derive |
+| that `D` is the one the header was made for | the commitment, recomputed at every read |
+| chunk `i`: bytes, length and position | its tag, under a key made from `D`, the header and its run, with `i` in the nonce |
+| that the object has `n` chunks and ends there | the end mark |
+| `N` | the last chunk and the end mark together |
 | content type, the caller's metadata, the key name as stored, `L`, times, hints | nothing; no read trusts them |
 
 #### 10. Writing
 
 1. In a bucket whose mode requires encryption, a write that asks for plain is an `ArgumentError`.
 2. Ask `wrappingKeys.current(place)`. Null: `EncryptionKeyMissingError`; nothing is stored.
-3. Draw `D` and the salt; build `head24`; derive the commitment and `chunkKey_0`; `importKey`.
-4. Draw the grant's nonce and seal `D`; build the seal entry (no run table).
-5. One inner write: the caller's content type, metadata and conditions, plus the seal entry; as bytes the header, a chunk for every `C` bytes received, the sealed remainder when not empty, the end mark. Above 2^48 bytes of plaintext the stream fails with `WriteError`; a failed stream stores nothing.
-6. Dispose the chunk key; overwrite `D`, the derived bytes and the plaintext buffers with zeros.
+3. Draw `D` and the header's salt; build bytes 0 to 23; derive `prk`, the commitment and `chunkKey_0`; finish the header; `importKey(chunkKey_0)`.
+4. Draw the grant salt; derive the grant key; seal `D`; build the seal entry, with no run table.
+5. One inner write: the caller's content type, metadata and conditions, plus the seal entry; as bytes a chunk for every `C` bytes received, the sealed remainder when not empty, the end mark. Above 2^48 bytes of plaintext the stream fails with `WriteError`; a failed stream stores nothing.
+6. Dispose the suite keys. Clear, as far as Dart allows, `D`, `prk`, the derived bytes and the plaintext buffers that cellar allocated, and only after every call that was given those bytes has completed. A buffer that belongs to the caller is never written to. A write that fails or is cancelled clears them too. `D` and the keys are never put in a string, a log line or an error's message.
 
 No chunk is held back to learn whether it is the last.
 
 #### 11. Reading, and every refusal
 
-Checks in order; the key of each error is the object's.
+The checks run in this order. Inside a row the parts are judged in the order written.
 
 | # | Check | Refusal |
 |---|---|---|
-| 0 | The bucket's mode is `required`, and the record has no family name and is not an object cellar 1.0.0 encrypted | `PlainObjectError` |
-| 1 | A family name other than `cellar.enc.seal` that is not a hint | `UnsupportedEncryptionError`, `laterFormat` |
+| 0 | A name that begins `cellar.enc.` and is neither `cellar.enc.seal` nor a hint (the name `cellar.enc.hint`, with no final dot, is not a hint). This holds for every record, sealed or not | `UnsupportedEncryptionError`, `laterFormat` |
+| 1 | The bucket's mode is `required`, and the record has no `cellar.enc.seal` name and is not an object cellar 1.0.0 encrypted. Hint names do not count | `PlainObjectError` |
 | 2 | The entry's first field is a whole number above 1 | `UnsupportedEncryptionError`, `laterFormat` |
-| 3 | The entry does not match its pattern; a length in the grant or the run table does not add up; bit 1 without a table or a table without bit 1; starts not rising or a start of 0; more than 32 runs; an id outside its rule | `CorruptedObjectError` |
-| 4 | `head24`: the mark differs, or `e` is outside 12 to 24 | `InvalidHeaderError` |
-| 5 | `head24`: the version is not 1, or a flag bit is set. The grant: its layout is not 1, or a flag bit other than 0 and 1 is set, or bit 0 is clear | `UnsupportedEncryptionError`, `laterFormat`, `found` the version where that is the cause |
-| 6 | `head24` or the grant names suite 0 or 4 to 127, or a suite the cellar was not given; or the grant's nonce length is not its suite's | `UnsupportedEncryptionError`, `suiteNotGiven`, `found` the number |
+| 3 | The entry does not match its pattern, or a field's base64url text is not canonical | `CorruptedObjectError` |
+| 4 | The header: the mark differs (`InvalidHeaderError`); then the version is not 1 or a flag bit is set (`laterFormat`, `found` the version); then the suite is 0 or 4 to 127, or one the cellar was not given (`suiteNotGiven`, `found` the number); then `e` is outside 12 to 24 (`InvalidHeaderError`) | as stated |
+| 5 | The grant: its layout is not 1, or a flag bit other than 0 and 1 is set, or bit 0 is clear (`laterFormat`); then its suite, as in check 4; then its length is not `84 + k`, or its id is outside the rule (`CorruptedObjectError`) | as stated |
+| 6 | The run table: bit 1 without a table or a table without bit 1; a length that is not `2 + 21 * count`; a count of 0 or above 32; a start of 0; starts that do not rise; two equal salts | `CorruptedObjectError` |
 | 7 | The frame refuses `L`, or a run's start is above the frame's `n` | `CorruptedObjectError` |
 | 8 | `wrappingKeys.withId(id, place)` answers null | `EncryptionKeyMissingError` |
 | 9 | The grant does not open | `EncryptionKeyRejectedError` |
-| 10 | Whole read: body bytes 0 to 23 differ from `head24`, or bytes 24 to 55 from the commitment (compared in constant time) | read the record again and start over, four times at most; then `CorruptedObjectError` |
-| 11 | Chunk `i` does not open | read the record again; if its seal entry changed, start over with it, four times at most; else `ChunkVerificationError(key, i)` |
-| 12 | The last 16 bytes do not open as the end mark for `N` | `CorruptedObjectError` |
+| 10 | The commitment computed from `D` differs from header bytes 24 to 55 | `EncryptionKeyRejectedError` |
+| 11 | Chunk `i` does not open | below; else `ChunkVerificationError(key, i)` |
+| 12 | The last 16 bytes do not open as the end mark at counter `n` | below; else `CorruptedObjectError` |
 
-Checks 0 to 7 need no key. No number from storage sizes a buffer before check 4 bounds it to 16 MiB.
+Checks 0 to 7 need no key. No number from storage sizes a buffer before check 4 bounds it to 16 MiB. In a mode other than `required`, a record with no seal entry that passed check 0 is a plain object, whatever hints it has.
 
-- **A whole read** runs 0 to 12. A buffered read returns nothing before 12 passes. A streamed read releases each chunk after its own check and ends with an error when 11 or 12 fails; it never ends cleanly on such a body.
-- **A range read** runs 0 to 9, then 11 for the chunks that cover the range. It reads no header. It runs 12 only when the range touches chunk `n - 1` or reaches or passes `N`, and then reads the end mark in the same inner read as the last chunk. An opened object (chunk keys, `N` once proven) may be kept by place and etag; before each use `withId` is asked again.
-- **`head` and a listing** run 0 to 7 and answer the frame's `N` as the size. They ask for no key. A failure of 1 to 7 is thrown by `head`; a listing keeps the entry with no information.
+**When 11 or 12 fails**, the record is read again. If its seal entry or `L` changed and no plaintext byte of this read has been handed out, the read starts over, four times at most. If a byte has been handed out, the read never starts over: it ends with `ReadError` (the object changed while it was read) when the entry or `L` changed, else with the row's error.
+
+**A suite's failure.** `SealAuthenticationError` from `open` is the only thing that means "does not open". Any other exception from a suite reaches the caller as it is: never as success, never as a damaged object.
+
+- **A whole read** runs 0 to 12 and takes exactly `L` bytes: a body that ends sooner or goes on after the end mark, and an inner range that answers fewer bytes than asked, are `CorruptedObjectError`. A buffered read returns nothing before 12 passes.
+- **A streamed read** releases each chunk after its own check and ends with an error when 11 or 12 fails; it never ends cleanly on such a body. It may therefore hand out a true prefix of the object, cut at a chunk edge, before it ends with an error. A consumer that acts on bytes before the stream ends (runs them, unpacks them, applies them record by record, leaves a file behind) acts on a cut object; use a buffered read for anything that must be whole.
+- **A range read** runs 0 to 10, then 11 for the chunks that cover the range. It runs 12 only when the range touches chunk `n - 1` or reaches or passes `N`, and then reads the last chunk and the end mark in one inner read and opens both.
+- **A proven length** is the frame's `N` after chunk `n - 1` and the end mark have both opened (the end mark alone when `n` is 0).
+- **An opened object** (the chunk keys, and `N` once proven) may be kept, by place, etag, `L` and the seal entry's text. Before each use `withId` is asked again.
+- **`head` and a listing** run 0 to 7 and answer the frame's `N` as the size. They ask for no key. The size is a claim of the store until a read has proven it.
 
 #### 12. What a streaming reader may rely on
 
-1. A chunk that opened at index `i` is bytes `[i*C, i*C + len)` of the version whose grant was opened. Nothing about other chunks follows from it.
-2. No read returns bytes of another version: another version has another data key.
-3. The length is proven only by the end mark. Until then it is the storage's claim; a read that is clamped by the claim checks it.
-4. Every data chunk is in its final form when it is sealed. A body that is still being written can be read up to its last complete chunk, by a reader that knows it is not complete. The end mark and a short last chunk exist only when the write is complete.
-5. A chunk key never seals a counter twice (section 6), also across a restart of the writer.
+1. A chunk that opened at index `i` is bytes `[i*C, i*C + len)` of the version whose grant was opened.
+2. No read returns bytes of another version: another version has another data key or another run table, and a read uses the keys of the one grant it opened.
+3. The length is proven only by the last chunk and the end mark; a read that is clamped by the claimed length checks both.
+4. Every data chunk is in its final form when it is sealed. A body that is still being written can be read up to its last full chunk, by a reader that knows it is not complete.
+5. A chunk key never seals a counter twice, also across a restart of the writer.
 6. The chunk size is per object.
 
-#### 13. What a sealed store does not protect
+#### 13. Why the body is sound
 
-**Visible** to anyone who can read the store: bucket names and key names; the exact size of every object; content types and the caller's metadata; how many objects there are and when each changed; which wrapping key id sealed which object; the suite and the chunk size; that two objects are copies; that a move or a key change happened.
+**The goal** is the one the STREAM paper names nOAE (Hoang, Reyhanitabar, Rogaway, Vizár, "Online Authenticated-Encryption and its Nonce-Reuse Misuse-Resistance"): a reader releases a segment only if it is the writer's segment at that position, and accepts an end only where the writer made one. The paper's construction "can be used to turn an nAE scheme ... into a nonce-based OAE scheme", and its Theorem 2 bounds an attacker's advantage against `STREAM[Π, ⟨·⟩]` by the advantage against the nAE scheme `Π` plus `q / 2^τ`, for `q` segments and a tag of `τ` bits, for any encoding `⟨N, i, d⟩` of a nonce, a segment number and a last-segment bit.
 
-**Possible** for anyone who can change the store: delete an object; put back an older copy with its record; change a content type or metadata; make reads fail; and, in a bucket whose mode is not `required`, replace an object with a plain one. cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy from the current one; to detect that, the application must remember something where the attacker cannot write. The commitment is the value to remember: it is new at every write and at every reseal, the same after a move, a re-wrap or a metadata change, and the same for a carried copy as for its source.
+**The mapping, line by line.**
 
-**Possible** for anyone who holds a wrapping key: read and write every object under it, with no proof of who wrote.
+| STREAM | This format |
+|---|---|
+| the nAE scheme `Π` | the suite |
+| the key | one chunk key |
+| the message's nonce `N` | fixed: every chunk key seals one message |
+| the segmented message | `P_0, …, P_(n-1), ε`: the chunks, then one empty segment. The paper's segmented strings may hold empty components |
+| the encoding `⟨N, i, d⟩` | `Z ‖ be88(i) ‖ d`, which is one-to-one in `(i, d)` |
+| a non-last segment `i` | `chunk_i`, sealed at `(i, 0)` |
+| the last segment | the end mark, sealed at `(n, 1)` |
+| the associated data | empty |
+
+So the body of an object written in one run is STREAM's output for that segmented message. Using a last segment that is always empty is what lets a writer seal each chunk when it is full, and gives each plaintext one encoding.
+
+**What the theorem does not cover, and the reason each holds.**
+
+1. **Many keys, one message each.** The theorem is stated for one key and many messages with distinct nonces. Here each object has its own key and one message. The chunk keys are outputs of HKDF under distinct data keys, so each is an independent instance, and the advantages add. This is the usual step; no source was found that writes it down for STREAM.
+2. **The frame.** The reader cuts the body into candidate segments by `L`, which nobody vouches for. In the nAE game the only strings that open under a nonce are the ones sealed under it. A wrong cut gives candidates that are not those strings, so a wrong `L` can make a read fail and cannot make it accept other bytes. A range read that opens chunk `i` alone accepts exactly the writer's segment `i`.
+3. **The byte length.** STREAM proves the number of segments. The last chunk's tag covers its own length, so the last chunk and the end mark together prove `N`.
+4. **Several runs.** A resumed object is sealed under more than one key, each for a stated span of positions. Each key still seals each `(i, d)` at most once (section 6, rule 1), and the table that says which key covers which position is under the grant's tag. The argument is the same, key by key; it is not the published theorem.
+5. **The grant and the key schedule** are outside STREAM: section 14.
+
+#### 14. Why the derivations are sound
+
+- **The grant key** is HMAC-SHA-256 under `W` over a label, the suite's number and a 32-byte salt. That is HKDF's expand step with `W` as its key, which RFC 5869 allows for a key that is already strong: "one can skip the extract part and use IKM directly to key HMAC in the expand step" (section 3.3). `W` is 32 uniform bytes, so nothing is lost. The salt comes from the store, so on a read an attacker may choose it; it is part of the message of a pseudorandom function under a secret key, which is the ordinary case: a chosen salt gives a key unrelated to every other.
+- **One message per grant key.** Two grants share a key only if two 32-byte random salts are equal under one wrapping key. The fixed nonce is therefore used once per key, as age does when it wraps its file key under a derived key with a nonce of twelve zero bytes.
+- **The object's schedule** is HKDF with both steps, the header's salt as its salt and `D` as its input. RFC 5869 asks that a salt is not "chosen or manipulated by an attacker" (section 3.4). Here the salt is read from the store, but `D` is never used with it before the grant has opened, and the grant's associated data holds the whole header. So the only salts that meet a real `D` are those a holder of the wrapping key sealed with it. `D` is 32 uniform bytes besides.
+- **The commitment** is checked at every read, so one stored object opens to at most one plaintext for every reader that accepts it: the nonces are fixed by position, the associated data is empty, and `D` is fixed by the commitment.
+
+#### 15. What a sealed store does not protect
+
+**Visible** to anyone who can read the store: bucket names and key names; the exact size of every object; content types and the caller's metadata; how many objects there are and when each changed; which wrapping key id sealed which object; the suite and the chunk size; that two objects are copies; that a move, a key change or a resumed write happened.
+
+**Possible** for anyone who can change the store: delete an object; put back an older copy with its record; change a content type or metadata; make reads fail; in a bucket whose mode is not `required`, replace an object with a plain one; and, while the cellar is given a `legacy` reader, put a 1.0.0-format object at any key, where the read returns whatever the old encryptor accepts. The promise of a `required` bucket holds for a cellar that was given no `legacy` reader.
+
+**A body carries no mark of its own.** Without its record it cannot be recognised as sealed, and nobody can open it. In a bucket whose mode is not `required`, a sealed object whose seal entry was lost reads, without an error, as a plain object whose content is the encrypted bytes. Copy and back up the record together with the body.
+
+cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember. It names content against a person without the wrapping key.
+
+**Possible** for anyone who holds a wrapping key: read and write every object at every place that key is answered for, with no proof of who wrote, and write other content with the same seal id. A wrapping key is bytes in the application's memory for as long as the application answers it; a keystore can protect it at rest. A re-wrap does not shut out a person who copied an old grant and holds the old wrapping key; only sealing the object again does. The same bucket name and key in two stores opened with one wrapping key are interchangeable.
 
 **A rule for a later grant layout:** a wrap that does not prove its maker held a secret must be refused in a `required` bucket.
 
-#### 14. Limits
+#### 16. Limits
 
-- `N` at most 2^48. Under AES-GCM this stays below the draft's bound of about 2^52 bytes per key (draft-irtf-cfrg-aead-limits-13).
-- One wrapping key should seal fewer than 2^32 grants under a suite with a 12-byte nonce.
+- `N` is at most 2^48. Under suite 1 the distinguishing advantage against one object is at most `(N/16)^2 / 2^129`: 2^-77 at 1 GiB and 2^-41 at 2^48 bytes; it reaches 2^-32 at about 2^52.5 bytes, and an application that wants 2^-50 keeps objects below about 12 TB (draft-irtf-cfrg-aead-limits-13, section 6.2).
+- At 64 KiB chunks, a forgery with a chance of 2^-32 needs more than 2^64 failed opens under suite 1 and about 2^59 under suites 2 and 3 (the same draft's integrity bounds).
 - At most 33 runs in one object.
 
-#### 15. The self-test
+#### 17. The self-test
 
 When a cellar with encryption opens, for every suite given to it; a failure throws `StateError` naming the suite, before any object is read or written.
 
-1. **Behaviour, every suite:** seal 33 bytes with 5 bytes of associated data: 49 bytes come back; they open to the input; they do not open with one bit changed in the result, in the nonce or in the associated data; sealing twice gives the same bytes; an empty plaintext with empty associated data seals to 16 bytes and opens.
-2. **Known answer, suites 1 to 3:** suite 1: test case 16 of McGrew and Viega, "The Galois/Counter Mode of Operation" (AES-256, a 96-bit IV, associated data); suite 2: RFC 8439, section 2.8.2; suite 3: draft-irtf-cfrg-xchacha-03, appendix A.3.1.
-3. **The hash, once:** RFC 4231, test case 2.
+1. **Behaviour, every suite.** Seal 33 bytes with 5 bytes of associated data: 49 bytes come back, and the first 33 differ from the plaintext; they open to the input; sealing twice gives the same bytes. The result does not open, with `SealAuthenticationError`, after one bit is flipped in each byte of the nonce in turn, in each of the 16 tag bytes, in a ciphertext byte, or in the associated data; nor under a key that differs in any one byte, each of the 32 in turn. Inputs of 0 and 15 bytes to `open` are refused with `SealAuthenticationError`. An empty plaintext with empty associated data seals to 16 bytes, opens, and does not open with one bit flipped or under another nonce.
+2. **The key is copied.** Import a key, overwrite the caller's list with zeros, seal: the result equals the one made before the overwrite.
+3. **Known answers, suites 1 to 3.** Suite 1: test cases 13 (an empty message) and 16 of McGrew and Viega, "The Galois/Counter Mode of Operation"; suite 2: RFC 8439, section 2.8.2; suite 3: draft-irtf-cfrg-xchacha-03, appendix A.3.1; and for each, one full 4 KiB chunk of the vector file by its SHA-256.
+4. **The hash, once.** RFC 4231, test case 2; and RFC 5869, test case 1 (the first 32 bytes of its output), for the object's schedule.
 
 ---
 

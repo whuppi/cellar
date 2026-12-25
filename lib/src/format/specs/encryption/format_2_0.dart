@@ -83,7 +83,7 @@ const encryptedObjectMetadata2_0 = RecordSpec(
       types: {JsonType.string},
       presence: Presence.optional,
       absentMeans: 'the object is not sealed',
-      pattern: r'^1\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{87,155}(\.[A-Za-z0-9_-]{31,899})?$',
+      pattern: r'^1\.[A-Za-z0-9_-]{75}\.[A-Za-z0-9_-]{114,166}(\.[A-Za-z0-9_-]{31,899})?$',
     ),
   ],
 );

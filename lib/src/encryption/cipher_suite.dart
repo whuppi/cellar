@@ -14,6 +14,9 @@ abstract interface class CipherSuite {
   int get nonceLength;
 
   /// Prepares the 32 bytes of [keyBytes] for [seal] and [open].
+  ///
+  /// Copies the bytes: the caller may overwrite [keyBytes] as soon as this
+  /// call has completed, and the key must go on working.
   FutureOr<SuiteKey> importKey(Uint8List keyBytes);
 
   /// Encrypts [plaintext] and answers the ciphertext followed by the 16-byte

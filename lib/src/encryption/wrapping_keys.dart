@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/src/encryption/cipher_suite.dart';
 import 'package:meta/meta.dart';
 
 /// The bucket and the storage key of one object.
@@ -18,57 +17,40 @@ final class ObjectPlace {
 
 /// A key that seals the data keys of objects, with the id stored beside each
 /// object it sealed.
+///
+/// The bytes are 32 uniformly random bytes: never a password or a hash of one.
+/// Use them for nothing but cellar. They are in your application's memory for
+/// as long as you answer them.
 final class WrappingKey {
-  /// A wrapping key from 32 bytes; cellar imports them into the suite in use.
+  /// A wrapping key named [id] from the 32 bytes of [keyBytes].
   ///
-  /// The key keeps a copy of [keyBytes]. Throws [ArgumentError] for another
-  /// length, and for an [id] outside its rule.
-  WrappingKey.fromBytes(this.id, Uint8List keyBytes)
-    : keyBytes = Uint8List.fromList(keyBytes),
-      suite = null,
-      suiteKey = null {
+  /// Throws [ArgumentError] for an [id] that does not match
+  /// `^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`, and for bytes that are not 32.
+  WrappingKey(this.id, Uint8List keyBytes)
+    : keyBytes = Uint8List.fromList(keyBytes) {
     _check();
   }
 
-  /// A wrapping key the application imported into [suite] itself, for a key
-  /// that must not be in memory as bytes.
-  ///
-  /// Throws [ArgumentError] for an [id] outside its rule.
-  WrappingKey.fromSuiteKey(
-    this.id,
-    CipherSuite this.suite,
-    SuiteKey this.suiteKey,
-  ) : keyBytes = null {
-    _check();
-  }
-
-  /// The id stored in clear in every grant: 1 to 40 of `A-Z a-z 0-9 . _ -`.
+  /// The id stored in clear in every grant this key seals. It is untrusted
+  /// text when it is read back: never use it as a path.
   final String id;
 
-  /// The 32 bytes of the key, or null when the application imported it.
+  /// A copy of the 32 bytes of the key.
   @internal
-  final Uint8List? keyBytes;
+  final Uint8List keyBytes;
 
-  /// The suite [suiteKey] belongs to, or null for a key given as bytes.
-  @internal
-  final CipherSuite? suite;
-
-  /// The key the application imported, or null for a key given as bytes.
-  @internal
-  final SuiteKey? suiteKey;
-
-  static final RegExp _idRule = RegExp(r'^[A-Za-z0-9._-]{1,40}$');
+  static final RegExp _idRule = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$');
 
   void _check() {
     if (!_idRule.hasMatch(id)) {
       throw ArgumentError.value(
         id,
         'id',
-        'a wrapping key id is 1 to 40 of A-Z a-z 0-9 . _ -',
+        'a wrapping key id is 1 to 40 of A-Z a-z 0-9 . _ -, and begins with a '
+            'letter or a digit',
       );
     }
-    final keyBytes = this.keyBytes;
-    if (keyBytes != null && keyBytes.length != 32) {
+    if (keyBytes.length != 32) {
       throw ArgumentError.value(
         keyBytes.length,
         'keyBytes',
@@ -88,10 +70,16 @@ final class WrappingKey {
 /// as it was.
 abstract interface class WrappingKeys {
   /// One wrapping key for every place.
+  ///
+  /// Every place is served by these keys, so whoever holds one of them can
+  /// write objects at every place.
   factory WrappingKeys.single(WrappingKey wrappingKey) = _SingleWrappingKey;
 
   /// [current] for writes, and [retired] keys that still open what they
   /// sealed.
+  ///
+  /// Every place is served by these keys, so whoever holds one of them can
+  /// write objects at every place.
   ///
   /// Throws [ArgumentError] when two of them share an id.
   factory WrappingKeys.ring({
@@ -103,6 +91,12 @@ abstract interface class WrappingKeys {
   FutureOr<WrappingKey?> current(ObjectPlace place);
 
   /// The wrapping key with [id] for the object at [place], or null.
+  ///
+  /// This answer is a security decision. The id comes from the object's
+  /// record, which anyone who can write the store can write. Answer a key
+  /// only if that key is allowed to seal objects at [place]; a source that
+  /// answers by id alone lets every holder of one of its keys write objects
+  /// that read as valid at every place it serves.
   FutureOr<WrappingKey?> withId(String id, ObjectPlace place);
 }
 
