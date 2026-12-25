@@ -67,6 +67,15 @@ const _objectRecord = RecordSpec(
 );
 
 // The format mark `.cellar/format`.
+//
+// Read and obeyed by this build, never written by it, and kept as an unknown
+// field through every rewrite of the mark:
+//   writer  a whole number: the lowest minor of this owner that may change the
+//           store. Absent means 0.
+//   reader  a whole number: the lowest minor of this owner that may use the
+//           store. Absent means 0.
+// They are no fields of the spec below, since a build cannot carry a field that
+// its spec lists.
 const _formatMark = RecordSpec(
   'format mark',
   fields: [
