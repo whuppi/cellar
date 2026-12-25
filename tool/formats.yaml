@@ -187,11 +187,21 @@ formats:
   - owner: encryption
     number: 2
     tags: {}
-    mark: "`.cellar-state-encrypted` in the inner backend"
+    mark: >-
+      `.cellar-state-encrypted` in the inner backend; an object is in the seal
+      format when its record has the name `cellar.enc.seal`, whose text begins
+      with its own layout number
     reason: >-
-      The encryption state mark records the leftovers sweep's completion;
-      1.0.0 wrote no mark, and the sweep of old temp and cache names is not
-      a field to add.
+      1.0.0 stored an encrypted object as the bytes of the application's own
+      encryptor. cellar had no layout there: no mark or version in the bytes
+      that it could read (F1), no field of its own to add to (F2), and a record
+      that names two facts and not the algorithm, the key or the end (F4). So
+      no added field can say what such bytes are. The seal format is cellar's
+      own: a body, and one new metadata name that holds the header with its
+      mark and version, the grant of the data key, and the runs. The state mark
+      is new for the same store: 1.0.0 wrote none, and the sweep of its temp
+      and cache names is not a field to add. Objects of format 1 stay as they
+      are and are read through the application's old encryptor.
     reader: null
     fixtures: []
     allowed_imports: []
