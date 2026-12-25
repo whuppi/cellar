@@ -835,6 +835,9 @@ class VolatileFileSystem implements FileSystemOs {
 
   /// The fake's disk is a Mac's: a path too long answers `ENAMETOOLONG`, 63.
   @override
+  bool isAbsent(FileSystemException error) => error is PathNotFoundException;
+
+  @override
   bool isPathTooLong(FileSystemException error) =>
       error.osError?.errorCode == 63;
 

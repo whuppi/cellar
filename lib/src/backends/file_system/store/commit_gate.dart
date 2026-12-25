@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show FileSystemException, PathNotFoundException;
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
@@ -341,15 +341,11 @@ final class CommitGate {
     final Uint8List bytes;
     try {
       bytes = await _context.os.readFile(path);
-    } on PathNotFoundException {
-      return 0;
     } on FileSystemException catch (error, stack) {
-      // A substrate that does not name a missing file by its type: the file is
-      // looked at, and any other failure is the error to report.
-      if (await _context.os.fileExists(path)) {
-        Error.throwWithStackTrace(error, stack);
-      }
-      return 0;
+      // A clock file the port says is absent has epoch zero; any other failure
+      // is the error to report.
+      if (_context.os.isAbsent(error)) return 0;
+      Error.throwWithStackTrace(error, stack);
     }
     if (bytes.length < fileSystemClockLayout2_0.length!) return 0;
     return decodeLayout(fileSystemClockLayout2_0, bytes)['epoch']!;

@@ -154,6 +154,9 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   bool isPathTooLong(FileSystemException error) => _inner.isPathTooLong(error);
 
   @override
+  bool isAbsent(FileSystemException error) => _inner.isAbsent(error);
+
+  @override
   Future<bool> sameFile(String pathA, String pathB) =>
       _inner.sameFile(pathA, pathB);
 

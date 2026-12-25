@@ -5,7 +5,9 @@ import 'package:cellar/src/foundation/generation.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:test/test.dart';
 
-void main() {
+/// Unit checks of the shared pieces of the 2.0.0 freeze: the error rekeying, the
+/// access ranking, the generation tokens and the mark's minor rules.
+void runSharedPiecesBattery() {
   test('rekeyed keeps readable on an IncompatibleStoreError', () {
     final error = IncompatibleStoreError(
       found: 3,

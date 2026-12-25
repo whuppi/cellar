@@ -13,7 +13,9 @@ class FaultyBackend extends ForwardingBackend implements ObjectMaterializer {
 
   /// What a [ForwardingBackend] offers, and the handles this class makes.
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,
