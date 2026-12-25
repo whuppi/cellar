@@ -87,6 +87,8 @@ import '../batteries/store_access_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
 import '../batteries/testing_library_battery.dart';
+import '../batteries/gate_refusal_battery.dart';
+import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
@@ -626,6 +628,8 @@ void runWebBatteries() {
     return () => IndexedDbBackend(databaseName: name);
   });
   runTestingLibraryBattery();
+  runGateRefusalBattery();
+  runSharedPiecesBattery();
   runBrokenFakesBattery();
   runListPageKeysBattery();
   runIndexedDbAskLawBattery();
