@@ -332,7 +332,10 @@ final class ObjectDeletes {
   /// Makes the renames of [removed] durable with one flush, then deletes the
   /// folders in the trash.
   ///
-  /// The flush is a full one at both levels. A power cut before it leaves each
+  /// The flush is a full one at both levels. A flush at the bucket's level
+  /// would order the renames before the removals too: the full one is more than
+  /// a disk with a barrier needs, and holds on a volume that has no barrier but
+  /// has a full flush, such as FAT. A power cut before it leaves each
   /// folder whole at its old name or whole in the trash. After it no folder can
   /// come back, so the order in which the system removes the files of one does
   /// not matter: a removal that outlived its folder's rename would leave

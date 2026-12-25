@@ -27,6 +27,7 @@ import '../batteries/chunk_random_battery.dart';
 import '../batteries/chunk_removal_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
 import '../batteries/chunk_two_instance_battery.dart';
+import '../batteries/chunk_unchecked_copy_battery.dart';
 import '../batteries/chunk_window_battery.dart';
 import '../batteries/compat_driver_battery.dart';
 import '../batteries/conditions_battery.dart';
@@ -34,6 +35,7 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
+import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
@@ -177,6 +179,7 @@ void registerNativeBatteries() {
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
+  runChunkUncheckedCopyBattery();
   runChunkDrainRaceBattery();
   runChunkRemovalBattery();
   runChunkMemoryLockBatteries();
@@ -229,6 +232,7 @@ void registerNativeBatteries() {
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
   runEncryptedBattery();
+  runObjectEncryptorBattery();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
     () => (store: InMemoryBackend(), close: () async {}),
@@ -385,6 +389,23 @@ void registerNativeBatteries() {
     partStoreBackend,
   );
   runMovePrefixBattery('InMemoryBackend', InMemoryBackend.new);
+  runBulkOverlapBattery('InMemoryBackend', InMemoryBackend.new);
+  runBulkOverlapBattery(
+    'a backend without a mover',
+    () => withoutMover(InMemoryBackend()),
+  );
+  runBulkOverlapBattery(
+    'PartStoreBackend over MemoryPartStore',
+    partStoreBackend,
+  );
+  runBulkOverlapBattery(
+    'EncryptedBackend over InMemoryBackend',
+    () => EncryptedBackend(
+      inner: InMemoryBackend(),
+      encryptor: FakeEncryptor(),
+      keyResolver: const FixedKeyResolver('k'),
+    ),
+  );
   runMovePrefixBattery(
     'PartStoreBackend over MemoryPartStore',
     partStoreBackend,

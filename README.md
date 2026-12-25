@@ -532,7 +532,22 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - cellar encrypts an object in chunks. So `readStream` and `readRange` work on an encrypted object too.
 - If your resolver has no key, a read throws `EncryptionKeyMissingError`. But a cellar that you open without `encryption:` returns the encrypted bytes, with no error.
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
+- An empty object is encrypted too: your `ObjectEncryptor` makes a header and one last chunk that holds only its MAC. If it makes a header alone, the write throws `WriteError` and stores nothing.
+- Test your `ObjectEncryptor` with `ObjectEncryptorConformance` from `package:cellar/testing.dart` before you store anything with it.
 - The [example](https://pub.dev/packages/cellar/example) has a complete `ObjectEncryptor`. Its cipher is not secure. It only shows how the class works.
+
+**What encryption does not protect.** cellar encrypts the bytes of an object and nothing else. These limits matter when another person or program can read or change your stored files:
+
+- The key name, the content type, the metadata and the size are stored as plain text, and nothing detects a change of them. The size from `head` and `list` can then be wrong, and an object can read as empty.
+- A person can replace an encrypted object with plain bytes. `read` returns those bytes, with no error.
+- An encrypted object is not tied to its key name. If your resolver gives two objects the same encryption key, a person can put the encrypted bytes of one in the place of the other. `read` returns the wrong object, with no error.
+- A person can put back an older version of an object.
+
+If your app needs more:
+
+- Return a different encryption key for each object from your `EncryptionKeyResolver`. `resolveKey` gets the key name, so you can derive the encryption key from it and a secret. Then an object in the wrong place fails to decrypt, if your cipher authenticates each chunk with the key. The resolver does not get the bucket name, so this does not separate the same key name in two buckets.
+- Check that `(await cellar.head(key))?.encrypted` is true before you trust an object. It is false for plain bytes.
+- Put the facts that you must trust, such as the key name, the bucket, the size and a version number, inside the bytes that you write. Compare them after the read. To find an older version, keep the newest version number in a place that the other person cannot change.
 
 ### Give other code a file path or a URL
 
@@ -587,7 +602,8 @@ Future<Object> openProfile(Cellar cellar) async {
 | keeps its pages in IndexedDB, in a browser (drift does this) | the name of a database | `VolumeIndexedDb` |
 | opens files in a worker of your own, in a browser | a folder of the origin private file system | `VolumeOpfsDirectory` |
 
-- Close every engine on a volume before you move, delete or copy it; cellar does not coordinate with an engine that has the volume's files open. On Windows cellar refuses a move and a delete with `VolumeInUseError` while a file of the volume is open. On other systems it does not promise to see the engine. After a move within one filesystem, the files the engine has open are the volume at its new key, and a file the engine creates by its old path fails. After a move to another filesystem the engine writes into files that are gone when it closes, and a volume copied while the engine wrote may be damaged. After a delete it writes into files that are gone when it closes. A volume created later under the old key is never touched by it.
+- Close every engine on a volume before you move, delete or copy it; cellar does not coordinate with an engine that has the volume's files open. On Windows cellar refuses a move and a delete with `VolumeInUseError` while a file of the volume is open. On other systems it does not promise to see the engine. After a move within one filesystem, the files the engine has open are the volume at its new key, and a file the engine creates by its old path fails. After a move to another filesystem the engine writes into files that are gone when it closes, and a volume copied while the engine wrote may be damaged. After a delete it writes into files that are gone when it closes. A volume created later under the old key is never touched by it, and a folder it makes again at its old path is not a volume.
+- Ask `create` for the path each time, and do not keep it across a move. To restore a volume from your own backup, call `create` and copy into the path it answers.
 - A volume is not an object. Listings, limits and the encryption of the bucket do not apply to it.
 - A bucket in the cache folder (`purgeable: true`) cannot have a volume.
 
@@ -669,7 +685,9 @@ cellar does these things by itself:
 - It coordinates the tabs of your app, so two tabs can use one store.
 - It upgrades the store when a newer version of your app opens it.
 
-On a page without Web Locks (not a secure context, or an old browser), cellar frees the storage of what you delete, replace or clear. It cannot free what another tab left half written, because it cannot know that the tab is gone. Serve the application over HTTPS.
+On a page without Web Locks (not a secure context, or an old browser), cellar frees the storage of what you delete, replace or clear, unless the page closes while it still reads that object. It cannot free what another tab left half written, because it cannot know that the tab is gone. Serve the application over HTTPS.
+
+If an engine opens a volume again after the volume was deleted, or moved to another bucket, the browser can make its database or folder again, empty. cellar never takes it for a volume, and does not delete it. Close every engine before you delete or move a volume.
 
 Only your app can do two things.
 

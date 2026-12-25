@@ -231,8 +231,9 @@ final class Cellar {
   /// never the device's clock. When the source cannot answer, objects go on
   /// ageing from its last answer plus the time that has passed since then.
   /// Before the first answer of a run, the last answer that an earlier run
-  /// saved counts, and with none saved nothing is deleted by age. A size limit
-  /// holds in every case. The dates of your
+  /// saved counts, and with none saved nothing is deleted by age. An object
+  /// written before the first answer of a run starts to age at the first look
+  /// that hears an answer. A size limit holds in every case. The dates of your
   /// objects, the timers and the order of size eviction stay as they are.
   ///
   /// It protects against a clock that is wrong at a write and at a look: an
@@ -804,6 +805,13 @@ final class Cellar {
   /// meanwhile and refuses the copy (see [VolumeInUseError]) does not stop
   /// the rest, and one error names those that were not copied.
   ///
+  /// Inside one bucket two prefixes overlap when a target key is also a source
+  /// key, as in a copy of `a/` to `a/b/` where both `a/x` and `a/b/x` exist: the
+  /// call then throws an `ArgumentError` before anything is changed, since one
+  /// object would replace another that is still to be read. A copy of a prefix
+  /// onto itself, the same prefix in the same bucket, leaves every
+  /// object as it is and announces nothing on [changes].
+  ///
   /// An encrypted object stays encrypted, as [copy] says. The call stops at the
   /// first object it cannot carry, and the objects before it are done.
   Future<void> copyPrefix(
@@ -836,6 +844,13 @@ final class Cellar {
   /// cannot make that check. A volume
   /// that refuses (see [VolumeInUseError]) does not stop the rest, and one
   /// error names those that were not moved.
+  ///
+  /// Inside one bucket two prefixes overlap when a target key is also a source
+  /// key, as in a move of `a/` to `a/b/` where both `a/x` and `a/b/x` exist: the
+  /// call then throws an `ArgumentError` before anything is changed, since one
+  /// object would replace another that is still to be read. A move of a prefix
+  /// onto itself, the same prefix in the same bucket, leaves every
+  /// object as it is and announces nothing on [changes].
   ///
   /// Each object keeps its age.
   ///

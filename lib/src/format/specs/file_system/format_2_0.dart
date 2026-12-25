@@ -273,6 +273,15 @@ const fileSystemFormat2_0 = StoreSpec(
       pattern: r'^\.cellar/handles/[0-9a-f]{16}/[0-9]+/[^/]+$',
       nameClass: NameClass.transient,
     ),
+    // A volume of a key is a folder named `.v` and sixteen lower-case hex
+    // digits, under `volumes/<the key's folders>/`, that holds a regular file
+    // named `made`. The engine's folder is `data` inside it. Presence of `made`
+    // is the whole test: its content is not read. 2.0.0 writes the two bytes
+    // `1` and a line feed. A later build may write more bytes after the first
+    // line, and may add files and folders beside `made` and `data` whose names
+    // begin with a dot; a build that does not know them leaves them and carries
+    // them through a copy and a move. A folder of that name without `made` is
+    // not a volume and may be removed.
     NameRule(
       'volume',
       pattern: '^\\.cellar/volumes(?:/$_keyName)+/\\.v[0-9a-f]{16}(?:/.*)?\$',

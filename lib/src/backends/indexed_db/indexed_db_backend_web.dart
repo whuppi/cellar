@@ -118,8 +118,9 @@ final class IndexedDbBackend
           'Web Locks are not available here (a page that is not a secure '
           'context, or an old browser): other tabs and workers on the '
           'database "$databaseName" are not coordinated with this one, and '
-          'storage that a tab left behind in the middle of a write is not '
-          'freed here.',
+          'storage that a tab left behind is not freed here when it closed in '
+          'the middle of a write, or while it still read an object that it '
+          'removed.',
         ),
       );
     }

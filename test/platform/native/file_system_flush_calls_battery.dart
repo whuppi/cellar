@@ -249,8 +249,10 @@ void registerFileSystemFlushCallsTests() {
         expect(disk.events, [
           // The name of the trash folder, only when this delete made it.
           'flush ${level.name} files=[] folders=[/store/.cellar]',
-          // The rename of `a` into the trash: in full at both levels, before
-          // the trash is emptied.
+          // The rename of `a` into the trash, one call for the two folders
+          // before the trash is emptied. In full at both levels, which is more
+          // than a barrier disk needs: no crash state can show it, so this
+          // count holds it.
           'flush strict files=[] folders=[/store/.cellar/trash, /store]',
           // The emptied trash, at the store's level.
           'flush ${level.name} files=[] folders=[/store/.cellar/trash]',

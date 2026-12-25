@@ -368,6 +368,112 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
 }
 
 /// A backend without a mover that keeps age stamps.
+/// `copyPrefix` and `movePrefix` inside one bucket when a target key is also a
+/// source key, over the stack [create] builds: refused with an `ArgumentError`
+/// before anything changes, whatever order the store walks its keys in. A
+/// prefix onto itself changes nothing and throws nothing.
+void runBulkOverlapBattery(String label, StorageBackend Function() create) {
+  group('copyPrefix and movePrefix onto an overlapping prefix — $label', () {
+    /// Runs [call] on a bucket that holds [keys], the i-th with the body `[i]`.
+    /// Answers what it threw, the bodies left, and the changes announced.
+    Future<(Object?, Map<String, int>, List<CellarChange>)> run(
+      List<String> keys,
+      Future<void> Function(Cellar cellar) call,
+    ) async {
+      final backend = create();
+      final cellar = Cellar.withBackends({
+        'one': backend,
+      }, defaultBucket: 'one');
+      await cellar.open();
+      try {
+        for (final (i, key) in keys.indexed) {
+          await cellar.write(key, Uint8List.fromList([i]));
+        }
+        final changes = <CellarChange>[];
+        final heard = cellar.changes.listen(changes.add);
+        Object? thrown;
+        try {
+          await call(cellar);
+        } catch (error) {
+          thrown = error;
+        }
+        await heard.cancel();
+        return (
+          thrown,
+          {
+            for (final key in await cellar.listKeys(''))
+              key: (await cellar.read(key)).single,
+          },
+          changes,
+        );
+      } finally {
+        await cellar.dispose();
+        await backend.dispose();
+      }
+    }
+
+    for (final MapEntry(key: name, value: bulk)
+        in <String, Future<void> Function(Cellar, String, String)>{
+          'copyPrefix': (cellar, from, to) => cellar.copyPrefix(from, to),
+          'movePrefix': (cellar, from, to) => cellar.movePrefix(from, to),
+        }.entries) {
+      for (final (from, to, keys) in [
+        ('a/b/', 'a/', ['a/b/x', 'a/b/b/x']),
+        ('a/', 'a/b/', ['a/x', 'a/b/x']),
+        ('photo', 'photos/', ['photo1', 'photos/photo1', 'photos/1']),
+        ('', 'a/', ['x', 'a/x']),
+      ]) {
+        test('$name("$from", "$to") is refused and changes nothing', () async {
+          final (thrown, left, changes) = await run(
+            keys,
+            (cellar) => bulk(cellar, from, to),
+          );
+          expect(left, {for (final (i, key) in keys.indexed) key: i});
+          expect(
+            thrown,
+            isA<ArgumentError>().having(
+              (error) => '$error',
+              'message',
+              allOf(contains('"$from"'), contains(to)),
+            ),
+          );
+          expect(changes, isEmpty);
+        }, timeout: t(40));
+      }
+
+      test('$name of a prefix onto itself changes nothing', () async {
+        final keys = ['a/x', 'a/b/x', 'c'];
+        for (final prefix in ['a/', '']) {
+          final (thrown, left, changes) = await run(
+            keys,
+            (cellar) => bulk(cellar, prefix, prefix),
+          );
+          expect(thrown, isNull, reason: 'prefix "$prefix"');
+          expect(left, {for (final (i, key) in keys.indexed) key: i});
+          expect(changes, isEmpty, reason: 'prefix "$prefix"');
+        }
+      }, timeout: t(40));
+
+      test('$name to a prefix that begins with the other goes on where no '
+          'target is a source', () async {
+        final (thrown, left, _) = await run([
+          'a/x',
+          'a/y',
+        ], (cellar) => bulk(cellar, 'a/', 'a/b/'));
+        expect(thrown, isNull);
+        expect(left, {
+          if (name == 'copyPrefix') ...{'a/x': 0, 'a/y': 1},
+          'a/b/x': 0,
+          'a/b/y': 1,
+        });
+      }, timeout: t(40));
+    }
+  });
+}
+
+/// A backend without a mover over [inner], so that a move copies and deletes.
+StorageBackend withoutMover(StorageBackend inner) => _StampsWithoutMover(inner);
+
 class _StampsWithoutMover extends ForwardingBackend {
   _StampsWithoutMover(super.inner);
 

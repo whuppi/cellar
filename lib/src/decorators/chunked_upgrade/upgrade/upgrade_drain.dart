@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
@@ -77,6 +78,18 @@ enum Move {
   /// This instance has a streamed write of the key open over a store without
   /// conditions (see [UpgradeDrain.openFill]).
   writing,
+}
+
+/// What a check of a move's copy found.
+enum _Copy {
+  /// Its bytes are the old object's.
+  whole,
+
+  /// They are not, and the copy is deleted.
+  deleted,
+
+  /// They are not, and another write has replaced the copy since.
+  replaced,
 }
 
 /// The manifest changed between a delete's read and its step 1.
@@ -166,9 +179,8 @@ final class UpgradeDrain {
     if (manifest == null) return Move.moved;
     final existing = await _current.head(key);
     if (existing != null && !await _oldSide.isHiddenRecord(key)) {
-      // A new object already replaced it (a crash between the write and the
-      // removal of the old side): the old side is garbage.
-      return _retireAfterCopy(key);
+      final settled = await _settleExisting(key, manifest, existing);
+      if (settled != null) return settled;
     }
     if (_filling.containsKey(key)) return Move.writing;
     final read = await _oldSide.oldManifest(key);
@@ -180,6 +192,81 @@ final class UpgradeDrain {
     await debugAfterMoveWrite?.call(key);
     return _retireAfterCopy(key);
   }
+
+  /// What becomes of the old object [manifest] beside [existing], the current
+  /// object of [key].
+  ///
+  /// An object without the old object's etag is a user's write, and the old
+  /// side is garbage. One that carries it is a move's own copy, left by a crash
+  /// before the old side went, and nothing says that its bytes were checked:
+  /// they are compared with the old object's before the old side goes. A copy
+  /// that does not match is deleted and the answer is null: the key moves
+  /// again.
+  Future<Move?> _settleExisting(
+    String key,
+    OldChunkObject manifest,
+    ObjectInfo existing,
+  ) async {
+    if (existing.metadata[metaCarriedEtag] != _oldSide.oldEtag(manifest)) {
+      return _retireAfterCopy(key);
+    }
+    if (_filling.containsKey(key)) return Move.writing;
+    final sent = Crc32();
+    var sentBytes = 0;
+    await for (final piece in _oldSide.oldBody(manifest)) {
+      sent.add(piece);
+      sentBytes += piece.length;
+    }
+    return switch (await _checkCopy(key, existing, sentBytes, sent.value)) {
+      _Copy.whole => _retireAfterCopy(key),
+      _Copy.deleted => null,
+      _Copy.replaced => _afterReplaced(key),
+    };
+  }
+
+  /// Reads [copy], the move's own object at [key], against the [size] and [crc]
+  /// of the old object's bytes, and deletes it when it does not match, so the
+  /// old object is the visible one.
+  Future<_Copy> _checkCopy(
+    String key,
+    ObjectInfo copy,
+    int size,
+    int crc,
+  ) async {
+    final landed = Crc32();
+    var landedBytes = 0;
+    var readable = true;
+    try {
+      await for (final piece in _current.readStream(key)) {
+        landed.add(piece);
+        landedBytes += piece.length;
+      }
+    } on CorruptedObjectError {
+      readable = false;
+    } on ObjectNotFoundError {
+      readable = false;
+    }
+    if (readable && landedBytes == size && landed.value == crc) {
+      return _Copy.whole;
+    }
+    // If this delete fails, the copy keeps the old object's etag, and the next
+    // move of the key checks it again. A copy that a user's write replaced since
+    // is no longer the version named here: the bytes that did not match were the
+    // user's, or the bad copy is gone.
+    try {
+      await _current.delete(
+        key,
+        ifMatch: _current.capabilities.conditions ? copy.etag : null,
+      );
+    } on PreconditionFailedError {
+      return _Copy.replaced;
+    }
+    return _Copy.deleted;
+  }
+
+  /// The answer of a move whose copy another write replaced.
+  Future<Move> _afterReplaced(String key) async =>
+      await _current.head(key) == null ? Move.stale : _retireAfterCopy(key);
 
   /// Streams the old object [manifest] into the current store, then checks the
   /// copy by a second stream of it against the bytes that were sent. Answers
@@ -242,42 +329,17 @@ final class UpgradeDrain {
     if (copy.metadata[metaCarriedEtag] != _oldSide.oldEtag(manifest)) {
       return _retireAfterCopy(key);
     }
-    final landed = Crc32();
-    var landedBytes = 0;
-    var readable = true;
-    try {
-      await for (final piece in _current.readStream(key)) {
-        landed.add(piece);
-        landedBytes += piece.length;
-      }
-    } on CorruptedObjectError {
-      readable = false;
-    } on ObjectNotFoundError {
-      readable = false;
-    }
-    if (!readable || landedBytes != sentBytes || landed.value != sent.value) {
-      // Delete the bad copy, so the old object is the visible one. If this
-      // delete fails too, the next open finds the bad copy current and takes it
-      // for a finished move: the old side goes and the object reads the bad
-      // copy. A copy that a user's write replaced since is no longer the version
-      // named here: the bytes that did not match were the user's, or the bad
-      // copy is gone.
-      try {
-        await _current.delete(
+    switch (await _checkCopy(key, copy, sentBytes, sent.value)) {
+      case _Copy.whole:
+        return null;
+      case _Copy.replaced:
+        return _afterReplaced(key);
+      case _Copy.deleted:
+        throw CorruptedObjectError(
           key,
-          ifMatch: _current.capabilities.conditions ? copy.etag : null,
+          cause: 'the moved copy did not match the bytes read',
         );
-      } on PreconditionFailedError {
-        return await _current.head(key) == null
-            ? Move.stale
-            : _retireAfterCopy(key);
-      }
-      throw CorruptedObjectError(
-        key,
-        cause: 'the moved copy did not match the bytes read',
-      );
     }
-    return null;
   }
 
   /// The old side of [key] after its copy stands: step 1, then steps 2 and 3

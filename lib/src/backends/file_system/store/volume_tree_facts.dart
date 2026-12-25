@@ -55,3 +55,24 @@ bool sameVolumeTreeFacts(VolumeTreeFacts a, VolumeTreeFacts b) {
   }
   return true;
 }
+
+/// The bytes of the files under [folder] except the file [without]; 0 when the
+/// folder is gone by the time it is listed.
+Future<int> volumeTreeSize(
+  StoreContext context,
+  String folder, {
+  required String without,
+}) async {
+  var total = 0;
+  try {
+    await for (final entry in context.os.listFolder(folder, recursive: true)) {
+      if (entry.isFile && entry.path != without) {
+        total += (await context.os.statFile(entry.path))?.size ?? 0;
+      }
+    }
+  } on FileSystemException catch (error, stack) {
+    if (!await context.os.folderExists(folder)) return 0;
+    Error.throwWithStackTrace(error, stack);
+  }
+  return total;
+}

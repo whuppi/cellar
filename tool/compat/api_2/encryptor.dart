@@ -70,7 +70,12 @@ final class TestObjectEncryptorV2 implements ObjectEncryptor {
 
   @override
   EncryptionHeader parseHeader(Uint8List headerBytes) {
-    final header = testParseHeader(headerBytes);
+    final TestHeader header;
+    try {
+      header = testParseHeader(headerBytes);
+    } on FormatException catch (error) {
+      throw InvalidHeaderError('(unknown)', cause: error);
+    }
     return EncryptionHeader(
       chunkSize: header.chunkSize,
       originalSize: header.originalSize,

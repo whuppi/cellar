@@ -14,6 +14,10 @@
 /// 3. While a source is given, the device's clock is never consulted for age.
 /// 4. An error from the source is reported and not rethrown: a deletion never
 ///    fails because its source failed.
+/// 5. Only an answer heard by this call may be written onto an object as its
+///    age stamp (`heard` of [BelievedNow]). The time of rule 2 is one from before,
+///    so it is earlier than the write of an object that came since: it may keep
+///    an object, and must not date one.
 library;
 
 import 'dart:async';
@@ -33,6 +37,11 @@ typedef TrustedNow = Future<DateTime?> Function();
 /// reading when it came.
 typedef TrustedAnswer = ({DateTime time, Duration at});
 
+/// What a deletion believes: a `time`, or null for nothing, and whether it is an
+/// answer this call `heard` itself, not one from before (rule 5). A reading of
+/// the device's clock, with no source, counts as heard.
+typedef BelievedNow = ({DateTime? time, bool heard});
+
 /// The time a deletion may believe for one pass or sweep.
 ///
 /// [trustedNow] is the source the application gave, or null when it gave
@@ -51,7 +60,7 @@ typedef TrustedAnswer = ({DateTime time, Duration at});
 /// [trustedNowWait]): past it the same rules decide and a late answer or
 /// error is ignored. A failure is reported to [onError] once when this call is
 /// the one that heard it, and never to an error handler after [stop].
-FutureOr<DateTime?> deletionNow({
+FutureOr<BelievedNow> deletionNow({
   required DateTime Function() deviceNow,
   required Clock clock,
   required TrustedNow? trustedNow,
@@ -62,7 +71,7 @@ FutureOr<DateTime?> deletionNow({
   void Function(Object error)? onError,
   Duration wait = trustedNowWait,
 }) {
-  if (trustedNow == null) return deviceNow();
+  if (trustedNow == null) return (time: deviceNow(), heard: true);
   return _trustedDeletionNow(
     clock: clock,
     trustedNow: trustedNow,
@@ -75,7 +84,7 @@ FutureOr<DateTime?> deletionNow({
   );
 }
 
-Future<DateTime?> _trustedDeletionNow({
+Future<BelievedNow> _trustedDeletionNow({
   required Clock clock,
   required TrustedNow trustedNow,
   required TrustedAnswer? heard,
@@ -119,7 +128,7 @@ Future<DateTime?> _trustedDeletionNow({
         onError?.call(failure!);
       } else if (answer != null) {
         onAnswer((time: answer, at: clock.monotonic()));
-        return answer;
+        return (time: answer, heard: true);
       }
     }
   } finally {
@@ -128,7 +137,8 @@ Future<DateTime?> _trustedDeletionNow({
   }
   final earlier = heard;
   if (earlier != null) {
-    return earlier.time.add(clock.monotonic() - earlier.at);
+    final passed = clock.monotonic() - earlier.at;
+    return (time: earlier.time.add(passed), heard: false);
   }
-  return saved;
+  return (time: saved, heard: false);
 }

@@ -503,7 +503,15 @@ final class UpgradeWrites {
     }
     var movedOld = false;
     final currentInfo = await _current.head(key);
-    if (currentInfo == null || await _oldSide.isHiddenRecord(key)) {
+    // A copy that carries an old object's etag may be one that a crash left
+    // unchecked. The change would take that mark away, so the move ends first.
+    final unchecked =
+        currentInfo != null &&
+        currentInfo.metadata.containsKey(metaCarriedEtag) &&
+        await _oldSide.oldManifest(key) != null;
+    if (currentInfo == null ||
+        unchecked ||
+        await _oldSide.isHiddenRecord(key)) {
       var answer = await _drain.moveNow(key);
       for (var attempt = 2; answer == Move.stale && attempt <= 3; attempt++) {
         answer = await _drain.moveNow(key);
@@ -511,7 +519,10 @@ final class UpgradeWrites {
       if (answer == Move.stale) {
         throw WriteError(key, cause: 'the object changed on every try');
       }
-      if (answer == Move.cannotMove || answer == Move.writing) {
+      // Beside a copy the old object is hidden, so the change goes to the copy,
+      // which the open write replaces when it commits.
+      final toCopy = unchecked && answer == Move.writing;
+      if (!toCopy && (answer == Move.cannotMove || answer == Move.writing)) {
         // The object stays in the old layout, where it takes the new metadata
         // and stays readable.
         final manifest = await _oldSide.oldManifest(key);

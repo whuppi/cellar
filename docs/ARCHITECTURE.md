@@ -757,13 +757,30 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   are still there. Each is gone whole, never corrupt. Only `strict`
   promises a returned write survives, and only on the operating systems
   where a flush reaches the media.
-- Apple documents `F_BARRIERFSYNC` in `man 2 fcntl`: what was flushed with
-  `fsync` before it is "guaranteed to be persisted before any other I/O that
-  would follow the barrier". Its developer page "Reducing disk writes" advises
-  the barrier for an app that needs data persisted "before subsequent
-  operations can proceed". The promise that a rename cannot reach the disk
-  before the data it names rests on these and on the behavior of the disk,
-  which no test here can observe.
+- What orders a step after the one before it at `relaxed`, by system:
+
+  | System | What orders the next step | On the fake disk |
+  |---|---|---|
+  | Apple, APFS or HFS | `fsync` of the files and folders, then the barrier | a flush is a barrier |
+  | Linux, Android | a real `fsync` of the file and of the folder, so the step is on the media | a flush is durable |
+  | Windows, NTFS | no flush of a folder. A rename is written through, so it is on the disk when it returns. The usual delete starts with such a rename, to a tombstone. The fallback, a delete in place where that rename is refused, is not written through: nothing orders it before the next step | a rename is durable, a delete in place is not |
+  | Apple, a volume without the barrier (FAT, exFAT, a network share) | nothing: `relaxed` falls back to a plain `fsync` | no promise, so no test |
+
+- Apple documents `F_BARRIERFSYNC` in `man 2 fcntl`: "The barrier applies to
+  I/O that have been flushed with fsync(2) on the same device before. These
+  operations are guaranteed to be persisted before any other I/O that would
+  follow the barrier". And: "A barrier can be used to order two phases of
+  operations on a set of file descriptors and ensure that no file can possibly
+  get persisted with the effect of the second phase without the effect of the
+  first one. To do so, execute operations of phase one, then fsync(2) each FD
+  and issue a single barrier. Finally execute operations of phase two. This is
+  currently implemented on HFS and APFS." cellar follows that recipe: it
+  flushes the files and the folders of a step and issues one barrier per device
+  before the next step. That an `fsync` of a folder carries the folder's name
+  changes is not stated by Apple; it follows from the recipe and from APFS
+  keeping copies of its superblock that "hold the state of the container at past
+  points in time" (Apple File System Reference). No test here can observe a real
+  disk.
 - Windows has no flush of a folder here, so the order of its renames rests on
   the SDK. In the source of Dart 3.14.0, `File.rename` sets
   `DWORD flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING;`
@@ -789,7 +806,9 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   `FileSystemException`, like every other native file failure.
 - The power-cut tests run on a fake disk (`VolatileFileSystem`) that builds
   every disk state the unflushed work allows. It proves the order of the calls
-  cellar makes, not what a real disk or filesystem does with them. A rename
+  cellar makes, not what a real disk or filesystem does with them. On the fake
+  disk a folder's flush at `relaxed` orders its name changes before every later
+  change on the same device. A rename
   between two folders never removes the old name before the new one is on the
   disk, so a crash leaves the old name, the new name or both; the fake builds
   those three and no state with neither. Windows, iOS and Android run the real
@@ -884,7 +903,11 @@ What keeps a sidecar's removal from reaching the disk before its body's, in
 | a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds: a power cut can leave an object without its metadata, or leave a deleted folder in place |
 
 Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
-`test/platform/native/names_rung_battery.dart`.
+`test/platform/native/names_rung_battery.dart`. That no act at `relaxed`, and no
+copy that then removes its source inside one device, loses a body or its
+metadata on a barrier disk is held by
+`test/platform/native/file_system_order_battery.dart`, which also pins the one
+known loss: the delete in place on Windows.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
@@ -998,7 +1021,9 @@ commit tells the `onNotice` callback of the constructor once. No write fails
 because a lock is missing; instances on such a filesystem are not coordinated with
 each other. `Cellar(name:)` passes its own `onNotice` to every backend it
 builds; a backend given to `Cellar.withBackends` keeps the one it was built
-with. The browser is still one process.
+with. The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
+workers of one origin through Web Locks (**Two tabs on one store**), and a page
+without them coordinates one instance only.
 
 Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
@@ -1578,6 +1603,15 @@ key. Held by `test/batteries/part_store_battery.dart` (every law of the
 engine, the capped fake that refuses a value above N bytes, and F3/F4) and
 `test/platform/native/chunk_upgrade_battery.dart` (the 1.0.0 fixtures, the
 reader, a fault at every write, a fresh store runs no reader).
+
+A move writes the copy, reads it back against the old object's bytes, and only
+then removes the old object. A crash in between leaves both. The next move of
+the key tells the copy by the old object's etag in its `cellar.carriedEtag`,
+and checks it before the old object goes: a copy that does not match is
+deleted, and the object moves again. A metadata change of such a copy checks it
+first. A current object without that etag is a user's write: it is not read, and
+the old object goes. Held by `test/batteries/chunk_unchecked_copy_battery.dart`
+and `test/platform/native/chunked_crash_battery.dart`.
 
 Removing an old object is three steps, in the decorator's engine (`chunked_removal.dart`):
 the manifest object's metadata becomes `cellar.removed` with the value `1` and
@@ -2724,9 +2758,11 @@ file the engine creates by its old path fails. After a move to another
 filesystem the engine writes into files that are gone when it closes, and a
 volume copied while the engine wrote may be damaged. After a delete it writes
 into files that are gone when it closes. A volume created later under the old
-key is never touched by it. What carries that last promise is the folder's name:
-each volume, and each move, gets a new random one, so cellar never makes the old
-name again.
+key is never touched by it, and a folder it makes again at its old path is not a
+volume. Two things carry that last sentence. Each volume, and each move, gets a
+folder with a new random name, so cellar never makes the old name again. An
+engine can make it again, so a folder is a volume by the file `made` that cellar
+writes last in it, never by its name alone.
 
 **Fencing by incarnation.** Each time a volume comes into being it gets a
 random incarnation id (16 hex digits from `Random.secure()`), which is part of
@@ -2807,15 +2843,15 @@ The one place the two backends genuinely differ.
 
 | | Filesystem (native) | IndexedDB (web) |
 |---|---|---|
-| where a volume lives | `<bucket>/.cellar/volumes/<key>/.v<16 hex>/`, a folder where no key can lie (a key segment starts with a letter or a digit) | a database `{bucket db}__volume__{16 hex}`, registered as a `volumes/<key>` row of the `reserved` store |
-| `create(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder under the key, else create one and flush its folder chain. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
-| creates storage | the folder; the engine names its files in it | no — the engine creates the database |
-| `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
+| where a volume lives | `<bucket>/.cellar/volumes/<key>/.v<16 hex>/`, a folder where no key can lie (a key segment starts with a letter or a digit). It holds the file `made`, whose presence makes it a volume, and the folder `data`, whose path the engine gets | a database `{bucket db}__volume__{16 hex}`, registered as a `volumes/<key>` row of the `reserved` store |
+| `create(key)` | under the volume lock (`.cellar/locks/10`): find a `.v…` folder with a `made` under the key, and make its `data` again if the engine removed it; else create `data`, then `made`, flush both with their folder chain, and look again. More than one (only possible without file locks) answers the first by name | one transaction reads the record and puts a new one when there is none |
+| creates storage | the folder `data`; the engine names its files in it | no — the engine creates the database |
+| `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed. The key's `.v…` folders with no `made` go after it, and one that cannot go is left for the sweep | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
 | `move` to another bucket | the same rename; across filesystems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
 | `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
-| `size` | the bytes of the files under the incarnation | a cursor walk over the records of the database, paid here and nowhere else |
-| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
+| `size` | the bytes of the files under the incarnation, without `made` | a cursor walk over the records of the database, paid here and nowhere else |
+| what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone. A `.v…` folder with no `made`, from a create that was cut or an engine that made its old path again, goes at the open with the key folders it empties | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
 | time, commit count, stored-bytes report | none: a volume change is no object change | none: the registry writes count no commit |
 
 Rules that follow from the table:
@@ -2834,6 +2870,30 @@ Rules that follow from the table:
   filesystem keeps a file's contents in one store and its bookkeeping in
   another, and both are counted. Zero means the engine has not created the
   database yet.
+- **A folder with no marker is nobody's volume.** `keys`, `size`, `create`,
+  `copy` and `move` do not see it. The open's sweep looks for one with no lock,
+  and removes what it found under the volume lock, taken without waiting. Every
+  `create` holds that lock from its first folder to its flush, and a copy or a
+  move brings in only a folder that has its `made`, so under the lock such a
+  folder is no `create` in flight. A lock another instance holds, or an open file
+  on Windows, leaves the folder for a later open. Without file locks nothing
+  proves it, so the folder goes only in a sweep that was given a deletion time,
+  after 24 hours in which nothing in it changed. The opening has no such time.
+- **Without file locks two instances can create one key twice.** Each makes a
+  whole volume, then looks again and answers the first by name. They answer the
+  same one when each wrote its marker before the other looked. Otherwise the
+  instance that answered first can hold a path that every later call passes
+  over. Only a lock closes this, and the notice about missing locks says so.
+- **The key check counts the key, never the path.** `checkCreatable` allows 320
+  characters of key, whatever folder the bucket lies in. Cellar's own calls open
+  the longest path on Windows through the long form of `winApiPath`. An engine
+  that opens the plain path has the Windows limit of 260 characters: measured
+  under a temp folder of 53 characters, a key of 138 small letters is the longest
+  whose `app.db-journal` such an engine opens.
+- **On IndexedDB the registry row is the marker.** An engine that opens a volume
+  again after it was deleted, or moved to another bucket, can make its database
+  or folder again, empty. No row names it, so cellar never takes it for a volume,
+  and nothing removes it.
 - **A copy of a volume an engine is writing is not consistent.** Cellar cannot
   make it so. Close the engine, or use its own tool: SQLite's backup or
   `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint.
@@ -2873,10 +2933,12 @@ copy or a removal, a source that vanishes) and, on web, the "a copy in flight",
 "the sweep of tombstones" and "the schema" groups of
 `platform/web/volumes_battery.dart`.
 
-Held by `platform/native/file_system_volumes_battery.dart` (the fence, one
+Held by `platform/native/file_system_volume_marker_battery.dart` (what makes a
+folder a volume, an old path made again, the sweep of folders with no marker, two
+instances that create one key), `platform/native/file_system_volumes_battery.dart` (the fence, one
 incarnation under a race, that objects never see a volume, the operations and
 the copy net), `platform/native/file_system_volume_crash_battery.dart` (a kill or
-a power cut at every step of a delete, a move and a copy over the volatile
+a power cut at every step of a create, a delete, a move and a copy over the volatile
 disk), `platform/native/file_system_volume_bulk_battery.dart` (the bulk
 operations and the refusal), the "A stack over a backend with no volumes" group
 of `batteries/stack_battery.dart`, and `platform/web/volumes_battery.dart` in
@@ -2990,10 +3052,12 @@ rev, `lastModified`, bytes, metadata or stored-bytes reports; a backend that
 offers no `ageStamps` keeps none and ages by `lastModified`. With a
 `trustedNow`, a write is stamped with the source's latest answer plus the
 monotonic time since it came, or gets no stamp when the source has not
-answered in this run; a pass that has an answer T stamps an object with no
+answered in this run; a pass that hears an answer T stamps an object with no
 stamp, or with a stamp later than T, with T and keeps it in that pass; a stamp
 written while the cellar had no `trustedNow` is believed as it is; a pass
-with no answer leaves such an object alone; and `lastModified` is never read
+that hears no answer leaves such an object alone, even when it believes an
+earlier answer, since a stamp must never be earlier than the write; it still ages
+the objects whose stamp is not later than the time it believes; and `lastModified` is never read
 for age. Without a trusted source the
 bucket's record keeps `believed`, the highest time any pass has used as
 `deletionNow`; a write is stamped with the later of the device's clock
@@ -3655,7 +3719,8 @@ IndexedDB) run in the rows of `checks.yml`.
 `package:cellar/testing.dart` ships the checks a backend of the
 application's own must pass: `StorageBackendConformance`,
 `ConditionsConformance`, `KeyLocksConformance`, `SameKeyConformance` and
-`IdentityConformance`, each a list of
+`IdentityConformance`; and the checks an encryptor of its own must pass,
+`ObjectEncryptorConformance`. Each is a list of
 `ContractCheck` (a name, an optional bound, a `run()`) and a `run()` that
 reports. A suite asserts nothing; the caller decides what to require, by the
 report or by one test per check.

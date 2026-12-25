@@ -179,7 +179,7 @@ Future<List<String>> scopeShowcase(String path) async {
   ];
 }
 
-// ── watch — every write, as it lands ───────────────────────────────────
+// ── watch — every change this cellar makes, as it lands ────────────────
 
 Future<List<String>> watchShowcase(String path) async {
   final backends = {'default': FileSystemBackend('$path/default')};
@@ -213,7 +213,7 @@ Future<List<String>> watchShowcase(String path) async {
 // ── encrypt — bring your own cipher ────────────────────────────────────
 
 Future<List<String>> encryptShowcase(String path) async {
-  final encryptor = _XorEncryptor();
+  final encryptor = XorEncryptor();
   final inner = FileSystemBackend('$path/default');
   final plaintext = FileSystemBackend('$path/.cellar-plaintext/default');
   final backends = {
@@ -312,8 +312,9 @@ Future<List<String>> volumeShowcase(String path) async {
 
 Future<List<String>> backendShowcase(String path) async {
   final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+  final backend = PartStoreBackend(store: store, partSize: 1024);
   final cellar = Cellar.withBackends(
-    {'main': PartStoreBackend(store: store, partSize: 1024)},
+    {'main': backend},
     defaultBucket: 'main',
     keyPrefix: 'user/alice',
   );
@@ -324,10 +325,11 @@ Future<List<String>> backendShowcase(String path) async {
     'backend.keys: ${(await cellar.listKeys('')).join(',')}',
   ];
   await cellar.dispose();
+  await backend.dispose();
   return lines;
 }
 
-// ── errors — typed, sealed ─────────────────────────────────────────────
+// ── errors — typed, each one a StorageError ────────────────────────────
 
 Future<List<String>> errorShowcase(String path) async {
   final backends = {'default': FileSystemBackend('$path/default')};
@@ -374,7 +376,7 @@ class _FixedKey implements EncryptionKeyResolver {
   void clearCache() {}
 }
 
-class _XorEncryptor implements ObjectEncryptor {
+class XorEncryptor implements ObjectEncryptor {
   static const _magic = [0x58, 0x4F, 0x52, 0x21]; // "XOR!"
 
   @override
@@ -390,8 +392,10 @@ class _XorEncryptor implements ObjectEncryptor {
     ]);
   }
 
-  Uint8List _mac(int chunkIndex, List<int> bytes) {
-    var sum = chunkIndex;
+  // The checksum covers the chunk's place and whether it is the last one, so a
+  // ciphertext that was cut between two chunks fails.
+  Uint8List _mac(int chunkIndex, List<int> bytes, {required bool last}) {
+    var sum = chunkIndex * 2 + (last ? 1 : 0);
     for (final b in bytes) {
       sum = (sum + b) & 0xFFFFFFFF;
     }
@@ -421,7 +425,7 @@ class _XorEncryptor implements ObjectEncryptor {
       final sealed = _xor(plaintext.sublist(at, end), key);
       out
         ..add(sealed)
-        ..add(_mac(index++, sealed));
+        ..add(_mac(index++, sealed, last: end == plaintext.length));
     }
     return out.takeBytes();
   }
@@ -432,25 +436,26 @@ class _XorEncryptor implements ObjectEncryptor {
     Object key, {
     int chunkSize = ObjectEncryptor.defaultChunkSize,
   }) async* {
-    // The size is unknown until the stream ends: the header says 0 and the
-    // cellar keeps the real size beside the object.
+    // The size is unknown until the stream ends, so the header says 0.
+    // cellar works the size out from the stored length and the chunk size.
     yield _header(0, chunkSize);
     final pending = BytesBuilder();
     var index = 0;
-    List<int> seal(List<int> chunk) {
+    List<int> seal(List<int> chunk, {required bool last}) {
       final sealed = _xor(chunk, key);
-      return [...sealed, ..._mac(index++, sealed)];
+      return [...sealed, ..._mac(index++, sealed, last: last)];
     }
 
     await for (final piece in plaintext) {
       pending.add(piece);
-      while (pending.length >= chunkSize) {
+      // A full chunk waits for one more byte: it can be the last one.
+      while (pending.length > chunkSize) {
         final all = pending.takeBytes();
-        yield seal(all.sublist(0, chunkSize));
+        yield seal(all.sublist(0, chunkSize), last: false);
         pending.add(all.sublist(chunkSize));
       }
     }
-    if (pending.isNotEmpty || index == 0) yield seal(pending.takeBytes());
+    yield seal(pending.takeBytes(), last: true);
   }
 
   @override
@@ -478,6 +483,9 @@ class _XorEncryptor implements ObjectEncryptor {
     int chunkIndex, {
     required bool isFinalChunk,
   }) async {
+    if (chunkWithMac.length < chunkMacSize) {
+      throw ChunkVerificationError('(unknown)', chunkIndex);
+    }
     final body = Uint8List.sublistView(
       chunkWithMac,
       0,
@@ -487,7 +495,7 @@ class _XorEncryptor implements ObjectEncryptor {
       chunkWithMac,
       chunkWithMac.length - chunkMacSize,
     );
-    final expected = _mac(chunkIndex, body);
+    final expected = _mac(chunkIndex, body, last: isFinalChunk);
     for (var i = 0; i < chunkMacSize; i++) {
       if (mac[i] != expected[i]) {
         throw ChunkVerificationError('(unknown)', chunkIndex);
@@ -498,30 +506,9 @@ class _XorEncryptor implements ObjectEncryptor {
 
   @override
   Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) async {
-    final header = parseHeader(
-      Uint8List.sublistView(ciphertext, 0, headerSize),
-    );
     final out = BytesBuilder();
-    var offset = headerSize;
-    for (var i = 0; i < header.chunkCount; i++) {
-      final remaining = header.originalSize - i * header.chunkSize;
-      final length = remaining < header.chunkSize
-          ? remaining
-          : header.chunkSize;
-      out.add(
-        await decryptChunk(
-          Uint8List.sublistView(
-            ciphertext,
-            offset,
-            offset + length + chunkMacSize,
-          ),
-          key,
-          header.nonce,
-          i,
-          isFinalChunk: i == header.chunkCount - 1,
-        ),
-      );
-      offset += length + chunkMacSize;
+    await for (final chunk in decryptStream(Stream.value(ciphertext), key)) {
+      out.add(chunk);
     }
     return out.takeBytes();
   }
@@ -543,7 +530,7 @@ class _XorEncryptor implements ObjectEncryptor {
             chunkMacSize;
         pending.add(all.sublist(headerSize));
       }
-      while (frame != null && pending.length >= frame) {
+      while (frame != null && pending.length > frame) {
         final all = pending.takeBytes();
         yield await decryptChunk(
           Uint8List.fromList(all.sublist(0, frame)),
@@ -555,15 +542,16 @@ class _XorEncryptor implements ObjectEncryptor {
         pending.add(all.sublist(frame));
       }
     }
-    if (pending.isNotEmpty) {
-      yield await decryptChunk(
-        pending.takeBytes(),
-        key,
-        Uint8List(16),
-        index,
-        isFinalChunk: true,
-      );
+    if (frame == null) {
+      throw InvalidHeaderError('(unknown)', cause: 'not an XOR! header');
     }
+    yield await decryptChunk(
+      pending.takeBytes(),
+      key,
+      Uint8List(16),
+      index,
+      isFinalChunk: true,
+    );
   }
 
   @override

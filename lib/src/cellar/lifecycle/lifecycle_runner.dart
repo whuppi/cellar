@@ -548,7 +548,7 @@ class LifecycleRunner {
     LeftoverSweeper leftovers,
   ) async {
     try {
-      final deletionNow = await _time.of(bucket);
+      final deletionNow = (await _time.of(bucket)).time;
       // A dispose that began while the time was asked ends the sweep here.
       if (_disposing) return;
       await leftovers.sweep(deletionNow: deletionNow);
