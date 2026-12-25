@@ -9,6 +9,8 @@ import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_sync.dart';
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:meta/meta.dart';
 
 /// The POSIX file operations: `flock` locks, hard links, a held descriptor and
 /// `fsync`. Each POSIX system's class extends this one and answers what
@@ -29,6 +31,47 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
   UnixNumbers get numbers;
 
   bool _locksSupported = true;
+
+  /// Whether this port has been answered as a system with file locks answers:
+  /// a lock was granted, or held by another. From then on no failure of a lock
+  /// is read as "no locks here".
+  bool _lockAnswered = false;
+
+  /// How long a first lock is asked for again while the system says it has no
+  /// lock record: only when every answer of that time says so does the
+  /// filesystem count as one without file locks.
+  static const Duration noLockPatience = Duration(seconds: 1);
+
+  /// One lock call, see [tryFlock]. A test's port answers its own.
+  @visibleForOverriding
+  StoreLock? askLock(String path, {required bool shared}) =>
+      tryFlock(path, numbers, shared: shared);
+
+  /// Asks for the lock at [path] until the system answers whether it is granted
+  /// or held (null). Throws [LockUnsupported] when the filesystem has no file
+  /// locks, [LockOpenFailed] when the file cannot be opened, and the system's
+  /// error for a failure that says nothing of the kind.
+  Future<StoreLock?> _answeredLock(String path, {bool shared = false}) async {
+    final started = systemClock.monotonic();
+    while (true) {
+      try {
+        final lock = askLock(path, shared: shared);
+        _lockAnswered = true;
+        return lock;
+      } on LockUnsupported catch (failed) {
+        if (_lockAnswered) throw failed.error;
+        rethrow;
+      } on NoLockRecord catch (failed) {
+        if (_lockAnswered) throw failed.error;
+        if (systemClock.monotonic() - started >= noLockPatience) {
+          throw LockUnsupported(failed.error);
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      // Another call of this instance may have settled it meanwhile.
+      if (!_locksSupported) return const NoStoreLock();
+    }
+  }
 
   @override
   bool get lockSupported => _locksSupported;
@@ -74,17 +117,16 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
       await createLockFile(path);
       return const NoStoreLock();
     }
-    final tables = numbers;
     var created = false;
     try {
       return await retryLock(path, wait, () async {
         try {
-          return tryFlock(path, tables, shared: shared);
+          return await _answeredLock(path, shared: shared);
         } on LockOpenFailed catch (failed) {
           if (created) throw failed.error;
           created = true;
           await createLockFile(path);
-          return tryFlock(path, tables, shared: shared);
+          return _answeredLock(path, shared: shared);
         }
       });
     } on LockOpenFailed catch (failed) {
@@ -96,17 +138,17 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
   }
 
   /// The lock of the file at [path], asked once and with no file made; null
-  /// when it is held or the file cannot be opened. Throws [LockUnsupported]
-  /// where the system has no file locks.
-  StoreLock? _lockIfFree(String path) {
-    if (!_locksSupported) throw const LockUnsupported();
+  /// when it is held or the file cannot be opened, and a [NoStoreLock] where
+  /// the system has no file locks.
+  Future<StoreLock?> _lockIfFree(String path) async {
+    if (!_locksSupported) return const NoStoreLock();
     try {
-      return tryFlock(path, numbers);
+      return await _answeredLock(path);
     } on LockOpenFailed {
       return null;
     } on LockUnsupported {
       _locksSupported = false;
-      rethrow;
+      return const NoStoreLock();
     }
   }
 
@@ -114,25 +156,17 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
   Future<bool?> isLockFree(String path) async {
     final StoreLock? lock;
     try {
-      lock = _lockIfFree(path);
-    } on LockUnsupported {
-      return null;
+      lock = await _lockIfFree(path);
     } on FileSystemException {
       return false;
     }
     await lock?.release();
-    return lock != null;
+    return _locksSupported ? lock != null : null;
   }
 
   @override
   Future<bool> deleteFreeLock(String path) async {
-    final StoreLock? lock;
-    try {
-      lock = _lockIfFree(path);
-    } on LockUnsupported {
-      await deleteFile(path);
-      return true;
-    }
+    final lock = await _lockIfFree(path);
     if (lock == null) return false;
     try {
       await deleteFile(path);

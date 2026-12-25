@@ -7,10 +7,10 @@ const UnixNumbers xnuNumbers = UnixNumbers(
   wouldBlock: 35, // EWOULDBLOCK, the same number as EAGAIN
   unsupported: {
     45, // ENOTSUP
-    77, // ENOLCK
     78, // ENOSYS
     102, // EOPNOTSUPP
   },
+  noLockRecord: 77, // ENOLCK
   closeOnExec: 0x1000000, // O_CLOEXEC
   pathTooLong: xnuPathTooLong,
   noSpace: xnuNoSpace,

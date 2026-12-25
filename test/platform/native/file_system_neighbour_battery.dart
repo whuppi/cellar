@@ -12,7 +12,9 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_errno.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_flock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
@@ -70,8 +72,8 @@ final class _CountsLocks extends VolatileFileSystem {
 }
 
 /// The system's port with points a test reaches into: the creation of a lock
-/// file, held after the file exists and before it is locked, and the creation
-/// of a folder, held before its caller hears of it.
+/// file, held after the file exists and before it is locked, the creation of a
+/// folder, held before its caller hears of it, and the answer to a lock call.
 mixin _Reached on UnixFileSystemOs {
   Hold? _create;
   bool Function(String path)? _createMatches;
@@ -99,6 +101,20 @@ mixin _Reached on UnixFileSystemOs {
   Hold holdAfterFolder(String name) {
     _folderName = name;
     return _folder = Hold();
+  }
+
+  /// How many of the next lock calls find no lock record (`ENOLCK`).
+  int noLockRecords = 0;
+
+  @override
+  StoreLock? askLock(String path, {required bool shared}) {
+    if (noLockRecords > 0) {
+      noLockRecords--;
+      throw NoLockRecord(
+        posixFailure('flock failed', path, numbers.noLockRecord),
+      );
+    }
+    return super.askLock(path, shared: shared);
   }
 
   @override
@@ -316,6 +332,150 @@ void registerFileSystemNeighbourTests() {
       // From here on the owner lives, however long a leftover of it stands.
       final handle = await a.materialize('x/a');
       await b.sweep(deletionNow: DateTime.now().add(const Duration(days: 2)));
+      expect(File(handle.path).existsSync(), isTrue);
+      await handle.dispose();
+    });
+
+    test('a lock call that finds no lock record after one was granted fails by '
+        'itself, and the locks stay on', () async {
+      final os = _reachedOs();
+      await (await os.lockFile('$root/lock')).release();
+      os.noLockRecords = 1;
+      await expectLater(
+        os.lockFile('$root/lock'),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.osError?.errorCode,
+            'errno',
+            os.numbers.noLockRecord,
+          ),
+        ),
+      );
+      expect(os.lockSupported, isTrue);
+
+      final held = await os.lockFile('$root/lock');
+      expect(await _reachedOs().isLockFree('$root/lock'), isFalse);
+      await held.release();
+    });
+
+    test('a write whose lock finds no lock record fails with a WriteError, and '
+        'the next one is stored', () async {
+      final os = _reachedOs();
+      final notices = <String>[];
+      final a = fileSystemBackendWithSeams(root, os: os, onNotice: notices.add);
+      await a.write('k', _bytes('one'));
+      os.noLockRecords = 1;
+      await expectLater(
+        a.write('k', _bytes('two')),
+        throwsA(isA<WriteError>()),
+      );
+      expect(await a.read('k'), _bytes('one'));
+      await a.write('k', _bytes('three'));
+      expect(await a.read('k'), _bytes('three'));
+      expect(notices, isEmpty);
+    });
+
+    test('a first lock that finds no lock record is asked for again, also by a '
+        'caller that does not wait', () async {
+      final os = _reachedOs()..noLockRecords = 3;
+      await (await os.lockFile('$root/lock', wait: Duration.zero)).release();
+      expect(os.noLockRecords, 0);
+      expect(os.lockSupported, isTrue);
+    });
+
+    /// An instance A with a write that fills and a handle in use, and what an
+    /// instance B that opens the same folder through [os] leaves of them.
+    Future<void> besideLiveInstance(
+      _Reached os, {
+      required bool kept,
+      required void Function(List<String> notices) check,
+    }) async {
+      final a = fileSystemBackendWithSeams(
+        root,
+        os: _reachedOs(),
+        ownerId: _ownerA,
+      );
+      await a.write('k', _bytes('one'));
+      final handle = await a.materialize('k');
+      final source = StreamController<List<int>>();
+      final filling = Completer<void>();
+      source.onListen = filling.complete;
+      final write = a.writeStream('s', source.stream);
+      unawaited(write.catchError((Object _) {}));
+      await filling.future.boundedStep(_bound, 'the write of A fills');
+
+      final notices = <String>[];
+      final b = fileSystemBackendWithSeams(
+        root,
+        os: os,
+        ownerId: _ownerB,
+        onNotice: notices.add,
+      );
+      expect(await b.read('k'), _bytes('one'));
+      expect(File(handle.path).existsSync(), kept);
+      await b.write('other', _bytes('two'));
+      check(notices);
+      source.add(_bytes('two'));
+      await source.close();
+      if (kept) {
+        await write;
+      } else {
+        await expectLater(write, throwsA(isA<WriteError>()));
+      }
+      await handle.dispose();
+    }
+
+    test('an instance whose first lock finds no lock record once removes '
+        'nothing of a live one', () async {
+      final os = _reachedOs()..noLockRecords = 1;
+      await besideLiveInstance(
+        os,
+        kept: true,
+        check: (notices) => expect(notices, isEmpty),
+      );
+      expect(os.noLockRecords, 0);
+    });
+
+    test('an instance whose later lock finds no lock record removes nothing '
+        'of a live one', () async {
+      final os = _reachedOs();
+      await (await os.lockFile('${folder.path}/lock')).release();
+      os.noLockRecords = 1;
+      await besideLiveInstance(
+        os,
+        kept: true,
+        check: (notices) => expect(notices, isEmpty),
+      );
+      expect(os.noLockRecords, 0);
+    });
+
+    test('a filesystem that never has a lock record counts as one without '
+        'locks: its opening removes what others left, as documented, and the '
+        'notice comes once', () async {
+      final os = _reachedOs()..noLockRecords = 1 << 30;
+      await besideLiveInstance(
+        os,
+        kept: false,
+        check: (notices) => expect(notices, [contains('has no file locks')]),
+      );
+      expect(os.lockSupported, isFalse);
+    });
+
+    test('a sweep during a run that finds out there are no locks removes '
+        'nothing', () async {
+      final os = _reachedOs();
+      final b = fileSystemBackendWithSeams(root, os: os, ownerId: _ownerB);
+      expect(await b.exists('nothing'), isFalse);
+      final a = fileSystemBackendWithSeams(
+        root,
+        os: _reachedOs(),
+        ownerId: _ownerA,
+      );
+      await a.write('k', _bytes('one'));
+      final handle = await a.materialize('k');
+      os.noLockRecords = 1 << 30;
+      await b.sweep(deletionNow: DateTime.now());
+      expect(os.lockSupported, isFalse);
       expect(File(handle.path).existsSync(), isTrue);
       await handle.dispose();
     });

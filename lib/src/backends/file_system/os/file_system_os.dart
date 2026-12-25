@@ -282,7 +282,12 @@ abstract interface class FileSystemOs {
   /// is held, asks again after a short pause that grows from 50 microseconds
   /// to 5 milliseconds. After [wait] it throws a [FileSystemException]: the
   /// store is busy. Where the system says it has no file locks, it answers a
-  /// handle that holds nothing and [lockSupported] becomes false.
+  /// handle that holds nothing and [lockSupported] becomes false. That is
+  /// decided before the first lock is answered and never after: a system that
+  /// has answered one lock has locks, and a later failure of a lock call is
+  /// this call's own error. `ENOLCK` alone may be a passing lack of memory, so
+  /// a first lock that gets it is asked for again for up to a second, also by a
+  /// caller that does not wait.
   ///
   /// A lock on a file that another instance deleted while it was held open
   /// excludes nobody. So a lock file is never deleted, but for an owner's: that

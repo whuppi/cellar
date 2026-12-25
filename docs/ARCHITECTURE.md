@@ -1025,12 +1025,19 @@ gone. A descriptor whose isolate
 was killed in the middle of a commit stays open, and its lock with it, until
 the process ends.
 
-**Where locks are not supported** (a network filesystem answers `ENOLCK`,
-`EOPNOTSUPP` or `ENOSYS`), `lockFile` answers a handle that holds nothing,
-`FileSystemOs.lockSupported` turns false, and the backend works as a single
-instance does: the queue and the clock still run in the process. The first
-commit tells the `onNotice` callback of the constructor once. No write fails
-because a lock is missing; instances on such a filesystem are not coordinated with
+**Where locks are not supported** (a network filesystem answers `EOPNOTSUPP` or
+`ENOSYS`, or `ENOLCK` to every call), `lockFile` answers a handle that holds
+nothing, `FileSystemOs.lockSupported` turns false, and the backend works as a
+single instance does: the queue and the clock still run in the process. The first
+commit tells the `onNotice` callback of the constructor once. This is decided
+before the system has answered the instance's first lock, granted or held, and
+never after. `ENOLCK` is also what a kernel answers that has no memory for a lock
+record, which passes: a first lock that gets it is asked for again for up to one
+second, also by a caller that does not wait, and only when every answer is
+`ENOLCK` are there no locks. After the first answered lock an `ENOLCK` fails the
+one call that got it, a write with `WriteError`, and a sweep that gets it leaves
+the leftover it asked about. No write fails
+because a filesystem has no locks; instances on such a filesystem are not coordinated with
 each other. `Cellar(name:)` passes its own `onNotice` to every backend it
 builds; a backend given to `Cellar.withBackends` keeps the one it was built
 with. The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
