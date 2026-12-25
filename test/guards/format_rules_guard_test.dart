@@ -72,9 +72,6 @@ import 'formats_table.dart';
 ///
 /// Wall 17: one refusal site per owner, read from the format table.
 ///
-/// Reserved metadata names that 1.0.0 wrote and that stay frozen.
-const _legacyReservedNames = {'encrypted', 'originalSize'};
-
 final _fromLayoutFolder = RegExp(r'/from_\d+/');
 
 /// The spec layer declares every format's names and old words on purpose, so
@@ -148,18 +145,15 @@ Iterable<String> _stringLiterals(String line) sync* {
 }
 
 void main() {
-  test('F6: cellar\'s own metadata names begin with "cellar." (or are the '
-      'frozen 1.0.0 pair) and live in reserved_metadata.dart', () {
+  test('F6: cellar\'s own metadata names begin with "cellar." and live in '
+      'reserved_metadata.dart', () {
     expect(reservedMetadataPrefix, 'cellar.');
     expect(reservedFolderName, '.cellar');
-    for (final name in reservedMetadataNames) {
+    for (final name in encryptedMetadataNames) {
       expect(
-        name.startsWith(reservedMetadataPrefix) ||
-            _legacyReservedNames.contains(name),
+        name.startsWith(reservedMetadataPrefix),
         isTrue,
-        reason:
-            'reserved metadata name "$name" is neither cellar.-prefixed '
-            'nor a frozen 1.0.0 name',
+        reason: 'reserved metadata name "$name" does not begin with cellar.',
       );
     }
     expect(metaCrc32.startsWith(reservedMetadataPrefix), isTrue);
@@ -174,7 +168,7 @@ void main() {
       if (_isOldLayout(path)) continue;
       final lines = File(path).readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
-        for (final name in reservedMetadataNames) {
+        for (final name in encryptedMetadataNames) {
           if (lines[i].contains("'$name'") || lines[i].contains('"$name"')) {
             spellings.add('$path:${i + 1}: $name');
           }

@@ -1086,7 +1086,10 @@ void runEncryptedBattery() {
         await small.writeStream('s', Stream<List<int>>.value(plain));
         // Simulate the crash: keep only the flag — the exact state after
         // writeStream's byte write, before its metadata patch.
-        await inner.replaceMetadata('s', metadata: {'encrypted': 'true'});
+        await inner.replaceMetadata(
+          's',
+          metadata: {'cellar.encrypted': 'true'},
+        );
       });
 
       test('readStream yields the full plaintext', () async {

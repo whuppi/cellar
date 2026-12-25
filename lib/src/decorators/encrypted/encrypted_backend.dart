@@ -126,7 +126,11 @@ final class EncryptedBackend
     inner: _inner,
     keyResolver: _keyResolver,
   );
-  late final SeenInfo _seen = SeenInfo(inner: _inner, encryptor: _encryptor);
+  late final SeenInfo _seen = SeenInfo(
+    inner: _inner,
+    encryptor: _encryptor,
+    storeBorn: () => _opening.storeBorn,
+  );
   late final EncryptedReads _reads = EncryptedReads(
     cipher: _cipher,
     opening: _opening,

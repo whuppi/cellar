@@ -59,13 +59,16 @@ void _listingEntries() {
 
 void _metadataValidation() {
   group('reserved metadata names', () {
-    test('the stored names are the frozen strings', () {
+    test('the stored names the layer writes are the frozen strings', () {
       expect(encryptedMetadataNames, {
-        'encrypted',
-        'originalSize',
+        'cellar.encrypted',
+        'cellar.originalSize',
         'cellar.encryptionChunkSize',
       });
-      expect(reservedMetadataNames, encryptedMetadataNames);
+    });
+
+    test('the bare names of 1.0.0 are the caller\'s, in every store', () {
+      validateMetadata({'encrypted': 'true', 'originalSize': '3'});
     });
 
     test('the three names the part-store kit freed are the caller\'s', () {
@@ -80,21 +83,6 @@ void _metadataValidation() {
       validateMetadata(const {});
       validateMetadata(const {'tag': '1', 'a.b': '2', 'my.cellar.x': '3'});
     });
-
-    for (final name in reservedMetadataNames) {
-      test('refuses the reserved name $name, naming it', () {
-        expect(
-          () => validateMetadata({'ok': '1', name: 'x'}),
-          throwsA(
-            isA<ArgumentError>().having(
-              (e) => e.toString(),
-              'message',
-              contains(name),
-            ),
-          ),
-        );
-      });
-    }
 
     for (final name in ['cellar.x', 'cellar.', 'cellar.a.b']) {
       test('refuses the name $name, which begins cellar.', () {

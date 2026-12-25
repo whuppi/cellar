@@ -7,8 +7,8 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
-import 'package:cellar/src/format/record_check.dart'
-    show buildRecord, decodeRecord;
+import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart';
+import 'package:cellar/src/format/record_check.dart' show buildRecord;
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptedObjectMetadata2_0;
 import 'package:cellar/src/rules/metadata_validation.dart';
@@ -18,15 +18,25 @@ import 'package:cellar/src/rules/reserved_metadata.dart';
 /// size.
 final class SeenInfo {
   /// Made once by the backend, after the parts it works with.
-  SeenInfo({required this._inner, required this._encryptor});
+  SeenInfo({
+    required this._inner,
+    required this._encryptor,
+    required this._storeBorn,
+  });
   final StorageBackend _inner;
   final ObjectEncryptor _encryptor;
+
+  /// The store's birth, read once the opening step has run.
+  final int Function() _storeBorn;
+
+  /// Whether [info] is an encrypted object, by its record.
+  bool isEncrypted(ObjectInfo info) =>
+      isEncryptedRecord(info.metadata, _storeBorn());
 
   /// Whether the plaintext size of [info] comes from a header read: an
   /// encrypted object whose metadata names no size.
   bool needsHeader(ObjectInfo info) =>
-      info.metadata[metaEncrypted] == 'true' &&
-      _namedSize(info, strict: true) == null;
+      isEncrypted(info) && _namedSize(info, strict: true) == null;
 
   /// The information of the version [listed] describes, its plaintext size read
   /// from the header. Both inner heads must name that version around the read,
@@ -48,8 +58,8 @@ final class SeenInfo {
   /// can't even parse means the object can't be decrypted at all — surface
   /// that as corruption instead of quietly reporting ciphertext size.
   Future<ObjectInfo> of(ObjectInfo info) async {
-    if (info.metadata[metaEncrypted] != 'true') {
-      return info.copyWith(metadata: _withoutLaterNames(info.metadata));
+    if (!isEncrypted(info)) {
+      return info.copyWith(metadata: _callerOf(info.metadata));
     }
     final named = _namedSize(info, strict: true);
     if (named != null) return _asSeen(info, size: named);
@@ -64,8 +74,14 @@ final class SeenInfo {
   /// framing throws [CorruptedObjectError] when [strict], and names nothing
   /// otherwise.
   int? _namedSize(ObjectInfo info, {required bool strict}) {
+    final storeBorn = _storeBorn();
+    final size = namedOriginalSize(info.metadata, storeBorn);
+    final chunk = info.metadata[metaEncryptionChunkSize];
     final named = namedEncryptedGeometrySize(
-      metadata: info.metadata,
+      metadata: {
+        if (size != null) metaOriginalSize: size,
+        if (chunk != null) metaEncryptionChunkSize: chunk,
+      },
       storedSize: info.size,
       headerSize: _encryptor.headerSize,
       macSize: _encryptor.chunkMacSize,
@@ -84,29 +100,20 @@ final class SeenInfo {
   /// says what they said. [size] replaces the stored (ciphertext) size.
   ObjectInfo _asSeen(ObjectInfo info, {required int size}) => info.copyWith(
     size: size,
-    metadata: {
-      for (final entry in _withoutLaterNames(info.metadata).entries)
-        if (!encryptedMetadataNames.contains(entry.key)) entry.key: entry.value,
-    },
+    metadata: _callerOf(info.metadata),
     encrypted: true,
   );
 
-  /// [metadata] without the names a later build keeps (see
-  /// [isLaterCellarName]). A name this build knows stays: the layer above
-  /// reads its own facts under it.
-  Map<String, String> _withoutLaterNames(Map<String, String> metadata) => {
-    for (final entry in metadata.entries)
-      if (!isLaterCellarName(entry.key)) entry.key: entry.value,
-  };
+  /// The caller's view of a record's metadata: the names of a later build
+  /// go, the names this build knows stay for the layer above (see
+  /// [isLaterCellarName]), and the layer's own names are left out.
+  Map<String, String> _callerOf(Map<String, String> metadata) =>
+      callerMetadata(metadata, _storeBorn(), allCellarNames: false);
 
   /// [metadata] without the names this layer keeps and the names cellar keeps
   /// (see [isCellarName]): what a new copy of its bytes starts with.
-  Map<String, String> withoutOwnNames(Map<String, String> metadata) => {
-    for (final entry in metadata.entries)
-      if (!encryptedMetadataNames.contains(entry.key) &&
-          !isCellarName(entry.key))
-        entry.key: entry.value,
-  };
+  Map<String, String> withoutOwnNames(Map<String, String> metadata) =>
+      callerMetadata(metadata, _storeBorn(), allCellarNames: true);
 
   /// Refuses a name this layer keeps in the record: the record is written
   /// from the caller's map plus these names, so a caller's value could only
@@ -139,15 +146,10 @@ final class SeenInfo {
       entry.key: entry.value! as String,
   };
 
-  /// The three names a replace carries forward from the inner head: decoded
-  /// through the spec, which keeps the names it lists, and built again.
-  Map<String, String> copiedNames(Map<String, String> head) => ownNames({
-    for (final entry in decodeRecord(
-      encryptedObjectMetadata2_0,
-      head,
-    ).known.entries)
-      entry.key: entry.value! as String,
-  });
+  /// The layer's names a replace of [head]'s object carries forward, built
+  /// through the spec: an old object's names come out as the 2.0.0 names.
+  Map<String, String> layerNames(Map<String, String> head) =>
+      ownNames(encryptedLayerNames(head, _storeBorn()));
 
   /// Resolve the chunk geometry (plaintext size + chunk count) of the
   /// encrypted object at [key]. [info] is the INNER head — `info.size`

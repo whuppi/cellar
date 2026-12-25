@@ -39,12 +39,21 @@ final class EncryptedOpening {
   /// the step so the next operation tries again.
   Future<void> ready() => opening ??= _runOpening();
 
+  /// The format the store was born at: 1 for a store made before 2.0.0 (and for
+  /// one with no mark), 2 for a store 2.0.0 made. Set once the opening step has
+  /// run, and fixed for the store's life.
+  int? _storeBorn;
+
+  /// The store's birth; the opening step must have run.
+  int get storeBorn => _storeBorn!;
+
   Future<void> _runOpening() async {
     try {
       hidesOldTemps = !await runEncryptedOpening(
         inner: _inner,
         plaintext: _plaintextStore,
       );
+      _storeBorn = (await readEncryptedFormatMark(_inner)).born;
     } catch (error, stack) {
       opening = null;
       Error.throwWithStackTrace(error, stack);

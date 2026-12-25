@@ -10,7 +10,6 @@ import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
-import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// A range read that returned fewer bytes than the object it was made on
 /// holds there: the object changed under it. Never leaves `EncryptedBackend`.
@@ -83,7 +82,7 @@ final class EncryptedReads {
 
   /// Whether the record [info] says its object is encrypted: the one
   /// authority on it.
-  bool _recorded(ObjectInfo info) => info.metadata[metaEncrypted] == 'true';
+  bool _recorded(ObjectInfo info) => _seen.isEncrypted(info);
 
   /// What `EncryptedBackend.readStream` does.
   Stream<List<int>> readStream(String key) {
@@ -173,7 +172,7 @@ final class EncryptedReads {
     int start,
     int length,
   ) async {
-    if (info.metadata[metaEncrypted] != 'true') {
+    if (!_recorded(info)) {
       final plain = await _inner.readRange(key, start: start, length: length);
       final expected = _rangeLength(info.size, start, length);
       if (plain.length < expected) throw const _ShortRange();

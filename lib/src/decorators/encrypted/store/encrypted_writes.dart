@@ -13,6 +13,8 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
+    show encryptedName1_0;
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// Writes, copies, moves and changes objects.
@@ -60,7 +62,10 @@ final class EncryptedWrites {
     // Every change of a key waits for the one that holds it, so a write
     // never lands while a streamed write of the key fills.
     if (!shouldEncrypt) {
-      return _queue.run(key, () => _inner.write(key, bytes, options));
+      return _queue.run(
+        key,
+        () => _inner.write(key, bytes, _plainOptions(options)),
+      );
     }
 
     final encKey = await _cipher.resolveKey(key, options);
@@ -97,9 +102,26 @@ final class EncryptedWrites {
     // No hold on the key: the inner backend commits once, when the stream
     // ends, and the last commit wins as on every plain backend.
     if (!shouldEncrypt) {
-      return _inner.writeStream(key, byteStream, options);
+      return _inner.writeStream(key, byteStream, _plainOptions(options));
     }
     return _cipher.write(key, byteStream, options);
+  }
+
+  /// [options] for a plain write. A caller's bare `encrypted` gets the marker
+  /// that says the object is not encrypted, so no store reads it as an old
+  /// encrypted object.
+  WriteOptions _plainOptions(WriteOptions options) {
+    if (!options.metadata.containsKey(encryptedName1_0)) return options;
+    return WriteOptions(
+      encrypt: options.encrypt,
+      encryptionKey: options.encryptionKey,
+      contentType: options.contentType,
+      metadata: {...options.metadata, metaEncrypted: 'false'},
+      onProgress: options.onProgress,
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
+      agedFrom: options.agedFrom,
+    );
   }
 
   /// What `EncryptedBackend.delete` does.
@@ -130,7 +152,7 @@ final class EncryptedWrites {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
 
-    if (info.metadata[metaEncrypted] != 'true') {
+    if (!_seen.isEncrypted(info)) {
       // Not encrypted — simple copy
       await _inner.copy(sourceKey, destKey);
       return null;
@@ -242,7 +264,7 @@ final class EncryptedWrites {
   ) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
-    if (info.metadata[metaEncrypted] != 'true') {
+    if (!_seen.isEncrypted(info)) {
       return inner.move(sourceKey, destKey);
     }
     final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
@@ -296,11 +318,16 @@ final class EncryptedWrites {
               in (info?.metadata ?? const <String, String>{}).entries)
             if (isLaterCellarName(entry.key)) entry.key: entry.value,
         };
+        // An encrypted object keeps the layer's names; a plain one whose
+        // caller says the bare `encrypted` gets the marker that says it is not
+        // encrypted, so no store reads it as an old encrypted object.
         final names = {
           ...metadata,
           ...kept,
-          if (info != null && info.metadata[metaEncrypted] == 'true')
-            ..._seen.copiedNames(info.metadata),
+          if (info != null && _seen.isEncrypted(info))
+            ..._seen.layerNames(info.metadata)
+          else if (metadata.containsKey(encryptedName1_0))
+            metaEncrypted: 'false',
         };
         final condition =
             ifMatch ?? (_inner.capabilities.conditions ? info?.etag : null);

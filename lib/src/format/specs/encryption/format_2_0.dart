@@ -9,11 +9,14 @@ library;
 
 import 'package:cellar/src/format/spec_types.dart';
 
-/// The stored name of the encryption layer's marker on an encrypted object.
-const encryptedName = 'encrypted';
+/// The stored name of the encryption layer's marker on an object: `'true'` on an
+/// object it encrypts, `'false'` on a plain object whose caller metadata holds
+/// the bare name `encrypted`. An object without it is decided by the store's
+/// birth (see the 1.0.0 spec's names).
+const encryptedName = 'cellar.encrypted';
 
 /// The stored name of an encrypted object's plaintext size.
-const originalSizeName = 'originalSize';
+const originalSizeName = 'cellar.originalSize';
 
 /// The stored name of an encrypted streamed object's chunk size.
 const encryptionChunkSizeName = 'cellar.encryptionChunkSize';
@@ -30,8 +33,8 @@ const encryptedObjectMetadata2_0 = RecordSpec(
       encryptedName,
       types: {JsonType.string},
       presence: Presence.optional,
-      absentMeans: 'the object is stored in plain text',
-      pattern: r'^true$',
+      absentMeans: 'the store decides: an object of a store born at 1.0.0 whose bare encrypted is true is encrypted',
+      pattern: r'^(true|false)$',
     ),
     FieldSpec(
       originalSizeName,

@@ -220,8 +220,8 @@ void registerFrozenStringsTests() {
       await encrypted.write('secret', Uint8List.fromList([9, 9, 9, 9]));
 
       final stored = await inner.head('secret');
-      expect(stored!.metadata['encrypted'], 'true');
-      expect(stored.metadata['originalSize'], '4');
+      expect(stored!.metadata['cellar.encrypted'], 'true');
+      expect(stored.metadata['cellar.originalSize'], '4');
     });
 
     test('a native bucket lives at "<root>/<name>/<bucket>"', () async {

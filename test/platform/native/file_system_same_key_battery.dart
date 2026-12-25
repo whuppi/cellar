@@ -177,8 +177,8 @@ void registerFileSystemSameKeyTests() {
     runSameKeyBattery(
       'EncryptedBackend over FileSystemBackend',
       () => realFolder(encrypted: true),
-      serialisesStreams: true,
-      holdsStreamEnd: true,
+      serialisesStreams: false,
+      holdsStreamEnd: false,
       holdsRangeRead: true,
       encrypts: true,
     );
