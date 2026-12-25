@@ -248,8 +248,9 @@ final class VolumeHostStore {
     String destName,
     String destKey,
   ) async {
-    final source = await VolumeOpfs.at(
-      VolumeOpfs.pathOf(_raw.databaseName, sourceName),
+    final source = await readTyped(
+      key,
+      () => VolumeOpfs.at(VolumeOpfs.pathOf(_raw.databaseName, sourceName)),
     );
     if (source == null) {
       throw CorruptedMetadataError(
@@ -257,9 +258,12 @@ final class VolumeHostStore {
         cause: 'the folder of this volume is missing; its record names it',
       );
     }
-    final target = await VolumeOpfs.at(
-      VolumeOpfs.pathOf(dest._raw.databaseName, destName),
-      create: true,
+    final target = await writeTyped(
+      destKey,
+      () => VolumeOpfs.at(
+        VolumeOpfs.pathOf(dest._raw.databaseName, destName),
+        create: true,
+      ),
     );
     if (target == null) {
       throw CapabilityMissingError(
@@ -269,10 +273,12 @@ final class VolumeHostStore {
         needed: 'the origin private file system, which this page does not have',
       );
     }
-    final before = await VolumeOpfs.stampsOf(source, key);
-    await VolumeOpfs.copy(source, target, key);
+    Future<Map<String, String>> stamps() =>
+        readTyped(key, () => VolumeOpfs.stampsOf(source, key));
+    final before = await stamps();
+    await writeTyped(destKey, () => VolumeOpfs.copy(source, target, key));
     await volumeCopyBeforeCommit?.call(destKey);
-    final after = await VolumeOpfs.stampsOf(source, key);
+    final after = await stamps();
     if (before.length == after.length &&
         before.entries.every((entry) => after[entry.key] == entry.value)) {
       return;
@@ -337,7 +343,7 @@ final class VolumeHostStore {
     );
     if (made.form == VolumeForm.directory) {
       final path = VolumeOpfs.pathOf(_raw.databaseName, made.name);
-      await VolumeOpfs.at(path, create: true);
+      await writeTyped(key, () => VolumeOpfs.at(path, create: true));
       return VolumeOpfsDirectory(key: key, path: path);
     }
     return VolumeIndexedDb(key: key, databaseName: made.name);
@@ -370,10 +376,12 @@ final class VolumeHostStore {
     final record = await _raw.volumeName(key);
     if (record == null) return 0;
     if (record.form == VolumeForm.directory) {
-      final folder = await VolumeOpfs.at(
-        VolumeOpfs.pathOf(_raw.databaseName, record.name),
-      );
-      return folder == null ? 0 : VolumeOpfs.bytesOf(folder, key);
+      return readTyped(key, () async {
+        final folder = await VolumeOpfs.at(
+          VolumeOpfs.pathOf(_raw.databaseName, record.name),
+        );
+        return folder == null ? 0 : await VolumeOpfs.bytesOf(folder, key);
+      });
     }
     return volumeDbSize(record.name, key);
   }
