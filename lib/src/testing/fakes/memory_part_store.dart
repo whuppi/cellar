@@ -14,7 +14,7 @@ import 'package:cellar/src/contract/list_page.dart';
 /// stays under the limit. It also keeps the locks of [PartHolds] in memory,
 /// shared by every engine that is given this store, so two engines on one
 /// store see each other as two tabs do.
-class MemoryPartStore implements PartStore, PartHolds {
+final class MemoryPartStore implements PartStore, PartHolds {
   /// A store that takes values up to [maxValueBytes] bytes.
   ///
   /// With [conditions] true (the default) every record has a revision that
@@ -208,9 +208,16 @@ class MemoryPartStore implements PartStore, PartHolds {
   }
 
   @override
-  Future<void> deletePart(String generation, int index) async {
-    partDeletes++;
-    _parts.remove(_partKey(generation, index));
+  Future<void> deleteParts(String generation) async {
+    final prefix = '$generation\u0000';
+    final keys = [
+      for (final key in _parts.keys)
+        if (key.startsWith(prefix)) key,
+    ];
+    for (final key in keys) {
+      partDeletes++;
+      _parts.remove(key);
+    }
   }
 
   @override

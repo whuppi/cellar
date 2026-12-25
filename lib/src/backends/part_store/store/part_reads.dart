@@ -11,6 +11,13 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 
+/// The bytes part [index] of [rec] must hold: a full part, or the rest of the
+/// body in the last part.
+int _partLength(StoredPartRecord rec, int index) {
+  final rest = rec.size - index * rec.partSize;
+  return rest < rec.partSize ? rest : rec.partSize;
+}
+
 /// Reads an object under a hold of its generation.
 final class PartReads {
   /// Made once by the backend, after the parts it works with.
@@ -45,7 +52,17 @@ final class PartReads {
     } on StorageError catch (error) {
       throw rekeyed(error, key);
     }
-    if (bytes != null) return bytes;
+    if (bytes != null) {
+      final expected = _partLength(rec, index);
+      if (bytes.length != expected) {
+        throw CorruptedObjectError(
+          key,
+          cause:
+              'part $index has ${bytes.length} bytes, the record says $expected',
+        );
+      }
+      return bytes;
+    }
     final now = await _records.read(key);
     if (now == null || now.generation != rec.generation) {
       throw ObjectNotFoundError(key);
@@ -69,7 +86,7 @@ final class PartReads {
   /// What `PartStoreBackend.read` does.
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkRead();
     final held = await _holds.holdRecord(key);
     try {
       final rec = held.rec;
@@ -91,7 +108,7 @@ final class PartReads {
   /// What `PartStoreBackend.readStream` does.
   Stream<List<int>> readStream(String key) async* {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkRead();
     final held = await _holds.holdRecord(key);
     try {
       final rec = held.rec;
@@ -115,7 +132,7 @@ final class PartReads {
     required int length,
   }) async {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkRead();
     final held = await _holds.holdRecord(key);
     try {
       final rec = held.rec;
@@ -144,7 +161,7 @@ final class PartReads {
   /// What `PartStoreBackend.verify` does.
   Future<VerifyOutcome> verify(String key) async {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkRead();
     final held = await _holds.holdRecord(key);
     try {
       final rec = held.rec;
@@ -164,7 +181,7 @@ final class PartReads {
   /// What `PartStoreBackend.head` does.
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkRead();
     final rec = await _records.read(key);
     if (rec == null) return null;
     return _records.info(key, rec);
@@ -173,7 +190,7 @@ final class PartReads {
   /// What `PartStoreBackend.exists` does.
   Future<bool> exists(String key) async {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkRead();
     try {
       return await _store.readRecord(key) != null;
     } on StorageError catch (error) {

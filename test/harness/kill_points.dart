@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
 import 'kill_store_check.dart';
@@ -165,19 +166,37 @@ Future<void> forEveryThrowPoint({
 /// as a file in a format the backend no longer writes. [now] is the disk's
 /// clock, for a test that needs two files to carry the same modification
 /// time.
+///
+/// [level] is the durability the backend runs at. Under `relaxed` the disk runs
+/// its barrier model ([FlushModel.barrier]), and under `strict` its durable one.
+///
+/// A null [level] is the old behaviour kept for the batteries that have not
+/// been moved to a level yet: the backend runs at `relaxed`, its own default,
+/// but the disk runs the durable model, not the barrier one. So a null level
+/// is not the relaxed promise, and its results claim no more than the durable
+/// model shows. The batteries that still pass null are listed in the batch
+/// report, one decision each.
 Future<void> forEveryCrashState({
   bool checksum = false,
+  Durability? level,
   required Future<void> Function(FileSystemBackend backend) arrange,
   Future<void> Function(VolatileFileSystem disk)? arrangeOnDisk,
   DateTime Function()? now,
   required Future<void> Function(FileSystemBackend backend) act,
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
 }) async {
-  final probe = VolatileFileSystem(now: now);
+  VolatileFileSystem newDisk() => VolatileFileSystem(
+    now: now,
+    flushModel: level == Durability.relaxed
+        ? FlushModel.barrier
+        : FlushModel.durable,
+  );
+  final probe = newDisk();
   final probed = fileSystemBackendWithSeams(
     _root,
     os: probe,
     checksum: checksum,
+    durability: level ?? Durability.relaxed,
   );
   await arrange(probed);
   await arrangeOnDisk?.call(probe);
@@ -196,11 +215,12 @@ Future<void> forEveryCrashState({
   }
 
   for (var kill = 1; kill <= points; kill++) {
-    final disk = VolatileFileSystem(now: now);
+    final disk = newDisk();
     final backend = fileSystemBackendWithSeams(
       _root,
       os: disk,
       checksum: checksum,
+      durability: level ?? Durability.relaxed,
     );
     await arrange(backend);
     await arrangeOnDisk?.call(disk);

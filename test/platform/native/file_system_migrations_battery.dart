@@ -32,10 +32,13 @@ Future<Map<String, Object?>> _markOf(
     .cast<String, Object?>();
 
 final class _RefusesFormatDisk extends VolatileFileSystem {
+  bool refuse = true;
+
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
-    if (path.endsWith('/$formatMarkName') ||
-        formatMarkTempName.hasMatch(path.split('/').last)) {
+    if (refuse &&
+        (path.endsWith('/$formatMarkName') ||
+            formatMarkTempName.hasMatch(path.split('/').last))) {
       throw FileSystemException('no room for the mark', path);
     }
     return super.writeFile(path, bytes);
@@ -94,7 +97,7 @@ void registerFileSystemMigrationsTests() {
       await reader.dispose();
 
       expect(fileSystemSchemaRungLog, ['to:2']);
-      expect(disk.backupTakeOvers, ['/store']);
+      expect(disk.backupTakeOvers, isEmpty);
       expect(disk.mutations, before, reason: 'a read-only open writes nothing');
       expect(await disk.fileExists(_mark), isFalse);
 
@@ -130,6 +133,24 @@ void registerFileSystemMigrationsTests() {
         expect(await _markOf(disk, _mark), {'v': 2, 'born': 2, 'minor': 0});
       },
     );
+
+    test('a 1.0.0 layout gets its format mark whatever the backup takeover '
+        'would do', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      await disk.createFolder('/store/.cellar');
+      await disk.writeFile('/store/Ab', _bytes(3));
+      disk.backupTakeOverFailure = FileSystemException(
+        'takeover refused',
+        '/store',
+      );
+
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      expect(await backend.exists('Ab'), isTrue);
+      await backend.dispose();
+
+      expect((await _markOf(disk, _mark))['v'], 2);
+    });
 
     test('an absent mark reads as 1 and the next write writes it', () async {
       final disk = VolatileFileSystem();
@@ -422,40 +443,44 @@ void registerFileSystemMigrationsTests() {
       await second.dispose();
     });
 
-    test('a failed takeover is named, leaves the store unmarked, and the '
-        'next open retries it', () async {
-      final disk = VolatileFileSystem();
-      await disk.createFolder('/store');
-      disk.backupTakeOverFailure = FileSystemException(
-        'setxattr refused',
-        '/store',
-      );
-      final notices = <String>[];
-      final first = fileSystemBackendWithSeams(
-        '/store',
-        os: disk,
-        onNotice: notices.add,
-      );
-      await first.write('k', _bytes(3));
-      expect(notices, hasLength(1));
-      expect(
-        notices.single,
-        contains('could not take over the backup exclusion at /store'),
-      );
-      expect(disk.backupTakeOvers, isEmpty);
-      expect(await disk.fileExists(_mark), isFalse);
-      await first.dispose();
+    test(
+      'a rung whose mark write fails is named, leaves the names renamed '
+      'and the store unmarked, and the next open finishes and marks',
+      () async {
+        final disk = _RefusesFormatDisk();
+        await disk.createFolder('/store');
+        await disk.createFolder('/store/.cellar');
+        await disk.writeFile('/store/Ab', _bytes(3));
+        final notices = <String>[];
+        final first = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+          onNotice: notices.add,
+        );
+        expect(await first.exists('Ab'), isTrue);
+        await first.dispose();
+        final markNotices = notices
+            .where((n) => n.contains('could not write the format mark'))
+            .toList();
+        expect(markNotices, hasLength(1));
+        expect(await disk.fileExists('/store/Ab'), isFalse);
+        expect(await disk.fileExists(_mark), isFalse);
 
-      disk.backupTakeOverFailure = null;
-      final second = fileSystemBackendWithSeams(
-        '/store',
-        os: disk,
-        onNotice: notices.add,
-      );
-      await second.exists('k');
-      expect(disk.backupTakeOvers, ['/store']);
-      expect(notices, hasLength(1));
-      await second.dispose();
-    });
+        disk.refuse = false;
+        final second = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+          onNotice: notices.add,
+        );
+        await second.write('new', _bytes(3));
+        expect(await disk.fileExists(_mark), isTrue);
+        expect(await second.exists('Ab'), isTrue);
+        expect(
+          notices.where((n) => n.contains('could not write the format mark')),
+          hasLength(1),
+        );
+        await second.dispose();
+      },
+    );
   });
 }

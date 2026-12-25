@@ -37,20 +37,15 @@ const String chunkedMetaChunkCount = 'chunkCount';
 /// The metadata key naming an old manifest's total size.
 const String chunkedMetaTotalSize = 'totalSize';
 
-/// The metadata key naming an old manifest's checksum.
-const String chunkedMetaCrc32 = 'cellar.crc32';
-
 const Set<String> _layerNames = {
   chunkedMetaGeneration,
   chunkedMetaChunkCount,
   chunkedMetaTotalSize,
-  chunkedMetaCrc32,
 };
 
 final RegExp _chunkKeyPattern = RegExp(
   r'^(.+)__g(0|[1-9][0-9]{0,14})__c(0|[1-9][0-9]{0,14})$',
 );
-final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 
 /// The frozen reader of the 1.0.0 chunk layout over a plain backend.
 final class ChunkedFrom1Reader implements OldChunkReader {
@@ -76,13 +71,11 @@ final class ChunkedFrom1Reader implements OldChunkReader {
     required int generation,
     required int chunkCount,
     required int totalSize,
-    String? crc32,
   }) => {
     ...metadata,
     chunkedMetaGeneration: '$generation',
     chunkedMetaChunkCount: '$chunkCount',
     chunkedMetaTotalSize: '$totalSize',
-    if (crc32 != null) chunkedMetaCrc32: crc32,
   };
 
   OldChunkObject? _parseManifest(String recordKey, ObjectInfo info) {
@@ -94,8 +87,6 @@ final class ChunkedFrom1Reader implements OldChunkReader {
     if (generation == null || chunkCount == null || totalSize == null) {
       return null;
     }
-    final crcRaw = metadata[chunkedMetaCrc32];
-    final crc32 = crcRaw != null && _crcText.hasMatch(crcRaw) ? crcRaw : null;
     final userMetadata = {
       for (final entry in metadata.entries)
         if (!_layerNames.contains(entry.key)) entry.key: entry.value,
@@ -111,7 +102,6 @@ final class ChunkedFrom1Reader implements OldChunkReader {
       contentType: info.contentType,
       metadata: userMetadata,
       lastModified: info.lastModified,
-      crc32: crc32,
     );
   }
 
@@ -167,25 +157,28 @@ final class ChunkedFrom1Reader implements OldChunkReader {
             '${object.size}',
       );
     }
-    final keptCrc = object.crc32;
-    if (keptCrc != null) {
-      final actual = _Crc32.of(bytes);
-      if (_Crc32.text(actual) != keptCrc) {
-        throw CorruptedObjectError(
-          object.key,
-          cause:
-              'the stored bytes have CRC-32 ${_Crc32.text(actual)}, but the '
-              'checksum kept with the object is $keptCrc',
-        );
-      }
-    }
     return bytes;
   }
 
+  /// The chunks of [object]'s body, each read as a stream, so a chunk is never
+  /// read whole through the store's whole-body call.
   @override
   Stream<Uint8List> body(StorageBackend store, OldChunkObject object) async* {
     for (var i = 0; i < object.chunkCount; i++) {
-      yield await _chunk(store, object, i);
+      final key = chunkKey(object.key, object.generation, i);
+      try {
+        await for (final piece in store.readStream(key)) {
+          yield piece is Uint8List ? piece : Uint8List.fromList(piece);
+        }
+      } on ObjectNotFoundError {
+        if (await manifestOf(store, object.key) == null) {
+          throw ObjectNotFoundError(object.key);
+        }
+        throw CorruptedObjectError(
+          object.key,
+          cause: 'Missing chunk $i referenced by manifest',
+        );
+      }
     }
   }
 
@@ -252,34 +245,3 @@ final class ChunkedFrom1Reader implements OldChunkReader {
   }
 }
 
-final class _Crc32 {
-  static final Uint32List _table = _buildTable();
-
-  static Uint32List _buildTable() {
-    final table = Uint32List(256);
-    for (var n = 0; n < 256; n++) {
-      var c = n;
-      for (var k = 0; k < 8; k++) {
-        c = c & 1 == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-      }
-      table[n] = c;
-    }
-    return table;
-  }
-
-  static String text(int value) => value.toRadixString(16).padLeft(8, '0');
-
-  static int of(List<int> bytes) => (_Crc32()..add(bytes)).value;
-
-  int _state = 0xFFFFFFFF;
-
-  void add(List<int> bytes) {
-    var c = _state;
-    for (final byte in bytes) {
-      c = _table[(c ^ byte) & 0xFF] ^ (c >> 8);
-    }
-    _state = c;
-  }
-
-  int get value => (_state ^ 0xFFFFFFFF) & 0xFFFFFFFF;
-}

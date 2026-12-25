@@ -5,13 +5,13 @@ import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey, partStoreSettled;
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../batteries/same_key_battery.dart';
 import 'fake_encryptor.dart';
 import 'faulty_backend.dart';
 import 'in_memory_backend.dart';
+import './forwarding_part_store.dart';
 
 Future<void> _nothing() async {}
 
@@ -37,7 +37,7 @@ InstrumentedSameKeyStack memorySameKeyStack() => (
 /// them.
 Future<void> Function() partResidueCheck(
   PartStoreBackend backend,
-  MemoryPartStore store,
+  ForwardingPartStore store,
 ) => () async {
   await partStoreSettled(backend);
   final named = <String, int>{};
@@ -60,9 +60,9 @@ Future<void> Function() partResidueCheck(
   }
 };
 
-/// A [PartStoreBackend] over a [MemoryPartStore].
+/// A [PartStoreBackend] over a [ForwardingPartStore].
 InstrumentedSameKeyStack chunkedSameKeyStack({bool checksum = false}) {
-  final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+  final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
   final backend = PartStoreBackend(
     store: store,
     partSize: sameKeyChunkSize,

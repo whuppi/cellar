@@ -6,13 +6,13 @@ import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/same_key/same_key_conformance.dart';
 import 'package:cellar/src/testing/same_key/same_key_fixture.dart';
 import 'package:cellar/src/testing/same_key/streamed_write.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/hold.dart';
 import '../harness/kit_time.dart';
 import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
+import '../harness/forwarding_part_store.dart';
 
 /// A stack under test, and what the battery needs to look behind it: the hooks
 /// that hold a call open inside the stack describe cellar's own layers, so
@@ -391,9 +391,9 @@ void runSameKeyBattery(
   });
 }
 
-/// A [MemoryPartStore] that holds the first read of part index 2 open.
-final class _HoldingPartStore extends MemoryPartStore {
-  _HoldingPartStore() : super(maxValueBytes: 64 * 1024);
+/// A [ForwardingPartStore] that holds the first read of part index 2 open.
+final class _HoldingPartStore extends ForwardingPartStore {
+  _HoldingPartStore() : super.memory(maxValueBytes: 64 * 1024);
 
   Hold? hold;
   bool held = false;

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 
 /// What time a deletion may believe: a trusted source's answer, else the
@@ -33,10 +34,21 @@ final class BelievedTime {
   /// With a trusted source: the time of the source's latest answer this run
   /// plus the monotonic time since it came (A-1), or null when the source has
   /// not answered in this run. Without one: the later of the device's clock
-  /// and [bucket]'s believed time (B-2).
+  /// and [bucket]'s believed time (B-2). Each stamp of a bucket is later than
+  /// the one given before it in this run: a stamp in the same clock step as
+  /// the last one is a microsecond later.
   DateTime? stampForWrite(BucketLedger bucket) {
-    final source = _trustedSource;
-    if (source != null) {
+    final candidate = _candidate(bucket);
+    if (candidate == null) return null;
+    final last = bucket.lastStamp;
+    final next = last?.add(const Duration(microseconds: 1));
+    final stamp = next != null && next.isAfter(candidate) ? next : candidate;
+    bucket.lastStamp = stamp;
+    return stamp;
+  }
+
+  DateTime? _candidate(BucketLedger bucket) {
+    if (_trustedSource != null) {
       final heard = this.heard;
       if (heard == null) return null;
       return heard.time.toUtc().add(_clock.monotonic() - heard.at);
@@ -72,7 +84,8 @@ final class BelievedTime {
       saved: bucket.witnessed ? bucket.lastPassAt : null,
       stop: _stopped.future,
       onAnswer: (answer) => heard = answer,
-      onError: (error) => onEvictionError?.call(bucket.name, null, error),
+      onError: (error) =>
+          tell(() => onEvictionError?.call(bucket.name, null, error)),
     );
     return believed?.toUtc();
   }

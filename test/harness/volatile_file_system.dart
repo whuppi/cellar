@@ -29,6 +29,12 @@ final class SimulatedCrash implements Exception {
   String toString() => 'SimulatedCrash(at mutation $mutation)';
 }
 
+/// What a flush makes of a file's pending bytes. [durable] makes them durable
+/// at once, as a full flush does. [barrier] only orders them: nothing becomes
+/// durable, and a rename of the file that survives a power cut keeps the bytes
+/// it was flushed with, whole, as Apple's barrier does.
+enum FlushModel { durable, barrier }
+
 /// An in-memory [FileSystemOs] that models what a disk may hold after a
 /// crash.
 ///
@@ -74,6 +80,7 @@ class VolatileFileSystem implements FileSystemOs {
     bool foldsCase = false,
     bool renameKeeps = false,
     bool windowsStyle = false,
+    FlushModel flushModel = FlushModel.durable,
   }) : this._(
          _Folder(),
          now ?? _counterClock(),
@@ -82,6 +89,7 @@ class VolatileFileSystem implements FileSystemOs {
          foldsCase,
          renameKeeps,
          windowsStyle,
+         flushModel,
        );
 
   VolatileFileSystem._(
@@ -92,7 +100,11 @@ class VolatileFileSystem implements FileSystemOs {
     this._foldsCase,
     this._renameKeeps,
     this._windowsStyle,
+    this.flushModel,
   );
+
+  /// How flushes treat pending bytes; see [FlushModel].
+  final FlushModel flushModel;
 
   int _roundTo;
 
@@ -181,7 +193,7 @@ class VolatileFileSystem implements FileSystemOs {
         );
 
   /// The most states [crashStates] builds.
-  static const int maxCrashStates = 4096;
+  static const int maxCrashStates = 16384;
 
   static DateTime Function() _counterClock() {
     var ticks = 0;
@@ -370,7 +382,7 @@ class VolatileFileSystem implements FileSystemOs {
     ];
     final inodeChoices = <_Inode>[
       for (final i in inodes)
-        if (i.pending != null) i,
+        if (i.pending != null || i.ordered != null) i,
     ];
     var total = 1;
     for (final f in folderChoices) {
@@ -378,8 +390,8 @@ class VolatileFileSystem implements FileSystemOs {
       total *= 1 << f.pending.length;
       if (total > maxCrashStates) throw _tooManyStates();
     }
-    for (final _ in inodeChoices) {
-      total *= 3;
+    for (final i in inodeChoices) {
+      total *= _choicesOf(i);
       if (total > maxCrashStates) throw _tooManyStates();
     }
 
@@ -394,8 +406,9 @@ class VolatileFileSystem implements FileSystemOs {
       }
       final picks = <_Inode, int>{};
       for (final i in inodeChoices) {
-        picks[i] = rest % 3;
-        rest ~/= 3;
+        final choices = _choicesOf(i);
+        picks[i] = rest % choices;
+        rest ~/= choices;
       }
       bool kept(_Folder f, int opIndex) => (masks[f] ?? 0) >> opIndex & 1 == 1;
       final keptOps = <_EntryOp>{
@@ -415,22 +428,17 @@ class VolatileFileSystem implements FileSystemOs {
           if (op is _Link && op.unlink != null)
             keptOps.contains(op.unlink) ||
                 !op.unlinkFolder!.pending.contains(op.unlink),
+        // A kept operation made after a flush keeps the bytes that flush
+        // ordered: only a state whose bytes are whole, or a pending choice,
+        // can hold such a name.
+        for (final op in keptOps)
+          if (op.afterFlush &&
+              op.moved is _Inode &&
+              picks.containsKey(op.moved))
+            _keepsOrdered(op.moved! as _Inode, picks[op.moved! as _Inode]!),
       ].every((ok) => ok);
       if (!possible) continue;
-      states.add(
-        _copy(
-          keep: kept,
-          dataOf: (i) {
-            final pending = i.pending;
-            if (pending == null) return i.durable ?? Uint8List(0);
-            return switch (picks[i]) {
-              0 => i.durable ?? Uint8List(0),
-              1 => pending,
-              _ => Uint8List.sublistView(pending, 0, pending.length ~/ 2),
-            };
-          },
-        ),
-      );
+      states.add(_copy(keep: kept, dataOf: (i) => _bytesOf(i, picks[i] ?? 0)));
     }
     return states;
   }
@@ -478,8 +486,10 @@ class VolatileFileSystem implements FileSystemOs {
           keep: (folder, opIndex) => keptOps.contains(folder.pending[opIndex]),
           dataOf: (i) {
             final pending = i.pending;
-            if (pending == null) return i.durable ?? Uint8List(0);
-            return durable.contains(i) ? pending : (i.durable ?? Uint8List(0));
+            if (pending == null) return i.ordered ?? i.durable ?? Uint8List(0);
+            return durable.contains(i)
+                ? pending
+                : (i.ordered ?? i.durable ?? Uint8List(0));
           },
         ),
       );
@@ -499,7 +509,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// lost.
   VolatileFileSystem afterKill() => _copy(
     keep: (folder, opIndex) => true,
-    dataOf: (i) => i.pending ?? i.durable ?? Uint8List(0),
+    dataOf: (i) => i.pending ?? i.ordered ?? i.durable ?? Uint8List(0),
   );
 
   /// The disk a killed process leaves: a copy in which every pending name and
@@ -516,6 +526,7 @@ class VolatileFileSystem implements FileSystemOs {
         _foldsCase,
         _renameKeeps,
         _windowsStyle,
+        flushModel,
       )
       ..dropsTrailingDots = dropsTrailingDots
       ..lockSupported = lockSupported;
@@ -535,11 +546,11 @@ class VolatileFileSystem implements FileSystemOs {
       folder.pending.clear();
     }
     for (final inode in inodes) {
-      final pending = inode.pending;
-      if (pending != null) {
-        inode.durable = pending;
-        inode.pending = null;
-      }
+      final visible = inode.pending ?? inode.ordered;
+      if (visible != null) inode.durable = visible;
+      inode.pending = null;
+      inode.ordered = null;
+      inode.dropped = false;
     }
   }
 
@@ -569,11 +580,11 @@ class VolatileFileSystem implements FileSystemOs {
         ..addAll(kept);
     }
     for (final inode in inodes) {
-      final pending = inode.pending;
-      if (pending != null) {
-        inode.durable = pending;
-        inode.pending = null;
-      }
+      final visible = inode.pending ?? inode.ordered;
+      if (visible != null) inode.durable = visible;
+      inode.pending = null;
+      inode.ordered = null;
+      inode.dropped = false;
     }
   }
 
@@ -625,6 +636,7 @@ class VolatileFileSystem implements FileSystemOs {
         _foldsCase,
         _renameKeeps,
         _windowsStyle,
+        flushModel,
       )
       ..dropsTrailingDots = dropsTrailingDots
       ..lockSupported = lockSupported;
@@ -648,27 +660,42 @@ class VolatileFileSystem implements FileSystemOs {
 
   // ── Flushes ──
 
-  /// Make the pending data of the file at [path] durable.
+  /// Flushes the pending data of the file at [path]: under [FlushModel.durable]
+  /// it becomes durable, under [FlushModel.barrier] only ordered. A barrier
+  /// flush that an injected fault fails marks the file dropped.
   Future<void> flushFile(String path) async {
     await eventLoopTurn();
+    if (flushModel == FlushModel.barrier &&
+        !readOnly &&
+        _throwAt == _mutations + 1) {
+      final failing = _lookup(path);
+      if (failing is _Inode) failing.dropped = true;
+    }
     _mutate();
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
+    if (node.dropped) return;
     final pending = node.pending;
-    if (pending != null) {
-      node.durable = pending;
-      node.pending = null;
+    if (pending == null) return;
+    switch (flushModel) {
+      case FlushModel.durable:
+        node.durable = pending;
+      case FlushModel.barrier:
+        node.ordered = pending;
     }
+    node.pending = null;
   }
 
   /// Make the pending entry operations of the folder at [path] durable, in
-  /// order.
+  /// order. Under [FlushModel.barrier] a folder flush orders nothing and makes
+  /// nothing durable: its operations stay pending.
   Future<void> flushFolder(String path) async {
     await eventLoopTurn();
     await beforeFlush?.call(path);
     _mutate();
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
+    if (flushModel == FlushModel.barrier) return;
     for (final op in node.pending) {
       // An unlink that completes a rename makes its link durable first.
       if (op is _Unlink) {
@@ -723,7 +750,7 @@ class VolatileFileSystem implements FileSystemOs {
     // new name, and any other rename between them does nothing.
     if (identical(existing, node)) {
       if (identical(fromParent, toParent) && toName != fromName) {
-        fromParent.pending.add(_Rename(fromName, toName));
+        fromParent.pending.add(_Rename(fromName, toName, node));
       }
       return;
     }
@@ -734,7 +761,7 @@ class VolatileFileSystem implements FileSystemOs {
       toParent.pending.add(_Unlink(_nameOf(toPath)));
     }
     if (identical(fromParent, toParent)) {
-      fromParent.pending.add(_Rename(fromName, target));
+      fromParent.pending.add(_Rename(fromName, target, node));
     } else {
       final link = _Link(target, node);
       toParent.pending.add(link);
@@ -761,7 +788,7 @@ class VolatileFileSystem implements FileSystemOs {
     }
     toParent.modified = _folderNow();
     if (identical(fromParent, toParent)) {
-      fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
+      fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath), node));
       return;
     }
     final link = _Link(_nameOf(toPath), node);
@@ -1532,14 +1559,58 @@ class VolatileFileSystem implements FileSystemOs {
       FileSystemException('Not a directory', path);
 }
 
+/// How many states an inode's bytes have in a crash state: a pending inode
+/// has four (see [_bytesOf]), an inode with only ordered bytes three.
+int _choicesOf(_Inode inode) => inode.pending != null ? 4 : 3;
+
+/// The bytes of [inode] in the crash state that takes choice [pick] of
+/// [_choicesOf]. With pending bytes the choices are: what the disk held before
+/// them (ordered, else durable, else empty), the first half of the pending
+/// bytes, the pending bytes whole, and the pending length in zero bytes. With
+/// ordered bytes only: what was durable, the first half of the ordered bytes,
+/// the ordered bytes whole. Ordered and durable bytes are never zero-filled.
+Uint8List _bytesOf(_Inode inode, int pick) {
+  final pending = inode.pending;
+  final ordered = inode.ordered;
+  if (pending == null && ordered == null) {
+    return inode.durable ?? Uint8List(0);
+  }
+  if (pending == null) {
+    final bytes = ordered!;
+    return switch (pick) {
+      0 => inode.durable ?? Uint8List(0),
+      1 => Uint8List.sublistView(bytes, 0, bytes.length ~/ 2),
+      _ => bytes,
+    };
+  }
+  final before = ordered ?? inode.durable ?? Uint8List(0);
+  return switch (pick) {
+    0 => before,
+    1 => Uint8List.sublistView(pending, 0, pending.length ~/ 2),
+    2 => pending,
+    _ => Uint8List(pending.length),
+  };
+}
+
+/// Whether a crash state that keeps a rename made after a flush can hold
+/// [inode] with choice [pick]: its bytes are whole, or some pending bytes are
+/// there, which the flush ordered before the rename.
+bool _keepsOrdered(_Inode inode, int pick) =>
+    inode.pending != null || pick == 2;
+
 sealed class _Node {}
 
 final class _Inode extends _Node {
   Uint8List? durable;
+  Uint8List? ordered;
   Uint8List? pending;
   DateTime modified = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
-  Uint8List get visible => pending ?? durable ?? Uint8List(0);
+  /// Set by a barrier flush that an injected fault failed: every later flush
+  /// of the file succeeds and does nothing.
+  bool dropped = false;
+
+  Uint8List get visible => pending ?? ordered ?? durable ?? Uint8List(0);
 }
 
 final class _Folder extends _Node {
@@ -1558,12 +1629,29 @@ final class _Folder extends _Node {
   }
 }
 
+/// Whether a bytes-only inode is flushed at this moment: its pending bytes are
+/// none and some bytes are ordered. An entry operation made now on it is
+/// [_EntryOp.afterFlush].
+bool _flushedAt(_Node? node) =>
+    node is _Inode && node.pending == null && node.ordered != null;
+
 sealed class _EntryOp {
   void apply(Map<String, _Node> entries);
+
+  /// The inode this operation makes visible, or null for an operation that
+  /// makes none visible.
+  _Node? get moved => null;
+
+  /// Whether the inode [moved] had its bytes ordered and no pending bytes when
+  /// the operation was made. A crash state that keeps the operation keeps
+  /// those bytes whole; see `crashStates`.
+  bool afterFlush = false;
 }
 
 final class _Link extends _EntryOp {
-  _Link(this.name, this.target);
+  _Link(this.name, this.target) {
+    afterFlush = _flushedAt(target);
+  }
 
   final String name;
   final _Node target;
@@ -1572,6 +1660,9 @@ final class _Link extends _EntryOp {
   /// and the folder that holds it. Null otherwise.
   _Unlink? unlink;
   _Folder? unlinkFolder;
+
+  @override
+  _Node get moved => target;
 
   @override
   void apply(Map<String, _Node> entries) => entries[name] = target;
@@ -1592,10 +1683,18 @@ final class _Unlink extends _EntryOp {
 }
 
 final class _Rename extends _EntryOp {
-  _Rename(this.from, this.to);
+  _Rename(this.from, this.to, this.node) {
+    afterFlush = _flushedAt(node);
+  }
 
   final String from;
   final String to;
+
+  /// The node the rename moves: a file or a folder.
+  final _Node node;
+
+  @override
+  _Node get moved => node;
 
   @override
   void apply(Map<String, _Node> entries) {
@@ -1662,9 +1761,13 @@ final class _KilledCopy {
       case _Inode():
         final copy = _Inode()
           ..modified = node.modified
+          ..dropped = node.dropped
           ..durable = node.durable == null
               ? null
               : Uint8List.fromList(node.durable!)
+          ..ordered = node.ordered == null
+              ? null
+              : Uint8List.fromList(node.ordered!)
           ..pending = node.pending == null
               ? null
               : Uint8List.fromList(node.pending!);
@@ -1689,6 +1792,7 @@ final class _KilledCopy {
     switch (op) {
       case _Link():
         final copy = _Link(op.name, node(op.target));
+        copy.afterFlush = op.afterFlush;
         _ops[op] = copy;
         copy.unlink = op.unlink == null ? null : this.op(op.unlink!) as _Unlink;
         copy.unlinkFolder = op.unlinkFolder == null
@@ -1704,7 +1808,8 @@ final class _KilledCopy {
             : node(op.linkFolder!) as _Folder;
         return copy;
       case _Rename():
-        final copy = _Rename(op.from, op.to);
+        final copy = _Rename(op.from, op.to, node(op.node));
+        copy.afterFlush = op.afterFlush;
         _ops[op] = copy;
         return copy;
     }

@@ -9,6 +9,8 @@
 /// Where the store is a database, the level is the `durability` option of
 /// every write transaction. The store may treat it as a hint, and may evict
 /// the origin's data whatever the level.
+///
+/// A minor version may add a value; switch with a default.
 enum Durability {
   /// Survives a process kill, an operating-system crash and a power cut
   /// without corrupting what it leaves. The default.

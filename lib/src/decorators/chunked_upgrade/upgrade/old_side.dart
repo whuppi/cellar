@@ -11,7 +11,10 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
-import 'package:cellar/src/foundation/crc32.dart';
+
+/// The chunk size of a write that replaces an object with one chunk: the
+/// size the old layout has always written.
+const int _defaultChunkSize = 64 * 1024;
 
 /// What a removal of one key's record answered.
 enum Removal {
@@ -59,10 +62,14 @@ final class OldSide {
     metadata: manifest.metadata,
     lastModified: manifest.lastModified,
     encrypted: false,
-    etag:
-        't${manifest.lastModified.millisecondsSinceEpoch}g${manifest.generation}',
+    etag: oldEtag(manifest),
     agedFrom: null,
   );
+
+  /// The etag an object has in the old layout: the time and generation its
+  /// manifest names.
+  String oldEtag(OldChunkObject manifest) =>
+      't${manifest.lastModified.millisecondsSinceEpoch}g${manifest.generation}';
 
   /// Whether [recordKey], a key of the current store, is one of the old layer's
   /// records. A reserved old shape is hidden when the old store holds a record
@@ -77,6 +84,10 @@ final class OldSide {
   /// The body of an old object.
   Future<Uint8List> oldRead(String key, OldChunkObject manifest) =>
       _reader.read(_old, manifest);
+
+  /// The body of an old object as its chunks, streamed in order.
+  Stream<Uint8List> oldBody(OldChunkObject manifest) =>
+      _reader.body(_old, manifest);
 
   /// A range of the body of an old object.
   Future<Uint8List> oldReadRange(
@@ -126,18 +137,18 @@ final class OldSide {
     }
   }
 
-  /// Writes an object in the old layout: for a key the current store cannot
-  /// take.
+  /// Replaces the object [previous] in the old layout, for a key the current
+  /// store cannot take. It never creates an object where none stands: the
+  /// caller has read [previous] under the key's change lock.
   Future<void> writeOldObject(
     String key,
     Uint8List bytes,
     WriteOptions options,
-    OldChunkObject? previous,
+    OldChunkObject previous,
   ) async {
     // Above the live manifest: no pinned chunk lies above it.
-    final generation = (previous?.generation ?? -1) + 1;
-    final crc32 = previous?.crc32 == null ? null : Crc32.text(Crc32.of(bytes));
-    const chunkSize = 4 * 1024 * 1024;
+    final generation = previous.generation + 1;
+    final chunkSize = await _replacedChunkSize(previous);
     final chunkCount = bytes.isEmpty
         ? 0
         : (bytes.length + chunkSize - 1) ~/ chunkSize;
@@ -163,7 +174,6 @@ final class OldSide {
           generation: generation,
           chunkCount: chunkCount,
           totalSize: bytes.length,
-          crc32: crc32,
         ),
       ),
     );
@@ -177,9 +187,25 @@ final class OldSide {
         contentType: options.contentType,
         metadata: options.metadata,
         lastModified: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-        crc32: crc32,
       ),
     );
+  }
+
+  /// The chunk size of a write that replaces [previous]: the length of its
+  /// chunk 0 when it has more than one chunk, else 64 KiB. The old layout finds
+  /// a range by the length of chunk 0, so the new chunks must have that length.
+  Future<int> _replacedChunkSize(OldChunkObject previous) async {
+    if (previous.chunkCount <= 1) return _defaultChunkSize;
+    final chunk = await _old.head(
+      _reader.chunkKey(previous.key, previous.generation, 0),
+    );
+    if (chunk == null || chunk.size == 0) {
+      throw CorruptedObjectError(
+        previous.key,
+        cause: 'the first chunk the manifest names is missing or empty',
+      );
+    }
+    return chunk.size;
   }
 
   /// The old objects under [prefix]: those with a live manifest, and those

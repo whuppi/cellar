@@ -34,7 +34,7 @@ final class PartListing {
   }) async {
     checkNotDisposed();
     validatePageLimit(limit);
-    await _mark.check(create: false);
+    await _mark.checkRead();
     final PartKeyPage page;
     try {
       page = await _store.listRecords(prefix, cursor: cursor, limit: limit);
@@ -61,7 +61,7 @@ final class PartListing {
   /// What `PartStoreBackend.walk` does.
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkRead();
     String? cursor;
     do {
       final page = await listPage(

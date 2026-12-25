@@ -62,6 +62,9 @@ abstract interface class ObjectMaterializer {
   /// the backend that made it, and a handle's `dispose` works after the
   /// backend's. A process or page that ends with a handle live leaves the
   /// handle to the next sweep, on every platform.
+  ///
+  /// On Windows, a program that holds the handle's file open without sharing
+  /// deletes blocks a delete of the key for as long as it holds it.
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,

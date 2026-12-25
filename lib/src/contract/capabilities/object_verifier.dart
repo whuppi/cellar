@@ -1,4 +1,6 @@
 /// What a check of one object's stored bytes found.
+///
+/// A minor version may add a value; switch with a default.
 enum VerifyOutcome {
   /// The stored bytes match the checksum kept with the object.
   verified,

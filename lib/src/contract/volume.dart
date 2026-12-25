@@ -29,6 +29,8 @@
 /// A consumer switches on the sealed type exactly once, at the place that
 /// opens the engine. Application code above that point holds a [Volume] and
 /// names no platform.
+///
+/// Closed: no minor adds a subtype.
 sealed class Volume {
   const Volume({required this.key});
 
@@ -110,6 +112,8 @@ final class VolumeOpfsDirectory extends Volume {
 /// The forms a volume can take, what an engine is handed to open it. A key
 /// that has no volume gets the form asked for; a key that has one keeps its
 /// form.
+///
+/// A minor version may add a value; switch with a default.
 enum VolumeForm {
   /// A folder of the engine's files: a directory where the store keeps files,
   /// or a folder of the origin private file system where the store is a

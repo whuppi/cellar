@@ -1,7 +1,11 @@
-/// A write a cellar just finished, announced on `Cellar.changes`.
+import 'package:cellar/src/contract/errors.dart';
+
+/// A change a cellar made to its store, announced on `Cellar.changes`.
 ///
-/// The event arrives after the backend call returned, so a listener that
-/// re-reads the key sees the new bytes.
+/// An event means the key or prefix may have changed. A call that fails after
+/// it began to change the store announces too. The event arrives after the
+/// backend call returned, so a listener that re-reads the key sees the new
+/// bytes. Closed: no minor adds a subtype.
 ///
 /// Keys and prefixes are spelled the way the caller spelled them, before
 /// `Cellar.keyPrefix` is applied. [bucket] is the resolved bucket name —
@@ -44,4 +48,38 @@ final class PrefixChanged extends CellarChange {
   @override
   bool touches(String key, {required String bucket}) =>
       bucket == this.bucket && key.startsWith(prefix);
+}
+
+/// Runs [change], one call of the facade that changes the store, and hands
+/// [events] to [announce]: when the call returns, and when it fails after it
+/// may have begun to change the store. A failure that comes before the store
+/// is touched announces nothing: a bad argument, an invalid or too long key, a
+/// key conflict, a missing capability, a store that a newer build holds, a
+/// closed cellar, and a failed condition of a call that names one key
+/// ([singleKey]), whose condition is checked before its change.
+Future<void> announcingChange(
+  Future<void> Function() change,
+  List<CellarChange> events,
+  void Function(CellarChange change) announce, {
+  bool singleKey = false,
+}) async {
+  try {
+    await change();
+  } catch (error, stack) {
+    if (_mayHaveChanged(error, singleKey: singleKey)) {
+      events.forEach(announce);
+    }
+    Error.throwWithStackTrace(error, stack);
+  }
+  events.forEach(announce);
+}
+
+bool _mayHaveChanged(Object error, {required bool singleKey}) {
+  if (error is PreconditionFailedError) return !singleKey;
+  return error is! ArgumentError &&
+      error is! InvalidKeyError &&
+      error is! KeyConflictError &&
+      error is! CapabilityMissingError &&
+      error is! IncompatibleStoreError &&
+      error is! StateError;
 }

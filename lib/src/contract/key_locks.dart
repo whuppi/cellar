@@ -1,5 +1,7 @@
 /// The two spaces a key has its own lock in. Each key has one lock in each
 /// space, and the two never meet.
+///
+/// A minor version may add a value; switch with a default.
 enum KeyLockSpace {
   /// Held by who changes the key.
   change,

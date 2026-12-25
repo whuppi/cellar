@@ -13,12 +13,12 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker;
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/forwarding_part_store.dart';
 
 /// Every string cellar persists, pinned.
 ///
@@ -177,7 +177,7 @@ void registerFrozenStringsTests() {
 
     test('a part-store record is a map of named fields at the object key, '
         'with a format mark record', () async {
-      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       final engine = PartStoreBackend(store: store, partSize: 4);
       addTearDown(engine.dispose);
 

@@ -54,9 +54,10 @@ final class PartWrites {
     checkNotDisposed();
     _records.checkWriteConditions(key, options);
     _records.checkProjectedRecord(key, options.contentType, options.metadata);
-    await _mark.check(create: true);
+    final leave = await _mark.mayChange(create: true);
     final crc = checksum ? Crc32.of(bytes) : null;
     await writeChunkedStream(
+      leave,
       key,
       contentType: options.contentType,
       metadata: options.metadata,
@@ -86,8 +87,9 @@ final class PartWrites {
     checkNotDisposed();
     _records.checkWriteConditions(key, options);
     _records.checkProjectedRecord(key, options.contentType, options.metadata);
-    await _mark.check(create: true);
+    final leave = await _mark.mayChange(create: true);
     await writeChunkedStream(
+      leave,
       key,
       contentType: options.contentType,
       metadata: options.metadata,
@@ -129,6 +131,7 @@ final class PartWrites {
 
   /// Writes a body part by part under a new generation, then the record.
   Future<void> writeChunkedStream(
+    MayChange leave,
     String key, {
     required Future<({int partCount, int size, int? crc32})> Function(
       String token,
@@ -155,13 +158,11 @@ final class PartWrites {
       key,
       () => _holds.holdFill(key),
     );
-    final putIndexes = <int>[];
     var landed = false;
     try {
       final written = await fill(token, (index, bytes) async {
-        putIndexes.add(index);
         try {
-          await _store.putPart(token, index, bytes);
+          await _store.putPart(leave, token, index, bytes);
         } on StorageError catch (error) {
           throw rekeyed(error, key);
         }
@@ -192,13 +193,14 @@ final class PartWrites {
           try {
             if (_conditional) {
               await _store.writeRecord(
+                leave,
                 key,
                 bytes,
                 ifRev: replaced?.storeRev,
                 ifAbsent: replaced == null,
               );
             } else {
-              await _store.writeRecord(key, bytes);
+              await _store.writeRecord(leave, key, bytes);
             }
           } on PreconditionFailedError catch (error, stack) {
             _reports.changed(key, before: before, after: before);
@@ -213,19 +215,17 @@ final class PartWrites {
           }
           landed = true;
           _reports.changed(key, before: before, after: written.size);
-          await _holds.afterSwapRemove(key, replaced);
+          await _holds.afterSwapRemove(leave, key, replaced, keep: token);
           return;
         }
         throw WriteError(key, cause: 'the object kept changing');
       });
     } finally {
       if (!landed) {
-        for (final index in putIndexes) {
-          try {
-            await _store.deletePart(token, index);
-          } on Object {
-            // Garbage, removed by the sweep.
-          }
+        try {
+          await _store.deleteParts(leave, token);
+        } on Object {
+          // Garbage, removed by the sweep.
         }
       }
       await release();

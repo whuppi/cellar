@@ -11,11 +11,11 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show EvictionOrder, Lifecycle;
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/foundation/key_hash.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
+import '../harness/forwarding_part_store.dart';
 
 const _bound = Duration(seconds: 10);
 
@@ -106,7 +106,7 @@ void runEvictionOrderModelBattery({required int seeds, int steps = 150}) {
       return (backend: memory, restamp: memory.setLastModified);
     },
     'PartStoreBackend over MemoryPartStore': () {
-      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       return (
         backend: PartStoreBackend(store: store, partSize: 64),
         restamp: store.restampRecord,

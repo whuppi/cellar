@@ -92,6 +92,19 @@ class BucketState {
     ),
   );
 
+  /// Whether [bytes] is a record of a higher version than [version]: this build
+  /// leaves such a record as it is.
+  static bool isNewer(Uint8List bytes) {
+    try {
+      final json = jsonDecode(utf8.decode(bytes));
+      if (json is! Map<String, dynamic>) return false;
+      final found = json['v'];
+      return found is int && found > version;
+    } on FormatException {
+      return false;
+    }
+  }
+
   /// The record in [bytes], or null when they do not parse, hold another
   /// version, or give sets that are not [bits] bits long.
   static BucketState? parse(Uint8List bytes) {

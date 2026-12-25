@@ -4,8 +4,10 @@
 /// The rules checked over every disk state a cut can leave
 /// (`forEveryCrashState`): a key holds the old object whole, the new object
 /// whole, or, where there was none before, nothing; never a short, empty or
-/// mixed object. In a state after the call returned, a written key holds the
-/// new object and a deleted key holds nothing.
+/// mixed object. Each rule runs at `strict` and at `relaxed`. In a state after
+/// a call returned, a written key holds the new object and a deleted key holds
+/// nothing at `strict`; at `relaxed` the returned call may have left the old
+/// object.
 ///
 /// Every object is written with no content type and no metadata: the
 /// sidecar has its own commit step, which these cases do not cover.
@@ -14,6 +16,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
@@ -83,87 +86,98 @@ final writes = <String, Write>{
 };
 
 void registerFileSystemPowerCutTests() {
-  for (final MapEntry(key: name, value: act) in writes.entries) {
-    group(name, () {
-      // Copies read this object; the writes ignore it.
-      Future<void> source(FileSystemBackend b) => b.write('src', newBody);
+  for (final level in [Durability.strict, Durability.relaxed]) {
+    group('at ${level.name}', () {
+      // At relaxed a returned call may have left the old object.
+      bool stored(bool returned) => returned && level == Durability.strict;
 
-      test('onto a new key in a new folder', () async {
-        const key = 'new/folder/k';
-        await forEveryCrashState(
-          arrange: source,
-          act: (b) => act(b, key),
-          check: (fresh, returned) => expectHeld(
-            fresh,
-            key,
-            allowed: [null, newBody],
-            must: newBody,
-            returned: returned,
-          ),
-        );
-      });
+      for (final MapEntry(key: name, value: act) in writes.entries) {
+        group(name, () {
+          // Copies read this object; the writes ignore it.
+          Future<void> source(FileSystemBackend b) => b.write('src', newBody);
 
-      test('onto a new key in an existing folder', () async {
-        const key = 'dir/k';
-        await forEveryCrashState(
-          arrange: (b) async {
-            await source(b);
-            await b.write('dir/other', oldBody);
-          },
-          act: (b) => act(b, key),
-          check: (fresh, returned) async {
-            await expectHeld(
-              fresh,
-              key,
-              allowed: [null, newBody],
-              must: newBody,
-              returned: returned,
+          test('onto a new key in a new folder', () async {
+            const key = 'new/folder/k';
+            await forEveryCrashState(
+              level: level,
+              arrange: source,
+              act: (b) => act(b, key),
+              check: (fresh, returned) => expectHeld(
+                fresh,
+                key,
+                allowed: [null, newBody],
+                must: newBody,
+                returned: stored(returned),
+              ),
             );
-            expect(await fresh.read('dir/other'), oldBody);
-          },
-        );
-      });
+          });
 
-      test('over an older object', () async {
-        const key = 'dir/k';
-        await forEveryCrashState(
-          arrange: (b) async {
-            await source(b);
-            await b.write(key, oldBody);
-          },
-          act: (b) => act(b, key),
-          check: (fresh, returned) => expectHeld(
-            fresh,
-            key,
-            allowed: [oldBody, newBody],
-            must: newBody,
-            returned: returned,
-          ),
-        );
+          test('onto a new key in an existing folder', () async {
+            const key = 'dir/k';
+            await forEveryCrashState(
+              level: level,
+              arrange: (b) async {
+                await source(b);
+                await b.write('dir/other', oldBody);
+              },
+              act: (b) => act(b, key),
+              check: (fresh, returned) async {
+                await expectHeld(
+                  fresh,
+                  key,
+                  allowed: [null, newBody],
+                  must: newBody,
+                  returned: stored(returned),
+                );
+                expect(await fresh.read('dir/other'), oldBody);
+              },
+            );
+          });
+
+          test('over an older object', () async {
+            const key = 'dir/k';
+            await forEveryCrashState(
+              level: level,
+              arrange: (b) async {
+                await source(b);
+                await b.write(key, oldBody);
+              },
+              act: (b) => act(b, key),
+              check: (fresh, returned) => expectHeld(
+                fresh,
+                key,
+                allowed: [oldBody, newBody],
+                must: newBody,
+                returned: stored(returned),
+              ),
+            );
+          });
+        });
+      }
+
+      group('delete', () {
+        test('of an existing object', () async {
+          const key = 'dir/k';
+          await forEveryCrashState(
+            level: level,
+            arrange: (b) async {
+              await b.write(key, oldBody);
+              await b.write('dir/other', oldBody);
+            },
+            act: (b) => b.delete(key),
+            check: (fresh, returned) async {
+              await expectHeld(
+                fresh,
+                key,
+                allowed: [oldBody, null],
+                must: null,
+                returned: stored(returned),
+              );
+              expect(await fresh.read('dir/other'), oldBody);
+            },
+          );
+        });
       });
     });
   }
-
-  group('delete', () {
-    test('of an existing object', () async {
-      const key = 'dir/k';
-      await forEveryCrashState(
-        arrange: (b) async {
-          await b.write(key, oldBody);
-          await b.write('dir/other', oldBody);
-        },
-        act: (b) => b.delete(key),
-        check: (fresh, returned) async {
-          await expectHeld(
-            fresh,
-            key,
-            allowed: [oldBody, null],
-            must: null,
-            returned: returned,
-          );
-          expect(await fresh.read('dir/other'), oldBody);
-        },
-      );
-    });
-  });
 }

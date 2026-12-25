@@ -39,7 +39,7 @@ export 'format/part_store_format.dart';
 /// record; the parts of the generation it named are removed afterwards, or by
 /// the sweep. A move writes the destination's record and deletes the source's,
 /// and copies no part.
-class PartStoreBackend
+final class PartStoreBackend
     with DisposeGuard
     implements
         StorageBackend,
@@ -100,6 +100,7 @@ class PartStoreBackend
     records: _records,
     store: _store,
     queue: _queue,
+    mark: _mark,
   );
   late final PartSweep _sweeper = PartSweep(
     holds: _holds,
@@ -172,6 +173,14 @@ class PartStoreBackend
   @visibleForTesting
   static set random(Random value) => PartRecords.random = value;
 
+  /// The time a new generation is named for; a test replaces it.
+  @visibleForTesting
+  static DateTime Function() get generationTime => PartRecords.generationTime;
+
+  @visibleForTesting
+  static set generationTime(DateTime Function() value) =>
+      PartRecords.generationTime = value;
+
   @override
   String get disposeLabel => 'PartStoreBackend';
 
@@ -199,38 +208,42 @@ class PartStoreBackend
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) => _writes.write(key, bytes, options);
+  ]) => _keyed([key], () => _writes.write(key, bytes, options));
 
   @override
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
-  ]) => _writes.writeStream(key, byteStream, options);
+  ]) => _keyed([key], () => _writes.writeStream(key, byteStream, options));
 
   @override
-  Future<Uint8List> read(String key) => _reader.read(key);
+  Future<Uint8List> read(String key) => _keyed([key], () => _reader.read(key));
 
   @override
-  Stream<List<int>> readStream(String key) => _reader.readStream(key);
+  Stream<List<int>> readStream(String key) =>
+      _keyedStream(key, () => _reader.readStream(key));
 
   @override
   Future<Uint8List> readRange(
     String key, {
     required int start,
     required int length,
-  }) => _reader.readRange(key, start: start, length: length);
+  }) =>
+      _keyed([key], () => _reader.readRange(key, start: start, length: length));
 
   @override
-  Future<VerifyOutcome> verify(String key) => _reader.verify(key);
+  Future<VerifyOutcome> verify(String key) =>
+      _keyed([key], () => _reader.verify(key));
 
   // ── Metadata and presence ───────────────────────────────────────────
 
   @override
-  Future<ObjectInfo?> head(String key) => _reader.head(key);
+  Future<ObjectInfo?> head(String key) =>
+      _keyed([key], () => _reader.head(key));
 
   @override
-  Future<bool> exists(String key) => _reader.exists(key);
+  Future<bool> exists(String key) => _keyed([key], () => _reader.exists(key));
 
   @override
   Future<void> replaceMetadata(
@@ -238,25 +251,27 @@ class PartStoreBackend
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  }) => _changes.replaceMetadata(
-    key,
-    contentType: contentType,
-    metadata: metadata,
-    ifMatch: ifMatch,
+  }) => _keyed(
+    [key],
+    () => _changes.replaceMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+      ifMatch: ifMatch,
+    ),
   );
 
   // ── Delete ──────────────────────────────────────────────────────────
 
   @override
   Future<void> delete(String key, {String? ifMatch}) =>
-      _changes.delete(key, ifMatch: ifMatch);
+      _keyed([key], () => _changes.delete(key, ifMatch: ifMatch));
 
   @override
   Future<void> deletePrefix(String prefix) => _changes.deletePrefix(prefix);
 
-  /// Removes every record and part, the format mark included, without reading
-  /// a record's layout; the store starts again at this build's version. A
-  /// store whose mark is newer than this build is refused with
+  /// Removes every record and part; the format mark stays, unchanged. A store
+  /// whose mark this build may not change is refused with
   /// [IncompatibleStoreError] before anything is removed.
   @override
   Future<void> clear() => _changes.clear();
@@ -284,11 +299,11 @@ class PartStoreBackend
 
   @override
   Future<void> copy(String sourceKey, String destKey) =>
-      _changes.copy(sourceKey, destKey);
+      _keyed([sourceKey, destKey], () => _changes.copy(sourceKey, destKey));
 
   @override
   Future<void> move(String sourceKey, String destKey) =>
-      _changes.move(sourceKey, destKey);
+      _keyed([sourceKey, destKey], () => _changes.move(sourceKey, destKey));
 
   // ── Age stamp ───────────────────────────────────────────────────────
 
@@ -297,7 +312,9 @@ class PartStoreBackend
     String key, {
     required DateTime agedFrom,
     required String ifMatch,
-  }) => _changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
+  }) => _keyed([
+    key,
+  ], () => _changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch));
 
   @override
   Future<void> dispose() async {
@@ -306,6 +323,32 @@ class PartStoreBackend
     markDisposed();
   }
 }
+
+final RegExp _partShapedKey = RegExp(r'^part-space/[0-9a-f]{32}/');
+
+/// The call on [keys] once none of them is a key the part space owns; such a
+/// key is refused before the store is called.
+Future<T> _keyed<T>(Iterable<String> keys, Future<T> Function() call) {
+  for (final key in keys) {
+    if (_partShapedKey.hasMatch(key)) {
+      return Future<T>.error(_partShapeError(key));
+    }
+  }
+  return call();
+}
+
+/// The stream of [call] once [key] is not a key the part space owns.
+Stream<T> _keyedStream<T>(String key, Stream<T> Function() call) {
+  if (_partShapedKey.hasMatch(key)) {
+    return Stream<T>.error(_partShapeError(key));
+  }
+  return call();
+}
+
+InvalidKeyError _partShapeError(String key) => InvalidKeyError(
+  key,
+  'a key may not begin with part-space/, 32 hex digits and /',
+);
 
 /// Completes when every cleanup [backend] left owed has finished. Only the
 /// VM tests call it, through this library's src path.
@@ -320,5 +363,6 @@ final class _PartLeftovers implements LeftoverSweeper {
   final PartStoreBackend _backend;
 
   @override
-  Future<void> sweep({DateTime? deletionNow}) => _backend._sweeper.run();
+  Future<void> sweep({DateTime? deletionNow}) =>
+      _backend._sweeper.run(deletionNow: deletionNow);
 }

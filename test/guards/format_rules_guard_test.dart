@@ -385,6 +385,9 @@ void main() {
       '.cellar/format':
           'the part-store format mark key inside the PartStore record space '
           'it owns',
+      '.cellar/kept/':
+          'the part-store record a later build writes to keep a generation '
+          'the sweep would remove, inside the PartStore record space it owns',
       '.cellar-plaintext/':
           'the decrypted handles folder under the cache root, outside any '
           'bucket store',

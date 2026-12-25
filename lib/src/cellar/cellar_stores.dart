@@ -15,6 +15,7 @@ import 'package:cellar/src/cellar/store_access_watch.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 
 /// The opened buckets of a cellar: how they are opened, asked for by name, and
 /// disposed.
@@ -74,7 +75,10 @@ final class CellarStores {
       StreamController<CellarChange>.broadcast();
 
   bool _opened = false;
-  bool _disposed = false;
+
+  /// Set in the first synchronous step of [dispose], and never unset: from then
+  /// on the cellar is closed, and every call throws the disposed error.
+  bool _closing = false;
 
   /// The dispose in flight or done, shared by every [dispose] call.
   Future<void>? _disposing;
@@ -88,11 +92,11 @@ final class CellarStores {
   final StateError _disposedError = StateError('Cellar is disposed.');
 
   /// What `Cellar.isOpen` does.
-  bool get isOpen => _opened && !_disposed;
+  bool get isOpen => _opened && !_closing;
 
   /// What `Cellar.open` does.
   Future<void> open() async {
-    if (_disposed) {
+    if (_closing) {
       throw StateError('Cellar has been disposed and cannot be opened again.');
     }
     if (_opened) return;
@@ -235,8 +239,8 @@ final class CellarStores {
 
   /// Tells [onNotice], once, that the system may delete the storage on its
   /// own, when a bucket meant to last (no lifecycle, or one outside the cache
-  /// root) lives where it may. A permission that throws and a notice that
-  /// throws are dropped: neither fails an open.
+  /// root) lives where it may. A notice that throws goes to the zone once; it
+  /// never fails an open.
   Future<void> _noticeBestEffort() async {
     final notice = onNotice;
     if (notice == null) return;
@@ -248,16 +252,14 @@ final class CellarStores {
         ),
     ];
     if (!await lastingStorageIsBestEffort(buckets)) return;
-    try {
-      notice(
+    tell(
+      () => notice(
         'The system may delete the storage of this cellar without asking, '
         'to free space: nothing marks it persistent yet. Call '
         'Cellar.requestPersistence from a user action, at the moment the '
         'user saves something they would not want to lose.',
-      );
-    } catch (_) {
-      // A notice is told, never a reason to fail an open.
-    }
+      ),
+    );
   }
 
   /// Undoes a failed [open]: stops the runner and disposes the backends this
@@ -337,6 +339,7 @@ final class CellarStores {
   Future<void> dispose() => _disposing ??= _disposeOnce();
 
   Future<void> _disposeOnce() async {
+    _closing = true;
     _disposeSignal.complete();
     for (final watch in _accessWatch.watches.values) {
       unawaited(watch.cancel());
@@ -352,34 +355,44 @@ final class CellarStores {
         onError: (Object error, StackTrace stack) {},
       );
     }
-    // A runner that cannot stop its pass throws after the backends below are
-    // disposed: the cellar's own resources are released either way.
-    Object? runnerError;
-    StackTrace? runnerStack;
+    // Every step runs whatever the others did, and the first error is thrown
+    // once the cellar's own resources are released. A runner that cannot stop
+    // its pass is the first step, so its error is the first one.
+    Object? firstError;
+    StackTrace? firstStack;
+    Future<void> step(Future<void> Function() close) async {
+      try {
+        await close();
+      } catch (error, stack) {
+        firstError ??= error;
+        firstStack ??= stack;
+      }
+    }
+
     try {
-      await runner?.dispose();
-    } catch (error, stack) {
-      runnerError = error;
-      runnerStack = stack;
-    }
-    if (_origin != CellarOrigin.withBackends) {
-      for (final backend in _rawBackends?.values ?? const <StorageBackend>[]) {
-        await backend.dispose();
+      await step(() async {
+        await runner?.dispose();
+      });
+      if (_origin != CellarOrigin.withBackends) {
+        for (final backend
+            in _rawBackends?.values ?? const <StorageBackend>[]) {
+          await step(backend.dispose);
+        }
+        for (final backend in _plaintextBackends) {
+          await step(backend.dispose);
+        }
       }
-      for (final backend in _plaintextBackends) {
-        await backend.dispose();
-      }
+    } finally {
+      _scopes = null;
+      _rawBackends = null;
+      _plaintextBackends = const [];
+      unawaited(_changes.close());
+      unawaited(_accessWatch.controller.close());
+      _accessWatch.reporters.clear();
+      _accessWatch.byBucket.clear();
     }
-    _scopes = null;
-    _rawBackends = null;
-    _plaintextBackends = const [];
-    _disposed = true;
-    unawaited(_changes.close());
-    unawaited(_accessWatch.controller.close());
-    _accessWatch.reporters.clear();
-    _accessWatch.byBucket.clear();
-    if (runnerError != null) {
-      Error.throwWithStackTrace(runnerError, runnerStack!);
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStack!);
     }
   }
 
@@ -430,20 +443,6 @@ final class CellarStores {
     return scope;
   }
 
-  /// The raw backend of [bucket], before encryption.
-  StorageBackend requireBucket(String bucket) {
-    assertOpen();
-    final raw = _rawBackends![bucket];
-    if (raw == null) {
-      throw ArgumentError.value(
-        bucket,
-        'bucket',
-        'unknown bucket; configured: ${_rawBackends!.keys.join(", ")}',
-      );
-    }
-    return raw;
-  }
-
   /// Throws a [StateError] unless the cellar is open.
   void assertOpen() {
     if (!_opened) {
@@ -451,7 +450,7 @@ final class CellarStores {
         'Cellar not opened. Call `await cellar.open()` before using it.',
       );
     }
-    if (_disposed) {
+    if (_closing) {
       throw StateError('Cellar is disposed.');
     }
   }

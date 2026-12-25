@@ -12,6 +12,7 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreObjectRecord1_0;
+import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/key_validation.dart';
@@ -37,6 +38,9 @@ const String _fWrittenAt = 'writtenAt';
 const String fAgedFrom = 'agedFrom';
 const String _fCrc32 = 'crc32';
 
+/// Whether the record's parts are shared with another record.
+const String fShared = 'shared';
+
 final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 
 /// A record of the store, read and checked.
@@ -58,6 +62,7 @@ final class StoredPartRecord {
     required this.writtenAt,
     required this.agedFrom,
     required this.crc32,
+    required this.shared,
   });
 
   /// The key of the object.
@@ -104,6 +109,10 @@ final class StoredPartRecord {
 
   /// The CRC-32 of the body, when it was kept.
   final int? crc32;
+
+  /// Whether the parts of [generation] are also named by a record of another
+  /// key, after a move; a change of this record removes no part.
+  final bool shared;
 }
 
 /// The records of a part store: read, checked, built, listed.
@@ -128,6 +137,12 @@ final class PartRecords {
   /// two writers draw the same one.
   static Random random = Random.secure();
 
+  /// The time a new generation is named for; a test replaces it to fix the
+  /// time part of the tokens it expects.
+  static DateTime Function() generationTime = _systemTime;
+
+  static DateTime _systemTime() => systemClock.now();
+
   static String _hex(int words) {
     final buffer = StringBuffer();
     for (var i = 0; i < words; i++) {
@@ -137,9 +152,6 @@ final class PartRecords {
     }
     return buffer.toString();
   }
-
-  /// The token of a new generation.
-  static String newToken() => _hex(4);
 
   /// The rev of a new commit.
   static String newRev() => 'r${_hex(3)}';
@@ -185,6 +197,19 @@ final class PartRecords {
         cause: 'the record misses a required field',
       );
     }
+    if (recordPartSize < 1) {
+      throw CorruptedObjectError(
+        key,
+        cause: 'the record has a part size below 1',
+      );
+    }
+    if (size < 0 ||
+        partCount != (size + recordPartSize - 1) ~/ recordPartSize) {
+      throw CorruptedObjectError(
+        key,
+        cause: 'the record has $partCount parts for $size bytes',
+      );
+    }
     final contentTypeRaw = raw[fContentType];
     final contentType = contentTypeRaw is String ? contentTypeRaw : null;
     final metadataRaw = raw[fMetadata];
@@ -217,6 +242,7 @@ final class PartRecords {
       writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenAt, isUtc: true),
       agedFrom: agedFrom,
       crc32: crc32,
+      shared: raw[fShared] == true,
     );
   }
 

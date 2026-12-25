@@ -4,9 +4,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 
-/// A [PartStoreBackend] over a fresh [MemoryPartStore], with [partSize] bytes
+import './forwarding_part_store.dart';
+
+/// A [PartStoreBackend] over a fresh [ForwardingPartStore], with [partSize] bytes
 /// per part and the store's value limit at [maxValueBytes].
 PartStoreBackend partStoreBackend({
   int partSize = 64,
@@ -14,11 +15,14 @@ PartStoreBackend partStoreBackend({
   bool conditions = true,
   bool checksum = false,
   bool verifyReads = false,
-  MemoryPartStore? store,
+  ForwardingPartStore? store,
 }) {
   final backing =
       store ??
-      MemoryPartStore(maxValueBytes: maxValueBytes, conditions: conditions);
+      ForwardingPartStore.memory(
+        maxValueBytes: maxValueBytes,
+        conditions: conditions,
+      );
   return PartStoreBackend(
     store: backing,
     partSize: partSize,
@@ -28,12 +32,12 @@ PartStoreBackend partStoreBackend({
 }
 
 /// The object key order of a store's records, read straight from [store].
-List<String> partStoreRecordKeys(MemoryPartStore store) => store.recordKeys;
+List<String> partStoreRecordKeys(ForwardingPartStore store) => store.recordKeys;
 
-/// A [MemoryPartStore] that can fail its next record write and can delay its
+/// A [ForwardingPartStore] that can fail its next record write and can delay its
 /// return after a write, as a slow store does.
-final class FaultyPartStore extends MemoryPartStore {
-  FaultyPartStore() : super(maxValueBytes: 64 * 1024);
+final class FaultyPartStore extends ForwardingPartStore {
+  FaultyPartStore() : super.memory(maxValueBytes: 64 * 1024);
 
   bool _failNext = false;
 
@@ -72,7 +76,7 @@ final class FaultyPartStore extends MemoryPartStore {
 /// Stores the object at [key] in [store] as written at [when], without
 /// touching its bytes.
 Future<void> restampPartObject(
-  MemoryPartStore store,
+  ForwardingPartStore store,
   String key,
   DateTime when,
 ) async {
@@ -90,7 +94,7 @@ Future<void> restampPartObject(
 /// Writes into [store] the record and the one part of an object at [key],
 /// without the key rule, as a store written by an older version holds it.
 Future<void> plantPartObject(
-  MemoryPartStore store,
+  ForwardingPartStore store,
   String key,
   Uint8List bytes, {
   int partSize = 64,

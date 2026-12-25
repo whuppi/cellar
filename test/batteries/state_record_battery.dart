@@ -301,9 +301,9 @@ void runStateRecordBattery(
       expect(await second.storedBytes(), left);
     });
 
-    test('records that do not parse, hold another version or give sets of '
-        'the wrong size are ignored without an error, and replaced by the '
-        'next save', () async {
+    test('records that do not parse, hold a version below this build or give '
+        'sets of the wrong size are ignored without an error, and replaced by '
+        'the next save', () async {
       final good = BucketState(
         bits: 1024,
         current: Uint8List(128),
@@ -322,9 +322,9 @@ void runStateRecordBattery(
       );
       final bad = <String, Uint8List>{
         'not json': Uint8List.fromList('not json'.codeUnits),
-        'another version': Uint8List.fromList(
+        'a version below this build': Uint8List.fromList(
           String.fromCharCodes(good.toBytes())
-              .replaceFirst('"v":1', '"v":2')
+              .replaceFirst('"v":1', '"v":0')
               .codeUnits,
         ),
         'sets of the wrong size': wrongSize.toBytes(),
@@ -349,6 +349,32 @@ void runStateRecordBattery(
         expect(saved, isNotNull, reason: '$name was replaced');
         expect(saved!.bits, 1024, reason: name);
       }
+    });
+
+    test('a record of a higher version is left as it is, byte for byte, by an '
+        'open, a write and a close', () async {
+      final good = BucketState(
+        bits: 1024,
+        current: Uint8List(128),
+        previous: Uint8List(128),
+        turnBytes: 0,
+        estimate: 0,
+        objects: 0,
+      );
+      final newer = Uint8List.fromList(
+        String.fromCharCodes(good.toBytes())
+            .replaceFirst('"v":1', '"v":2')
+            .codeUnits,
+      );
+      make = newStore();
+      final spy = makeSpy();
+      await spy.write(keys.stateKey, newer);
+      final cellar = _cellar(spy, read);
+      await cellar.open();
+      await cellar.write('a', _bytes(5));
+      await cellar.dispose();
+
+      expect(await spy.read(keys.stateKey), newer);
     });
 
     test('G8: a record of another version or garbage is dropped, never '

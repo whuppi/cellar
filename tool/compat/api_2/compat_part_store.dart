@@ -175,8 +175,8 @@ final class CompatPartStore implements PartStore {
   }
 
   @override
-  Future<void> deletePart(String generation, int index) async {
-    _parts.remove(_partKey(generation, index));
+  Future<void> deleteParts(String generation) async {
+    _parts.removeWhere((key, _) => key.startsWith('$generation\u0000'));
   }
 
   @override
