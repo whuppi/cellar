@@ -26,21 +26,28 @@ final class BucketTransfers {
     String? bucket,
     String? toBucket,
     bool ifAbsent = false,
-  }) async {
+  }) {
     final from = bucket ?? _defaultBucket;
     final to = toBucket ?? from;
-    if (to == from && !ifAbsent) {
-      await _scopeFor(from).copy(fromKey, toKey);
-    } else {
-      await _copyAcrossBuckets(
-        fromBucket: from,
-        fromKey: fromKey,
-        toBucket: to,
-        toKey: toKey,
-        ifAbsent: ifAbsent,
-      );
-    }
-    _announce(KeyChanged(to, toKey));
+    final sameBucket = to == from && !ifAbsent;
+    return announcingChange(
+      () async {
+        if (sameBucket) {
+          await _scopeFor(from).copy(fromKey, toKey);
+        } else {
+          await _copyAcrossBuckets(
+            fromBucket: from,
+            fromKey: fromKey,
+            toBucket: to,
+            toKey: toKey,
+            ifAbsent: ifAbsent,
+          );
+        }
+      },
+      [KeyChanged(to, toKey)],
+      _announce,
+      singleKey: sameBucket,
+    );
   }
 
   /// What `Cellar.move` does.
@@ -50,35 +57,42 @@ final class BucketTransfers {
     String? bucket,
     String? toBucket,
     bool ifAbsent = false,
-  }) async {
+  }) {
     final from = bucket ?? _defaultBucket;
     final to = toBucket ?? from;
-    if (to == from) {
-      if (!ifAbsent) {
-        await _scopeFor(from).move(fromKey, toKey);
-        if (fromKey == toKey) return;
-      } else {
-        final etag = await _copyAcrossBuckets(
-          fromBucket: from,
-          fromKey: fromKey,
-          toBucket: to,
-          toKey: toKey,
-          ifAbsent: true,
-        );
-        await _scopeFor(from).delete(fromKey, ifMatch: etag);
-      }
-    } else {
-      final etag = await _copyAcrossBuckets(
-        fromBucket: from,
-        fromKey: fromKey,
-        toBucket: to,
-        toKey: toKey,
-        ifAbsent: ifAbsent,
-      );
-      await _scopeFor(from).delete(fromKey, ifMatch: etag);
-    }
-    _announce(KeyChanged(from, fromKey));
-    _announce(KeyChanged(to, toKey));
+    // A move onto its own key changes nothing, so it announces nothing.
+    final sameKey = to == from && fromKey == toKey;
+    return announcingChange(
+      () async {
+        if (to == from) {
+          if (!ifAbsent) {
+            await _scopeFor(from).move(fromKey, toKey);
+          } else {
+            final etag = await _copyAcrossBuckets(
+              fromBucket: from,
+              fromKey: fromKey,
+              toBucket: to,
+              toKey: toKey,
+              ifAbsent: true,
+              keepAge: true,
+            );
+            await _scopeFor(from).delete(fromKey, ifMatch: etag);
+          }
+        } else {
+          final etag = await _copyAcrossBuckets(
+            fromBucket: from,
+            fromKey: fromKey,
+            toBucket: to,
+            toKey: toKey,
+            ifAbsent: ifAbsent,
+            keepAge: true,
+          );
+          await _scopeFor(from).delete(fromKey, ifMatch: etag);
+        }
+      },
+      sameKey ? const [] : [KeyChanged(from, fromKey), KeyChanged(to, toKey)],
+      _announce,
+    );
   }
 
   /// How many times a cross-bucket copy reads again when the source moves
@@ -96,13 +110,17 @@ final class BucketTransfers {
   /// [PreconditionFailedError] naming the key. With [ifAbsent] the
   /// destination is written only when [toKey] holds no object: one that is
   /// there, or that appears before the commit, fails with
-  /// [PreconditionFailedError] naming [toKey].
+  /// [PreconditionFailedError] naming [toKey]. The source's etag is read again
+  /// after the body's last chunk, before the destination commits, so a source
+  /// that moved commits nothing. With [keepAge] the destination keeps the
+  /// source's age stamp, as a move does.
   Future<String?> _copyAcrossBuckets({
     required String fromBucket,
     required String fromKey,
     required String toBucket,
     required String toKey,
     bool ifAbsent = false,
+    bool keepAge = false,
   }) async {
     final src = _scopeFor(fromBucket);
     final dst = _scopeFor(toBucket);
@@ -126,16 +144,24 @@ final class BucketTransfers {
         }
       }
       final etag = head.etag;
-      await dst.writeStream(
-        toKey,
-        src.readStream(fromKey),
-        WriteOptions(
-          contentType: head.contentType,
-          metadata: head.metadata,
-          ifAbsent: ifAbsent && attempt == 0,
-          ifMatch: ifAbsent && attempt > 0 ? destEtag : null,
-        ),
-      );
+      try {
+        await dst.writeStream(
+          toKey,
+          _bodyWhileUnchanged(src, fromKey, etag),
+          WriteOptions(
+            contentType: head.contentType,
+            metadata: head.metadata,
+            agedFrom: keepAge ? head.agedFrom : null,
+            ifAbsent: ifAbsent && destEtag == null,
+            ifMatch: ifAbsent ? destEtag : null,
+          ),
+        );
+      } on _SourceMoved {
+        expected = etag;
+        actual = (await src.head(fromKey))?.etag;
+        if (ifAbsent) destEtag = (await dst.head(toKey))?.etag;
+        continue;
+      }
       if (etag == null) return null;
       final after = await src.head(fromKey);
       if (after != null && after.etag == etag) return etag;
@@ -146,8 +172,33 @@ final class BucketTransfers {
     throw PreconditionFailedError(fromKey, expected: expected, actual: actual);
   }
 
+  /// The body of [fromKey] as the version [etag] names it. A version that has
+  /// moved by the end of the body fails the stream, so the destination's write
+  /// commits nothing.
+  Stream<List<int>> _bodyWhileUnchanged(
+    StorageScope src,
+    String fromKey,
+    String? etag,
+  ) async* {
+    yield* src.readStream(fromKey);
+    if (etag != null && (await src.head(fromKey))?.etag != etag) {
+      throw const _SourceMoved();
+    }
+  }
+
   /// What `Cellar.copyPrefix` does.
   Future<void> copyPrefix(
+    String fromPrefix,
+    String toPrefix, {
+    String? bucket,
+    String? toBucket,
+  }) => announcingChange(
+    () => _copyPrefix(fromPrefix, toPrefix, bucket: bucket, toBucket: toBucket),
+    [PrefixChanged(toBucket ?? bucket ?? _defaultBucket, toPrefix)],
+    _announce,
+  );
+
+  Future<void> _copyPrefix(
     String fromPrefix,
     String toPrefix, {
     String? bucket,
@@ -191,12 +242,31 @@ final class BucketTransfers {
         }
       }
     }
-    _announce(PrefixChanged(to, toPrefix));
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
   /// What `Cellar.movePrefix` does.
   Future<void> movePrefix(
+    String fromPrefix,
+    String toPrefix, {
+    String? bucket,
+    String? toBucket,
+  }) {
+    final from = bucket ?? _defaultBucket;
+    final to = toBucket ?? from;
+    // A move onto its own prefix changes nothing, so it announces nothing.
+    final samePrefix = to == from && fromPrefix == toPrefix;
+    return announcingChange(
+      () =>
+          _movePrefix(fromPrefix, toPrefix, bucket: bucket, toBucket: toBucket),
+      samePrefix
+          ? const []
+          : [PrefixChanged(from, fromPrefix), PrefixChanged(to, toPrefix)],
+      _announce,
+    );
+  }
+
+  Future<void> _movePrefix(
     String fromPrefix,
     String toPrefix, {
     String? bucket,
@@ -232,6 +302,7 @@ final class BucketTransfers {
           fromKey: key,
           toBucket: to,
           toKey: target,
+          keepAge: true,
         );
         await src.delete(key, ifMatch: etag);
       }
@@ -250,8 +321,6 @@ final class BucketTransfers {
         }
       }
     }
-    _announce(PrefixChanged(from, fromPrefix));
-    _announce(PrefixChanged(to, toPrefix));
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
@@ -261,6 +330,17 @@ final class BucketTransfers {
 
   /// What `Cellar.moveBucket` does.
   Future<void> moveBucket({
+    required String fromBucket,
+    required String toBucket,
+    bool Function(String key)? filter,
+  }) => announcingChange(
+    () =>
+        _moveBucket(fromBucket: fromBucket, toBucket: toBucket, filter: filter),
+    [PrefixChanged(fromBucket, ''), PrefixChanged(toBucket, '')],
+    _announce,
+  );
+
+  Future<void> _moveBucket({
     required String fromBucket,
     required String toBucket,
     bool Function(String key)? filter,
@@ -288,13 +368,14 @@ final class BucketTransfers {
       for (final entry in page.entries) {
         final key = entry.key;
         if (filter != null && !filter(key)) continue;
-        await _copyAcrossBuckets(
+        final etag = await _copyAcrossBuckets(
           fromBucket: fromBucket,
           fromKey: key,
           toBucket: toBucket,
           toKey: key,
+          keepAge: true,
         );
-        await src.delete(key);
+        await src.delete(key, ifMatch: etag);
       }
       cursor = page.cursor;
     } while (cursor != null);
@@ -310,8 +391,6 @@ final class BucketTransfers {
         }
       }
     }
-    _announce(PrefixChanged(fromBucket, ''));
-    _announce(PrefixChanged(toBucket, ''));
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
   }
 
@@ -340,4 +419,10 @@ final class BucketTransfers {
     if (src.backend.capabilities.volumes == null) return;
     if ((await src.volumeKeys(prefix)).isNotEmpty) dst.refuseVolume();
   }
+}
+
+/// Ends the body of a cross-bucket copy whose source moved, so that the copy
+/// reads the source again.
+final class _SourceMoved implements Exception {
+  const _SourceMoved();
 }

@@ -16,7 +16,7 @@ import 'package:cellar/src/contract/durability.dart';
 /// BucketConfig(durability: Durability.strict)                 // survive power cuts
 /// BucketConfig(checksum: true, verifyReads: true)             // notice damage
 /// ```
-class BucketConfig {
+final class BucketConfig {
   /// Defaults: no lifecycle rules, kept in the system's backup, relaxed
   /// durability, no checksum.
   const BucketConfig({

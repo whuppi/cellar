@@ -126,6 +126,10 @@ class Cellar {
   /// caller's own backend, such as `IndexedDbBackend(heldStoreWait:)`. A
   /// notice a backend sends goes to the backend's own `onNotice`, given when
   /// you build it.
+  ///
+  /// `Cellar.dispose` does not dispose a backend you passed in. Dispose the
+  /// cellar first, then each backend you built, a wrapper before the backend
+  /// inside it.
   Cellar.withBackends(
     Map<String, StorageBackend> backends, {
     required String defaultBucket,
@@ -207,8 +211,9 @@ class Cellar {
   /// Two instances on such a store can then delete what the other is reading
   /// or filling, and a total the lifecycle runner keeps is not exact. It also
   /// hears, once for each open, that the system may delete the store without
-  /// asking (see [requestPersistence]). A callback that throws never fails an
-  /// open or a write.
+  /// asking (see [requestPersistence]). A telling callback: its answer is not
+  /// used, and a throw goes once to the zone's uncaught-error handler and fails
+  /// nothing.
   final void Function(String message)? onNotice;
 
   /// The current time from a source the application trusts more than the
@@ -252,7 +257,7 @@ class Cellar {
   // OPEN / DISPOSE
   // ══════════════════════════════════════════════════════════════════════
 
-  /// True once [open] has completed and before [dispose] has run.
+  /// True once [open] has completed and until [dispose] starts.
   bool get isOpen => _stores.isOpen;
 
   /// Set up backends, apply backup exclusion, run `clearOnOpen` lifecycle rules,
@@ -307,9 +312,9 @@ class Cellar {
   /// prefixes are unprefixed (as the caller spelled them) and the bucket
   /// is the resolved one — match with [CellarChange.touches].
   ///
-  /// Events reach a listener in the order their calls returned, and a call
-  /// that throws announces nothing, except a volume refusal on [clearBucket],
-  /// which announces its prefix before throwing.
+  /// An event means the key or prefix may have changed. A call that fails after
+  /// it began to change the store announces too. Events reach a listener in
+  /// the order their calls returned.
   ///
   /// What an engine keeps in a volume belongs to the engine that holds it
   /// open, and a volume is no object, so nothing this cellar does to one
@@ -360,20 +365,24 @@ class Cellar {
     String? ifMatch,
   }) async {
     checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
-    await _stores
-        .scopeFor(bucket)
-        .write(
-          key,
-          bytes,
-          WriteOptions(
-            contentType: contentType,
-            metadata: metadata,
-            encrypt: encrypt,
-            ifAbsent: ifAbsent,
-            ifMatch: ifMatch,
+    await announcingChange(
+      () => _stores
+          .scopeFor(bucket)
+          .write(
+            key,
+            bytes,
+            WriteOptions(
+              contentType: contentType,
+              metadata: metadata,
+              encrypt: encrypt,
+              ifAbsent: ifAbsent,
+              ifMatch: ifMatch,
+            ),
           ),
-        );
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
+      [KeyChanged(bucket ?? _defaultBucket, key)],
+      _stores.announce,
+      singleKey: true,
+    );
   }
 
   /// Stream bytes into [key]. Constant memory regardless of total size.
@@ -401,21 +410,25 @@ class Cellar {
     String? ifMatch,
   }) async {
     checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
-    await _stores
-        .scopeFor(bucket)
-        .writeStream(
-          key,
-          byteStream,
-          WriteOptions(
-            contentType: contentType,
-            metadata: metadata,
-            encrypt: encrypt,
-            onProgress: onProgress,
-            ifAbsent: ifAbsent,
-            ifMatch: ifMatch,
+    await announcingChange(
+      () => _stores
+          .scopeFor(bucket)
+          .writeStream(
+            key,
+            byteStream,
+            WriteOptions(
+              contentType: contentType,
+              metadata: metadata,
+              encrypt: encrypt,
+              onProgress: onProgress,
+              ifAbsent: ifAbsent,
+              ifMatch: ifMatch,
+            ),
           ),
-        );
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
+      [KeyChanged(bucket ?? _defaultBucket, key)],
+      _stores.announce,
+      singleKey: true,
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -511,15 +524,19 @@ class Cellar {
     String? bucket,
     String? ifMatch,
   }) async {
-    await _stores
-        .scopeFor(bucket)
-        .replaceMetadata(
-          key,
-          contentType: contentType,
-          metadata: metadata,
-          ifMatch: ifMatch,
-        );
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
+    await announcingChange(
+      () => _stores
+          .scopeFor(bucket)
+          .replaceMetadata(
+            key,
+            contentType: contentType,
+            metadata: metadata,
+            ifMatch: ifMatch,
+          ),
+      [KeyChanged(bucket ?? _defaultBucket, key)],
+      _stores.announce,
+      singleKey: true,
+    );
   }
 
   /// Change the metadata of [key]: the metadata with the names in [remove]
@@ -548,10 +565,14 @@ class Cellar {
     String? bucket,
     String? ifMatch,
   }) async {
-    await _stores
-        .scopeFor(bucket)
-        .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch);
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
+    await announcingChange(
+      () => _stores
+          .scopeFor(bucket)
+          .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch),
+      [KeyChanged(bucket ?? _defaultBucket, key)],
+      _stores.announce,
+      singleKey: true,
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -565,20 +586,23 @@ class Cellar {
   /// `PreconditionFailedError` and announces nothing.
   ///
   /// Not for: several keys as one step (no API; a README pattern).
-  Future<void> delete(String key, {String? bucket, String? ifMatch}) async {
-    await _stores.scopeFor(bucket).delete(key, ifMatch: ifMatch);
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
-  }
+  Future<void> delete(String key, {String? bucket, String? ifMatch}) =>
+      announcingChange(
+        () => _stores.scopeFor(bucket).delete(key, ifMatch: ifMatch),
+        [KeyChanged(bucket ?? _defaultBucket, key)],
+        _stores.announce,
+        singleKey: true,
+      );
 
   /// Delete every object whose key starts with [prefix] within the
   /// chosen bucket (honors [keyPrefix]). Volumes under the prefix are left
   /// alone: `volumes.delete` deletes one, and [clearBucket] deletes them all.
   ///
   /// Not for: everything of a bucket; use clearBucket.
-  Future<void> deletePrefix(String prefix, {String? bucket}) async {
-    await _stores.scopeFor(bucket).deletePrefix(prefix);
-    _stores.announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
-  }
+  Future<void> deletePrefix(String prefix, {String? bucket}) =>
+      announcingChange(() => _stores.scopeFor(bucket).deletePrefix(prefix), [
+        PrefixChanged(bucket ?? _defaultBucket, prefix),
+      ], _stores.announce);
 
   // ══════════════════════════════════════════════════════════════════════
   // LIST
@@ -605,8 +629,8 @@ class Cellar {
   /// in the same pass. An object that exists for the whole walk is returned
   /// exactly once; one written, replaced or deleted during it may be seen or
   /// missed, and an entry for one that is replaced may carry either version's
-  /// facts, or none of its metadata. The order is the store's own, fixed for
-  /// each platform and not always key order; a page may hold fewer than
+  /// facts, or none of its metadata. The order is the store's own, and no order
+  /// is promised; a page may hold fewer than
   /// [limit] entries, and an entry's size is the bytes the object occupies in
   /// the store (for an encrypted object, as stored): `info.size` gives the
   /// logical size.
@@ -691,6 +715,8 @@ class Cellar {
   /// throws [PreconditionFailedError] naming [toKey] and leaves the
   /// destination and the source as they were.
   ///
+  /// A move keeps the object's age, as `ObjectInfo.agedFrom` says.
+  ///
   /// A move onto the same key in the same bucket leaves the object as it is
   /// and announces nothing on [changes]; a missing object still throws
   /// `ObjectNotFoundError`.
@@ -751,6 +777,8 @@ class Cellar {
   /// that refuses (see [VolumeInUseError]) does not stop the rest, and one
   /// error names those that were not moved.
   ///
+  /// Each object keeps its age.
+  ///
   /// A move that fails or is interrupted partway leaves every object either
   /// at its source or at its destination, never in neither: one object is
   /// done whole before the next is started, and an object already at both
@@ -785,16 +813,11 @@ class Cellar {
   /// A backend without `capabilities.clearer` deletes its objects and the
   /// volumes it knows, and leaves anything else in its reserved space as it
   /// is: a declared answer to the capability's absence.
-  Future<void> clearBucket(String bucket) async {
-    final raw = _stores.requireBucket(bucket);
-    try {
-      await clearStore(raw);
-    } on VolumeInUseError catch (error, stack) {
-      _stores.announce(PrefixChanged(bucket, ''));
-      Error.throwWithStackTrace(error, stack);
-    }
-    _stores.announce(PrefixChanged(bucket, ''));
-  }
+  Future<void> clearBucket(String bucket) => announcingChange(
+    () => clearStore(_stores.scopeFor(bucket).backend),
+    [PrefixChanged(bucket, '')],
+    _stores.announce,
+  );
 
   /// Migrate keys from one bucket to another. Optional [filter]
   /// lets you move only matching keys; it receives each key as you wrote it,
@@ -808,6 +831,8 @@ class Cellar {
   /// both buckets. The volumes move after the objects, each as `Volumes.move`
   /// says; a volume that refuses (see [VolumeInUseError]) does not stop the
   /// rest, and one error names those that stayed.
+  ///
+  /// Each object keeps its age.
   ///
   /// [fromBucket] and [toBucket] must differ: moving a bucket onto itself
   /// throws [ArgumentError] before anything moves.
@@ -849,6 +874,10 @@ class Cellar {
   ///
   /// Not for: a player, or anything that reads ranges from a URL.
   /// Not for: anything that can call Dart.
+  ///
+  /// A program that holds the handle's file open without sharing it blocks a
+  /// delete of the key for as long as it holds it, on a system that locks an
+  /// open file.
   Future<MaterializedObject> materialize(
     String key, {
     String? bucket,
@@ -874,12 +903,11 @@ class Cellar {
   /// Throws [ArgumentError] when [bucket] is unknown or has neither `maxAge`
   /// nor `maxBytes`.
   Future<void> runLifecycle({String? bucket}) async {
-    final runner = _stores.runner;
+    _stores.assertOpen();
     if (bucket == null) {
-      await runner?.evaluateAll();
+      await _stores.runner?.evaluateAll();
       return;
     }
-    _stores.assertOpen();
     final lifecycle = _stores.lifecycleOf(bucket);
     if (lifecycle == null ||
         (lifecycle.maxAge == null && lifecycle.maxBytes == null)) {
@@ -889,7 +917,7 @@ class Cellar {
         'has no maxAge or maxBytes to run',
       );
     }
-    await runner!.evaluate(bucket);
+    await _stores.runner!.evaluate(bucket);
   }
 
   /// Evict the oldest objects of [bucket] (the default bucket when null)

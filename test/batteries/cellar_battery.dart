@@ -9,6 +9,8 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
+
 import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
@@ -19,6 +21,7 @@ void runCellarBattery() {
   _bucketConfig();
   _lifecycleConfig();
   _lifecycleEviction();
+  _encryptedClear();
 }
 
 /// Test helper: construct + open an in-memory Cellar in one await.
@@ -954,8 +957,8 @@ void _facade() {
           },
         );
         await cellar.dispose();
-        // Subsequent runLifecycle doesn't crash (runner is null).
-        await cellar.runLifecycle();
+        // A disposed cellar refuses a pass, bucket or no bucket.
+        await expectLater(cellar.runLifecycle(), throwsA(isA<StateError>()));
       });
     });
   });
@@ -1472,4 +1475,30 @@ class ListCountingMemory extends InMemoryBackend {
       withInfo: withInfo,
     );
   }
+}
+
+/// `clearBucket` on an encrypted bucket goes through the encryption layer, so
+/// the mark of the store stays. The store is over an in-memory backend: the
+/// mark's logic is the same on every store.
+void _encryptedClear() {
+  test('clearBucket on an encrypted bucket keeps the encryption mark: a store '
+      'written by this build is born 2', () async {
+    final inner = InMemoryBackend();
+    Cellar open() => Cellar.withBackends(
+      {'main': inner},
+      defaultBucket: 'main',
+      encryption: CellarEncryption(
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      ),
+    );
+    final first = open();
+    await first.open();
+    await first.write('a', Uint8List.fromList([1]));
+    await first.clearBucket('main');
+    await first.write('b', Uint8List.fromList([2]));
+    await first.dispose();
+
+    expect((await readEncryptedFormatMark(inner)).born, 2);
+  });
 }

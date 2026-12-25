@@ -60,5 +60,105 @@ void runMoveBucketBattery(String label, StorageBackend Function() create) {
         timeout: t(40),
       );
     }
+
+    test('a write that lands on a source key inside its delete is kept, and the call throws', () async {
+      final source = _WriteDuringDelete(
+        create(),
+        'k/0',
+        Uint8List.fromList([9]),
+      );
+      final cellar = Cellar.withBackends({
+        'one': source,
+        'two': create(),
+      }, defaultBucket: 'one');
+      await cellar.open();
+      try {
+        await cellar.write('k/0', Uint8List.fromList([1]));
+        await expectLater(
+          cellar.moveBucket(fromBucket: 'one', toBucket: 'two'),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        expect(await cellar.read('k/0', bucket: 'one'), [9]);
+        expect(await cellar.read('k/0', bucket: 'two'), [1]);
+      } finally {
+        await cellar.dispose();
+      }
+    }, timeout: t(40));
+
+    test('a move into another bucket keeps each object\'s age', () async {
+      final cellar = Cellar.withBackends(
+        {'one': create(), 'two': create()},
+        defaultBucket: 'one',
+        lifecycles: {
+          'one': const Lifecycle(maxAge: Duration(days: 30)),
+          'two': const Lifecycle(maxAge: Duration(days: 30)),
+        },
+      );
+      await cellar.open();
+      try {
+        await cellar.write('k/0', Uint8List.fromList([1]));
+        final before = (await cellar.head('k/0', bucket: 'one'))!.agedFrom;
+        expect(before, isNotNull);
+        await cellar.moveBucket(fromBucket: 'one', toBucket: 'two');
+        expect((await cellar.head('k/0', bucket: 'two'))!.agedFrom, before);
+      } finally {
+        await cellar.dispose();
+      }
+    }, timeout: t(40));
+
+    test('a copy whose source changes at every head is not written, and '
+        'the call throws', () async {
+      final source = _ChangesOnEveryHead(create());
+      final cellar = Cellar.withBackends({
+        'one': source,
+        'two': create(),
+      }, defaultBucket: 'one');
+      await cellar.open();
+      try {
+        await cellar.write('k/0', Uint8List.fromList([1]));
+        await expectLater(
+          cellar.copy('k/0', 'k/0', bucket: 'one', toBucket: 'two'),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        expect(await cellar.exists('k/0', bucket: 'two'), isFalse);
+      } finally {
+        await cellar.dispose();
+      }
+    }, timeout: t(40));
   });
+}
+
+/// A source whose first [delete] under a condition lands a new version of
+/// [key] first, as a writer does inside a move's delete.
+final class _WriteDuringDelete extends ForwardingBackend {
+  _WriteDuringDelete(super.inner, this.key, this.newBytes);
+
+  final String key;
+  final Uint8List newBytes;
+  bool _landed = false;
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    if (key == this.key && !_landed) {
+      _landed = true;
+      await inner.write(key, newBytes);
+    }
+    return super.delete(key, ifMatch: ifMatch);
+  }
+}
+
+/// A source that writes a new version of every object each time it is asked
+/// for its head, so no two reads of one object see the same etag.
+final class _ChangesOnEveryHead extends ForwardingBackend {
+  _ChangesOnEveryHead(super.inner);
+
+  int _version = 0;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    _version++;
+    await inner.write(key, Uint8List.fromList([_version]));
+    return info;
+  }
 }
