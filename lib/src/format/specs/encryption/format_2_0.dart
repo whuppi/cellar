@@ -21,6 +21,34 @@ const originalSizeName = 'cellar.originalSize';
 /// The stored name of an encrypted streamed object's chunk size.
 const encryptionChunkSizeName = 'cellar.encryptionChunkSize';
 
+/// The stored name of a sealed object's seal entry.
+const sealName = 'cellar.enc.seal';
+
+/// The prefix of every name the encryption layer may add to an object.
+const encryptionFamilyPrefix = 'cellar.enc.';
+
+/// The prefix of the family's names that a build carries and never believes.
+const encryptionHintPrefix = 'cellar.enc.hint.';
+
+/// Bytes 0 to 7 of a seal header.
+const sealHead8Layout = BinaryLayout(
+  'seal header, bytes 0 to 7',
+  length: 8,
+  fields: [
+    BinaryField(
+      'mark',
+      offset: 0,
+      width: 4,
+      order: ByteOrder.big,
+      constant: 0x636C7253,
+    ),
+    BinaryField('version', offset: 4, width: 1, constant: 1),
+    BinaryField('suite', offset: 5, width: 1),
+    BinaryField('chunkExponent', offset: 6, width: 1),
+    BinaryField('flags', offset: 7, width: 1, constant: 0),
+  ],
+);
+
 /// The state mark `.cellar-state-encrypted`, as the encryption layer builds it.
 const encryptionStateMark2_0 = _stateMark;
 
@@ -49,6 +77,13 @@ const encryptedObjectMetadata2_0 = RecordSpec(
       presence: Presence.optional,
       absentMeans: 'a buffered object, or a chunk size of 0',
       pattern: r'^[1-9][0-9]*$',
+    ),
+    FieldSpec(
+      sealName,
+      types: {JsonType.string},
+      presence: Presence.optional,
+      absentMeans: 'the object is not sealed',
+      pattern: r'^1\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{87,155}(\.[A-Za-z0-9_-]{31,899})?$',
     ),
   ],
 );

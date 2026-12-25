@@ -120,6 +120,76 @@ final class InvalidHeaderError extends StorageError {
       'InvalidHeaderError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
+/// The wrapping key the application answered does not open this object's
+/// grant.
+///
+/// The key is another one, the object's record was changed, or the object was
+/// put at this place from another one. Unlocking does not help.
+final class EncryptionKeyRejectedError extends StorageError {
+  /// [key] is the object whose grant did not open.
+  const EncryptionKeyRejectedError(String key)
+    : super('The wrapping key does not open this object', key: key);
+
+  @override
+  String toString() => 'EncryptionKeyRejectedError($key)';
+}
+
+/// The object is encrypted in a form this cellar was not set up to open.
+final class UnsupportedEncryptionError extends StorageError {
+  /// [key] is the object; [reason] says what is missing; [found] is the suite
+  /// or version number met, when there is one.
+  const UnsupportedEncryptionError(
+    String key, {
+    required this.reason,
+    this.found,
+  }) : super(
+         'The object is encrypted in a form this cellar does not open',
+         key: key,
+       );
+
+  /// What is missing.
+  final UnsupportedEncryptionReason reason;
+
+  /// The suite or version number met, or null.
+  final int? found;
+
+  @override
+  String toString() =>
+      'UnsupportedEncryptionError($key, ${reason.name}'
+      '${found != null ? ', found: $found' : ''})';
+}
+
+/// Why an encrypted object cannot be opened by this cellar. A minor version
+/// may add a value.
+enum UnsupportedEncryptionReason {
+  /// The object's suite is not one the cellar was given.
+  suiteNotGiven,
+
+  /// A later version of cellar wrote the object in a form this one does not
+  /// read.
+  laterFormat,
+
+  /// cellar 1.0.0 encrypted the object and the cellar was given no reader for
+  /// it.
+  legacyNotGiven,
+}
+
+/// A plain object stands where the bucket holds only encrypted ones.
+///
+/// The object was put there from outside cellar, or was written before the
+/// bucket required encryption. Nothing of it is handed out.
+final class PlainObjectError extends StorageError {
+  /// [key] is the plain object.
+  const PlainObjectError(String key)
+    : super(
+        'A plain object in a bucket that holds only encrypted ones',
+        key: key,
+      );
+
+  @override
+  String toString() => 'PlainObjectError($key)';
+}
+
 /// The storage key contains invalid characters or structure.
 ///
 /// Valid keys: segments separated by `/`. Each segment matches

@@ -36,6 +36,7 @@ import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
+import '../batteries/encryption_types_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
@@ -233,6 +234,7 @@ void registerNativeBatteries() {
   runScopeBattery();
   runEncryptedBattery();
   runObjectEncryptorBattery();
+  runEncryptionTypesBattery();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
     () => (store: InMemoryBackend(), close: () async {}),

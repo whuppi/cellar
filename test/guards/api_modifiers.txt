@@ -12,6 +12,9 @@ CorruptedObjectError	final
 CorruptedMetadataError	final
 ChunkVerificationError	final
 InvalidHeaderError	final
+EncryptionKeyRejectedError	final
+UnsupportedEncryptionError	final
+PlainObjectError	final
 InvalidKeyError	final
 KeyTooLongError	final
 KeyConflictError	final

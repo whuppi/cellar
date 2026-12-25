@@ -16,6 +16,23 @@ abstract interface class AgeKeepingMover implements ObjectMover {
   );
 }
 
+/// A mover that can give the destination other metadata than the source's.
+@internal
+abstract interface class MetadataRewritingMover implements ObjectMover {
+  /// [move], where the destination's record holds what [rewrite] answers
+  /// for the source's metadata.
+  ///
+  /// [rewrite] is synchronous and pure. The mover calls it with the source's
+  /// metadata as it read it under the guard it holds until its commit, before
+  /// it writes the destination. It may call it more than once. What [rewrite]
+  /// throws leaves both keys as a caller sees them, and the move throws it.
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  );
+}
+
 /// A backend that moves an object to another key as one call, and keeps the
 /// time the object was written.
 ///

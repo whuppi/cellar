@@ -106,6 +106,11 @@ export 'src/decorators/encrypted/object_encryptor.dart'
     show EncryptionHeader, ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
+export 'src/encryption/cipher_suite.dart'
+    show CipherSuite, SealAuthenticationError, SuiteKey;
+export 'src/encryption/encryption_mode.dart' show EncryptionMode;
+export 'src/encryption/wrapping_keys.dart'
+    show ObjectPlace, WrappingKey, WrappingKeys;
 
 // ── Errors — typed, abstract; a switch over StorageError needs a default ──
 export 'src/contract/errors.dart';

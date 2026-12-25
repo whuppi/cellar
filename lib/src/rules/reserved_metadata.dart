@@ -6,7 +6,13 @@
 library;
 
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
-    show encryptedName, encryptionChunkSizeName, originalSizeName;
+    show
+        encryptedName,
+        encryptionChunkSizeName,
+        encryptionFamilyPrefix,
+        encryptionHintPrefix,
+        originalSizeName,
+        sealName;
 
 /// A name kept for the checksum of an object's whole stored body. This build
 /// writes no metadata under it: each store keeps the checksum in a field of the
@@ -31,6 +37,17 @@ const String metaOriginalSize = originalSizeName;
 /// The encryption layer's plaintext chunk size of a streamed object: the
 /// size its header carries, from which the plaintext size follows exactly.
 const String metaEncryptionChunkSize = encryptionChunkSizeName;
+
+/// The encryption layer's seal entry on a sealed object.
+const String metaSeal = sealName;
+
+/// Whether [name] is one the encryption layer may add to an object.
+bool isEncryptionFamilyName(String name) =>
+    name.startsWith(encryptionFamilyPrefix);
+
+/// Whether [name] is a name of the encryption family that is carried and
+/// never believed.
+bool isEncryptionHintName(String name) => name.startsWith(encryptionHintPrefix);
 
 /// The names `EncryptedBackend` keeps in an object's metadata.
 const Set<String> encryptedMetadataNames = {
