@@ -44,7 +44,9 @@ void registerFileSystemLostOwnerTests() {
 
       final b = fileSystemBackendWithSeams(_root, os: disk, ownerId: _ownerB);
       // The disk's clock stands at 2026-01-01: the temp is an hour young.
-      await b.sweep(deletionNow: DateTime.utc(2026).add(const Duration(hours: 1)));
+      await b.sweep(
+        deletionNow: DateTime.utc(2026).add(const Duration(hours: 1)),
+      );
       expect(await _temps(disk), temps, reason: 'a young temp was removed');
 
       heldSource.add([1, 2, 3]);
@@ -52,42 +54,45 @@ void registerFileSystemLostOwnerTests() {
       await write;
     });
 
-    test('a handle folder with a missing owner file goes past 24 hours only', () async {
-      final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
-      await disk.createFolder(_root);
-      await disk.createFolder('$_root/.cellar');
-      await disk.createFolder('$_root/.cellar/handles');
-      await disk.createFolder('$_root/.cellar/handles/cccccccccccccccc');
-      await disk.createFolder('$_root/.cellar/handles/cccccccccccccccc/0');
-      await disk.writeFile(
-        '$_root/.cellar/handles/cccccccccccccccc/0/x',
-        _bytes('handle'),
-      );
-      final b = fileSystemBackendWithSeams(_root, os: disk, ownerId: _ownerB);
-      final made = (await disk.statFolder(
-        '$_root/.cellar/handles/cccccccccccccccc',
-      ))!;
+    test(
+      'a handle folder with a missing owner file goes past 24 hours only',
+      () async {
+        final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
+        await disk.createFolder(_root);
+        await disk.createFolder('$_root/.cellar');
+        await disk.createFolder('$_root/.cellar/handles');
+        await disk.createFolder('$_root/.cellar/handles/cccccccccccccccc');
+        await disk.createFolder('$_root/.cellar/handles/cccccccccccccccc/0');
+        await disk.writeFile(
+          '$_root/.cellar/handles/cccccccccccccccc/0/x',
+          _bytes('handle'),
+        );
+        final b = fileSystemBackendWithSeams(_root, os: disk, ownerId: _ownerB);
+        final made = (await disk.statFolder(
+          '$_root/.cellar/handles/cccccccccccccccc',
+        ))!;
 
-      await b.sweep(deletionNow: made.add(const Duration(hours: 23)));
-      expect(
-        await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
-        isTrue,
-        reason: 'a handle folder is removed at 23 hours',
-      );
+        await b.sweep(deletionNow: made.add(const Duration(hours: 23)));
+        expect(
+          await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
+          isTrue,
+          reason: 'a handle folder is removed at 23 hours',
+        );
 
-      await b.sweep();
-      expect(
-        await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
-        isTrue,
-        reason: 'a handle folder is removed with no time given',
-      );
+        await b.sweep();
+        expect(
+          await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
+          isTrue,
+          reason: 'a handle folder is removed with no time given',
+        );
 
-      await b.sweep(deletionNow: made.add(const Duration(hours: 25)));
-      expect(
-        await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
-        isFalse,
-        reason: 'a handle folder with a lost owner survives 25 hours',
-      );
-    });
+        await b.sweep(deletionNow: made.add(const Duration(hours: 25)));
+        expect(
+          await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
+          isFalse,
+          reason: 'a handle folder with a lost owner survives 25 hours',
+        );
+      },
+    );
   });
 }

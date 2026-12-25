@@ -131,7 +131,10 @@ Future<List<String>> bucketProblemsAfterSweep(
 /// The owner-named leftovers of [root] on [disk] that remain: a transient name
 /// whose owner the name carries. Every such name is a leftover of a write, a
 /// mark, a staging folder or a handle.
-Future<List<String>> ownerNamedLeftovers(VolatileFileSystem disk, String root) async {
+Future<List<String>> ownerNamedLeftovers(
+  VolatileFileSystem disk,
+  String root,
+) async {
   final names = await _fileNames(disk, root);
   final verdict = validateNames(
     _fileSystemSpec,
