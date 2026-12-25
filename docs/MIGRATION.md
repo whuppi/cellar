@@ -97,7 +97,7 @@ The snippets assume a `bytes`, a `photoBytes` and a `coverBytes` (each a `Uint8L
 **`PartitionConfig`** — A named category of data is a bucket: `PartitionConfig` is `BucketConfig`, the `partitions:` and `defaultPartition:` arguments of the `Cellar` constructors are `buckets:` and `defaultBucket:`, and the `partition:` argument of every data method is `bucket:`. `defaultPartitionName` is `defaultBucketName`.
 
 Before:
-```dart
+```dart before:partitions
 final cellar = Cellar(
   name: 'my_app',
   roots: roots,
@@ -112,7 +112,7 @@ final cellar = Cellar(
 await cellar.write('thumb/abc', bytes, partition: 'image_cache');
 ```
 After:
-```dart
+```dart after:partitions
 final cellar = Cellar(
   name: 'my_app',
   roots: roots,
@@ -130,7 +130,7 @@ await cellar.write('thumb/abc', bytes, bucket: 'image_cache');
 **`copyAcrossPartitions`** — Copying to another bucket is `copy` with `toBucket:`, and moving to another bucket is `move` with `toBucket:`: the source bucket is `bucket:`, as on every other data method, and a `toBucket:` that is null or the same bucket is the copy or move inside one bucket. `wipePartition` and `movePartition` take the bucket spelling, `clearBucket` and `moveBucket`.
 
 Before:
-```dart
+```dart before:copyAcrossPartitions
 await cellar.copyAcrossPartitions(
   fromPartition: 'main',
   fromKey: 'photos/a',
@@ -140,7 +140,7 @@ await cellar.copyAcrossPartitions(
 await cellar.wipePartition('image_cache');
 ```
 After:
-```dart
+```dart after:copyAcrossPartitions
 await cellar.copy('photos/a', 'thumb/a', bucket: 'main', toBucket: 'image_cache');
 await cellar.clearBucket('image_cache');
 ```
@@ -148,23 +148,23 @@ await cellar.clearBucket('image_cache');
 **`fileSize`** — There is no method for the size of one stored thing: read it from `head`. `totalSize(prefix)` is `storedBytes(prefix: prefix)`.
 
 Before:
-```dart
+```dart before:fileSize
 final size = await cellar.fileSize('docs/report');
 ```
 After:
-```dart
+```dart after:fileSize
 final size = (await cellar.head('docs/report'))?.size;
 ```
 
 **`partitionNames`** — The getters that listed or named the categories take the bucket spelling.
 
 Before:
-```dart
+```dart before:partitionNames
 final names = cellar.partitionNames;
 final fallback = cellar.defaultPartition;
 ```
 After:
-```dart
+```dart after:partitionNames
 final names = cellar.bucketNames;
 final fallback = cellar.defaultBucket;
 ```
@@ -174,7 +174,7 @@ final fallback = cellar.defaultBucket;
 **`ObjectEncryptor.decryptChunk`** — The method takes a required named argument, `isFinalChunk`, which says whether the chunk is the file's last. An encryptor whose chunk authentication covers finality (the STREAM construction, as in age and Tink's Streaming AEAD) needs it to verify a chunk at all; any other encryptor can ignore it. `EncryptedBackend` now passes it, so a truncated encrypted file fails to decrypt instead of reading as a short file.
 
 Before:
-```dart
+```dart before:decryptChunk
 @override
 Future<Uint8List> decryptChunk(
   Uint8List chunkWithMac,
@@ -186,7 +186,7 @@ Future<Uint8List> decryptChunk(
 }
 ```
 After:
-```dart
+```dart after:decryptChunk
 @override
 Future<Uint8List> decryptChunk(
   Uint8List chunkWithMac,
@@ -204,7 +204,7 @@ Future<Uint8List> decryptChunk(
 **`WriteError`** — A write, delete, copy or metadata change that fails in the browser throws a `WriteError`, and a `StorageFullError` (a kind of `WriteError`) when the origin's storage is full. In 1.0.0 every such failure was a `StateError` with a message. The code compiles unchanged, so the compiler will not point at it: search for a `StateError` caught around a web write.
 
 Before:
-```dart
+```dart before:writeError
 try {
   await cellar.write('photos/a', bytes);
 } on StateError catch (e) {
@@ -212,7 +212,7 @@ try {
 }
 ```
 After:
-```dart
+```dart after:writeError
 try {
   await cellar.write('photos/a', bytes);
 } on StorageFullError {
@@ -229,7 +229,7 @@ try {
 **`StorageError`** — Every failure of a cellar call is now one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists`, `list` or `materialize` throws `ReadError`. The original exception is in `cause`. A missing key is still `ObjectNotFoundError`, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
 
 Before:
-```dart
+```dart before:storageError
 try {
   await cellar.write('photos/a', bytes);
 } on FileSystemException catch (e) {
@@ -242,7 +242,7 @@ try {
 }
 ```
 After:
-```dart
+```dart after:storageError
 try {
   await cellar.write('photos/a', bytes);
 } on StorageFullError {
@@ -277,13 +277,13 @@ A `StateError` that reports using a closed cellar, and an `ArgumentError` for a 
 **`ObjectInfo`** — `ObjectInfo.metadata` holds exactly what you wrote. In 1.0.0 an encrypted object's metadata also held cellar's own `encrypted` and `originalSize`; they are gone from it, and `ObjectInfo.encrypted` says whether the object is stored encrypted. `head` and `list` already reported the plain size of an encrypted object in `size`, so `originalSize` needs no replacement. The `encrypted` argument of the `ObjectInfo` constructor is required: a custom `StorageBackend` passes `encrypted: false`, since only the encryption layer knows otherwise. The code compiles unchanged unless it builds an `ObjectInfo`, so search for `metadata['encrypted']` and `metadata['originalSize']`.
 
 Before:
-```dart
+```dart before:objectInfo
 final info = await cellar.head('docs/report');
 final sealed = info!.metadata['encrypted'] == 'true';
 final plainSize = int.parse(info.metadata['originalSize']!);
 ```
 After:
-```dart
+```dart after:objectInfo
 final info = await cellar.head('docs/report');
 final sealed = info!.encrypted;
 final plainSize = info.size;
@@ -303,11 +303,11 @@ return ObjectInfo(
 **`generation`** — Three metadata names are cellar's own now: `encrypted`, `originalSize`, and every name that begins `cellar.` (`cellar.encryptionChunkSize` is the first). A write, `replaceMetadata` or `patchMetadata` that uses one throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through, and a caller's `encrypted` could make an object unreadable. `generation`, `chunkCount` and `totalSize` are no longer reserved: the 1.0.0 chunk layer that used them is gone (see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors)), so a caller may use those three names. `validateMetadata` runs the same check on a map before you write it.
 
 Before:
-```dart
+```dart before:generationMetadata
 await cellar.write('docs/report', bytes, metadata: {'generation': '3'});
 ```
 After:
-```dart
+```dart after:generationMetadata
 await cellar.write('docs/report', bytes, metadata: {'revision': '3'});
 ```
 
@@ -320,23 +320,23 @@ A key may have at most 320 characters, counted with a scope's prefix. A call tha
 **`x.meta.json`** — On the filesystem cellar keeps three kinds of file beside your objects: the metadata of an object `x` in `x.meta.json`, the file a write fills before it replaces the object in a name that contains `.cellar_write.`, and the file a Windows delete leaves in a name that contains `.cellar_tombstone.`. A key with a segment that ends in `.meta.json` or contains one of the two markers could be overwritten by one of those files, and a listing hides it. Now every operation that takes a key or a prefix throws `InvalidKeyError` naming the segment for such a key, on every platform: a read, `head`, `exists`, a delete, a copy or move on either side, a metadata change, `materialize`, a volume, and the listing and delete-by-prefix calls. An object that an earlier version stored under such a key is therefore unreachable from this version, on web and on the filesystem alike: on web it stays in the database, and on the filesystem it stays on disk. Read it out with the earlier version before you upgrade, or rename it there. (On the filesystem a listing already hid it, because a listing hides cellar's own files.) The code compiles unchanged: search for keys that end in `.meta.json`.
 
 Before:
-```dart
+```dart before:metaJson
 await cellar.write('exports/data.meta.json', bytes);
 ```
 After:
-```dart
+```dart after:metaJson
 await cellar.write('exports/data-meta.json', bytes);
 ```
 
 **`KeyConflictError`** — An object lives at its key, so a key cannot be both an object and the folder of other objects. On the filesystem, `a` is a file and `a/x` needs a folder named `a`: one of them could never be written. Web stored both. Now every platform refuses the second write with a `KeyConflictError` that carries `key` and `conflictsWith`, and nothing is written. Overwriting an object is never a conflict, and a key is free again once the object that stood in its way is deleted. A store that already holds both `a` and `a/x` on web (written by 1.0.0) keeps working for both keys: you can read, list, overwrite and delete each. Only a new key that would join the conflict (`a/y` while `a` and `a/x` exist) is refused. The code compiles unchanged unless a `switch` over `StorageError` has no default branch: it needs a `KeyConflictError` case. Search for keys of one object that are a prefix, by `/`, of the key of another.
 
 Before:
-```dart
+```dart before:keyConflict
 await cellar.write('albums/summer', coverBytes);
 await cellar.write('albums/summer/1', photoBytes); // worked on web, WriteError on a phone
 ```
 After:
-```dart
+```dart after:keyConflict
 await cellar.write('albums/summer/cover', coverBytes);
 await cellar.write('albums/summer/1', photoBytes);
 ```
@@ -370,11 +370,11 @@ When `oldStore` and `current` are the same store, the old chunk layout's key sha
 - While a stream reads an old object, the bytes of that object stay on the disk until the stream ends, also when you delete the object.
 
 Before:
-```dart
+```dart before:chunkedBackend
 final backend = ChunkedBackend(backing: FileSystemBackend('/var/data/main'));
 ```
 After:
-```dart
+```dart after:chunkedBackend
 final backend = ChunkedBackendUpgrade(
   oldStore: FileSystemBackend('/var/data/main'),
   current: FileSystemBackend('/var/data/main'),
@@ -400,7 +400,7 @@ final backend = ChunkedBackendUpgrade(
 **`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host volumes (`volumes`), move an object to another key as one step of its store, keeping the time it was written (`mover`, an `ObjectMover`), report the stored bytes of its objects (`storedBytes`), check conditions (`conditions`, a bool), count the commits of other instances (`otherWriters`), check one object's stored bytes against a checksum kept with it (`verifier`, an `ObjectVerifier`), hand out a platform-local handle of an object (`materializer`, an `ObjectMaterializer`), read or request the persistence of the storage its bytes live in (`persistence`, a `PersistencePermission`), remove the leftovers of dead work during a long run (`leftovers`, a `LeftoverSweeper`) and write the time an object ages from (`ageStamps`, an `AgeStamper`), clear the whole store including its reserved space (`clearer`, a `StoreClearer`), and take locks on keys that hold between instances of the store (`keyLocks`, a `KeyLocks`). Each field but `conditions` is the object to call, or null. A method of `StorageBackend` works on every backend; what a backend may lack is one of these fields, and a call that needs a missing one throws `CapabilityMissingError`. A backend that offers nothing extra answers `BackendCapabilities.none()`: every field `null` and `conditions` false. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: pass `null` for `volumes` unless your wrapper offers it itself, and the rest as the paragraphs below say, `inner.capabilities.<field>` only where they allow it. When cellar adds a capability later, your wrapper stops compiling until you decide whether to offer it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding; it offers nothing until you override `capabilities`, and its `dispose()` leaves the inner backend to whoever built it.
 
 Before:
-```dart
+```dart before:countingBackend
 class CountingBackend implements StorageBackend {
   CountingBackend(this.inner);
   final StorageBackend inner;
@@ -420,7 +420,7 @@ class CountingBackend implements StorageBackend {
 }
 ```
 After:
-```dart
+```dart after:countingBackend
 class CountingBackend extends ForwardingBackend {
   CountingBackend(super.inner);
   int writes = 0;
@@ -473,7 +473,7 @@ BackendCapabilities get capabilities => BackendCapabilities(
 **`materialize`** is no method of `StorageBackend` any more: a backend that cannot hand out a handle (an in-memory store, a remote store) had to throw from it, which nothing could check. It is `ObjectMaterializer.materialize`, offered as `capabilities.materializer`, an `ObjectMaterializer` or null. A backend of your own that hands out handles implements `ObjectMaterializer`, keeps its method and offers itself; a backend that threw from `materialize` deletes the method and passes `materializer: null`. A wrapper passes `inner.capabilities.materializer` only when its objects keep the inner backend's keys and bytes, since the handle is of what the inner backend stores; an extension of `ForwardingBackend` no longer forwards `materialize`, so it passes the inner one through in its `capabilities`. `Cellar.materialize` and `StorageScope.materialize` keep their signatures and throw `CapabilityMissingError` for `materializer` over a stack that offers none. A plaintext store you give an `EncryptedBackend` must offer a materializer, or the constructor throws `ArgumentError`.
 
 Before:
-```dart
+```dart before:materializeBackend
 class MyFileBackend implements StorageBackend {
   @override
   Future<MaterializedFile> materialize(
@@ -496,7 +496,7 @@ class MyRemoteBackend implements StorageBackend {
 }
 ```
 After:
-```dart
+```dart after:materializeBackend
 class MyFileBackend implements StorageBackend, ObjectMaterializer {
   @override
   Future<MaterializedFile> materialize(
@@ -536,7 +536,7 @@ class MyRemoteBackend implements StorageBackend {
 **A store that caps one value: the part-store kit** — A backend for a store that cannot hold a large value implements `PartStore` (`lib/src/backends/part_store/part_store.dart`) instead: `maxValueBytes`, `conditions` (true when its record space checks `ifRev` and `ifAbsent` in its own write and delete), a record space (`readRecord`, `writeRecord`, `deleteRecord`, `listRecords` paged by key) and a part space (`putPart`, `readPart`, `deletePart`, `listGenerations` paged), and optionally `holds` (a `PartHolds`: `holdRead` and `tryExclusive` per generation). `PartStoreBackend(store: store, partSize: ..., checksum: ..., verifyReads: ...)` turns one into a whole `StorageBackend`; `MemoryPartStore` in `package:cellar/testing.dart` is an in-memory one for tests. A hand-built 1.0.0 chunk stack opens through `ChunkedBackendUpgrade(oldStore:, current:)`.
 
 Before:
-```dart
+```dart before:conditions
 @override
 Future<void> delete(String key) => inner.delete(key);
 
@@ -548,7 +548,7 @@ Future<void> updateMetadata(
 }) => inner.updateMetadata(key, contentType: contentType, metadata: metadata);
 ```
 After, for a backend that has no conditions:
-```dart
+```dart after:conditions
 @override
 Future<void> delete(String key, {String? ifMatch}) async {
   if (ifMatch != null) {
@@ -637,11 +637,11 @@ Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
 **`runLifecycleNow`** — The method that runs a lifecycle pass on demand is `runLifecycle`. With no argument it does what `runLifecycleNow` did: a pass for every bucket that has a `maxAge` or `maxBytes`, and nothing when none has. Its new `bucket:` argument runs the pass of one bucket, and throws an `ArgumentError` for a name that is not a bucket and for a bucket that has neither rule.
 
 Before:
-```dart
+```dart before:runLifecycleNow
 await cellar.runLifecycleNow();
 ```
 After:
-```dart
+```dart after:runLifecycleNow
 await cellar.runLifecycle();
 await cellar.runLifecycle(bucket: 'image_cache');
 ```
@@ -649,12 +649,12 @@ await cellar.runLifecycle(bucket: 'image_cache');
 **Keeping a limit as you write** — If you listed a bucket after every write to keep it under a size, set `enforceOnWrite` on its `Lifecycle` instead. A write that takes the bucket over `maxBytes` starts a pass at once and does not wait for it; a write under the limit makes no listing. A pass evicts down to `evictTo`, which is nine tenths of `maxBytes` unless you set it, so one walk makes room for many writes. Set `evictTo` equal to `maxBytes` to evict only down to the limit. `Cellar.open` throws `ArgumentError` for `enforceOnWrite` or `evictTo` without `maxBytes`, and `CapabilityMissingError` for `storedBytes` when the bucket's backend reports none (a backend of your own without `capabilities.storedBytes`).
 
 Before:
-```dart
+```dart before:enforceOnWrite
 await cellar.write(key, bytes);
 if (await cellar.totalSize('') > limit) await cellar.shrinkTo(limit);
 ```
 After:
-```dart
+```dart after:enforceOnWrite
 // 'image_cache': BucketConfig(lifecycle: Lifecycle.cache(maxBytes: limit, enforceOnWrite: true))
 await cellar.write(key, bytes);
 ```
@@ -662,11 +662,11 @@ await cellar.write(key, bytes);
 **Keeping what is read** — A pass evicts the oldest written object first, read or not, unless you set `order: EvictionOrder.unreadFirst` on the `Lifecycle`. Then a `read`, `readStream`, `readRange` or `materialize` marks the key in memory, and a marked object is kept for two turnovers of the bucket while the oldest unread ones go. If you rewrote an object to keep it young, set the order instead. A bucket with `unreadFirst` or `enforceOnWrite` also keeps a small record beside its objects, under a name no key can use; no listing, size or report shows it, and `deletePrefix('')` removes it. A custom `StorageBackend` needs nothing, but must accept the key `.cellar-state` and store it as an object.
 
 Before:
-```dart
+```dart before:unreadFirst
 await cellar.write(key, bytes); // again, so the object counts as new
 ```
 After:
-```dart
+```dart after:unreadFirst
 // 'image_cache': BucketConfig(lifecycle: Lifecycle.cache(maxBytes: limit, order: EvictionOrder.unreadFirst))
 await cellar.read(key);
 ```
@@ -678,12 +678,12 @@ await cellar.read(key);
 **`MaterializedFile.localPath`** — One string held a filesystem path on native and a Blob URL on web. Now `materialize` returns a `MaterializedObject`, which is exactly one of two types: a `MaterializedFile` on native, whose `path` is the filesystem path and is never null, and a `MaterializedUri` on web. Both have `uri`, where the bytes are on every platform: a `file:` URI on native, a `blob:` URL on web. Give `path` to native code that opens a file, never a path built from `uri`, whose text is percent-encoded, and give `uri` to anything that takes a URL. The new `isSnapshot` says whether you hold a copy that stays as it is until `dispose`, or a file the store still owns, which a write of the key can change and a delete can remove. A second `dispose()` does nothing more.
 
 Before:
-```dart
+```dart before:materializeHandle
 final handle = await cellar.materialize('models/tiny');
 nativeLib.load(handle.localPath);
 ```
 After:
-```dart
+```dart after:materializeHandle
 final handle = await cellar.materialize('models/tiny');
 switch (handle) {
   case MaterializedFile(:final path):
@@ -731,11 +731,11 @@ In 1.0.0 the path of an object's file was its key. macOS, Windows and Android's 
 **Do not build a file path from a key.** Code that opened `<folder>/<key>` by itself does not find the file any more. Use `materialize`, which gives you a path whose last part is still the key's own name (`IMG_1.JPG`). On a filesystem without hard links the path is the stored file's own, with its stored name.
 
 Before:
-```dart
+```dart before:filesOnDisk
 nativeLib.open('${roots.persistent}/my_app/default/Photos/IMG_1.JPG');
 ```
 After:
-```dart
+```dart after:filesOnDisk
 final photo = await cellar.materialize('Photos/IMG_1.JPG') as MaterializedFile;
 nativeLib.open(photo.path);
 // When the library has closed the file:
@@ -753,14 +753,14 @@ await photo.dispose();
 **`Cellar.atPath`** — It is removed. Build a `FileSystemBackend` per bucket under your folder and pass the map to `Cellar.withBackends`, which now takes `onNotice` and leaves the backends to you to dispose. For an encrypted bucket, wrap its backend in an `EncryptedBackend` with a `plaintextMaterializer` of your own.
 
 Before:
-```dart
+```dart before:atPath
 final cellar = Cellar.atPath(
   '/var/lib/my_service/data',
   name: 'exports',
 );
 ```
 After:
-```dart
+```dart after:atPath
 final backends = {
   'exports': FileSystemBackend('/var/lib/my_service/data/exports'),
 };
@@ -786,7 +786,7 @@ Each name below has a new spelling and the same behaviour, unless the entry says
 **`FileNotFoundError`** — The stored thing is an object, so `FileNotFoundError` is `ObjectNotFoundError`, `CorruptedFileError` is `CorruptedObjectError` and `FileEncryptor` is `ObjectEncryptor`.
 
 Before:
-```dart
+```dart before:renamedErrors
 try {
   await cellar.read('photos/a');
 } on FileNotFoundError {
@@ -797,7 +797,7 @@ try {
 abstract class MyEncryptor implements FileEncryptor {}
 ```
 After:
-```dart
+```dart after:renamedErrors
 try {
   await cellar.read('photos/a');
 } on ObjectNotFoundError {
@@ -811,24 +811,24 @@ abstract class MyEncryptor implements ObjectEncryptor {}
 **`updateMetadata`** — It is `replaceMetadata`, on `Cellar`, `StorageScope` and `StorageBackend`. It replaces all metadata, and `patchMetadata` merges. Rename it in your calls and in every backend and wrapper you write.
 
 Before:
-```dart
+```dart before:updateMetadata
 await cellar.updateMetadata('docs/report', metadata: {'v': '2'});
 ```
 After:
-```dart
+```dart after:updateMetadata
 await cellar.replaceMetadata('docs/report', metadata: {'v': '2'});
 ```
 
 **`totalSize`** — `Cellar.totalSize(prefix)` is `storedBytes(prefix: prefix)` and `StorageScope.totalSize(prefix)` is `storedBytesUnder(prefix)`. The new calls walk the prefix a page at a time and count the bytes stored, which is more than the plain size for an encrypted object; see [Behaviour that changes without a compile error](#behaviour-that-changes-without-a-compile-error).
 
 Before:
-```dart
+```dart before:totalSize
 final scope = StorageScope(FileSystemBackend('/var/data/main'));
 final total = await cellar.totalSize('docs/');
 final scoped = await scope.totalSize('docs/');
 ```
 After:
-```dart
+```dart after:totalSize
 final scope = StorageScope(FileSystemBackend('/var/data/main'));
 final total = await cellar.storedBytes(prefix: 'docs/');
 final scoped = await scope.storedBytesUnder('docs/');
@@ -837,13 +837,13 @@ final scoped = await scope.storedBytesUnder('docs/');
 **`StorageScope.key`** — `key(path)` and `prefix(path)` of `StorageScope` are `backendKey` and `backendPrefix`. They return the key or prefix as the backend stores it, with the scope's `keyPrefix` in front.
 
 Before:
-```dart
+```dart before:scopeKey
 final scope = StorageScope(FileSystemBackend('/var/data/main'), keyPrefix: 'user/u1');
 final stored = scope.key('photos/a');
 final storedPrefix = scope.prefix('photos/');
 ```
 After:
-```dart
+```dart after:scopeKey
 final scope = StorageScope(FileSystemBackend('/var/data/main'), keyPrefix: 'user/u1');
 final stored = scope.backendKey('photos/a');
 final storedPrefix = scope.backendPrefix('photos/');
@@ -852,51 +852,51 @@ final storedPrefix = scope.backendPrefix('photos/');
 **`BucketConfig(osBackup:)`** — The argument is `excludeFromBackup`, and it is inverted: `true` keeps the bucket out of the system's backup, and the default is `false`. On a system that cannot leave a folder out, `onNotice` says so once.
 
 Before:
-```dart
+```dart before:osBackup
 BucketConfig(osBackup: false)
 ```
 After:
-```dart
+```dart after:osBackup
 BucketConfig(excludeFromBackup: true)
 ```
 
 **`StorageRoots(support:, cache:)`** — The arguments are `persistent:` and `purgeable:`, and `noBackup:` is new and optional: a folder the system's backup skips, used by a bucket with `excludeFromBackup: true` where no flag can do it.
 
 Before:
-```dart
+```dart before:storageRoots
 StorageRoots(support: '/var/lib/my_app', cache: '/var/cache/my_app')
 ```
 After:
-```dart
+```dart after:storageRoots
 StorageRoots(persistent: '/var/lib/my_app', purgeable: '/var/cache/my_app')
 ```
 
 **`Lifecycle.osManaged`** — The argument is `purgeable`. It says which folder holds the bucket: `StorageRoots.purgeable` when true, `StorageRoots.persistent` when false. What the system does with its cache folder is the platform's.
 
 Before:
-```dart
+```dart before:osManaged
 final rules = Lifecycle.cache(maxBytes: 100 * 1024 * 1024, osManaged: false);
 ```
 After:
-```dart
+```dart after:osManaged
 final rules = Lifecycle.cache(maxBytes: 100 * 1024 * 1024, purgeable: false);
 ```
 
 **`ChunkedBackend`** — The class is removed, with `ChunkedManifest`; see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors). `IndexedDbBackend(dbName:)` is `databaseName:`.
 
 Before:
-```dart
+```dart before:dbName
 final web = IndexedDbBackend(dbName: 'my_app_main');
 ```
 After:
-```dart
+```dart after:dbName
 final web = IndexedDbBackend(databaseName: 'my_app_main');
 ```
 
 **`Cellar.close`** — `Cellar.close` and `MaterializedFile.release` are `dispose`, and the `release:` argument of a handle's constructor is `dispose:`. A second `dispose()` of either does nothing more.
 
 Before:
-```dart
+```dart before:closeRelease
 final handle = MaterializedFile(
   localPath: '/var/data/main/photos/a',
   key: 'photos/a',
@@ -906,7 +906,7 @@ await handle.release();
 await cellar.close();
 ```
 After:
-```dart
+```dart after:closeRelease
 final handle = MaterializedFile(
   path: '/var/data/main/photos/a',
   key: 'photos/a',
