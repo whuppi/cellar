@@ -7,11 +7,12 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
         EncryptedFormatMark,
         encryptedStoreVersion,
         readEncryptedFormatMark,
-        writeEncryptedFormatMark;
+        writeEncryptedFormatMark,
+        writeMergedFormatMark;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isDecryptedTempKey, provenFresh, runEncryptedOpening;
 import 'package:cellar/src/format/mark_law.dart'
-    show encryptionOwner, gateRefusal, mayWrite;
+    show buildMinorOf, encryptionOwner, gateRefusal, mayWrite;
 import 'package:cellar/src/rules/key_validation.dart'
     show encryptedStateKey, isStateKey;
 
@@ -88,29 +89,49 @@ final class EncryptedOpening {
   }
 
   /// Writes the owed mark, if one is owed, before a change of the store. A mark
-  /// another instance wrote meanwhile is adopted. Throws a [WriteError] when the
-  /// mark cannot be written, and the owed mark stays owed.
+  /// another instance wrote meanwhile is merged with the owed facts, never
+  /// replaced by them, so a later build's gates survive an older build that
+  /// opened in the window. Throws a [WriteError] when the mark cannot be written,
+  /// and the owed mark stays owed.
   Future<void> ensureMark() async {
     if (!_owes) return;
-    final current = await readEncryptedFormatMark(_inner);
-    if (_isCurrent(current)) return _settle();
-    final base = current.present ? current : _owedFacts;
-    final fresh = base == null && await provenFresh(_inner, _plaintextStore);
-    try {
-      await writeEncryptedFormatMark(
-        _inner,
-        existing: base,
-        fresh: fresh,
-        afterClear: !current.present,
-        mustLand: true,
-      );
-    } on WriteError catch (error, stack) {
-      if (_isCurrent(await readEncryptedFormatMark(_inner))) return _settle();
-      Error.throwWithStackTrace(error, stack);
+    for (var attempt = 1; ; attempt++) {
+      final found = await readEncryptedFormatMark(_inner);
+      final owed = _owedFacts;
+      try {
+        if (!found.present) {
+          final fresh =
+              owed == null && await provenFresh(_inner, _plaintextStore);
+          await writeEncryptedFormatMark(
+            _inner,
+            existing: owed,
+            fresh: fresh,
+            afterClear: true,
+            mustLand: true,
+          );
+        } else if (owed != null || !_isCurrent(found)) {
+          await writeMergedFormatMark(
+            _inner,
+            found: found,
+            owed: owed,
+            buildMinor: buildMinorOf(encryptionOwner),
+          );
+        }
+      } on PreconditionFailedError catch (error, stack) {
+        // The mark changed since it was read: read it again and merge again.
+        if (attempt >= _markAttempts) {
+          Error.throwWithStackTrace(error, stack);
+        }
+        continue;
+      }
+      _settle();
+      _storeBorn = (await readEncryptedFormatMark(_inner)).born;
+      return;
     }
-    _settle();
-    _storeBorn = (await readEncryptedFormatMark(_inner)).born;
   }
+
+  /// How many times the owed mark is merged when the mark changes under it.
+  static const int _markAttempts = 3;
 
   bool _isCurrent(EncryptedFormatMark mark) =>
       mark.present && mark.version >= encryptedStoreVersion;

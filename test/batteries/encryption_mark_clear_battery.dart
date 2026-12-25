@@ -83,7 +83,7 @@ Future<void> _clearAll(EncryptedBackend layer, String shape) =>
 
 final _plain = Uint8List.fromList([7, 8, 9, 10]);
 
-Future<void> _mark(StorageBackend raw, Map<String, Object> facts) => raw.write(
+Future<void> _mark(StorageBackend raw, Map<String, Object?> facts) => raw.write(
   encryptedStateKey,
   Uint8List.fromList(utf8.encode(jsonEncode(facts))),
   const WriteOptions(encrypt: false),
@@ -278,6 +278,92 @@ void runEncryptionMarkClearBattery() {
               reason: 'prefix "$prefix"',
             );
           }
+        },
+      );
+    }
+  });
+
+  group('the owing instance merges into the mark it finds (part 21)', () {
+    for (final shape in ['clearer', 'delete']) {
+      // A clear loses its write-back, and another writer opens in the window and
+      // writes its own mark before the owing instance's next change.
+      Future<({_MarkWrites mark, StorageBackend raw, EncryptedBackend owing})>
+      windowOpened(
+        Map<String, Object> facts, {
+        Map<String, Object> raised = const {},
+      }) async {
+        final s = _store(shape);
+        await _mark(s.raw, facts);
+        final a = _layer(s.mark);
+        await a.write('a', _plain);
+        // A later build raises the gates while this instance runs (P1's limit):
+        // the instance wrote under the mark before, and clears under the raised one.
+        await _mark(s.raw, {...facts, ...raised});
+        s.mark.marksToFail = 1;
+        await expectLater(_clearAll(a, shape), throwsA(isA<WriteError>()));
+        await _layer(s.mark).head('a');
+        return (mark: s.mark, raw: s.raw, owing: a);
+      }
+
+      test('$shape: the owing instance merges its facts into the mark another '
+          'writer wrote in the window', () async {
+        final s = await windowOpened(
+          {'v': 2, 'born': 1, 'minor': 1, 'future': 'keep'},
+          raised: {'writer': 1},
+        );
+        await s.owing.write('x', _plain);
+        expect(jsonDecode(utf8.decode(await s.raw.read(encryptedStateKey))), {
+          'v': 2,
+          'born': 1,
+          'minor': 1,
+          'writer': 1,
+          'future': 'keep',
+        });
+      });
+
+      test(
+        '$shape: a field the other writer’s mark holds is kept with the owing '
+        'instance’s',
+        () async {
+          final s = await windowOpened(
+            {'v': 2, 'born': 1, 'minor': 1, 'future': 'keep'},
+            raised: {'writer': 1},
+          );
+          final found = jsonDecode(
+            utf8.decode(await s.raw.read(encryptedStateKey)),
+          ) as Map<String, dynamic>;
+          await _mark(s.raw, {...found, 'other': 'x'});
+          await s.owing.write('x', _plain);
+          expect(jsonDecode(utf8.decode(await s.raw.read(encryptedStateKey))), {
+            'v': 2,
+            'born': 1,
+            'minor': 1,
+            'writer': 1,
+            'future': 'keep',
+            'other': 'x',
+          });
+        },
+      );
+
+      test(
+        '$shape: an instance opened after the merge refuses to write, as the '
+        'later writer’s mark asks',
+        () async {
+          final s = await windowOpened(
+            {'v': 2, 'born': 1, 'minor': 1, 'future': 'keep'},
+            raised: {'writer': 1},
+          );
+          await s.owing.write('x', _plain);
+          await expectLater(
+            _layer(s.mark).write('z', _plain),
+            throwsA(
+              isA<IncompatibleStoreError>().having(
+                (e) => e.readable,
+                'readable',
+                isTrue,
+              ),
+            ),
+          );
         },
       );
     }
