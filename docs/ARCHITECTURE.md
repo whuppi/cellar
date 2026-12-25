@@ -2655,12 +2655,15 @@ small object and not the backend, since the backend's `delete` is an object's.
 of what it wraps, the same object, or null when that has none. `StorageScope`
 throws `CapabilityMissingError` for `volumes` on a null.
 
-**The contract, on every platform.** A delete or move of a volume an engine
-holds open either succeeds and cuts that engine off, or throws
-`VolumeInUseError` having changed nothing. It never damages a volume, and it
-never waits on the engine. It is exact on safety, and it makes no promise about loudness:
-an engine with every file already open may go on writing into a deleted
-volume until it closes them.
+**The contract.** A delete or move of a volume either succeeds, or throws
+`VolumeInUseError` having changed nothing. It never waits on an engine. Close
+every engine on a volume before you move or delete it. On Windows cellar refuses
+with `VolumeInUseError` while a file of the volume is open. On other systems it
+cannot see an open engine: after a move within one filesystem the engine keeps
+writing into the volume at its new key; after a move to another filesystem, or a
+delete, it writes into files that are gone when it closes. A volume created
+later under the old key is never touched by it. No system call takes a
+descriptor from the program that holds it, so cellar cannot cut an engine off.
 
 **Fencing by incarnation.** Each time a volume comes into being it gets a
 random incarnation id (16 hex digits from `Random.secure()`), which is part of
@@ -2754,9 +2757,10 @@ The one place the two backends genuinely differ.
 
 Rules that follow from the table:
 
-- **Close the engine before deleting its volume.** On Windows an open file
-  makes the delete throw. On POSIX the engine's open files keep working on a
-  folder that is gone from the volume space. On web the browser deletes the
+- **Close the engine before deleting or moving its volume.** On Windows an open
+  file makes the call throw. On POSIX the engine's open files stay open: after a
+  delete they are in a folder that is gone from the volume space, and after a
+  move they are in the moved volume. On web the browser deletes the
   database when the last connection closes, and a tab that closes first leaves
   a tombstone for the next sweep.
 - **`size` on web is a byte count, not the engine's notion of file size.** It
