@@ -206,7 +206,7 @@ void registerFileSystemMarkTests() {
     tearDown(() async => root.delete(recursive: true));
 
     test(
-      'a sidecar whose modified is the body time cut to seconds still answers '
+      'a sidecar whose modified is the body time cut to seconds does not answer '
       'the revision etag',
       () async {
         final bucket = '${root.path}/bucket';
@@ -228,9 +228,11 @@ void registerFileSystemMarkTests() {
         body0['modified'] = cut.microsecondsSinceEpoch;
         await sidecar.writeAsString(jsonEncode(json));
 
+        // The time matches exactly or not at all: a time cut to seconds is not
+        // the body's time, so the entry does not describe the body.
         final reopened = FileSystemBackend(bucket);
         addTearDown(reopened.dispose);
-        expect((await reopened.head('a'))!.etag, etag);
+        expect((await reopened.head('a'))!.etag, isNot(etag));
       },
     );
 
