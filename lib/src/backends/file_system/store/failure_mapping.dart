@@ -12,14 +12,18 @@ StorageError openFailureOf(
   FileSystemOs os,
   String key,
   FileSystemException error,
-) => os.isStoreFull(error)
-    ? StorageFullError(key, cause: error)
-    : StoreOpenError(
-        key: key,
-        causeName: 'FileSystemException',
-        causeMessage: '$error',
-        cause: error,
-      );
+) {
+  if (os.isStoreFull(error)) return StorageFullError(key, cause: error);
+  // The text begins with the name of the exception's own class.
+  final text = '$error';
+  final named = text.indexOf(': ');
+  return StoreOpenError(
+    key: key,
+    causeName: named < 0 ? null : text.substring(0, named),
+    causeMessage: named < 0 ? text : text.substring(named + 2),
+    cause: error,
+  );
+}
 
 /// Turns a [FileSystemException] into a [StorageError]; nothing else does.
 ///
