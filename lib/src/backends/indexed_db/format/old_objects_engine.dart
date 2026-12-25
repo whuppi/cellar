@@ -93,8 +93,8 @@ final class OldObjectsEngine {
   bool _draining = false;
   int _moved = 0;
 
-  /// Objects the drain could not read and so left old, counted in the notice.
-  int _damaged = 0;
+  /// Objects the drain gave up on and so left old, counted in the notice.
+  int _unmoved = 0;
   final Set<String> _noticedUnknown = {};
 
   /// The old spaces of every present reader, in order.
@@ -612,16 +612,22 @@ final class OldObjectsEngine {
     }
   }
 
+  /// Moves the object at [key], or leaves it old and counts it: one object that
+  /// cannot be moved does not stop the drain, and it is never left in silence.
+  /// An object a reader holds is passed by for this open and is not counted.
   Future<void> _moveOrSkip(String key, void Function() noRoom) async {
     try {
-      await moveNow(key);
+      final answer = await moveNow(key);
+      if (answer != OldMove.changed) return;
+      // Changed or gone by another hand is done; still there is not moved.
+      if (await _find(key) != null) _unmoved++;
     } on StorageFullError {
+      _unmoved++;
       noRoom();
-    } on PreconditionFailedError {
-      // Changed under the move: the object stays as it is for the next open.
-    } on CorruptedObjectError {
-      // One damaged object does not stop the drain: the others still move.
-      _damaged++;
+    } catch (_) {
+      // Throws, and so ends the drain, when the store was closed under it.
+      await _host.rungDatabase(key);
+      _unmoved++;
     }
   }
 
@@ -630,7 +636,7 @@ final class OldObjectsEngine {
     if (_draining) return;
     if (!await _host.mayDrain()) return;
     _draining = true;
-    _damaged = 0;
+    _unmoved = 0;
     await debugBeforeDrain?.call();
     var noRoom = false;
     try {
@@ -647,7 +653,10 @@ final class OldObjectsEngine {
         while (true) {
           final page = await reader.listUnder(db, '', after: after, limit: 64);
           for (final object in page.objects) {
-            if (noRoom) continue;
+            if (noRoom) {
+              _unmoved++;
+              continue;
+            }
             await _moveOrSkip(object.key, () => noRoom = true);
           }
           if (page.next == null) break;
@@ -664,8 +673,8 @@ final class OldObjectsEngine {
       }
     } finally {
       _draining = false;
-      if (_moved > 0 || _damaged > 0) {
-        final tail = _damaged > 0 ? '; $_damaged could not be moved' : '';
+      if (_moved > 0 || _unmoved > 0) {
+        final tail = _unmoved > 0 ? '; $_unmoved could not be moved' : '';
         _host.notice(
           'this store held objects in an older layout; $_moved were moved$tail',
         );

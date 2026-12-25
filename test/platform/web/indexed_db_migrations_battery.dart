@@ -2225,6 +2225,77 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(60));
   });
 
+  group('P22: the drain counts each object it gives up on', () {
+    Future<(String, List<String>)> drained(
+      String label, {
+      Future<void> Function(String name)? before,
+    }) async {
+      final name = _name('p22_count_$label');
+      await makeOldStore(name);
+      for (final key in ['a', 'b', 'c']) {
+        await _plantChunked(name, key, _bytesOf('old bytes of $key'));
+      }
+      await before?.call(name);
+      final notices = <String>[];
+      final backend = IndexedDbBackend(
+        databaseName: name,
+        onNotice: notices.add,
+      );
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+      } finally {
+        _restorePatches();
+        await backend.dispose();
+      }
+      return (name, notices);
+    }
+
+    test('a chunk the browser gives no value for: the objects after it move, '
+        'and the notice counts it', () async {
+      final (name, notices) = await drained(
+        'read',
+        before: (_) async => _answerNothingOnGet('b__g0__c0', [1, 2]),
+      );
+      expect(await rawObjectKeys(name), ['a', 'c']);
+      expect(notices.single, contains('2 were moved; 1 could not be moved'));
+    }, timeout: t(30));
+
+    test('a commit that finds the object still old is counted', () async {
+      final (name, notices) = await drained(
+        'commit',
+        before: (name) async {
+          debugBeforeOldMoveCommit = (key) async {
+            if (key != 'b') return;
+            await rawPut(name, 'objects', 'b'.toJS, JSObject());
+          };
+        },
+      );
+      expect(await rawStringKeys(name, 'files'), ['b__g0__c0', 'b__manifest']);
+      expect(notices.single, contains('2 were moved; 1 could not be moved'));
+    }, timeout: t(30));
+
+    test('a full store: every object that stays old is counted', () async {
+      final (_, notices) = await drained(
+        'full',
+        before: (_) async => _RefuseWrites().install(),
+      );
+      expect(notices.single, contains('0 were moved; 3 could not be moved'));
+    }, timeout: t(30));
+
+    test('an object a reader holds is passed by without a notice', () async {
+      var hold = <Future<void> Function()>[];
+      final (_, notices) = await drained(
+        'held',
+        before: (name) async => hold = await _holdLeases(name, ['a', 'b', 'c']),
+      );
+      for (final release in hold) {
+        await release();
+      }
+      expect(notices, isEmpty);
+    }, timeout: t(30));
+  });
+
   group('a generation collision', () {
     test('moveNow leaves the old object unmoved and writes nothing', () async {
       final name = _name('collision');
