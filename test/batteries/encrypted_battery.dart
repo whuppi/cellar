@@ -1763,6 +1763,10 @@ void runEncryptedBattery() {
 
     for (final (name, create) in <(String, StorageBackend Function())>[
       ('InMemoryBackend', InMemoryBackend.new),
+      (
+        'a store that can only move',
+        () => _Moves(InMemoryBackend(), rewrites: false),
+      ),
       ('PartStoreBackend', () => PartStoreBackend(store: MemoryPartStore())),
     ]) {
       test('stays in a move that keeps the encrypted bytes: $name', () async {
