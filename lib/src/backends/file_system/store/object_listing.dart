@@ -310,6 +310,10 @@ final class ObjectListing {
     // The sidecar of a body is in the same folder listing: its name is known
     // here, so a listing never stats a sidecar to learn whether it exists.
     final siblings = {for (final (name, _) in entries) name};
+    final files = {
+      for (final (name, entry) in entries)
+        if (entry.isFile) name,
+    };
     // The cursor's sort key at this level: its name, or its name and `/` when
     // the cursor lies below this name.
     String? cursorKey;
@@ -332,6 +336,13 @@ final class ObjectListing {
       }
       final ended = pending.isEmpty ? [name] : [...pending, name];
       if (entry.isFile) {
+        // A metadata file beside its object, the common case, costs no look.
+        if (name.endsWith(keys.sidecarSuffix) &&
+            files.contains(
+              name.substring(0, name.length - keys.sidecarSuffix.length),
+            )) {
+          continue;
+        }
         final String? key;
         if (pending.isEmpty && level == 0) {
           key = fsnames.keyOf([name]);

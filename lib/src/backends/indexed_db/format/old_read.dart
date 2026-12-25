@@ -89,6 +89,19 @@ final class OldRead {
     _at = start;
   }
 
+  /// [pieces] without their first [count] bytes.
+  static Stream<Uint8List> without(Stream<Uint8List> pieces, int count) async* {
+    var left = count;
+    await for (final piece in pieces) {
+      if (left >= piece.length) {
+        left -= piece.length;
+      } else {
+        yield left == 0 ? piece : Uint8List.sublistView(piece, left);
+        left = 0;
+      }
+    }
+  }
+
   /// The next piece, or null at the end. A piece that failed ends the pieces,
   /// so a later part opens them again.
   Future<Uint8List?> _next() async {

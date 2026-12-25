@@ -131,18 +131,25 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
       reason: '$tag $stack seed $seed: today opens a different dump',
     );
 
-    // A temp entry the release left is no key: today refuses it, and leaves it.
+    // A temp entry the release left is no object: today refuses its name, or,
+    // where the key's own file would have another name, finds nothing.
     for (final name in temps) {
-      await expectLater(
-        () async => today.head(name),
-        throwsA(isA<InvalidKeyError>()),
-        reason: '$tag $stack seed $seed: head of the temp entry $name',
-      );
-      await expectLater(
-        () async => today.read(name),
-        throwsA(isA<InvalidKeyError>()),
-        reason: '$tag $stack seed $seed: read of the temp entry $name',
-      );
+      for (final (what, call) in [
+        ('head', () => today.head(name)),
+        ('read', () => today.read(name)),
+      ]) {
+        Object? answer;
+        try {
+          answer = await call();
+        } on InvalidKeyError {
+          answer = null;
+        }
+        expect(
+          answer,
+          isNull,
+          reason: '$tag $stack seed $seed: $what of the temp entry $name',
+        );
+      }
     }
 
     for (var i = fixtureReleaseOps; i < fixtureTotalOps; i++) {

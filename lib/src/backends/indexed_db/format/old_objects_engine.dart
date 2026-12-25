@@ -371,7 +371,7 @@ final class OldObjectsEngine {
     final read = OldRead(
       first,
       (start) => from == null
-          ? _skip(reader.body(db, first), start)
+          ? OldRead.without(reader.body(db, first), start)
           : reader.body(db, first, start: start, end: first.size),
       (body) => _checkedAgainst(reader, key, first, body),
       () async {
@@ -389,19 +389,6 @@ final class OldObjectsEngine {
       Error.throwWithStackTrace(error, stack);
     }
     return read;
-  }
-
-  /// [pieces] without their first [count] bytes.
-  static Stream<Uint8List> _skip(Stream<Uint8List> pieces, int count) async* {
-    var left = count;
-    await for (final piece in pieces) {
-      if (left >= piece.length) {
-        left -= piece.length;
-      } else {
-        yield left == 0 ? piece : Uint8List.sublistView(piece, left);
-        left = 0;
-      }
-    }
   }
 
   /// Every byte of the object held at [key].
