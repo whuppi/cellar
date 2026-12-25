@@ -398,6 +398,48 @@ Future<void> _seedDatabase(String name) async {
   db.close();
 }
 
+/// Gives the database [name] two stores, `first` and [store], by an upgrade,
+/// and a row in every store it holds.
+Future<void> _addStoreWithRows(String name, String store) async {
+  final probe = web.window.indexedDB.open(name);
+  final current = Completer<web.IDBDatabase>();
+  probe.onsuccess = ((web.Event _) {
+    current.complete(probe.result as web.IDBDatabase);
+  }).toJS;
+  probe.onerror = ((web.Event _) {
+    current.completeError(StateError('the open of $name failed'));
+  }).toJS;
+  final db = await current.future;
+  final version = db.version;
+  final names = [
+    for (var i = 0; i < db.objectStoreNames.length; i++)
+      db.objectStoreNames.item(i)!,
+  ];
+  db.close();
+
+  final upgraded = Completer<void>();
+  final request = web.window.indexedDB.open(name, version + 1);
+  request.onupgradeneeded = ((web.Event _) {
+    final upgrading = request.result as web.IDBDatabase;
+    for (final each in ['first', store]) {
+      if (!upgrading.objectStoreNames.contains(each)) {
+        upgrading.createObjectStore(each);
+      }
+    }
+  }).toJS;
+  request.onsuccess = ((web.Event _) {
+    (request.result as web.IDBDatabase).close();
+    upgraded.complete();
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    upgraded.completeError(StateError('the upgrade of $name failed'));
+  }).toJS;
+  await upgraded.future;
+  for (final each in {...names, 'first', store}) {
+    await rawPut(name, each, 'k'.toJS, 'v'.toJS);
+  }
+}
+
 /// One transaction a test saw opened.
 typedef _Opened = ({String mode, String? durability, List<String> stores});
 
@@ -1004,6 +1046,26 @@ void runIndexedDbCommitBattery() {
           ['parts'],
           ['objects', 'reserved'],
         ]);
+      });
+
+      test('copy of a volume reads every store in one read-only transaction', () async {
+        final volumes = backend.capabilities.volumes!;
+        final source = await volumes.create('db/src') as VolumeIndexedDb;
+        await _addStoreWithRows(source.databaseName, 'second');
+        final opened = _recordTransactions();
+
+        await volumes.copyTo('db/src', volumes, 'db/dst');
+
+        expect(
+          opened.where(
+            (t) =>
+                t.mode == 'readonly' &&
+                t.stores.contains('second') &&
+                t.stores.length == 1,
+          ),
+          isEmpty,
+          reason: 'a store read on its own: the copy is not one snapshot',
+        );
       });
 
       test(

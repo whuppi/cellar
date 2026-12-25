@@ -126,11 +126,9 @@ Future<void> copyVolumeDb(
   try {
     schema = await readTyped(sourceKey, () async {
       final read = _readSchema(from);
-      for (final store in read.stores) {
-        records[store.name] = await _readAllRecords(
-          from,
-          store.name,
-          sourceKey,
+      if (read.stores.isNotEmpty) {
+        records.addAll(
+          await _readAllStores(from, [for (final s in read.stores) s.name], sourceKey),
         );
       }
       return read;
@@ -267,30 +265,47 @@ Future<web.IDBDatabase> _createDatabase(
   return completer.future;
 }
 
-Future<List<_StoredRecord>> _readAllRecords(
+/// Reads every record of every store in [storeNames] of [db] in one read-only
+/// transaction, so the copy is one snapshot of the volume.
+Future<Map<String, List<_StoredRecord>>> _readAllStores(
   web.IDBDatabase db,
-  String storeName,
+  List<String> storeNames,
   String key,
 ) {
-  final tx = transactionOn(db, storeName.toJS, 'readonly');
-  final request = tx.objectStore(storeName).openCursor();
-
-  final records = <_StoredRecord>[];
-  final completer = Completer<List<_StoredRecord>>();
+  final tx = transactionOn(db, [for (final s in storeNames) s.toJS].toJS, 'readonly');
+  final out = <String, List<_StoredRecord>>{};
+  final completer = Completer<Map<String, List<_StoredRecord>>>();
   StorageError failed(Object? failure) => mapReadFailure(key, failure);
-  request.onsuccess = guarded(completer, failed, (web.Event event) {
-    final cursor = request.result;
-    if (cursor == null) {
-      completer.complete(records);
+  var next = 0;
+
+  void openNext() {
+    if (next == storeNames.length) {
+      completer.complete(out);
       return;
     }
-    final valueCursor = cursor as web.IDBCursorWithValue;
-    records.add(_StoredRecord(key: valueCursor.key, value: valueCursor.value));
-    valueCursor.continue_();
-  }).toJS;
-  request.onerror = guarded(completer, failed, (web.Event event) {
-    completer.completeError(failed(request.error ?? 'the cursor failed'));
-  }).toJS;
+    final storeName = storeNames[next];
+    final records = <_StoredRecord>[];
+    out[storeName] = records;
+    final request = tx.objectStore(storeName).openCursor();
+    request.onsuccess = guarded(completer, failed, (web.Event event) {
+      final cursor = request.result;
+      if (cursor == null) {
+        next++;
+        openNext();
+        return;
+      }
+      final valueCursor = cursor as web.IDBCursorWithValue;
+      records.add(
+        _StoredRecord(key: valueCursor.key, value: valueCursor.value),
+      );
+      valueCursor.continue_();
+    }).toJS;
+    request.onerror = guarded(completer, failed, (web.Event event) {
+      completer.completeError(failed(request.error ?? 'the cursor failed'));
+    }).toJS;
+  }
+
+  openNext();
   return completer.future;
 }
 
