@@ -31,6 +31,8 @@ import '../platform/native/file_system_delete_prefix_battery.dart';
 import '../platform/native/file_system_door_battery.dart';
 import '../platform/native/file_system_dispose_battery.dart';
 import '../platform/native/file_system_clear_crash_battery.dart';
+import '../platform/native/file_system_names_etag_battery.dart';
+import '../platform/native/file_system_move_time_battery.dart';
 import '../platform/native/file_system_encrypted_one_commit_battery.dart';
 import '../platform/native/file_system_enforce_on_write_battery.dart';
 import '../platform/native/file_system_epoch_battery.dart';
@@ -132,6 +134,8 @@ void main() {
   registerFileSystemEpochTests();
   registerFileSystemDisposeTests();
   registerFileSystemClearCrashTests();
+  registerFileSystemNamesEtagTests();
+  registerFileSystemMoveTimeTests();
   registerFileSystemErrorsTests();
   registerFileSystemFlushTests();
   registerFileSystemFlushCallsTests();
