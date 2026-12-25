@@ -13,7 +13,11 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
-    show fileSystemFormatVersion, formatMarkName, writeFileSystemFormatMark;
+    show
+        fileSystemFormatVersion,
+        formatMarkName,
+        formatMarkTempName,
+        writeFileSystemFormatMark;
 import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart'
     show SpecCheckedFileSystemOs;
@@ -1540,24 +1544,27 @@ void _namesRungTests() {
       });
 
       test(
-        'a takeover that fails leaves the names renamed and no mark, and the '
-        'next open takes over and marks',
+        'a rung whose mark write fails leaves the names renamed and no mark, '
+        'and the next open finishes and marks',
         () async {
-          final old = await _writeOldStore(disk);
+          final refusing = _RefusesMarkDisk(
+            foldsCase: folds,
+            windowsStyle: _windows,
+          );
+          final old = await _writeOldStore(refusing);
           final mark = '$_root/.cellar/$formatMarkName';
-          disk.backupTakeOverFailure = FileSystemException('injected', _root);
-          final first = fileSystemBackendWithSeams(_rootArg, os: disk);
+          final first = fileSystemBackendWithSeams(_rootArg, os: refusing);
           for (final object in old) {
             expect(await first.read(object.key), _bytes(object.body));
           }
           await first.dispose();
-          expect(await _plainNames(disk), 0);
-          expect(await disk.fileExists(mark), isFalse);
-          disk.backupTakeOverFailure = null;
-          final second = fileSystemBackendWithSeams(_rootArg, os: disk);
+          expect(await _plainNames(refusing), 0);
+          expect(await refusing.fileExists(mark), isFalse);
+          refusing.refuseMarks = false;
+          final second = fileSystemBackendWithSeams(_rootArg, os: refusing);
           addTearDown(second.dispose);
           await second.write('new', _bytes('new'));
-          expect(await disk.fileExists(mark), isTrue);
+          expect(await refusing.fileExists(mark), isTrue);
           for (final object in old) {
             expect(await second.read(object.key), _bytes(object.body));
           }
@@ -1809,6 +1816,24 @@ Future<void> _expectKeys(
     [for (final object in live) object.key, ...written]..sort(),
     reason: 'the list, $at',
   );
+}
+
+/// A disk that refuses the write of the format mark, as a full disk does, while
+/// [refuseMarks] is set.
+final class _RefusesMarkDisk extends VolatileFileSystem {
+  _RefusesMarkDisk({required super.foldsCase, required super.windowsStyle});
+
+  bool refuseMarks = true;
+
+  @override
+  Future<void> writeFile(String path, Uint8List bytes) async {
+    final name = path.split('/').last;
+    if (refuseMarks &&
+        (name == formatMarkName || formatMarkTempName.hasMatch(name))) {
+      throw FileSystemException('no room for the mark', path);
+    }
+    return super.writeFile(path, bytes);
+  }
 }
 
 /// The names a store is refused one at a time: each plain name, alone, must

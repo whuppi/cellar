@@ -76,20 +76,14 @@ Future<FileSystemSchemaRungs> runFileSystemSchemaRungs({
   }
   var clean = false;
   var marked = false;
-  FileSystemException? takeoverError;
   for (final to in fileSystemSchemaRungVersions) {
     if (to <= version) continue;
     if (to == 2) {
       clean = await namesRung();
-      try {
-        await os.takeOverBackupExclusion(folder);
-      } on FileSystemException catch (error) {
-        takeoverError = error;
-      }
       fileSystemSchemaRungLog.add('to:2');
     }
   }
-  if (clean && takeoverError == null) {
+  if (clean) {
     marked = await markRung();
   }
   return (
@@ -97,6 +91,6 @@ Future<FileSystemSchemaRungs> runFileSystemSchemaRungs({
     born: mark.born,
     minor: mark.minor,
     carried: mark.carried,
-    takeoverError: takeoverError,
+    takeoverError: null,
   );
 }
