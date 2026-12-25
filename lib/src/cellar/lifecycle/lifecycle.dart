@@ -300,7 +300,7 @@ final class Lifecycle {
   /// scratch / temp buckets that should never survive an app restart.
   ///
   /// Every open clears it, whoever else has the store open: a second instance (a
-  /// tab, a process) removes what the first one wrote.
+  /// tab, a process) deletes what the first one wrote.
   final bool clearOnOpen;
 
   /// How often the lifecycle runner checks the bucket. Default: 1 hour.

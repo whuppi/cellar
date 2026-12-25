@@ -4,8 +4,7 @@
 /// test that fixes a [Clock] fixes every read it reaches.
 library;
 
-import 'package:cellar/src/foundation/monotonic/monotonic_io.dart'
-    if (dart.library.js_interop) 'package:cellar/src/foundation/monotonic/monotonic_web.dart';
+import 'package:cellar/src/foundation/monotonic/monotonic.dart';
 
 /// The two readings of time a backend makes.
 abstract interface class Clock {

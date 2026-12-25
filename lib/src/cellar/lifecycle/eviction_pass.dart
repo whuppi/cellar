@@ -259,12 +259,11 @@ final class EvictionPass {
       }
     }
     // The keys this pass does not try: those the stopped passes before it
-    // failed on, and each it fails on itself. They are kept for the next pass
-    // only when this one stops too. A pass that evicts nothing by its rules is
-    // a count, and leaves them.
-    final evicts = rules.maxAge != null || rules.byteLimit != null;
-    final failed = evicts ? bucket.stuck : <String>{};
-    if (evicts) bucket.stuck = {};
+    // failed on, and each it fails on itself. A pass with no rule is a count,
+    // and leaves them for the next one.
+    final failed = rules.maxAge == null && rules.byteLimit == null
+        ? <String>{}
+        : bucket.takeStuck();
     final refusals = RefusalRun();
     final heads = HeadsSeen();
     final maxAge = rules.maxAge;
@@ -296,6 +295,11 @@ final class EvictionPass {
     // local count follows only what this pass deletes.
     int current() =>
         bucket.known ?? (reports ? bucket.estimate : null) ?? estimate;
+
+    int stop() {
+      bucket.keepStuck(failed);
+      return current();
+    }
 
     while (true) {
       if (_stopped.isCompleted) return current();
@@ -408,10 +412,7 @@ final class EvictionPass {
               cleared: outcome != _Outcome.kept,
               failed: failed.contains(judged.key),
             );
-            if (refusals.stopped) {
-              _keepStuck(bucket, failed);
-              return current();
-            }
+            if (refusals.stopped) return stop();
             if (outcome != _Outcome.kept) {
               // With reports the delete's own report takes it off the sum.
               if (!reports) walk.sum -= judged.storedBytes;
@@ -476,10 +477,7 @@ final class EvictionPass {
           cleared: outcome != _Outcome.kept,
           failed: failed.contains(victim.key),
         );
-        if (refusals.stopped) {
-          _keepStuck(bucket, failed);
-          return current();
-        }
+        if (refusals.stopped) return stop();
         if (outcome != _Outcome.kept) {
           estimate -= victim.storedBytes;
           removed = true;
@@ -523,12 +521,6 @@ final class EvictionPass {
       final blocked = candidates.leftOutByNeed && failed.length > failedBefore;
       if (!removed && !blocked) return current();
     }
-  }
-
-  /// The pass of [bucket] stops at a run of refusals: the next one passes over
-  /// [failed], unless they are more than a bucket remembers.
-  void _keepStuck(BucketLedger bucket, Set<String> failed) {
-    if (failed.length <= RefusalRun.remembers) bucket.stuck = failed;
   }
 
   /// A walk of [bucket] met [objects] objects: the marks take their size from

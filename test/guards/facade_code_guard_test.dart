@@ -61,8 +61,12 @@ const _notFunction = [
   'base ',
 ];
 
-/// The event loop's switch: a seam of its own, with one file per platform.
-const _eventLoop = 'lib/src/foundation/event_loop/';
+/// The switches of the foundation, each a seam of its own with one file per
+/// platform: the turn of the event loop, and the elapsed-time reading.
+const _foundationSeams = [
+  'lib/src/foundation/event_loop/',
+  'lib/src/foundation/monotonic/',
+];
 
 /// The layers every backend and the facade share.
 const _sharedLayers = [
@@ -87,7 +91,7 @@ List<String> facadeHits(Directory root) {
         !_sharedLayers.any(path.startsWith)) {
       continue;
     }
-    if (path.startsWith(_eventLoop)) continue;
+    if (_foundationSeams.any(path.startsWith)) continue;
     final inSwitch = path.startsWith(_backendFolder);
     final lines = entity.readAsLinesSync();
     for (var i = 0; i < lines.length; i++) {

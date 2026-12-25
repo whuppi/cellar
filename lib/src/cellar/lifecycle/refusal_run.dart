@@ -1,7 +1,7 @@
 /// The deletes refused in a row in one pass. A store where every delete is
 /// refused would otherwise be asked once per object, each a refusal of a
 /// second; after [stopsAt] of them in a row the pass stops. The bucket keeps the
-/// keys it failed on (`BucketLedger.stuck`), and the next pass passes over them,
+/// keys it failed on (`BucketLedger.keepStuck`), and the next pass passes over them,
 /// so a few objects that cannot go never shield the newer ones for good.
 ///
 /// Only the store's own failures count: a delete it refused, or an object it
