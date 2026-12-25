@@ -24,6 +24,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
         indexedDbBackendSettled;
 
 import '../../../tool/compat/web/idb_io.dart';
+import '../../harness/gate_refusal_matcher.dart';
 import 'indexed_db_fixture_loader.dart';
 import 'indexed_db_helpers.dart';
 import 'old_stores.dart';
@@ -159,6 +160,19 @@ void registerIndexedDbMarkWriterTests() {
       });
     }
 
+    test('a writer refusal names the minor its mark asks for and this build\'s '
+        'minor', () async {
+      final name = await _seededAndRaised('cellar_mark_names_${_databases++}');
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      await expectLater(
+        backend.write('w', _bytes(1)),
+        throwsA(
+          gateRefusal(owner: 'indexed_db', readable: true, requiredMinor: 1),
+        ),
+      );
+    });
+
     test('a mark whose reader is above this build refuses every call, '
         'unreadable, and reports superseded', () async {
       final name = 'cellar_mark_reader_${_databases++}';
@@ -174,11 +188,7 @@ void registerIndexedDbMarkWriterTests() {
       await expectLater(
         backend.read('k'),
         throwsA(
-          isA<IncompatibleStoreError>().having(
-            (error) => error.readable,
-            'readable',
-            isFalse,
-          ),
+          gateRefusal(owner: 'indexed_db', readable: false, requiredMinor: 1),
         ),
       );
       await expectLater(
