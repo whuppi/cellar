@@ -25,6 +25,8 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
         indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/format/from_1/indexed_db_from_1_reader.dart'
     show IndexedDbFrom1Reader;
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart'
     show OldObject, OldObjectReader, OldTx;
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
@@ -32,6 +34,7 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
         OldMove,
         OldObjectsEngine,
         OldObjectsHost,
+        debugHostReturn,
         debugAfterOldMoveCommit,
         debugBeforeDrain,
         debugBeforeOldLease,
@@ -1226,6 +1229,55 @@ void runIndexedDbMigrationsBattery() {
       },
       timeout: t(60),
     );
+  });
+
+  group('P27: an old object is read and copied one part at a time', () {
+    test('no Uint8List the host returns is larger than one part, during a '
+        'stream, a copy or the drain', () async {
+      final name = _name('p27_parts');
+      await makeOldStore(name);
+      // Three parts of bodyPartSize: a whole-object return is larger than one
+      // part, and so is a return of two parts. The size is the smallest that
+      // shows both; a larger object shows nothing more.
+      final bytes = Uint8List(3 * bodyPartSize);
+      for (var i = 0; i < bytes.length; i++) {
+        bytes[i] = i % 251;
+      }
+      await plantOldChunkedObject(name, 'big', bytes);
+      final hold = await _holdLeases(name, ['big']);
+      final backend = IndexedDbBackend(databaseName: name);
+      var largest = 0;
+      debugHostReturn = (length) {
+        if (length > largest) largest = length;
+      };
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+
+        largest = 0;
+        var streamed = 0;
+        await for (final piece in backend.readStream('big')) {
+          streamed += piece.length;
+        }
+        expect(streamed, bytes.length);
+        expect(largest, lessThanOrEqualTo(bodyPartSize), reason: 'readStream');
+
+        largest = 0;
+        await backend.copy('big', 'big2');
+        expect(largest, lessThanOrEqualTo(bodyPartSize), reason: 'copy');
+
+        for (final release in hold) {
+          await release();
+        }
+        largest = 0;
+        await waitForOldStoreDrained(name, backend);
+        expect(largest, lessThanOrEqualTo(bodyPartSize), reason: 'the drain');
+
+        expect(sha256Hex(await backend.read('big2')), sha256Hex(bytes));
+      } finally {
+        debugHostReturn = null;
+        await backend.dispose();
+      }
+    }, timeout: t(60));
   });
 
   group('a generation collision', () {
