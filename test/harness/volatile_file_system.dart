@@ -524,6 +524,72 @@ class VolatileFileSystem implements FileSystemOs {
     return states;
   }
 
+  /// The pending name changes of every folder whose path [relevant] accepts, in
+  /// the order of each folder, with words for each; and the disk a power cut
+  /// leaves when it keeps the changes in `mask` (bit i keeps change i) and every
+  /// change that is not listed. Null for a mask that the rename rules of
+  /// [crashStates] forbid. The bytes a kept change names are whole, since each
+  /// body here is flushed before its rename; a body nothing names is whole too,
+  /// which no reader sees.
+  ({
+    List<({String folder, String words})> changes,
+    VolatileFileSystem? Function(int mask) cut,
+  })
+  nameChanges({required bool Function(String folder) relevant}) {
+    final paths = <_Folder, String>{};
+    void walk(_Folder folder, String path) {
+      if (paths.containsKey(folder)) return;
+      paths[folder] = path;
+      for (final entry in folder.view().entries) {
+        final node = entry.value;
+        if (node is _Folder) walk(node, '$path/${entry.key}');
+      }
+    }
+
+    walk(_root, '');
+    final ops = <_EntryOp>[];
+    final homes = <_EntryOp, _Folder>{};
+    final words = <({String folder, String words})>[];
+    for (final MapEntry(key: folder, value: path) in paths.entries) {
+      for (final op in folder.pending) {
+        if (!relevant(path)) continue;
+        ops.add(op);
+        homes[op] = folder;
+        words.add((
+          folder: path,
+          words: switch (op) {
+            _Link() => 'create ${op.name}',
+            _Unlink(link: null) => 'delete ${op.name}',
+            _Unlink() => 'rename away ${op.name}',
+            _Rename() => 'rename ${op.from} -> ${op.to}',
+          },
+        ));
+      }
+    }
+    return (
+      changes: words,
+      cut: (mask) {
+        final dropped = <_EntryOp>{
+          for (var i = 0; i < ops.length; i++)
+            if (mask >> i & 1 == 0) ops[i],
+        };
+        for (final op in ops) {
+          if (dropped.contains(op)) continue;
+          if (op is _Unlink && op.link != null && dropped.contains(op.link)) {
+            return null;
+          }
+          if (op is _Link && op.unlink != null && dropped.contains(op.unlink)) {
+            return null;
+          }
+        }
+        return _copy(
+          keep: (folder, index) => !dropped.contains(folder.pending[index]),
+          dataOf: (i) => i.pending ?? i.ordered ?? i.durable ?? Uint8List(0),
+        );
+      },
+    );
+  }
+
   /// The state after a process kill: everything pending applied, nothing
   /// lost.
   VolatileFileSystem afterKill() => _copy(
