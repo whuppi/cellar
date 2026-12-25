@@ -3028,6 +3028,25 @@ final class _RefusingDeletes extends InMemoryBackend {
   }
 }
 
+/// A backend whose first [refusals] deletes throw a [WriteError], and whose later
+/// deletes are made. Counting the calls, not the keys, keeps the test free of
+/// the order a frozen clock leaves the objects in.
+final class _FailingDeletes extends InMemoryBackend {
+  _FailingDeletes(this.refusals);
+
+  final int refusals;
+  int deletes = 0;
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    deletes++;
+    if (deletes <= refusals) {
+      throw WriteError(key, cause: StateError('the disk refused $key'));
+    }
+    return super.delete(key, ifMatch: ifMatch);
+  }
+}
+
 void _outcomes() {
   group('Lifecycle pass: outcomes, callbacks and the dispose', () {
     final frozen = _FrozenClock(DateTime.utc(2030, 1, 1));
@@ -3088,6 +3107,52 @@ void _outcomes() {
 
       expect(errors, [null]);
       expect(mem.deletes, 1);
+    });
+
+    test('a pass stops after eight refusals in a row: twenty objects that all '
+        'refuse are tried eight times, and twenty stay', () async {
+      final mem = _FailingDeletes(1 << 30);
+      final scope = StorageScope(mem);
+      final errors = <String>[];
+      final runner = LifecycleRunner(
+        clock: frozen,
+        onEvictionError: (bucket, key, error) => errors.add(key!),
+      );
+      for (var i = 0; i < 20; i++) {
+        await mem.write(_key(i), _bytes(10));
+      }
+      runner.register('cache', scope, const Lifecycle(maxBytes: 10));
+      addTearDown(runner.dispose);
+
+      await runner.evaluate('cache');
+
+      expect(errors, hasLength(8));
+      expect(mem.deletes, 8);
+      expect(mem.totalBytes, 200);
+    });
+
+    test('seven refusals in a row do not stop a pass: it goes on to its limit '
+        'and reports the seven', () async {
+      final mem = _FailingDeletes(7);
+      final scope = StorageScope(mem);
+      final errors = <String>[];
+      final runner = LifecycleRunner(
+        clock: frozen,
+        onEvictionError: (bucket, key, error) => errors.add(key!),
+      );
+      for (var i = 0; i < 20; i++) {
+        await mem.write(_key(i), _bytes(10));
+      }
+      // Seven objects fail and are tried only once in the pass, so the bucket
+      // ends at 70 bytes at best; a limit of 80 is reached once 12 of the other
+      // 13 are gone.
+      runner.register('cache', scope, const Lifecycle(maxBytes: 80));
+      addTearDown(runner.dispose);
+
+      await runner.evaluate('cache');
+
+      expect(errors, hasLength(7));
+      expect(mem.totalBytes, lessThanOrEqualTo(80));
     });
 
     test(

@@ -13,6 +13,9 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/retry_while_shared.dart';
+import 'package:cellar/src/backends/file_system/os/helper_isolate.dart' as io;
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_status.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
@@ -108,6 +111,77 @@ Future<T> _underRefusals<T>(_Refusals refusals, Future<T> Function() body) =>
           _RefusingFile(Zone.root.run<File>(() => File(path)), refusals),
     );
 
+/// A helper that sends each call to a real isolate, as the shared helper does:
+/// a closure that cannot be sent fails there.
+final class _IsolateRunHelper implements io.HelperIsolate {
+  /// Like the shared helper, it holds a completer: a closure whose context
+  /// reaches the helper carries this too, and cannot be sent.
+  final Completer<void> _exited = Completer<void>();
+
+  @override
+  Future<R> run<R>(R Function() call) => Isolate.run(call);
+
+  @override
+  void acquire() {}
+
+  @override
+  Future<void> release() async {
+    if (!_exited.isCompleted) _exited.complete();
+  }
+
+  @override
+  Future<void> killForTesting() async {}
+}
+
+/// The Win32 calls of a port, scripted. Each method first throws the next
+/// error its queue holds, or the error [forever] holds, and counts the call;
+/// the calls that then succeed do what a Windows system does for them.
+class _ScriptedCalls extends DartIoWin32Calls {
+  final Map<String, List<Object>> queued = {};
+  final Map<String, Object> forever = {};
+  final Map<String, int> calls = {};
+
+  void _enter(String method) {
+    calls[method] = (calls[method] ?? 0) + 1;
+    final always = forever[method];
+    if (always != null) throw always;
+    final next = queued[method];
+    if (next != null && next.isNotEmpty) throw next.removeAt(0);
+  }
+
+  @override
+  Future<void> flushNoSync(String path) async {
+    _enter('flushNoSync');
+    return super.flushNoSync(path);
+  }
+
+  @override
+  Future<void> flushSync(String path) async {
+    _enter('flushSync');
+    return super.flushSync(path);
+  }
+
+  @override
+  Future<Uint8List> readBytes(String path, {int start = 0, int? length}) async {
+    _enter('readBytes');
+    return super.readBytes(path, start: start, length: length);
+  }
+
+  /// The native rename succeeds without moving the file: the test checks the
+  /// SDK rename was not made.
+  @override
+  Future<void> replaceWithPosixSemantics(String fromPath, String toPath) async {
+    _enter('replaceWithPosixSemantics');
+  }
+
+  /// The native link succeeds as a copy: the test checks the link exists.
+  @override
+  Future<void> createHardLink(String existingPath, String linkPath) async {
+    _enter('createHardLink');
+    await File(existingPath).copy(linkPath);
+  }
+}
+
 void registerAppleBackupEncodingTest() {
   final apple = Platform.isMacOS || Platform.isIOS;
   test(
@@ -153,7 +227,7 @@ void registerFileSystemOsTests() {
       final answer = await retryWhileShared(() async {
         if (++calls < 4) throw refusal(windowsSharingViolation);
         return 7;
-      });
+      }, codes: const {windowsSharingViolation});
       expect(answer, 7);
       expect(calls, 4);
     });
@@ -161,10 +235,14 @@ void registerFileSystemOsTests() {
     test('rethrows the sharing violation once the wait has passed', () async {
       var calls = 0;
       await expectLater(
-        retryWhileShared(() async {
-          calls++;
-          throw refusal(windowsSharingViolation);
-        }, wait: const Duration(milliseconds: 30)),
+        retryWhileShared(
+          () async {
+            calls++;
+            throw refusal(windowsSharingViolation);
+          },
+          codes: const {windowsSharingViolation},
+          wait: const Duration(milliseconds: 30),
+        ),
         throwsA(
           isA<FileSystemException>().having(
             (e) => e.osError?.errorCode,
@@ -182,7 +260,7 @@ void registerFileSystemOsTests() {
         retryWhileShared(() async {
           calls++;
           throw refusal(5);
-        }),
+        }, codes: const {windowsSharingViolation}),
         throwsA(isA<FileSystemException>()),
       );
       expect(calls, 1);
@@ -250,6 +328,318 @@ void registerFileSystemOsTests() {
       );
       expect(refusals.refused, 2);
       expect(File(path).existsSync(), isTrue);
+    });
+  });
+
+  group('the closures given to the helper', () {
+    // Each call the Windows port sends to the helper goes through a real
+    // isolate here: an unsendable closure fails on the way, on every host. The
+    // native library may not load on this host; the call then fails in the
+    // isolate with its own error, and that is not what this test looks for.
+    test('every call the Windows port makes through the helper can be sent to '
+        'an isolate', () async {
+      final dir = await makeTempDir('win_sendable_');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/held';
+      File(path).writeAsBytesSync([1, 2, 3]);
+      final calls = Win32FfiCalls(helperIsolate: _IsolateRunHelper());
+      final unsendable = <String>[];
+
+      Future<void> attempt(String call, Future<void> Function() make) async {
+        try {
+          await make();
+        } on Object catch (error) {
+          if (error.toString().contains('unsendable')) unsendable.add(call);
+        }
+      }
+
+      await attempt('readBytes', () async {
+        await calls.readBytes(path);
+      });
+      await attempt('openRead', () async {
+        await calls.openRead(path).drain<void>();
+      });
+      await attempt('flushNoSync', () => calls.flushNoSync(path));
+      await attempt('flushSync', () => calls.flushSync(path));
+      await attempt(
+        'replaceWithPosixSemantics',
+        () => calls.replaceWithPosixSemantics(path, '${dir.path}/moved'),
+      );
+      await attempt(
+        'createHardLink',
+        () => calls.createHardLink(path, '${dir.path}/linked'),
+      );
+      expect(unsendable, isEmpty, reason: 'these closures cannot be sent');
+    });
+  });
+
+  group('the native calls, scripted', () {
+    late Directory dir;
+
+    setUp(() async {
+      dir = await makeTempDir('win_scripted_');
+      addTearDown(() => dir.delete(recursive: true));
+    });
+
+    String write(String name, List<int> bytes) {
+      final path = '${dir.path}/$name';
+      File(path).writeAsBytesSync(bytes);
+      return path;
+    }
+
+    WindowsFileSystemOs port(_ScriptedCalls calls) => WindowsFileSystemOs(
+      calls: calls,
+      refusalWait: const Duration(milliseconds: 40),
+    );
+
+    FileSystemException refusal(int code) =>
+        FileSystemException('open failed', 'p', OSError('refused', code));
+
+    const bytes = [1, 2, 3];
+
+    test('a read refused with 33 or 303 is tried again, and answers the bytes '
+        'on the third call', () async {
+      for (final code in [lockViolation, windowsDeletePending]) {
+        final calls = _ScriptedCalls()
+          ..queued['readBytes'] = [refusal(code), refusal(code)];
+        final read = await port(calls).readFile(write('r$code', bytes));
+        expect(read, bytes, reason: '$code');
+        expect(calls.calls['readBytes'], 3, reason: '$code');
+      }
+    });
+
+    test('a prefix and a range refused with 32 are tried again', () async {
+      final calls = _ScriptedCalls()
+        ..queued['readBytes'] = [refusal(windowsSharingViolation)];
+      final path = write('prefix', bytes);
+      expect(await port(calls).readFilePrefix(path, max: 3), bytes);
+      calls.queued['readBytes'] = [refusal(windowsSharingViolation)];
+      expect(await port(calls).readFileRange(path, start: 1, length: 2), [
+        2,
+        3,
+      ]);
+    });
+
+    test(
+      'a read refused with access denied is thrown at once, with one call',
+      () async {
+        final calls = _ScriptedCalls()
+          ..queued['readBytes'] = [refusal(windowsAccessDenied)];
+        await expectLater(
+          port(calls).readFile(write('denied', bytes)),
+          throwsA(
+            isA<FileSystemException>().having(
+              (e) => e.osError?.errorCode,
+              'code',
+              windowsAccessDenied,
+            ),
+          ),
+        );
+        expect(calls.calls['readBytes'], 1);
+      },
+    );
+
+    test('a read refused with 32 on every call is thrown with code 32 after '
+        'the wait', () async {
+      final calls = _ScriptedCalls()
+        ..forever['readBytes'] = refusal(windowsSharingViolation);
+      final start = DateTime.now();
+      await expectLater(
+        port(calls).readFile(write('forever', bytes)),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.osError?.errorCode,
+            'code',
+            windowsSharingViolation,
+          ),
+        ),
+      );
+      final took = DateTime.now().difference(start);
+      expect(took, greaterThanOrEqualTo(const Duration(milliseconds: 40)));
+      expect(took, lessThan(const Duration(milliseconds: 400)));
+      expect(calls.calls['readBytes'], greaterThan(1));
+    });
+
+    test('a flush of two files refused with 32 on the first is tried again, '
+        'and both are flushed', () async {
+      final calls = _ScriptedCalls()
+        ..queued['flushNoSync'] = [refusal(windowsSharingViolation)];
+      await port(calls).flush(
+        files: [write('f1', bytes), write('f2', bytes)],
+        folders: const [],
+        level: Durability.strict,
+      );
+      expect(calls.calls['flushNoSync'], 2);
+      expect(calls.calls['flushSync'], 1);
+    });
+
+    test('a hard link refused with 32 once is made', () async {
+      final calls = _ScriptedCalls()
+        ..queued['createHardLink'] = [refusal(windowsSharingViolation)];
+      final existing = write('link-src', bytes);
+      await port(calls).hardLink(existing, '${dir.path}/link-made');
+      expect(File('${dir.path}/link-made').existsSync(), isTrue);
+      expect(calls.calls['createHardLink'], 2);
+    });
+
+    test('a hard link whose source is missing passes its PathNotFoundException '
+        'through at once', () async {
+      final existing = '${dir.path}/missing';
+      final calls = _ScriptedCalls()
+        ..queued['createHardLink'] = [
+          PathNotFoundException(existing, OSError('refused', 2), 'link failed'),
+        ];
+      await expectLater(
+        port(calls).hardLink(existing, '${dir.path}/link-missing'),
+        throwsA(isA<PathNotFoundException>()),
+      );
+      expect(calls.calls['createHardLink'], 1);
+    });
+
+    test('a hard link refused with code 1 is thrown at once', () async {
+      final calls = _ScriptedCalls()
+        ..queued['createHardLink'] = [
+          FileSystemException('link failed', 'x', OSError('refused', 1)),
+        ];
+      await expectLater(
+        port(calls)
+            .hardLink(write('link-one', bytes), '${dir.path}/link-one-b'),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.osError?.errorCode,
+            'code',
+            1,
+          ),
+        ),
+      );
+      expect(calls.calls['createHardLink'], 1);
+    });
+
+    test('a rename the native call refuses with 50 is made by the SDK, and a '
+        'second rename does not ask the native call again', () async {
+      final calls = _ScriptedCalls()
+        ..queued['replaceWithPosixSemantics'] = [
+          FileSystemException('rename failed', 'a', OSError('refused', 50)),
+        ];
+      final os = port(calls);
+      final from = write('rn-from', bytes);
+      final to = '${dir.path}/rn-to';
+      await os.renameOver(from, to);
+      expect(File(to).readAsBytesSync(), bytes);
+      expect(File(from).existsSync(), isFalse);
+
+      final from2 = write('rn-from2', bytes);
+      final to2 = '${dir.path}/rn-to2';
+      await os.renameOver(from2, to2);
+      expect(File(to2).existsSync(), isTrue);
+      expect(calls.calls['replaceWithPosixSemantics'], 1);
+    });
+
+    test('a rename the native call refuses with 32 twice, then accepts, never '
+        'asks the SDK to rename', () async {
+      final calls = _ScriptedCalls()
+        ..queued['replaceWithPosixSemantics'] = [
+          refusal(windowsSharingViolation),
+          refusal(windowsSharingViolation),
+        ];
+      final from = write('rn32', bytes);
+      await port(calls).renameOver(from, '${dir.path}/rn32-to');
+      expect(File(from).existsSync(), isTrue);
+      expect(calls.calls['replaceWithPosixSemantics'], 3);
+    });
+
+    test('a rename the native call refuses with access denied on every call is '
+        'thrown with code 5 after the wait', () async {
+      final calls = _ScriptedCalls()
+        ..forever['replaceWithPosixSemantics'] = refusal(windowsAccessDenied);
+      await expectLater(
+        port(calls).renameOver(write('rn5', bytes), '${dir.path}/rn5-to'),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.osError?.errorCode,
+            'code',
+            windowsAccessDenied,
+          ),
+        ),
+      );
+      expect(calls.calls['replaceWithPosixSemantics'], greaterThan(1));
+    });
+  });
+
+  group('the NT numbers', () {
+    test('ntPathOf maps each form of an absolute path, as the plan\'s table '
+        '1.6 says', () {
+      expect(ntPathOf(r'\\?\C:\a\b'), r'\??\C:\a\b');
+      expect(ntPathOf(r'\\?\UNC\srv\share\a'), r'\??\UNC\srv\share\a');
+      expect(ntPathOf(r'\\.\C:\a'), r'\??\C:\a');
+      expect(ntPathOf(r'\\srv\share\a'), r'\??\UNC\srv\share\a');
+      expect(ntPathOf(r'X:\a\b'), r'\??\X:\a\b');
+    });
+
+    test('ntPathOf refuses anything else with an ArgumentError', () {
+      for (final path in ['a\\b', r'\a', 'C:a', '', r'\\']) {
+        expect(
+          () => ntPathOf(path),
+          throwsA(isA<ArgumentError>()),
+          reason: path,
+        );
+      }
+    });
+
+    test('ntFailure takes the code of each status cellar names', () {
+      // Each row is a status of section 1.3's table and its Win32 code.
+      const rows = <(int, int)>[
+        (0xC0000002, 1),
+        (0xC0000003, 87),
+        (0xC000000D, 87),
+        (0xC0000010, 1),
+        (0xC0000022, 5),
+        (0xC0000034, 2),
+        (0xC0000035, 183),
+        (0xC000003A, 3),
+        (0xC0000043, 32),
+        (0xC0000054, 33),
+        (0xC0000055, 33),
+        (0xC0000056, 303),
+        (0xC00000BA, 336),
+        (0xC00000BB, 50),
+      ];
+      for (final (status, code) in rows) {
+        final failure = ntFailure(
+          NtOperation.open,
+          'p',
+          status - 0x100000000,
+          toDos: (_) => throw StateError('the table answers every row'),
+        );
+        expect(
+          failure.osError?.errorCode,
+          code,
+          reason: '0x${status.toRadixString(16)}',
+        );
+      }
+    });
+
+    test('ntFailure takes the code the system names for any other status', () {
+      final failure = ntFailure(
+        NtOperation.open,
+        'p',
+        0xC0000005 - 0x100000000,
+        toDos: (status) => status == 0xC0000005 ? 999 : -1,
+      );
+      expect(failure.osError?.errorCode, 999);
+    });
+
+    test('ntFailure has the message of its operation, and the status in its '
+        'OSError', () {
+      final failure = ntFailure(
+        NtOperation.open,
+        'p',
+        0xC0000043 - 0x100000000,
+        toDos: (_) => 0,
+      );
+      expect(failure.message, 'open failed');
+      expect(failure.path, 'p');
+      expect(failure.osError?.message, 'NTSTATUS 0xC0000043');
     });
   });
 

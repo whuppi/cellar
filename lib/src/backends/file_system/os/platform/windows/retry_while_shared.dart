@@ -3,8 +3,9 @@ import 'dart:io' show FileSystemException;
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
 import 'package:cellar/src/foundation/clock.dart';
 
-/// Runs [open], and runs it again while it fails with one of [codes], a
-/// sharing violation unless given.
+/// Runs [open], and runs it again while it fails with one of [codes]; the
+/// caller names the set: [win32OpenRefusals] for an open that only reads or
+/// writes, [win32ChangeRefusals] for a rename or a delete.
 ///
 /// Windows refuses to open a file for the instant a handle from another
 /// program has it without sharing, for example a virus scanner. The refusal
@@ -13,8 +14,8 @@ import 'package:cellar/src/foundation/clock.dart';
 /// rethrown. Every other error is thrown at once.
 Future<T> retryWhileShared<T>(
   Future<T> Function() open, {
+  required Set<int> codes,
   Duration wait = const Duration(seconds: 1),
-  Set<int> codes = const {windowsSharingViolation},
 }) async {
   const longest = Duration(milliseconds: 20);
   final started = systemClock.monotonic();

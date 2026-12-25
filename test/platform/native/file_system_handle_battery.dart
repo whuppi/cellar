@@ -16,6 +16,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
@@ -82,6 +83,214 @@ FileSystemOs _yearAheadOs() => Platform.isWindows
     ? _YearAheadMacosOs()
     : _YearAheadLinuxOs();
 
+/// The real disk, each call of the port written to [traceLines] as one line: its
+/// start, what it was, how long it took, and what it answered. The line is
+/// written when the call ends, so a call that waits shows as one long `took`;
+/// a call that throws writes what it threw, and throws on.
+mixin _Traced on FileSystemOs {
+  List<String> get traceLines;
+
+  final DateTime _started = DateTime.now();
+
+  String _since() => '+${DateTime.now().difference(_started).inMilliseconds}';
+
+  /// The last two names of [path].
+  String _name(String path) {
+    final parts = path.split(RegExp(r'[/\\]')).where((p) => p.isNotEmpty);
+    final names = parts.toList();
+    return names.length <= 2
+        ? names.join('/')
+        : names.sublist(names.length - 2).join('/');
+  }
+
+  Future<T> _call<T>(
+    String op,
+    String path,
+    Future<T> Function() body,
+    String Function(T answer) answer,
+  ) async {
+    final start = DateTime.now();
+    try {
+      final value = await body();
+      traceLines.add(
+        '${_since()} $op ${_name(path)} took '
+        '${DateTime.now().difference(start).inMilliseconds} ms -> '
+        '${answer(value)}',
+      );
+      return value;
+    } on Object catch (error, stack) {
+      traceLines.add(
+        '${_since()} $op ${_name(path)} took '
+        '${DateTime.now().difference(start).inMilliseconds} ms -> '
+        'threw ${error.runtimeType} ${_errorDetail(error)}',
+      );
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  @override
+  Future<FileFacts?> statFile(String path) => _call(
+    'stat',
+    path,
+    () => super.statFile(path),
+    (facts) => facts == null
+        ? 'null'
+        : 'size=${facts.size} modified=${facts.modified.microsecondsSinceEpoch}',
+  );
+
+  @override
+  Future<bool> fileExists(String path) => _call(
+    'exists',
+    path,
+    () => super.fileExists(path),
+    (answer) => '$answer',
+  );
+
+  @override
+  Future<Uint8List> readFile(String path) =>
+      _call('read', path, () => super.readFile(path), _readAnswer);
+
+  @override
+  Future<Uint8List> readFilePrefix(String path, {required int max}) => _call(
+    'read',
+    path,
+    () => super.readFilePrefix(path, max: max),
+    _readAnswer,
+  );
+
+  @override
+  Future<Uint8List> readFileRange(
+    String path, {
+    required int start,
+    required int length,
+  }) => _call(
+    'read',
+    path,
+    () => super.readFileRange(path, start: start, length: length),
+    _readAnswer,
+  );
+
+  @override
+  Future<void> deleteFile(String path) =>
+      _call('delete', path, () => super.deleteFile(path), (_) => 'ok');
+
+  @override
+  Future<void> renameOver(String fromPath, String toPath) => _call(
+    'rename',
+    fromPath,
+    () => super.renameOver(fromPath, toPath),
+    (_) => 'ok',
+  );
+
+  @override
+  Future<void> hardLink(String existingPath, String linkPath) => _call(
+    'link',
+    existingPath,
+    () => super.hardLink(existingPath, linkPath),
+    (_) => 'ok',
+  );
+
+  @override
+  Stream<FolderEntry> listFolder(
+    String path, {
+    required bool recursive,
+  }) async* {
+    final start = DateTime.now();
+    var count = 0;
+    try {
+      await for (final entry in super.listFolder(path, recursive: recursive)) {
+        count++;
+        yield entry;
+      }
+    } on Object catch (error, stack) {
+      traceLines.add(
+        '${_since()} list ${_name(path)} took '
+        '${DateTime.now().difference(start).inMilliseconds} ms -> '
+        'threw ${error.runtimeType} ${_errorDetail(error)}',
+      );
+      Error.throwWithStackTrace(error, stack);
+    }
+    traceLines.add(
+      '${_since()} list ${_name(path)} took '
+      '${DateTime.now().difference(start).inMilliseconds} ms -> $count entries',
+    );
+  }
+}
+
+/// What a port call answered, for a read: its length and its CRC-32.
+String _readAnswer(Uint8List bytes) =>
+    '${bytes.length} bytes crc=${Crc32.text(Crc32.of(bytes))}';
+
+/// A file system error's code, message and system message, for a trace line.
+String _errorDetail(Object error) {
+  final fileError = error is FileSystemException ? error : null;
+  final os = fileError?.osError;
+  return 'code=${os?.errorCode} "${fileError?.message ?? '$error'}" '
+      'os="${os?.message}"';
+}
+
+final class _TracedMacosOs extends MacosFileSystemOs with _Traced {
+  _TracedMacosOs(this.traceLines);
+
+  @override
+  final List<String> traceLines;
+}
+
+final class _TracedLinuxOs extends LinuxFileSystemOs with _Traced {
+  _TracedLinuxOs(this.traceLines);
+
+  @override
+  final List<String> traceLines;
+}
+
+final class _TracedWindowsOs extends WindowsFileSystemOs with _Traced {
+  _TracedWindowsOs(this.traceLines) : super(calls: hostWin32Calls());
+
+  @override
+  final List<String> traceLines;
+}
+
+/// The port of this system, writing its calls to [lines].
+FileSystemOs _tracedOs(List<String> lines) => Platform.isWindows
+    ? _TracedWindowsOs(lines)
+    : Platform.isMacOS
+    ? _TracedMacosOs(lines)
+    : _TracedLinuxOs(lines);
+
+/// Every file under [folder], one line each: its path from [folder], its size
+/// and its modification time in microseconds, in path order.
+List<String> _snapshot(Directory folder) {
+  final files = folder.listSync(recursive: true).whereType<File>().toList()
+    ..sort((a, b) => a.path.compareTo(b.path));
+  final lines = <String>[];
+  for (final file in files) {
+    final stat = file.statSync();
+    final relative = file.path.substring(folder.path.length + 1);
+    lines.add(
+      '$relative size=${stat.size} '
+      'modified=${stat.modified.microsecondsSinceEpoch}',
+    );
+  }
+  return lines;
+}
+
+/// An eviction error in one line: its type, and for a read or a write, its
+/// cause's type, message, path, code and system message.
+String _errorLine(Object error) {
+  final cause = switch (error) {
+    ReadError(:final cause) => cause,
+    WriteError(:final cause) => cause,
+    _ => null,
+  };
+  final head = '${error.runtimeType}';
+  if (cause is FileSystemException) {
+    return '$head cause=${cause.runtimeType} "${cause.message}" '
+        'path=${cause.path} code=${cause.osError?.errorCode} '
+        'os="${cause.osError?.message}"';
+  }
+  return cause == null ? head : '$head cause=${cause.runtimeType} "$cause"';
+}
+
 void registerFileSystemHandleTests() {
   group('a filesystem handle', () {
     late Directory dir;
@@ -136,18 +345,32 @@ void registerFileSystemHandleTests() {
     });
 
     test('stays readable when a lifecycle pass evicts the key', () async {
+      // One list for everything the test can say: the port's calls, the
+      // callbacks and the snapshots. It is printed only when the test fails.
+      final lines = <String>[];
       final evictionErrors = <String>[];
       final cellar = cellarAtPath(
         dir.path,
         name: 'handles',
         buckets: {
-          'cache': const BucketConfig(
-            lifecycle: Lifecycle(maxBytes: 12, runInterval: Duration(days: 30)),
+          'cache': BucketConfig(
+            lifecycle: Lifecycle(
+              maxBytes: 12,
+              runInterval: const Duration(days: 30),
+              onEvicted: (bucket, entry, reason) => lines.add(
+                'evicted ${entry.key} reason=${reason.name} '
+                'modified=${entry.lastModified.microsecondsSinceEpoch} '
+                'bytes=${entry.storedBytes}',
+              ),
+            ),
           ),
         },
         defaultBucket: 'cache',
-        onEvictionError: (bucket, key, error) =>
-            evictionErrors.add('$bucket/$key: $error'),
+        onEvictionError: (bucket, key, error) {
+          evictionErrors.add('$bucket/$key: $error');
+          lines.add('error $bucket/$key: ${_errorLine(error)}');
+        },
+        os: _tracedOs(lines),
       );
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -155,7 +378,17 @@ void registerFileSystemHandleTests() {
       final handle = fileOf(await cellar.materialize('old'));
       addTearDown(handle.dispose);
 
+      lines.add('snapshot before');
+      lines.addAll(_snapshot(dir));
+      lines.add('pass begins');
+      final began = DateTime.now();
       await cellar.shrinkTo(0);
+      lines.add(
+        'pass ends after ${DateTime.now().difference(began).inMilliseconds} ms',
+      );
+      lines.add('snapshot after');
+      lines.addAll(_snapshot(dir));
+      printOnFailure(lines.join('\n'));
 
       expect(evictionErrors, isEmpty, reason: 'the pass reported an error');
       expect(await cellar.listKeys(''), isEmpty);
