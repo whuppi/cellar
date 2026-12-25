@@ -1619,6 +1619,11 @@ engine, the capped fake that refuses a value above N bytes, and F3/F4) and
 `test/platform/native/chunk_upgrade_battery.dart` (the 1.0.0 fixtures, the
 reader, a fault at every write, a fresh store runs no reader).
 
+An old object whose chunks do not add up to the size its manifest names is
+refused by every whole read, and the drain leaves it where it is and counts it
+among those that could not be moved. Held by
+`test/batteries/chunk_short_body_battery.dart`.
+
 A move writes the copy, reads it back against the old object's bytes, and only
 then removes the old object. A crash in between leaves both. The next move of
 the key tells the copy by the old object's etag in its `cellar.carriedEtag`,

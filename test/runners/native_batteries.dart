@@ -26,6 +26,7 @@ import '../batteries/chunk_pin_battery.dart';
 import '../batteries/chunk_random_battery.dart';
 import '../batteries/chunk_removal_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
+import '../batteries/chunk_short_body_battery.dart';
 import '../batteries/chunk_two_instance_battery.dart';
 import '../batteries/chunk_unchecked_copy_battery.dart';
 import '../batteries/chunk_window_battery.dart';
@@ -181,6 +182,7 @@ void registerNativeBatteries() {
   runWholeNumberBattery();
   runChunkRungBattery();
   runChunkUncheckedCopyBattery();
+  registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();
   runChunkRemovalBattery();
   runChunkMemoryLockBatteries();
