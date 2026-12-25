@@ -94,22 +94,22 @@ void main() {
       'made only in store_mark.dart', () {
     final findings = <String>[];
     for (final path in _dartUnder(_partStoreRoot)) {
-      findings.addAll(
-        writeGateFindings(path, File(path).readAsStringSync()),
-      );
+      findings.addAll(writeGateFindings(path, File(path).readAsStringSync()));
     }
     for (final path in _dartUnder('lib')) {
       if (path.startsWith(_partStoreRoot)) continue;
       findings.addAll(
-        writeGateFindings(path, File(path).readAsStringSync()).where(
-          (f) => f.contains('test token maker'),
-        ),
+        writeGateFindings(
+          path,
+          File(path).readAsStringSync(),
+        ).where((f) => f.contains('test token maker')),
       );
     }
     expect(
       findings,
       isEmpty,
-      reason: 'a change of a part store takes its MayChange from the mark:\n'
+      reason:
+          'a change of a part store takes its MayChange from the mark:\n'
           '${findings.join('\n')}',
     );
   });

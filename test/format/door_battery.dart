@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
+import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:test/test.dart';
 
@@ -44,17 +45,25 @@ void registerDoorTests() {
   });
 
   group('the part-store door', () {
-    test('writeRecord of .cellar/stray through the decorator throws', () {
+    test('writeRecord of .cellar/stray through the decorator throws', () async {
       final door = SpecCheckedPartStore(ForwardingPartStore.memory());
+      final leave = await StoreMark(
+        store: door,
+        conditional: true,
+      ).mayChange(create: true);
       expect(
-        () => door.writeRecord('.cellar/stray', Uint8List(1)),
+        () => door.writeRecord(leave, '.cellar/stray', Uint8List(1)),
         throwsA(isA<FormatSpecViolation>()),
       );
     });
 
     test('the format mark is still allowed through the decorator', () async {
       final door = SpecCheckedPartStore(ForwardingPartStore.memory());
-      await door.writeRecord('.cellar/format', Uint8List(1));
+      final leave = await StoreMark(
+        store: door,
+        conditional: true,
+      ).mayChange(create: true);
+      await door.writeRecord(leave, '.cellar/format', Uint8List(1));
     });
   });
 

@@ -13,7 +13,6 @@ import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
         partStoreFormatMarkKey;
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey, partStoreSettled;
-import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
@@ -820,7 +819,7 @@ void runPartStoreBattery() {
                 'clear': (b) => b.capabilities.clearer!.clear(),
               };
           for (final entry in operations.entries) {
-            final counted = _CountingPartStore(SpecCheckedPartStore(store));
+            final counted = _CountingPartStore(store);
             final newer = PartStoreBackend(store: counted, partSize: _partSize);
             await expectLater(
               entry.value(newer),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/backends/part_store/part_store.dart';
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/backends/part_store/store/part_records.dart';
+import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/foundation/generation.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
@@ -33,10 +34,12 @@ final class GenerationHolds {
     required this._records,
     required this._store,
     required this._queue,
+    required this._mark,
   });
   final PartRecords _records;
   final SpecCheckedPartStore _store;
   final KeyQueue _queue;
+  final StoreMark _mark;
 
   /// What this instance does with each key now.
   final Map<String, KeyState> states = {};
@@ -158,11 +161,13 @@ final class GenerationHolds {
   Future<void> _cleanupKey(String key) async {
     final state = states[key];
     if (closing || state == null || state.readers > 0) return;
+    final leave = await _mark.mayChangeOrNull(create: false);
+    if (leave == null) return;
     final owed = Set<String>.of(state.owedRemovals);
     state.owedRemovals.clear();
     state.cleanupOwed = false;
     for (final generation in owed) {
-      await _tryRemoveGeneration(generation);
+      await _tryRemoveGeneration(generation, leave);
     }
   }
 
@@ -174,7 +179,7 @@ final class GenerationHolds {
   }
 
   /// Removes the parts of [generation] when no reader and no filler holds it.
-  Future<bool> _tryRemoveGeneration(String generation) async {
+  Future<bool> _tryRemoveGeneration(String generation, MayChange leave) async {
     if (filling.contains(generation)) return false;
     if ((readers[generation] ?? 0) > 0) return false;
     final letGo = await tryExclusive(generation);
@@ -183,7 +188,7 @@ final class GenerationHolds {
       if ((readers[generation] ?? 0) > 0 || filling.contains(generation)) {
         return false;
       }
-      await _store.deleteParts(generation);
+      await _store.deleteParts(leave, generation);
       return true;
     } finally {
       await letGo();
@@ -196,6 +201,7 @@ final class GenerationHolds {
   /// this instance, or an exclusive hold another instance keeps, leaves the
   /// parts to that reader's cleanup or the sweep.
   Future<void> afterSwapRemove(
+    MayChange leave,
     String key,
     StoredPartRecord? old, {
     String? keep,
@@ -208,7 +214,7 @@ final class GenerationHolds {
       return;
     }
     try {
-      final removed = await _tryRemoveGeneration(old.generation);
+      final removed = await _tryRemoveGeneration(old.generation, leave);
       if (!removed && state != null) {
         state.owedRemovals.add(old.generation);
         state.cleanupOwed = true;

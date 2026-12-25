@@ -100,6 +100,7 @@ final class PartStoreBackend
     records: _records,
     store: _store,
     queue: _queue,
+    mark: _mark,
   );
   late final PartSweep _sweeper = PartSweep(
     holds: _holds,
