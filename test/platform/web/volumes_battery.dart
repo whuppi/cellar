@@ -494,6 +494,36 @@ void runVolumesBattery() {
         expect(await _folderAt(first.path), isNull);
       }, timeout: t(20));
 
+      test('law 7: a clear with a folder held in a worker returns in bounded time; '
+          'after the worker closes, a sweep removes the folder', () async {
+        final worker = _holdingWorker();
+        addTearDown(() => worker.terminate());
+        if (await _workerAsk(worker, _message('probe')) != 'yes') {
+          markTestSkipped(
+            'this browser has no FileSystemFileHandle.createSyncAccessHandle '
+            'in a worker, so no engine can hold a synchronous handle open here',
+          );
+          return;
+        }
+        final held = await volumes.create(
+          'f/c',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(await _workerAsk(worker, _message('open', held.path)), 'open');
+        await volumes.delete('f/c');
+
+        await backend
+            .clear()
+            .boundedStep(_bound, 'clear returns with the folder held');
+        await backend.capabilities.leftovers!
+            .sweep()
+            .boundedStep(_bound, 'a sweep returns with the folder held');
+
+        expect(await _workerAsk(worker, _message('close')), 'closed');
+        await backend.capabilities.leftovers!.sweep();
+        expect(await _folderAt(held.path), isNull);
+      }, timeout: t(20));
+
       test('law 6: a copy fills the destination; a second instance sweeping '
           'meanwhile leaves it alone; a copy that fails before its commit is '
           'removed by the next sweep', () async {
