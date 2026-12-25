@@ -40,7 +40,9 @@ final class BucketConfig {
   /// Where the system cannot leave a bucket out, `onNotice` says so once, since
   /// the system may back the bucket up anyway. A bucket placed under
   /// `StorageRoots.noBackup` is left out by the place itself, where the system
-  /// has one. `docs/ARCHITECTURE.md` lists what each system does.
+  /// has one; a bucket that was under `StorageRoots.persistent` before that
+  /// root was given stays there until the app moves its folder.
+  /// `docs/ARCHITECTURE.md` lists what each system does.
   ///
   /// Independent of `Lifecycle.purgeable`: a permanent bucket can be kept out
   /// of the backup, and a cache can be backed up. Different axes.

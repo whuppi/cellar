@@ -6,8 +6,14 @@
 /// `noBackup` is optional. It holds buckets whose `BucketConfig.excludeFromBackup`
 /// is true and which are not purgeable, where the system's backup skips the
 /// folder and no flag is needed; on a system with no such folder, leave it
-/// null. A store that keeps no files
-/// never consults roots.
+/// null. A store that keeps no files never consults roots.
+///
+/// The cellar moves no folder between roots. A bucket whose folder is under
+/// `persistent` when `noBackup` is added opens where it is, and a new one is
+/// made under `noBackup`. A changed `Lifecycle.purgeable` opens the root it
+/// names, and the objects under the other root are not in the bucket. At each
+/// open `Cellar.onNotice` hears of a folder that is not where the settings
+/// say.
 ///
 /// The core never guesses these — no HOME/XDG/APPDATA conventions, no
 /// plugin asks. A cellar that keeps files requires them explicitly: Flutter

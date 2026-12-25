@@ -17,7 +17,8 @@ import 'package:cellar/src/contract/storage_backend.dart';
 /// [purgeable] — when true, place the bucket under [StorageRoots.purgeable]
 /// (the system may delete there). When false, use [StorageRoots.persistent],
 /// or [StorageRoots.noBackup] when [excludeFromBackup] is set and that root is
-/// given.
+/// given. A bucket whose folder is under `persistent` and not yet under
+/// `noBackup` is opened where it is; no folder is ever moved between roots.
 /// [excludeFromBackup] — when true on iOS/macOS, exclude the bucket's
 /// directory from iCloud backup (iOS) and Time Machine (macOS) via the
 /// attribute behind the `kCFURLIsExcludedFromBackupKey` resource property.
@@ -33,7 +34,9 @@ import 'package:cellar/src/contract/storage_backend.dart';
 /// configured paths. A lookup added here would break the rule of
 /// `docs/ARCHITECTURE.md`, "How and where".
 /// [onNotice] hears, once, that the filesystem has no file locks, so other
-/// processes on the bucket's folder are not coordinated with this one.
+/// processes on the bucket's folder are not coordinated with this one. It also
+/// hears at each open that the bucket was opened outside `noBackup`, and of
+/// each folder of the bucket that lies under another of the [roots].
 Future<StorageBackend> initBackendForBucket({
   required String name,
   required String bucket,
@@ -55,20 +58,40 @@ Future<StorageBackend> initBackendForBucket({
       'Cellar.withBackends over a FileSystemBackend.',
     );
   }
+  String under(String root) => '$root/$name/';
+  final folders = BucketFolders(bucket);
   final noBackup = roots.noBackup;
-  final String root;
+  var root = roots.persistent;
+  // Whether the settings place the bucket under noBackup while its folder is
+  // still under persistent: an earlier release had no such root. It is opened
+  // where it is, or its objects would seem to be gone.
+  var notYetMoved = false;
   if (purgeable) {
     root = roots.purgeable;
   } else if (excludeFromBackup && noBackup != null) {
-    root = noBackup;
-  } else {
-    root = roots.persistent;
+    notYetMoved =
+        await folders.heldIn(under(noBackup)) == null &&
+        await folders.heldIn(under(roots.persistent)) != null;
+    if (!notYetMoved) root = noBackup;
   }
   // The no-backup root keeps the bucket out of backup by its place, so the
   // flag is not asked there: it would only say the system cannot do it.
-  final excludedByPlace = !purgeable && excludeFromBackup && noBackup != null;
+  final excludedByPlace =
+      !purgeable && excludeFromBackup && noBackup != null && !notYetMoved;
+  final folder = await folders.folderIn(under(root), adoptPlain: true);
+  if (onNotice != null) {
+    await folders.tellOfPlaces(
+      onNotice,
+      opened: folder,
+      noBackup: notYetMoved ? under(noBackup!) : null,
+      others: [
+        for (final other in [roots.persistent, roots.purgeable, ?noBackup])
+          if (other != root) under(other),
+      ],
+    );
+  }
   return FileSystemBackend(
-    await fileSystemBucketFolder('$root/$name/', bucket, adoptPlain: true),
+    folder,
     excludeFromBackup: excludeFromBackup && !excludedByPlace,
     durability: durability,
     checksum: checksum,
@@ -92,11 +115,8 @@ Future<StorageBackend?> initPlaintextBackend({
   void Function(String message)? onNotice,
 }) async {
   return FileSystemBackend(
-    await fileSystemBucketFolder(
-      '$root/.cellar-plaintext/',
-      bucket,
-      adoptPlain: false,
-    ),
+    await BucketFolders(bucket)
+        .folderIn('$root/.cellar-plaintext/', adoptPlain: false),
     excludeFromBackup: true,
     onNotice: onNotice,
   );
