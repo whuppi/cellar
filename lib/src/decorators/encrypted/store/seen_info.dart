@@ -222,8 +222,8 @@ final class SeenInfo {
   /// that happens to begin with a header is then taken for encrypted, and its
   /// read fails.
   ///
-  /// The answer's metadata holds the caller's names of the record, and the
-  /// layer's as the bytes give them: the plaintext size comes from the header
+  /// The answer's metadata holds the caller's names of the record and a later
+  /// build's, and the layer's as the bytes give them: the plaintext size comes from the header
   /// and the stored length. Only the question whether a header and nothing more
   /// is an empty object is answered by the record.
   ///
@@ -273,6 +273,7 @@ final class SeenInfo {
     ).originalSize;
     final metadata = {
       ...callerMetadata(info.metadata, born, allCellarNames: false),
+      ...laterNamesOf(info.metadata),
       metaEncrypted: 'true',
       metaOriginalSize: '$size',
     };
@@ -295,7 +296,8 @@ final class SeenInfo {
     }
   }
 
-  /// [info] as a plain object: the caller's names of its record alone.
+  /// [info] as a plain object: the caller's names of its record, and a later
+  /// build's.
   ObjectInfo _judgedPlain(ObjectInfo info) {
     final caller = callerMetadata(
       info.metadata,
@@ -304,6 +306,7 @@ final class SeenInfo {
     );
     final metadata = {
       ...caller,
+      ...laterNamesOf(info.metadata),
       // The bare name a plain object keeps is its caller's own.
       if (caller.containsKey(encryptedName1_0)) metaEncrypted: 'false',
     };

@@ -366,6 +366,86 @@ void runSealedLayerBattery(
       await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
     });
 
+    for (final rewrites in [true, false]) {
+      final by = rewrites ? 'its store alone' : 'a store that only moves';
+      test(
+        'a move by $by keeps the names of a later version, as a metadata '
+        'change does, and a copy of an encrypted object drops them',
+        () async {
+          const later = {'cellar.later': 'x'};
+          const hint = {'cellar.enc.hint.h': 'y'};
+          await plantOld('old', _bytes(30));
+          await plantOld('oldChanged', _bytes(30));
+          // Plain, under the names an earlier build left on it.
+          await store.write(
+            'claimChanged',
+            _bytes(30),
+            const WriteOptions(
+              metadata: {'encrypted': 'true', 'originalSize': '30'},
+            ),
+          );
+          final box = layer(
+            EncryptionMode.byDefault,
+            legacy: _legacy,
+            over: rewrites ? store : _OnlyMoves(store),
+          );
+          await box.write('sealed', _bytes(5000));
+          await box.write('plain', _bytes(5), const WriteOptions.plaintext());
+          for (final key in [
+            'sealed',
+            'plain',
+            'old',
+            'oldChanged',
+            'claimChanged',
+          ]) {
+            final record = (await store.head(key))!;
+            await store.replaceMetadata(
+              key,
+              metadata: {
+                ...record.metadata,
+                ...later,
+                if (key == 'sealed') ...hint,
+              },
+            );
+          }
+          for (final key in ['sealed', 'plain', 'old']) {
+            final plain = await box.read(key);
+            await box.copy(key, '$key-copy');
+            await box.capabilities.mover!.move(key, '$key-moved');
+            final copied = (await store.head('$key-copy'))!.metadata;
+            final moved = (await store.head('$key-moved'))!.metadata;
+            // A plain copy is the store's own, which takes the whole record.
+            if (key != 'plain') {
+              expect(copied.keys, isNot(contains('cellar.later')), reason: key);
+            }
+            expect(moved, containsPair('cellar.later', 'x'), reason: key);
+            if (key == 'sealed') {
+              expect(copied, containsPair('cellar.enc.hint.h', 'y'));
+              expect(moved, containsPair('cellar.enc.hint.h', 'y'));
+            }
+            if (key == 'old') expect(moved['title'], 'x');
+            expect(await box.read('$key-moved'), plain, reason: key);
+            expect(await box.read('$key-copy'), plain, reason: key);
+            expect(
+              (await box.head('$key-moved'))!.metadata.keys,
+              isNot(contains('cellar.later')),
+            );
+          }
+          await box.replaceMetadata('claimChanged', metadata: {'new': '1'});
+          expect((await store.head('claimChanged'))!.metadata, {
+            'new': '1',
+            ...later,
+          });
+          await box.replaceMetadata('oldChanged', metadata: {'new': '1'});
+          final changed = (await store.head('oldChanged'))!.metadata;
+          expect(
+            changed.keys,
+            unorderedEquals(['new', 'cellar.later', metaSeal]),
+          );
+        },
+      );
+    }
+
     test('an old body cut between chunks is not served', () async {
       final body = await plantOld('a', _bytes(200));
       final metadata = (await store.head('a'))!.metadata;
@@ -1013,6 +1093,36 @@ void runSealedLayerBattery(
       throwsArgumentError,
     );
   });
+}
+
+/// A store whose mover can move and nothing more, as an application's own.
+final class _OnlyMoves extends ForwardingBackend implements ObjectMover {
+  _OnlyMoves(super.inner);
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: null,
+      mover: this,
+      storedBytes: null,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: null,
+      verifier: null,
+      materializer: null,
+      persistence: null,
+      clearer: null,
+      keyLocks: null,
+      storeAccess: null,
+      leftovers: null,
+      ageStamps: of.ageStamps,
+    );
+  }
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      inner.capabilities.mover!.move(sourceKey, destKey);
 }
 
 /// A store whose object is another version at each look.
