@@ -518,23 +518,23 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'InMemoryBackend',
-    () => (stack: InMemoryBackend(), files: null, dispose: null),
+    () => ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'InMemoryBackend without conditions',
     () =>
-        (stack: InMemoryBackend(conditions: false), files: null, dispose: null),
+        ConditionsStack(stack: InMemoryBackend(conditions: false), files: null, dispose: null),
     conditions: false,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore',
-    () => (stack: partStoreBackend(), files: null, dispose: null),
+    () => ConditionsStack(stack: partStoreBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore without conditions',
-    () => (
+    () => ConditionsStack(
       stack: partStoreBackend(conditions: false),
       files: null,
       dispose: null,
@@ -543,7 +543,7 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory',
-    () => (
+    () => ConditionsStack(
       stack: EncryptedBackend(
         inner: InMemoryBackend(),
         encryptor: FakeEncryptor(),
@@ -556,7 +556,7 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory without conditions',
-    () => (
+    () => ConditionsStack(
       stack: EncryptedBackend(
         inner: InMemoryBackend(conditions: false),
         encryptor: FakeEncryptor(),
@@ -571,13 +571,13 @@ void runWebBatteries() {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_conditions_${dbCounter++}',
     );
-    return (stack: idb, files: null, dispose: idb.dispose);
+    return ConditionsStack(stack: idb, files: null, dispose: idb.dispose);
   }, conditions: true);
   runConditionsBattery('EncryptedBackend over IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_conditions_${dbCounter++}',
     );
-    return (
+    return ConditionsStack(
       stack: EncryptedBackend(
         inner: idb,
         encryptor: FakeEncryptor(),

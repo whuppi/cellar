@@ -86,12 +86,12 @@ Set<String> _allChecks() {
     names.add(check.name);
   }
   for (final check in ConditionsConformance(
-    create: () => (stack: InMemoryBackend(), files: null, dispose: null),
+    create: () => ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
   ).checks) {
     names.add(check.name);
   }
   for (final check in SameKeyConformance(
-    create: () => (stack: InMemoryBackend(), checkResidue: null, dispose: null),
+    create: () => SameKeyStack(stack: InMemoryBackend(), checkResidue: null, dispose: null),
     serialisesStreams: false,
     reportsProgress: false,
   ).checks) {
@@ -99,7 +99,7 @@ Set<String> _allChecks() {
   }
   for (final check in KeyLocksConformance(
     create: () =>
-        (backend: InMemoryBackend(), openSecond: () async => InMemoryBackend()),
+        KeyLocksStack(backend: InMemoryBackend(), openSecond: () async => InMemoryBackend()),
   ).checks) {
     names.add(check.name);
   }
@@ -126,7 +126,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   );
   await collect(
     ConditionsConformance(
-      create: () => (
+      create: () => ConditionsStack(
         stack: BrokenBackend(InMemoryBackend(), fault),
         files: null,
         dispose: null,
@@ -135,7 +135,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   );
   await collect(
     ConditionsConformance(
-      create: () => (
+      create: () => ConditionsStack(
         stack: BrokenBackend(InMemoryBackend(conditions: false), fault),
         files: null,
         dispose: null,
@@ -144,7 +144,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   );
   await collect(
     SameKeyConformance(
-      create: () => (
+      create: () => SameKeyStack(
         stack: BrokenBackend(InMemoryBackend(), fault),
         checkResidue: null,
         dispose: null,
@@ -157,7 +157,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
     KeyLocksConformance(
       create: () {
         final memory = InMemoryBackend();
-        return (
+        return KeyLocksStack(
           backend: BrokenBackend(memory, fault),
           openSecond: () async => BrokenBackend(memory, fault),
         );

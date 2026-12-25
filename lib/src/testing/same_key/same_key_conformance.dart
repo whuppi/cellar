@@ -13,19 +13,23 @@ import 'package:cellar/src/testing/same_key/writes_law.dart';
 
 /// A stack built for [SameKeyConformance], with what the suite cannot reach
 /// through the contract.
-typedef SameKeyStack = ({
-  StorageBackend stack,
+final class SameKeyStack {
+  /// A stack for [SameKeyConformance]: [stack] is the backend under test.
+  const SameKeyStack({required this.stack, this.checkResidue, this.dispose});
+
+  /// The backend under test.
+  final StorageBackend stack;
 
   /// Run after each check, once every read and write of it has ended: throws
   /// when the stack kept anything it should have released (a write temp, a
   /// record no object names, an entry it keeps per key). Null when there is
   /// nothing to look behind; the check then proves only what a caller sees.
-  Future<void> Function()? checkResidue,
+  final Future<void> Function()? checkResidue;
 
   /// Disposes what the stack constructed, or null when disposing the stack is
   /// enough.
-  Future<void> Function()? dispose,
-});
+  final Future<void> Function()? dispose;
+}
 
 /// Operations on one key at the same time, over a stack built by [create].
 ///
