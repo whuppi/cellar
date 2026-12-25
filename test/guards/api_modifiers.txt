@@ -1,0 +1,48 @@
+# The class modifier every listed public type must carry at the 2.0.0 tag.
+# One type per line: the name, a tab, the modifier as Dart writes it
+# (`final`, or `abstract final` for the root error class). Read by
+# api_modifiers_guard_test.dart; a type exported from lib/cellar.dart,
+# lib/backend.dart or lib/testing.dart and not listed here is not checked.
+
+# Errors (P13): every error class is final; the root is abstract final.
+StorageError	abstract final
+ObjectNotFoundError	final
+EncryptionKeyMissingError	final
+CorruptedObjectError	final
+CorruptedMetadataError	final
+ChunkVerificationError	final
+InvalidHeaderError	final
+InvalidKeyError	final
+KeyTooLongError	final
+KeyConflictError	final
+WriteError	final
+StorageFullError	final
+ReadError	final
+StoreOpenError	final
+StoreHeldError	final
+IncompatibleStoreError	final
+PreconditionFailedError	final
+CapabilityMissingError	final
+VolumeInUseError	final
+LifecycleStopTimeoutError	final
+
+# Closed classes (P14).
+Cellar	final
+StorageScope	final
+ObjectInfo	final
+WriteOptions	final
+BucketConfig	final
+Lifecycle	final
+CellarEncryption	final
+StorageRoots	final
+EncryptedBackend	final
+PartStoreBackend	final
+ChunkedBackendUpgrade	final
+FileSystemBackend	final
+IndexedDbBackend	final
+MemoryPartStore	final
+
+# The kit's stacks (P18): classes, not record typedefs.
+ConditionsStack	final
+SameKeyStack	final
+KeyLocksStack	final
