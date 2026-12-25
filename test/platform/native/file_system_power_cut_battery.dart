@@ -9,17 +9,19 @@
 /// nothing at `strict`; at `relaxed` the returned call may have left the old
 /// object.
 ///
-/// Every object is written with no content type and no metadata: the
-/// sidecar has its own commit step, which these cases do not cover.
+/// Each case runs with objects that have no metadata and with objects that
+/// have some, which must then be the metadata of the body the key holds.
 library;
 
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/write_options.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
+import '../../harness/timeouts.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
 
@@ -59,8 +61,16 @@ Future<void> expectHeld(
   required List<Uint8List?> allowed,
   required Uint8List? must,
   required bool returned,
+  required bool metadata,
 }) async {
   final body = await held(fresh, key);
+  if (body != null) {
+    expect(
+      (await fresh.head(key))!.metadata,
+      optionsOf(body, metadata: metadata).metadata,
+      reason: '$key holds ${describe(body)} without its own metadata',
+    );
+  }
   expect(
     allowed.any((a) => same(a, body)),
     isTrue,
@@ -77,107 +87,127 @@ Future<void> expectHeld(
   }
 }
 
-typedef Write = Future<void> Function(FileSystemBackend b, String key);
+/// The options every write of [body] is given.
+WriteOptions optionsOf(Uint8List body, {required bool metadata}) =>
+    WriteOptions(
+      metadata: {if (metadata) 'body': same(body, newBody) ? 'new' : 'old'},
+    );
+
+typedef Write = Future<void> Function(
+  FileSystemBackend b,
+  String key,
+  WriteOptions options,
+);
 
 final writes = <String, Write>{
-  'write': (b, key) => b.write(key, newBody),
-  'writeStream': (b, key) => b.writeStream(key, threeChunks()),
-  'copy': (b, key) => b.copy('src', key),
+  'write': (b, key, options) => b.write(key, newBody, options),
+  'writeStream': (b, key, options) =>
+      b.writeStream(key, threeChunks(), options),
+  'copy': (b, key, options) => b.copy('src', key),
 };
 
 void registerFileSystemPowerCutTests() {
   for (final level in [Durability.strict, Durability.relaxed]) {
-    group('at ${level.name}', () {
-      // At relaxed a returned call may have left the old object.
-      bool stored(bool returned) => returned && level == Durability.strict;
+    for (final metadata in [false, true]) {
+      group('at ${level.name}${metadata ? ' with metadata' : ''}', () {
+        final newOptions = optionsOf(newBody, metadata: metadata);
+        final oldOptions = optionsOf(oldBody, metadata: metadata);
+        // At relaxed a returned call may have left the old object.
+        bool stored(bool returned) => returned && level == Durability.strict;
 
-      for (final MapEntry(key: name, value: act) in writes.entries) {
-        group(name, () {
-          // Copies read this object; the writes ignore it.
-          Future<void> source(FileSystemBackend b) => b.write('src', newBody);
+        for (final MapEntry(key: name, value: act) in writes.entries) {
+          group(name, () {
+            // Copies read this object; the writes ignore it.
+            Future<void> source(FileSystemBackend b) =>
+                b.write('src', newBody, newOptions);
 
-          test('onto a new key in a new folder', () async {
-            const key = 'new/folder/k';
-            await forEveryCrashState(
-              level: level,
-              arrange: source,
-              act: (b) => act(b, key),
-              check: (fresh, returned) => expectHeld(
-                fresh,
-                key,
-                allowed: [null, newBody],
-                must: newBody,
-                returned: stored(returned),
-              ),
-            );
-          });
-
-          test('onto a new key in an existing folder', () async {
-            const key = 'dir/k';
-            await forEveryCrashState(
-              level: level,
-              arrange: (b) async {
-                await source(b);
-                await b.write('dir/other', oldBody);
-              },
-              act: (b) => act(b, key),
-              check: (fresh, returned) async {
-                await expectHeld(
+            test('onto a new key in a new folder', () async {
+              const key = 'new/folder/k';
+              await forEveryCrashState(
+                level: level,
+                arrange: source,
+                act: (b) => act(b, key, newOptions),
+                check: (fresh, returned) => expectHeld(
                   fresh,
                   key,
                   allowed: [null, newBody],
                   must: newBody,
                   returned: stored(returned),
+                  metadata: metadata,
+                ),
+              );
+            });
+
+            test('onto a new key in an existing folder', () async {
+              const key = 'dir/k';
+              await forEveryCrashState(
+                level: level,
+                arrange: (b) async {
+                  await source(b);
+                  await b.write('dir/other', oldBody, oldOptions);
+                },
+                act: (b) => act(b, key, newOptions),
+                check: (fresh, returned) async {
+                  await expectHeld(
+                    fresh,
+                    key,
+                    allowed: [null, newBody],
+                    must: newBody,
+                    returned: stored(returned),
+                    metadata: metadata,
+                  );
+                  expect(await fresh.read('dir/other'), oldBody);
+                },
+              );
+            });
+
+            test('over an older object', () async {
+              const key = 'dir/k';
+              await forEveryCrashState(
+                level: level,
+                arrange: (b) async {
+                  await source(b);
+                  await b.write(key, oldBody, oldOptions);
+                },
+                act: (b) => act(b, key, newOptions),
+                check: (fresh, returned) => expectHeld(
+                  fresh,
+                  key,
+                  allowed: [oldBody, newBody],
+                  must: newBody,
+                  returned: stored(returned),
+                  metadata: metadata,
+                ),
+              );
+            });
+          });
+        }
+
+        group('delete', () {
+          test('of an existing object', () async {
+            const key = 'dir/k';
+            await forEveryCrashState(
+              level: level,
+              arrange: (b) async {
+                await b.write(key, oldBody, oldOptions);
+                await b.write('dir/other', oldBody, oldOptions);
+              },
+              act: (b) => b.delete(key),
+              check: (fresh, returned) async {
+                await expectHeld(
+                  fresh,
+                  key,
+                  allowed: [oldBody, null],
+                  must: null,
+                  returned: stored(returned),
+                  metadata: metadata,
                 );
                 expect(await fresh.read('dir/other'), oldBody);
               },
             );
           });
-
-          test('over an older object', () async {
-            const key = 'dir/k';
-            await forEveryCrashState(
-              level: level,
-              arrange: (b) async {
-                await source(b);
-                await b.write(key, oldBody);
-              },
-              act: (b) => act(b, key),
-              check: (fresh, returned) => expectHeld(
-                fresh,
-                key,
-                allowed: [oldBody, newBody],
-                must: newBody,
-                returned: stored(returned),
-              ),
-            );
-          });
         });
-      }
-
-      group('delete', () {
-        test('of an existing object', () async {
-          const key = 'dir/k';
-          await forEveryCrashState(
-            level: level,
-            arrange: (b) async {
-              await b.write(key, oldBody);
-              await b.write('dir/other', oldBody);
-            },
-            act: (b) => b.delete(key),
-            check: (fresh, returned) async {
-              await expectHeld(
-                fresh,
-                key,
-                allowed: [oldBody, null],
-                must: null,
-                returned: stored(returned),
-              );
-              expect(await fresh.read('dir/other'), oldBody);
-            },
-          );
-        });
-      });
-    });
+      }, timeout: metadata ? t(30) : null);
+    }
   }
 }

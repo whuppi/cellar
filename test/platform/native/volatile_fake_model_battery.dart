@@ -110,6 +110,120 @@ void registerVolatileFileSystemBattery() {
   }
 
   group('the barrier model', () {
+    /// Whether a crash state of [disk] holds [later] and not [earlier].
+    Future<bool> outOfOrder(
+      VolatileFileSystem disk, {
+      required String earlier,
+      required String later,
+    }) async {
+      for (final state in [...disk.crashStates(), ...disk.oneOffStates()]) {
+        if (await state.fileExists(later) && !await state.fileExists(earlier)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    test('a rename after a folder flush never survives without the one before '
+        'it, and may without that flush', () async {
+      for (final flushed in [true, false]) {
+        final disk = await _folderDisk(FlushModel.barrier);
+        await disk.createFolder('/e');
+        await disk.writeFile('/d/t1', _body);
+        await disk.writeFile('/e/t2', _body);
+        disk.settle();
+        await disk.renameOver('/d/t1', '/d/a');
+        if (flushed) {
+          await disk.flush(
+            files: const [],
+            folders: const ['/d'],
+            level: Durability.relaxed,
+          );
+        }
+        await disk.renameOver('/e/t2', '/e/b');
+        expect(
+          await outOfOrder(disk, earlier: '/d/a', later: '/e/b'),
+          !flushed,
+          reason: 'flushed: $flushed',
+        );
+      }
+    });
+
+    test('a change on another device is not ordered by the barrier, and a full '
+        'flush makes its own device durable', () async {
+      for (final full in [false, true]) {
+        final disk = await _folderDisk(FlushModel.barrier);
+        await disk.mount('/m');
+        await disk.writeFile('/d/t1', _body);
+        await disk.writeFile('/m/t2', _body);
+        disk.settle();
+        await disk.renameOver('/d/t1', '/d/a');
+        await disk.flush(
+          files: const [],
+          folders: const ['/d'],
+          level: full ? Durability.strict : Durability.relaxed,
+        );
+        await disk.renameOver('/m/t2', '/m/b');
+        expect(
+          await outOfOrder(disk, earlier: '/d/a', later: '/m/b'),
+          !full,
+          reason: 'full: $full',
+        );
+      }
+    });
+
+    test(
+      'a barrier covers a folder flushed by an earlier call, and a flush that '
+      'failed orders nothing',
+      () async {
+        for (final fails in [false, true]) {
+          final disk = await _folderDisk(FlushModel.barrier);
+          await disk.writeFile('/d/t1', _body);
+          await disk.writeFile('/d/t2', _body);
+          disk.settle();
+          await disk.renameOver('/d/t1', '/d/a');
+          if (fails) {
+            disk.throwAt(1, const FileSystemException('flush failed'));
+          }
+          final flush = disk.flush(
+            files: const [],
+            folders: const ['/d'],
+            level: Durability.relaxed,
+          );
+          if (fails) {
+            await expectLater(flush, throwsA(isA<FileSystemException>()));
+          } else {
+            await flush;
+            final process = disk.killed();
+            await process.renameOver('/d/t2', '/d/b');
+            expect(
+              await outOfOrder(process, earlier: '/d/a', later: '/d/b'),
+              isFalse,
+              reason: 'the order holds after the process is killed',
+            );
+          }
+          await disk.renameOver('/d/t2', '/d/b');
+          expect(await outOfOrder(disk, earlier: '/d/a', later: '/d/b'), fails);
+        }
+      },
+    );
+
+    test('nothing is renamed between two devices', () async {
+      final disk = await _folderDisk(FlushModel.barrier);
+      await disk.mount('/m');
+      await disk.writeFile('/d/a', _body);
+      await expectLater(
+        disk.renameOver('/d/a', '/m/a'),
+        throwsA(
+          isA<FileSystemException>().having(
+            disk.isCrossDevice,
+            'isCrossDevice',
+            isTrue,
+          ),
+        ),
+      );
+    });
+
     test('a flush at strict is a full one: names and bytes are durable, and a '
         'relaxed one leaves the names pending', () async {
       for (final level in Durability.values) {

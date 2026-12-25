@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
-    show nameOf;
+    show nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
     show formatMarkTempName;
 import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart'
@@ -19,7 +19,8 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// Removes what dead instances left: temps, metadata with no object, staged and
-/// trashed volumes, handle folders. It removes only what a lock proves dead.
+/// trashed volumes, folders that are no volume, handle folders. It removes only
+/// what a lock proves dead, or what a day proves so where there are no locks.
 final class LeftoverSweep {
   /// Made once by the backend, after the parts it works with.
   LeftoverSweep({
@@ -257,6 +258,8 @@ final class LeftoverSweep {
       if (_context.isDisposed) return;
       await _sweepVolumeSpaces(change, deletionNow, atOpen: atOpen);
       if (_context.isDisposed) return;
+      await _sweepUnmarkedVolumes(deletionNow, atOpen: atOpen);
+      if (_context.isDisposed) return;
       await _sweepHandles(change, deletionNow, atOpen: atOpen);
       if (_context.isDisposed) return;
       if (atOpen) await _sweepMarkTemps(change, deletionNow);
@@ -457,6 +460,113 @@ final class LeftoverSweep {
       }
       await _flusher.folders({folder});
     }
+  }
+
+  /// Removes the folders named as a volume that hold no marker, then the key
+  /// folders that emptied. Such a folder is one an engine made again at its old
+  /// path, or a create that a crash cut.
+  ///
+  /// The proof is the volume lock, which every create holds from its first
+  /// folder to its flush: under it a folder without a marker is no create in
+  /// flight. Only the opening asks, and it does not wait: a lock another
+  /// instance holds leaves the work to the next open. Where the system has no
+  /// file locks nothing proves it, so the folder goes only when nothing in it
+  /// changed for [lostOwnerGrace] before [deletionNow], which the sweeps of a
+  /// run are given and the opening is not.
+  Future<void> _sweepUnmarkedVolumes(
+    DateTime? deletionNow, {
+    required bool atOpen,
+  }) async {
+    if (!atOpen && _context.os.lockSupported) return;
+    try {
+      final found = await _unmarkedUnder(_paths.volumesFolder);
+      if (found.isEmpty) return;
+      await _gate.changingOrNull(
+        [CommitGate.volumeStripe],
+        wait: Duration.zero,
+        (change) async {
+          for (final wrapper in found) {
+            if (_context.isDisposed) return;
+            await _removeUnmarked(change, wrapper, deletionNow);
+          }
+        },
+      );
+    } on FileSystemException {
+      // The lock is held, or a folder cannot be read: left for the next open.
+    }
+  }
+
+  /// The folders named as a volume under [folder] that hold no marker. A folder
+  /// named as a volume is never entered.
+  Future<List<String>> _unmarkedUnder(String folder) async {
+    if (!await _context.os.folderExists(folder)) return const [];
+    final folders = [
+      await for (final entry in _context.os.listFolder(
+        folder,
+        recursive: false,
+      ))
+        if (!entry.isFile) entry.path,
+    ];
+    final found = <String>[];
+    for (final path in folders) {
+      if (!StorePaths.isVolumeWrapperName(nameOf(path))) {
+        found.addAll(await _unmarkedUnder(path));
+      } else if (!await _context.os.fileExists(
+        StorePaths.volumeMarkerOf(path),
+      )) {
+        found.add(path);
+      }
+    }
+    return found;
+  }
+
+  /// Removes [wrapper] when it still holds no marker, and the key folders above
+  /// it that emptied. The caller holds the volume lock.
+  Future<void> _removeUnmarked(
+    MayChange change,
+    String wrapper,
+    DateTime? deletionNow,
+  ) async {
+    try {
+      // Asked here, since a system without locks is known by the first lock.
+      if (!_context.os.lockSupported) {
+        if (deletionNow == null) return;
+        final changed = await _lastChangeIn(wrapper);
+        if (changed == null ||
+            !changed.add(lostOwnerGrace).isBefore(deletionNow)) {
+          return;
+        }
+      }
+      if (await _context.os.fileExists(StorePaths.volumeMarkerOf(wrapper))) {
+        return;
+      }
+      await change.os.deleteFolder(wrapper, recursive: true);
+    } on FileSystemException {
+      // An engine holds a file open in it: left for a later open.
+      return;
+    }
+    var folder = parentOf(wrapper);
+    while (folder.length > _paths.volumesFolder.length) {
+      try {
+        await change.os.deleteFolder(folder, recursive: false);
+      } on FileSystemException {
+        break;
+      }
+      folder = parentOf(folder);
+    }
+    await _flusher.folders({folder});
+  }
+
+  /// The latest modification time of [folder] and of everything in it, or null
+  /// when it is gone.
+  Future<DateTime?> _lastChangeIn(String folder) async {
+    var last = await _timeOf(folder);
+    if (last == null) return null;
+    await for (final entry in _context.os.listFolder(folder, recursive: true)) {
+      final time = await _timeOf(entry.path);
+      if (time != null && time.isAfter(last!)) last = time;
+    }
+    return last;
   }
 
   /// Whether the staging folder at [path] belongs to an instance proven gone.

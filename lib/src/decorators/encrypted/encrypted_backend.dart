@@ -114,7 +114,8 @@ final class EncryptedBackend
   ///
   /// Throws [ArgumentError] for a [plaintextMaterializer] whose
   /// `capabilities.materializer` is null: a decrypted handle is made by the
-  /// store, so the store must be able to hand one out.
+  /// store, so the store must be able to hand one out. Throws one as well for an
+  /// `encryptor` whose `headerSize` or `chunkMacSize` is not above 0.
   EncryptedBackend({
     required this._inner,
     required this._encryptor,
@@ -124,7 +125,16 @@ final class EncryptedBackend
   }) : _plaintextStore = plaintextMaterializer,
        _plaintextMaterializer = _materializerOfPlaintextStore(
          plaintextMaterializer,
-       );
+       ) {
+    for (final (name, size) in [
+      ('headerSize', _encryptor.headerSize),
+      ('chunkMacSize', _encryptor.chunkMacSize),
+    ]) {
+      if (size < 1) {
+        throw ArgumentError.value(size, 'encryptor.$name', 'must be above 0');
+      }
+    }
+  }
 
   late final EncryptedOpening _opening = EncryptedOpening(
     inner: _inner,

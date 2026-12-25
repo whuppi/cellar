@@ -17,6 +17,8 @@ void myNotice(String message) {}
 String get key => 'photos/a';
 int get limit => 1024;
 DateTime get modified => DateTime.now();
+Uint8List myHeader(int plaintextSize) => Uint8List(32);
+Uint8List mySeal(Uint8List chunk, Object key, int chunkIndex) => chunk;
 Uint8List myDecrypt(
   Uint8List chunkWithMac,
   Object key,

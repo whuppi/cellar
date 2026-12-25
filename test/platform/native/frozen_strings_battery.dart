@@ -7,6 +7,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/format/sidecar.dart'
     show sidecarMarkField, sidecarMarkVersion;
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
@@ -243,6 +244,15 @@ void registerFrozenStringsTests() {
       await cellar.write('note', Uint8List.fromList([1]));
 
       expect(File('${dir.path}/frozen_app/main/note').existsSync(), isTrue);
+    });
+  });
+
+  group('frozen: the names inside a volume folder', () {
+    test('the marker and the folder of the engine', () {
+      const wrapper = '/s/.cellar/volumes/k/.v0123456789abcdef';
+      expect(StorePaths.isVolumeWrapperName('.v0123456789abcdef'), isTrue);
+      expect(StorePaths.volumeMarkerOf(wrapper), '$wrapper/made');
+      expect(StorePaths.volumeDataOf(wrapper), '$wrapper/data');
     });
   });
 
