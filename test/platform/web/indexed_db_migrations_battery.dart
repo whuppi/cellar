@@ -2696,16 +2696,81 @@ void runIndexedDbMigrationsBattery() {
       expect(notices.single, contains('0 were moved; 3 could not be moved'));
     }, timeout: t(30));
 
-    test('an object a reader holds is passed by without a notice', () async {
-      var hold = <Future<void> Function()>[];
-      final (_, notices) = await drained(
-        'held',
-        before: (name) async => hold = await _holdLeases(name, ['a', 'b', 'c']),
-      );
-      for (final release in hold) {
-        await release();
+    const passedBy =
+        '1 were being read and stay in the older layout until a later open';
+
+    /// Opens a store of [keys] with a read of `k` that holds its object until
+    /// the drain has ended, then answers the notices of that open. The read
+    /// ends with the whole old bytes, `k` still reads after it, and a reopen
+    /// with no reader moves it.
+    Future<List<String>> readThrough(String label, List<String> keys) async {
+      final name = _name('p22_passed_$label');
+      await makeOldStore(name);
+      for (final key in keys) {
+        await _plantChunked(name, key, _bytesOf('old bytes of $key'));
       }
-      expect(notices, isEmpty);
+      final drainGo = Completer<void>();
+      debugBeforeDrain = () => drainGo.future;
+      final readHolds = Completer<void>();
+      final readGo = Completer<void>();
+      debugOldLeaseHeld = (key) async {
+        if (key != 'k' || readHolds.isCompleted) return;
+        readHolds.complete();
+        await readGo.future;
+      };
+      final notices = <String>[];
+      final backend = IndexedDbBackend(
+        databaseName: name,
+        onNotice: notices.add,
+      );
+      try {
+        final reading = backend.read('k');
+        await readHolds.future.boundedStep(_bound, 'the read holds k');
+        drainGo.complete();
+        await indexedDbBackendSettled(backend);
+        readGo.complete();
+        expect(await reading, _bytesOf('old bytes of k'));
+        expect(await rawStringKeys(name, 'files'), [
+          'k__g0__c0',
+          'k__manifest',
+        ]);
+        expect(await backend.read('k'), _bytesOf('old bytes of k'));
+      } finally {
+        if (!drainGo.isCompleted) drainGo.complete();
+        if (!readGo.isCompleted) readGo.complete();
+        await backend.dispose();
+      }
+      debugBeforeDrain = null;
+      debugOldLeaseHeld = null;
+      final again = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await again.exists('__probe__'), isFalse);
+        await waitForOldStoreDrained(name, again);
+        expect(await again.read('k'), _bytesOf('old bytes of k'));
+      } finally {
+        await again.dispose();
+      }
+      return notices;
+    }
+
+    test('an object that a reader holds is counted as being read', () async {
+      final notices = await readThrough('three', ['a', 'k', 'z']);
+      expect(notices.single, endsWith('2 were moved; $passedBy'));
+    }, timeout: t(30));
+
+    test('an object that a reader holds is told of when it is the only old '
+        'one', () async {
+      final notices = await readThrough('alone', ['k']);
+      expect(notices.single, endsWith(passedBy));
+      expect(notices.single, isNot(contains('were moved')));
+    }, timeout: t(30));
+
+    test('with nothing passed by, the notice says what moved and no '
+        'more', () async {
+      final (_, notices) = await drained('plain');
+      expect(notices, [
+        'this store held objects in an older layout; 3 were moved',
+      ]);
     }, timeout: t(30));
   });
 
