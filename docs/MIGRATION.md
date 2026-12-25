@@ -208,6 +208,8 @@ Future<Uint8List> decryptChunk(
 
 An encryptor that does not mark the last chunk cannot find every cut. A person can cut an object and write the smaller size into its header, and then the two agree. That is why the interface asks for the mark, and why the check fails without it.
 
+No encryptor of 1.0.0 could mark the last chunk. So for your old objects, cellar compares the stored length with the size that the header or the metadata names. An object that lost its end throws `CorruptedObjectError` when you read, copy or move it.
+
 If the format of your 1.0.0 encryptor does not do this, give the new format other first bytes in its header, with the same `headerSize`:
 
 - `isEncrypted` and `parseHeader` accept both formats.
