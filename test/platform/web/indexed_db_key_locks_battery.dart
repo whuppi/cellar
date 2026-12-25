@@ -73,7 +73,7 @@ void registerIndexedDbKeyLocksTests() {
     Future<KeyLocksStack> freshStack() async {
       final databaseName = 'cellar_keylocks_${_databases++}';
       await ensureStoreSchema(databaseName);
-      return (
+      return KeyLocksStack(
         backend: IndexedDbBackend(databaseName: databaseName),
         openSecond: () async => IndexedDbBackend(databaseName: databaseName),
       );

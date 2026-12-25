@@ -13,17 +13,21 @@ import 'package:cellar/src/testing/kit/suite.dart';
 
 /// A stack built for [ConditionsConformance], with what the suite cannot
 /// reach through the contract.
-typedef ConditionsStack = ({
-  StorageBackend stack,
+final class ConditionsStack {
+  /// A stack for [ConditionsConformance]: [stack] is the backend under test.
+  const ConditionsStack({required this.stack, this.files, this.dispose});
+
+  /// The backend under test.
+  final StorageBackend stack;
 
   /// Every file the stack keeps in its store, or null when it has no files to
   /// look at. A failed condition must leave the same files as before it.
-  Future<List<String>> Function()? files,
+  final Future<List<String>> Function()? files;
 
   /// Disposes what the stack constructed, or null when disposing the stack is
   /// enough.
-  Future<void> Function()? dispose,
-});
+  final Future<void> Function()? dispose;
+}
 
 /// Conditional changes (`ifAbsent`, `ifMatch`) and the etags they rest on,
 /// over a stack built by [create].

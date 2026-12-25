@@ -300,23 +300,27 @@ void registerNativeBatteries() {
   });
   runConditionsBattery(
     'InMemoryBackend',
-    () => (stack: InMemoryBackend(), files: null, dispose: null),
+    () => ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'InMemoryBackend without conditions',
-    () =>
-        (stack: InMemoryBackend(conditions: false), files: null, dispose: null),
+    () => ConditionsStack(
+      stack: InMemoryBackend(conditions: false),
+      files: null,
+      dispose: null,
+    ),
     conditions: false,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore',
-    () => (stack: partStoreBackend(), files: null, dispose: null),
+    () =>
+        ConditionsStack(stack: partStoreBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore without conditions',
-    () => (
+    () => ConditionsStack(
       stack: partStoreBackend(conditions: false),
       files: null,
       dispose: null,
@@ -325,7 +329,7 @@ void registerNativeBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory',
-    () => (
+    () => ConditionsStack(
       stack: EncryptedBackend(
         inner: InMemoryBackend(),
         encryptor: FakeEncryptor(),
@@ -338,7 +342,7 @@ void registerNativeBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory without conditions',
-    () => (
+    () => ConditionsStack(
       stack: EncryptedBackend(
         inner: InMemoryBackend(conditions: false),
         encryptor: FakeEncryptor(),

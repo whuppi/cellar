@@ -45,7 +45,15 @@
 /// A check that is about something the backend does not offer, a mover or a
 /// file handle, completes with `CheckOutcome.notApplicable` and counts as
 /// passed in a report.
+///
+/// The suites check one live backend. They prove nothing about what survives a
+/// restart, a crash or a second process. A later minor may add checks to a
+/// suite; a backend that passed may then fail until it keeps the new promise.
 library;
+
+import 'backend.dart' show PartStoreBackend;
+import 'cellar.dart' show Cellar, Lifecycle;
+import 'src/testing/fakes/memory_part_store.dart' show MemoryPartStore;
 
 export 'src/testing/conditions/conditions_conformance.dart'
     show ConditionsConformance, ConditionsStack;
@@ -61,3 +69,13 @@ export 'src/testing/same_key/same_key_conformance.dart'
     show SameKeyConformance, SameKeyStack;
 export 'src/testing/storage_backend/storage_backend_conformance.dart'
     show StorageBackendConformance;
+
+/// A cellar with one bucket `main` over `PartStoreBackend(MemoryPartStore())`,
+/// for tests. The caller opens and disposes it.
+Cellar memoryCellar({Map<String, Lifecycle>? lifecycles, String? keyPrefix}) =>
+    Cellar.withBackends(
+      {'main': PartStoreBackend(store: MemoryPartStore())},
+      defaultBucket: 'main',
+      keyPrefix: keyPrefix,
+      lifecycles: lifecycles,
+    );

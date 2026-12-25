@@ -18,10 +18,24 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// or a lock the process holds for all its isolates, which a second instance
 /// in the same isolate cannot tell apart from its own. A store shared only
 /// inside one isolate may return a second backend of that isolate.
-typedef KeyLocksStack = ({
-  StorageBackend backend,
-  Future<StorageBackend> Function() openSecond,
-});
+final class KeyLocksStack {
+  /// A stack for [KeyLocksConformance]: [backend] over an empty store, and
+  /// [openSecond], which opens a second instance of that same store.
+  ///
+  /// `openSecond` must return an instance that lives in another isolate or
+  /// process when the store is shared between them: that is the only case that
+  /// finds a lock which belongs to one isolate, such as a mutex in the backend,
+  /// or a lock the process holds for all its isolates, which a second instance
+  /// in the same isolate cannot tell apart from its own. A store shared only
+  /// inside one isolate may return a second backend of that isolate.
+  const KeyLocksStack({required this.backend, required this.openSecond});
+
+  /// The backend under test.
+  final StorageBackend backend;
+
+  /// Opens a second instance of the store [backend] is over.
+  final Future<StorageBackend> Function() openSecond;
+}
 
 /// The key locks a backend offers in `capabilities.keyLocks`, over a stack
 /// built by [create].

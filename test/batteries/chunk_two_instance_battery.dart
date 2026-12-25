@@ -7,6 +7,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
     show debugAfterMoveWrite, debugBeforeMoveWrite;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/testing.dart' show KeyLocksStack;
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
@@ -512,7 +513,7 @@ void runChunkMemoryLockBatteries() {
 
   runKeyLocksBattery('MemoryKeyLocks', () {
     final table = MemoryKeyLocks();
-    return (
+    return KeyLocksStack(
       backend: InMemoryBackend(keyLocks: table),
       openSecond: () async => InMemoryBackend(keyLocks: table),
     );

@@ -18,7 +18,7 @@ final class MapBackend with DisposeGuard implements StorageBackend {
   String get disposeLabel => 'MapBackend';
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,
