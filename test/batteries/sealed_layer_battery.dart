@@ -513,40 +513,62 @@ void runSealedLayerBattery(
       expect(await store.walk('').isEmpty, isTrue);
     });
 
-    test('a cellar with no encryption never serves a sealed '
-        'object', () async {
+    /// What a cellar opens the bucket on when it has no encryption, or none for
+    /// this bucket.
+    Future<StorageBackend> locked({bool sealsOthers = false}) =>
+        LockedBackend.over(
+          store,
+          bucket: 'photos',
+          onNotice: null,
+          sealsOthers: sealsOthers,
+        );
+
+    test('a cellar with no encryption never serves a sealed object of a marked '
+        'store, nor of a bucket of mode none; an unmarked store is read as it '
+        'is', () async {
       await layer(EncryptionMode.required).write('a', _bytes(10));
-      final marked = await LockedBackend.over(
-        store,
-        bucket: 'photos',
-        onNotice: null,
-      );
+      final marked = await locked();
       await store.delete(encryptedStateKey);
-      final unmarked = await LockedBackend.over(
-        store,
-        bucket: 'photos',
-        onNotice: null,
-      );
+      final modeNone = await locked(sealsOthers: true);
       await store.write(
         'own',
         _bytes(3),
         const WriteOptions(metadata: {'encrypted': 'true'}),
       );
-      for (final locked in [marked, unmarked]) {
+      for (final guard in [marked, modeNone]) {
         for (final read in [
-          () => locked.read('a'),
-          () => locked.readStream('a').drain<void>(),
-          () => locked.readRange('a', start: 0, length: 1),
-          () => locked.copy('a', 'b'),
-          () async => locked.capabilities.mover!.move('a', 'b'),
-        ].take(locked.capabilities.mover == null ? 4 : 5)) {
+          () => guard.read('a'),
+          () => guard.readStream('a').drain<void>(),
+          () => guard.readRange('a', start: 0, length: 1),
+          () => guard.copy('a', 'b'),
+          if (guard.capabilities.mover case final mover?)
+            () => mover.move('a', 'b'),
+        ]) {
           await expectLater(read(), throwsA(isA<EncryptionKeyMissingError>()));
         }
-        expect((await locked.head('a'))!.encrypted, isTrue);
-        await locked.replaceMetadata('a', metadata: {'title': 'new'});
+        expect((await guard.head('a'))!.encrypted, isTrue);
+        await guard.replaceMetadata('a', metadata: {'title': 'new'});
       }
-      expect(await unmarked.read('own'), _bytes(3));
+      expect(await modeNone.read('own'), _bytes(3));
       expect(await layer(EncryptionMode.required).read('a'), _bytes(10));
+
+      // Without the mark nothing at store level says that an object may be
+      // sealed, and the application that never encrypted pays for no look.
+      await store.delete(encryptedStateKey);
+      expect(await locked(), same(store));
+    });
+
+    test('the encrypted objects of an old store are read as they are stored '
+        'until a cellar with encryption has opened it', () async {
+      final body = await plantOld('a', _bytes(30));
+      final before = await locked();
+      expect(before, same(store));
+      expect(await before.read('a'), body);
+      await layer(EncryptionMode.required, legacy: _legacy).exists('a');
+      await expectLater(
+        (await locked()).read('a'),
+        throwsA(isA<EncryptionKeyMissingError>()),
+      );
     });
 
     test('a shared handle: a locked key lets no caller join', () async {
