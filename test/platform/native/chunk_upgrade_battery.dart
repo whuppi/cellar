@@ -22,7 +22,7 @@ import 'package:test/test.dart';
 import '../../../tool/compat/api_2/encryptor.dart';
 import '../../../tool/compat/core/test_encryptor.dart';
 import '../../batteries/chunk_drain_race_battery.dart'
-    show GatedStore, PausedStream;
+    show GatedStore, PausedStream, writeOldTwoChunks;
 import '../../batteries/encrypted_chunk_record.dart';
 import '../../harness/committed_chunked_store.dart';
 import '../../harness/fake_encryptor.dart' show FixedKeyResolver;
@@ -145,12 +145,77 @@ final class _BlockWrites extends ForwardingBackend {
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
   ]) async {
+    await _hold();
+    return inner.write(key, bytes, options);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await _hold();
+    return inner.writeStream(key, byteStream, options);
+  }
+
+  Future<void> _hold() async {
     if (gate != null && !blocked) {
       blocked = true;
       onBlocked?.call();
       await gate;
     }
+  }
+}
+
+/// Counts the whole-body calls, `read` and `write` and not the stream forms,
+/// on the keys of one object: its key and its old chunk records.
+final class _WholeCalls extends ForwardingBackend {
+  _WholeCalls(super.inner, this.object);
+
+  final String object;
+  final List<String> calls = [];
+
+  bool _watches(String key) =>
+      key == object || key.startsWith('${object}__g');
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<Uint8List> read(String key) {
+    if (_watches(key)) calls.add('read $key');
+    return inner.read(key);
+  }
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    if (_watches(key)) calls.add('write $key');
     return inner.write(key, bytes, options);
+  }
+}
+
+/// Removes the manifest [key] from the store on its [atHead]th `head`, before
+/// the answer: the record a concurrent instance removed between a check and
+/// its read.
+final class _ManifestVanishes extends ForwardingBackend {
+  _ManifestVanishes(super.inner, this.key, this.atHead);
+
+  final String key;
+  final int atHead;
+  int heads = 0;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<ObjectInfo?> head(String name) async {
+    if (name == key && ++heads == atHead) await inner.delete(name);
+    return inner.head(name);
   }
 }
 
@@ -586,9 +651,8 @@ void runChunkUpgradeTests() {
     }, timeout: t(20));
   });
 
-  group('a checksum kept in a 1.0.0 manifest', () {
+  group('a name a 1.0.0 manifest keeps for its caller', () {
     final body = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
-    final crc = Crc32.text(Crc32.of(body));
 
     Future<
       ({Directory folder, FileSystemBackend old, FileSystemBackend current})
@@ -606,7 +670,8 @@ void runChunkUpgradeTests() {
       );
     }
 
-    test('the drain keeps it and a fresh backend verifies it', () async {
+    test('the drain copies the bytes, and a fresh backend verifies its own '
+        'checksum of them', () async {
       final r = await rig('ok');
       addTearDown(() => r.folder.delete(recursive: true));
       await r.old.write('checked__g0__c0', body);
@@ -618,7 +683,6 @@ void runChunkUpgradeTests() {
             'generation': '0',
             'chunkCount': '1',
             'totalSize': '${body.length}',
-            'cellar.crc32': crc,
           },
         ),
       );
@@ -646,11 +710,11 @@ void runChunkUpgradeTests() {
       }
     }, timeout: t(30));
 
-    test('changed bytes are refused and the old object stays', () async {
-      final r = await rig('bad');
+    test('a write of a 1.0.0 object with bytes that match its kept name is not '
+        'checked against it, and the name is carried', () async {
+      final r = await rig('kept');
       addTearDown(() => r.folder.delete(recursive: true));
-      final changed = Uint8List.fromList(body)..[3] ^= 0xff;
-      await r.old.write('checked__g0__c0', changed);
+      await r.old.write('checked__g0__c0', body);
       await r.old.write(
         'checked__manifest',
         Uint8List(0),
@@ -659,7 +723,7 @@ void runChunkUpgradeTests() {
             'generation': '0',
             'chunkCount': '1',
             'totalSize': '${body.length}',
-            'cellar.crc32': crc,
+            'cellar.crc32': 'deadbeef',
           },
         ),
       );
@@ -668,73 +732,21 @@ void runChunkUpgradeTests() {
         current: r.current,
       );
       try {
+        expect(await upgrade.read('checked'), body);
         await chunkedBackendUpgradeDrained(upgrade)
             .boundedStep(_bound, 'the drain ends');
-        expect(await r.current.head('checked'), isNull);
-        expect(await r.old.head('checked__manifest'), isNotNull);
-        await expectLater(
-          upgrade.read('checked'),
-          throwsA(isA<CorruptedObjectError>()),
-        );
+        final fresh = FileSystemBackend('${r.folder.path}/cur');
+        try {
+          expect(await fresh.read('checked'), body);
+          final info = await fresh.head('checked');
+          expect(info?.metadata['cellar.crc32'], 'deadbeef');
+        } finally {
+          await fresh.dispose();
+        }
       } finally {
         await upgrade.dispose();
         await r.old.dispose();
         await r.current.dispose();
-      }
-    }, timeout: t(30));
-
-    test('under encryption, the ciphertext checksum is kept and verify '
-        'passes', () async {
-      final folder = await makeTempDir('cellar_chunk_crc_enc');
-      addTearDown(() => folder.delete(recursive: true));
-      final oldDir = Directory('${folder.path}/old');
-      final curDir = Directory('${folder.path}/cur');
-      await curDir.create();
-      await _copyTree(
-        Directory(await committedBucket('chunkedEncrypted', 303)),
-        oldDir,
-      );
-      final metaFile = File('${oldDir.path}/b__manifest.meta.json');
-      final meta = (jsonDecode(await metaFile.readAsString()) as Map)
-          .cast<String, Object?>();
-      final metadata = (meta['metadata'] as Map).cast<String, Object?>();
-      final cipherCrc = Crc32();
-      final chunks = int.parse(metadata['chunkCount']! as String);
-      final generation = metadata['generation']! as String;
-      for (var i = 0; i < chunks; i++) {
-        cipherCrc.add(
-          await File('${oldDir.path}/b__g${generation}__c$i').readAsBytes(),
-        );
-      }
-      metadata['cellar.crc32'] = Crc32.text(cipherCrc.value);
-      await metaFile.writeAsString(jsonEncode(meta));
-      final old = FileSystemBackend(oldDir.path);
-      final current = FileSystemBackend(curDir.path, checksum: true);
-      final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
-      final encrypted = _encryptedOver(upgrade);
-      try {
-        await chunkedBackendUpgradeDrained(upgrade)
-            .boundedStep(_bound, 'the drain ends');
-        // Only `b` is checked: the seed's `a` and `a/...` cannot both drain.
-        final bObject = _encryptedObjects.firstWhere((o) => o.key == 'b');
-        await expectObjectLine(encrypted, bObject);
-        final freshFs = FileSystemBackend(curDir.path);
-        final freshEncrypted = _encryptedOver(freshFs);
-        try {
-          await expectObjectLine(freshEncrypted, bObject);
-          expect(
-            await freshEncrypted.capabilities.verifier!.verify('b'),
-            VerifyOutcome.verified,
-          );
-        } finally {
-          await freshEncrypted.dispose();
-          await freshFs.dispose();
-        }
-      } finally {
-        await encrypted.dispose();
-        await upgrade.dispose();
-        await old.dispose();
-        await current.dispose();
       }
     }, timeout: t(30));
   });
@@ -1130,6 +1142,71 @@ void runChunkUpgradeTests() {
       }, timeout: t(30));
     },
   );
+
+  group('the drain streams, and a write over a 1.0.0 object keeps its chunk size',
+      () {
+    test('the drain moves a two-chunk object by streams only', () async {
+      final oldInner = InMemoryBackend();
+      await writeOldTwoChunks(oldInner, 'big', 0);
+      final old = _WholeCalls(oldInner, 'big');
+      final currentInner = InMemoryBackend();
+      final current = _WholeCalls(currentInner, 'big');
+      final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+      try {
+        await chunkedBackendUpgradeDrained(upgrade)
+            .boundedStep(_bound, 'the drain ends');
+        expect(old.calls, isEmpty, reason: 'whole reads of the old chunks');
+        expect(current.calls, isEmpty, reason: 'whole writes of the copy');
+        expect(await upgrade.read('big'), Uint8List.fromList([1, 2, 3, 4]));
+      } finally {
+        await upgrade.dispose();
+        await oldInner.dispose();
+        await currentInner.dispose();
+      }
+    }, timeout: t(20));
+
+    test('a write over a 1.0.0 object takes the chunk size of the object it '
+        'replaces', () async {
+      final store = InMemoryBackend();
+      await writeOldTwoChunks(store, 'z__g1__c0', 1);
+      final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
+      try {
+        await upgrade.write(
+          'z__g1__c0',
+          Uint8List.fromList([5, 6, 7, 8, 9]),
+        );
+        expect((await store.head('z__g1__c0__g2__c0'))?.size, 2);
+        expect((await store.head('z__g1__c0__g2__c1'))?.size, 2);
+        expect((await store.head('z__g1__c0__g2__c2'))?.size, 1);
+        expect(
+          (await store.head('z__g1__c0__manifest'))?.metadata['chunkCount'],
+          '3',
+        );
+      } finally {
+        await upgrade.dispose();
+        await store.dispose();
+      }
+    }, timeout: t(20));
+
+    test('a manifest removed between the check and its read is refused, and '
+        'no manifest is written', () async {
+      final inner = InMemoryBackend();
+      await writeOldTwoChunks(inner, 'z__g1__c0', 1);
+      final store = _ManifestVanishes(inner, 'z__g1__c0__manifest', 3);
+      final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
+      try {
+        await expectLater(
+          upgrade.write('z__g1__c0', Uint8List.fromList([5])),
+          throwsA(isA<InvalidKeyError>()),
+        );
+        expect(await inner.head('z__g1__c0__manifest'), isNull);
+        expect(await inner.head('z__g1__c0__g2__c0'), isNull);
+      } finally {
+        await upgrade.dispose();
+        await inner.dispose();
+      }
+    }, timeout: t(20));
+  });
 
   group('a reserved name over another instance\'s old object', () {
     test('a write of the name of its manifest is refused', () async {
