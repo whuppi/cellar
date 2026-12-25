@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show Cellar;
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show MetadataRewritingMover;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
@@ -481,8 +483,9 @@ void runEncryptedBattery() {
       final raw = _RunsBeforeDelete(
         () => writer.write('a', Uint8List.fromList([7, 7, 7])),
       );
-      writer = encryptedOver(raw);
-      final enc = encryptedOver(raw);
+      final store = _Moves(raw, rewrites: false);
+      writer = encryptedOver(store);
+      final enc = encryptedOver(store);
       await enc.write('a', Uint8List.fromList([1, 2, 3]));
 
       await expectLater(
@@ -1750,17 +1753,21 @@ void runEncryptedBattery() {
       expect((await enc.head('src'))!.metadata, {'m': '2'});
     });
 
-    test('stays in a move that keeps the encrypted bytes', () async {
-      // A store whose own move writes the record of the new place.
-      final inner = PartStoreBackend(store: MemoryPartStore());
-      final enc = await seeded(inner);
-      final body = await inner.read('src');
-      await enc.capabilities.mover!.move('src', 'dst');
-      expect(await inner.read('dst'), body);
-      expect((await inner.head('dst'))!.metadata, containsPair(later, 'x'));
-      expect((await enc.head('dst'))!.metadata, {'m': '1'});
-      expect(await enc.read('dst'), seqBytes(20));
-    });
+    for (final (name, create) in <(String, StorageBackend Function())>[
+      ('InMemoryBackend', InMemoryBackend.new),
+      ('PartStoreBackend', () => PartStoreBackend(store: MemoryPartStore())),
+    ]) {
+      test('stays in a move that keeps the encrypted bytes: $name', () async {
+        final inner = create();
+        final enc = await seeded(inner);
+        final body = await inner.read('src');
+        await enc.capabilities.mover!.move('src', 'dst');
+        expect(await inner.read('dst'), body);
+        expect((await inner.head('dst'))!.metadata, containsPair(later, 'x'));
+        expect((await enc.head('dst'))!.metadata, {'m': '1'});
+        expect(await enc.read('dst'), seqBytes(20));
+      });
+    }
 
     test('goes in a copy', () async {
       final inner = InMemoryBackend();
@@ -2549,20 +2556,24 @@ void runEncryptedBattery() {
 
     group('move key-resolution matrix', () {
       // A plain object is the inner store's own move. An encrypted one gets a
-      // grant for its new place, so it needs the key of both. This store's move
-      // cannot write another record, so there the layer writes the destination
-      // and then deletes the source; a store whose move can is in
-      // sealed_transfers_battery.
+      // grant for its new place, so it needs the key of both. A store whose move
+      // can write another record moves it so. For any other, the layer writes
+      // the destination and then deletes the source.
+      const stores = {
+        'a store whose move can write another record': true,
+        'a store that can only move': false,
+      };
       final plain = Uint8List.fromList(
         List<int>.generate(300, (i) => i & 0xFF),
       );
       late CountingMemory counting;
 
       /// The layer over [counting], which holds `src`, with no key at
-      /// [missing].
+      /// [missing]. [rewrites] says what the store's mover can.
       Future<EncryptedBackend> seeded({
         Set<String> missing = const {},
         bool encrypt = true,
+        bool rewrites = true,
       }) async {
         counting = CountingMemory();
         await encryptedOver(counting).write(
@@ -2576,7 +2587,7 @@ void runEncryptedBattery() {
         );
         counting.calls.clear();
         return encryptedOver(
-          counting,
+          _Moves(counting, rewrites: rewrites),
           encryption: testEncryption(
             wrappingKeys: TestWrappingKeys()..missing.addAll(missing),
           ),
@@ -2589,18 +2600,43 @@ void runEncryptedBattery() {
         expect(over.capabilities.mover, isNull);
       });
 
-      test('an object that is not encrypted is renamed in the inner '
-          'backend', () async {
-        final backend = await seeded(missing: {'src', 'dst'}, encrypt: false);
-        await backend.capabilities.mover!.move('src', 'dst');
-        expect(counting.calls, ['move']);
-        expect(await backend.read('dst'), plain);
-        final info = (await backend.head('dst'))!;
-        expect(info.encrypted, isFalse);
-        expect(info.contentType, 'c/t');
-        expect(info.metadata, {'m': '1'});
-        expect(await backend.exists('src'), isFalse);
-      });
+      for (final MapEntry(key: store, value: rewrites) in stores.entries) {
+        test('an object that is not encrypted is renamed in the inner backend: '
+            '$store', () async {
+          final backend = await seeded(
+            missing: {'src', 'dst'},
+            encrypt: false,
+            rewrites: rewrites,
+          );
+          await backend.capabilities.mover!.move('src', 'dst');
+          expect(counting.calls, ['move']);
+          expect(await backend.read('dst'), plain);
+          final info = (await backend.head('dst'))!;
+          expect(info.encrypted, isFalse);
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('src'), isFalse);
+        });
+
+        test(
+          'an encrypted object moves with its stored bytes, and reads at its '
+          'new place: $store',
+          () async {
+            final backend = await seeded(rewrites: rewrites);
+            final cipher = await counting.read('src');
+            await backend.capabilities.mover!.move('src', 'dst');
+            expect(counting.calls, rewrites ? ['move'] : ['delete']);
+            expect(await counting.read('dst'), cipher);
+            expect(await backend.read('dst'), plain);
+            final info = (await backend.head('dst'))!;
+            expect(info.encrypted, isTrue);
+            expect(info.size, plain.length);
+            expect(info.contentType, 'c/t');
+            expect(info.metadata, {'m': '1'});
+            expect(await backend.exists('src'), isFalse);
+          },
+        );
+      }
 
       test('neither side resolves: throws, and nothing is moved', () async {
         final backend = await seeded(missing: {'src', 'dst'});
@@ -2616,17 +2652,20 @@ void runEncryptedBattery() {
         expect(await counting.read('src'), cipher);
       });
 
-      test('an encrypted object: the move keeps the age stamp, and a copy '
-          'carries none', () async {
-        final backend = await seeded();
-        final stamp = DateTime.utc(2026, 1, 2, 3, 4, 5, 6, 7);
-        counting.setAgedFrom('src', stamp);
-        await backend.copy('src', 'copied');
-        expect((await backend.head('copied'))!.agedFrom, isNull);
-        await backend.capabilities.mover!.move('src', 'dst');
-        expect(counting.calls, isNot(contains('move')));
-        expect((await backend.head('dst'))!.agedFrom, stamp);
-      });
+      for (final MapEntry(key: store, value: rewrites) in stores.entries) {
+        test('an encrypted object: the move keeps the age stamp, and a copy '
+            'carries none: $store', () async {
+          final backend = await seeded(rewrites: rewrites);
+          final stamp = DateTime.utc(2026, 1, 2, 3, 4, 5, 6, 7);
+          counting.setAgedFrom('src', stamp);
+          await backend.copy('src', 'copied');
+          expect((await backend.head('copied'))!.agedFrom, isNull);
+          expect(counting.calls, isEmpty);
+          await backend.capabilities.mover!.move('src', 'dst');
+          expect(counting.calls, rewrites ? ['move'] : ['delete']);
+          expect((await backend.head('dst'))!.agedFrom, stamp);
+        });
+      }
 
       // Every move keeps the age, and none reads a head more than the layer
       // needs, whether the object has a stamp or not: one to pick how it moves,
@@ -2636,21 +2675,26 @@ void runEncryptedBattery() {
       // that `readStream` makes around the first bytes.
       group('through a cellar', () {
         final written = DateTime.utc(2020, 1, 1);
-        for (final (name, heads) in [
-          ('a plain object', 1),
-          ('an encrypted object', 2),
-          ('an object of 1.0.0', 5),
+        for (final (name, rewrites, heads) in [
+          ('a plain object', true, 1),
+          ('a plain object', false, 1),
+          ('an encrypted object', true, 1),
+          ('an encrypted object', false, 2),
+          ('an object of 1.0.0', true, 5),
+          ('an object of 1.0.0', false, 5),
         ]) {
           for (final stamped in [true, false]) {
             for (final trusted in [false, true]) {
               test('$name, ${stamped ? 'a stamp' : 'no stamp'}, '
-                  '${trusted ? 'a trustedNow' : 'no trustedNow'}', () async {
+                  '${trusted ? 'a trustedNow' : 'no trustedNow'}, a store that '
+                  '${rewrites ? 'can write another record' : 'can only '
+                            'move'}', () async {
                 final store = CountingMemory();
                 if (name == 'an object of 1.0.0') {
                   await _plant(store, 'src', plain);
                 }
                 final cellar = Cellar.withBackends(
-                  {'main': _reading(store)},
+                  {'main': _reading(_Moves(store, rewrites: rewrites))},
                   defaultBucket: 'main',
                   trustedNow: trusted
                       ? () async => DateTime.utc(2030, 1, 1)
@@ -2726,28 +2770,38 @@ void runEncryptedBattery() {
         expect(await counting.exists('dst'), isFalse);
       });
 
-      test('a write that another writer makes on the source, replaced by a '
-          'plain object as the move starts, is never deleted', () async {
-        final replaced = Uint8List.fromList([1, 2, 3]);
-        final newer = Uint8List.fromList([4, 5, 6]);
-        await seeded();
-        // The store as another process changes it, outside this layer: a plain
-        // object lands after the move read the source's record, and a newer one
-        // right after the inner move took that. The inner move is one step, so
-        // the move ends well, and what lands after it stays.
-        final backend = encryptedOver(
-          _MoveThen(counting, () => counting.write('src', newer)),
-          encryption: testEncryption(
-            wrappingKeys: _AskedThen(() => counting.write('src', replaced)),
-          ),
-        );
+      for (final MapEntry(key: store, value: rewrites) in stores.entries) {
+        test('a write that another writer makes on the source, replaced by a '
+            'plain object as the move starts, is never deleted: '
+            '$store', () async {
+          final replaced = Uint8List.fromList([1, 2, 3]);
+          final newer = Uint8List.fromList([4, 5, 6]);
+          await seeded();
+          counting.calls.clear();
+          // The store as another process changes it, outside this layer: a
+          // plain object lands after the move read the source's record, and a
+          // newer one right after the inner move took that. The inner move is
+          // one step, so the move ends well, and what lands after it stays.
+          final backend = encryptedOver(
+            _Moves(
+              counting,
+              rewrites: rewrites,
+              after: () => counting.write('src', newer),
+            ),
+            encryption: testEncryption(
+              wrappingKeys: _AskedThen(() => counting.write('src', replaced)),
+            ),
+          );
 
-        await backend.capabilities.mover!.move('src', 'dst');
+          await backend.capabilities.mover!.move('src', 'dst');
 
-        expect(await counting.read('src'), newer);
-        expect(await counting.read('dst'), replaced);
-        expect((await backend.head('dst'))!.encrypted, isFalse);
-      });
+          // The move that meets the plain object inside the store starts over.
+          expect(counting.calls, rewrites ? ['move', 'move'] : ['move']);
+          expect(await counting.read('src'), newer);
+          expect(await counting.read('dst'), replaced);
+          expect((await backend.head('dst'))!.encrypted, isFalse);
+        });
+      }
 
       // A write of the source asked for while the move runs waits for it:
       // the destination holds the object the move started on, and the source
@@ -2803,16 +2857,18 @@ void runEncryptedBattery() {
           expect(await backend.read('src'), newer);
         });
 
-        test('an encrypted object', () async {
-          final backend = await seeded();
-          await writeDuringMove(
-            backend,
-            counting.holdNextDelete(),
-            options: const WriteOptions(),
-          );
-          expect(await backend.read('dst'), plain);
-          expect(await backend.read('src'), newer);
-        });
+        for (final MapEntry(key: store, value: rewrites) in stores.entries) {
+          test('an encrypted object: $store', () async {
+            final backend = await seeded(rewrites: rewrites);
+            await writeDuringMove(
+              backend,
+              rewrites ? counting.holdNextMove() : counting.holdNextDelete(),
+              options: const WriteOptions(),
+            );
+            expect(await backend.read('dst'), plain);
+            expect(await backend.read('src'), newer);
+          });
+        }
 
         test('an object of 1.0.0', () async {
           counting = CountingMemory();
@@ -3110,15 +3166,20 @@ class CountingMemory extends InMemoryBackend {
     return super.head(key);
   }
 
+  // Every move comes through here, `move` too.
   @override
-  Future<void> move(String sourceKey, String destKey) async {
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
     calls.add('move');
     final hold = _moveHold;
     if (hold != null) {
       _moveHold = null;
       await hold.arrive();
     }
-    return super.move(sourceKey, destKey);
+    return super.moveRewritingMetadata(sourceKey, destKey, rewrite);
   }
 
   @override
@@ -3139,19 +3200,24 @@ class CountingMemory extends InMemoryBackend {
   }
 }
 
-/// A store that runs [_after] once, right after its first move.
-final class _MoveThen extends ForwardingBackend implements ObjectMover {
-  _MoveThen(this._counting, this._after) : super(_counting);
+/// A store that offers the mover of [inner], or without [rewrites] only its
+/// `move`, as an application's own backend may: the encryption layer then
+/// writes the destination and deletes the source. It runs [after] once, right
+/// after its first move.
+final class _Moves extends ForwardingBackend {
+  _Moves(super.inner, {required this.rewrites, this.after});
 
-  final CountingMemory _counting;
-  Future<void> Function()? _after;
+  final bool rewrites;
+  Future<void> Function()? after;
 
   @override
-  BackendCapabilities get capabilities {
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = () {
     final of = inner.capabilities;
     return BackendCapabilities(
       volumes: of.volumes,
-      mover: this,
+      mover: rewrites ? _RewritingMover(this) : _OnlyMover(this),
       storedBytes: of.storedBytes,
       conditions: of.conditions,
       encryption: of.encryption,
@@ -3165,15 +3231,39 @@ final class _MoveThen extends ForwardingBackend implements ObjectMover {
       leftovers: of.leftovers,
       ageStamps: of.ageStamps,
     );
-  }
+  }();
 
-  @override
-  Future<void> move(String sourceKey, String destKey) async {
-    await _counting.move(sourceKey, destKey);
-    final after = _after;
-    _after = null;
+  Future<void> _then(Future<void> moved) async {
+    await moved;
+    final after = this.after;
+    this.after = null;
     await after?.call();
   }
+}
+
+base class _OnlyMover implements ObjectMover {
+  _OnlyMover(this._of);
+
+  final _Moves _of;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      _of._then(_of.inner.capabilities.mover!.move(sourceKey, destKey));
+}
+
+final class _RewritingMover extends _OnlyMover
+    implements MetadataRewritingMover {
+  _RewritingMover(super._of);
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => _of._then(
+    (_of.inner.capabilities.mover! as MetadataRewritingMover)
+        .moveRewritingMetadata(sourceKey, destKey, rewrite),
+  );
 }
 
 /// The wrapping keys of a test that run [_before] once, before their first
