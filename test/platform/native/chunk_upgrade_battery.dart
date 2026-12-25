@@ -349,9 +349,31 @@ Future<void> _expectRaw(StorageBackend store, List<ExpectedObject> objs) async {
   await expectStoreLine(store, adjusted);
 }
 
-/// [obj] as [store] holds it below the layer (see [_expectRaw]), for one object.
-Future<void> _expectRawLine(StorageBackend store, ExpectedObject obj) async {
-  await expectObjectLine(store, await _rawLine(store, obj));
+/// [obj] as [store] holds it below the layer, for one object the drain moved.
+/// The name that carries its etag must hold [carriedEtag], the etag the object
+/// had before the drain, exactly: its presence alone is not checked.
+Future<void> _expectRawLine(
+  StorageBackend store,
+  ExpectedObject obj,
+  String carriedEtag,
+) async {
+  final stored = (await store.head(obj.key))?.metadata[metaCarriedEtag];
+  expect(
+    stored,
+    carriedEtag,
+    reason: '${obj.key}: the record carries the etag it had before the drain',
+  );
+  await expectObjectLine(
+    store,
+    ExpectedObject(
+      key: obj.key,
+      size: obj.size,
+      sha256: obj.sha256,
+      contentType: obj.contentType,
+      metadata: {...obj.metadata, metaCarriedEtag: carriedEtag},
+      lastModified: obj.lastModified,
+    ),
+  );
 }
 
 Future<ExpectedObject> _rawLine(
@@ -605,6 +627,11 @@ void runChunkUpgradeTests() {
           oldStore: backend,
           current: backend,
         );
+        final etagsBefore = {
+          if (label == 'chunked')
+            for (final obj in _chunkedObjects)
+              obj.key: (await upgrade.head(obj.key))!.etag!,
+        };
         try {
           await chunkedBackendUpgradeDrained(upgrade)
               .boundedStep(_bound, 'the drain ends: $label');
@@ -621,7 +648,7 @@ void runChunkUpgradeTests() {
           if (label == 'chunked') {
             for (final obj in _chunkedObjects) {
               await expectObjectLine(upgrade, obj);
-              await _expectRawLine(backend, obj);
+              await _expectRawLine(backend, obj, etagsBefore[obj.key]!);
             }
           }
         } finally {
@@ -1077,6 +1104,10 @@ void runChunkUpgradeTests() {
         final badBackend = FileSystemBackend(badDir.path);
         final bad = _CorruptingWrites(badBackend);
         final upgrade = ChunkedBackendUpgrade(oldStore: old, current: bad);
+        final etagsBefore = {
+          for (final o in _chunkedObjects)
+            o.key: (await upgrade.head(o.key))!.etag!,
+        };
         try {
           await chunkedBackendUpgradeDrained(upgrade)
               .boundedStep(_bound, 'the drain stops at the bad copy');
@@ -1138,7 +1169,7 @@ void runChunkUpgradeTests() {
           final inBad = FileSystemBackend(badDir.path);
           try {
             for (final o in empties) {
-              await expectObjectLine(inBad, o);
+              await _expectRawLine(inBad, o, etagsBefore[o.key]!);
             }
           } finally {
             await inBad.dispose();
