@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
@@ -23,8 +24,11 @@ import 'package:test/test.dart';
 
 import '../../batteries/chunk_drain_race_battery.dart'
     show GatedStore, PausedStream, writeOldTwoChunks;
+import '../../../tool/compat/api_2/encryptor.dart';
+import '../../../tool/compat/core/test_encryptor.dart';
 import '../../batteries/encrypted_chunk_record.dart';
 import '../../harness/committed_chunked_store.dart';
+import '../../harness/fake_encryptor.dart' show FixedKeyResolver;
 import '../../harness/fixture_law.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/step_log.dart';
@@ -1358,6 +1362,105 @@ void runChunkUpgradeTests() {
         await current.dispose();
       }
     }, timeout: t(20));
+  });
+
+  group('the scope callers on an etag read before a drain or a write', () {
+    for (final encrypted in [false, true]) {
+      final stack = encrypted ? 'encrypted' : 'plain';
+
+      Future<({Cellar cellar, ChunkedBackendUpgrade up, InMemoryBackend current, InMemoryBackend old})> rig() async {
+        final old = InMemoryBackend();
+        await writeOldTwoChunks(old, 'a', 0);
+        final current = InMemoryBackend();
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        final cellar = Cellar.withBackends(
+          {'default': up},
+          defaultBucket: 'default',
+          encryption: encrypted
+              ? CellarEncryption(
+                  encryptor: const TestObjectEncryptorV2(),
+                  keyResolver: const FixedKeyResolver(testEncryptionKey),
+                )
+              : null,
+        );
+        await cellar.open();
+        return (cellar: cellar, up: up, current: current, old: old);
+      }
+
+      Future<void> close(
+        ({Cellar cellar, ChunkedBackendUpgrade up, InMemoryBackend current, InMemoryBackend old}) r,
+      ) async {
+        debugBeforeConditionLock = null;
+        await chunkedBackendUpgradeDrained(r.up)
+            .boundedStep(_bound, 'the background drain ends');
+        await r.cellar.dispose();
+        await r.old.dispose();
+        await r.current.dispose();
+      }
+
+      test('$stack: move of the source on an etag read before a drain succeeds', () async {
+        final r = await rig();
+        try {
+          debugBeforeConditionLock = (_) => chunkedBackendUpgradeDrained(r.up)
+              .boundedStep(_bound, 'the drain ends');
+          await r.cellar.move('a', 'z');
+          expect(await r.cellar.exists('a'), isFalse);
+          expect(await r.cellar.exists('z'), isTrue);
+        } finally {
+          await close(r);
+        }
+      }, timeout: t(30));
+
+      test('$stack: move of the source after a real write fails and keeps the '
+          'write', () async {
+        final r = await rig();
+        try {
+          debugBeforeConditionLock = (_) async {
+            debugBeforeConditionLock = null;
+            await r.up.write('a', Uint8List.fromList([9]));
+          };
+          await expectLater(
+            r.cellar.move('a', 'z'),
+            throwsA(isA<PreconditionFailedError>()),
+          );
+          expect(await r.cellar.read('a'), [9]);
+        } finally {
+          await close(r);
+        }
+      }, timeout: t(30));
+
+      test('$stack: patchMetadata on an etag read before a drain succeeds', () async {
+        final r = await rig();
+        try {
+          final before = (await r.cellar.head('a'))!.etag!;
+          debugBeforeConditionLock = (_) => chunkedBackendUpgradeDrained(r.up)
+              .boundedStep(_bound, 'the drain ends');
+          await r.cellar.patchMetadata('a', set: {'m': '1'}, ifMatch: before);
+          expect((await r.cellar.head('a'))!.metadata, {'m': '1'});
+        } finally {
+          await close(r);
+        }
+      }, timeout: t(30));
+
+      test('$stack: patchMetadata on an etag read before a real write fails',
+          () async {
+        final r = await rig();
+        try {
+          final before = (await r.cellar.head('a'))!.etag!;
+          debugBeforeConditionLock = (_) async {
+            debugBeforeConditionLock = null;
+            await r.up.write('a', Uint8List.fromList([9]));
+          };
+          await expectLater(
+            r.cellar.patchMetadata('a', set: {'m': '1'}, ifMatch: before),
+            throwsA(isA<PreconditionFailedError>()),
+          );
+          expect(await r.cellar.read('a'), [9]);
+        } finally {
+          await close(r);
+        }
+      }, timeout: t(30));
+    }
   });
 
   group('a copy of an object the drain moved', () {

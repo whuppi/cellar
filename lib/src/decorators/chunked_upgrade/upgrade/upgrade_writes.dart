@@ -432,6 +432,7 @@ final class UpgradeWrites {
     String? ifMatch,
   }) async {
     checkNotDisposed();
+    if (ifMatch != null) await debugBeforeConditionLock?.call(key);
     await _doors.run(
       key,
       () => _alone.aloneWait(
