@@ -11,6 +11,6 @@ test/platform/native/file_system_move_battery.dart	clockMovesOn	1	the disk's own
 test/platform/native/file_system_two_instances_battery.dart	givenTime	1	the patient lock must stay waiting while the commit is held
 test/platform/web/indexed_db_commit_battery.dart	clockMovesOn	1	the browser's own clock must move on before a later write
 test/platform/web/indexed_db_old_page_battery.dart	givenTime	2	the open of today's build must still be pending while the 1.0.0 page holds the store: the browser sends no event for time, and only the page's close ends the hold
-test/platform/web/indexed_db_old_tab_battery.dart	givenTime	18	the open of a held store, or of a slow upgrade, must still be pending at each mark: the browser sends no event for time; a newer build's probe must have ended before its result is read
+test/platform/web/indexed_db_old_tab_battery.dart	givenTime	19	the open of a held store, or of a slow upgrade, must still be pending at each mark: the browser sends no event for time; a newer build's probe must have ended before its result is read
 test/platform/web/indexed_db_repair_battery.dart	givenTime	1	a repair is proven held after one second behind a connection that ignores versionchange: the browser sends no event for that second
 test/stress/file_system_soak_battery.dart	sampleEvery	1	samples the folder beside the two writers all along

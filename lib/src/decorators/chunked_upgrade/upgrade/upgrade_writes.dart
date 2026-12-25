@@ -12,6 +12,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_view.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 import 'package:meta/meta.dart';
@@ -35,6 +36,16 @@ String? conditionIn(ObjectInfo? current, String? ifMatch) {
   if (ifMatch == null || current == null) return ifMatch;
   if (current.metadata[metaCarriedEtag] != ifMatch) return ifMatch;
   return current.etag ?? ifMatch;
+}
+
+/// The etag in the store of the copy [copy] that a move made of the old object
+/// whose etag is [ifMatch]. Refuses when the key holds something else: a
+/// streamed write that landed after the move, or nothing.
+String? _etagOfMoved(String key, ObjectInfo? copy, String ifMatch) {
+  if (copy != null && copy.metadata[metaCarriedEtag] == ifMatch) {
+    return copy.etag;
+  }
+  throw PreconditionFailedError(key, expected: ifMatch, actual: copy?.etag);
 }
 
 /// The refusal of a key shaped like a record of the old chunk layout.
@@ -179,9 +190,17 @@ final class UpgradeWrites {
     }
     final store = await _doors.run(
       key,
-      () => _alone.aloneWait(key, () => _openStream(key, options)),
+      () => _alone.aloneWait(key, () async {
+        final store = await _openStream(key, options);
+        _drain.openFill(key);
+        return store;
+      }),
     );
-    await _commitStream(key, byteStream, options, store);
+    try {
+      await _commitStream(key, byteStream, options, store);
+    } finally {
+      _drain.closeFill(key);
+    }
     // The write stands already: its old side is removed when the change lock
     // is free, and otherwise by the drain's next run.
     try {
@@ -221,7 +240,7 @@ final class UpgradeWrites {
     final builder = BytesBuilder();
     await for (final chunk in byteStream) {
       builder.add(chunk);
-      options.onProgress?.call(builder.length, null);
+      tell(() => options.onProgress?.call(builder.length, null));
     }
     return builder.takeBytes();
   }
@@ -263,11 +282,7 @@ final class UpgradeWrites {
       }
       if (moved) {
         if (ifMatch != null) {
-          final copy = await _current.head(key);
-          if (copy == null) {
-            throw PreconditionFailedError(key, expected: ifMatch);
-          }
-          ifMatch = copy.etag;
+          ifMatch = _etagOfMoved(key, await _current.head(key), ifMatch);
         }
       } else if (ifMatch != null) {
         ifMatch = null;
@@ -486,7 +501,7 @@ final class UpgradeWrites {
       if (answer == Move.stale) {
         throw WriteError(key, cause: 'the object changed on every try');
       }
-      if (answer == Move.cannotMove) {
+      if (answer == Move.cannotMove || answer == Move.busy) {
         // The object stays in the old layout, where it takes the new metadata
         // and stays readable.
         final manifest = await _oldSide.oldManifest(key);
@@ -506,9 +521,7 @@ final class UpgradeWrites {
     // inside the lock, after our own move.
     String? storeIfMatch = condition;
     if (movedOld && ifMatch != null) {
-      final copy = await _current.head(key);
-      if (copy == null) throw PreconditionFailedError(key, expected: ifMatch);
-      storeIfMatch = copy.etag;
+      storeIfMatch = _etagOfMoved(key, await _current.head(key), ifMatch);
     }
     await _current.replaceMetadata(
       key,

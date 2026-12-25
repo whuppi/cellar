@@ -7,6 +7,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
+import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
@@ -29,12 +30,14 @@ final class ObjectListing {
     required this._opening,
     required this._pairs,
     required this._paths,
+    required this._failures,
   });
   final StoreContext _context;
   final CommitGate _gate;
   final StoreOpening _opening;
   final ObjectPairs _pairs;
   final StorePaths _paths;
+  final FailureMapping _failures;
 
   /// The nearest ancestor of [key] that is an object, or null. Called only
   /// after a write found a name on the way to be a file, so the common path
@@ -134,7 +137,7 @@ final class ObjectListing {
   }) async* {
     yield* _walkWithin(prefix, withInfo: withInfo, ready: ready);
     // The walk's last answer is given under a mark this build may use.
-    await _gate.checkEpoch();
+    await _opening.reading(prefix, _gate.checkEpoch);
   }
 
   Stream<ObjectEntry> _walkWithin(
@@ -145,7 +148,7 @@ final class ObjectListing {
     _context.checkNotDisposed();
     if (ready != null) await ready;
     var pending = <WalkKey>[];
-    await for (final walked in keysUnder(prefix)) {
+    await for (final walked in _failures.stream(prefix, keysUnder(prefix))) {
       pending.add(walked);
       if (pending.length < _batch) continue;
       final batch = pending;

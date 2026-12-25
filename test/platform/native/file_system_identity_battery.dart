@@ -169,6 +169,43 @@ void registerFileSystemIdentityTests() {
     );
 
     test(
+      'L5b an age stamp keeps the weak etag of every object that has one: no '
+      'sidecar, a sidecar with no rev, and a rev of another body',
+      () async {
+        final clock = [when];
+        final d = VolatileFileSystem(now: () => clock[0]);
+        final store = fileSystemBackendWithSeams('/s', os: d);
+        await store.write(
+          'changed',
+          _text('cccc'),
+          WriteOptions(metadata: {'n': '1'}),
+        );
+        clock[0] = when.add(const Duration(seconds: 5));
+        await d.writeFile('/s/changed', _text('from outside'));
+        await d.writeFile('/s/old', _text('oooo'));
+        await d.writeFile('/s/norev', _text('nnnn'));
+        await d.writeFile(
+          '/s/norev.meta.json',
+          _text('{"contentType":null,"metadata":{}}'),
+        );
+        for (final key in ['changed', 'old', 'norev']) {
+          clock[0] = clock[0].add(const Duration(seconds: 5));
+          final before = (await store.head(key))!;
+          expect(before.etag!.split('-'), hasLength(3), reason: key);
+          final agedFrom = DateTime.utc(2024, 5, 6);
+          await store.stamp(key, agedFrom: agedFrom, ifMatch: before.etag!);
+          final after = (await store.head(key))!;
+          expect(after.etag, before.etag, reason: key);
+          expect(after.agedFrom, agedFrom, reason: key);
+          expect(after.lastModified, before.lastModified, reason: key);
+          expect(after.metadata, before.metadata, reason: key);
+          await store.stamp(key, agedFrom: when, ifMatch: before.etag!);
+          expect((await store.head(key))!.etag, before.etag, reason: key);
+        }
+      },
+    );
+
+    test(
       'L6 the body time is the system\'s: nothing sets a file time, a move '
       'keeps it, and after 2030 and back a new object is dated today',
       () async {

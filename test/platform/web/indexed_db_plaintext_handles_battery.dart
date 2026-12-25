@@ -114,6 +114,77 @@ final class _Layer {
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
+/// The calls a handle's file makes in the origin's private file system, by the
+/// class that has them.
+const _fileCalls = {
+  'StorageManager': ['getDirectory'],
+  'FileSystemDirectoryHandle': [
+    'getDirectoryHandle',
+    'getFileHandle',
+    'removeEntry',
+  ],
+  'FileSystemFileHandle': ['createWritable', 'getFile'],
+  'FileSystemWritableFileStream': ['write', 'close', 'abort'],
+};
+
+/// The page's private file system, whose calls are counted and one of which is
+/// refused. No fake of that file system exists, so the browser's own methods are
+/// wrapped, and put back by [restore].
+final class _RefusingFiles {
+  _RefusingFiles() {
+    final wrap = globalContext
+        .getProperty<JSFunction>('Function'.toJS)
+        .callAsConstructor<JSFunction>(
+          'state'.toJS,
+          'name'.toJS,
+          'original'.toJS,
+          'return function () {'
+                  ' state.calls++;'
+                  ' if (state.calls === state.at) {'
+                  ' state.refused = name;'
+                  ' return Promise.reject(new DOMException("simulated", state.error)); }'
+                  ' return original.apply(this, arguments); };'
+              .toJS,
+        );
+    for (final MapEntry(key: type, value: methods) in _fileCalls.entries) {
+      final proto = globalContext
+          .getProperty<JSObject>(type.toJS)
+          .getProperty<JSObject>('prototype'.toJS);
+      for (final method in methods) {
+        final original = proto.getProperty<JSFunction>(method.toJS);
+        _originals.add((proto, method, original));
+        proto.setProperty(
+          method.toJS,
+          wrap.callAsFunction(null, _state, method.toJS, original),
+        );
+      }
+    }
+  }
+
+  final JSObject _state =
+      {'calls': 0, 'at': 0, 'error': ''}.jsify()! as JSObject;
+  final List<(JSObject, String, JSFunction)> _originals = [];
+
+  int get calls => _state.getProperty<JSNumber>('calls'.toJS).toDartInt;
+
+  /// The method that was refused, or null when none was.
+  String? get refused => _state.getProperty<JSString?>('refused'.toJS)?.toDart;
+
+  /// Refuses the [n]-th call from now with a `DOMException` named [error].
+  void refuseCall(int n, String error) {
+    _state
+      ..setProperty('at'.toJS, (calls + n).toJS)
+      ..setProperty('error'.toJS, error.toJS)
+      ..setProperty('refused'.toJS, null);
+  }
+
+  void restore() {
+    for (final (proto, method, original) in _originals) {
+      proto.setProperty(method.toJS, original);
+    }
+  }
+}
+
 /// A clock the test moves by hand: a sweep that reads its age sees the year
 /// the test sets.
 final class _MovableClock implements Clock {
@@ -232,6 +303,103 @@ void runIndexedDbPlaintextHandlesBattery() {
           await held.dispose();
         },
       );
+
+      for (final (error, type) in [
+        ('NoModificationAllowedError', 'a WriteError'),
+        ('QuotaExceededError', 'a StorageFullError'),
+      ]) {
+        test('every call of the private file system refused in turn with '
+            '$error: materialize is $type naming the key, no file stays, and '
+            'the next handle works', () async {
+          if (!web_backend.indexedDbBackendCanCreateWritable()) {
+            markTestSkipped('this page makes no files');
+            return;
+          }
+          final name = _name('refused$error');
+          final a = _Layer(name);
+          addTearDown(a.inner.dispose);
+          addTearDown(a.plain.dispose);
+          await a.layer.write('k', _text('plain bytes'));
+          // The first handle decides that the page has files.
+          await (await a.layer.materialize('k')).dispose();
+
+          final files = _RefusingFiles();
+          addTearDown(files.restore);
+          final refused = <String?>{};
+          for (final privateCopy in [false, true]) {
+            final before = files.calls;
+            final probe = await a.layer.materialize(
+              'k',
+              privateCopy: privateCopy,
+            );
+            final calls = files.calls - before;
+            await probe.dispose();
+            expect(calls, greaterThanOrEqualTo(8));
+            for (var n = 1; n <= calls; n++) {
+              files.refuseCall(n, error);
+              Object? failure;
+              try {
+                await (await a.layer.materialize(
+                  'k',
+                  privateCopy: privateCopy,
+                )).dispose();
+              } catch (caught) {
+                failure = caught;
+              }
+              final at = 'call $n of $calls (${files.refused})';
+              refused.add(files.refused);
+              expect(
+                failure,
+                error == 'QuotaExceededError'
+                    ? isA<StorageFullError>()
+                    : allOf(isA<WriteError>(), isNot(isA<StorageFullError>())),
+                reason: at,
+              );
+              failure as WriteError;
+              expect(failure.key, 'k', reason: at);
+              expect('${failure.cause}', startsWith('$error: '), reason: at);
+              expect(await _handleFiles(a.plainName), isEmpty, reason: at);
+            }
+          }
+          expect(
+            refused,
+            containsAll([
+              'getDirectory',
+              'getDirectoryHandle',
+              'getFileHandle',
+              'createWritable',
+              'write',
+              'close',
+              'getFile',
+            ]),
+          );
+          files.restore();
+          final handle = await a.layer.materialize('k');
+          expect(await _bytesAt(handle), _text('plain bytes'));
+          await handle.dispose();
+        });
+      }
+
+      test("an error of the caller's own stream reaches the caller as it is, "
+          'and leaves no file', () async {
+        final backend = web_backend.IndexedDbBackend(
+          databaseName: _name('ownstream'),
+        );
+        addTearDown(backend.dispose);
+        final own = Exception('the source of the caller');
+        Stream<List<int>> failing() async* {
+          yield _text('plain');
+          throw own;
+        }
+
+        await expectLater(
+          backend.capabilities.materializer!.materializeStream(
+            failing(),
+            key: 'k',
+          ),
+          throwsA(same(own)),
+        );
+      });
 
       test('a live handle survives a sweep by another instance', () async {
         final name = _name('law3');

@@ -14,8 +14,6 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
-import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
-    show readEncryptedFormatMark;
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
@@ -432,16 +430,15 @@ final class _EncryptedClearer implements StoreClearer {
 
   @override
   Future<void> clear() async {
-    await _backend._opening.refuseWrite();
-    final mark = await readEncryptedFormatMark(_backend._inner);
-    _backend._opening.owe(mark.present ? mark : null);
+    await _backend._opening.refuseWrite('');
+    await _backend._opening.oweAsStored('');
     await _inner.clear();
-    await _backend._opening.ensureMark();
+    await _backend._opening.ensureMark('');
   }
 }
 
 /// The mover [EncryptedBackend] offers over an inner backend that has one.
-final class _EncryptedMover implements ObjectMover {
+final class _EncryptedMover implements AgeKeepingMover {
   _EncryptedMover(this._backend, this._inner);
 
   final EncryptedBackend _backend;
@@ -449,5 +446,12 @@ final class _EncryptedMover implements ObjectMover {
 
   @override
   Future<void> move(String sourceKey, String destKey) =>
-      _backend._writes.moveObject(sourceKey, destKey, _inner);
+      moveKeepingAge(sourceKey, destKey, (source) => source.agedFrom);
+
+  @override
+  Future<void> moveKeepingAge(
+    String sourceKey,
+    String destKey,
+    DateTime? Function(ObjectInfo source) ageToKeep,
+  ) => _backend._writes.moveObject(sourceKey, destKey, _inner, ageToKeep);
 }

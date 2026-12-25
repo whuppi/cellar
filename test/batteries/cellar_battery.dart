@@ -7,12 +7,14 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
+import '../harness/heard_by_zone.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 
@@ -853,6 +855,68 @@ void _facade() {
         expect(calls.last, payload.length);
         expect(await cellar.read('big'), payload);
       });
+
+      test('one that throws over a part-store stack goes to the zone once for '
+          'each call, and the write lands whole', () async {
+        final cellar = Cellar.withBackends({
+          'default': partStoreBackend(),
+        }, defaultBucket: 'default');
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        final heard = await heardByZone(
+          () => cellar.writeStream(
+            'big',
+            Stream<List<int>>.fromIterable([
+              [1, 2],
+              [3],
+            ]),
+            onProgress: (written, total) => throw StateError('no'),
+          ),
+        );
+        expect(heard, hasLength(2));
+        expect(await cellar.read('big'), [1, 2, 3]);
+      });
+
+      for (final encrypted in [false, true]) {
+        test('a source stream that ends with an error stops the write over '
+            '${encrypted ? 'an encrypted' : 'a'} part-store stack: the write '
+            'ends with that error and nothing is stored', () async {
+          final store = MemoryPartStore();
+          final cellar = Cellar.withBackends(
+            {'default': PartStoreBackend(store: store, partSize: 4)},
+            defaultBucket: 'default',
+            encryption: encrypted
+                ? CellarEncryption(
+                    encryptor: FakeEncryptor(),
+                    keyResolver: const FixedKeyResolver('k'),
+                  )
+                : null,
+          );
+          await cellar.open();
+          addTearDown(cellar.dispose);
+          await cellar.write('old', Uint8List.fromList([7]));
+          final generations = await store.listGenerations(limit: 100);
+          final cancelled = StateError('cancelled');
+          Stream<List<int>> source() async* {
+            yield [1, 2, 3, 4, 5, 6];
+            throw cancelled;
+          }
+
+          for (final key in ['old', 'new']) {
+            await expectLater(
+              cellar.writeStream(key, source()),
+              throwsA(same(cancelled)),
+            );
+          }
+          expect(await cellar.read('old'), [7]);
+          expect(await cellar.exists('new'), isFalse);
+          expect(
+            (await store.listGenerations(limit: 100)).keys,
+            generations.keys,
+            reason: 'the parts of the stopped writes are gone',
+          );
+        });
+      }
     });
 
     group('open', () {

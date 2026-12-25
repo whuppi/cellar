@@ -258,9 +258,11 @@ final class Lifecycle {
   ///   and objects age less, never more.
   /// - A clock put right undoes its claim. A saved time ahead of the clock is
   ///   replaced by the clock at once.
-  /// - Late is allowed, early is not. With a `trustedNow`, an object is never
-  ///   deleted before its `maxAge` has passed since cellar could first vouch
-  ///   for it: the trusted time of its write, or of the first pass that saw it.
+  /// - Late is allowed, early is not. With a `trustedNow`, an object written
+  ///   while the cellar had one is never deleted before its `maxAge` has passed
+  ///   since the trusted time of its write, or of the first pass that saw it
+  ///   without a stamp. A stamp written while the cellar had no `trustedNow` is
+  ///   believed as it is.
   ///   Without one, an object is never deleted earlier than the device's own
   ///   dates say; a date written while the device's clock was wrong is
   ///   believed, since no device can tell it from a right one.

@@ -44,7 +44,11 @@ final class StoreClear {
   /// What `FileSystemBackend.clear` does.
   Future<void> clear() async {
     _context.checkNotDisposed();
-    if (!await _context.os.folderExists(_context.baseDir)) return;
+    final present = await _failures.write(
+      '',
+      () => _context.os.folderExists(_context.baseDir),
+    );
+    if (!present) return;
     await _opening.ready();
     final refused = <String>[];
     for (final key in await _volumes.keysUnder('')) {

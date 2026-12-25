@@ -9,6 +9,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
@@ -70,7 +71,8 @@ enum Move {
   /// has the shape of an old record.
   cannotMove,
 
-  /// Another instance holds the key now.
+  /// Another instance holds the key now, or this one has a streamed write of
+  /// it open over a store without conditions (see [UpgradeDrain.openFill]).
   busy,
 }
 
@@ -123,13 +125,36 @@ final class UpgradeDrain {
   /// leaves the same does not say it again.
   ({int left, int busy}) _told = (left: 0, busy: 0);
 
+  /// How many streamed writes of each key this instance has open, over a store
+  /// that checks no conditions; empty over any other.
+  final Map<String, int> _filling = {};
+
+  /// Says that a streamed write of [key] fills from now on; the caller holds
+  /// the key's door. Over a store without conditions a move cannot tell its own
+  /// copy from the object such a write commits, so it leaves the key until
+  /// [closeFill].
+  void openFill(String key) {
+    if (_current.capabilities.conditions) return;
+    _filling[key] = (_filling[key] ?? 0) + 1;
+  }
+
+  /// Says that one streamed write of [key] committed or failed.
+  void closeFill(String key) {
+    final left = (_filling[key] ?? 0) - 1;
+    if (left > 0) {
+      _filling[key] = left;
+    } else {
+      _filling.remove(key);
+    }
+  }
+
   /// Moves one old object to the current backend, checks the copy, and removes
-  /// its old side. The caller holds the key's door, so the copy has no writer
-  /// but this instance; a mismatch is corruption.
+  /// its old side. The caller holds the key's door.
   ///
-  /// Only this instance writes the key while the door is held, so the bytes
-  /// read are the bytes copied; the copy is written only when no current
-  /// object exists, so it never replaces one a user wrote.
+  /// A streamed write holds no door while it fills and commits, so it can land
+  /// at any moment of the move. The copy is written only when no current object
+  /// exists, and it is checked and undone only as the version this move wrote.
+  /// A newer object at the key stands, and makes the old side garbage.
   Future<Move> moveNow(String key) async {
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       return Move.cannotMove;
@@ -142,6 +167,7 @@ final class UpgradeDrain {
       // removal of the old side): the old side is garbage.
       return _retireAfterCopy(key);
     }
+    if (_filling.containsKey(key)) return Move.busy;
     final read = await _oldSide.oldManifest(key);
     if (read == null) return Move.moved;
     if (read.generation != manifest.generation) return Move.stale;
@@ -206,6 +232,13 @@ final class UpgradeDrain {
       }
       Error.throwWithStackTrace(error, stack);
     }
+    // Whatever is at the key now is changed only as the copy: a streamed write
+    // may have replaced it.
+    final copy = await _current.head(key);
+    if (copy == null) return Move.stale;
+    if (copy.metadata[metaCarriedEtag] != _oldSide.oldEtag(manifest)) {
+      return _retireAfterCopy(key);
+    }
     final landed = Crc32();
     var landedBytes = 0;
     var readable = true;
@@ -216,13 +249,26 @@ final class UpgradeDrain {
       }
     } on CorruptedObjectError {
       readable = false;
+    } on ObjectNotFoundError {
+      readable = false;
     }
     if (!readable || landedBytes != sentBytes || landed.value != sent.value) {
       // Delete the bad copy, so the old object is the visible one. If this
       // delete fails too, the next open finds the bad copy current and takes it
       // for a finished move: the old side goes and the object reads the bad
-      // copy.
-      await _current.delete(key);
+      // copy. A copy that a user's write replaced since is no longer the version
+      // named here: the bytes that did not match were the user's, or the bad
+      // copy is gone.
+      try {
+        await _current.delete(
+          key,
+          ifMatch: _current.capabilities.conditions ? copy.etag : null,
+        );
+      } on PreconditionFailedError {
+        return await _current.head(key) == null
+            ? Move.stale
+            : _retireAfterCopy(key);
+      }
       throw CorruptedObjectError(
         key,
         cause: 'the moved copy did not match the bytes read',
@@ -399,7 +445,7 @@ final class UpgradeDrain {
                   'is not kept out while old objects remain, so keep one '
                   'instance open until the store has no old objects'
             : '';
-        _onNotice?.call('$text$lockNote');
+        tell(() => _onNotice?.call('$text$lockNote'));
       }
     }
   }
@@ -415,7 +461,8 @@ final class UpgradeDrain {
 
   /// The drain's work on [key]: a live manifest moves, and a key with only a
   /// removal record is finished. Answers busy when the key's change lock is
-  /// held by another instance, and the key waits for the next run.
+  /// held by another instance, or a streamed write of it is open over a store
+  /// without conditions, and the key waits for the next run.
   Future<Move> _drainKey(String key) async {
     final answer = await _alone.aloneNoWait(key, () => _drainInner(key));
     return answer ?? Move.busy;

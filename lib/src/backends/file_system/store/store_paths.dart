@@ -44,6 +44,12 @@ final class StorePaths {
     return pathOfNames(fsnames.pathOf(key));
   }
 
+  /// The name of a handle's own file for [key], see [fsnames.handleNameOf].
+  String handleNameOf(String key) {
+    keys.validateBackendKey(key);
+    return fsnames.handleNameOf(key);
+  }
+
   /// The path under the bucket of the names [names] (a folder chain, then the
   /// object's own file).
   String pathOfNames(List<String> names) =>

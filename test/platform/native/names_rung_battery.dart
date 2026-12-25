@@ -1685,9 +1685,9 @@ void _namesRungTests() {
           7,
         );
         expect(notices, [
-          'cellar: renaming 7 names an earlier build wrote plain',
-          'cellar: renamed 3 of 7 names',
-          'cellar: renamed 6 of 7 names',
+          'cellar: renaming the names an earlier build wrote plain: 7 objects and folders',
+          'cellar: renamed 3 names so far',
+          'cellar: renamed 6 names so far',
           'cellar: renamed 7 names',
         ]);
         expect(
@@ -1697,6 +1697,33 @@ void _namesRungTests() {
           0,
         );
         expect(notices, hasLength(4));
+      });
+
+      test('the notices of objects with metadata: the running number counts '
+          'every rename and names no total, and the end comes once', () async {
+        await disk.createFolder(_root);
+        for (var i = 0; i < 3; i++) {
+          await disk.writeFile('$_root/A$i', _bytes('x'));
+          await disk.writeFile('$_root/A$i.meta.json', _sidecar({'n': '$i'}));
+        }
+        final notices = <String>[];
+        await FileSystemNamesRung(
+          os: SpecCheckedFileSystemOs(disk, base: _root),
+          folder: _root,
+          durability: Durability.relaxed,
+          onNotice: notices.add,
+          noticeEvery: 2,
+        ).renameAll(
+          mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
+        );
+        expect(notices.where((n) => n.contains(' of ')), isEmpty);
+        expect(notices, [
+          'cellar: renaming the names an earlier build wrote plain: 3 objects and folders',
+          'cellar: renamed 2 names so far',
+          'cellar: renamed 4 names so far',
+          'cellar: renamed 6 names so far',
+          'cellar: renamed 6 names',
+        ]);
       });
 
       test('a merged folder that holds a stranger stays, with nothing else in '

@@ -344,9 +344,9 @@ final class VolumeFolders {
   /// volume is gone all the same. A build that may not change the store leaves
   /// the trash where it is.
   Future<void> _discardTrash(String trash) async {
-    final change = await _gate.mayFillOrNull();
-    if (change == null) return;
     try {
+      final change = await _gate.mayFillOrNull();
+      if (change == null) return;
       await change.os.deleteFolder(trash, recursive: true);
       await _flusher.folders({_paths.trashFolder});
     } on FileSystemException {
@@ -508,9 +508,9 @@ final class VolumeFolders {
   /// Removes the staged folder [staging]; a failure is ignored, and the sweep
   /// at open removes what stays.
   Future<void> _discardStaging(String staging) async {
-    final change = await _gate.mayFillOrNull();
-    if (change == null) return;
     try {
+      final change = await _gate.mayFillOrNull();
+      if (change == null) return;
       if (await _context.os.folderExists(staging)) {
         await change.os.deleteFolder(staging, recursive: true);
       }

@@ -70,15 +70,15 @@ final class FileSystemKeyLocks implements KeyLocks {
         Error.throwWithStackTrace(busy, stack);
       }
       noticeMissingLocks();
-      return _KeyHold(lock, holds: os.lockSupported);
+      return _KeyHold(() => typed(key, lock.release), holds: os.lockSupported);
     });
   }
 }
 
 final class _KeyHold implements KeyLock {
-  _KeyHold(this._lock, {required this.holds});
+  _KeyHold(this._giveUp, {required this.holds});
 
-  final StoreLock _lock;
+  final Future<void> Function() _giveUp;
   bool _released = false;
 
   @override
@@ -88,6 +88,6 @@ final class _KeyHold implements KeyLock {
   Future<void> release() async {
     if (_released) return;
     _released = true;
-    await _lock.release();
+    await _giveUp();
   }
 }

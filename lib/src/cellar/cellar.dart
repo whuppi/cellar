@@ -131,7 +131,8 @@ final class Cellar {
   /// constructor. A held store is waited for by the `heldStoreWait` of the
   /// caller's own backend, such as `IndexedDbBackend(heldStoreWait:)`. A
   /// notice a backend sends goes to the backend's own `onNotice`, given when
-  /// you build it.
+  /// you build it. A throw of either goes once to the zone's uncaught-error
+  /// handler and fails nothing.
   ///
   /// `Cellar.dispose` does not dispose a backend you passed in. Dispose the
   /// cellar first, then each backend you built, a wrapper before the backend
@@ -236,7 +237,8 @@ final class Cellar {
   ///
   /// It protects against a clock that is wrong at a write and at a look: an
   /// object written while the clock was wrong ages from the trusted time, and
-  /// keeps the date it was given for display. Cellar never contacts a time
+  /// keeps the date it was given for display. A stamp written while the cellar
+  /// had no `trustedNow` is believed as it is. Cellar never contacts a time
   /// service itself.
   ///
   /// For example, the time your own server sends with each answer. On Android,
@@ -390,22 +392,23 @@ final class Cellar {
   }) async {
     checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
     await announcingChange(
-      () => _stores
-          .scopeFor(bucket)
-          .write(
-            key,
-            bytes,
-            WriteOptions(
-              contentType: contentType,
-              metadata: metadata,
-              encrypt: encrypt,
-              ifAbsent: ifAbsent,
-              ifMatch: ifMatch,
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .write(
+              key,
+              bytes,
+              WriteOptions(
+                contentType: contentType,
+                metadata: metadata,
+                encrypt: encrypt,
+                ifAbsent: ifAbsent,
+                ifMatch: ifMatch,
+              ),
             ),
-          ),
+      ),
       [KeyChanged(bucket ?? _defaultBucket, key)],
       _stores.announce,
-      singleKey: true,
     );
   }
 
@@ -438,23 +441,24 @@ final class Cellar {
   }) async {
     checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
     await announcingChange(
-      () => _stores
-          .scopeFor(bucket)
-          .writeStream(
-            key,
-            byteStream,
-            WriteOptions(
-              contentType: contentType,
-              metadata: metadata,
-              encrypt: encrypt,
-              onProgress: onProgress,
-              ifAbsent: ifAbsent,
-              ifMatch: ifMatch,
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .writeStream(
+              key,
+              byteStream,
+              WriteOptions(
+                contentType: contentType,
+                metadata: metadata,
+                encrypt: encrypt,
+                onProgress: onProgress,
+                ifAbsent: ifAbsent,
+                ifMatch: ifMatch,
+              ),
             ),
-          ),
+      ),
       [KeyChanged(bucket ?? _defaultBucket, key)],
       _stores.announce,
-      singleKey: true,
     );
   }
 
@@ -552,17 +556,18 @@ final class Cellar {
     String? ifMatch,
   }) async {
     await announcingChange(
-      () => _stores
-          .scopeFor(bucket)
-          .replaceMetadata(
-            key,
-            contentType: contentType,
-            metadata: metadata,
-            ifMatch: ifMatch,
-          ),
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .replaceMetadata(
+              key,
+              contentType: contentType,
+              metadata: metadata,
+              ifMatch: ifMatch,
+            ),
+      ),
       [KeyChanged(bucket ?? _defaultBucket, key)],
       _stores.announce,
-      singleKey: true,
     );
   }
 
@@ -593,12 +598,13 @@ final class Cellar {
     String? ifMatch,
   }) async {
     await announcingChange(
-      () => _stores
-          .scopeFor(bucket)
-          .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch),
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch),
+      ),
       [KeyChanged(bucket ?? _defaultBucket, key)],
       _stores.announce,
-      singleKey: true,
     );
   }
 
@@ -615,10 +621,11 @@ final class Cellar {
   /// Not for: several keys as one step (no API; a README pattern).
   Future<void> delete(String key, {String? bucket, String? ifMatch}) =>
       announcingChange(
-        () => _stores.scopeFor(bucket).delete(key, ifMatch: ifMatch),
+        (steps) => steps.step(
+          () => _stores.scopeFor(bucket).delete(key, ifMatch: ifMatch),
+        ),
         [KeyChanged(bucket ?? _defaultBucket, key)],
         _stores.announce,
-        singleKey: true,
       );
 
   /// Delete every object whose key starts with [prefix] within the
@@ -627,9 +634,17 @@ final class Cellar {
   ///
   /// Not for: everything of a bucket; use clearBucket.
   Future<void> deletePrefix(String prefix, {String? bucket}) =>
-      announcingChange(() => _stores.scopeFor(bucket).deletePrefix(prefix), [
-        PrefixChanged(bucket ?? _defaultBucket, prefix),
-      ], _stores.announce);
+      announcingChange(
+        (steps) async {
+          final scope = _stores.scopeFor(bucket);
+          await steps.manyCommits(
+            () => scope.deletePrefix(prefix),
+            scope.storedBytes,
+          );
+        },
+        [PrefixChanged(bucket ?? _defaultBucket, prefix)],
+        _stores.announce,
+      );
 
   // ══════════════════════════════════════════════════════════════════════
   // LIST
@@ -743,7 +758,10 @@ final class Cellar {
   /// throws [PreconditionFailedError] naming [toKey] and leaves the
   /// destination and the source as they were.
   ///
-  /// A move keeps the object's age, as `ObjectInfo.agedFrom` says.
+  /// A move keeps the object's age, as `ObjectInfo.agedFrom` says. With a
+  /// [trustedNow], an object with no age stamp has no age yet: after the move it
+  /// ages from the first trusted time it is given, at the move or at a later
+  /// pass, and never from the date it was written.
   ///
   /// A move onto the same key in the same bucket leaves the object as it is
   /// and announces nothing on [changes]; a missing object still throws
@@ -845,7 +863,13 @@ final class Cellar {
   /// volumes it knows, and leaves anything else in its reserved space as it
   /// is: a declared answer to the capability's absence.
   Future<void> clearBucket(String bucket) => announcingChange(
-    () => clearStore(_stores.scopeFor(bucket).backend),
+    (steps) async {
+      final backend = _stores.scopeFor(bucket).backend;
+      await steps.manyCommits(
+        () => clearStore(backend),
+        backend.capabilities.storedBytes,
+      );
+    },
     [PrefixChanged(bucket, '')],
     _stores.announce,
   );

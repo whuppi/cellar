@@ -3,6 +3,7 @@ import 'dart:io' show FileSystemException;
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
+import 'package:cellar/src/contract/errors.dart' show StoreOpenError;
 import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Where the folder of [bucket] lies: its name on the disk, whether a folder
@@ -23,6 +24,24 @@ final class BucketFolders {
 
   String get _encoded => fsnames.fileNameOf(bucket);
 
+  /// Whether there is a folder at [path]. A look that the system refuses is a
+  /// [StoreOpenError] naming the bucket: without it nobody knows which folder is
+  /// the bucket's.
+  Future<bool> _isThere(String path) async {
+    try {
+      return await os.folderExists(path);
+    } on FileSystemException catch (error, stack) {
+      Error.throwWithStackTrace(
+        StoreOpenError(
+          key: bucket,
+          causeName: 'FileSystemException',
+          causeMessage: '$error',
+        ),
+        stack,
+      );
+    }
+  }
+
   /// The folder of the bucket inside [bucketsFolder]. For a name the rule
   /// leaves as it is, nothing is looked at. When [adoptPlain] is set and the
   /// encoded folder is missing while the plain name exists (a store an earlier
@@ -36,9 +55,7 @@ final class BucketFolders {
     final target = '$bucketsFolder$_encoded';
     final plain = '$bucketsFolder$bucket';
     if (target == plain) return plain;
-    if (!adoptPlain ||
-        await os.folderExists(target) ||
-        !await os.folderExists(plain)) {
+    if (!adoptPlain || await _isThere(target) || !await _isThere(plain)) {
       return target;
     }
     try {
@@ -55,7 +72,7 @@ final class BucketFolders {
   Future<String?> heldIn(String bucketsFolder) async {
     for (final name in {_encoded, bucket}) {
       final folder = '$bucketsFolder$name';
-      if (await os.folderExists(folder)) return folder;
+      if (await _isThere(folder)) return folder;
     }
     return null;
   }

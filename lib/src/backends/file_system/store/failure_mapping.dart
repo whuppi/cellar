@@ -47,13 +47,14 @@ final class FailureMapping {
     }
   }
 
-  /// [source] with the failure of its reads typed as in `StoreOpening.reading`,
-  /// whenever it happens, so an error in the middle of a stream arrives typed.
-  Stream<List<int>> stream(String key, Stream<List<int>> source) async* {
+  /// [source], a stream that reads the store for [key], with the failure of its
+  /// reads typed as in `StoreOpening.reading`, whenever it happens, so an error
+  /// in the middle of a stream arrives typed.
+  Stream<T> stream<T>(String key, Stream<T> source) async* {
     try {
       // Not `yield*`, which forwards an error without raising it here.
-      await for (final chunk in source) {
-        yield chunk;
+      await for (final item in source) {
+        yield item;
       }
     } on FileSystemException catch (error, stack) {
       Error.throwWithStackTrace(ReadError(key, cause: error), stack);

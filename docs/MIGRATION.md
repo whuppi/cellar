@@ -227,9 +227,48 @@ try {
 
 **A 1.0.0 tab still open on the upgrade day.** A 1.0.0 tab that has used the store keeps working until it is closed or reloaded, so its user can still read and write there while the new tab waits. The new tab reports `StoreAccess.heldByOlderBuild` after about one second. Its `open()` throws `StoreHeldError` after ten seconds, unless you set `heldStoreWait: null`, and then it waits. When the old tab closes, an `open()` that still waits completes, and `storeAccess` returns to `StoreAccess.free`. After a `StoreHeldError`, call `open()` again. A tab that starts 1.0.0 after that, from a cached page, cannot use the store: each read and write fails with a message such as `The requested version (1) is less than the existing version (2000)`, and nothing in the store changes. Show a notice while the state is `heldByOlderBuild`, and ask the person to close or reload the other tab. [On the web](../README.md#on-the-web) in the README has the code.
 
+### Stopping a streamed write
+
+**`onProgress`** — A throw from the `onProgress` of `Cellar.writeStream` or `WriteOptions` no longer stops the write. In 1.0.0 it did, on the filesystem, on web, over a `ChunkedBackend` and in an encrypted bucket. Now the throw goes to the zone's uncaught-error handler, the write goes on, and the object is stored. The code compiles unchanged, so the compiler will not point at it: search for a `throw` inside an `onProgress`. To stop a write, end its source stream with an error.
+
+Before:
+```dart before:onProgress
+var cancelled = false;
+final source = Stream<List<int>>.fromIterable([bytes]);
+try {
+  await cellar.writeStream(
+    'videos/a',
+    source,
+    onProgress: (written, _) {
+      if (cancelled) throw StateError('cancelled');
+    },
+  );
+} on StateError {
+  print('The upload was cancelled.');
+}
+```
+After:
+```dart after:onProgress
+var cancelled = false;
+final source = Stream<List<int>>.fromIterable([bytes]);
+Stream<List<int>> untilCancelled() async* {
+  await for (final chunk in source) {
+    if (cancelled) throw StateError('cancelled');
+    yield chunk;
+  }
+}
+
+try {
+  await cellar.writeStream('videos/a', untilCancelled());
+} on StateError {
+  print('The upload was cancelled.');
+}
+```
+The future of `writeStream` completes with the error that ended the stream, unchanged. Nothing is stored: a new key holds no object, and a key that held one keeps it.
+
 ### Storage errors
 
-**`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private copy. The original exception is in `cause`. One case is left: when `materialize` of an encrypted object cannot write the decrypted copy, it throws the `FileSystemException` on native, and on web the browser's own error, or `StorageFullError` when the storage is full. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
+**`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private or a decrypted copy. On web, a Blob URL that cannot be read later fails in the code that opens the URL, where cellar cannot see it, and a volume that is a folder can still fail with the browser's own error. The original exception is in `cause`. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
 
 Before:
 ```dart before:storageError
@@ -377,11 +416,11 @@ If your 1.0.0 app wrote through `IndexedDbBackend.backing` an object whose key e
 
 **`IncompatibleStoreError`** — A new `StorageError` for a store newer than this build: a format mark or database version above the one this code knows, or a mark in which a newer build says that this build must not use or change the store. It carries `found`, `opensOldest` and `opensNewest`, and `readable`, which is true when this build may read the store and not change it. Nothing in a refused store is changed, and `clearBucket` refuses it too. To reset such a store, use a build that knows its format, or delete its folder outside cellar. A single part-store record whose `v` is above the one this code knows throws the same error for its key alone, and `clearBucket` removes that record with the rest. The `default` of your `switch` over `StorageError` covers this error too.
 
-**`BackendCapabilities.clearer`** — A new capability field, `StoreClearer` with one method `Future<void> clear()`: removes every object and the whole reserved space of the store (strangers included), leaving an empty store a fresh open treats as new; a volume an engine holds open throws `VolumeInUseError` naming it after everything else is removed. The filesystem, IndexedDB and part-store backends offer it, and the encryption layer passes the inner backend's `clearer` through: it clears the inner store, then writes its own format mark again before the clear returns, and throws when it cannot. `ForwardingBackend` does not pass it through: its `capabilities` sets `clearer` to `null`. A custom backend that offers none passes `clearer: null`; `Cellar.clearBucket` then removes objects and known volumes only.
+**`BackendCapabilities.clearer`** — A new capability field, `StoreClearer` with one method `Future<void> clear()`: removes every object and the whole reserved space of the store (strangers included), leaving an empty store a fresh open treats as new; a volume that the system refuses to remove (on Windows, while a file of it is open) throws `VolumeInUseError` naming it after everything else is removed. The filesystem, IndexedDB and part-store backends offer it, and the encryption layer passes the inner backend's `clearer` through: it clears the inner store, then writes its own format mark again before the clear returns, and throws when it cannot. `ForwardingBackend` does not pass it through: its `capabilities` sets `clearer` to `null`. A custom backend that offers none passes `clearer: null`; `Cellar.clearBucket` then removes objects and known volumes only.
 
 **`BackendCapabilities.keyLocks`** — A new required field, `KeyLocks?`: `take(key, space, exclusive:, wait:)` answers a `KeyLock` that holds between instances of the store, or null when `wait` is false and the key is held. The filesystem backend offers it, and so does `IndexedDbBackend` on a secure page; a custom backend that offers none passes `keyLocks: null`, and a wrapper passes `inner.capabilities.keyLocks` only when its keys are the inner backend's keys. `BackendCapabilities.none()` sets it to null.
 
-**Format marks and records** — A filesystem store writes a format mark, `.cellar/format` in each bucket: a JSON map with the fields `v`, `born` and `minor`, and the fields a later build adds. A store that 1.0.0 wrote has no mark, and 2.0.0 reads that as version 1. The encryption layer keeps its own state mark, and the part-store engine writes `.cellar/format` as its record. Every record keeps fields a later build adds: unknown fields are kept through a rewrite, as are unknown properties of the IndexedDB `objects` and `volumes` rows and of a part-store record. A bucket state record that cannot be read is dropped and the bucket counted again; one that a newer build wrote is left as it is and not used. 1.0.0 data opens and is moved forward by itself: on web and in a chunk stack in the background, on the filesystem at the first open.
+**Format marks and records** — A filesystem store writes a format mark, `.cellar/format` in each bucket: a JSON map with the fields `v`, `born` and `minor`, and the fields a later build adds. A store that 1.0.0 wrote has no mark, and 2.0.0 reads that as version 1. The encryption layer keeps its own state mark, and the part-store engine writes `.cellar/format` as its record. Every record except one keeps fields a later build adds: unknown fields are kept through a rewrite, as are unknown properties of the IndexedDB `objects` and `volumes` rows and of a part-store record. The lifecycle's record of a bucket is a hint: a build drops a field it does not know when it saves the record, and ignores a record of a higher version. One that cannot be read is dropped and the bucket counted again. 1.0.0 data opens and is moved forward by itself: on web and in a chunk stack in the background, on the filesystem at the first open.
 
 ### Custom backends
 
@@ -662,7 +701,7 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 
 **An event means "may have changed".** An event from `changes` means the key or prefix may have changed. A call that fails after it began to change the store announces too, so read the key again.
 
-**Callbacks that only hear cannot fail cellar's work.** A callback that only hears, such as `onEvictionError` and `onEvicted`, cannot fail cellar's work: what it throws goes to the zone's uncaught-error handler, and the call that ran it carries on. A `canEvict` that throws, or does not answer within three seconds, keeps that object, and the error goes to `onEvictionError`. Do not await a call of the same cellar inside `canEvict`: the answer waits at most three seconds, and then the object is kept. A `trustedNow` that throws or does not answer within three seconds is ignored for that pass.
+**Callbacks that only hear cannot fail cellar's work.** A callback that only hears (`onNotice`, `onProgress`, `onEvicted` and `onEvictionError`) cannot fail cellar's work: what it throws goes to the zone's uncaught-error handler, and the call that ran it carries on. A `canEvict` that throws, or does not answer within three seconds, keeps that object, and the error goes to `onEvictionError`. Do not await a call of the same cellar inside `canEvict`: the answer waits at most three seconds, and then the object is kept. A `trustedNow` that throws or does not answer within three seconds is ignored for that pass.
 
 **`EncryptionKeyMissingError` where 1.0.0 gave the stored bytes.** Once a 2.0.0 cellar with encryption has opened a bucket, a cellar without `encryption:` cannot read the encrypted objects of that bucket by mistake: `read`, `readStream`, `readRange`, `materialize`, `copy` and `move` of such an object throw `EncryptionKeyMissingError`, and `onNotice` says so once at each open. `head` and the listings answer with `encrypted: true`. The plain objects of the bucket work as before, and `materialize(decrypt: false)` gives the stored bytes. In a cellar with encryption, `copy` and `move` of an encrypted object throw the same error when no key resolves for its two keys. 1.0.0 copied the stored bytes, which could leave a copy that its own key cannot decrypt.
 
@@ -688,7 +727,7 @@ In 1.0.0 the path of an object's file was its key. macOS, Windows and Android's 
 
 **The first open takes longer, once.** The first operation on a bucket that 1.0.0 wrote renames every file whose key holds a capital letter, and every other operation waits for it. A Mac renames 20,000 objects in about 5 seconds; a slow phone needs longer. `onNotice` gets a message with the count before it starts, and then one every 5,000 renames. The count leaves out the metadata files, which are renamed too, so a later message can show more renames than the count. When the app is closed in the middle, the next open continues. A name that the system refuses to rename (the disk is full, another program has the file open) keeps its old name: you can read, list and delete that object, a write of it tries the rename again, and so does each later open. A bucket with only small letters in its keys renames nothing, unless a part of a key is a Windows device name (`con`, `nul`), ends in a dot or is longer than 245 characters.
 
-**Do not build `<root>/<name>/<bucket>/<key>` yourself.** Code that built that path by itself does not find the object any more: the root is `persistent`, `purgeable` or `noBackup` by the bucket's settings, a bucket named like a Windows device has an encoded folder, and a key's file name follows the store's rule. Use `materialize`, which gives you a path to open. The last part of that path is the encoded name (`!i!m!g_1.!j!p!g` for `IMG_1.JPG`), or a number when the path is under `/proc`, so take the name and the extension from the key, never from the path.
+**Do not build `<root>/<name>/<bucket>/<key>` yourself.** Code that built that path by itself does not find the object any more: the root is `persistent`, `purgeable` or `noBackup` by the bucket's settings, a bucket named like a Windows device has an encoded folder, and a key's file name follows the store's rule. Use `materialize`, which gives you a path to open. The last part of that path is the last part of the key as you wrote it (`IMG_1.JPG`), with three exceptions. A part that is a Windows device name (`con`, `nul`), ends in a dot or is longer than 245 characters keeps its encoded name. A path under `/proc` ends in a number. On a filesystem that makes no hard links the path is the stored file's own, with its encoded name (`!i!m!g_1.!j!p!g`). Code that must work for every key takes the name and the extension from the key.
 
 Before:
 ```dart before:filesOnDisk

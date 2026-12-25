@@ -379,6 +379,13 @@ final Map<Fault, Set<String>> _table = {
     'writes eight buffered writes started together leave one writer whole',
     'writes three writers in turn leave the one that commits last',
   },
+  Fault.overwriteKeepsContentType: {
+    'writes a streamed write that commits last wins whole over a buffered one',
+    'writes a streamed write that commits last wins whole over a streamed one',
+    'writes the streamed write that commits last wins when the later start commits later',
+    'writes three writers in turn leave the one that commits last',
+    'reads a read that has started finishes on the object it started on when the key is overwritten',
+  },
   Fault.fillSplitByDelete: {
     'deletes while a write is filling a delete that completes while a write fills leaves the write whole',
     'deletes while a write is filling a prefix delete that completes while a write fills leaves no object or a whole one',

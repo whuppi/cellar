@@ -960,7 +960,9 @@ the process ends.
 instance does: the queue and the clock still run in the process. The first
 commit tells the `onNotice` callback of the constructor once. No write fails
 because a lock is missing; instances on such a filesystem are not coordinated with
-each other. `Cellar` passes no callback. The browser is still one process.
+each other. `Cellar(name:)` passes its own `onNotice` to every backend it
+builds; a backend given to `Cellar.withBackends` keeps the one it was built
+with. The browser is still one process.
 
 Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
@@ -2211,11 +2213,19 @@ generations; a crash before that step leaves the source whole and an orphan
 generation that the sweep removes, and after it the destination only. In a
 part-store engine a move writes the destination record naming the same parts
 generation and deletes the source record, copying no part. A move that
-re-encrypts (two different keys) writes new bytes and takes a new time.
+re-encrypts (two different keys) writes new bytes and takes a new
+`lastModified`; it keeps the object's age, as every move does.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
 offers one, and copies then deletes the source when not; both go through the
 scope's error wrapper, and `Cellar.move` announces the same keys either way.
+A move that copies or re-encrypts gives the destination the source's age stamp;
+an object with no stamp ages from its store date, which new bytes do not keep,
+so the destination gets that date as its stamp. With a trusted source such an
+object has no age yet: after the move it ages from the first trusted time it is
+given, at the move or at a later pass, and never from its store date. The scope
+hands this rule to the encryption layer's mover (`AgeKeepingMover`), which knows
+when it re-encrypts and stamps in that commit, so no move reads a head for it.
 `ObjectMover`'s promise: afterwards the destination holds the object with its
 content type, metadata and last-modified time and the source holds none (a move
 writes no bytes, so the time the object was written stays, as it does for a
@@ -2230,7 +2240,7 @@ and the same key on both sides are the inner backend's move, since the
 ciphertext does not depend on the storage key; exactly one resolved key throws
 `EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
 into the destination and then delete the source; that move writes new bytes,
-so it is the one move that takes a new time. Held by the "the mover
+so it is the one move that takes a new `lastModified`. Held by the "the mover
    capability" group of `move_law.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
 result whether the stack renames or copies), the "move key-resolution matrix"
@@ -2646,12 +2656,20 @@ small object and not the backend, since the backend's `delete` is an object's.
 of what it wraps, the same object, or null when that has none. `StorageScope`
 throws `CapabilityMissingError` for `volumes` on a null.
 
-**The contract, on every platform.** A delete or move of a volume an engine
-holds open either succeeds and cuts that engine off, or throws
-`VolumeInUseError` having changed nothing. It never damages a volume, and it
-never waits on the engine. It is exact on safety, and it makes no promise about loudness:
-an engine with every file already open may go on writing into a deleted
-volume until it closes them.
+**The contract.** A delete or move of a volume either succeeds, or throws
+`VolumeInUseError` having changed nothing. It never waits on an engine. Close
+every engine on a volume before you move or delete it; cellar does not
+coordinate with an engine that has the volume's files open. On Windows cellar
+refuses with `VolumeInUseError` while a file of the volume is open. On other
+systems it does not promise to see the engine. After a move within one
+filesystem, the files the engine has open are the volume at its new key, and a
+file the engine creates by its old path fails. After a move to another
+filesystem the engine writes into files that are gone when it closes, and a
+volume copied while the engine wrote may be damaged. After a delete it writes
+into files that are gone when it closes. A volume created later under the old
+key is never touched by it. What carries that last promise is the folder's name:
+each volume, and each move, gets a new random one, so cellar never makes the old
+name again.
 
 **Fencing by incarnation.** Each time a volume comes into being it gets a
 random incarnation id (16 hex digits from `Random.secure()`), which is part of
@@ -2745,9 +2763,11 @@ The one place the two backends genuinely differ.
 
 Rules that follow from the table:
 
-- **Close the engine before deleting its volume.** On Windows an open file
-  makes the delete throw. On POSIX the engine's open files keep working on a
-  folder that is gone from the volume space. On web the browser deletes the
+- **Close the engine before deleting or moving its volume.** On Windows an open
+  file makes the call throw. On POSIX the engine's open files stay open: after a
+  delete, or a move to another filesystem, they are gone when the engine closes
+  them, and after a move within one filesystem they are in the moved volume. A
+  file it creates by its old path fails. On web the browser deletes the
   database when the last connection closes, and a tab that closes first leaves
   a tombstone for the next sweep.
 - **`size` on web is a byte count, not the engine's notion of file size.** It
@@ -2914,7 +2934,8 @@ offers no `ageStamps` keeps none and ages by `lastModified`. With a
 `trustedNow`, a write is stamped with the source's latest answer plus the
 monotonic time since it came, or gets no stamp when the source has not
 answered in this run; a pass that has an answer T stamps an object with no
-stamp, or with a stamp later than T, with T and keeps it in that pass; a pass
+stamp, or with a stamp later than T, with T and keeps it in that pass; a stamp
+written while the cellar had no `trustedNow` is believed as it is; a pass
 with no answer leaves such an object alone; and `lastModified` is never read
 for age. Without a trusted source the
 bucket's record keeps `believed`, the highest time any pass has used as
@@ -3079,9 +3100,11 @@ it, and its bytes stay counted, so newer objects are evicted in its place; a
 pass in which every candidate fails ends after one walk. `canEvict` is asked
 before an object becomes a candidate or is evicted for age; a kept object
 still counts toward the limit, so a bucket whose objects all stay ends over
-the limit without an error, and a `canEvict` that throws fails the pass. A
-callback that throws is reported with the object's key and does not stop the
-pass. Held by the "the walk", "bounded memory and order" and "Lifecycle
+the limit without an error. A `canEvict` that throws, or gives no answer within
+three seconds, keeps its object, and the error goes to `onEvictionError` with
+the object's key. An `onEvicted` or an `onEvictionError` that throws fails
+nothing: the error goes once to the zone's uncaught-error handler, and the pass
+goes on. Held by the "the walk", "bounded memory and order" and "Lifecycle
 callbacks" groups of the lifecycle battery, which run over the in-memory
 backend, `PartStoreBackend` over `MemoryPartStore` and the encrypted layer.
 
@@ -3158,8 +3181,17 @@ the bucket then starts without one. `StorageScope.readState` and `writeState`
 are the only ways to it, and the write is unencrypted: it holds no object's
 bytes and no key. Its content is JSON, `{"v":1,"bits":N,"current":"<base64>",
 "previous":"<base64>","turnBytes":N,"estimate":N or null,"objects":N or
-null}`; a record that does not parse, holds another `v`, or gives sets that
-are not `bits` bits is ignored and replaced by the next save.
+null,"lastPassAt":N or null,"witnessed":true or false,"believed":N or null}`; a
+record that does not parse, or gives sets that are not `bits` bits, is ignored
+and replaced by the next save, and one with a higher `v` is ignored and left as
+it is.
+
+A field added to a bucket's record at `v: 1` must be one whose absence means a
+later deletion, never an earlier one, because a build that does not know the
+field drops it when it rewrites the record; a field whose absence could delete
+earlier needs a higher `v`, which older builds leave untouched and do not use.
+Held by the "a field a later build adds to the bucket's record" group of
+`test/batteries/later_minor_cellar_state_battery.dart`.
 
 `Cellar.open` loads it for each bucket that keeps one: the marks and
 `turnBytes` as they were, and `estimate` and `objects` as the runner's
@@ -3234,7 +3266,9 @@ whose `capabilities.materializer` is null (the in-memory backend, a
 
 On the filesystem a handle lives at `.cellar/handles/<instance>/<n>/<name>`:
 one instance folder per backend object, one folder per handle, the key's last
-segment as the name. A shared handle is a hard link; `privateCopy: true` is a
+segment as the name, letter case included, since no other file is in the
+folder. A segment the name rule changes for another reason (a device name, a dot
+at its end, a name cut into pieces) keeps its stored name. A shared handle is a hard link; `privateCopy: true` is a
 copy there. Neither takes a lock: a link names the old file or the new one,
 each whole. An instance folder is named by its object's owner (see Owners in
 the file system's leftovers), and the sweep of another object removes it, with
@@ -3325,8 +3359,11 @@ bucket:)` re-reads for itself. A lifecycle pass announces each key it
 evicted, on the timer's tick as well as `runLifecycle()`, so a pass
 that deletes nothing wakes nobody; the volume operations announce nothing,
 since a volume is no object and the facade never writes what an engine keeps
-there. A `deletePrefix`, `clearBucket` or `clearOnOpen` announces its prefix as
-before.
+there. A `deletePrefix` or `clearBucket` announces its prefix; `clearOnOpen` runs
+before the cellar is open and announces nothing. A call that fails announces the events of its success when one of its
+changes was made, or may have been: `ChangeSteps` (`cellar_change.dart`) follows
+each commit of the call, so a refusal at the first object of a `movePrefix`
+announces nothing and the same refusal at the second announces both prefixes.
 
 Intentionally NOT in the facade: per-key TTL (design key names so
 eviction can target by prefix), user-visible file storage (device_io's

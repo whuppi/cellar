@@ -336,6 +336,7 @@ final class PartChanges {
         final bytes = _records.rewritten(rec, {
           fAgedFrom: agedFrom.toUtc().microsecondsSinceEpoch,
         });
+        _records.checkRecordSize(key, bytes.length);
         try {
           await _store.writeRecord(leave, key, bytes, ifRev: rec.storeRev);
           return;

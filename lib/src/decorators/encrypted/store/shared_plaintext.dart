@@ -59,7 +59,7 @@ final class PlaintextFiles {
     bool privateCopy = false,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(key);
     final innerMaterializer = _inner.capabilities.materializer;
     if (innerMaterializer == null) {
       throw CapabilityMissingError(
@@ -109,7 +109,7 @@ final class PlaintextFiles {
     required String key,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
+    await _opening.ready(key);
     final store = _plaintextMaterializer ?? _inner.capabilities.materializer;
     if (store == null) {
       throw CapabilityMissingError(
@@ -137,7 +137,15 @@ final class PlaintextFiles {
     var seen = info;
     for (var round = 1; round <= _fillRounds; round++) {
       final handle = await _holdShared(key, seen);
-      final after = await _inner.head(key);
+      final ObjectInfo? after;
+      try {
+        after = await _inner.head(key);
+      } catch (error, stack) {
+        // The caller gets the error and no handle, so its hold ends here: the
+        // decrypted copy goes with it.
+        await handle.dispose();
+        Error.throwWithStackTrace(error, stack);
+      }
       if (after?.etag == seen.etag) return handle;
       await handle.dispose();
       if (after == null) throw ObjectNotFoundError(key);

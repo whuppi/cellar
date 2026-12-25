@@ -20,6 +20,8 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart' show Carried;
+import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/caller_stream.dart';
 
 /// The opening step every operation waits for, and the format mark.
 final class StoreOpening {
@@ -136,8 +138,10 @@ final class StoreOpening {
       // The names are in their format: the mark is only a record of it, and a
       // later open or write writes it. A volume that cannot take it still
       // opens.
-      _context.onNotice?.call(
-        'cellar: could not write the format mark: $error',
+      tell(
+        () => _context.onNotice?.call(
+          'cellar: could not write the format mark: $error',
+        ),
       );
     }
     return marked;
@@ -213,6 +217,14 @@ final class StoreOpening {
         return _failures.write(key, body);
       });
 
+  /// [writing] for a [body] that fills a file from [source], the caller's own
+  /// stream, whose errors reach the caller as they are.
+  Future<T> writingFrom<T>(
+    String key,
+    Stream<List<int>> source,
+    Future<T> Function(Stream<List<int>> carried) body,
+  ) => withCallerStream(source, (carried) => writing(key, () => body(carried)));
+
   /// Runs [body], a read of [key]: a failed operation is a [ReadError]. A
   /// missing key is the [ObjectNotFoundError] the body decides by existence,
   /// never this.
@@ -260,11 +272,12 @@ final class StoreOpening {
 
   /// Starts the opening step before a stream-returning operation returns. A
   /// disposed backend answers null, and the stream reports the error when it
-  /// is listened to.
+  /// is listened to. A failed opening is reported there too, and only there: a
+  /// stream that is listened to late, or never, leaves no uncaught error.
   Future<void>? forStream() {
     try {
       _context.checkNotDisposed();
-      return ready();
+      return ready()..ignore();
     } catch (_) {
       return null;
     }

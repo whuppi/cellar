@@ -59,7 +59,7 @@ final class SameKeyFixture {
     backend(),
     sameKeyKey,
     bytes,
-    type: 'type/\$tag',
+    type: 'type/$tag',
     metadata: {'writer': tag},
     reportsProgress: reportsProgress,
   );
@@ -68,7 +68,7 @@ final class SameKeyFixture {
   Future<void> writeWhole(Uint8List bytes, String tag) => backend().write(
     sameKeyKey,
     bytes,
-    WriteOptions(contentType: 'type/\$tag', metadata: {'writer': tag}),
+    WriteOptions(contentType: 'type/$tag', metadata: {'writer': tag}),
   );
 
   /// Expects [sameKeyKey] to hold what the write tagged [tag] wrote.
@@ -76,7 +76,7 @@ final class SameKeyFixture {
     backend(),
     sameKeyKey,
     bytes,
-    type: 'type/\$tag',
+    type: 'type/$tag',
     metadata: {'writer': tag},
   );
 }

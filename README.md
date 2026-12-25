@@ -447,7 +447,7 @@ If an eviction fails, cellar calls the `onEvictionError` function that you gave 
 
 </details>
 
-**`maxAge` and the clock.** `maxAge` deletes data, and the clock of a device can be wrong. So cellar never deletes by age after only one reading of the clock. If you have a better clock, for example the time from your server, give it as `trustedNow`. cellar then uses only that time for age.
+**`maxAge` and the clock.** `maxAge` deletes data, and the clock of a device can be wrong. So cellar never deletes by age after only one reading of the clock. If you have a better clock, for example the time from your server, give it as `trustedNow`. cellar then uses only that time for age. Each object keeps a stamp of the time of its write. A stamp written while the cellar had no `trustedNow` is believed as it is.
 
 ```dart
 final cellar = Cellar(
@@ -584,7 +584,7 @@ Future<Object> openProfile(Cellar cellar) async {
 | keeps its pages in IndexedDB, in a browser (drift does this) | the name of a database | `VolumeIndexedDb` |
 | opens files in a worker of your own, in a browser | a folder of the origin private file system | `VolumeOpfsDirectory` |
 
-- Close the engine before you delete, move or copy its volume.
+- Close every engine on a volume before you move, delete or copy it; cellar does not coordinate with an engine that has the volume's files open. On Windows cellar refuses a move and a delete with `VolumeInUseError` while a file of the volume is open. On other systems it does not promise to see the engine. After a move within one filesystem, the files the engine has open are the volume at its new key, and a file the engine creates by its old path fails. After a move to another filesystem the engine writes into files that are gone when it closes, and a volume copied while the engine wrote may be damaged. After a delete it writes into files that are gone when it closes. A volume created later under the old key is never touched by it.
 - A volume is not an object. Listings, limits and the encryption of the bucket do not apply to it.
 - A bucket in the cache folder (`purgeable: true`) cannot have a volume.
 
@@ -741,7 +741,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your resolver returned no key. |
 | `ChunkVerificationError` | A chunk of an encrypted object was changed, or the encryption key is wrong. `chunkIndex` says which chunk. |
 | `InvalidHeaderError` | cellar cannot read the header of an encrypted object. |
-| `VolumeInUseError` | An engine has the volume open, so cellar did not copy, move or delete it. |
+| `VolumeInUseError` | The system refused to move or delete the volume, because a file of it is open. Or a file of the volume changed during a copy. Nothing was changed. |
 | `StoreOpenError` | The system or the browser refused to open the store. |
 | `StoreHeldError` | An older version of your app in another tab has the store, and the wait ended. |
 | `IncompatibleStoreError` | A newer cellar wrote this store, and this one cannot use it or can only read it. Nothing was changed. |

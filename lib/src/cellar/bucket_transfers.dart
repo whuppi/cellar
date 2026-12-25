@@ -31,11 +31,12 @@ final class BucketTransfers {
     final to = toBucket ?? from;
     final sameBucket = to == from && !ifAbsent;
     return announcingChange(
-      () async {
+      (steps) async {
         if (sameBucket) {
-          await _scopeFor(from).copy(fromKey, toKey);
+          await _scopeFor(from).copyInSteps(steps, fromKey, toKey);
         } else {
           await _copyAcrossBuckets(
+            steps,
             fromBucket: from,
             fromKey: fromKey,
             toBucket: to,
@@ -46,7 +47,6 @@ final class BucketTransfers {
       },
       [KeyChanged(to, toKey)],
       _announce,
-      singleKey: sameBucket,
     );
   }
 
@@ -63,36 +63,46 @@ final class BucketTransfers {
     // A move onto its own key changes nothing, so it announces nothing.
     final sameKey = to == from && fromKey == toKey;
     return announcingChange(
-      () async {
-        if (to == from) {
-          if (!ifAbsent) {
-            await _scopeFor(from).move(fromKey, toKey);
-          } else {
-            final etag = await _copyAcrossBuckets(
-              fromBucket: from,
-              fromKey: fromKey,
-              toBucket: to,
-              toKey: toKey,
-              ifAbsent: true,
-              keepAge: true,
-            );
-            await _scopeFor(from).delete(fromKey, ifMatch: etag);
-          }
+      (steps) async {
+        if (to == from && !ifAbsent) {
+          await _scopeFor(from).moveInSteps(steps, fromKey, toKey);
         } else {
-          final etag = await _copyAcrossBuckets(
+          await _moveAcrossBuckets(
+            steps,
             fromBucket: from,
             fromKey: fromKey,
             toBucket: to,
             toKey: toKey,
             ifAbsent: ifAbsent,
-            keepAge: true,
           );
-          await _scopeFor(from).delete(fromKey, ifMatch: etag);
         }
       },
       sameKey ? const [] : [KeyChanged(from, fromKey), KeyChanged(to, toKey)],
       _announce,
     );
+  }
+
+  /// A copy that keeps the age, then the delete of the version it read: each a
+  /// step of [steps].
+  Future<void> _moveAcrossBuckets(
+    ChangeSteps steps, {
+    required String fromBucket,
+    required String fromKey,
+    required String toBucket,
+    required String toKey,
+    bool ifAbsent = false,
+  }) async {
+    final etag = await _copyAcrossBuckets(
+      steps,
+      fromBucket: fromBucket,
+      fromKey: fromKey,
+      toBucket: toBucket,
+      toKey: toKey,
+      ifAbsent: ifAbsent,
+      keepAge: true,
+    );
+    final src = _scopeFor(fromBucket);
+    await steps.step(() => src.delete(fromKey, ifMatch: etag));
   }
 
   /// How many attempts a cross-bucket copy makes when the source changes
@@ -115,7 +125,8 @@ final class BucketTransfers {
   /// that changed by then commits nothing. It is read once more after the
   /// commit, and a source that changed by then is copied again. With [keepAge]
   /// the destination keeps the source's age stamp, as a move does.
-  Future<String?> _copyAcrossBuckets({
+  Future<String?> _copyAcrossBuckets(
+    ChangeSteps steps, {
     required String fromBucket,
     required String fromKey,
     required String toBucket,
@@ -146,16 +157,19 @@ final class BucketTransfers {
       }
       final etag = head.etag;
       try {
-        await dst.writeStream(
-          toKey,
-          _bodyWhileUnchanged(src, fromKey, etag),
-          WriteOptions(
-            contentType: head.contentType,
-            metadata: head.metadata,
-            agedFrom: keepAge ? head.agedFrom : null,
-            ifAbsent: ifAbsent && destEtag == null,
-            ifMatch: ifAbsent ? destEtag : null,
+        await steps.step(
+          () => dst.writeStream(
+            toKey,
+            _bodyWhileUnchanged(src, fromKey, etag),
+            WriteOptions(
+              contentType: head.contentType,
+              metadata: head.metadata,
+              agedFrom: keepAge ? src.ageToKeep(head) : null,
+              ifAbsent: ifAbsent && destEtag == null,
+              ifMatch: ifAbsent ? destEtag : null,
+            ),
           ),
+          unchanged: (error) => error is _SourceMoved,
         );
       } on _SourceMoved {
         expected = etag;
@@ -194,12 +208,19 @@ final class BucketTransfers {
     String? bucket,
     String? toBucket,
   }) => announcingChange(
-    () => _copyPrefix(fromPrefix, toPrefix, bucket: bucket, toBucket: toBucket),
+    (steps) => _copyPrefix(
+      steps,
+      fromPrefix,
+      toPrefix,
+      bucket: bucket,
+      toBucket: toBucket,
+    ),
     [PrefixChanged(toBucket ?? bucket ?? _defaultBucket, toPrefix)],
     _announce,
   );
 
   Future<void> _copyPrefix(
+    ChangeSteps steps,
     String fromPrefix,
     String toPrefix, {
     String? bucket,
@@ -219,9 +240,10 @@ final class BucketTransfers {
     for (final key in keys) {
       final target = '$toPrefix${key.substring(fromPrefix.length)}';
       if (to == from) {
-        await src.copy(key, target);
+        await src.copyInSteps(steps, key, target);
       } else {
         await _copyAcrossBuckets(
+          steps,
           fromBucket: from,
           fromKey: key,
           toBucket: to,
@@ -258,8 +280,13 @@ final class BucketTransfers {
     // A move onto its own prefix changes nothing, so it announces nothing.
     final samePrefix = to == from && fromPrefix == toPrefix;
     return announcingChange(
-      () =>
-          _movePrefix(fromPrefix, toPrefix, bucket: bucket, toBucket: toBucket),
+      (steps) => _movePrefix(
+        steps,
+        fromPrefix,
+        toPrefix,
+        bucket: bucket,
+        toBucket: toBucket,
+      ),
       samePrefix
           ? const []
           : [PrefixChanged(from, fromPrefix), PrefixChanged(to, toPrefix)],
@@ -268,6 +295,7 @@ final class BucketTransfers {
   }
 
   Future<void> _movePrefix(
+    ChangeSteps steps,
     String fromPrefix,
     String toPrefix, {
     String? bucket,
@@ -286,26 +314,18 @@ final class BucketTransfers {
       await dst.checkCreatable('$toPrefix${key.substring(fromPrefix.length)}');
     }
     await _checkVolumeTargets(src, dst, fromPrefix, toPrefix);
-    final mover = src.backend.capabilities.mover;
     for (final key in keys) {
       final target = '$toPrefix${key.substring(fromPrefix.length)}';
       if (sameBucket) {
-        if (mover != null) {
-          await src.move(key, target);
-          continue;
-        }
-        final etag = (await src.head(key))?.etag;
-        await src.copy(key, target);
-        await src.delete(key, ifMatch: etag);
+        await src.moveInSteps(steps, key, target);
       } else {
-        final etag = await _copyAcrossBuckets(
+        await _moveAcrossBuckets(
+          steps,
           fromBucket: from,
           fromKey: key,
           toBucket: to,
           toKey: target,
-          keepAge: true,
         );
-        await src.delete(key, ifMatch: etag);
       }
     }
     final refused = <String>[];
@@ -335,13 +355,18 @@ final class BucketTransfers {
     required String toBucket,
     bool Function(String key)? filter,
   }) => announcingChange(
-    () =>
-        _moveBucket(fromBucket: fromBucket, toBucket: toBucket, filter: filter),
+    (steps) => _moveBucket(
+      steps,
+      fromBucket: fromBucket,
+      toBucket: toBucket,
+      filter: filter,
+    ),
     [PrefixChanged(fromBucket, ''), PrefixChanged(toBucket, '')],
     _announce,
   );
 
-  Future<void> _moveBucket({
+  Future<void> _moveBucket(
+    ChangeSteps steps, {
     required String fromBucket,
     required String toBucket,
     bool Function(String key)? filter,
@@ -369,14 +394,13 @@ final class BucketTransfers {
       for (final entry in page.entries) {
         final key = entry.key;
         if (filter != null && !filter(key)) continue;
-        final etag = await _copyAcrossBuckets(
+        await _moveAcrossBuckets(
+          steps,
           fromBucket: fromBucket,
           fromKey: key,
           toBucket: toBucket,
           toKey: key,
-          keepAge: true,
         );
-        await src.delete(key, ifMatch: etag);
       }
       cursor = page.cursor;
     } while (cursor != null);

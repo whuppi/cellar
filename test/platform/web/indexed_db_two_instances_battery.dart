@@ -276,7 +276,8 @@ void runIndexedDbTwoInstancesBattery() {
         expect(await throwing.read('k'), Uint8List(10));
         await throwing.dispose();
       }, (error, stack) => heard.add(error));
-      expect(heard, [isA<StateError>()]);
+      expect(heard, everyElement(isA<StateError>()));
+      expect(heard, hasLength(notices.length));
     });
 
     test(
@@ -344,6 +345,58 @@ void runIndexedDbTwoInstancesBattery() {
       await indexedDbBackendSettled(bare);
       expect(await _partIds(kept), contains(orphanId));
     });
+
+    // What a store without Web Locks may sweep is not decided. These tests
+    // state what it does today: the parts stay until a page with locks sweeps.
+    final removals = <String, Future<void> Function(StorageBackend backend)>{
+      'clear': (backend) => backend.capabilities.clearer!.clear(),
+      'deletePrefix': (backend) => backend.deletePrefix('a/'),
+    };
+    for (final MapEntry(key: name, value: remove) in removals.entries) {
+      test(
+        '$name without Web Locks leaves the bytes of the objects it removed, '
+        'and a delete of one object frees its own',
+        () async {
+          _shadowLocks();
+          expect(globalLockManager(), isNull);
+          final databaseName = 'cellar_left_${_databases++}';
+          final bare = IndexedDbBackend(databaseName: databaseName);
+          Future<int> stored() async =>
+              [for (final part in await rawPartBlobs(databaseName)) part.size]
+                  .fold<int>(0, (total, size) => total + size);
+
+          await bare.write('a/one', Uint8List(300000));
+          await bare.delete('a/one');
+          await indexedDbBackendSettled(bare);
+          expect(await stored(), 0);
+
+          await bare.write('a/one', Uint8List(300000));
+          await bare.write('a/two', Uint8List(1000));
+          await remove(bare);
+          await indexedDbBackendSettled(bare);
+          expect((await bare.listPage('', limit: 10)).entries, isEmpty);
+          expect(await stored(), 301000);
+
+          await bare.capabilities.leftovers!.sweep(
+            deletionNow: DateTime.now().add(const Duration(days: 400)),
+          );
+          await bare.dispose();
+          final again = IndexedDbBackend(databaseName: databaseName);
+          expect(await again.exists('a/one'), isFalse);
+          await indexedDbBackendSettled(again);
+          expect(await stored(), 301000, reason: 'after a sweep and a reopen');
+          await again.dispose();
+
+          _restoreLocks();
+          final locked = IndexedDbBackend(databaseName: databaseName);
+          addTearDown(locked.dispose);
+          expect(await locked.exists('a/one'), isFalse);
+          await indexedDbBackendSettled(locked);
+          expect(await stored(), 0, reason: 'a page with locks sweeps them');
+        },
+        timeout: t(30),
+      );
+    }
   });
 }
 

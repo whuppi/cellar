@@ -422,7 +422,8 @@ void runTrustedNowBattery() {
         reason: 'an unwitnessed saved time is not believed with a source',
       );
 
-      // The first answer ages the object against itself.
+      // The first answer ages the object against itself: the stamp is believed
+      // as written, whatever run wrote it.
       await _run(
         store,
         clock,
