@@ -178,7 +178,11 @@ List<String> _parameterNames(String member, NodeList<FormalParameter> params) {
   return out;
 }
 
+/// A named field formal `{this._x}` is the public parameter `x`; a positional one
+/// has no public name and keeps its private name, which the caller drops.
 String? _parameterName(FormalParameter p) => switch (p) {
+  FieldFormalParameter() when p.isNamed && p.name.lexeme.startsWith('_') =>
+    p.name.lexeme.substring(1),
   FieldFormalParameter() => p.name.lexeme,
   SuperFormalParameter() => p.name.lexeme,
   RegularFormalParameter() => p.name?.lexeme,
