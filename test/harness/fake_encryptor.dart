@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
@@ -6,7 +7,7 @@ import 'package:cellar/cellar.dart';
 /// Trivial [ObjectEncryptor] for tests. NOT secure; just structured enough
 /// to exercise EncryptedBackend's contract.
 ///
-/// "Encryption" is XOR with a key-derived byte. Header carries:
+/// "Encryption" is XOR with the key and the nonce. Header carries:
 ///   - 4 magic bytes ("FAKE")
 ///   - 8 bytes original size (little-endian)
 ///   - 4 bytes chunk size (little-endian)
@@ -28,11 +29,11 @@ class FakeEncryptor implements ObjectEncryptor {
   @override
   int get chunkMacSize => 4;
 
-  Uint8List _xor(Uint8List bytes, Object key) {
+  Uint8List _xor(Uint8List bytes, Object key, Uint8List header) {
     final k = _keyBytes(key);
     final out = Uint8List(bytes.length);
     for (var i = 0; i < bytes.length; i++) {
-      out[i] = bytes[i] ^ k[i % k.length];
+      out[i] = bytes[i] ^ k[i % k.length] ^ header[16 + i % 16];
     }
     return out;
   }
@@ -75,13 +76,11 @@ class FakeEncryptor implements ObjectEncryptor {
     return h;
   }
 
-  Uint8List _randomNonce() {
-    final n = Uint8List(16);
-    for (var i = 0; i < 16; i++) {
-      n[i] = (DateTime.now().microsecondsSinceEpoch + i * 7) & 0xFF;
-    }
-    return n;
-  }
+  static final _random = Random();
+
+  /// The 16 bytes of a new header's nonce.
+  Uint8List newNonce() =>
+      Uint8List.fromList([for (var i = 0; i < 16; i++) _random.nextInt(256)]);
 
   @override
   Future<Uint8List> encryptBytes(
@@ -90,7 +89,7 @@ class FakeEncryptor implements ObjectEncryptor {
     int chunkSize = 262144,
   }) async {
     final effectiveChunk = streamChunkSize;
-    final nonce = _randomNonce();
+    final nonce = newNonce();
     final out = BytesBuilder();
     final header = _writeHeader(plaintext.length, effectiveChunk, nonce);
     out.add(header);
@@ -99,7 +98,7 @@ class FakeEncryptor implements ObjectEncryptor {
     while (offset < plaintext.length) {
       final end = (offset + effectiveChunk).clamp(0, plaintext.length);
       final chunk = Uint8List.sublistView(plaintext, offset, end);
-      final encrypted = _xor(chunk, key);
+      final encrypted = _xor(chunk, key, header);
       out.add(encrypted);
       out.add(
         macOf(
@@ -136,7 +135,7 @@ class FakeEncryptor implements ObjectEncryptor {
     int chunkSize = 262144,
   }) async* {
     final effectiveChunk = streamChunkSize;
-    final nonce = _randomNonce();
+    final nonce = newNonce();
     // Provisional header — originalSize=0 because we don't know yet.
     final header = _writeHeader(0, effectiveChunk, nonce);
     yield header;
@@ -150,7 +149,7 @@ class FakeEncryptor implements ObjectEncryptor {
         final all = buffer.takeBytes();
         final chunk = Uint8List.sublistView(all, 0, effectiveChunk);
         final rest = Uint8List.sublistView(all, effectiveChunk);
-        final encrypted = _xor(chunk, key);
+        final encrypted = _xor(chunk, key, header);
         yield encrypted;
         yield macOf(
           key: key,
@@ -165,7 +164,7 @@ class FakeEncryptor implements ObjectEncryptor {
     }
     if (buffer.isNotEmpty) {
       final tail = buffer.takeBytes();
-      final encrypted = _xor(tail, key);
+      final encrypted = _xor(tail, key, header);
       yield encrypted;
       yield macOf(
         key: key,
@@ -243,7 +242,7 @@ class FakeEncryptor implements ObjectEncryptor {
         throw ChunkVerificationError('(unknown)', chunkIndex);
       }
     }
-    return _xor(body, key);
+    return _xor(body, key, nonce);
   }
 
   @override

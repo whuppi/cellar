@@ -97,6 +97,11 @@ abstract interface class ObjectEncryptor {
   /// only its MAC. A ciphertext is never a header alone: `EncryptedBackend`
   /// refuses to store one.
   ///
+  /// Each call draws a new nonce from a secure random source and writes it into
+  /// the header. So two encryptions of the same bytes with the same encryption
+  /// key give different headers and different chunks. With most ciphers a nonce
+  /// that is used twice shows the plaintext.
+  ///
   /// [chunkSize] is the plaintext chunk size in bytes (default 256KB) that
   /// `EncryptedBackend` asks for. An implementation may choose its own: the
   /// chunk size stored with a streamed object is the one the emitted header
@@ -113,7 +118,7 @@ abstract interface class ObjectEncryptor {
   /// the result. For large files, use [encryptStream] directly.
   ///
   /// An empty plaintext is encrypted to a header and one final chunk that holds
-  /// only its MAC, as in [encryptStream].
+  /// only its MAC, and each call draws a new nonce, as in [encryptStream].
   Future<Uint8List> encryptBytes(
     Uint8List plaintext,
     Object key, {

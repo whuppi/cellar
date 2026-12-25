@@ -23,6 +23,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
@@ -385,10 +386,13 @@ class XorEncryptor implements ObjectEncryptor {
   @override
   int get chunkMacSize => 4;
 
-  Uint8List _xor(List<int> bytes, Object key) {
+  // The key and the header's random nonce, so that the same bytes give another
+  // ciphertext each time.
+  Uint8List _xor(List<int> bytes, Object key, Uint8List header) {
     final k = utf8.encode(key.toString());
     return Uint8List.fromList([
-      for (var i = 0; i < bytes.length; i++) bytes[i] ^ k[i % k.length],
+      for (var i = 0; i < bytes.length; i++)
+        bytes[i] ^ k[i % k.length] ^ header[16 + i % 16],
     ]);
   }
 
@@ -421,6 +425,10 @@ class XorEncryptor implements ObjectEncryptor {
     final view = header.buffer.asByteData();
     view.setUint32(4, originalSize, Endian.little);
     view.setUint32(12, chunkSize, Endian.little);
+    final random = Random.secure();
+    for (var i = 16; i < headerSize; i++) {
+      header[i] = random.nextInt(256);
+    }
     return header;
   }
 
@@ -437,7 +445,7 @@ class XorEncryptor implements ObjectEncryptor {
       final end = at + chunkSize < plaintext.length
           ? at + chunkSize
           : plaintext.length;
-      final sealed = _xor(plaintext.sublist(at, end), key);
+      final sealed = _xor(plaintext.sublist(at, end), key, header);
       out
         ..add(sealed)
         ..add(
@@ -460,7 +468,7 @@ class XorEncryptor implements ObjectEncryptor {
     final pending = BytesBuilder();
     var index = 0;
     List<int> seal(List<int> chunk, {required bool last}) {
-      final sealed = _xor(chunk, key);
+      final sealed = _xor(chunk, key, header);
       return [...sealed, ..._mac(key, header, index++, sealed, last: last)];
     }
 
@@ -521,7 +529,7 @@ class XorEncryptor implements ObjectEncryptor {
         throw ChunkVerificationError('(unknown)', chunkIndex);
       }
     }
-    return _xor(body, key);
+    return _xor(body, key, nonce);
   }
 
   @override

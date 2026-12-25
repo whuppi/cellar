@@ -28,6 +28,9 @@ String _cutAtEdge(String form) =>
 String _editedHeader(String form) =>
     '$form makes a ciphertext that is refused when a byte of its header was '
     'changed';
+String _fresh(String form) =>
+    '$form makes another header and another ciphertext each time, of the same '
+    'bytes';
 const _sizes = 'headerSize and chunkMacSize are above 0';
 const _noHeader = 'bytes that are no header are not taken for one';
 const _forms = ['encryptBytes', 'encryptStream'];
@@ -41,7 +44,8 @@ enum _Fault {
   claimsNoMac,
   losesAByte,
   throwsAnError,
-  ignoresTheHeader;
+  ignoresTheHeader,
+  repeatsTheNonce;
 
   Set<String> get fails => switch (this) {
     headerAloneForEmpty => {for (final form in _forms) _frames(form)},
@@ -50,6 +54,7 @@ enum _Fault {
     namesAnotherError => {_noHeader},
     claimsNoMac => {_sizes},
     losesAByte => {for (final form in _forms) _roundTrip(form)},
+    repeatsTheNonce => {for (final form in _forms) _fresh(form)},
     ignoresTheHeader => {for (final form in _forms) _editedHeader(form)},
     throwsAnError => {
       for (final form in _forms) ...[_cutToHeader(form), _cutAtEdge(form)],
@@ -92,6 +97,10 @@ final class _Broken extends FakeEncryptor {
     await plaintext.forEach(all.add);
     yield await encryptBytes(all.takeBytes(), key);
   }
+
+  @override
+  Uint8List newNonce() =>
+      fault == _Fault.repeatsTheNonce ? Uint8List(16) : super.newNonce();
 
   @override
   Uint8List macOf({
@@ -188,7 +197,11 @@ void runObjectEncryptorBattery() {
         key: testEncryptionKey,
       ).run();
       expect(_failedOf(report), {
-        for (final form in _forms) ...[_cutAtEdge(form), _editedHeader(form)],
+        for (final form in _forms) ...[
+          _cutAtEdge(form),
+          _editedHeader(form),
+          _fresh(form),
+        ],
       });
     }, timeout: t(30));
 

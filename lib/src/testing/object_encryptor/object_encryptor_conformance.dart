@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart';
@@ -279,6 +280,25 @@ void objectEncryptorChecks(
           ),
           'by decryptChunk, the last chunk as one that is not the last',
           chunk: 2,
+        );
+      });
+
+      s.check('makes another header and another ciphertext each time, of the '
+          'same bytes', () async {
+        final one = await encrypt(_plain(64));
+        final two = await encrypt(_plain(64));
+        final size = encryptor.headerSize;
+        expect(
+          one.sublist(0, size),
+          isNot(equals(two.sublist(0, size))),
+          reason: 'the headers of two encryptions of the same bytes',
+        );
+        // Without the MAC: a nonce that only the MAC covers hides nothing.
+        final end = size + min<int>(64, headerOf(one).chunkSize);
+        expect(
+          one.sublist(size, end),
+          isNot(equals(two.sublist(size, end))),
+          reason: 'the first chunks of two encryptions of the same bytes',
         );
       });
 
