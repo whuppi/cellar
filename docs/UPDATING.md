@@ -1,6 +1,6 @@
-# Updating cellar
+The recipes are for the maintainer, who writes the changelog entry.
 
-> **Type:** maintenance · **Scope:** cellar · **Status:** SHIPPED · **Last verified:** 2026-12-03
+# Updating cellar
 
 Maintenance recipes. For architecture see
 [`ARCHITECTURE.md`](ARCHITECTURE.md). For capability status see
@@ -41,10 +41,10 @@ trust memory or docs):
 | Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_io.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
 | `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `indexed_db_backend_web.dart` | any package:web major |
 | `indexedDB.open(name)` without a version opens an existing database at its current version, and fires `upgradeneeded` with `oldVersion == 0` when absent, which is aborted so nothing is created — how volume existence, copy and a newer store's version are read; `indexedDB.databases()` is never called, since Firefox 126 does not answer it while a delete is blocked | `store/idb_connection.dart`, `store/volume_databases.dart` | any package:web major or browser change to open, abort or `upgradeneeded` |
-| `kCFURLIsExcludedFromBackupKey` as the backup-exclusion promise, stored in the raw `com.apple.metadata:com_apple_backup_excludeItem` attribute with the value the system's own property layer writes (61-byte plist on macOS, 22 ASCII bytes `com.apple.MobileBackup` on iOS) and read back through the property layer; the deprecated raw attribute whose *name* is `com.apple.MobileBackup` is never used | `os/apple_backup_exclusion` | OS majors; both halves are observed end-to-end (roadmap) |
+| `kCFURLIsExcludedFromBackupKey` as the backup-exclusion promise, stored in the raw `com.apple.metadata:com_apple_backup_excludeItem` attribute with the value the system's own property layer writes (61-byte plist on macOS, 22 ASCII bytes `com.apple.MobileBackup` on iOS) and read back through the property layer; the deprecated raw attribute whose *name* is `com.apple.MobileBackup` is never used | `os/shared/darwin/darwin_backup_exclusion.dart` | OS majors; both halves are observed end-to-end (roadmap) |
 | Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/platform/windows/windows_file_system_os.dart` tombstones; the real calls are NT calls (`win32_ffi_calls.dart`) that return their status | never expected to change; the CI Windows leg would catch it |
 | Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/platform/windows/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
-| dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
+| dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in `lib`, `example/lib` and `test` | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
 | Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_battery.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
 
@@ -141,7 +141,7 @@ Same as a backend but under `lib/src/decorators/<name>/`: implement
 dispose what you didn't create. Build its `capabilities` from the inner
 backend's with the full `BackendCapabilities` constructor, offering only
 what the decorator can still deliver. Conformance-run it over `InMemoryBackend` in both runners (the
-chunked/encrypted invocations are the template), and add a `runCapabilityLaw`
+encrypted invocation is the template), and add a `runCapabilityLaw`
 call beside each with the exact set it offers. If it composes with
 others, add a stack to `stack_battery.dart`. The gate is `make check`.
 
@@ -153,14 +153,14 @@ per-backend truths** for how the two backends differ. A backend earns the
 capability only when it can hand an engine something to open; a remote
 object store cannot, and stays a plain backend.
 
-1. Write a class that `implements VolumeHost` (`create`, `keys`, `size`,
+1. Write a class that `implements VolumeHost` (`create`, `forms`, `keys`, `size`,
    `delete`, `copyTo`, `moveTo`) and offer an instance of it as `volumes:`
    in the value the backend answers from `capabilities`. It is an object of
    its own, never the backend: the backend's `delete` is an object's. A
    decorator is not a host: it offers its inner backend's `volumes`.
    Answer the `Volume` form the backend speaks, or add a form to the sealed
-   type when the backend is genuinely a third kind (a folder and an
-   IndexedDB database are the two that ship).
+   type when the backend is genuinely a fourth kind (a folder, an
+   IndexedDB database and an OPFS folder ship).
 2. `create` makes the volume when there is none and answers the same volume
    when asked again, also when two instances ask at once: decide it in one
    step of the store (a lock, a transaction), never by looking and then
@@ -254,7 +254,7 @@ OS (or a new subclass wired into `currentFileSystemOs()` in
 the port lacks is added to the port, to `DartIoFileSystemOs` and to
 `VolatileFileSystem` together. Never an inline branch in the backend or under
 `store/`.
-White-box tests import the native file directly and inject `os:`;
+White-box tests import the native file directly and build the backend with `fileSystemBackendWithSeams`;
 cross-OS behavior is testable from any host that way, with the real-OS
 CI leg as the final proof. The gate is `make check`.
 
@@ -267,17 +267,23 @@ the failure table.
 
 1. Read the released floor: `git fetch --tags origin`, then the changelog
    as it stands at the newest tag.
-2. Write the entry from the diff since that tag, in the changelog's own
-   standard (the comment block at the top of each file). A breaking
+2. Write the entry from the diff since that tag, in the standard each
+   changelog links. A breaking
    bullet also needs its section in `docs/MIGRATION.md`.
 3. Preview what pub.dev will show as the changelog (see **Release
    mechanics**, "Preview the pub.dev changelog").
 4. Run `make test-guards`: it checks the entry's shape and its
    migration section.
-5. Run `make ask-mutation`: every ask test must be killed and none may
+5. Run `make test-cross-version`. It is not part of `make check`: it runs the
+   cross-version suites against the v1.0.0 tag, then `make migration-before`
+   (every Before sample of `docs/MIGRATION.md` compiles against the tag) and
+   `make migration-cases` (the store samples, run on the tag and on HEAD).
+   It needs Chrome. Run `make migration-cases` alone when only the samples
+   changed.
+6. Run `make ask-mutation`: every ask test must be killed and none may
    survive. It is too slow for `make check`, so it runs here, before a
    release.
-6. Follow the prerelease or the stable steps in **Release mechanics**.
+7. Follow the prerelease or the stable steps in **Release mechanics**.
    The gate is `make check` green on the pull request. A new tag also needs
    its committed stores: follow **After a release tag**.
 
@@ -356,7 +362,7 @@ rows, never a new test file.
    `Makefile`.
 3. Add the browser as a value of the `browser` factor in `tool/support.yaml`,
    with the row key that sets its machine up, and a row for each system that
-   can host it; then `make support-write`. The rows of `full-test.yml` are
+   can host it; then `make support-write`. The rows of `checks.yml` are
    written from that file, never by hand: the first system is the base row
    and the tool marks the others as portability rows.
 4. Never add a skip for the browser. When it truly behaves differently,
@@ -424,7 +430,7 @@ the heading's version into the tagged commit only.
 - Change `dev` and `prod` through pull requests.
 - Never force-push `dev` or `prod`, and never skip a git hook.
 - Keep one untagged heading at the top of each changelog file. Every
-  heading below it already has its git tag. `PR Checks` and the release
+  heading below it already has its git tag. `Checks` and the release
   gate reject a second untagged heading.
 
 ### Prerelease
@@ -432,7 +438,7 @@ the heading's version into the tagged commit only.
 1. Pull request: add `## X.Y.Z-dev.N` at the top of `CHANGELOG.pre.md`
    with the summary, in the pull request that carries the change or in
    its own.
-2. Pull request: wait for `CI` and `PR Checks` to pass, then
+2. Pull request: wait for `Checks` to pass, then
    squash-merge into `dev`.
 3. Automatic: the push touches `CHANGELOG.pre.md`, so `Release` starts.
    The gate fires when the push added a heading. `discover` stamps the
