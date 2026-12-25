@@ -9,11 +9,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
-    show baseForm, nameOf;
+    show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/foundation/clock.dart';
-import 'package:cellar/src/rules/reserved_key_names.dart'
-    show isTempName, tombstoneSuffix;
 import 'package:meta/meta.dart';
 
 /// The behavior every file system class shares: the file operations that use
@@ -49,6 +47,9 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 
   @override
   bool get dropsTrailingDots => false;
+
+  @override
+  bool get olderWriteDeletedFirst => false;
 
   // The host's form, not the port's: `dart:io` of the host takes the path, and
   // a port of one system is tested on another. A host is Windows when its
@@ -125,15 +126,13 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   /// the holder lets go. A name that only holds the marker is an object's that
   /// an earlier build stored, and stays.
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     if (!await folderExists(baseDir)) return;
     await for (final entry in listFolder(baseDir, recursive: true)) {
-      final name = nameOf(entry.path);
-      if (!entry.isFile ||
-          !name.contains(tombstoneSuffix) ||
-          !isTempName(name)) {
-        continue;
-      }
+      if (!entry.isFile || !isTombstone(entry.path)) continue;
       try {
         await File(entry.path).delete();
       } on FileSystemException {

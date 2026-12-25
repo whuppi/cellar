@@ -38,6 +38,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
     show chunkedBackendUpgradeDrained;
 
 import '../test/harness/fake_encryptor.dart' show FixedKeyResolver;
+import '../test/harness/reserved_stores_1_0.dart';
 import 'compat/api_2/adapter.dart';
 import 'compat/api_2/encryptor.dart';
 import 'compat/core/dump.dart';
@@ -102,6 +103,45 @@ final Map<String, Uint8List> _volumeFiles = {
   'nested/journal.dat': _bytes(70, 22),
 };
 
+/// Holds the files of `reservedStores1_0`, which the native suite opens, to
+/// what cellar 1.0.0 from pub.dev writes for the same calls.
+Future<void> _reservedNames({
+  required List<String> dart,
+  required String oldDir,
+  required Directory work,
+  required List<String> failures,
+}) async {
+  final root = Directory('${work.absolute.path}/reserved')
+    ..createSync(recursive: true);
+  final run = await Process.run(dart.first, [
+    ...dart.skip(1),
+    'run',
+    'bin/reserved_names.dart',
+    root.path,
+  ], workingDirectory: oldDir);
+  if (run.exitCode != 0) {
+    failures.add('reserved: 1.0.0 did not write the stores: ${run.stderr}');
+    return;
+  }
+  for (final MapEntry(key: name, value: files) in reservedStores1_0.entries) {
+    final bucket = Directory('${root.path}/$name/default');
+    final written = {
+      for (final entity in bucket.listSync(recursive: true))
+        if (entity is File)
+          entity.path.substring(bucket.path.length + 1): utf8.decode(
+            entity.readAsBytesSync(),
+          ),
+    };
+    for (final path in {...written.keys, ...files.keys}) {
+      if (written[path] == files[path]) continue;
+      failures.add(
+        'reserved: $name/$path is ${written[path]} from 1.0.0, and '
+        '${files[path]} in reserved_stores_1_0.dart',
+      );
+    }
+  }
+}
+
 Future<void> main(List<String> args) async {
   final dash = args.indexOf('--');
   if (args.length < 4 || dash != 2 || dash == args.length - 1) {
@@ -154,6 +194,14 @@ Future<void> main(List<String> args) async {
   }
   if (only == null || only == 'conflict') {
     await _conflictShape(
+      dart: dart,
+      oldDir: oldDir,
+      work: work,
+      failures: failures,
+    );
+  }
+  if (only == null || only == 'reserved') {
+    await _reservedNames(
       dart: dart,
       oldDir: oldDir,
       work: work,
@@ -1035,7 +1083,7 @@ Future<void> _runShape({
     );
   } else {
     for (final entry in _volumeFiles.entries) {
-      final file = File('${incarnations.single.path}/${entry.key}');
+      final file = File('${incarnations.single.path}/data/${entry.key}');
       if (!file.existsSync() ||
           !_sameBytes(file.readAsBytesSync(), entry.value)) {
         failures.add('$label: volume file ${entry.key} changed under 1.0.0');

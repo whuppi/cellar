@@ -2,7 +2,9 @@
 # Add-only: a new member is added here in the same change, never changed or
 # removed.
 OldObject.OldObject(({required this.key, required this.size, required this.contentType, required this.metadata, required this.writtenAt, required this.etag, required this.proof, required this.lease}))
+OldObject.damaged(({required this.key, required this.size, required this.writtenAt, required CorruptedObjectError this.damage}))
 OldObject.contentType : String?
+OldObject.damage : CorruptedObjectError?
 OldObject.etag : String
 OldObject.key : String
 OldObject.lease : String
@@ -15,6 +17,7 @@ OldObjectReader.findIn method void((OldTx tx, String key, void Function(OldObjec
 OldObjectReader.firstUnderIn method void((OldTx tx, String prefix, void Function(String? key) then))
 OldObjectReader.format get int()
 OldObjectReader.holdsAny method Future<bool>((web.IDBDatabase db))
+OldObjectReader.holdsUncounted method Future<bool>((web.IDBDatabase db, OldObject object))
 OldObjectReader.listUnder method Future<({List<OldObject> objects, String? next})>((web.IDBDatabase db, String prefix, {String? after, required int limit}))
 OldObjectReader.reapIn method void((OldTx tx, String key))
 OldObjectReader.reapNamedIn method void((OldTx tx, String key))

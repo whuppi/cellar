@@ -1391,12 +1391,15 @@ class _SweepFailsOnce extends VolatileFileSystem {
   bool _failed = false;
 
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     if (!_failed) {
       _failed = true;
       throw FileSystemException('injected', baseDir);
     }
-    return super.sweepTombstones(baseDir);
+    return super.sweepTombstones(baseDir, isTombstone: isTombstone);
   }
 }
 
@@ -1672,6 +1675,20 @@ void _namesRungTests() {
         expect(await disk.fileExists('$_root/Orphan.meta.json'), isFalse);
         expect(await disk.fileExists('$_root/.DS_Store'), isTrue);
         expect(await disk.readFile('$_root/.DS_Store'), _bytes('stranger'));
+      });
+
+      test('a folder named like a record is a stranger: a record is a '
+          'file', () async {
+        await _writeOldStore(disk);
+        final inside = '$_root/.cellar-old/Photo.JPG';
+        await disk.createFolder('$_root/.cellar-old');
+        await disk.writeFile(inside, _bytes('stranger'));
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+        addTearDown(backend.dispose);
+        expect(await backend.exists('a'), isFalse);
+        expect(await disk.readFile(inside), _bytes('stranger'));
+        await backend.capabilities.clearer!.clear();
+        expect(await disk.readFile(inside), _bytes('stranger'));
       });
 
       test(

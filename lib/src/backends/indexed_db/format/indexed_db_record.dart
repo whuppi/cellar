@@ -6,6 +6,7 @@ library;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
 import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
+import 'package:cellar/src/contract/list_page.dart' show unknownLastModified;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
     show indexedDbObjectsRow2_0;
@@ -216,6 +217,67 @@ Map<String, Object?> rewriteIndexedDbObjectRecord(
   crc32: record.crc32,
   carried: record.carried,
 );
+
+/// What stands at a key: a row that was read, or a damaged one with what is
+/// still readable of it.
+final class StandingObjectRow {
+  /// The row [raw] of [key].
+  factory StandingObjectRow.of(String key, Object? raw) {
+    try {
+      final record = parseIndexedDbObjectRecord(key, raw);
+      return StandingObjectRow._(
+        record,
+        null,
+        size: record.size,
+        writtenAt: record.writtenAt,
+        generation: record.generation,
+      );
+    } on CorruptedObjectError catch (error) {
+      final fields = raw is Map ? raw : const <Object?, Object?>{};
+      final size = _whole(fields['size']) ?? 0;
+      final writtenMs = _whole(fields['writtenAt']);
+      return StandingObjectRow._(
+        null,
+        error,
+        size: size > 0 ? size : 0,
+        writtenAt: writtenMs == null || writtenMs.abs() > _latestMillis
+            ? unknownLastModified
+            : DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
+        generation: indexedDbObjectRecordGeneration(raw),
+      );
+    }
+  }
+
+  const StandingObjectRow._(
+    this._record,
+    this._damage, {
+    required this.size,
+    required this.writtenAt,
+    required this.generation,
+  });
+
+  final IndexedDbObjectRecord? _record;
+  final CorruptedObjectError? _damage;
+
+  /// The bytes of the body, 0 when the row does not tell.
+  final int size;
+
+  /// When the body was written, [unknownLastModified] when the row does not
+  /// tell.
+  final DateTime writtenAt;
+
+  /// The generation of its parts, null when the row does not tell.
+  final String? generation;
+
+  /// The record when it can be read, else null.
+  IndexedDbObjectRecord? get readable => _record;
+
+  /// The record, or the error that says why it cannot be read.
+  IndexedDbObjectRecord get whole => _record ?? (throw _damage!);
+}
+
+/// The furthest instant a [DateTime] can hold, in milliseconds.
+const int _latestMillis = 8640000000000000;
 
 /// The generation string of a raw objects row, or null when it has none.
 String? indexedDbObjectRecordGeneration(Object? raw) {

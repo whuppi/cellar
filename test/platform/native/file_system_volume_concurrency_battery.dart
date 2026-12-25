@@ -93,6 +93,7 @@ Future<Map<String, int>> _sizes(
   };
 }
 
+/// The engine's files of [_seed]. A copy also copies the marker.
 const _seeded = {'/data': 10, '/sub/wal': 6};
 
 Future<List<String>> _entries(VolatileFileSystem disk, String folder) async =>
@@ -229,7 +230,7 @@ void registerFileSystemVolumeConcurrencyTests() {
         // so it is listed once the copy has run.
         final owners = await _ownerLocks(disk, ['/store']);
 
-        expect(disk.locksHeldAtCopy, hasLength(2));
+        expect(disk.locksHeldAtCopy, hasLength(_seeded.length + 1));
         expect(disk.locksHeldAtCopy, everyElement(owners));
       },
     );
@@ -253,7 +254,7 @@ void registerFileSystemVolumeConcurrencyTests() {
         await from.moveTo('db/a', b.capabilities.volumes!, 'db/b');
 
         final owners = await _ownerLocks(disk, ['/a', '/b']);
-        expect(disk.locksHeldAtCopy, hasLength(2));
+        expect(disk.locksHeldAtCopy, hasLength(_seeded.length + 1));
         expect(disk.locksHeldAtCopy, everyElement(owners));
         expect(disk.locksHeldAtRecursiveDelete, isNotEmpty);
         expect(disk.locksHeldAtRecursiveDelete, everyElement(owners));

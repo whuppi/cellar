@@ -22,12 +22,12 @@ Future<T> withCallerStream<T>(
   Stream<List<int>> source,
   Future<T> Function(Stream<List<int>> carried) body,
 ) async {
-  final carried = source.transform(
-    StreamTransformer<List<int>, List<int>>.fromHandlers(
-      handleError: (error, stack, sink) =>
-          sink.addError(_CallerStreamFailure(error, stack), stack),
-    ),
-  );
+  // Bound, not `source.transform`: that one is checked against the stream's
+  // own type, and refuses a `Stream<Uint8List>`.
+  final carried = StreamTransformer<List<int>, List<int>>.fromHandlers(
+    handleError: (error, stack, sink) =>
+        sink.addError(_CallerStreamFailure(error, stack), stack),
+  ).bind(source);
   try {
     return await body(carried);
   } on _CallerStreamFailure catch (failure) {

@@ -94,6 +94,12 @@ abstract interface class FileSystemOs {
   /// names as they were given, so its files lack the dots.
   bool get dropsTrailingDots;
 
+  /// Whether an earlier build deleted the object a streamed write replaced
+  /// before it renamed the new one into its place, as it did on Windows, where
+  /// a rename over a file was refused. A write that stopped between the two
+  /// left its temp as the only copy of the object.
+  bool get olderWriteDeletedFirst;
+
   /// The base folder in the form cellar uses: absolute, `/` between names, no
   /// trailing or doubled separator and no `.` name. The backend asks once, at
   /// its opening, and works with the answer.
@@ -126,6 +132,15 @@ abstract interface class FileSystemOs {
   /// copied.
   bool isCrossDevice(FileSystemException error);
 
+  /// Whether a change in the folder [first], flushed at `Durability.relaxed`,
+  /// survives every power cut that a later change in the folder [then]
+  /// survives. [then] is null for a place this system does not know.
+  ///
+  /// It does where a flushed change is on the disk, wherever the later one is.
+  /// Where a flush only orders, it does on one device alone: nothing orders the
+  /// writes of two.
+  Future<bool> keepsOrder(String first, {required String? then});
+
   /// Whether [error], thrown by a read or a look at a path, says the path names
   /// no file or folder. The system's own error for it differs; each OS class
   /// answers for its own, so a store never has to know what a missing file looks
@@ -145,9 +160,14 @@ abstract interface class FileSystemOs {
   /// not the file, and cellar never stores an object as a link.
   Future<bool> sameFile(String pathA, String pathB);
 
-  /// Reap deferred-delete leftovers under [baseDir], if this OS produces
-  /// any. Safe to call any time.
-  Future<void> sweepTombstones(String baseDir);
+  /// Deletes every file under [baseDir] that [isTombstone] says is a tombstone:
+  /// what a delete of an open file leaves on Windows. A file that is still open
+  /// stays for the next sweep. The port knows no name of its own here: the
+  /// caller asks the format.
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  });
 
   /// Exclude [directoryPath] from the OS backup mechanism (iCloud,
   /// Time Machine, …). Returns true when an exclusion was applied;

@@ -47,11 +47,15 @@ final class PartSweep {
     return run;
   }
 
+  /// The generations the records name. A damaged record that still tells its
+  /// generation counts; one that does not ends the sweep with its error, since
+  /// any generation could be its own.
   Future<Set<String>> _namedGenerations() async {
     final named = <String>{};
     for (final key in await _records.listAllKeys('')) {
-      final rec = await _records.read(key);
-      if (rec != null) named.add(rec.generation);
+      final standing = await _records.standing(key);
+      if (standing == null) continue;
+      named.add(standing.generation ?? standing.whole.generation);
     }
     String? cursor;
     do {
@@ -78,14 +82,28 @@ final class PartSweep {
         .isBefore(deletionNow.toUtc().subtract(_youngAfter));
   }
 
-  /// Removes the parts of generations no record names. The record set is read
-  /// again after each candidate's exclusive hold is taken, so a writer that
-  /// committed before releasing its hold is seen; a generation token is never
-  /// reused, so no later commit can name it. A store this build may not change
-  /// is left alone in silence.
+  /// Removes what no record names. A store this build may not change is left
+  /// alone in silence, and with no holds so is a generation another instance
+  /// may still be filling.
   Future<void> _sweep(DateTime? deletionNow) async {
     final leave = await _mark.mayChangeOrNull(create: false);
     if (leave == null) return;
+    await removeUnnamed(
+      leave,
+      spare: (generation) =>
+          _store.holds == null && !_oldEnough(generation, deletionNow),
+    );
+  }
+
+  /// Removes the parts of generations no record names, except those that [spare]
+  /// names and those a reader or a writer holds. The record set is read again
+  /// after each candidate's exclusive hold is taken, so a writer that committed
+  /// before releasing its hold is seen; a generation token is never reused, so
+  /// no later commit can name it.
+  Future<void> removeUnnamed(
+    MayChange leave, {
+    bool Function(String generation)? spare,
+  }) async {
     final named = await _namedGenerations();
     final generations = <String>[];
     String? cursor;
@@ -101,9 +119,7 @@ final class PartSweep {
         if (named.contains(generation)) continue;
         if (_holds.filling.contains(generation)) continue;
         if ((_holds.readers[generation] ?? 0) > 0) continue;
-        if (_store.holds == null && !_oldEnough(generation, deletionNow)) {
-          continue;
-        }
+        if (spare?.call(generation) ?? false) continue;
         final letGo = await _holds.tryExclusive(generation);
         if (letGo == null) continue;
         held.add((generation, letGo));

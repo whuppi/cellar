@@ -95,6 +95,33 @@ Future<int> _databaseVersion(String name) {
   );
 }
 
+/// The keys of the rows the old layout of [name] holds.
+Future<List<String>> _oldRowKeys(String name) {
+  final done = Completer<List<String>>();
+  final request = web.window.indexedDB.open(name);
+  request.onsuccess = ((web.Event event) {
+    final db = request.result as web.IDBDatabase;
+    final keys = db
+        .transaction('files'.toJS, 'readonly')
+        .objectStore('files')
+        .getAllKeys();
+    keys.onsuccess = ((web.Event event) {
+      done.complete([
+        for (final key in (keys.result! as JSArray<JSString>).toDart)
+          key.toDart,
+      ]);
+      db.close();
+    }).toJS;
+  }).toJS;
+  request.onerror = ((web.Event event) {
+    done.completeError(StateError('$name could not be opened'));
+  }).toJS;
+  return done.future.boundedStep(
+    const Duration(seconds: 20),
+    'read the old rows of $name',
+  );
+}
+
 void registerOldPageTests() {
   group('the 1.0.0 page holds the store', () {
     test('today ends its wait with StoreHeldError; the page keeps working, '
@@ -450,7 +477,9 @@ void registerOldPageTests() {
           if (key == 'sizeText') 'owner': 'ada',
         }, reason: key);
         // Once the object is moved, its record states its true size.
-        while (opened == 1 && (await cellar.head(key))!.size != text.length) {
+        while (opened == 1 &&
+            key != 'countText' &&
+            (await cellar.head(key))!.size != text.length) {
           await clockMovesOn(
             const Duration(milliseconds: 50),
             so: 'the drain moves the object',
@@ -459,6 +488,23 @@ void registerOldPageTests() {
       }
       await cellar.dispose();
     }
+
+    // The chunk its own metadata does not count is never moved nor deleted,
+    // until the object is written anew.
+    final database = '${name}__$defaultBucketName';
+    const chunk = 'countText__g0__c0';
+    expect(await _oldRowKeys(database), contains(chunk));
+    final cellar = _today(name, heldStoreWait: null);
+    addTearDown(cellar.dispose);
+    await cellar.open();
+    await expectLater(
+      cellar.replaceMetadata('countText', metadata: {'m': '1'}),
+      throwsA(isA<CorruptedObjectError>()),
+    );
+    expect(await _oldRowKeys(database), contains(chunk));
+    await cellar.write('countText', utf8.encode('text of countText'));
+    expect(utf8.decode(await cellar.read('countText')), 'text of countText');
+    expect(await _oldRowKeys(database), isNot(contains(chunk)));
   }, timeout: t(60));
 
   test('a keyPrefix that the 1.0.0 page took as it was given finds its objects '

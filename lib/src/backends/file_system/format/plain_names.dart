@@ -1,6 +1,5 @@
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
-import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:cellar/src/rules/reserved_key_names.dart'
     show isTempName, sidecarSuffix;
 
@@ -16,7 +15,11 @@ abstract final class PlainNames {
 
   /// A dot name that is no record: a stranger the rung does not touch.
   static bool isStranger(String name) =>
-      name.startsWith('.') && !isStateKey(name);
+      name.startsWith('.') && !fsnames.isRecordName(name);
+
+  /// Whether the folder [name] is a stranger's, which the rung neither enters nor
+  /// renames: any dot name, since a record is a file.
+  static bool isStrangerFolder(String name) => name.startsWith('.');
 
   /// A non-final piece of a split name: a folder whose name ends in the split
   /// marker.
@@ -29,7 +32,7 @@ abstract final class PlainNames {
   /// records. A segment is asked and not a whole key: a record under a folder
   /// is a segment that starts with an escaped dot, which alone would be no key.
   static bool isNamed(String name) =>
-      fsnames.segmentOf([name]) != null || isStateKey(name);
+      fsnames.segmentOf([name]) != null || fsnames.isRecordName(name);
 
   /// Whether the file [name] is a plain body: a name no key's segment gives.
   static bool isPlainFile(String name) =>
@@ -44,5 +47,7 @@ abstract final class PlainNames {
 
   /// Whether the folder [name] is plain: its segment is no key's.
   static bool isPlainFolder(String name) =>
-      !isLeftAlone(name) && fsnames.segmentOf([name]) == null;
+      !isStrangerFolder(name) &&
+      !isLeftAlone(name) &&
+      fsnames.segmentOf([name]) == null;
 }

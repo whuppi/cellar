@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
-    show nameOf;
+    show nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
     show formatMarkTempName;
 import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart'
@@ -17,11 +17,13 @@ import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// Removes what dead instances left: temps, metadata with no object, staged and
-/// trashed volumes, handle folders. It removes only what a lock proves dead.
+/// trashed volumes, folders that are no volume, handle folders. It removes only
+/// what a lock proves dead, or what a day proves so where there are no locks.
 final class LeftoverSweep {
   /// Made once by the backend, after the parts it works with.
   LeftoverSweep({
@@ -103,6 +105,9 @@ final class LeftoverSweep {
     required bool atOpen,
     int? lockedStripe,
   }) async {
+    if (_context.os.isOlderWriteTemp(path)) {
+      return _removeOlderTemp(change, path, lockedStripe: lockedStripe);
+    }
     final isTemp = _paths.isWriteTemp(path);
     final isOrphanMetadata =
         !isTemp &&
@@ -181,6 +186,52 @@ final class LeftoverSweep {
     } finally {
       await release();
     }
+  }
+
+  /// Removes the write temp at [path] of an earlier build: the object of its key
+  /// is whole or absent beside it, so it is a write that never ended. Where that
+  /// build deleted the object first ([FileSystemOs.olderWriteDeletedFirst]), a
+  /// temp with no object beside it may be the only copy: it stays, and the
+  /// answer is false.
+  Future<bool> _removeOlderTemp(
+    MayChange change,
+    String path, {
+    int? lockedStripe,
+  }) async {
+    final key = _paths.keyOfOlderTemp(path);
+    if (key == null && _context.os.olderWriteDeletedFirst) return false;
+    final release = _context.os.lockSupported
+        ? await _gate.holdStripeIfFree(key ?? '', alreadyHeld: lockedStripe)
+        : () async {};
+    if (release == null) return false;
+    try {
+      if (_context.os.olderWriteDeletedFirst &&
+          !await _context.os.fileExists(_paths.file(key!))) {
+        return false;
+      }
+      await change.os.deleteFile(path);
+      return true;
+    } on FileSystemException {
+      // Left for the next sweep.
+      return false;
+    } finally {
+      await release();
+    }
+  }
+
+  /// Tells of the temps of [_removeOlderTemp] that stay, once for each opening.
+  void _tellOfOnlyCopies(List<String> stayed) {
+    if (stayed.isEmpty) return;
+    final path = stayed.first;
+    final key = _paths.keyOfOlderTemp(path);
+    final more = stayed.length > 1 ? ' (one of ${stayed.length})' : '';
+    tell(
+      () => _context.onNotice?.call(
+        'cellar: a file an earlier build left that may be the only copy of an '
+        'object stays: ${_context.os.systemPath(path)}$more'
+        '${key == null ? '' : ', written for the key "$key"'}',
+      ),
+    );
   }
 
   /// Removes a temp whose [owner] is gone: its lock is free, and the file is
@@ -277,6 +328,8 @@ final class LeftoverSweep {
       if (_context.isDisposed) return;
       await _sweepVolumeSpaces(change, deletionNow, atOpen: atOpen);
       if (_context.isDisposed) return;
+      await _sweepUnmarkedVolumes(deletionNow, atOpen: atOpen);
+      if (_context.isDisposed) return;
       await _sweepHandles(change, deletionNow, atOpen: atOpen);
       if (_context.isDisposed) return;
       if (atOpen) await _sweepMarkTemps(change, deletionNow);
@@ -286,16 +339,22 @@ final class LeftoverSweep {
     await _owners.forgetDead(dead);
   }
 
+  /// What is directly in [folder], a folder of cellar's own, under a name the
+  /// format lists. Every sweep of such a folder lists it here: anything else in
+  /// it was put there by someone else and stays, with no notice, since nobody
+  /// has to act on it.
+  Future<List<FolderEntry>> _ownEntries(String folder) async => [
+    await for (final entry in _context.os.listFolder(folder, recursive: false))
+      if (_context.os.isOwnName(entry.path)) entry,
+  ];
+
   /// Removes the format mark temps a crash left in the reserved folder, by the
   /// rule the object temps follow: a temp goes when its owner is gone. Only the
   /// opening runs it, before any write of this instance's mark.
   Future<void> _sweepMarkTemps(MayChange change, DateTime? deletionNow) async {
     if (!await _context.os.folderExists(_paths.reservedFolder)) return;
     final temps = [
-      await for (final entry in _context.os.listFolder(
-        _paths.reservedFolder,
-        recursive: false,
-      ))
+      for (final entry in await _ownEntries(_paths.reservedFolder))
         if (entry.isFile && formatMarkTempName.hasMatch(nameOf(entry.path)))
           entry.path,
     ];
@@ -334,9 +393,15 @@ final class LeftoverSweep {
       await _names.renameAll(marked: true);
       (files, _) = await _sweepWalk();
     }
+    final onlyCopies = <String>[];
     for (final path in files) {
       if (_context.isDisposed) return;
-      if (_paths.isWriteTemp(path)) {
+      if (_context.os.isOlderWriteTemp(path)) {
+        if (!await _removeOlderTemp(change, path) &&
+            _context.os.olderWriteDeletedFirst) {
+          onlyCopies.add(path);
+        }
+      } else if (_paths.isWriteTemp(path)) {
         await _removeIfOld(
           change,
           deletionNow,
@@ -357,6 +422,7 @@ final class LeftoverSweep {
         );
       }
     }
+    if (atOpen) _tellOfOnlyCopies(onlyCopies);
   }
 
   /// Every file outside the reserved folder, and whether any name is plain.
@@ -391,10 +457,7 @@ final class LeftoverSweep {
   }) async {
     if (!await _context.os.folderExists(_paths.handlesFolder)) return;
     final instances = [
-      await for (final entry in _context.os.listFolder(
-        _paths.handlesFolder,
-        recursive: false,
-      ))
+      for (final entry in await _ownEntries(_paths.handlesFolder))
         if (!entry.isFile) entry.path,
     ];
     for (final key in instances) {
@@ -437,13 +500,7 @@ final class LeftoverSweep {
   }) async {
     for (final folder in [_paths.trashFolder, _paths.stagingFolder]) {
       if (!await _context.os.folderExists(folder)) continue;
-      final entries = [
-        await for (final entry in _context.os.listFolder(
-          folder,
-          recursive: false,
-        ))
-          entry,
-      ];
+      final entries = await _ownEntries(folder);
       if (folder == _paths.trashFolder && entries.isNotEmpty) {
         // An object folder in the trash may come from a delete that stopped
         // before it flushed its rename. A power cut that lost the rename and
@@ -477,6 +534,110 @@ final class LeftoverSweep {
       }
       await _flusher.folders({folder});
     }
+  }
+
+  /// Removes the folders named as a volume that hold no marker, then the key
+  /// folders that emptied. Such a folder is one an engine made again at its old
+  /// path, or a create that a crash cut, and holds nothing beside `data`. One
+  /// that does stays.
+  ///
+  /// The proof is the volume lock, which every create holds from its first
+  /// folder to its flush: under it a folder without a marker is no create in
+  /// flight. Only the opening asks, and it does not wait: a lock another
+  /// instance holds leaves the work to the next open. Where the system has no
+  /// file locks nothing proves it, so the folder goes only when nothing in it
+  /// changed for [lostOwnerGrace] before [deletionNow], which the sweeps of a
+  /// run are given and the opening is not.
+  Future<void> _sweepUnmarkedVolumes(
+    DateTime? deletionNow, {
+    required bool atOpen,
+  }) async {
+    if (!atOpen && _context.os.lockSupported) return;
+    try {
+      final found = await _unmarkedUnder(_paths.volumesFolder);
+      if (found.isEmpty) return;
+      await _gate.changingOrNull(
+        [CommitGate.volumeStripe],
+        wait: Duration.zero,
+        (change) async {
+          for (final wrapper in found) {
+            if (_context.isDisposed) return;
+            await _removeUnmarked(change, wrapper, deletionNow);
+          }
+        },
+      );
+    } on FileSystemException {
+      // The lock is held, or a folder cannot be read: left for the next open.
+    }
+  }
+
+  /// The folders named as a volume under [folder] that hold no marker. A folder
+  /// named as a volume is never entered.
+  Future<List<String>> _unmarkedUnder(String folder) async {
+    if (!await _context.os.folderExists(folder)) return const [];
+    final folders = [
+      for (final entry in await _ownEntries(folder))
+        if (!entry.isFile) entry.path,
+    ];
+    final found = <String>[];
+    for (final path in folders) {
+      if (!StorePaths.isVolumeWrapperName(nameOf(path))) {
+        found.addAll(await _unmarkedUnder(path));
+      } else if (!await _context.os.fileExists(
+        StorePaths.volumeMarkerOf(path),
+      )) {
+        found.add(path);
+      }
+    }
+    return found;
+  }
+
+  /// Removes [wrapper] when it still holds nothing but the engine's folder
+  /// ([isVolumeRemains]), and the key folders above it that emptied. The caller
+  /// holds the volume lock.
+  Future<void> _removeUnmarked(
+    MayChange change,
+    String wrapper,
+    DateTime? deletionNow,
+  ) async {
+    try {
+      // Asked here, since a system without locks is known by the first lock.
+      if (!_context.os.lockSupported) {
+        if (deletionNow == null) return;
+        final changed = await _lastChangeIn(wrapper);
+        if (changed == null ||
+            !changed.add(lostOwnerGrace).isBefore(deletionNow)) {
+          return;
+        }
+      }
+      if (!await isVolumeRemains(_context, wrapper)) return;
+      await change.os.deleteFolder(wrapper, recursive: true);
+    } on FileSystemException {
+      // An engine holds a file open in it: left for a later open.
+      return;
+    }
+    var folder = parentOf(wrapper);
+    while (folder.length > _paths.volumesFolder.length) {
+      try {
+        await change.os.deleteFolder(folder, recursive: false);
+      } on FileSystemException {
+        break;
+      }
+      folder = parentOf(folder);
+    }
+    await _flusher.folders({folder});
+  }
+
+  /// The latest modification time of [folder] and of everything in it, or null
+  /// when it is gone.
+  Future<DateTime?> _lastChangeIn(String folder) async {
+    var last = await _timeOf(folder);
+    if (last == null) return null;
+    await for (final entry in _context.os.listFolder(folder, recursive: true)) {
+      final time = await _timeOf(entry.path);
+      if (time != null && time.isAfter(last!)) last = time;
+    }
+    return last;
   }
 
   /// Whether the staging folder at [path] belongs to an instance proven gone.

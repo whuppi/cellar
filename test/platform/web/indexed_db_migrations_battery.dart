@@ -3218,9 +3218,10 @@ void runIndexedDbMigrationsBattery() {
         final (backend, _) = await open();
         final damaged = throwsA(isA<CorruptedObjectError>());
         await expectLater(backend.read('bad/x'), damaged);
-        await expectLater(backend.list(''), damaged);
-        await expectLater(backend.write('bad/x', _bytesOf('over')), damaged);
-        await expectLater(backend.delete('bad/x'), damaged);
+        await expectLater(backend.head('bad/x'), damaged);
+        final page = await backend.listPage('', limit: 9, withInfo: true);
+        expect(page.entries.map((entry) => entry.key), ['bad/x', 'g1', 'g2']);
+        expect(page.entries.first.info, isNull);
         await expectLater(
           backend.write('bad', _bytesOf('above')),
           throwsA(isA<KeyConflictError>()),
@@ -4193,6 +4194,10 @@ final class _CrossSpaceReader implements OldObjectReader {
     int start = 0,
     int? end,
   }) async* {}
+
+  @override
+  Future<bool> holdsUncounted(web.IDBDatabase db, OldObject object) async =>
+      false;
 
   @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {

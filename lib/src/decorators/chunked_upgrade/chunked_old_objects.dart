@@ -89,6 +89,11 @@ abstract interface class OldChunkReader {
     int length,
   );
 
+  /// Throws a `CorruptedObjectError` when [object] has chunks that its manifest
+  /// does not count, since a caller's metadata replaced the count: a move of
+  /// what is counted would delete them.
+  Future<void> refuseUncounted(StorageBackend store, OldChunkObject object);
+
   /// Deletes the chunk records under [key] that [named] does not name; with
   /// [named] null, every chunk record under [key].
   Future<bool> reapChunks(

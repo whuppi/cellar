@@ -139,15 +139,21 @@ const String encryptedStateKey = '.cellar-state-encrypted';
 bool isReservedRecordName(String name) =>
     name.startsWith('$reservedFolderName/');
 
-/// Whether the backend key [backendKey] is one of the bucket's own records,
-/// under any prefix: the runner's [stateKey] or the encryption layer's
-/// [encryptedStateKey].
-bool isStateKey(String backendKey) =>
-    _isOwnRecord(backendKey, stateKey) ||
-    _isOwnRecord(backendKey, encryptedStateKey);
+/// What the last segment of every record cellar keeps beside a bucket's objects
+/// begins with: [stateKey], [encryptedStateKey], and any record a later version
+/// adds. Frozen: a build hides by it the records it does not know.
+const String ownRecordPrefix = '.cellar-';
 
-bool _isOwnRecord(String key, String record) =>
-    key == record || key.endsWith('/$record');
+/// Whether the backend key [backendKey] is one of the bucket's own records,
+/// under any prefix: its last segment begins with [ownRecordPrefix]. The runner
+/// writes [stateKey] and the encryption layer [encryptedStateKey]; any other
+/// such name is a later version's record, treated as those two are.
+///
+/// Only the last segment is asked. It always comes from a key the grammar
+/// checked, so no `keyPrefix`, whatever it holds, can make an application's
+/// object look like a record.
+bool isStateKey(String backendKey) =>
+    backendKey.startsWith(ownRecordPrefix, backendKey.lastIndexOf('/') + 1);
 
 /// The proper ancestors of the valid [key], nearest first: `a/b/c` has
 /// `a/b` and `a`. A key with one segment has none.

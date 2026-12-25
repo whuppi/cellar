@@ -129,6 +129,9 @@ final class StoredBytesChanging extends StoredBytesReport {
 ///
 /// A listener never relies on when a listing changes relative to a report:
 /// the notice names the key before any listing can show the change.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class StoredBytesReporter {
   /// Calls [onReport] for every report from now on; the function it answers
   /// stops that.

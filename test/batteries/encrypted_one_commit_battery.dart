@@ -313,20 +313,21 @@ void runEncryptedOneCommitBattery(
         expect((await small.head('c'))!.contentType, 't/a');
       }, timeout: _testTimeout);
 
-      test(
-        'a locked copy carries the chunk size as it carries the rest',
-        () async {
-          await seed();
-          final locked = EncryptedBackend(
-            inner: counting,
-            encryptor: FakeEncryptor(streamChunkSize: 64),
-            keyResolver: const MapKeyResolver({}),
-          );
-          await locked.copy('k', 'c');
-          await expectExact('c', {'m': '1'});
-        },
-        timeout: _testTimeout,
-      );
+      test('a copy with no key is refused, and the chunk size stays with the '
+          'source', () async {
+        await seed();
+        final locked = EncryptedBackend(
+          inner: counting,
+          encryptor: FakeEncryptor(streamChunkSize: 64),
+          keyResolver: const MapKeyResolver({}),
+        );
+        await expectLater(
+          locked.copy('k', 'c'),
+          throwsA(isA<EncryptionKeyMissingError>()),
+        );
+        expect(await small.exists('c'), isFalse);
+        await expectExact('k', {'m': '1'});
+      }, timeout: _testTimeout);
 
       test('move keeps the chunk size', () async {
         final mover = small.capabilities.mover;

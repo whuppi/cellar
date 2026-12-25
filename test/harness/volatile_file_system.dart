@@ -226,6 +226,11 @@ class VolatileFileSystem implements FileSystemOs {
   FileSystemException? _throwFlushError;
   final Map<String, FileSystemException> _readErrors = {};
   final Map<String, FileSystemException> _existenceErrors = {};
+
+  /// Makes the file at [path] one the system does not let be read. It is the
+  /// file, not the name: another file renamed over it reads as usual.
+  void makeUnreadable(String path) =>
+      (_lookup(path)! as _Inode).unreadable = true;
   int _tempCounter = 0;
 
   /// How many mutating calls have been made, a crashed one included.
@@ -400,6 +405,10 @@ class VolatileFileSystem implements FileSystemOs {
   /// ordered bytes: what a full flush of their device makes durable.
   final Set<_Folder> _flushedFolders = {};
   final Set<_Inode> _orderedInodes = {};
+
+  /// Awaited before a full flush does anything, with the folders it names: what
+  /// a power cut could still lose just before is on the disk after it.
+  Future<void> Function(List<String> folders)? beforeFullFlush;
 
   /// Makes the folder at [path] the root of a second device, as a mounted disk
   /// is. A barrier or a full flush on one device says nothing of another, and
@@ -632,11 +641,17 @@ class VolatileFileSystem implements FileSystemOs {
     return states;
   }
 
-  /// How many pending name changes lie in the folders whose path [relevant]
-  /// accepts, and the disk a power cut leaves when it keeps those in `mask`
-  /// (bit i keeps change i) and every change that is not counted. Null for a
-  /// mask that [crashStates] forbids. The bytes a kept change names are whole.
-  ({int count, VolatileFileSystem? Function(int mask) cut}) nameChanges({
+  /// The pending name changes in the folders whose path [relevant] accepts:
+  /// how many there are, and each disk that a power cut may leave of them. A
+  /// state keeps every change that is not counted, and the bytes a kept change
+  /// names are whole.
+  ///
+  /// The walk decides the changes in the order they were made, and leaves a
+  /// branch as soon as it is forbidden: it would keep a change after losing one
+  /// of the same device that a barrier had put on the disk before it. Nothing
+  /// further down that branch can be a state, so the walk visits the states of
+  /// [crashStates] and no more, and its length follows them, not the subsets.
+  ({int count, Iterable<VolatileFileSystem> states}) nameChanges({
     required bool Function(String folder) relevant,
   }) {
     final paths = <_Folder, String>{};
@@ -655,23 +670,23 @@ class VolatileFileSystem implements FileSystemOs {
     final ops = [
       for (final MapEntry(key: folder, value: path) in paths.entries)
         if (relevant(path)) ...folder.pending,
-    ];
-    return (
-      count: ops.length,
-      cut: (mask) {
-        final kept = <_EntryOp>{
-          for (var i = 0; i < ops.length; i++)
-            if (mask >> i & 1 == 1) ops[i],
-        };
-        final dropped = ops.toSet().difference(kept);
+    ]..sort((a, b) => a.madeAfter.compareTo(b.madeAfter));
+    Iterable<VolatileFileSystem> from(int index, Set<_EntryOp> lost) sync* {
+      if (index == ops.length) {
         // The changes left out are kept in every state, so they forbid none.
-        if (!_mayKeep(kept, ops)) return null;
-        return _copy(
-          keep: (folder, index) => !dropped.contains(folder.pending[index]),
+        if (!_mayKeep(ops.toSet().difference(lost), ops)) return;
+        yield _copy(
+          keep: (folder, at) => !lost.contains(folder.pending[at]),
           dataOf: (i) => i.pending ?? i.ordered ?? i.durable ?? Uint8List(0),
         );
-      },
-    );
+        return;
+      }
+      final op = ops[index];
+      if (!lost.any((gone) => _before(gone, op))) yield* from(index + 1, lost);
+      yield* from(index + 1, {...lost, op});
+    }
+
+    return (count: ops.length, states: from(0, const {}));
   }
 
   /// The state after a process kill: everything pending applied, nothing
@@ -923,22 +938,23 @@ class VolatileFileSystem implements FileSystemOs {
   void _makeDurable(_Folder folder, List<_EntryOp> ops) {
     for (final op in ops) {
       // An unlink that completes a rename makes its link durable first.
-      if (op is _Unlink) {
-        final link = op.link;
-        final home = op.linkFolder;
-        if (link != null && home != null && home.pending.remove(link)) {
-          link.apply(home.durable);
-        }
-      }
+      if (op is _Unlink) _otherHalf(op.linkFolder, op.link);
       // The link of an atomic rename makes its unlink durable with it.
-      if (op is _Link) {
-        final unlink = op.unlink;
-        final home = op.unlinkFolder;
-        if (unlink != null && home != null && home.pending.remove(unlink)) {
-          unlink.apply(home.durable);
-        }
-      }
+      if (op is _Link) _otherHalf(op.unlinkFolder, op.unlink);
       if (folder.pending.remove(op)) op.apply(folder.durable);
+    }
+  }
+
+  /// Makes [half], one half of a rename, durable in its folder [home]. What
+  /// happened to the same name there before goes with it: a name is not removed
+  /// on the disk and then made by an older change.
+  void _otherHalf(_Folder? home, _EntryOp? half) {
+    final at = half == null ? -1 : home!.pending.indexOf(half);
+    if (at < 0) return;
+    final names = half!.names;
+    for (final op in home!.pending.sublist(0, at + 1)) {
+      if (op != half && !op.names.any(names.contains)) continue;
+      if (home.pending.remove(op)) op.apply(home.durable);
     }
   }
 
@@ -1053,6 +1069,13 @@ class VolatileFileSystem implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == 18;
 
+  @override
+  Future<bool> keepsOrder(String first, {required String? then}) async {
+    if (flushModel == FlushModel.durable) return true;
+    final device = _lookup(first)?.device;
+    return then != null && device != null && device == _lookup(then)?.device;
+  }
+
   /// The fake's disk is a Mac's: a path too long answers `ENAMETOOLONG`, 63.
   @override
   bool isAbsent(FileSystemException error) => error is PathNotFoundException;
@@ -1099,6 +1122,7 @@ class VolatileFileSystem implements FileSystemOs {
   }) async {
     await eventLoopTurn();
     final full = level == Durability.strict;
+    if (full) await beforeFullFlush?.call(folders);
     for (final path in files) {
       flushLog.add(path);
       await _syncFile(path, full: full);
@@ -1478,7 +1502,10 @@ class VolatileFileSystem implements FileSystemOs {
   }
 
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     await eventLoopTurn();
     _alive();
   }
@@ -1544,6 +1571,9 @@ class VolatileFileSystem implements FileSystemOs {
   /// path without the long form. Off by default; a test turns it on.
   @override
   bool dropsTrailingDots = false;
+
+  @override
+  bool get olderWriteDeletedFirst => _windowsStyle;
 
   /// Whether this disk's system cleans its cache folder file by file.
   @override
@@ -1720,6 +1750,14 @@ class VolatileFileSystem implements FileSystemOs {
   void _readable(String path) {
     final error = _readErrors[path];
     if (error != null) throw error;
+    final node = _lookup(path);
+    if (node is _Inode && node.unreadable) {
+      throw FileSystemException(
+        'Cannot open file',
+        path,
+        const OSError('Permission denied', 13),
+      );
+    }
   }
 
   /// The error of a listing of [path]. Windows names the folder of a failed
@@ -1878,6 +1916,9 @@ final class _Inode extends _Node {
   /// of the file succeeds and does nothing.
   bool dropped = false;
 
+  /// Set by [VolatileFileSystem.makeUnreadable]: every read of the file fails.
+  bool unreadable = false;
+
   Uint8List get visible => pending ?? ordered ?? durable ?? Uint8List(0);
 }
 
@@ -1905,6 +1946,9 @@ bool _flushedAt(_Node? node) =>
 
 sealed class _EntryOp {
   void apply(Map<String, _Node> entries);
+
+  /// The names of its folder that the operation makes or removes.
+  Set<String> get names;
 
   /// The inode this operation makes visible, or null for an operation that
   /// makes none visible.
@@ -1947,6 +1991,9 @@ final class _Link extends _EntryOp {
 
   @override
   void apply(Map<String, _Node> entries) => entries[name] = target;
+
+  @override
+  Set<String> get names => {name};
 }
 
 final class _Unlink extends _EntryOp {
@@ -1961,6 +2008,9 @@ final class _Unlink extends _EntryOp {
 
   @override
   void apply(Map<String, _Node> entries) => entries.remove(name);
+
+  @override
+  Set<String> get names => {name};
 }
 
 final class _Rename extends _EntryOp {
@@ -1982,6 +2032,9 @@ final class _Rename extends _EntryOp {
     final node = entries.remove(from);
     if (node != null) entries[to] = node;
   }
+
+  @override
+  Set<String> get names => {from, to};
 }
 
 /// The count a lock holds a path with when it is exclusive.

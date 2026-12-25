@@ -109,6 +109,130 @@ void registerVolatileFileSystemBattery() {
     });
   }
 
+  for (final full in [true, false]) {
+    test('a folder made and then moved to another folder has one name once '
+        'both are flushed ${full ? 'in full' : 'and durable'}', () async {
+      final disk = VolatileFileSystem(
+        flushModel: full ? FlushModel.barrier : FlushModel.durable,
+      );
+      await disk.createFolder('/to');
+      await disk.createFolder('/from');
+      disk.settle();
+      await disk.createFolder('/from/x');
+      await disk.writeFile('/from/x/file', _body);
+      await disk.renameFolder('/from/x', '/to/y');
+
+      for (final folder in ['/to', '/from']) {
+        await disk.flush(
+          files: const [],
+          folders: [folder],
+          level: Durability.relaxed,
+        );
+      }
+      if (full) {
+        await disk.flush(
+          files: const [],
+          folders: const ['/to'],
+          level: Durability.strict,
+        );
+      }
+
+      expect(await disk.folderExists('/to/y'), isTrue);
+      expect(await disk.folderExists('/from/x'), isFalse);
+    });
+  }
+
+  group('the walk of the name changes', () {
+    /// Two devices, `/a` and `/b`, each with three files and `/a` with two
+    /// folders.
+    Future<VolatileFileSystem> twoDevices() async {
+      final disk = VolatileFileSystem(flushModel: FlushModel.barrier);
+      await disk.createFolder('/a/x');
+      await disk.createFolder('/a/moved');
+      await disk.mount('/b');
+      for (final path in ['/a/1', '/a/2', '/a/x/3', '/b/1', '/b/2', '/b/3']) {
+        await disk.writeFile(path, Uint8List.fromList(path.codeUnits));
+      }
+      disk.settle();
+      return disk;
+    }
+
+    /// Every name a disk holds, with the bytes of the files.
+    Future<String> contents(VolatileFileSystem disk) async => ([
+      await for (final entry in disk.listFolder('/', recursive: true))
+        entry.isFile
+            ? '${entry.path}=${await disk.readFile(entry.path)}'
+            : entry.path,
+    ]..sort()).join('|');
+
+    Future<void> flush(
+      VolatileFileSystem disk,
+      List<String> folders, {
+      Durability level = Durability.relaxed,
+    }) => disk.flush(files: const [], folders: folders, level: level);
+
+    final acts = <String, Future<void> Function(VolatileFileSystem disk)>{
+      'no flush at all': (disk) async {
+        await disk.renameOver('/a/1', '/a/4');
+        await disk.deleteFile('/a/2');
+        await disk.deleteFile('/b/1');
+      },
+      'flushes on one device alone': (disk) async {
+        await disk.renameOver('/a/1', '/a/4');
+        await flush(disk, ['/a']);
+        await disk.renameOver('/a/x/3', '/a/3');
+        await disk.deleteFile('/b/1');
+        await flush(disk, ['/a', '/a/x']);
+        await disk.deleteFile('/a/2');
+        await disk.deleteFile('/b/2');
+      },
+      'renames of files and folders between folders, on two devices':
+          (disk) async {
+            await disk.renameOver('/a/x/3', '/a/3');
+            await flush(disk, ['/a/x']);
+            await disk.renameFolder('/a/moved', '/a/x/moved');
+            await disk.deleteFile('/b/1');
+            await flush(disk, ['/a', '/b']);
+            await disk.deleteFile('/a/3');
+            await disk.renameOver('/b/2', '/b/4');
+            await disk.deleteFile('/b/3');
+          },
+      'a full flush in the middle': (disk) async {
+        await disk.renameOver('/a/1', '/a/4');
+        await disk.deleteFile('/b/1');
+        await flush(disk, ['/a'], level: Durability.strict);
+        await disk.deleteFile('/a/2');
+        await flush(disk, ['/a']);
+        await disk.deleteFile('/a/4');
+        await disk.deleteFile('/b/2');
+      },
+    };
+    for (final MapEntry(key: name, value: act) in acts.entries) {
+      test('visits the states that trying every subset finds, each once: '
+          '$name', () async {
+        final disk = await twoDevices();
+        await act(disk);
+
+        final changes = disk.nameChanges(relevant: (_) => true);
+        final walked = [
+          for (final state in changes.states) await contents(state),
+        ]..sort();
+        // `crashStates` tries every subset. No file has pending bytes here, so
+        // its states differ by their names alone.
+        final tried = [
+          for (final state in disk.crashStates()) await contents(state),
+        ]..sort();
+
+        expect(walked, tried);
+        final subsets = 1 << changes.count;
+        expect(walked.length, inInclusiveRange(2, subsets));
+        if (name != 'no flush at all') {
+          expect(walked.length, lessThan(subsets), reason: 'nothing forbidden');
+        }
+      });
+    }
+  });
+
   group('the barrier model', () {
     /// Whether a crash state of [disk] holds [later] and not [earlier].
     Future<bool> outOfOrder(

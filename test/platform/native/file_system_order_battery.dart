@@ -8,19 +8,22 @@
 /// enumeration empty, or an act that flushes less, is seen.
 library;
 
-import 'dart:io' show FileSystemException;
+import 'dart:io' show FileSystemException, Platform;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart'
+    show currentFileSystemOs;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
 import '../../harness/name_change_states.dart';
+import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -40,8 +43,11 @@ _Object _bare(_Object object) => (body: object.body, n: null);
 WriteOptions _options(_Object object) =>
     WriteOptions(metadata: {if (object.n != null) 'n': object.n!});
 
-StorageBackend _open(VolatileFileSystem disk, String folder) =>
-    fileSystemBackendWithSeams(folder, os: disk);
+StorageBackend _open(
+  VolatileFileSystem disk,
+  String folder, [
+  Durability level = Durability.relaxed,
+]) => fileSystemBackendWithSeams(folder, os: disk, durability: level);
 
 Future<void> _put(StorageBackend store, String key, _Object object) =>
     store.write(key, object.body, _options(object));
@@ -171,6 +177,247 @@ final class _SkipsFlushBetweenRenames extends VolatileFileSystem {
     await super.flush(files: files, folders: folders, level: level);
   }
 }
+
+/// A disk that claims to keep the order of everything, so that no copy is
+/// flushed in full before its source goes.
+final class _ClaimsOrder extends VolatileFileSystem {
+  _ClaimsOrder() : super(flushModel: FlushModel.barrier);
+
+  @override
+  Future<bool> keepsOrder(String first, {required String? then}) async => true;
+}
+
+/// An act over a bucket `/a` on one device and stores in `/b` on another.
+typedef _TwoDeviceAct = ({
+  String name,
+
+  /// The objects that move, each one full flush of the copy's device.
+  int moved,
+
+  /// How many states a cut may leave, by level.
+  Map<Durability, int> states,
+
+  /// The folders whose changes a cut may lose, or null for all but cellar's
+  /// own.
+  bool Function(String folder)? relevant,
+  Future<void> Function(VolatileFileSystem disk, Durability level) arrange,
+  Future<void> Function(VolatileFileSystem disk, Durability level) act,
+  Future<Loss?> Function(VolatileFileSystem state, Durability level) lost,
+});
+
+/// Whether the file at [path] of [disk] holds [body].
+Future<bool> _holds(
+  VolatileFileSystem disk,
+  String path,
+  Uint8List body,
+) async =>
+    await disk.fileExists(path) && '${await disk.readFile(path)}' == '$body';
+
+/// The worst of [losses].
+Loss? _worst(List<Loss?> losses) =>
+    losses.contains(Loss.body) ? Loss.body : losses.nonNulls.firstOrNull;
+
+/// The store in [folder], under an encryption layer when [encrypted].
+StorageBackend _store(
+  VolatileFileSystem disk,
+  String folder,
+  Durability level, {
+  required bool encrypted,
+}) {
+  final raw = _open(disk, folder, level);
+  if (!encrypted) return raw;
+  return EncryptedBackend(
+    inner: raw,
+    encryptor: FakeEncryptor(),
+    keyResolver: const _KeyPerObject(),
+  );
+}
+
+/// A cellar with the bucket `a` at `/a` and the bucket `b` at `/b`.
+Future<Cellar> _cellarOfTwo(
+  VolatileFileSystem disk,
+  Durability level, {
+  required bool encrypted,
+}) async {
+  final cellar = Cellar.withBackends({
+    'a': _store(disk, '/a', level, encrypted: encrypted),
+    'b': _store(disk, '/b', level, encrypted: encrypted),
+  }, defaultBucket: 'a');
+  await cellar.open();
+  return cellar;
+}
+
+/// Whether [keys] are whole in one bucket or the other of [state].
+Future<Loss?> _eitherBucket(
+  VolatileFileSystem state,
+  Durability level,
+  List<String> keys, {
+  required bool encrypted,
+}) async {
+  final to = _store(state, '/b', level, encrypted: encrypted);
+  final from = _store(state, '/a', level, encrypted: encrypted);
+  return _worst([
+    for (final key in keys) await _check([(to, key), (from, key)], [_new]),
+  ]);
+}
+
+/// The upgrade of the old store `/a` into the store `/b`.
+ChunkedBackendUpgrade _acrossUpgrade(
+  VolatileFileSystem disk,
+  Durability level,
+) => ChunkedBackendUpgrade(
+  oldStore: _open(disk, '/a', level),
+  current: _open(disk, '/b', level),
+);
+
+Future<ChunkedBackendUpgrade> _acrossDrained(
+  VolatileFileSystem disk,
+  Durability level,
+) async {
+  final upgrade = _acrossUpgrade(disk, level);
+  try {
+    await chunkedBackendUpgradeDrained(upgrade);
+  } on StorageError {
+    // The read of the caller says what is left.
+  }
+  return upgrade;
+}
+
+final List<_TwoDeviceAct> _twoDeviceActs = [
+  for (final encrypted in [false, true])
+    for (final (name, keys, relaxed, strict, act) in [
+      (
+        'Cellar.move',
+        ['k'],
+        12,
+        22,
+        (Cellar cellar) => cellar.move('k', 'k', bucket: 'a', toBucket: 'b'),
+      ),
+      (
+        'Cellar.movePrefix of three objects',
+        ['p/one', 'p/two', 'p/x/three'],
+        134,
+        73,
+        (Cellar cellar) =>
+            cellar.movePrefix('p/', 'p/', bucket: 'a', toBucket: 'b'),
+      ),
+      (
+        'Cellar.moveBucket of three objects',
+        ['one', 'p/two', 'three'],
+        115,
+        72,
+        (Cellar cellar) => cellar.moveBucket(
+          fromBucket: 'a',
+          toBucket: 'b',
+          filter: (key) => key != 'other',
+        ),
+      ),
+    ])
+      (
+        name: '$name${encrypted ? ' of encrypted buckets' : ''}',
+        moved: keys.length,
+        states: {Durability.relaxed: relaxed, Durability.strict: strict},
+        relevant: null,
+        arrange: (disk, level) async {
+          final cellar = await _cellarOfTwo(disk, level, encrypted: encrypted);
+          for (final key in keys) {
+            await cellar.write(key, _new.body, metadata: {'n': '1'});
+          }
+        },
+        act: (disk, level) async =>
+            act(await _cellarOfTwo(disk, level, encrypted: encrypted)),
+        lost: (state, level) =>
+            _eitherBucket(state, level, keys, encrypted: encrypted),
+      ),
+  for (final (count, relaxed, strict) in [(1, 17, 33), (5, 711, 145)])
+    (
+      name: 'a chunk upgrade of $count from another device',
+      moved: count,
+      states: {Durability.relaxed: relaxed, Durability.strict: strict},
+      relevant: null,
+      arrange: (disk, level) async {
+        for (var i = 0; i < count; i++) {
+          await _writeOldLayout(_open(disk, '/a', level), 'k$i');
+        }
+      },
+      act: (disk, level) =>
+          chunkedBackendUpgradeDrained(_acrossUpgrade(disk, level)),
+      lost: (state, level) async {
+        final upgrade = await _acrossDrained(state, level);
+        return _worst([
+          for (var i = 0; i < count; i++)
+            await _check([(upgrade, 'k$i')], [_new]),
+        ]);
+      },
+    ),
+  (
+    name: 'a write over a key of an old store on another device',
+    moved: 1,
+    states: const {Durability.relaxed: 17, Durability.strict: 33},
+    relevant: null,
+    arrange: (disk, level) => _writeOldLayout(_open(disk, '/a', level), 'k'),
+    act: (disk, level) => _put(_acrossUpgrade(disk, level), 'k', _old),
+    lost: (state, level) async =>
+        _check([(await _acrossDrained(state, level), 'k')], [_new, _old]),
+  ),
+  (
+    name: 'a move out of a chunk upgrade, back to the first device',
+    moved: 1,
+    states: const {Durability.relaxed: 12, Durability.strict: 22},
+    relevant: null,
+    arrange: (disk, level) async {
+      await _writeOldLayout(_open(disk, '/a', level), 'k');
+      await _acrossDrained(disk, level);
+      await _open(disk, '/c', level).write('other', Uint8List(1));
+    },
+    act: (disk, level) async {
+      final cellar = Cellar.withBackends({
+        'a': _acrossUpgrade(disk, level),
+        'c': _open(disk, '/c', level),
+      }, defaultBucket: 'a');
+      await cellar.open();
+      await cellar.move('k', 'k', bucket: 'a', toBucket: 'c');
+    },
+    lost: (state, level) async => _check(
+      [
+        (_open(state, '/c', level), 'k'),
+        (await _acrossDrained(state, level), 'k'),
+      ],
+      [_new],
+    ),
+  ),
+  (
+    name: 'a volume moved to another device',
+    moved: 1,
+    states: const {Durability.relaxed: 132, Durability.strict: 141},
+    relevant: (folder) =>
+        RegExp(r'/\.cellar/(volumes|staging|trash)').hasMatch(folder),
+    arrange: (disk, level) async {
+      final host = _open(disk, '/a', level).capabilities.volumes!;
+      final volume = await host.create('v') as VolumeDirectory;
+      await disk.writeFile('${volume.path}/one', _old.body);
+      await disk.createFolder('${volume.path}/in');
+      await disk.writeFile('${volume.path}/in/two', _new.body);
+    },
+    act: (disk, level) => _open(disk, '/a', level).capabilities.volumes!.moveTo(
+      'v',
+      _open(disk, '/b', level).capabilities.volumes!,
+      'v',
+    ),
+    lost: (state, level) async {
+      for (final folder in ['/b', '/a']) {
+        final host = _open(state, folder, level).capabilities.volumes!;
+        if ((await host.keys('')).isEmpty) continue;
+        final volume = await host.create('v') as VolumeDirectory;
+        if (await _holds(state, '${volume.path}/one', _old.body) &&
+            await _holds(state, '${volume.path}/in/two', _new.body)) {
+          return null;
+        }
+      }
+      return Loss.body;
+    },
+  ),
+];
 
 /// A disk that orders names as Windows documents it: no flush of a folder, a
 /// rename that is on the disk when it returns, and a delete that is not. A
@@ -377,9 +624,14 @@ void registerFileSystemOrderTests() {
       },
     );
 
+    // No flush lies between the removals in the trash, so a cut may keep any of
+    // the five (the two files, `data`, the marker `made` and the volume's own
+    // folder): 32 states. Two more have the volume still in its place, or moved
+    // to the trash with its key's folder still there. A volume that holds more
+    // names has more states here, and none of them loses a file.
     order(
       'the delete of a volume',
-      states: 10,
+      states: 34,
       relevant: (folder) =>
           folder.contains('/.cellar/volumes') ||
           folder.contains('/.cellar/trash'),
@@ -423,6 +675,89 @@ void registerFileSystemOrderTests() {
         expect(counted.bodies, 0);
         expect(counted.metadata, skips ? greaterThan(0) : 0);
       }
+    });
+  });
+
+  group('a power cut on two barrier disks', () {
+    Future<void> arranged(
+      VolatileFileSystem disk,
+      _TwoDeviceAct row,
+      Durability level,
+    ) async {
+      await _open(disk, '/a', level).write('other', Uint8List(1));
+      await _open(disk, '/b', level).write('other', Uint8List(1));
+      await row.arrange(disk, level);
+    }
+
+    for (final row in _twoDeviceActs) {
+      for (final level in Durability.values) {
+        test('${row.name}, ${level.name}', () async {
+          final disk = VolatileFileSystem(flushModel: FlushModel.barrier);
+          await disk.mount('/b');
+          await arranged(disk, row, level);
+          final counted = await enumerateNameChanges(
+            disk,
+            act: () => row.act(disk, level),
+            lost: (state) => row.lost(state, level),
+            relevant: row.relevant,
+          );
+          expect(counted, (states: row.states[level]!, bodies: 0, metadata: 0));
+        }, timeout: t(30));
+      }
+
+      test('${row.name}: one full flush of the device of each copy', () async {
+        final disk = VolatileFileSystem(flushModel: FlushModel.barrier);
+        await disk.mount('/b');
+        await arranged(disk, row, Durability.relaxed);
+        var flushes = 0;
+        disk.beforeFullFlush = (_) async => flushes++;
+        await row.act(disk, Durability.relaxed);
+        expect(flushes, row.moved);
+      }, timeout: t(10));
+    }
+
+    test(
+      'a move between two buckets of one device flushes nothing in full',
+      () async {
+        final disk = VolatileFileSystem(flushModel: FlushModel.barrier);
+        final row = _twoDeviceActs.first;
+        await arranged(disk, row, Durability.relaxed);
+        disk.beforeFullFlush = (_) async => fail('a full flush');
+        await row.act(disk, Durability.relaxed);
+      },
+      timeout: t(10),
+    );
+
+    test(
+      'the model bites: without the full flush each act loses a body',
+      () async {
+        for (final row in _twoDeviceActs) {
+          if (row.moved > 1) continue;
+          final disk = _ClaimsOrder();
+          await disk.mount('/b');
+          await arranged(disk, row, Durability.relaxed);
+          final counted = await enumerateNameChanges(
+            disk,
+            act: () => row.act(disk, Durability.relaxed),
+            lost: (state) => row.lost(state, Durability.relaxed),
+            relevant: row.relevant,
+          );
+          printOnFailure('${row.name}: $counted');
+          expect(counted.bodies, greaterThan(0), reason: row.name);
+        }
+      },
+      timeout: t(30),
+    );
+
+    test('this system keeps the order inside one folder, and with a place it '
+        'does not know only where a flushed change is on the disk', () async {
+      final folder = (await makeTempDir('cellar_order_')).path;
+      final os = currentFileSystemOs();
+      expect(await os.keepsOrder(folder, then: folder), isTrue);
+      expect(
+        await os.keepsOrder(folder, then: null),
+        !(Platform.isMacOS || Platform.isIOS),
+      );
     });
   });
 

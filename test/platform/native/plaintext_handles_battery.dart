@@ -46,23 +46,38 @@ final class _CountingEncryptor extends FakeEncryptor {
   }
 }
 
+/// A resolver with one encryption key, until it is [locked].
+final class _LockableResolver implements EncryptionKeyResolver {
+  bool locked = false;
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => locked ? null : 'key';
+
+  @override
+  void clearCache() {}
+}
+
 /// One process's instance of the layer over [disk]: its own backends, which
 /// [die] lets go of as a killed process does, leaving its handles behind.
 final class _Instance {
-  _Instance(this.disk, {ObjectEncryptor? encryptor})
-    : inner = fileSystemBackendWithSeams('/data', os: disk),
-      plain = fileSystemBackendWithSeams('/plain', os: disk),
-      _encryptor = encryptor ?? FakeEncryptor();
+  _Instance(
+    this.disk, {
+    ObjectEncryptor? encryptor,
+    this.resolver = const FixedKeyResolver('key'),
+  }) : inner = fileSystemBackendWithSeams('/data', os: disk),
+       plain = fileSystemBackendWithSeams('/plain', os: disk),
+       _encryptor = encryptor ?? FakeEncryptor();
 
   final VolatileFileSystem disk;
   final FileSystemBackend inner;
   final FileSystemBackend plain;
   final ObjectEncryptor _encryptor;
+  final EncryptionKeyResolver resolver;
 
   late final EncryptedBackend layer = EncryptedBackend(
     inner: inner,
     encryptor: _encryptor,
-    keyResolver: const FixedKeyResolver('key'),
+    keyResolver: resolver,
     plaintextMaterializer: plain,
   );
 
@@ -424,6 +439,29 @@ void registerPlaintextHandlesTests() {
           await h.dispose();
         }
       });
+
+      test(
+        'a materialize asks for the encryption key, also when another caller '
+        'holds a handle of the same bytes',
+        () async {
+          final disk = VolatileFileSystem();
+          final resolver = _LockableResolver();
+          final a = _Instance(disk, resolver: resolver);
+          await a.layer.write('k', _text('secret'));
+          final held = await a.layer.materialize('k');
+          resolver.locked = true;
+          final noKey = throwsA(
+            isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'k'),
+          );
+          await expectLater(a.layer.read('k'), noKey);
+          await expectLater(a.layer.materialize('k'), noKey);
+          await expectLater(a.layer.materialize('k', privateCopy: true), noKey);
+          // The handle that was given out stays its holder's.
+          expect(await disk.readFile(fileOf(held).path), _text('secret'));
+          await held.dispose();
+          expect(await _handleFiles(disk), isEmpty);
+        },
+      );
 
       test('a shared handle stays until its last holder is disposed', () async {
         final disk = VolatileFileSystem();

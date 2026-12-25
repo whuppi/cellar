@@ -199,10 +199,10 @@ final class ObjectReads {
     return _transactions.read(key, () async {
       for (var attempt = 0; attempt < 4; attempt++) {
         final found = await _records.find(key);
-        final rec = found.current;
+        final rec = found.current?.whole;
         final rung = _older.engine;
         if (rec == null) {
-          final info = found.old;
+          final info = found.old?.whole;
           if (rung != null && info != null) {
             try {
               return await rung.readWhole(key);
@@ -237,10 +237,10 @@ final class ObjectReads {
     await _older.ensure(key);
     for (var attempt = 0; attempt < 4; attempt++) {
       final found = await _transactions.read(key, () => _records.find(key));
-      final rec = found.current;
+      final rec = found.current?.whole;
       final rung = _older.engine;
       if (rec == null) {
-        final info = found.old;
+        final info = found.old?.whole;
         if (rung != null && info != null) {
           final OldRead read;
           try {
@@ -310,10 +310,10 @@ final class ObjectReads {
     return _transactions.read(key, () async {
       for (var attempt = 0; attempt < 4; attempt++) {
         final found = await _records.find(key);
-        final rec = found.current;
+        final rec = found.current?.whole;
         final rung = _older.engine;
         if (rec == null) {
-          final info = found.old;
+          final info = found.old?.whole;
           if (rung != null && info != null) {
             final end = min(start + length, info.size);
             if (start >= info.size || end <= start) return Uint8List(0);
@@ -364,8 +364,9 @@ final class ObjectReads {
     await _older.ensure(key);
     return _transactions.read(key, () async {
       final found = await _records.find(key);
-      if (found.current != null) return _rows.infoOf(found.current!);
-      return found.old;
+      final current = found.current;
+      if (current != null) return _rows.infoOf(current.whole);
+      return found.old?.whole;
     });
   }
 
@@ -387,7 +388,7 @@ final class ObjectReads {
       final rung = _older.engine;
       if (rung == null) return false;
       if (await rung.recordOf(key) != null) return true;
-      return await _records.read(key) != null;
+      return (await _records.find(key)).current != null;
     });
   }
 
@@ -397,9 +398,9 @@ final class ObjectReads {
     await _older.ensure(key);
     return _transactions.read(key, () async {
       final found = await _records.find(key);
-      final rec = found.current;
+      final rec = found.current?.whole;
       if (rec == null) {
-        if (found.old != null) return VerifyOutcome.noChecksum;
+        if (found.old?.whole != null) return VerifyOutcome.noChecksum;
         throw ObjectNotFoundError(key);
       }
       if (rec.crc32 == null) return VerifyOutcome.noChecksum;
@@ -435,7 +436,7 @@ final class ObjectReads {
       final rung = _older.engine;
       final rec = await _records.read(key);
       if (rec == null && rung != null) {
-        final info = await rung.recordOf(key);
+        final info = (await rung.recordOf(key))?.whole;
         if (info != null) {
           final moved = await _tryMoveNow(key, rung);
           if (!moved) {

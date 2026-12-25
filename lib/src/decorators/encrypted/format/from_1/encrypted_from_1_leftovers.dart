@@ -5,7 +5,8 @@
 /// `<escaped key>.dec.<microseconds>-<size>` with the source `decrypt-cache`,
 /// and decrypted temp objects named
 /// `<key>.__decrypted.<microseconds>-<counter>` with the source
-/// `decrypt-fresh` in the bucket or the plaintext store. It handles only
+/// `decrypt-fresh`, or with no metadata at all, in the bucket or the plaintext
+/// store. It handles only
 /// those old shapes and never writes the current mark.
 ///
 /// Retirement: never (a store any released version wrote opens in every
@@ -22,8 +23,8 @@ const String decryptTempMarker = '.__decrypted.';
 /// microseconds, a dash and the counter.
 final RegExp _versionOneTemp = RegExp(r'\.__decrypted\.\d+-\d+$');
 
-/// [_versionOneTemp] with a clock of its own time: 16 digits from 2001 to 2286.
-final RegExp _versionOneTempOfNow = RegExp(r'\.__decrypted\.\d{16}-\d+$');
+/// The key of a temp with the time it was made, 16 digits from 2001 to 2286.
+final RegExp _timedVersionOneTemp = RegExp(r'\.__decrypted\.\d{16}-\d+$');
 
 /// The shape of a version 1.0.0 cache entry's key: one escaped flat segment,
 /// the marker `.dec.`, the time in microseconds, a dash and the size.
@@ -81,17 +82,16 @@ Future<bool> _removeLeftovers(
       final info = await store.head(key);
       if (info == null) continue;
       final source = info.metadata['source'];
-      // The body of a temp landed before its metadata file did. One that was
-      // cut between the two says nothing of itself, and its name decides, as it
-      // did in 1.0.0.
-      final isCut =
+      // Version 1.0.0 stored the decrypted bytes first and their metadata after
+      // them, so a kill in between left bytes that nothing names. It deleted
+      // every key with the marker itself, whatever its metadata.
+      final cut =
+          _timedVersionOneTemp.hasMatch(key) &&
           info.metadata.isEmpty &&
-          info.contentType == null &&
-          _versionOneTempOfNow.hasMatch(key);
+          info.contentType == null;
       final remove =
           (isCache && source == _versionOneCacheSource) ||
-          (isTemp && source == _versionOneSource) ||
-          isCut;
+          (isTemp && (source == _versionOneSource || cut));
       if (!remove) continue;
       try {
         await store.delete(key);

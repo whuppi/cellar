@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cellar/src/cellar/lifecycle/eviction_marks.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
 import 'package:cellar/src/cellar/lifecycle/walk_tracker.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/capabilities/other_writers.dart';
@@ -139,6 +140,26 @@ class BucketLedger {
 
   /// The walk of the running pass, while it reads pages.
   WalkTracker? walk;
+
+  /// The keys the passes before this one failed on, when each of them stopped
+  /// at a run of refusals (see `RefusalRun`); the next pass passes over them.
+  /// Empty after a pass that ran to its end. Not saved.
+  Set<String> _stuck = {};
+
+  /// The keys a pass that evicts does not try from its start. They are kept for
+  /// the pass after it only by [keepStuck], when that one stops too.
+  Set<String> takeStuck() {
+    final stuck = _stuck;
+    _stuck = {};
+    return stuck;
+  }
+
+  /// A pass stopped at a run of refusals, with [failed] not tried or failed on:
+  /// the next one passes over them, unless they are more than a bucket
+  /// remembers.
+  void keepStuck(Set<String> failed) {
+    if (failed.length <= RefusalRun.remembers) _stuck = failed;
+  }
 
   /// The keys with a notice no report has closed yet, and their `before`.
   final Map<String, int> open = {};

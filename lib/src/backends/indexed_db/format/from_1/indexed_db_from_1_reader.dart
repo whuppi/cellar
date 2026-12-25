@@ -20,6 +20,7 @@ import 'package:cellar/src/contract/errors.dart'
     show CorruptedObjectError, ObjectNotFoundError;
 import 'package:web/web.dart' as web;
 
+import 'indexed_db_from_1_damaged.dart';
 import 'indexed_db_from_1_names.dart';
 import 'indexed_db_from_1_rows.dart';
 
@@ -93,9 +94,9 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   void findIn(OldTx tx, String key, void Function(OldObject? object) then) {
     rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
-      final manifest = _manifestAt(key, raw);
-      if (manifest != null && !manifest.removed) {
-        then(manifest.object());
+      final manifest = standingManifestAt(key, raw);
+      if (manifest != null) {
+        then(manifest);
         return;
       }
       _isLiveChunkIn(tx, key, (live) {
@@ -104,11 +105,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           return;
         }
         rowIn(tx, indexedDbFrom1FilesStore, key, (row) {
-          if (row != null && isPlainShape(row)) {
-            then(parsePlain(key, row).object());
-            return;
-          }
-          then(null);
+          then(row != null && isPlainShape(row) ? plainAt(key, row) : null);
         });
       });
     });
@@ -140,12 +137,12 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   }
 
   /// The key of the object that the record [value] at [recordKey] is, or null
-  /// when it is none. A plain record's body is not parsed: a damaged one still
-  /// stands at its key.
+  /// when it is none. A plain record's body is not parsed. A damaged record
+  /// still stands at its key.
   String? _objectKeyAt(String recordKey, JSAny value) {
     final owner = _ownerOf(recordKey);
     if (owner != null && isManifestShape(value)) {
-      return parseOld(owner, value).removed ? null : owner;
+      return standingManifestAt(owner, value)?.key;
     }
     return isPlainShape(value) ? recordKey : null;
   }
@@ -165,15 +162,14 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       recordKey,
       value,
     ) {
-      final OldObject? found;
-      try {
-        found = _listedAt(recordKey, value);
-      } on CorruptedObjectError {
-        // One damaged record does not end the walk; unknownKeys names it.
+      final found = _listedAt(recordKey, value);
+      // One damaged record does not end the walk; unknownKeys names it.
+      // A manifest's row can be under a prefix that its object is not.
+      if (found == null ||
+          found.damage != null ||
+          !found.key.startsWith(prefix)) {
         return true;
       }
-      // A manifest's row can be under a prefix that its object is not.
-      if (found == null || !found.key.startsWith(prefix)) return true;
       objects.add(found);
       if (objects.length < limit) return true;
       next = recordKey;
@@ -224,17 +220,15 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     });
   }
 
-  /// The object a listing answers for the record [key] of [value], or null
-  /// when the record is no object of this layout.
+  /// The object a listing answers for the record [key] of [value], damaged or
+  /// not, or null when the record is no object of this layout.
   OldObject? _listedAt(String key, JSAny? value) {
     if (value == null) return null;
     final owner = _ownerOf(key);
     if (owner != null && isManifestShape(value)) {
-      final manifest = parseOld(owner, value);
-      return manifest.removed ? null : manifest.object();
+      return standingManifestAt(owner, value);
     }
-    if (isPlainShape(value)) return parsePlain(key, value).object();
-    return null;
+    return isPlainShape(value) ? plainAt(key, value) : null;
   }
 
   /// The object a listing's probe finds at [key]: a manifest, or a plain
@@ -244,9 +238,9 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   void probeIn(OldTx tx, String key, void Function(OldObject? object) then) {
     rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
-      final manifest = _manifestAt(key, raw);
-      if (manifest != null && !manifest.removed) {
-        then(manifest.object());
+      final manifest = standingManifestAt(key, raw);
+      if (manifest != null) {
+        then(manifest);
         return;
       }
       if (chunkRowKey.hasMatch(key)) {
@@ -327,9 +321,25 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   }
 
   @override
+  Future<bool> holdsUncounted(web.IDBDatabase db, OldObject object) async {
+    if (object.proof.startsWith('p|')) return false;
+    final manifest = _manifestProof(object);
+    final next = chunkKeyOf(
+      object.key,
+      manifest.generation,
+      manifest.chunkCount,
+    );
+    return await rowOf(db, indexedDbFrom1FilesStore, next) != null;
+  }
+
+  @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
+    if (object.damage != null) {
+      removeDamagedIn(tx, object.key, then);
+      return;
+    }
     rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
-      final manifest = _manifestAt(object.key, raw);
+      final manifest = manifestAt(object.key, raw);
       if (manifest != null && !manifest.removed) {
         if (manifest.signature != object.proof) {
           then(false);
@@ -364,7 +374,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   void reclaim(OldTx tx, OldObject object) {
     rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
-      final standing = _manifestAt(object.key, raw);
+      final standing = manifestAt(object.key, raw);
       // The caller holds the lease of the object it moved. A removal record of
       // another generation (the moved object was the plain record at a key
       // whose chunked object is gone) still has its own readers.
@@ -382,14 +392,16 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   void reapIn(OldTx tx, String key) {
     rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
-      _dropChunksIn(tx, key, keep: _manifestAt(key, raw));
+      final owner = _Owner.of(key, raw);
+      // Which chunks a damaged manifest names is not known, so all stay.
+      if (!owner.damaged) _dropChunksIn(tx, key, keep: owner.manifest);
     });
   }
 
   @override
   void reapNamedIn(OldTx tx, String key) {
     rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
-      if (_manifestAt(key, raw)?.removed ?? false) _dropRemovedIn(tx, key);
+      if (manifestAt(key, raw)?.removed ?? false) _dropRemovedIn(tx, key);
     });
   }
 
@@ -423,7 +435,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   Future<OldObject?> removedAt(web.IDBDatabase db, String key) async {
     final raw = await rowOf(db, indexedDbFrom1FilesStore, manifestKey(key));
-    final manifest = _manifestAt(key, raw);
+    final manifest = manifestAt(key, raw);
     return manifest != null && manifest.removed ? manifest.object() : null;
   }
 
@@ -440,7 +452,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       wants: (recordKey) => _ownerOf(recordKey)?.startsWith(prefix) ?? false,
       (recordKey, value) {
         try {
-          final manifest = _manifestAt(_ownerOf(recordKey)!, value);
+          final manifest = manifestAt(_ownerOf(recordKey)!, value);
           if (manifest != null && manifest.removed) {
             removed.add(manifest.object());
           }
@@ -524,14 +536,11 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       recordKey,
       value,
     ) {
-      try {
-        if (!_isRemovalAt(recordKey, value) &&
-            _listedAt(recordKey, value) == null) {
-          out.add(recordKey);
-        }
-      } on CorruptedObjectError {
-        out.add(recordKey);
-      }
+      final listed = _listedAt(recordKey, value);
+      final known = listed != null
+          ? listed.damage == null
+          : _isRemovalAt(recordKey, value);
+      if (!known) out.add(recordKey);
       return true;
     });
     return out;
@@ -568,11 +577,6 @@ String? _ownerOf(String recordKey) =>
       )
     : null;
 
-/// What [raw], the row at the manifest key of [key], says, or null when it is
-/// absent or no manifest.
-From1Record? _manifestAt(String key, JSAny? raw) =>
-    raw != null && isManifestShape(raw) ? parseOld(key, raw) : null;
-
 /// What stands at the manifest key of [key]: a manifest or removal record, a
 /// damaged one, or neither.
 final class _Owner {
@@ -580,7 +584,7 @@ final class _Owner {
 
   factory _Owner.of(String key, JSAny? raw) {
     try {
-      return _Owner(key, _manifestAt(key, raw));
+      return _Owner(key, manifestAt(key, raw));
     } on CorruptedObjectError {
       return _Owner(key, null, damaged: true);
     }
@@ -594,7 +598,7 @@ final class _Owner {
 /// Whether the record [value] at [recordKey] is a removal record.
 bool _isRemovalAt(String recordKey, JSAny value) {
   final owner = _ownerOf(recordKey);
-  return owner != null && (_manifestAt(owner, value)?.removed ?? false);
+  return owner != null && (manifestAt(owner, value)?.removed ?? false);
 }
 
 ({int generation, int chunkCount}) _manifestProof(OldObject object) {

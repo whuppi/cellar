@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart' show isUnreadableInfo;
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
@@ -83,7 +84,7 @@ final class UpgradeWrites {
 
   Future<void> _checkReservedWrite(String key) async {
     if (!_oldSide.isReservedKey(key)) return;
-    if (await _oldSide.oldManifest(key) != null) return;
+    if (await _oldSide.holds(key)) return;
     if (await _oldSide.isHiddenRecord(key)) throw _oldShapeError(key);
   }
 
@@ -100,6 +101,21 @@ final class UpgradeWrites {
     } else {
       refuseWriteConditions(key, options, runtimeType.toString());
     }
+  }
+
+  /// Refuses a write with [options] over the object of [key] that cannot be
+  /// read, for [damage], when it carries a condition: something is there, and
+  /// its etag cannot be compared.
+  Future<void> _checkReplacesDamaged(
+    String key,
+    StorageError damage,
+    WriteOptions options,
+  ) async {
+    // A key of the old layout's own shape cannot go to the store both share.
+    final cannotGo = _oldSide.sameStore && _oldSide.isReservedKey(key);
+    if (options.ifMatch != null || cannotGo) throw damage;
+    if (options.ifAbsent) throw PreconditionFailedError(key);
+    await _view.requireFreeKey(key);
   }
 
   void _checkCaller(
@@ -139,7 +155,13 @@ final class UpgradeWrites {
   ) async {
     await _checkReservedWrite(key);
     _checkWriteConditions(key, options);
-    final info = await _view.visibleInfo(key);
+    final (:info, :damage) = await _view.standing(key);
+    if (damage != null) {
+      await _checkReplacesDamaged(key, damage, options);
+      await _current.write(key, bytes, options);
+      await _drain.finishAfterCommit(key);
+      return;
+    }
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       _checkCaller(
         key,
@@ -264,7 +286,11 @@ final class UpgradeWrites {
   Future<WriteOptions> _openStream(String key, WriteOptions options) async {
     await _checkReservedWrite(key);
     _checkWriteConditions(key, options);
-    final info = await _view.visibleInfo(key);
+    final (:info, :damage) = await _view.standing(key);
+    if (damage != null) {
+      await _checkReplacesDamaged(key, damage, options);
+      return options;
+    }
     final oldOnly = info != null && await _view.currentVisible(key) == null;
     if (oldOnly) {
       _checkCaller(
@@ -356,9 +382,34 @@ final class UpgradeWrites {
   }
 
   Future<void> _deleteOnce(String key, String? ifMatch) async {
-    var current = await _view.currentVisible(key);
+    ObjectInfo? current;
+    ObjectInfo? seen;
+    StorageError? damage;
+    StorageError? oldDamage;
+    try {
+      current = await _view.currentVisible(key);
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+      damage = error;
+    }
+    try {
+      seen = await _oldSide.oldRecord(key);
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+      oldDamage = error;
+    }
+    if (current == null) damage ??= oldDamage;
+    if (damage != null) {
+      // The object cannot be read: no etag can be compared, and nothing of it
+      // is needed to remove it.
+      if (ifMatch != null) throw damage;
+      // The old side first, so it never shows again when the call ends here.
+      await _markOld(key);
+      if (!await _oldSide.isHiddenRecord(key)) await _current.delete(key);
+      await _drain.finishAfterCommit(key);
+      return;
+    }
     final manifestKey = _reader.manifestKey(key);
-    final seen = await _old.head(manifestKey);
     final manifest = seen == null
         ? null
         : _reader.manifestOfEntry(manifestKey, seen);
@@ -393,6 +444,7 @@ final class UpgradeWrites {
         throw const ManifestMoved();
       }
     }
+    if (oldDamage != null) await _markOld(key);
     if (current != null) {
       await _current.delete(
         key,
@@ -402,6 +454,16 @@ final class UpgradeWrites {
       );
     }
     await _drain.finishAfterCommit(key);
+  }
+
+  /// Step 1 of a removal; a manifest that changed since it was read starts the
+  /// delete again.
+  Future<void> _markOld(String key) async {
+    try {
+      await _oldSide.markOld(key, evenUnread: true);
+    } on PreconditionFailedError {
+      throw const ManifestMoved();
+    }
   }
 
   /// What `ChunkedBackendUpgrade.deletePrefix` does.
@@ -520,8 +582,19 @@ final class UpgradeWrites {
         throw WriteError(key, cause: 'the object changed on every try');
       }
       // Beside a copy the old object is hidden, so the change goes to the copy,
-      // which the open write replaces when it commits.
+      // which the open write replaces when it commits. The change takes the mark
+      // of a copy away, and the open write may fail, so the copy is checked here.
+      // The mark cannot stay instead: the open write may commit just before the
+      // change, and the mark would then make its object look like a move's copy.
       final toCopy = unchecked && answer == Move.writing;
+      if (toCopy && !await _drain.copyMatches(key)) {
+        throw WriteError(
+          key,
+          cause:
+              'the object is being written, and what is stored now is not a '
+              'whole copy of the older object: try again after that write',
+        );
+      }
       if (!toCopy && (answer == Move.cannotMove || answer == Move.writing)) {
         // The object stays in the old layout, where it takes the new metadata
         // and stays readable.

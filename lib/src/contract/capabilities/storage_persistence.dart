@@ -17,6 +17,9 @@ enum StoragePersistence {
 /// system to grant it.
 ///
 /// This is `BackendCapabilities.persistence`.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class PersistencePermission {
   /// What holds now. Asks the system every time; a grant can be revoked.
   Future<StoragePersistence> state();

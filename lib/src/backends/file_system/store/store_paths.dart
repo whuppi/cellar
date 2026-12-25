@@ -4,6 +4,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
+import 'package:cellar/src/contract/errors.dart' show InvalidKeyError;
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// The names of a store on its disk: where an object, its sidecar, a temp and
@@ -89,6 +90,26 @@ final class StorePaths {
     return keyOfListedPath(before);
   }
 
+  /// The key an earlier build's write of the temp at [path] was for, or null
+  /// when the name gives none. That build put the marker after the name of the
+  /// object's file, which was the last segment of the key as it is; the folders
+  /// may have their new names by now.
+  String? keyOfOlderTemp(String path) {
+    final names = path.substring(_context.baseDir.length + 1).split('/');
+    final at = names.last.lastIndexOf(keys.writeTempSuffix);
+    if (at < 1) return null;
+    final segment = names.removeLast().substring(0, at);
+    final folder = names.isEmpty ? '' : fsnames.keyOf(names);
+    if (folder == null) return null;
+    final key = folder.isEmpty ? segment : '$folder/$segment';
+    try {
+      keys.validateKey(key);
+      return key;
+    } on InvalidKeyError {
+      return null;
+    }
+  }
+
   /// Whether the entry of the top folder is a key's name or a split piece, the
   /// entries an empty prefix clears. A stranger's name is left alone.
   bool isKeyName(FolderEntry entry) {
@@ -143,6 +164,22 @@ final class StorePaths {
   static const String volumesFolderName = 'volumes';
   static const String _trashFolderName = 'trash';
   static const String _stagingFolderName = 'staging';
+
+  static final RegExp _volumeWrapperName = RegExp(r'^\.v[0-9a-f]{16}$');
+
+  /// Whether [name] is the name of a volume's folder: `.v` and 16 lower-case
+  /// hex digits. A key's name never starts with a dot, so no key's folder is
+  /// one. The name alone makes no volume, see [volumeMarkerOf].
+  static bool isVolumeWrapperName(String name) =>
+      _volumeWrapperName.hasMatch(name);
+
+  /// The file that makes [wrapper] a volume. Its presence is the whole test:
+  /// cellar writes it last, beside the engine's folder, where nothing an engine
+  /// makes by its own path can lie.
+  static String volumeMarkerOf(String wrapper) => '$wrapper/made';
+
+  /// The folder of the engine inside [wrapper].
+  static String volumeDataOf(String wrapper) => '$wrapper/data';
 
   /// The folder of the bucket's volumes.
   String get volumesFolder => '$reservedFolder/$volumesFolderName';

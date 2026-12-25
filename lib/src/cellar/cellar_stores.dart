@@ -8,6 +8,7 @@ import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/persistence_notice.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
@@ -16,6 +17,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
 /// The opened buckets of a cellar: how they are opened, asked for by name, and
 /// disposed.
@@ -138,7 +140,7 @@ final class CellarStores {
               String bucket,
               BucketConfig config,
               StorageBackend backend,
-              StorageScope scope,
+              String? purgeableBucket,
             })
           >[];
       for (final entry in _buckets.entries) {
@@ -179,16 +181,11 @@ final class CellarStores {
             plaintextMaterializer: plaintext,
           );
         }
-        final scope = scopes[bucketName] = StorageScope(
-          backend,
-          keyPrefix: keyPrefix,
-          purgeableBucket: placedInCacheRoot ? bucketName : null,
-        );
         built.add((
           bucket: bucketName,
           config: cfg,
           backend: backend,
-          scope: scope,
+          purgeableBucket: placedInCacheRoot ? bucketName : null,
         ));
       }
 
@@ -204,12 +201,28 @@ final class CellarStores {
       for (final item in built) {
         // The encryption layer's opening step runs its rung and writes its
         // own mark before the bucket is handed out.
-        if (item.backend case final EncryptedBackend encrypted) {
+        var backend = item.backend;
+        if (backend case final EncryptedBackend encrypted) {
           await _untilDisposed(encrypted.openingDone);
+        } else {
+          // No encryption: the encrypted objects an earlier open left are never
+          // read as content.
+          backend = await _untilDisposed(
+            LockedBackend.over(
+              backend,
+              bucket: item.bucket,
+              onNotice: onNotice,
+            ),
+          );
         }
+        final scope = scopes[item.bucket] = StorageScope(
+          backend,
+          keyPrefix: keyPrefix,
+          purgeableBucket: item.purgeableBucket,
+        );
 
         if ((item.config.lifecycle?.enforceOnWrite ?? false) &&
-            item.scope.storedBytes == null) {
+            scope.storedBytes == null) {
           throw CapabilityMissingError(
             capability: 'storedBytes',
             backend: item.backend.runtimeType.toString(),
@@ -219,7 +232,7 @@ final class CellarStores {
                 'enforce the limit on as writes happen',
           );
         }
-        runner.register(item.bucket, item.scope, item.config.lifecycle);
+        runner.register(item.bucket, scope, item.config.lifecycle);
       }
 
       // Scratch buckets clear before we hand out the cellar.
@@ -236,13 +249,46 @@ final class CellarStores {
     _scopes = scopes;
     this.runner = runner;
     _opened = true;
-    await _noticeBestEffort();
+    _noticeUndatedAge();
+    // The permission may be of a backend of the caller's own. An answer is told
+    // before the open returns; one that takes longer than the wait, or that a
+    // dispose overtakes, is left to come and holds neither.
+    final noticing = _noticing = _noticeBestEffort();
+    await Future.any([noticing, _disposeSignal.future])
+        .timeout(_noticeWait, onTimeout: () {});
+  }
+
+  /// How long an open waits for the answer that [_noticeBestEffort] asks for.
+  static const Duration _noticeWait = Duration(seconds: 1);
+
+  /// The notice [_noticeBestEffort] may still tell; null before an open.
+  Future<void>? _noticing;
+
+  /// Tells [onNotice], once for each bucket, of a `maxAge` that cannot reach
+  /// every object: with a [trustedNow] an object ages from its stamp alone, and
+  /// a backend that keeps none leaves an object that was written without one
+  /// undated for good.
+  void _noticeUndatedAge() {
+    final notice = onNotice;
+    if (notice == null || trustedNow == null) return;
+    for (final MapEntry(key: bucket, value: scope) in _scopes!.entries) {
+      if (_buckets[bucket]!.lifecycle?.maxAge == null) continue;
+      if (scope.ageStamps != null) continue;
+      tell(
+        () => notice(
+          'The maxAge of bucket "$bucket" cannot delete every object: with a '
+          'trustedNow it needs age stamps, and the backend of this bucket '
+          'keeps none (BackendCapabilities.ageStamps).',
+        ),
+      );
+    }
   }
 
   /// Tells [onNotice], once, that the system may delete the storage on its
   /// own, when a bucket meant to last (no lifecycle, or one outside the cache
   /// root) lives where it may. A notice that throws goes to the zone once; it
-  /// never fails an open.
+  /// never fails an open. An answer that comes after the open, or during the
+  /// dispose, is told when it comes; none is told once the dispose has ended.
   Future<void> _noticeBestEffort() async {
     final notice = onNotice;
     if (notice == null) return;
@@ -253,7 +299,7 @@ final class CellarStores {
           permission: entry.value.persistence,
         ),
     ];
-    if (!await lastingStorageIsBestEffort(buckets)) return;
+    if (!await lastingStorageIsBestEffort(buckets) || _scopes == null) return;
     tell(
       () => notice(
         'The system may delete the storage of this cellar without asking, '
@@ -383,6 +429,11 @@ final class CellarStores {
         for (final backend in _plaintextBackends) {
           await step(backend.dispose);
         }
+      }
+      // An answer that has come is told before the dispose ends; one that has
+      // not is not waited for.
+      if (_noticing case final noticing?) {
+        await Future.any([noticing, eventLoopTurn()]);
       }
     } finally {
       _scopes = null;

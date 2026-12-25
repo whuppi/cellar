@@ -10,6 +10,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
+    show fileSystemBackendWithSeams;
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
@@ -17,6 +19,7 @@ import '../../../tool/compat/core/test_encryptor.dart' show testEncryptionKey;
 import '../../../tool/compat/native/old_states.dart';
 import '../../harness/fake_encryptor.dart' show FixedKeyResolver;
 import '../../harness/in_memory_backend.dart';
+import '../../harness/volatile_file_system.dart';
 
 Future<String> _text(Future<Uint8List> read) async => utf8.decode(await read);
 
@@ -302,8 +305,10 @@ void registerOldStatesTests() {
   group('a chunk store 1.0.0 left', () {
     /// The upgrade of the state's chunk store into a store of its own, after
     /// its drain.
-    Future<(ChunkedBackendUpgrade, FileSystemBackend)> drained() async {
-      final folder = await planted('chunkNames');
+    Future<(ChunkedBackendUpgrade, FileSystemBackend)> drained([
+      String? at,
+    ]) async {
+      final folder = at ?? await planted('chunkNames');
       final old = FileSystemBackend(folder);
       final current = FileSystemBackend('${folder}_new');
       addTearDown(() => Directory('${folder}_new').deleteSync(recursive: true));
@@ -353,9 +358,41 @@ void registerOldStatesTests() {
           if ({'plain', 'sizeText', 'k.meta.json'}.contains(key))
             'owner': 'ada',
         }, reason: key);
-        if (text is String && text != 'CorruptedFileError') {
+        if (text is String &&
+            text != 'CorruptedFileError' &&
+            !key.startsWith('count')) {
           expect(info.size, text.length, reason: key);
         }
+      }
+    });
+
+    test('an object whose own metadata replaced the count of its chunks is not '
+        'moved, and keeps every chunk until it is written anew', () async {
+      final folder = await planted('chunkNames');
+      final (upgrade, current) = await drained(folder);
+      final old = FileSystemBackend(folder);
+      addTearDown(old.dispose);
+      Future<List<String>> chunksOf(String key) async => [
+        await for (final entry in old.walk('${key}__g'))
+          await _text(old.read(entry.key)),
+      ];
+      for (final (key, read) in [('countText', ''), ('countLess', '0123')]) {
+        final chunks = unorderedEquals(['0123', '4567', '89']);
+        expect(await _text(upgrade.read(key)), read, reason: key);
+        expect(await current.exists(key), isFalse, reason: key);
+        expect(await chunksOf(key), chunks, reason: key);
+        await expectLater(
+          upgrade.replaceMetadata(key, metadata: {'m': '1'}),
+          throwsA(isA<CorruptedObjectError>()),
+          reason: key,
+        );
+        expect(await chunksOf(key), chunks, reason: key);
+
+        // What the guide says makes it whole.
+        await upgrade.writeStream(key, Stream.value(utf8.encode('0123456789')));
+        expect(await _text(current.read(key)), '0123456789');
+        expect((await upgrade.head(key))!.size, 10);
+        expect(await chunksOf(key), isEmpty, reason: key);
       }
     });
 
@@ -415,5 +452,90 @@ void registerOldStatesTests() {
     expect(await keysUnder('two/parts'), ['doc']);
     expect(await keysUnder('.dot'), isEmpty);
     expect(await keysUnder('dot'), ['doc']);
+  });
+
+  group('the temps of the streamed writes 1.0.0 was cut in', () {
+    String rootOf(VolatileFileSystem disk) =>
+        disk.olderWriteDeletedFirst ? 'D:/store' : '/store';
+
+    /// The state on a disk of its own, POSIX or Windows style, opened twice.
+    Future<(VolatileFileSystem, List<String>, StorageBackend)> opened({
+      required bool windows,
+    }) async {
+      final disk = VolatileFileSystem(windowsStyle: windows);
+      final root = rootOf(disk);
+      await disk.createFolder('$root/d');
+      for (final MapEntry(key: path, value: text)
+          in states['writeTemp']!.files.entries) {
+        await disk.writeFile('$root/$path', utf8.encode(text));
+      }
+      final notices = <String>[];
+      late StorageBackend backend;
+      for (var opened = 0; opened < 2; opened++) {
+        notices.clear();
+        backend = fileSystemBackendWithSeams(
+          root,
+          os: disk,
+          onNotice: notices.add,
+        );
+        addTearDown(backend.dispose);
+        expect(
+          [await for (final entry in backend.walk('')) entry.key],
+          ['d/kept'],
+        );
+        expect(await _text(backend.read('d/kept')), 'whole');
+        if (opened == 0) await backend.dispose();
+      }
+      return (disk, notices, backend);
+    }
+
+    Future<List<String>> tempsOn(VolatileFileSystem disk) async => [
+      await for (final entry in disk.listFolder(
+        '${rootOf(disk)}/d',
+        recursive: false,
+      ))
+        if (entry.path.contains('.cellar_write.')) entry.path,
+    ];
+
+    test('are removed at the open where a rename replaces a file: the object '
+        'of each is whole or absent', () async {
+      final (disk, notices, _) = await opened(windows: false);
+      expect(await tempsOn(disk), isEmpty);
+      expect(notices.where((notice) => notice.contains('only copy')), isEmpty);
+    });
+
+    test('on Windows, the one whose object is not beside it stays and is told '
+        'of, since 1.0.0 deleted the object first', () async {
+      final (disk, notices, backend) = await opened(windows: true);
+      expect(await tempsOn(disk), [contains('/d/fresh.cellar_write.')]);
+      expect(
+        notices.where((notice) => notice.contains('only copy')).single,
+        contains('written for the key "d/fresh"'),
+      );
+
+      // An object at the key proves it a leftover.
+      await backend.write('d/fresh', utf8.encode('anew'));
+      await backend.capabilities.leftovers!.sweep();
+      expect(await tempsOn(disk), isEmpty);
+      expect(await _text(backend.read('d/fresh')), 'anew');
+    });
+
+    test(
+      'a caller\'s object with the marker and another ending stays',
+      () async {
+        for (final windows in [false, true]) {
+          final (disk, _, backend) = await opened(windows: windows);
+          await disk.writeFile(
+            '${rootOf(disk)}/d/x.cellar_write.12',
+            utf8.encode('of the caller'),
+          );
+          await backend.capabilities.leftovers!.sweep();
+          expect(
+            await _text(backend.read('d/x.cellar_write.12')),
+            'of the caller',
+          );
+        }
+      },
+    );
   });
 }

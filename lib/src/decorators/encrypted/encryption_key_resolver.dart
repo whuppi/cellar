@@ -37,6 +37,9 @@
 ///   void clearCache() {} // This resolver keeps no key.
 /// }
 /// ```
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 //
 // DESIGN NOTE — the resolver takes the full key string, not parsed parts.
 //
@@ -50,6 +53,11 @@ abstract interface class EncryptionKeyResolver {
   ///
   /// [storageKey] is the full key string as it reaches the backend
   /// (e.g. `"user/u1/photos/sunset"`).
+  ///
+  /// For two storage keys that share one encryption key, return the same object,
+  /// or two objects that are equal by `==`. A move between them is then a rename.
+  /// Two lists with the same bytes are not equal by `==`, so with those a move
+  /// decrypts the object and encrypts it again.
   ///
   /// Returns the encryption key, or null if encryption is not available
   /// for this key. The return type is `Object?` on purpose — cellar

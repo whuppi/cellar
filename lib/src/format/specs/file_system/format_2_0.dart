@@ -82,6 +82,15 @@ const _sidecar = RecordSpec(
 );
 
 // The format mark `.cellar/format`.
+//
+// Read and obeyed by this build, never written by it, and kept as an unknown
+// field through every rewrite of the mark:
+//   writer  a whole number: the lowest minor of this owner that may change the
+//           store. Absent means 0.
+//   reader  a whole number: the lowest minor of this owner that may use the
+//           store. Absent means 0.
+// They are no fields of the spec below, since a build cannot carry a field that
+// its spec lists.
 const _formatMark = RecordSpec(
   'format mark',
   fields: [
@@ -115,7 +124,12 @@ const _keyName =
     r'(?!\.)(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:[./]|$))[a-z0-9_.!-]+';
 
 // The bucket's own records, beside the objects: their names are their keys.
-const _recordName = r'\.cellar-state(?:-encrypted)?';
+// This build writes `.cellar-state` and `.cellar-state-encrypted`. A later
+// version may add a record of this form: this build hides it, never counts,
+// evicts, copies or moves it, and removes it only with a prefix delete or a
+// clear that covers it. A record's key that has another form, or lies under a
+// prefix, is escaped as any key is.
+const _recordName = r'\.cellar-[a-z0-9]+(?:-[a-z0-9]+)*';
 
 // The path of a key: folders, then the object's name.
 const _keyPath = '(?:(?:$_keyName/)*$_keyName|$_recordName)';
@@ -273,6 +287,15 @@ const fileSystemFormat2_0 = StoreSpec(
       pattern: r'^\.cellar/handles/[0-9a-f]{16}/[0-9]+/[^/]+$',
       nameClass: NameClass.transient,
     ),
+    // A volume of a key is a folder named `.v` and sixteen lower-case hex
+    // digits, under `volumes/<the key's folders>/`, that holds a regular file
+    // named `made`. The engine's folder is `data` inside it. Presence of `made`
+    // is the whole test: its content is not read. 2.0.0 writes the two bytes
+    // `1` and a line feed. A later build may write more bytes after the first
+    // line, and may add files and folders beside `made` and `data` whose names
+    // begin with a dot; a build that does not know them leaves them and carries
+    // them through a copy and a move. A folder of that name without `made` is
+    // not a volume and may be removed.
     NameRule(
       'volume',
       pattern: '^\\.cellar/volumes(?:/$_keyName)+/\\.v[0-9a-f]{16}(?:/.*)?\$',

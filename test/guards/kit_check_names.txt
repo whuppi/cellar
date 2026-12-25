@@ -119,6 +119,14 @@ StorageBackendConformance	names a file system treats specially: a segment of 300
 StorageBackendConformance	capabilities is the same object on every read
 StorageBackendConformance	a write that asks for encryption is never stored plain write
 StorageBackendConformance	a write that asks for encryption is never stored plain writeStream
+StorageBackendConformance	a damaged object keeps its entry in a listing, with no info, beside the others
+StorageBackendConformance	a damaged object is removed by a delete
+StorageBackendConformance	a damaged object is removed by a prefix delete, and by a clear
+StorageBackendConformance	a damaged object is replaced by a write with no condition
+StorageBackendConformance	a damaged object is replaced by a writeStream with no condition
+StorageBackendConformance	a damaged object is left as it is by a call with a condition
+StorageBackendConformance	a damaged object is replaced by a copy and by a move onto it
+StorageBackendConformance	a damaged object is no source of a copy or a move, which fail and change nothing
 ConditionsConformance	ifAbsent writes to an empty key
 ConditionsConformance	ifAbsent fails on a held key and changes nothing
 ConditionsConformance	ifMatch on write writes over the etag it names
@@ -163,8 +171,20 @@ ObjectEncryptorConformance	encryptBytes frames an empty plaintext as a header an
 ObjectEncryptorConformance	encryptBytes makes a ciphertext whose length tells the plaintext size, and gives the plaintext back
 ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when it was cut to its header
 ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when it was cut at a chunk edge
+ObjectEncryptorConformance	encryptBytes makes another header and another ciphertext each time, of the same bytes
+ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when a chunk was changed, moved or taken out
+ObjectEncryptorConformance	encryptBytes makes a ciphertext whose chunks are refused in another ciphertext of the same encryption key
+ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused with another encryption key
+ObjectEncryptorConformance	encryptBytes makes a ciphertext of which decryptStream gives no byte from the first refused chunk on
+ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when a byte of its header was changed
 ObjectEncryptorConformance	encryptStream frames an empty plaintext as a header and one final chunk that holds only its MAC
 ObjectEncryptorConformance	encryptStream makes a ciphertext whose length tells the plaintext size, and gives the plaintext back
 ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when it was cut to its header
 ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when it was cut at a chunk edge
+ObjectEncryptorConformance	encryptStream makes another header and another ciphertext each time, of the same bytes
+ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when a chunk was changed, moved or taken out
+ObjectEncryptorConformance	encryptStream makes a ciphertext whose chunks are refused in another ciphertext of the same encryption key
+ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused with another encryption key
+ObjectEncryptorConformance	encryptStream makes a ciphertext of which decryptStream gives no byte from the first refused chunk on
+ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when a byte of its header was changed
 ObjectEncryptorConformance	bytes that are no header are not taken for one

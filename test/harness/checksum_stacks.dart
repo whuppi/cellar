@@ -32,13 +32,18 @@ final class _ChecksumPartStore extends ForwardingPartStore {
   Hold? nextHold;
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     final hold = nextHold;
     if (hold != null) {
       nextHold = null;
       await hold.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 

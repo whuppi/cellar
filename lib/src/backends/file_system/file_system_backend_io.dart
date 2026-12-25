@@ -28,7 +28,9 @@ import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/file_system/store/volume_folders.dart';
+import 'package:cellar/src/backends/file_system/store/file_durable_point.dart';
 import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
@@ -375,6 +377,10 @@ final class FileSystemBackend
       failures: failures,
       volumes: volumes,
     );
+    offerDurablePoint(
+      this,
+      FileDurablePoint(context: context, failures: failures, flusher: flusher),
+    );
     helperIsolate.acquire();
   }
 
@@ -481,7 +487,10 @@ final class FileSystemBackend
   /// It also empties the folders where a delete of a volume and a copy of one
   /// work, which hold only what a crash left, and the handle folders: the trash
   /// at once, and a staging folder or a handle folder by the rule of the write
-  /// temps.
+  /// temps. A folder named as a volume that holds no marker goes at the opening,
+  /// under the volume lock, and never here, except on a store with no locks,
+  /// where it goes here once nothing in it changed for 24 hours before
+  /// [deletionNow].
   ///
   /// A failure is a [WriteError] with an empty key: no object is the cause.
   @override

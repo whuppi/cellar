@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
@@ -84,7 +85,8 @@ final class BucketTransfers {
   }
 
   /// A copy that keeps the age, then the delete of the version it read: each a
-  /// step of [steps].
+  /// step of [steps]. The delete waits until the copy survives any power cut
+  /// that the delete survives.
   Future<void> _moveAcrossBuckets(
     ChangeSteps steps, {
     required String fromBucket,
@@ -103,6 +105,8 @@ final class BucketTransfers {
       keepAge: true,
     );
     final src = _scopeFor(fromBucket);
+    await durablePointOf(_scopeFor(toBucket).backend)
+        ?.reach(source: durablePointOf(src.backend));
     await steps.step(() => src.delete(fromKey, ifMatch: etag));
   }
 
@@ -222,17 +226,23 @@ final class BucketTransfers {
     String toPrefix, {
     String? bucket,
     String? toBucket,
-  }) => announcingChange(
-    (steps) => _copyPrefix(
-      steps,
-      fromPrefix,
-      toPrefix,
-      bucket: bucket,
-      toBucket: toBucket,
-    ),
-    [PrefixChanged(toBucket ?? bucket ?? _defaultBucket, toPrefix)],
-    _announce,
-  );
+  }) {
+    final from = bucket ?? _defaultBucket;
+    final to = toBucket ?? from;
+    // A copy onto its own prefix changes nothing, so it announces nothing.
+    final samePrefix = to == from && fromPrefix == toPrefix;
+    return announcingChange(
+      (steps) => _copyPrefix(
+        steps,
+        fromPrefix,
+        toPrefix,
+        bucket: bucket,
+        toBucket: toBucket,
+      ),
+      samePrefix ? const [] : [PrefixChanged(to, toPrefix)],
+      _announce,
+    );
+  }
 
   Future<void> _copyPrefix(
     ChangeSteps steps,
@@ -247,6 +257,10 @@ final class BucketTransfers {
     final dst = _scopeFor(to);
     await _refuseVolumesInto(src, dst, fromPrefix);
     final keys = await src.listKeys(fromPrefix);
+    if (to == from) {
+      if (fromPrefix == toPrefix) return;
+      await _refuseOverlap(src, keys, fromPrefix, toPrefix);
+    }
     // Every target is checked before the first object is copied.
     for (final key in keys) {
       await dst.checkCreatable('$toPrefix${key.substring(fromPrefix.length)}');
@@ -323,7 +337,10 @@ final class BucketTransfers {
     await _refuseVolumesInto(src, dst, fromPrefix);
     final keys = await src.listKeys(fromPrefix);
     final sameBucket = to == from;
-    if (sameBucket && fromPrefix == toPrefix) return;
+    if (sameBucket) {
+      if (fromPrefix == toPrefix) return;
+      await _refuseOverlap(src, keys, fromPrefix, toPrefix);
+    }
     // Every target is checked before the first object is moved.
     for (final key in keys) {
       await dst.checkCreatable('$toPrefix${key.substring(fromPrefix.length)}');
@@ -432,6 +449,39 @@ final class BucketTransfers {
       }
     }
     if (refused.isNotEmpty) throw VolumeInUseError(refused);
+  }
+
+  /// Refuses a bulk copy or move inside one bucket when a target key is also
+  /// one of its source keys: an object would replace one that is still to be
+  /// read, in whatever order the walk gives them. [keys] are the objects under
+  /// [fromPrefix]; the volumes under it are looked at the same way.
+  Future<void> _refuseOverlap(
+    StorageScope src,
+    List<String> keys,
+    String fromPrefix,
+    String toPrefix,
+  ) async {
+    // A target starts with toPrefix and a source with fromPrefix, so none is
+    // both unless one prefix begins with the other.
+    if (!toPrefix.startsWith(fromPrefix) && !fromPrefix.startsWith(toPrefix)) {
+      return;
+    }
+    final volumes = src.backend.capabilities.volumes == null
+        ? const <String>[]
+        : await src.volumeKeys(fromPrefix);
+    for (final sources in [keys.toSet(), volumes.toSet()]) {
+      for (final key in sources) {
+        final target = '$toPrefix${key.substring(fromPrefix.length)}';
+        if (!sources.contains(target)) continue;
+        throw ArgumentError.value(
+          toPrefix,
+          'toPrefix',
+          'overlaps the prefix "$fromPrefix" in the same bucket: "$key" would '
+              'go to "$target", which is itself under "$fromPrefix". Nothing '
+              'was changed',
+        );
+      }
+    }
   }
 
   /// Checks the target of every volume under [fromPrefix] before the first

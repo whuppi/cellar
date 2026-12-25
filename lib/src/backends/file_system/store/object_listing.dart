@@ -61,32 +61,55 @@ final class ObjectListing {
     return null;
   }
 
-  /// The information of one entry of a listing: null when it cannot be read,
-  /// so one unreadable sidecar leaves its entry without information and the
-  /// rest of the page whole. `head` of the key reports the failure.
-  Future<ObjectInfo?> _listedInfo(
+  /// The body's facts and the information of one entry of a listing, of one
+  /// version of the object: null when the object is gone. The information is null
+  /// when it cannot be read, so one unreadable sidecar leaves its entry without
+  /// information and the rest of the page whole. `head` of the key reports the
+  /// failure.
+  Future<({FileFacts facts, ObjectInfo? info})?> _listedInfo(
     String key,
     String path,
-    FileFacts stat, {
+    FileFacts facts, {
     required bool? sidecarListed,
   }) async {
     try {
-      return await _pairs.infoOf(key, path, stat, sidecarListed: sidecarListed);
+      final info = await _pairs.infoOf(
+        key,
+        path,
+        facts,
+        sidecarListed: sidecarListed,
+      );
+      return (facts: facts, info: info);
     } on Contended {
       // A listing holds no stripe. The entry is read again under the key's
       // stripe, from the body's facts taken there, so the listing never
-      // reports an entry it could read as one without its information. An
-      // error of that read is the listing's error.
+      // reports an entry it could read as one without its information.
       return _gate.underStripes({_gate.stripeOf(key)}, (_) async {
         final now = await _context.os.statFile(path);
         if (now == null) return null;
-        return _pairs.infoOf(key, path, now, sidecarListed: sidecarListed);
+        try {
+          // The folder listing is old by now, so the sidecar is looked for.
+          return (facts: now, info: await _pairs.infoOf(key, path, now));
+        } on StorageError {
+          return (facts: now, info: null);
+        } on FileSystemException {
+          return (facts: now, info: null);
+        }
       });
     } on StorageError {
-      return null;
+      return _unreadable(path);
     } on FileSystemException {
-      return null;
+      return _unreadable(path);
     }
+  }
+
+  /// The entry of the object at [path], whose information could not be read:
+  /// null when the object went meanwhile.
+  Future<({FileFacts facts, ObjectInfo? info})?> _unreadable(
+    String path,
+  ) async {
+    final now = await _context.os.statFile(path);
+    return now == null ? null : (facts: now, info: null);
   }
 
   /// What `FileSystemBackend.listPage` does.
@@ -186,27 +209,29 @@ final class ObjectListing {
         for (final walked in batch)
           _context.os.statFile(_paths.file(walked.key)),
       ]);
-      final infos = await Future.wait<ObjectInfo?>([
+      final read = await Future.wait([
         for (var j = 0; j < batch.length; j++)
-          if (withInfo && facts[j] != null)
-            _listedInfo(
-              batch[j].key,
-              _paths.file(batch[j].key),
-              facts[j]!,
-              sidecarListed: batch[j].sidecar,
-            )
+          if (facts[j] case final fact?)
+            withInfo
+                ? _listedInfo(
+                    batch[j].key,
+                    _paths.file(batch[j].key),
+                    fact,
+                    sidecarListed: batch[j].sidecar,
+                  )
+                : Future.value((facts: fact, info: null))
           else
-            Future<ObjectInfo?>.value(null),
+            Future<({FileFacts facts, ObjectInfo? info})?>.value(),
       ]);
       for (var j = 0; j < batch.length; j++) {
-        final fact = facts[j];
-        if (fact == null) continue; // deleted since the walk saw it
+        final entry = read[j];
+        if (entry == null) continue; // deleted since the walk saw it
         entries.add(
           ObjectEntry(
             key: batch[j].key,
-            storedBytes: fact.size,
-            lastModified: fact.modified.toUtc(),
-            info: withInfo ? infos[j] : null,
+            storedBytes: entry.facts.size,
+            lastModified: entry.facts.modified.toUtc(),
+            info: entry.info,
           ),
         );
       }
