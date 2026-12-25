@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
+    show ChunkedBackendUpgrade;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
 import 'package:cellar/src/format/mark_law.dart' show encryptionOwner;
@@ -549,6 +551,30 @@ void runEncryptedBattery() {
       expect(got, isEmpty);
       await writer.dispose();
       await enc.dispose();
+    });
+  });
+
+  group('capabilities is one value for the life of a decorator', () {
+    test('ForwardingBackend', () {
+      final decorator = ForwardingBackend(InMemoryBackend());
+      expect(identical(decorator.capabilities, decorator.capabilities), isTrue);
+    });
+
+    test('EncryptedBackend', () {
+      final decorator = EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      expect(identical(decorator.capabilities, decorator.capabilities), isTrue);
+    });
+
+    test('ChunkedBackendUpgrade', () {
+      final decorator = ChunkedBackendUpgrade(
+        oldStore: InMemoryBackend(),
+        current: InMemoryBackend(),
+      );
+      expect(identical(decorator.capabilities, decorator.capabilities), isTrue);
     });
   });
 

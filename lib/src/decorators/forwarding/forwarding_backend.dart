@@ -59,7 +59,7 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
   String get disposeLabel => 'ForwardingBackend';
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,
