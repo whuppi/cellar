@@ -279,6 +279,31 @@ void runIndexedDbMetadataRewriteBattery() {
       );
     });
 
+    test('a damaged row is refused with its own error, with and without '
+        'ifMatch, and stays as it is', () async {
+      final tabs = await _twoTabs();
+      await tabs.a.write('a', _bytes(10));
+      final etag = (await tabs.a.head('a'))!.etag!;
+      final damaged = (await rawObjectRecord(tabs.name, 'a'))!
+        ..remove('generation');
+      await rawPut(tabs.name, 'objects', 'a'.toJS, damaged.jsify()!);
+      var calls = 0;
+
+      for (final ifMatch in [null, etag, 'another-etag']) {
+        await expectLater(
+          _stamper(tabs.a).stampCellarNames('a', (metadata) {
+            calls++;
+            return _to('stamped')(metadata);
+          }, ifMatch: ifMatch),
+          throwsA(isA<CorruptedObjectError>().having((e) => e.key, 'key', 'a')),
+          reason: 'ifMatch: $ifMatch',
+        );
+      }
+
+      expect(calls, 0);
+      expect(await rawObjectRecord(tabs.name, 'a'), damaged);
+    });
+
     test('a key moved away by another tab is not revived', () async {
       final tabs = await _twoTabs();
       await tabs.a.write('a', _bytes(10));

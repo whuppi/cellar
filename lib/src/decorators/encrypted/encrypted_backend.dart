@@ -142,13 +142,13 @@ final class EncryptedBackend
   late final SeenInfo _seen = SeenInfo(
     inner: _inner,
     sealed: _sealed,
-    legacy: _encryption.legacy,
+    oldReader: _encryption.legacy,
     mode: _mode,
     storeBorn: () => _opening.storeBorn,
   );
   late final EncryptedReads _reads = EncryptedReads(
     sealed: _sealed,
-    legacy: _encryption.legacy,
+    oldReader: _encryption.legacy,
     opening: _opening,
     seen: _seen,
     checkNotDisposed: checkNotDisposed,
@@ -177,6 +177,10 @@ final class EncryptedBackend
     inner: _inner,
     plaintextMaterializer: _plaintextMaterializer,
   );
+
+  /// The name of the bucket every grant of this layer is bound to.
+  @internal
+  String get bucket => _bucket;
 
   /// The store the layer decrypts handles into, or null without one.
   final StorageBackend? _plaintextStore;
@@ -448,6 +452,9 @@ final class _EncryptedMover implements AgeKeepingMover {
 
   final EncryptedBackend _backend;
   final ObjectMover _inner;
+
+  @override
+  bool get keepsTimeOfSealed => _inner is MetadataRewritingMover;
 
   @override
   Future<void> move(String sourceKey, String destKey) =>

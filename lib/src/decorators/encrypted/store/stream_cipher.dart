@@ -10,10 +10,10 @@ import 'package:cellar/src/decorators/encrypted/store/seen_info.dart'
 /// Decrypts, as streams, the bodies the older format encrypted.
 final class StreamCipher {
   /// Reads with the encryptor and the key resolver the application kept.
-  StreamCipher(this._legacy);
-  final LegacyEncryption _legacy;
+  StreamCipher(this._oldReader);
+  final LegacyEncryption _oldReader;
 
-  ObjectEncryptor get _encryptor => _legacy.encryptor;
+  ObjectEncryptor get _encryptor => _oldReader.encryptor;
 
   /// Decrypts the inner object's [source], which is read once.
   ///
@@ -65,7 +65,7 @@ final class StreamCipher {
         return;
       }
 
-      final encKey = await _legacy.keyResolver.resolveKey(key);
+      final encKey = await _oldReader.keyResolver.resolveKey(key);
       if (encKey == null) throw EncryptionKeyMissingError(key);
       final header = _encryptor.parseHeader(
         Uint8List.sublistView(buffer, 0, headerSize),

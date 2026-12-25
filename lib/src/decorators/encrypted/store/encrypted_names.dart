@@ -47,6 +47,14 @@ Map<String, String> encryptedLayerNames(
   };
 }
 
+/// The entries of [metadata] that a later build wrote: a change of an object
+/// that is no new write keeps them, and no caller sees them.
+Map<String, String> laterNamesOf(Map<String, String> metadata) => {
+  for (final MapEntry(:key, :value) in metadata.entries)
+    if (isLaterCellarName(key) && !encryptedMetadataNames.contains(key))
+      key: value,
+};
+
 /// [metadata] without what the layer keeps for itself: its own names, and the
 /// bare names of an object the bare name marks as encrypted, which were the
 /// layer's. With [allCellarNames], every name that begins with `cellar.` goes
