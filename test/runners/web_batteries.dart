@@ -339,6 +339,15 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runMoveRewritingBattery(
+    'IndexedDbBackend',
+    () =>
+        IndexedDbBackend(databaseName: 'cellar_move_rewriting_${dbCounter++}'),
+  );
+  runCellarNamesStampBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_names_stamp_${dbCounter++}'),
+  );
   runHeaderReadBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_header_reads_${dbCounter++}'),
