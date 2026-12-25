@@ -38,6 +38,36 @@ Future<void> _makeStripeLocks(VolatileFileSystem disk) async {
   }
 }
 
+/// A disk on which one file is open as Windows holds it: its folder cannot be
+/// renamed, and the file itself cannot be deleted until [open] is null.
+final class _OpenFileDisk extends VolatileFileSystem {
+  String? open = '/store/dir/k2';
+
+  void _refuse(String path) => throw FileSystemException(
+    'in use',
+    path,
+    const OSError('The file is in use by another process', 32),
+  );
+
+  @override
+  Future<void> deleteFile(String path) async {
+    if (path == open) _refuse(path);
+    await super.deleteFile(path);
+  }
+
+  @override
+  Future<void> renameFolder(String fromPath, String toPath) async {
+    if (open?.startsWith('$fromPath/') ?? false) _refuse(fromPath);
+    await super.renameFolder(fromPath, toPath);
+  }
+
+  @override
+  Future<void> deleteFolder(String path, {required bool recursive}) async {
+    if (open?.startsWith('$path/') ?? false) _refuse(path);
+    await super.deleteFolder(path, recursive: recursive);
+  }
+}
+
 /// A volume whose full flush the system does not support, as `man 2 fcntl` says
 /// of every filesystem but HFS, FAT, UDF and APFS.
 final class _NoFullFlush extends VolatileFileSystem {
@@ -87,6 +117,7 @@ Future<List<String>> _wholeKeys(FileSystemBackend backend) async {
 
 void registerFileSystemDeletePrefixTests() {
   _registerWholeFolder();
+  _registerRefusedPartWay();
   const cases = <String, (String, List<String>)>{
     'a prefix that ends with a slash': ('dir/', ['dir/k1', 'dir/k2', 'dir/k3']),
     'a bare prefix that names the keys': (
@@ -413,6 +444,182 @@ void _registerWholeFolder() {
         expect(await backend.capabilities.volumes!.keys(''), ['dir/v']);
         expect(await disk.readFile(file), _bytes('engine'));
       }
+    });
+  });
+}
+
+/// A prefix delete that a file refuses part way: the bodies before it are gone
+/// and their metadata files are left, since those go last.
+void _registerRefusedPartWay() {
+  group('a prefix delete refused part way', () {
+    const sidecar = '/store/dir/k1.meta.json';
+
+    Future<(_OpenFileDisk, FileSystemBackend)> refused() async {
+      final disk = _OpenFileDisk();
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        durability: Durability.strict,
+      );
+      await _writeFolder(backend);
+      await _makeStripeLocks(disk);
+      disk.settle();
+      await expectLater(
+        backend.deletePrefix('dir/'),
+        throwsA(isA<WriteError>()),
+      );
+      expect(await disk.fileExists('/store/dir/k1'), isFalse);
+      expect(await disk.fileExists(sidecar), isTrue);
+      return (disk, backend);
+    }
+
+    test(
+      'the key of a metadata file left alone is absent on every path',
+      () async {
+        final (_, backend) = await refused();
+        addTearDown(backend.dispose);
+        expect(await backend.head('dir/k1'), isNull);
+        expect(await backend.exists('dir/k1'), isFalse);
+        await expectLater(
+          backend.read('dir/k1'),
+          throwsA(isA<ObjectNotFoundError>()),
+        );
+        for (final prefix in ['', 'dir/', 'dir/k', 'dir/k1']) {
+          final left = prefix == 'dir/k1' ? isEmpty : ['dir/k2'];
+          expect([
+            for (final info in await backend.list(prefix)) info.key,
+          ], left);
+          for (final withInfo in [true, false]) {
+            final page = await backend.listPage(
+              prefix,
+              limit: 10,
+              withInfo: withInfo,
+            );
+            expect([for (final entry in page.entries) entry.key], left);
+            expect([
+              await for (final entry in backend.walk(
+                prefix,
+                withInfo: withInfo,
+              ))
+                entry.key,
+            ], left);
+          }
+        }
+      },
+    );
+
+    final writes = <String, Future<void> Function(FileSystemBackend)>{
+      'write': (b) => b.write('dir/k1', _bytes('new')),
+      'write with ifAbsent': (b) =>
+          b.write('dir/k1', _bytes('new'), const WriteOptions(ifAbsent: true)),
+      'writeStream': (b) =>
+          b.writeStream('dir/k1', Stream.value(_bytes('new'))),
+      'copy': (b) => b.copy('plain', 'dir/k1'),
+      'move': (b) => b.move('plain', 'dir/k1'),
+    };
+    for (final MapEntry(key: name, value: write) in writes.entries) {
+      test('a $name with no metadata never takes the old metadata, at every '
+          'power cut', () async {
+        Future<(_OpenFileDisk, FileSystemBackend)> arrange() async {
+          final (disk, backend) = await refused();
+          await backend.write('plain', _bytes('new'));
+          disk.settle();
+          return (disk, backend);
+        }
+
+        Future<void> check(
+          VolatileFileSystem state, {
+          required bool returned,
+        }) async {
+          final fresh = fileSystemBackendWithSeams('/store', os: state);
+          final info = await fresh.head('dir/k1');
+          if (returned) expect(info, isNotNull);
+          if (info != null) {
+            expect(info.contentType, isNull);
+            expect(info.metadata, isEmpty);
+            expect(await fresh.read('dir/k1'), _bytes('new'));
+          }
+          await fresh.dispose();
+        }
+
+        final (probe, probed) = await arrange();
+        final before = probe.mutations;
+        await write(probed);
+        final points = probe.mutations - before;
+        final now = (await probed.head('dir/k1'))!;
+        expect(now.contentType, isNull);
+        expect(now.metadata, isEmpty);
+        for (final state in probe.oneOffStates()) {
+          await check(state, returned: true);
+        }
+        for (var kill = 1; kill <= points; kill++) {
+          final (disk, backend) = await arrange();
+          disk.failAt(kill);
+          await expectLater(write(backend), throwsA(isA<SimulatedCrash>()));
+          for (final state in disk.oneOffStates()) {
+            await check(state, returned: false);
+          }
+        }
+      });
+    }
+
+    test(
+      'a power cut right after it leaves each object whole or gone',
+      () async {
+        final (disk, _) = await refused();
+        var states = 0;
+        for (final state in disk.crashStates()) {
+          states++;
+          final fresh = fileSystemBackendWithSeams('/store', os: state);
+          await _wholeKeys(fresh);
+          await fresh.dispose();
+        }
+        expect(states, greaterThan(1), reason: 'the removal is still pending');
+      },
+    );
+
+    for (final (name, remove)
+        in <(String, Future<void> Function(FileSystemBackend))>[
+          ('a sweep', (b) => b.sweep()),
+          ('a delete of the key', (b) => b.delete('dir/k1')),
+        ]) {
+      test('$name of the same instance removes the metadata file', () async {
+        final (disk, backend) = await refused();
+        addTearDown(backend.dispose);
+        await remove(backend);
+        expect(await disk.fileExists(sidecar), isFalse);
+        expect((await backend.head('dir/k2'))!.metadata, {'a': 'b'});
+      });
+    }
+
+    test('the next open removes every one, however many there are', () async {
+      final disk = _OpenFileDisk()..open = '/store/dir/z';
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      for (var i = 0; i < 100; i++) {
+        await backend.write('dir/k$i', _bytes('$i'), _options);
+      }
+      await backend.write('dir/z', _bytes('open'), _options);
+      await expectLater(
+        backend.deletePrefix('dir/'),
+        throwsA(isA<WriteError>()),
+      );
+      await backend.dispose();
+      Future<List<String>> files() async => [
+        await for (final entry in disk.listFolder(
+          '/store/dir',
+          recursive: true,
+        ))
+          if (entry.isFile) entry.path,
+      ];
+      expect(await files(), hasLength(102));
+      final next = fileSystemBackendWithSeams('/store', os: disk);
+      addTearDown(next.dispose);
+      await next.exists('other');
+      expect(
+        await files(),
+        unorderedEquals(['/store/dir/z', '/store/dir/z.meta.json']),
+      );
+      expect((await next.head('dir/z'))!.metadata, {'a': 'b'});
     });
   });
 }
