@@ -31,6 +31,9 @@ final class FailingPartStore extends MemoryPartStore {
   /// How many record, part and listing calls this store has taken.
   int touches = 0;
 
+  /// How many calls removed the parts of a generation.
+  int deletePartsCalls = 0;
+
   /// The next [deleteRecord] of [key] throws a [WriteError] once.
   void failNextDeleteOf(String key) => _failDelete = key;
 
@@ -85,6 +88,13 @@ final class FailingPartStore extends MemoryPartStore {
   Future<void> putPart(String generation, int index, Uint8List bytes) {
     touches++;
     return super.putPart(generation, index, bytes);
+  }
+
+  @override
+  Future<void> deleteParts(String generation) {
+    touches++;
+    deletePartsCalls++;
+    return super.deleteParts(generation);
   }
 
   @override

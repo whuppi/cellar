@@ -142,6 +142,19 @@ void registerPartStoreMovesBattery() {
       expect(store.hasPart(_gen, 0), isFalse);
     });
 
+    test('replacing an object removes its old parts with one deleteParts and '
+        'reads none', () async {
+      final store = FailingPartStore();
+      final backend = _engine(store);
+      addTearDown(backend.dispose);
+      await backend.write('k', _bytes(200));
+      final readsBefore = store.partReads;
+      await backend.write('k', _bytes(200, 3));
+      expect(store.deletePartsCalls, 1);
+      expect(store.partReads, readsBefore);
+      expect(await backend.read('k'), _bytes(200, 3));
+    });
+
     test('a clear leaves the format mark\'s bytes as they were', () async {
       final store = FailingPartStore();
       final backend = _engine(store);
