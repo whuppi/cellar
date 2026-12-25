@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/host_win32_calls.dart';
@@ -25,10 +26,9 @@ void registerListNotFoundTests() {
         leftover.writeAsBytesSync(const [1]);
         final keeper = File('$folder/a');
         keeper.writeAsBytesSync(const [2]);
-        await LinuxFileSystemOs().sweepTombstones(
-          '${root.path}/store',
-          isTombstone: (_) => true,
-        );
+        final store = '${root.path}/store';
+        final os = SpecCheckedFileSystemOs(LinuxFileSystemOs(), base: store);
+        await os.sweepTombstones(store, isTombstone: os.isTombstone);
         expect(leftover.existsSync(), isFalse, reason: 'swept');
         expect(keeper.existsSync(), isTrue, reason: 'a key is kept');
       } finally {

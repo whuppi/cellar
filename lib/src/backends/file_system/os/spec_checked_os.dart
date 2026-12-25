@@ -76,8 +76,18 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   /// someone else, a file manager or an application, and is not cellar's to
   /// delete or rename: every sweep that lists a folder of cellar's asks this
   /// first and leaves the name alone.
-  bool isOwnName(String path) =>
-      ruleFor(_spec, path.substring(_base.length + 1)) != null;
+  bool isOwnName(String path) {
+    final relative = path.substring(_base.length + 1);
+    return _ownNames.any((name) => name.hasMatch(relative));
+  }
+
+  /// The rules of the format for the names in the reserved folder. A sweep asks
+  /// at every open, so the rules of the objects are not tried.
+  static final List<RegExp> _ownNames = [
+    for (final rule in _spec.names)
+      if (rule.pattern.startsWith('^${RegExp.escape(reservedFolderName)}/'))
+        RegExp(rule.pattern),
+  ];
 
   /// Whether the file at [path] is a tombstone of this format, or outside the
   /// reserved folder one of the first format's. A file in the folder of an
