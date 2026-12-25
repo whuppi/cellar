@@ -9,6 +9,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
+    show debugBeforeDrain;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
 import 'package:test/test.dart';
@@ -88,10 +90,19 @@ void registerIndexedDbMarkBornTests() {
       await _makeFilesAt(name, databaseVersionOf(indexedDbSchemaVersion));
       await plantPlainOldRecord(name, 'a', Uint8List.fromList([1, 2, 3]));
 
+      // The drain passes by an object that a reader holds, so it starts only
+      // when the read of the old object is over.
+      final readOver = Completer<void>();
+      debugBeforeDrain = () => readOver.future;
       final backend = IndexedDbBackend(databaseName: name);
-      addTearDown(backend.dispose);
+      addTearDown(() async {
+        debugBeforeDrain = null;
+        if (!readOver.isCompleted) readOver.complete();
+        await backend.dispose();
+      });
       expect(await backend.head('a'), isNotNull);
       expect(await backend.read('a'), orderedEquals([1, 2, 3]));
+      readOver.complete();
       final listed = await backend.listPage('', limit: 10);
       expect([for (final entry in listed.entries) entry.key], contains('a'));
 

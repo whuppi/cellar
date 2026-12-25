@@ -1080,12 +1080,18 @@ void runIndexedDbMigrationsBattery() {
           bytes,
           metadata: {'cellar.crc32': 'deadbeef'},
         );
+        // The drain passes by an object that a reader holds, so it starts only
+        // when the read of the old object is over.
+        final readOver = Completer<void>();
+        debugBeforeDrain = () => readOver.future;
         final backend = IndexedDbBackend(databaseName: name);
         try {
           expect(await backend.exists('__probe__'), isFalse);
           expect(await backend.read('k'), bytes);
+          readOver.complete();
           await waitForOldStoreDrained(name, backend);
         } finally {
+          if (!readOver.isCompleted) readOver.complete();
           await backend.dispose();
         }
         final record = await rawObjectRecord(name, 'k');
