@@ -1632,7 +1632,9 @@ then removes the old object. A crash in between leaves both. The next move of
 the key tells the copy by the old object's etag in its `cellar.carriedEtag`,
 and checks it before the old object goes: a copy that does not match is
 deleted, and the object moves again. A metadata change of such a copy checks it
-first. A current object without that etag is a user's write: it is not read, and
+first. Over a store without conditions, a copy beside a streamed write that is
+still open cannot be deleted, so there a change of one that does not match fails
+with `WriteError` and changes nothing. A current object without that etag is a user's write: it is not read, and
 the old object goes. Held by `test/batteries/chunk_unchecked_copy_battery.dart`
 and `test/platform/native/chunked_crash_battery.dart`.
 
