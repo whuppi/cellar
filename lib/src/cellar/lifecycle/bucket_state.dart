@@ -81,7 +81,8 @@ class BucketState {
           'current': base64Encode(current),
           'previous': base64Encode(previous),
           'turnBytes': turnBytes,
-          'estimate': estimate,
+          // A record with a negative count is refused whole by [parse].
+          'estimate': (estimate ?? 0) < 0 ? null : estimate,
           'objects': objects,
           'lastPassAt': lastPassAt?.toUtc().millisecondsSinceEpoch,
           'witnessed': witnessed,

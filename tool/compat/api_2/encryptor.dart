@@ -52,7 +52,7 @@ final class TestObjectEncryptorV2 implements ObjectEncryptor {
     await for (final piece in ciphertext) {
       builder.add(piece);
     }
-    yield testDecryptBytes(builder.takeBytes(), key);
+    yield await decryptBytes(builder.takeBytes(), key);
   }
 
   @override
@@ -62,11 +62,39 @@ final class TestObjectEncryptorV2 implements ObjectEncryptor {
     Uint8List nonce,
     int chunkIndex, {
     required bool isFinalChunk,
-  }) async => testDecryptChunk(chunkWithMac, key, nonce, chunkIndex);
+  }) async {
+    try {
+      return testDecryptChunk(chunkWithMac, key, nonce, chunkIndex);
+    } on FormatException {
+      throw ChunkVerificationError('(unknown)', chunkIndex);
+    }
+  }
 
   @override
-  Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) async =>
-      testDecryptBytes(ciphertext, key);
+  Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) async {
+    final header = parseHeader(ciphertext);
+    final unit = header.chunkSize + chunkMacSize;
+    final out = BytesBuilder(copy: false);
+    // The end of the bytes says how many chunks there are.
+    for (var index = 0; ; index++) {
+      final at = headerSize + index * unit;
+      final isFinal = at + unit >= ciphertext.length;
+      out.add(
+        await decryptChunk(
+          Uint8List.sublistView(
+            ciphertext,
+            at,
+            isFinal ? ciphertext.length : at + unit,
+          ),
+          key,
+          header.nonce,
+          index,
+          isFinalChunk: isFinal,
+        ),
+      );
+      if (isFinal) return out.takeBytes();
+    }
+  }
 
   @override
   EncryptionHeader parseHeader(Uint8List headerBytes) {

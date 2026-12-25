@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart' show isUnreadableInfo;
 import 'package:cellar/src/contract/object_info.dart';
@@ -273,10 +274,12 @@ final class OldSide {
   }
 
   /// Step 1 of a removal: the live manifest of [key], if there is one, becomes
-  /// a removal record. The caller sees a store error. A damaged manifest names no
-  /// chunks to keep for a reader: it goes, with every chunk under the key. One
-  /// whose read failed ([ReadError]) may be whole, so it stays for the sweep
-  /// unless [evenUnread], for a caller that deletes the object itself.
+  /// a removal record, once the current object that replaces it survives any
+  /// power cut that the record survives. The caller sees a store error. A damaged
+  /// manifest names no chunks to keep for a reader: it goes, with every chunk
+  /// under the key. One whose read failed ([ReadError]) may be whole, so it stays
+  /// for the sweep unless [evenUnread], for a caller that deletes the object
+  /// itself.
   Future<void> markOld(String key, {bool evenUnread = false}) async {
     final manifestKey = _reader.manifestKey(key);
     final ObjectInfo? info;
@@ -286,12 +289,14 @@ final class OldSide {
       if (!isUnreadableInfo(error) || (error is ReadError && !evenUnread)) {
         Error.throwWithStackTrace(error, stack);
       }
+      await durablePointOf(_current)?.reach(source: durablePointOf(_old));
       await _old.delete(manifestKey);
       await reapOldChunks(key, null);
       return;
     }
     if (info == null || isRemovalRecord(info)) return;
     if (_reader.manifestOfEntry(manifestKey, info) == null) return;
+    await durablePointOf(_current)?.reach(source: durablePointOf(_old));
     await markRemoved(_old, manifestKey, info);
   }
 

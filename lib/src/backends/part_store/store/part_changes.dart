@@ -5,6 +5,7 @@ import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/backends/part_store/store/generation_holds.dart';
 import 'package:cellar/src/backends/part_store/store/part_reads.dart';
 import 'package:cellar/src/backends/part_store/store/part_records.dart';
+import 'package:cellar/src/backends/part_store/store/part_sweep.dart';
 import 'package:cellar/src/backends/part_store/store/part_writes.dart';
 import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
@@ -22,6 +23,7 @@ final class PartChanges {
     required this._mark,
     required this._reader,
     required this._records,
+    required this._sweeper,
     required this._writes,
     required this.checkNotDisposed,
     required this._conditional,
@@ -33,6 +35,7 @@ final class PartChanges {
   final StoreMark _mark;
   final PartReads _reader;
   final PartRecords _records;
+  final PartSweep _sweeper;
   final PartWrites _writes;
 
   /// Throws a [StateError] once the backend is disposed.
@@ -61,8 +64,9 @@ final class PartChanges {
         _records.checkCaller(key, standing, ifAbsent: false, ifMatch: ifMatch);
         if (standing == null) throw ObjectNotFoundError(key);
         final rec = standing.whole;
+        final rev = PartRecords.newRev();
         final bytes = _records.rewritten(rec, {
-          fRev: PartRecords.newRev(),
+          fRev: rev,
           fContentType: contentType,
           fMetadata: metadata,
         });
@@ -74,17 +78,52 @@ final class PartChanges {
             await _store.writeRecord(leave, key, bytes);
           }
           return;
-        } on PreconditionFailedError catch (error, stack) {
+        } on StorageError catch (error, stack) {
+          // The change landed when the record has the revision made for it.
+          if ((await _recordNow(key)).rec?.rev == rev) return;
+          if (error is! PreconditionFailedError) throw rekeyed(error, key);
           if (error.key != key) Error.throwWithStackTrace(error, stack);
-        } on StorageError catch (error) {
-          throw rekeyed(error, key);
         }
       }
       throw WriteError(key, cause: 'the object kept changing');
     });
   }
 
+  /// What stands at [key] now, a damaged record included; `known` is false when
+  /// the store does not tell.
+  Future<({bool known, StandingPartRecord? rec})> _recordNow(String key) async {
+    try {
+      return (known: true, rec: await _records.standing(key));
+    } on Object {
+      return (known: false, rec: null);
+    }
+  }
+
+  /// Closes the notice of a change of [rec]'s key that failed, with what the
+  /// store holds there now. Answers whether the record is gone; a record that
+  /// cannot be read is not.
+  Future<bool> _goneAfterFailure(StandingPartRecord rec) async {
+    final now = await _recordNow(rec.key);
+    if (now.known && now.rec == null) {
+      _reports.changed(rec.key, before: rec.size, after: 0);
+      return true;
+    }
+    final same = rec.generation == null
+        ? now.rec?.rev == rec.rev
+        : now.rec?.generation == rec.generation;
+    if (same) {
+      _reports.changed(rec.key, before: rec.size, after: rec.size);
+    } else {
+      _reports.unknown(rec.key);
+    }
+    return false;
+  }
+
   /// What `PartStoreBackend.delete` does.
+  ///
+  /// A delete that failed is read again: when the record is gone, the delete
+  /// returns. Its parts are then left to the sweep, since another writer may
+  /// have moved the object, and a record elsewhere would name them.
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
     if (!_conditional) {
@@ -104,15 +143,11 @@ final class PartChanges {
           } else {
             await _store.deleteRecord(leave, key);
           }
-        } on PreconditionFailedError catch (error, stack) {
-          _reports.changed(key, before: before, after: before);
-          if (error.key != key) Error.throwWithStackTrace(error, stack);
-          continue;
-        } on StorageError catch (error) {
-          _reports.changed(key, before: before, after: before);
-          throw rekeyed(error, key);
         } on Object catch (error, stack) {
-          _reports.changed(key, before: before, after: before);
+          final gone = await _goneAfterFailure(rec);
+          if (error is PreconditionFailedError && error.key == key) continue;
+          if (gone) return;
+          if (error is StorageError) throw rekeyed(error, key);
           Error.throwWithStackTrace(error, stack);
         }
         _reports.changed(key, before: before, after: 0);
@@ -153,6 +188,10 @@ final class PartChanges {
   }
 
   /// What `PartStoreBackend.clear` does.
+  ///
+  /// A write that is filling holds its generation, and its parts stay: it
+  /// commits after the clear, as any later write does. Parts under a read go
+  /// when the read ends, or with the sweep.
   Future<void> clear() async {
     checkNotDisposed();
     final leave = await _mark.mayChange(create: false);
@@ -164,29 +203,24 @@ final class PartChanges {
           final page = await _store.listRecords('', cursor: cursor, limit: 256);
           for (final key in page.keys) {
             if (key == partStoreFormatMarkKey) continue;
+            // A read of this instance removes the parts it holds as it ends.
+            final read = _holds.states.containsKey(key)
+                ? (await _recordNow(key)).rec?.readable
+                : null;
             try {
               await _store.deleteRecord(leave, key, reserved: true);
             } on StorageError catch (error) {
               throw rekeyed(error, '');
             }
+            await _holds.afterSwapRemove(leave, key, read);
           }
           cursor = page.cursor;
         } while (cursor != null);
-        cursor = null;
-        do {
-          final page = await _store.listGenerations(cursor: cursor, limit: 256);
-          for (final generation in page.keys) {
-            await _store.deleteParts(leave, generation);
-          }
-          cursor = page.cursor;
-        } while (cursor != null);
+        await _sweeper.removeUnnamed(leave);
       });
     } finally {
       _reports.unknown('');
     }
-    _holds.states.clear();
-    _holds.filling.clear();
-    _holds.readers.clear();
   }
 
   /// What `PartStoreBackend.copy` does.
@@ -252,7 +286,8 @@ final class PartChanges {
           continue;
         }
         final destOld = await _records.standing(destKey);
-        final bytes = _records.rewritten(source, {fRev: PartRecords.newRev()});
+        final rev = PartRecords.newRev();
+        final bytes = _records.rewritten(source, {fRev: rev});
         _records.checkRecordSize(destKey, bytes.length);
         final destBefore = destOld?.size ?? 0;
         _reports.changing(sourceKey, before: source.size);
@@ -269,43 +304,57 @@ final class PartChanges {
           } else {
             await _store.writeRecord(leave, destKey, bytes);
           }
-        } on PreconditionFailedError catch (error, stack) {
-          _reports.changed(sourceKey, before: source.size, after: source.size);
-          _reports.changed(destKey, before: destBefore, after: destBefore);
-          if (error.key != destKey) Error.throwWithStackTrace(error, stack);
-          continue;
-        } on StorageError catch (error) {
-          _reports.changed(sourceKey, before: source.size, after: source.size);
-          _reports.changed(destKey, before: destBefore, after: destBefore);
-          throw rekeyed(error, destKey);
         } on Object catch (error, stack) {
-          _reports.changed(sourceKey, before: source.size, after: source.size);
-          _reports.changed(destKey, before: destBefore, after: destBefore);
-          Error.throwWithStackTrace(error, stack);
+          // The write landed when the record has the revision made for it.
+          final now = await _recordNow(destKey);
+          if (now.rec?.rev != rev) {
+            _reports.changed(
+              sourceKey,
+              before: source.size,
+              after: source.size,
+            );
+            if (now.known && now.rec?.rev == destOld?.rev) {
+              _reports.changed(destKey, before: destBefore, after: destBefore);
+            } else {
+              _reports.unknown(destKey);
+            }
+            if (error is! StorageError) {
+              Error.throwWithStackTrace(error, stack);
+            }
+            if (error is! PreconditionFailedError) {
+              throw rekeyed(error, destKey);
+            }
+            if (error.key != destKey) Error.throwWithStackTrace(error, stack);
+            continue;
+          }
         }
+        _reports.changed(destKey, before: destBefore, after: source.size);
         try {
           if (_conditional) {
             await _store.deleteRecord(leave, sourceKey, ifRev: source.storeRev);
           } else {
             await _store.deleteRecord(leave, sourceKey);
           }
-        } on PreconditionFailedError {
-          _reports.changed(sourceKey, before: source.size, after: source.size);
-          _reports.changed(destKey, before: destBefore, after: source.size);
-          await _holds.afterSwapRemove(
-            leave,
-            destKey,
-            destOld?.readable,
-            keep: source.generation,
-          );
-          continue;
-        } on StorageError catch (error) {
-          _reports.changed(sourceKey, before: source.size, after: source.size);
-          _reports.changed(destKey, before: destBefore, after: source.size);
-          throw rekeyed(error, sourceKey);
+          _reports.changed(sourceKey, before: source.size, after: 0);
+        } on Object catch (error, stack) {
+          // The destination has the object, so with the source gone the move is
+          // complete, whoever deleted it.
+          if (!await _goneAfterFailure(StandingPartRecord.of(source))) {
+            if (error is! StorageError) {
+              Error.throwWithStackTrace(error, stack);
+            }
+            if (error is! PreconditionFailedError) {
+              throw rekeyed(error, sourceKey);
+            }
+            await _holds.afterSwapRemove(
+              leave,
+              destKey,
+              destOld?.readable,
+              keep: source.generation,
+            );
+            continue;
+          }
         }
-        _reports.changed(sourceKey, before: source.size, after: 0);
-        _reports.changed(destKey, before: destBefore, after: source.size);
         await _holds.afterSwapRemove(
           leave,
           destKey,

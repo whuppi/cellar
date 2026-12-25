@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
@@ -6,12 +7,13 @@ import 'package:cellar/cellar.dart';
 /// Trivial [ObjectEncryptor] for tests. NOT secure; just structured enough
 /// to exercise EncryptedBackend's contract.
 ///
-/// "Encryption" is XOR with a key-derived byte. Header carries:
+/// "Encryption" is XOR with the key and the nonce. Header carries:
 ///   - 4 magic bytes ("FAKE")
 ///   - 8 bytes original size (little-endian)
 ///   - 4 bytes chunk size (little-endian)
 ///   - 16 bytes nonce (random)
-/// Per-chunk MAC: a 4-byte CRC-style sum of (nonce + chunkIndex + bytes).
+/// Per-chunk MAC: a 4-byte hash, see [macOf]. The nonce that [parseHeader]
+/// reports is the whole header, so the MAC can cover it.
 class FakeEncryptor implements ObjectEncryptor {
   FakeEncryptor({this.streamChunkSize = 262144});
   static const _magic = [0x46, 0x41, 0x4B, 0x45]; // "FAKE"
@@ -27,11 +29,11 @@ class FakeEncryptor implements ObjectEncryptor {
   @override
   int get chunkMacSize => 4;
 
-  Uint8List _xor(Uint8List bytes, Object key) {
+  Uint8List _xor(Uint8List bytes, Object key, Uint8List header) {
     final k = _keyBytes(key);
     final out = Uint8List(bytes.length);
     for (var i = 0; i < bytes.length; i++) {
-      out[i] = bytes[i] ^ k[i % k.length];
+      out[i] = bytes[i] ^ k[i % k.length] ^ header[16 + i % 16];
     }
     return out;
   }
@@ -41,29 +43,24 @@ class FakeEncryptor implements ObjectEncryptor {
     return Uint8List.fromList(utf8.encode(key.toString()));
   }
 
-  Uint8List _mac(
-    Uint8List nonce,
-    int chunkIndex,
-    Uint8List bytes, {
+  /// The MAC of one chunk. It covers the encryption key, the header, the
+  /// chunk's place, whether it is the last one, and its bytes in their order.
+  /// A fault of the encryptor battery leaves one of them out.
+  Uint8List macOf({
+    required Object key,
+    required Uint8List header,
+    required int index,
     required bool last,
+    required Uint8List body,
   }) {
-    var sum = 0;
-    for (final b in nonce) {
-      sum = (sum + b) & 0xFFFFFFFF;
-    }
-    sum = (sum + chunkIndex) & 0xFFFFFFFF;
-    // Finality is part of the MAC: a chunk taken for the last one of a stream
-    // that goes on, or the reverse, fails.
-    if (last) sum = (sum + 0x9E37) & 0xFFFFFFFF;
-    for (final b in bytes) {
-      sum = (sum + b) & 0xFFFFFFFF;
-    }
-    final mac = Uint8List(4);
-    mac[0] = (sum >> 24) & 0xFF;
-    mac[1] = (sum >> 16) & 0xFF;
-    mac[2] = (sum >> 8) & 0xFF;
-    mac[3] = sum & 0xFF;
-    return mac;
+    var hash = 17;
+    void add(int byte) => hash = (hash * 65599 + byte + 1) & 0xFFFFFFFF;
+    _keyBytes(key).forEach(add);
+    header.forEach(add);
+    add(index);
+    add(last ? 1 : 0);
+    body.forEach(add);
+    return Uint8List(4)..buffer.asByteData().setUint32(0, hash);
   }
 
   Uint8List _writeHeader(int originalSize, int chunkSize, Uint8List nonce) {
@@ -79,13 +76,11 @@ class FakeEncryptor implements ObjectEncryptor {
     return h;
   }
 
-  Uint8List _randomNonce() {
-    final n = Uint8List(16);
-    for (var i = 0; i < 16; i++) {
-      n[i] = (DateTime.now().microsecondsSinceEpoch + i * 7) & 0xFF;
-    }
-    return n;
-  }
+  static final _random = Random();
+
+  /// The 16 bytes of a new header's nonce.
+  Uint8List newNonce() =>
+      Uint8List.fromList([for (var i = 0; i < 16; i++) _random.nextInt(256)]);
 
   @override
   Future<Uint8List> encryptBytes(
@@ -94,18 +89,25 @@ class FakeEncryptor implements ObjectEncryptor {
     int chunkSize = 262144,
   }) async {
     final effectiveChunk = streamChunkSize;
-    final nonce = _randomNonce();
+    final nonce = newNonce();
     final out = BytesBuilder();
-    out.add(_writeHeader(plaintext.length, effectiveChunk, nonce));
+    final header = _writeHeader(plaintext.length, effectiveChunk, nonce);
+    out.add(header);
     var offset = 0;
     var chunkIndex = 0;
     while (offset < plaintext.length) {
       final end = (offset + effectiveChunk).clamp(0, plaintext.length);
       final chunk = Uint8List.sublistView(plaintext, offset, end);
-      final encrypted = _xor(chunk, key);
+      final encrypted = _xor(chunk, key, header);
       out.add(encrypted);
       out.add(
-        _mac(nonce, chunkIndex, encrypted, last: end == plaintext.length),
+        macOf(
+          key: key,
+          header: header,
+          index: chunkIndex,
+          last: end == plaintext.length,
+          body: encrypted,
+        ),
       );
       offset = end;
       chunkIndex++;
@@ -113,7 +115,15 @@ class FakeEncryptor implements ObjectEncryptor {
     if (chunkIndex == 0) {
       // Empty plaintext still writes one empty final chunk (MAC only) —
       // mirrors the real encryptor's framing so geometry paths see it.
-      out.add(_mac(nonce, 0, Uint8List(0), last: true));
+      out.add(
+        macOf(
+          key: key,
+          header: header,
+          index: 0,
+          last: true,
+          body: Uint8List(0),
+        ),
+      );
     }
     return out.takeBytes();
   }
@@ -125,9 +135,10 @@ class FakeEncryptor implements ObjectEncryptor {
     int chunkSize = 262144,
   }) async* {
     final effectiveChunk = streamChunkSize;
-    final nonce = _randomNonce();
+    final nonce = newNonce();
     // Provisional header — originalSize=0 because we don't know yet.
-    yield _writeHeader(0, effectiveChunk, nonce);
+    final header = _writeHeader(0, effectiveChunk, nonce);
+    yield header;
     final buffer = BytesBuilder();
     var chunkIndex = 0;
     await for (final piece in plaintext) {
@@ -138,21 +149,39 @@ class FakeEncryptor implements ObjectEncryptor {
         final all = buffer.takeBytes();
         final chunk = Uint8List.sublistView(all, 0, effectiveChunk);
         final rest = Uint8List.sublistView(all, effectiveChunk);
-        final encrypted = _xor(chunk, key);
+        final encrypted = _xor(chunk, key, header);
         yield encrypted;
-        yield _mac(nonce, chunkIndex, encrypted, last: false);
+        yield macOf(
+          key: key,
+          header: header,
+          index: chunkIndex,
+          last: false,
+          body: encrypted,
+        );
         chunkIndex++;
         buffer.add(rest);
       }
     }
     if (buffer.isNotEmpty) {
       final tail = buffer.takeBytes();
-      final encrypted = _xor(tail, key);
+      final encrypted = _xor(tail, key, header);
       yield encrypted;
-      yield _mac(nonce, chunkIndex, encrypted, last: true);
+      yield macOf(
+        key: key,
+        header: header,
+        index: chunkIndex,
+        last: true,
+        body: encrypted,
+      );
     } else if (chunkIndex == 0) {
       // Empty stream: one empty final chunk, same as encryptBytes.
-      yield _mac(nonce, 0, Uint8List(0), last: true);
+      yield macOf(
+        key: key,
+        header: header,
+        index: 0,
+        last: true,
+        body: Uint8List(0),
+      );
     }
   }
 
@@ -170,7 +199,7 @@ class FakeEncryptor implements ObjectEncryptor {
         size.getUint32(4, Endian.little) +
         size.getUint32(8, Endian.little) * 0x100000000;
     final chunkSize = size.getUint32(12, Endian.little);
-    final nonce = Uint8List.fromList(header.sublist(16, 32));
+    final nonce = Uint8List.fromList(header.sublist(0, headerSize));
     final chunkCount = chunkSize == 0
         ? 0
         : (originalSize + chunkSize - 1) ~/ chunkSize;
@@ -197,17 +226,23 @@ class FakeEncryptor implements ObjectEncryptor {
     final macStart = chunkWithMac.length - chunkMacSize;
     // macStart == 0 is the empty final chunk of a zero-byte file.
     if (macStart < 0) {
-      throw const ChunkVerificationError('(unknown)', 0);
+      throw ChunkVerificationError('(unknown)', chunkIndex);
     }
     final body = Uint8List.sublistView(chunkWithMac, 0, macStart);
     final mac = Uint8List.sublistView(chunkWithMac, macStart);
-    final expected = _mac(nonce, chunkIndex, body, last: isFinalChunk);
+    final expected = macOf(
+      key: key,
+      header: nonce,
+      index: chunkIndex,
+      last: isFinalChunk,
+      body: body,
+    );
     for (var i = 0; i < chunkMacSize; i++) {
       if (mac[i] != expected[i]) {
         throw ChunkVerificationError('(unknown)', chunkIndex);
       }
     }
-    return _xor(body, key);
+    return _xor(body, key, nonce);
   }
 
   @override

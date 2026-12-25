@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/store_clearer.dart';
@@ -104,12 +105,19 @@ import 'package:meta/meta.dart';
 // 3. copy() re-encrypts an encrypted object whenever its source and
 //    destination keys both resolve, even when they are the same key: the copy
 //    then takes a new time and a new etag. A raw byte copy is made only for an
-//    object that is not encrypted, or when neither key resolves.
+//    object that is not encrypted: when a key does not resolve, nothing says
+//    whether the destination could be decrypted, and the copy is refused.
 final class EncryptedBackend
     with DisposeGuard
     implements StorageBackend, ObjectMaterializer {
   /// Wrap `inner` with transparent encryption via `encryptor`, resolving
   /// per-object keys through `keyResolver` (or explicit per-write keys).
+  ///
+  /// `materialize` decrypts an object into a file that [plaintextMaterializer]
+  /// makes. Give one that no backup takes: a `FileSystemBackend` in a cache
+  /// folder, with `excludeFromBackup: true`. Without one, `inner` makes the file,
+  /// in the bucket's own folder. After a crash the file stays until the store it
+  /// is in is opened again.
   ///
   /// Throws [ArgumentError] for a [plaintextMaterializer] whose
   /// `capabilities.materializer` is null: a decrypted handle is made by the
@@ -133,6 +141,9 @@ final class EncryptedBackend
         throw ArgumentError.value(size, 'encryptor.$name', 'must be above 0');
       }
     }
+    // Every commit of this layer is the inner store's.
+    final point = durablePointOf(_inner);
+    if (point != null) offerDurablePoint(this, point);
   }
 
   late final EncryptedOpening _opening = EncryptedOpening(
@@ -175,9 +186,11 @@ final class EncryptedBackend
   late final PlaintextFiles _files = PlaintextFiles(
     opening: _opening,
     reads: _reads,
+    seen: _seen,
     checkNotDisposed: checkNotDisposed,
     inner: _inner,
     plaintextMaterializer: _plaintextMaterializer,
+    keyResolver: _keyResolver,
   );
 
   /// The store the layer decrypts handles into, or null without one.

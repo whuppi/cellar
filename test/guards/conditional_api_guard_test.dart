@@ -400,6 +400,8 @@ void main() {
         'lib/src/cellar/default_backend/default_backend_web.dart',
         'lib/src/foundation/event_loop/event_loop_io.dart',
         'lib/src/foundation/event_loop/event_loop_web.dart',
+        'lib/src/foundation/monotonic/monotonic_io.dart',
+        'lib/src/foundation/monotonic/monotonic_web.dart',
       ]),
     );
   });

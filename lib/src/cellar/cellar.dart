@@ -63,7 +63,7 @@ import 'package:meta/meta.dart';
 ///
 /// // Pre-built backends (tests, DynamoDB, any substrate).
 /// final cellar = Cellar.withBackends(
-///   {'main': InMemoryBackend()},
+///   {'main': myBackend},
 ///   defaultBucket: 'main',
 /// );
 /// await cellar.open();
@@ -340,7 +340,8 @@ final class Cellar {
   ///
   /// What an engine keeps in a volume belongs to the engine that holds it
   /// open, and a volume is no object, so nothing this cellar does to one
-  /// is announced here. The stream ends at [dispose], when a listener next runs.
+  /// is announced here. Nor is the clear of a bucket with
+  /// `Lifecycle.clearOnOpen`, which runs inside [open]. The stream ends at [dispose], when a listener next runs.
   Stream<CellarChange> get changes => _stores.changes;
 
   /// The store access of this cellar: the worst of its buckets' accesses,
@@ -469,6 +470,10 @@ final class Cellar {
 
   /// Read the full body at [key]. Throws `ObjectNotFoundError` if absent.
   ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
+  ///
   /// Not for: anything large, read in order; use readStream.
   /// Not for: anything large, read in several ranges.
   Future<Uint8List> read(String key, {String? bucket}) =>
@@ -476,12 +481,20 @@ final class Cellar {
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
   ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
+  ///
   /// Not for: seeking.
   Stream<List<int>> readStream(String key, {String? bucket}) =>
       _stores.scopeForRead(bucket, key).readStream(key);
 
   /// Read a byte range from [key]. For chunked or encrypted objects,
   /// only the chunks overlapping the range are touched.
+  ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
   ///
   /// Not for: several ranges that must agree.
   Future<Uint8List> readRange(
@@ -632,6 +645,8 @@ final class Cellar {
   /// Delete every object whose key starts with [prefix] within the
   /// chosen bucket (honors [keyPrefix]). Volumes under the prefix are left
   /// alone: `volumes.delete` deletes one, and [clearBucket] deletes them all.
+  /// The empty prefix deletes every object that cellar can name; a file in the
+  /// bucket's folder that is not cellar's stays.
   ///
   /// Not for: everything of a bucket; use clearBucket.
   Future<void> deletePrefix(String prefix, {String? bucket}) =>
@@ -734,6 +749,8 @@ final class Cellar {
   /// throws [PreconditionFailedError] naming [toKey] and leaves the
   /// destination and the source as they were.
   ///
+  /// It reads the source as [read] does, and can wait and fail as [read] can.
+  ///
   /// Not for: several keys as one step (no API; a README pattern).
   Future<void> copy(
     String fromKey,
@@ -758,7 +775,10 @@ final class Cellar {
   /// source. Into another bucket,
   /// two buckets are two backends, so the object's bytes are copied and the
   /// source is deleted afterwards, whatever the backends are; a crash between
-  /// the two leaves the object in both buckets.
+  /// the two leaves the object in both buckets. When the two buckets are on two
+  /// devices, a move is safe against a power cut on cellar's own filesystem
+  /// backend; a store or a layer of your own must make its writes durable
+  /// itself.
   ///
   /// An encrypted object stays encrypted, as [copy] says.
   ///
@@ -771,6 +791,11 @@ final class Cellar {
   /// [trustedNow], an object with no age stamp has no age yet: after the move it
   /// ages from the first trusted time it is given, at the move or at a later
   /// pass, and never from the date it was written.
+  ///
+  /// In an encrypted bucket on a filesystem, an object whose metadata file does
+  /// not say truly whether it is encrypted, as an interrupted write of an earlier
+  /// release leaves it, first gets a true one. A move that fails after that
+  /// leaves the source with the same bytes and a new etag.
   ///
   /// A move onto the same key in the same bucket leaves the object as it is
   /// and announces nothing on [changes]; a missing object still throws
@@ -888,6 +913,9 @@ final class Cellar {
   /// the bucket is announced, and then one error names the volumes that
   /// stayed.
   ///
+  /// It deletes the objects and the volumes that cellar can name. A file in the
+  /// bucket's folder that is not cellar's stays.
+  ///
   /// A backend without `capabilities.clearer` deletes its objects and the
   /// volumes it knows, and leaves anything else in its reserved space as it
   /// is: a declared answer to the capability's absence.
@@ -912,9 +940,10 @@ final class Cellar {
   /// [toBucket] and then deleted from [fromBucket]: two buckets are two
   /// backends, so the move costs the object's bytes twice, whatever the
   /// backends are, and a crash between the two steps leaves the object in
-  /// both buckets. The volumes move after the objects, each as `Volumes.move`
-  /// says; a volume that refuses (see [VolumeInUseError]) does not stop the
-  /// rest, and one error names those that stayed.
+  /// both buckets. Two buckets on two devices are as [move] says. The volumes
+  /// move after the objects, each as `Volumes.move` says; a volume that refuses
+  /// (see [VolumeInUseError]) does not stop the rest, and one error names those
+  /// that stayed.
   ///
   /// Each object keeps its age.
   ///
@@ -980,7 +1009,8 @@ final class Cellar {
 
   /// Run a lifecycle pass now instead of waiting for the next timer tick —
   /// e.g. after a bulk import that blew past a cache cap. Completes when the
-  /// pass has ended, and throws what made it fail.
+  /// pass has ended, and throws what made it fail. A [dispose] that starts
+  /// meanwhile ends the wait with no error, also when the pass did not run.
   ///
   /// With no [bucket], runs a pass for every bucket that has a `maxAge` or
   /// `maxBytes`, one after another, and returns at once when none has. A bucket
@@ -1013,7 +1043,9 @@ final class Cellar {
   ///
   /// The answer is more than [bytes] when what is left may not be evicted
   /// (see `Lifecycle.canEvict`). Age rules do not apply, and each evicted
-  /// object reaches `Lifecycle.onEvicted` with `EvictionReason.shrinkTo`.
+  /// object reaches `Lifecycle.onEvicted` with `EvictionReason.shrinkTo`. With a
+  /// [trustedNow] the pass still asks it first, and waits up to 3 seconds for
+  /// its answer.
   /// The bucket's lifecycle can have no rules at all.
   ///
   /// Throws [ArgumentError] when [bytes] is negative, [bucket] is unknown, or
@@ -1042,7 +1074,8 @@ final class Cellar {
   /// `BackendCapabilities.otherWriters`), it counts
   /// the bucket with one walk that evicts nothing, after any pass that runs
   /// now. A bucket whose backend reports nothing is counted again on every
-  /// call. The bucket can have no [Lifecycle].
+  /// call. The bucket can have no [Lifecycle]. A count is a pass: with a
+  /// [trustedNow] it asks that first, and waits up to 3 seconds for its answer.
   ///
   /// With a [prefix] (a raw string prefix, the empty one included), it is the
   /// stored bytes of the objects whose key starts with it, as the caller wrote

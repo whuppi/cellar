@@ -34,6 +34,43 @@ Uint8List _bigOf(JSAny? raw) =>
     (raw! as JSObject).getProperty<JSUint8Array>('big'.toJS).toDart;
 
 void runIndexedDbStrangerBattery() {
+  test('the drain of a 1.0.0 store moves a record beside the objects as it '
+      'moves an object, and the scope hides it before and after', () async {
+    const records = ['.cellar-state', '.cellar-later', 'p/.cellar-later'];
+    final name = _name();
+    await makeOldStore(name);
+    for (final key in ['a', ...records]) {
+      await plantOldChunkedObject(name, key, _bytes(10, 1));
+    }
+    final backend = IndexedDbBackend(databaseName: name);
+    addTearDown(backend.dispose);
+    final scope = StorageScope(backend);
+    expect(await scope.listKeys(''), ['a']);
+    await waitForOldStoreDrained(name, backend);
+    expect(await scope.listKeys(''), ['a']);
+    for (final record in records) {
+      expect(await backend.read(record), _bytes(10, 1), reason: record);
+    }
+  }, timeout: t(60));
+
+  test('a clear leaves the format mark and the commit count, and no '
+      'object', () async {
+    final name = _name();
+    final backend = IndexedDbBackend(databaseName: name);
+    addTearDown(backend.dispose);
+    for (final key in ['a', 'p/b', '.cellar-later']) {
+      await backend.write(key, _bytes(10, 1));
+    }
+    await backend.capabilities.volumes!.create('v');
+    await backend.capabilities.clearer!.clear();
+    expect(await rawStringKeys(name, 'objects'), isEmpty);
+    expect(await rawAllKeys(name, 'parts'), isEmpty);
+    expect([
+      for (final key in await rawStringKeys(name, 'reserved'))
+        if (!key.startsWith('volumes/.tombstone/')) key,
+    ], unorderedEquals(['commits', 'format']));
+  }, timeout: t(60));
+
   test('strangers in the reserved store survive every object operation and a '
       'clearBucket deletes them', () async {
     final name = _name();

@@ -158,9 +158,10 @@ object store cannot, and stays a plain backend.
    in the value the backend answers from `capabilities`. It is an object of
    its own, never the backend: the backend's `delete` is an object's. A
    decorator is not a host: it offers its inner backend's `volumes`.
-   Answer the `Volume` form the backend speaks, or add a form to the sealed
-   type when the backend is genuinely a fourth kind (a folder, an
-   IndexedDB database and an OPFS folder ship).
+   Answer the `Volume` form the backend speaks (a folder, an IndexedDB
+   database and an OPFS folder ship). A backend that is truly a fourth kind
+   adds a subtype of the sealed `Volume`: a minor version may do that, since
+   the type's doc promises no closed set. The changelog names it.
 2. `create` makes the volume when there is none and answers the same volume
    when asked again, also when two instances ask at once: decide it in one
    step of the store (a lock, a transaction), never by looking and then
@@ -203,11 +204,13 @@ A capability is something only some backends can do, offered as a field of
 
 1. Define the interface the caller will use, in `lib/src/contract/capabilities/`, and export
    it from `backend.dart`.
-2. Add a required field of that type, nullable, to `BackendCapabilities`
-   and to its `none()` constructor. Do not add a default to the full
-   constructor: the compile errors that follow are the list of every
-   backend and decorator that must decide.
-3. Fix each error by its rule: a backend that can do it offers itself; a
+2. Add a nullable field of that type to `BackendCapabilities`, as an optional
+   parameter of the full constructor with no default (a `bool` defaults to
+   `false`), and to its `none()` constructor. Only the fields 2.0.0 was
+   released with are required: a required one added later is a major version,
+   since every backend and wrapper an application wrote stops compiling.
+3. No compile error lists the places that must decide, so search `lib/` and
+   `test/` for `BackendCapabilities(` and decide at each one by its rule: a backend that can do it offers itself; a
    decorator offers its inner backend's value only when it still delivers it
    (an encryption layer that changes the bytes does not), and null
    otherwise. Update the table in **Capabilities** and the capability
@@ -219,9 +222,16 @@ A capability is something only some backends can do, offered as a field of
 4. A caller reads `backend.capabilities.<field>`. A type test or cast to
    the interface in `lib/` fails `make test-guards`: add the interface to
    that guard in the `Makefile`.
-5. Changelog entry, migration entry (a new member of `BackendCapabilities`
-   breaks no one who calls `none()`, but breaks every full constructor),
-   roadmap row. The gate is `make check`.
+5. Changelog entry and roadmap row. The changelog tells the author of a
+   wrapper that the wrapper hides the new capability until it offers it. The
+   gate is `make check`.
+
+A later ability of a capability that is already there is a second interface
+that extends it, never a new member or parameter: an application implements
+the first one. Cellar asks for the second by type, in one place
+(`AgeKeepingMover` over `ObjectMover`, in `StorageScope.move`, is the shipped
+example). `test/guards/interface_members.txt` holds the members of every such
+interface, and its guard refuses a change of one.
 
 ## S3d — Add a check to the conformance, conditions or same-key suite
 
@@ -234,10 +244,12 @@ A capability is something only some backends can do, offered as a field of
 
 ## S4 — Add a facade method
 
-1. If it belongs to the per-backend contract, it goes on
-   `StorageBackend` — and then it must be implementable by EVERY
-   backend, with conformance cases pinning it. If only some backends
-   can honor it, it is a capability (S3c) instead.
+1. In 2.x nothing is added to `StorageBackend`: an application implements it,
+   so a new member or parameter stops its backend from compiling, and that is
+   a major version. What a backend can newly do is a capability (S3c). In a
+   major version, a member that belongs to the per-backend contract goes on
+   `StorageBackend`, must be implementable by every backend, and gets
+   conformance cases that pin it.
 2. Facade-level orchestration (cross-bucket, lifecycle, scoping)
    goes on `Cellar`, routed through `StorageScope`. Results must speak
    scope-relative keys (`storage_scope.dart` `_unscoped` is the rule).
@@ -392,7 +404,9 @@ promised range.
 3. `call-above-floor` means a promised browser or system does not have the
    call. Choose one: do without the call; detect it and take another path,
    then state that as an entry of `exceptions` with the reason; or raise
-   the floor, which is a breaking change of what the README promises.
+   the floor. A minor version may do that only when Flutter, Dart or the
+   browser's maker no longer supports the old one (README, Where it runs),
+   and the changelog names it. Any other raise is a major version.
 4. A browser name the code reads as text has no type, so `names` says what
    it is, once.
 5. A system symbol the table of the shared CI lacks

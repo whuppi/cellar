@@ -17,6 +17,11 @@ library;
 import 'package:cellar/src/format/spec_types.dart';
 
 // One `objects` row.
+//
+// Read by this build, never written by it, and kept as an unknown field when the
+// row is changed in place:
+//   partSize  a whole number of 1 or more: the size of every part of this body
+//             but the last. Absent means the constant `partSize` below.
 const _objectsRow = RecordSpec(
   'objects row',
   fields: [
@@ -57,6 +62,15 @@ const _objectsRow = RecordSpec(
 );
 
 // The format mark row `reserved/format`.
+//
+// Read and obeyed by this build, never written by it, and kept as an unknown
+// field through every rewrite of the mark:
+//   writer  a whole number: the lowest minor of this owner that may change the
+//           store. Absent means 0.
+//   reader  a whole number: the lowest minor of this owner that may use the
+//           store. Absent means 0.
+// They are no fields of the spec below, since a build cannot carry a field that
+// its spec lists.
 const _formatMark = RecordSpec(
   'format mark row',
   fields: [

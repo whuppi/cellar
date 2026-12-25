@@ -44,10 +44,11 @@ const String _fCrc32 = 'crc32';
 /// Whether the record's parts are shared with another record.
 const String fShared = 'shared';
 
-/// The bytes a record keeps free for the fields of a later 2.x version. A store
-/// that has taken a record can never give it more room, so a later version
-/// cannot raise this.
-const int partRecordHeadroom = 64;
+/// The bytes a record keeps free for the fields of a later 2.x version: enough
+/// for a mark on the age stamp, a commit number and a SHA-256 together. A store
+/// that has taken a full record can never give it more room, so this number can
+/// never be raised.
+const int partRecordHeadroom = 256;
 
 final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 
@@ -130,6 +131,8 @@ final class StandingPartRecord {
   StandingPartRecord.of(StoredPartRecord rec)
     : _rec = rec,
       _damage = null,
+      key = rec.key,
+      rev = rec.rev,
       storeRev = rec.storeRev,
       size = rec.size,
       writtenAt = rec.writtenAt,
@@ -138,6 +141,8 @@ final class StandingPartRecord {
   /// A record that cannot be read, as [_damage] says.
   StandingPartRecord.unreadable(
     StorageError this._damage, {
+    required this.key,
+    required this.rev,
     required this.storeRev,
     required this.size,
     required this.writtenAt,
@@ -146,6 +151,14 @@ final class StandingPartRecord {
 
   final StoredPartRecord? _rec;
   final StorageError? _damage;
+
+  /// The key of the object.
+  final String key;
+
+  /// The rev of the object. A record that cannot be read has one made from its
+  /// bytes, which no commit writes: it tells that record from another and from
+  /// none.
+  final String rev;
 
   /// The store's own rev of the record, null when it checks no conditions.
   final String? storeRev;
@@ -223,7 +236,7 @@ final class PartRecords {
     try {
       return StandingPartRecord.of(parse(key, stored));
     } on CorruptedObjectError catch (error) {
-      return _unreadable(stored, error);
+      return _unreadable(key, stored, error);
     }
   }
 
@@ -236,7 +249,7 @@ final class PartRecords {
       return StandingPartRecord.of(parse(key, stored));
     } on StorageError catch (error, stack) {
       if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
-      return _unreadable(stored, error);
+      return _unreadable(key, stored, error);
     }
   }
 
@@ -248,7 +261,11 @@ final class PartRecords {
     }
   }
 
-  static StandingPartRecord _unreadable(PartRecord stored, StorageError why) {
+  static StandingPartRecord _unreadable(
+    String key,
+    PartRecord stored,
+    StorageError why,
+  ) {
     Object? raw;
     try {
       raw = jsonDecode(utf8.decode(stored.value));
@@ -261,6 +278,8 @@ final class PartRecords {
     final generation = fields[_fGeneration];
     return StandingPartRecord.unreadable(
       why,
+      key: key,
+      rev: 'unreadable ${Crc32.of(stored.value)}',
       storeRev: stored.etag,
       size: size is int && size > 0 ? size : 0,
       writtenAt: writtenAt is int && writtenAt.abs() <= _latestMillis
@@ -275,6 +294,12 @@ final class PartRecords {
 
   /// [stored] checked; a record that breaks its shape is an error of [key].
   StoredPartRecord parse(String key, PartRecord stored) {
+    if (_conditional && stored.etag == null) {
+      throw StateError(
+        'the PartStore says it checks conditions, and answered a record with '
+        'no etag: PartStore.readRecord must give one with every record',
+      );
+    }
     final Map<String, Object?> raw;
     try {
       final decoded = jsonDecode(utf8.decode(stored.value));

@@ -7,6 +7,9 @@ import 'package:cellar/src/contract/materialized_object.dart';
 /// and an in-memory backend or a remote store has neither. A backend that
 /// cannot offers `materializer: null`, and `Cellar.materialize` over it
 /// throws `CapabilityMissingError`.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class ObjectMaterializer {
   /// Make a stored object available as a platform-local accessible resource.
   ///

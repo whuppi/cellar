@@ -135,6 +135,7 @@ final class PartStoreBackend
     mark: _mark,
     reader: _reader,
     records: _records,
+    sweeper: _sweeper,
     writes: _writes,
     checkNotDisposed: checkNotDisposed,
     conditional: _conditional,

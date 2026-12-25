@@ -1,0 +1,192 @@
+/// The copies and moves 1.0.0 makes of encrypted objects into a partition that
+/// does not encrypt: it stores the bytes plain and keeps the names that say they
+/// are encrypted. Shared by the native and the web generator.
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart'
+    show EncryptedBackend, StorageBackend, WriteOptions;
+
+import 'api_1/encryptor.dart';
+import 'core/test_encryptor.dart';
+
+final class OneKey implements EncryptionKeyResolver {
+  const OneKey();
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => 'key';
+
+  @override
+  void clearCache() {}
+}
+
+/// A store on which an application dies between the two commits of a streamed
+/// encrypted write: the second, which stores the size, never lands.
+final class _DiesBeforeTheSize implements StorageBackend {
+  _DiesBeforeTheSize(this._inner);
+
+  final StorageBackend _inner;
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) => _inner.writeStream(key, byteStream, options);
+
+  @override
+  Future<void> updateMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+  }) async => throw const _Died();
+
+  @override
+  Stream<List<int>> readStream(String key) => _inner.readStream(key);
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) => _inner.readRange(key, start: start, length: length);
+
+  @override
+  Future<ObjectInfo?> head(String key) => _inner.head(key);
+
+  @override
+  Future<List<ObjectInfo>> list(String prefix) => _inner.list(prefix);
+
+  @override
+  Future<void> dispose() => _inner.dispose();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
+}
+
+final class _Died implements Exception {
+  const _Died();
+}
+
+final _text = Uint8List.fromList(utf8.encode('the secret text'));
+
+/// Fills the partition `other` of the stores [make] gives, by their names. With
+/// [layered] the partitions encrypt or not by the backend the application
+/// wrapped; without it one setting of `encryptByDefault: false` covers them all.
+Future<void> makeTransfers(
+  StorageBackend Function(String partition) make, {
+  required bool layered,
+}) async {
+  const encryptor = TestFileEncryptorV1();
+  StorageBackend wrapped(StorageBackend raw) => layered
+      ? EncryptedBackend(
+          inner: raw,
+          encryptor: encryptor,
+          keyResolver: const OneKey(),
+        )
+      : raw;
+  final other = make('other');
+  final cellar = Cellar.withBackends(
+    {
+      'main': wrapped(make('main')),
+      'cut': wrapped(_DiesBeforeTheSize(make('cut'))),
+      'other': other,
+      if (layered) 'between': make('between'),
+    },
+    defaultPartition: 'main',
+    encryption: layered
+        ? null
+        : const CellarEncryption(
+            encryptor: encryptor,
+            keyResolver: OneKey(),
+            encryptByDefault: false,
+          ),
+  );
+  await cellar.open();
+
+  Future<void> transfer(String key, String from, String to) =>
+      cellar.copyAcrossPartitions(
+        fromPartition: from,
+        fromKey: key,
+        toPartition: to,
+        toKey: key,
+      );
+
+  for (final key in ['copied', 'moved', 'by_hand', 'like_ciphertext']) {
+    await cellar.write(
+      key,
+      key == 'like_ciphertext' ? testEncryptBytes(_text, 'other key') : _text,
+      encrypt: true,
+      contentType: 'a/b',
+      metadata: {'m': '1'},
+    );
+  }
+  await transfer('copied', 'main', 'other');
+  await transfer('like_ciphertext', 'main', 'other');
+  await cellar.moveAcrossPartitions(
+    fromPartition: 'main',
+    fromKey: 'moved',
+    toPartition: 'other',
+    toKey: 'moved',
+  );
+  final head = (await cellar.head('by_hand'))!;
+  await cellar.write(
+    'by_hand',
+    await cellar.read('by_hand'),
+    partition: 'other',
+    encrypt: false,
+    contentType: head.contentType,
+    metadata: head.metadata,
+  );
+  try {
+    await cellar.writeStream(
+      'no_size',
+      Stream.value(_text),
+      partition: 'cut',
+      encrypt: true,
+    );
+  } on _Died {
+    // The state wanted.
+  }
+  await transfer('no_size', 'cut', 'other');
+  // 1.0.0 cannot stream an empty object of an encryptor that frames it, so this
+  // one is made by hand too.
+  await cellar.write('empty', Uint8List(0), encrypt: true);
+  await cellar.write(
+    'empty',
+    Uint8List(0),
+    partition: 'other',
+    encrypt: false,
+    metadata: (await cellar.head('empty'))!.metadata,
+  );
+  if (layered) {
+    // Carried on by a second transfer, out of a partition with no layer.
+    await cellar.write('twice', _text, contentType: 'a/b', metadata: {'m': '1'});
+    await transfer('twice', 'main', 'between');
+    await transfer('twice', 'between', 'other');
+    // A real encrypted object beside them, stored as the layer stores it.
+    final layer = EncryptedBackend(
+      inner: other,
+      encryptor: encryptor,
+      keyResolver: const OneKey(),
+    );
+    await layer.write('real', _text);
+  } else {
+    await cellar.write('real', _text, partition: 'other', encrypt: true);
+  }
+
+  for (final info in await cellar.list('', partition: 'other')) {
+    String read;
+    try {
+      read = '${(await cellar.read(info.key, partition: 'other')).length} bytes';
+    } on StorageError catch (error) {
+      read = 'threw $error';
+    }
+    print('${info.key}: 1.0.0 reads $read, ${info.metadata}');
+  }
+  await cellar.close();
+}

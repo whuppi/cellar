@@ -126,6 +126,15 @@ abstract interface class FileSystemOs {
   /// copied.
   bool isCrossDevice(FileSystemException error);
 
+  /// Whether a change in the folder [first], flushed at `Durability.relaxed`,
+  /// survives every power cut that a later change in the folder [then]
+  /// survives. [then] is null for a place this system does not know.
+  ///
+  /// It does where a flushed change is on the disk, wherever the later one is.
+  /// Where a flush only orders, it does on one device alone: nothing orders the
+  /// writes of two.
+  Future<bool> keepsOrder(String first, {required String? then});
+
   /// Whether [error], thrown by a read or a look at a path, says the path names
   /// no file or folder. The system's own error for it differs; each OS class
   /// answers for its own, so a store never has to know what a missing file looks
