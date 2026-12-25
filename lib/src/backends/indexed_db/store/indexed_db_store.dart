@@ -17,6 +17,7 @@ import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_registry.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/capabilities/other_writers.dart';
@@ -40,11 +41,12 @@ import 'package:cellar/src/foundation/clock.dart';
 class IndexedDbStore
     with DisposeGuard
     implements
-        ObjectMover,
+        MetadataRewritingMover,
         StoredBytesReporter,
         OtherWriters,
         ObjectVerifier,
-        AgeStamper {
+        AgeStamper,
+        CellarNamesStamper {
   /// The store of one bucket's database. Nothing is opened yet.
   IndexedDbStore({
     required String databaseName,
@@ -296,6 +298,19 @@ class IndexedDbStore
     required String ifMatch,
   }) => _changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
 
+  @override
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) => _changes.stampCellarNames(
+    key,
+    rewrite,
+    ifMatch: ifMatch,
+    durable: durable,
+  );
+
   /// One page of the listing, in key order, from the cursor after [cursor]. The
   /// current store and every old space are read in one read-only transaction,
   /// so an object moved between the two stores while the page is read is met
@@ -326,9 +341,16 @@ class IndexedDbStore
       _transfers.copy(sourceKey, destKey);
 
   @override
-  /// See [ObjectTransfers.move].
   Future<void> move(String sourceKey, String destKey) =>
-      _transfers.move(sourceKey, destKey);
+      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
+
+  @override
+  /// See [ObjectTransfers.move].
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => _transfers.move(sourceKey, destKey, rewrite);
 
   /// See [VolumeRegistry.volumeCreate].
   Future<VolumeRecord> volumeCreate(

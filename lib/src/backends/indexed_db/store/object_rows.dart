@@ -8,6 +8,27 @@ import 'package:cellar/src/format/record_check.dart';
 /// One object's record, parsed from the `objects` store.
 typedef ParsedRecord = IndexedDbObjectRecord;
 
+/// What a rewrite of the metadata threw inside a transaction. A transaction
+/// passes a [StateError] on as it is and turns any other error that is not
+/// cellar's into a `WriteError`, so the thrown one travels in this and comes
+/// out in [thrownByRewrite].
+final class _RewriteFailure extends StateError {
+  _RewriteFailure(this.error, this.stack) : super('the rewrite threw $error');
+
+  final Object error;
+  final StackTrace stack;
+}
+
+/// Runs [body], a change that calls [ObjectRows.rewritten], and throws what the
+/// rewrite threw as the rewrite threw it.
+Future<void> thrownByRewrite(Future<void> Function() body) async {
+  try {
+    await body();
+  } on _RewriteFailure catch (failure) {
+    Error.throwWithStackTrace(failure.error, failure.stack);
+  }
+}
+
 /// One `objects` row: built, parsed, and what a caller sees of it. It touches
 /// no database.
 final class ObjectRows {
@@ -71,6 +92,20 @@ final class ObjectRows {
     final actual = current?.etag;
     if (ifAbsent ? actual == null : actual == ifMatch) return;
     throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
+  }
+
+  /// What [rewrite] answers for the metadata of [record]. It is given a copy,
+  /// so [record] stays what the transaction read. Its caller runs in
+  /// [thrownByRewrite].
+  Map<String, String> rewritten(
+    ParsedRecord record,
+    Map<String, String> Function(Map<String, String> metadata) rewrite,
+  ) {
+    try {
+      return rewrite(Map<String, String>.of(record.metadata));
+    } catch (error, stack) {
+      throw _RewriteFailure(error, stack);
+    }
   }
 
   /// The rev of [record], or null for a row with none.

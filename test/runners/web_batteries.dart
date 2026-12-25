@@ -121,6 +121,7 @@ import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_helpers.dart';
 import '../platform/web/indexed_db_key_locks_battery.dart';
+import '../platform/web/indexed_db_metadata_rewrite_battery.dart';
 import '../platform/web/indexed_db_migrations_battery.dart';
 import '../platform/web/indexed_db_old_page_battery.dart';
 import '../platform/web/indexed_db_old_tab_battery.dart';
@@ -713,6 +714,7 @@ void runWebBatteries() {
   runIndexedDbNoValueBattery();
   runIndexedDbVolumeKeyPathBattery();
   runIndexedDbConditionsBattery();
+  runIndexedDbMetadataRewriteBattery();
   runIndexedDbTwoInstancesBattery();
   runIndexedDbOtherWritersBattery();
   runIndexedDbStorageBattery();
