@@ -25,7 +25,7 @@
 /// If you find yourself wanting to add an optional field "for one
 /// backend," stop and re-read the architecture doc — the answer is
 /// almost always "the backend stores it itself" not "the contract bends."
-class ObjectInfo {
+final class ObjectInfo {
   /// All fields are required except the nullable [contentType].
   ///
   /// A backend states [encrypted] on purpose: `false` unless it is the
@@ -160,23 +160,27 @@ class ObjectInfo {
     agedFrom: agedFrom ?? this.agedFrom,
   );
 
-  /// Identity equality: key + size + contentType + encrypted only.
-  /// [metadata], [lastModified] and [etag] are deliberately excluded — a
-  /// metadata edit or a date refresh describes the SAME object, and
-  /// set/dedup logic relies on that. Compare those fields explicitly when they
-  /// matter.
+  /// Equal when every field is equal, the etag and [metadata] included.
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ObjectInfo &&
-          runtimeType == other.runtimeType &&
           key == other.key &&
           size == other.size &&
+          storedBytes == other.storedBytes &&
           contentType == other.contentType &&
-          encrypted == other.encrypted;
+          lastModified == other.lastModified &&
+          encrypted == other.encrypted &&
+          etag == other.etag &&
+          agedFrom == other.agedFrom &&
+          _sameMetadata(other.metadata);
+
+  bool _sameMetadata(Map<String, String> other) =>
+      metadata.length == other.length &&
+      metadata.entries.every((entry) => other[entry.key] == entry.value);
 
   @override
-  int get hashCode => Object.hash(key, size, contentType, encrypted);
+  int get hashCode => Object.hash(key, size, etag, lastModified);
 
   @override
   String toString() =>

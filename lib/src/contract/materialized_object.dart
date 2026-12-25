@@ -10,6 +10,8 @@
 /// Match it with a `switch` to reach the one that holds a path; [uri] is real
 /// on both.
 ///
+/// Closed: no minor adds a subtype.
+///
 /// The file or URI is local to this device and this session. Do not persist
 /// it, sync it across devices, or keep it after [dispose].
 ///
@@ -84,7 +86,7 @@ final class MaterializedFile extends MaterializedObject {
   final Uri uri;
 }
 
-/// Something only a URI names, with its [dispose]: no file of this device.
+/// A URI; today a `blob:` URL, with its [dispose]: no file of this device.
 /// A Blob URL (`blob:https://app.example.com/uuid`) of a file of the origin
 /// private file system, which a page reads at any size and which uses the
 /// origin's storage until [dispose].

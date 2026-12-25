@@ -141,6 +141,9 @@ abstract interface class StorageBackend {
   /// Returns bytes starting at [start] with the given [length]. For
   /// an encrypted object only the overlapping chunks are decrypted, and a
   /// store that keeps a body in parts reads only the overlapping parts.
+  ///
+  /// A range that runs past the end is cut at the end. A `start` at or past
+  /// the end answers no bytes.
   Future<Uint8List> readRange(
     String key, {
     required int start,

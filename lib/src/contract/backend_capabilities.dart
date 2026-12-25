@@ -17,11 +17,10 @@ import 'package:cellar/src/contract/store_access.dart';
 /// A caller never asks what type a backend is: it reads
 /// `backend.capabilities.volumes` and gets the host, or null.
 ///
-/// Every field is required in the full constructor. A capability added to
-/// cellar later stops every caller of that constructor from compiling until
-/// it decides what to offer, which is what keeps a wrapper from hiding one
-/// by forgetting it. A wrapper builds its value from its inner backend's
-/// and never offers what it cannot deliver.
+/// Every field is required in the full constructor. A capability added after
+/// 2.0.0 is an optional parameter that defaults to not offered. Not offered is
+/// always a correct answer. A wrapper builds its value from its inner
+/// backend's and never offers what it cannot deliver.
 final class BackendCapabilities {
   /// A backend that offers each capability named here, or null for the ones
   /// it does not.

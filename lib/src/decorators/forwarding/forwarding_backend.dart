@@ -19,24 +19,24 @@ import 'package:cellar/src/contract/write_options.dart';
 /// ## Capabilities
 ///
 /// [capabilities] is [BackendCapabilities.none], whatever [inner] offers, but
-/// for `conditions`, `leftovers`, `ageStamps` and `clearer`: a write, a delete
-/// or a metadata change carries its condition to [inner] untouched, and every
+/// for `conditions`, `leftovers` and `storeAccess`: a write, a delete or a
+/// metadata change carries its condition to [inner] untouched, and every
 /// `ObjectInfo` it returns keeps the etag [inner] gave it; the sweep removes
-/// the leftovers of [inner], which this layer does not change; the age stamp
-/// writes on [inner]'s record, which is the object's; and clearing goes to
-/// [inner]'s own clear. A decorator that does not
+/// the leftovers of [inner], which this layer does not change; and the store
+/// is [inner]'s, so its access report is too. A decorator that does not
 /// understand any other capability must not offer it, since it may change
 /// what the capability's caller relies on. Override [capabilities] to pass one
-/// through, building
-/// the value from `inner.capabilities` with the full constructor so that a
-/// capability added to cellar later stops your decorator from compiling until
-/// you decide. A decorator that changes what a condition would see (it hides
+/// through, building the value from `inner.capabilities` with the full
+/// constructor. A capability added after 2.0.0 is an optional parameter that
+/// defaults to not offered. Not offered is always a correct answer. A decorator
+/// that changes what a condition would see (it hides
 /// or renames keys, or rewrites the stored bytes) overrides [capabilities]
 /// with `conditions: false` or handles the conditions itself.
 ///
 /// `keyLocks` is null here even though this layer forwards the keys: a
 /// subclass may rename keys, and a lock of a renamed key would exclude the
-/// wrong object. A subclass that keeps the keys passes `keyLocks` through.
+/// wrong object. A subclass that keeps the keys and the bytes of [inner]
+/// passes `clearer`, `ageStamps` and `keyLocks` through itself.
 ///
 /// Handles are one of those capabilities: `materialize` is no method of
 /// [StorageBackend], so a decorator whose objects keep the keys and bytes of
@@ -69,8 +69,8 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     materializer: null,
     persistence: null,
     leftovers: inner.capabilities.leftovers,
-    ageStamps: inner.capabilities.ageStamps,
-    clearer: inner.capabilities.clearer,
+    ageStamps: null,
+    clearer: null,
     keyLocks: null,
     storeAccess: inner.capabilities.storeAccess,
   );
