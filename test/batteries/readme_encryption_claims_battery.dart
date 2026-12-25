@@ -158,6 +158,59 @@ void runReadmeEncryptionClaimsBattery(
       }
     });
 
+    test('the loop for a changed key finds the objects of the old one, and a '
+        'copy onto itself gives each the new one', () async {
+      final made = await create();
+      const buckets = {'main': BucketConfig()};
+      final old = _key('2026', 1);
+      final now = _key('2027', 2);
+      final before = await made.open(buckets, _under(WrappingKeys.single(old)));
+      final ids = <String, String>{};
+      for (var i = 0; i < 5; i++) {
+        await before.write('p/$i', _bytes(i * 3000), metadata: {'n': '$i'});
+        ids['p/$i'] = (await before.head('p/$i'))!.seal!.sealId;
+      }
+      await before.dispose();
+
+      final ring = await made.open(
+        buckets,
+        _under(WrappingKeys.ring(current: now, retired: [old])),
+      );
+      await ring.write('new', _bytes(10));
+      Future<int> rewrap() async {
+        var found = 0;
+        await for (final object in ring.walk('', withInfo: true)) {
+          if (object.info?.seal?.wrappingKeyId == '2026') {
+            await ring.copy(object.key, object.key);
+            found++;
+          }
+        }
+        return found;
+      }
+
+      // A move onto the same key leaves the old key in place.
+      await ring.move('p/0', 'p/0');
+      expect((await ring.head('p/0'))!.seal!.wrappingKeyId, '2026');
+      expect(await rewrap(), 5);
+      expect(await rewrap(), 0);
+      await ring.dispose();
+
+      final after = await made.open(buckets, _under(WrappingKeys.single(now)));
+      addTearDown(after.dispose);
+      for (var i = 0; i < 5; i++) {
+        expect(await after.read('p/$i'), _bytes(i * 3000));
+        final info = (await after.head('p/$i'))!;
+        expect(info.metadata, {'n': '$i'});
+        expect(
+          info.seal!.sealId,
+          ids['p/$i'],
+          reason: 'the content is the same',
+        );
+      }
+      await after.write('p/1', _bytes(3000));
+      expect((await after.head('p/1'))!.seal!.sealId, isNot(ids['p/1']));
+    });
+
     test(
       'an encrypted object whose record is lost reads as its encrypted bytes '
       'in a byDefault bucket, and is refused in a required one',
@@ -269,6 +322,73 @@ void runReadmeEncryptionLayerClaims() {
       final marks = base64Decode(record['current']! as String);
       expect(marks.any((byte) => byte != 0), isTrue);
     });
+  });
+
+  test('the guide seals what 1.0.0 and a plain time left, and then finds '
+      'nothing that needs the old reader', () async {
+    final store = InMemoryBackend();
+    await plantLegacy(store, 'old', _bytes(300));
+    await store.write(
+      'plain',
+      _bytes(300),
+      const WriteOptions(contentType: 'a/b', metadata: {'title': 'x'}),
+    );
+    final cellar = Cellar.withBackends(
+      {'main': store},
+      defaultBucket: 'main',
+      encryption: testEncryption(legacy: testLegacy()),
+      encryptionModes: const {'main': EncryptionMode.byDefault},
+    );
+    await cellar.open();
+    await cellar.write('new', _bytes(300));
+
+    Future<int> left() async {
+      var left = 0;
+      await for (final object in cellar.walk('', withInfo: true)) {
+        final info = object.info;
+        if (info == null || !info.encrypted || info.seal == null) left++;
+      }
+      return left;
+    }
+
+    expect(await left(), 2);
+    final old = (await cellar.head('old'))!;
+    expect((old.encrypted, old.seal), (true, null));
+    await for (final object in cellar.walk('', withInfo: true)) {
+      final info = object.info;
+      if (info == null) continue;
+      if (info.encrypted) {
+        await cellar.replaceMetadata(
+          info.key,
+          contentType: info.contentType,
+          metadata: info.metadata,
+          ifMatch: info.etag,
+        );
+      } else {
+        await cellar.writeStream(
+          info.key,
+          cellar.readStream(info.key),
+          contentType: info.contentType,
+          metadata: info.metadata,
+          ifMatch: info.etag,
+        );
+      }
+    }
+    expect(await left(), 0);
+    await cellar.dispose();
+
+    final strict = Cellar.withBackends(
+      {'main': store},
+      defaultBucket: 'main',
+      encryption: testEncryption(),
+    );
+    addTearDown(strict.dispose);
+    await strict.open();
+    for (final key in ['old', 'plain', 'new']) {
+      expect(await strict.read(key), _bytes(300), reason: key);
+    }
+    final plain = (await strict.head('plain'))!;
+    expect((plain.contentType, plain.metadata['title']), ('a/b', 'x'));
   });
 
   test('README: a record without its seal entry is a plain object of the '
