@@ -444,11 +444,7 @@ void runScopeBattery() {
 
       test('refuses a name cellar keeps, and changes nothing', () async {
         await expectLater(
-          scope.patchMetadata('a', set: {'encrypted': '1'}, remove: ['drop']),
-          throwsA(isA<ArgumentError>()),
-        );
-        await expectLater(
-          scope.patchMetadata('a', set: {'cellar.x': '1'}),
+          scope.patchMetadata('a', set: {'cellar.x': '1'}, remove: ['drop']),
           throwsA(isA<ArgumentError>()),
         );
         expect((await scope.head('a'))!.metadata, {
@@ -457,6 +453,22 @@ void runScopeBattery() {
           'change': '3',
         });
       });
+
+      test(
+        'takes the bare encrypted name as the caller\'s, and keeps it',
+        () async {
+          await scope.patchMetadata(
+            'a',
+            set: {'encrypted': '1'},
+            remove: ['drop'],
+          );
+          expect((await scope.head('a'))!.metadata, {
+            'keep': '1',
+            'change': '3',
+            'encrypted': '1',
+          });
+        },
+      );
     });
 
     group('utilities', () {
