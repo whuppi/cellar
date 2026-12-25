@@ -6,6 +6,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cellar/src/format/binary_layout.dart';
+import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
+    show fileSystemClockLayout2_0;
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
@@ -21,16 +24,20 @@ String _clockPath(String bucket) => '$bucket/.cellar/clock';
 /// significant first.
 Future<int> _epochOf(String bucket) async {
   final bytes = await File(_clockPath(bucket)).readAsBytes();
-  return ByteData.sublistView(bytes, 0, 8).getUint64(0, Endian.little);
+  return decodeLayout(fileSystemClockLayout2_0, bytes)['epoch']!;
 }
 
 /// Writes [epoch] into the first eight bytes of the clock file of [bucket],
 /// as a newer build does when it changes the mark.
 Future<void> _raiseEpoch(String bucket, int epoch) async {
   final file = File(_clockPath(bucket));
-  final bytes = await file.readAsBytes();
-  ByteData.sublistView(bytes, 0, 8).setUint64(0, epoch, Endian.little);
-  await file.writeAsBytes(bytes);
+  final fields = decodeLayout(
+    fileSystemClockLayout2_0,
+    await file.readAsBytes(),
+  );
+  await file.writeAsBytes(
+    encodeLayout(fileSystemClockLayout2_0, {...fields, 'epoch': epoch}),
+  );
 }
 
 /// Rewrites the mark of [bucket] with [extra] fields added.
