@@ -5,6 +5,7 @@ import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_state.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 
 /// The saved record of each bucket: loaded once, saved a while after a change.
 final class BucketRecords {
@@ -65,6 +66,11 @@ final class BucketRecords {
   Future<void> load(BucketLedger bucket) async {
     try {
       final bytes = await bucket.scope.readState();
+      if (bytes != null && BucketState.isNewer(bytes)) {
+        bucket.newerRecord = true;
+        bucket.recordLoaded = true;
+        return;
+      }
       final state = bytes == null ? null : BucketState.parse(bytes);
       if (state != null) {
         final marks = bucket.marks;
@@ -83,18 +89,23 @@ final class BucketRecords {
       // A held store is the open's to end, not a failed read to report.
       if (error is StoreHeldError) Error.throwWithStackTrace(error, stack);
       bucket.recordLoaded = error is CorruptedObjectError;
-      onEvictionError?.call(bucket.name, null, error);
+      tell(() => onEvictionError?.call(bucket.name, null, error));
     }
   }
 
   /// Saves the bucket's record as the bucket's own exclusive job, when it
   /// changed. A failure goes to [onEvictionError] and leaves the record
-  /// changed: the next change asks again.
+  /// changed: the next change asks again. A record of a higher version is
+  /// never written.
   Future<void> save(BucketLedger bucket) async {
     if (!bucket.dirty) return;
     try {
       await _exclusive(bucket, () async {
         if (!bucket.recordLoaded) await load(bucket);
+        if (bucket.newerRecord) {
+          bucket.dirty = false;
+          return;
+        }
         if (!bucket.recordLoaded || !bucket.dirty) return;
         bucket.saving = true;
         bucket.dirty = false;
@@ -108,7 +119,7 @@ final class BucketRecords {
         }
       });
     } catch (error) {
-      onEvictionError?.call(bucket.name, null, error);
+      tell(() => onEvictionError?.call(bucket.name, null, error));
       return;
     }
     if (bucket.dirty) changed(bucket);

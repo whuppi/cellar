@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cellar/src/contract/list_page.dart';
+import 'package:meta/meta.dart';
 
 /// Why the lifecycle runner deleted an object.
 enum EvictionReason {
@@ -21,6 +22,8 @@ enum EvictionReason {
 enum EvictionOrder {
   /// The oldest written object goes first, read or not. An image shown every
   /// day goes before one fetched once yesterday, once it was written first.
+  /// Among objects of equal age no order is promised. An object's age counts
+  /// from the moment its write was called, not from its commit.
   oldestFirst,
 
   /// An object the application read recently stays; among the others the
@@ -75,7 +78,11 @@ enum EvictionOrder {
 /// ```
 ///
 /// For custom rules, use the base constructor directly.
-class Lifecycle {
+///
+/// An object the system refuses to delete is skipped for that pass and
+/// reported through `onEvictionError`; a newer object may go in its place,
+/// since the size limit is the promise and the order is best effort.
+final class Lifecycle {
   /// A policy with no [maxBytes], [maxAge], or [clearOnOpen] has no rules
   /// and never evicts.
   ///
@@ -218,7 +225,8 @@ class Lifecycle {
   /// walks the bucket corrects the size.
   final EvictionOrder order;
 
-  /// Items older than this (by `ObjectInfo.lastModified`) are evicted.
+  /// Items older than this (by the object's age stamp, `ObjectInfo.agedFrom`;
+  /// by `ObjectInfo.lastModified` for an object that has none) are evicted.
   /// Null means no age cap.
   final Duration? maxAge;
 
@@ -257,12 +265,13 @@ class Lifecycle {
 
   /// Called once for each object the runner deleted, after the delete, with
   /// the bucket's name and the key the caller wrote. A callback that throws
-  /// is reported through `Cellar.onEvictionError` with the object's key and
-  /// does not stop the pass.
+  /// is handed to the zone's uncaught-error handler, once; it does not stop
+  /// the pass.
   final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
   onEvicted;
 
   /// True if any rule is configured. Used internally to skip the runner
   /// for buckets with no policy.
+  @internal
   bool get hasRules => maxBytes != null || maxAge != null || clearOnOpen;
 }
