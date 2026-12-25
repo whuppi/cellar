@@ -2,11 +2,13 @@
 /// test/fixtures/cut_1_0_0. Run through make_states.sh, which builds it over the
 /// released package.
 ///
-/// usage: states <root> <act> [kill|full]
+/// usage: states <root> <act> [kill|full|killSecond]
 ///
 /// With `kill` the process ends where 1.0.0 is about to write the metadata file
 /// of the key `secret`; with `full` that write meets a full disk. The body is on
-/// the disk by then: 1.0.0 stores it first.
+/// the disk by then: 1.0.0 stores it first. With `killSecond` the first write of
+/// that file lands and the process ends at the second: a streamed encrypted
+/// write stores the file once without the size and once with it.
 library;
 
 import 'dart:convert';
@@ -14,6 +16,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart'
+    show EncryptedBackend, FileSystemBackend;
 
 import 'api_1/encryptor.dart';
 
@@ -90,11 +94,15 @@ final class _HeaderAlone implements FileEncryptor {
 
 /// The metadata file 1.0.0 is about to write.
 final class _CutFile implements File {
-  _CutFile(this.path, this.how);
+  _CutFile(this._real, this.how);
+
+  final File _real;
+  final String how;
+
+  static bool _wroteOnce = false;
 
   @override
-  final String path;
-  final String how;
+  String get path => _real.path;
 
   @override
   Directory get parent => Directory(path.substring(0, path.lastIndexOf('/')));
@@ -106,7 +114,11 @@ final class _CutFile implements File {
     Encoding encoding = utf8,
     bool flush = false,
   }) async {
-    if (how == 'kill') {
+    if (how == 'killSecond' && !_wroteOnce) {
+      _wroteOnce = true;
+      return _real.writeAsString(contents, flush: flush);
+    }
+    if (how != 'full') {
       stdout.writeln('killed before ${Uri.file(path).pathSegments.last}');
       await stdout.flush();
       exit(0);
@@ -129,15 +141,76 @@ base class _Cuts extends IOOverrides {
 
   @override
   File createFile(String path) => path.endsWith('/secret.meta.json')
-      ? _CutFile(path, how)
+      ? _CutFile(super.createFile(path), how)
       : super.createFile(path);
 }
 
 Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
 
+/// Copies and moves encrypted objects of `main` into `other`, where 1.0.0 stores
+/// them unencrypted.
+Future<void> _transfer(Cellar cellar) async {
+  for (final key in ['copied', 'moved']) {
+    await cellar.write(
+      key,
+      _bytes('the secret text'),
+      encrypt: true,
+      contentType: 'a/b',
+      metadata: {'m': '1'},
+    );
+  }
+  await cellar.copyAcrossPartitions(
+    fromPartition: 'main',
+    fromKey: 'copied',
+    toPartition: 'other',
+    toKey: 'copied',
+  );
+  await cellar.moveAcrossPartitions(
+    fromPartition: 'main',
+    fromKey: 'moved',
+    toPartition: 'other',
+    toKey: 'moved',
+  );
+  for (final key in ['copied', 'moved']) {
+    final read = utf8.decode(await cellar.read(key, partition: 'other'));
+    final info = await cellar.head(key, partition: 'other');
+    print('$key: 1.0.0 reads "$read", ${info!.metadata}');
+  }
+  await cellar.close();
+}
+
 Future<void> main(List<String> args) async {
   final root = args[0];
   final act = args[1];
+  final encryption = CellarEncryption(
+    encryptor: const TestFileEncryptorV1(),
+    keyResolver: _OneKey(),
+    encryptByDefault: false,
+  );
+  if (act == 'transferDefaultOff') {
+    final cellar = Cellar(
+      name: 'app',
+      roots: StorageRoots(support: '$root/p', cache: '$root/c'),
+      partitions: const {'main': PartitionConfig(), 'other': PartitionConfig()},
+      defaultPartition: 'main',
+      encryption: encryption,
+    );
+    await cellar.open();
+    return _transfer(cellar);
+  }
+  if (act == 'transferNoLayer') {
+    final cellar = Cellar.withBackends({
+      'main': EncryptedBackend(
+        inner: FileSystemBackend('$root/p/app/main'),
+        encryptor: encryption.encryptor,
+        keyResolver: encryption.keyResolver,
+      ),
+      'other': FileSystemBackend('$root/p/app/other'),
+    }, defaultPartition: 'main');
+    await cellar.open();
+    return _transfer(cellar);
+  }
+
   Future<void> run() async {
     final cellar = Cellar(
       name: 'app',
@@ -145,7 +218,7 @@ Future<void> main(List<String> args) async {
       partitions: const {'main': PartitionConfig()},
       defaultPartition: 'main',
       encryption: CellarEncryption(
-        encryptor: act == 'headerAlone'
+        encryptor: act.endsWith('eaderAlone')
             ? _HeaderAlone()
             : const TestFileEncryptorV1(),
         keyResolver: _OneKey(),
@@ -202,9 +275,15 @@ Future<void> main(List<String> args) async {
       case 'headerAlone':
         await cellar.write('empty', Uint8List(0));
         await cellar.writeStream('empty_stream', const Stream.empty());
+      case 'emptyStream' || 'emptyStreamHeaderAlone':
+        await cellar.writeStream('secret', const Stream.empty());
       case 'read':
-        print('read: "${utf8.decode(await cellar.read('secret'))}"');
-        await cellar.head('secret');
+        try {
+          print('read: "${utf8.decode(await cellar.read('secret'))}"');
+          await cellar.head('secret');
+        } on StorageError catch (error) {
+          print('read threw $error');
+        }
       default:
         throw ArgumentError.value(act, 'act');
     }

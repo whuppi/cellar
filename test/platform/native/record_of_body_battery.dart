@@ -243,6 +243,99 @@ void registerRecordOfBodyTests() {
       }
     });
 
+    for (final state in ['emptyStream', 'emptyStreamHeaderAlone']) {
+      test('a streamed write of no bytes that ended before its size was stored '
+          'is empty ($state)', () async {
+        // 1.0.0 stored the ciphertext with the name `encrypted` alone, then the
+        // metadata again with the size.
+        final folder = laid(state);
+        final at = await openedAt(folder);
+
+        expect(await at.cellar.read('secret'), isEmpty);
+        expect(await at.cellar.readStream('secret').toList(), isEmpty);
+        expect(
+          await at.cellar.readRange('secret', start: 0, length: 4),
+          isEmpty,
+        );
+        final info = (await at.cellar.head('secret'))!;
+        expect(info.encrypted, isTrue);
+        expect(info.size, 0);
+        expect((await at.cellar.list('')).single.size, 0);
+        await at.cellar.move('secret', 'moved');
+        expect(await at.cellar.read('moved'), isEmpty);
+        expect((await at.cellar.head('moved'))!.size, 0);
+        expect(stale(at.notices), isEmpty);
+      });
+    }
+
+    test('a header and nothing more under a record that names other bytes is '
+        'damage', () async {
+      final folder = laid('emptyStreamHeaderAlone');
+      File('$folder/secret.meta.json').writeAsStringSync(
+        '{"contentType":null,'
+        '"metadata":{"encrypted":"true","originalSize":"15"}}',
+      );
+      final at = await openedAt(folder);
+      final corrupt = throwsA(isA<CorruptedObjectError>());
+
+      await expectLater(at.cellar.read('secret'), corrupt);
+      await expectLater(at.cellar.readStream('secret').toList(), corrupt);
+      await expectLater(at.cellar.head('secret'), corrupt);
+    });
+
+    for (final state in ['transferDefaultOff', 'transferNoLayer']) {
+      test('an encrypted object that 1.0.0 copied or moved to where it is '
+          'stored plain reads as plain ($state)', () async {
+        final at = await openedAt(laid(state));
+        for (final key in ['copied', 'moved']) {
+          expect(await at.cellar.read(key), _secret);
+          expect(
+            await at.cellar.readRange(key, start: 4, length: 6),
+            _bytes('secret'),
+          );
+          final info = (await at.cellar.head(key))!;
+          expect(info.encrypted, isFalse);
+          expect(info.size, _secret.length);
+          expect(info.contentType, 'a/b');
+          expect(info.metadata, {'m': '1'});
+          await at.cellar.copy(key, '$key-2');
+          await at.cellar.move(key, '$key-3');
+          for (final next in ['$key-2', '$key-3']) {
+            expect(await at.cellar.read(next), _secret);
+            expect((await at.cellar.head(next))!.encrypted, isFalse);
+            expect((await at.cellar.head(next))!.metadata, {'m': '1'});
+          }
+        }
+        expect(
+          (await at.cellar.list('')).map((info) => info.encrypted),
+          everyElement(isFalse),
+        );
+        // The record is the object's own: its size is the body's. Nothing is
+        // wrong with its content type and metadata, so nothing is told.
+        expect(stale(at.notices), isEmpty);
+      });
+    }
+
+    test('many objects that 1.0.0 stored plain tell nothing, and many under an '
+        'earlier record tell once', () async {
+      final folder = laid('transferDefaultOff');
+      final record = File('$folder/copied.meta.json').readAsStringSync();
+      for (var i = 0; i < 300; i++) {
+        File('$folder/k$i').writeAsBytesSync(_secret);
+        File('$folder/k$i.meta.json').writeAsStringSync(record);
+      }
+      final at = await openedAt(folder);
+      await at.cellar.list('');
+      expect(stale(at.notices), isEmpty);
+
+      for (var i = 0; i < 300; i++) {
+        File('$folder/k$i').writeAsBytesSync(_bytes('plain now'));
+      }
+      await at.cellar.list('');
+      await at.cellar.read('k1');
+      expect(stale(at.notices), hasLength(1));
+    });
+
     test('an encrypted object that 1.0.0 writes into a store of this build is '
         'decrypted', () async {
       final at = await openedAt(laid('later'));

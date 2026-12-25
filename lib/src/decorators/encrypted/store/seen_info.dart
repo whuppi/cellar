@@ -6,6 +6,8 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
+    show isBareEncrypted;
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart';
 import 'package:cellar/src/format/record_check.dart' show buildRecord;
@@ -95,7 +97,13 @@ final class SeenInfo {
     if (!encrypted && info.namesAnotherBody && isEncrypted(info)) {
       return info.copyWith(recordStands: true);
     }
+    final named = namedOriginalSize(info.metadata, 1);
+    // A plain body of exactly the size the record names for the plaintext is
+    // the record's own object: an earlier build stored it plain when it copied
+    // or moved it, and kept the names. Its other metadata is right.
+    final storedPlain = !encrypted && named == '${info.size}';
     if (encrypted != said &&
+        !storedPlain &&
         (info.contentType != null || info.metadata.isNotEmpty)) {
       info.tellStale?.call();
     }
@@ -110,12 +118,11 @@ final class SeenInfo {
         recordStands: standsInStore,
       );
     }
-    final named = namedOriginalSize(info.metadata, 1);
     final size = _geometryOf(
       info.key,
       first,
       storedSize: info.size,
-      namesEmpty: _namedSizeOf(info, 1, strict: false) == 0,
+      namesEmpty: _namesEmpty(info, 1),
     ).originalSize;
     return info.copyWith(
       metadata: {...caller, metaEncrypted: 'true', metaOriginalSize: '$size'},
@@ -135,7 +142,16 @@ final class SeenInfo {
   /// Whether the metadata of the encrypted object [info] names a plaintext of
   /// no bytes. Only such an object may end at its header: with no size named, a
   /// header alone is a ciphertext that was cut.
-  bool namesEmpty(ObjectInfo info) => _namedSize(info, strict: false) == 0;
+  bool namesEmpty(ObjectInfo info) => _namesEmpty(info, _storeBorn());
+
+  /// [namesEmpty] in a store born at [storeBorn]. The bare name with no size is
+  /// the first of the two commits an earlier build made of a streamed object:
+  /// its ciphertext is whole, so a header alone there is an empty object.
+  bool _namesEmpty(ObjectInfo info, int storeBorn) =>
+      _namedSizeOf(info, storeBorn, strict: false) == 0 ||
+      isBareEncrypted(info.metadata, storeBorn) &&
+          namedOriginalSize(info.metadata, storeBorn) == null &&
+          info.metadata[metaEncryptionChunkSize] == null;
 
   /// The information of the version [listed] describes, its plaintext size read
   /// from the header. Both inner heads must name that version around the read,

@@ -53,6 +53,16 @@ printf '{"contentType":nu' > "$stores/looked/p/app/main/secret.meta.json"
 reads looked
 ./states "$stores/whole" whole
 ./states "$stores/headerAlone" headerAlone
+# A streamed write of no bytes, cut between its two metadata commits.
+for act in emptyStream emptyStreamHeaderAlone; do
+  ./states "$stores/$act" "$act" killSecond
+  reads "$act"
+done
+# Encrypted objects copied and moved into a partition that stores them plain:
+# the state is the partition `other`.
+for act in transferDefaultOff transferNoLayer; do
+  ./states "$stores/$act" "$act"
+done
 # An encrypted object that 1.0.0 writes into a store of today's code.
 (cd "$repo" && "$dart" run tool/compat/cut_1_0_0/new_store.dart "$stores/later")
 ./states "$stores/later" write

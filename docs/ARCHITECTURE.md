@@ -872,7 +872,15 @@ ciphertext. That is a `CorruptedObjectError`.
   that writes afterwards makes such objects again.
 - **`onNotice` hears once per backend** when such a record says one thing about
   encryption and the bytes another: it is an earlier object's, and so may its
-  content type and metadata be.
+  content type and metadata be. It hears nothing of a plain body of exactly the
+  size the record names for the plaintext: 1.0.0 stored a copy or a move of an
+  encrypted object plain where the destination did not encrypt, and kept the
+  names, so the rest of that record is right.
+- **A header and nothing more** is an empty object when the record names a
+  plaintext of no bytes, or when it is a 1.0.0 record with the bare `encrypted`
+  and no size: 1.0.0 stored a streamed object's ciphertext first and its size in
+  a second commit. With no record, a damaged one or another size it is a cut
+  ciphertext, a `CorruptedObjectError`.
 
 **The writer** (`write`, `writeStream`, `copy`) fills
 and flushes a body temp, then commits a sidecar describing both outcomes

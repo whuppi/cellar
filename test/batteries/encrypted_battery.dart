@@ -871,7 +871,7 @@ void runEncryptedBattery() {
     }
   });
 
-  group('two known limits of an encryptor that does not frame an empty object', () {
+  group('an encryptor that does not frame an empty object', () {
     test(
       'a read that an empty object overtakes says corrupt once, and the next '
       'read is empty',
@@ -905,7 +905,7 @@ void runEncryptedBattery() {
     );
 
     test('a 1.0.0 streamed write of no bytes that ended before its size was '
-        'stored reads as corrupt', () async {
+        'stored is empty', () async {
       // 1.0.0 stored a streamed object in two commits: the ciphertext with the
       // name `encrypted` alone, then the metadata again with the size. A crash
       // between the two leaves the first, and 1.0.0 read it as empty.
@@ -926,13 +926,20 @@ void runEncryptedBattery() {
           encryptor: encryptor,
           keyResolver: const FixedKeyResolver('k'),
         );
-        if (framesEmpty) {
-          expect(await enc.read('k'), isEmpty);
-          expect((await enc.head('k'))!.size, 0);
-        } else {
-          final corrupt = throwsA(isA<CorruptedObjectError>());
-          await expectLater(enc.read('k'), corrupt);
-          await expectLater(enc.head('k'), corrupt);
+        expect(await enc.read('k'), isEmpty);
+        expect(await enc.readStream('k').toList(), isEmpty);
+        expect((await enc.head('k'))!.size, 0);
+        if (!framesEmpty) {
+          // The same bytes under a record that names a size are a ciphertext
+          // that was cut.
+          await inner.replaceMetadata(
+            'k',
+            metadata: {'encrypted': 'true', 'originalSize': '15'},
+          );
+          await expectLater(
+            enc.read('k'),
+            throwsA(isA<CorruptedObjectError>()),
+          );
         }
       }
     });
