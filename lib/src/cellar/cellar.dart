@@ -231,8 +231,9 @@ final class Cellar {
   /// never the device's clock. When the source cannot answer, objects go on
   /// ageing from its last answer plus the time that has passed since then.
   /// Before the first answer of a run, the last answer that an earlier run
-  /// saved counts, and with none saved nothing is deleted by age. A size limit
-  /// holds in every case. The dates of your
+  /// saved counts, and with none saved nothing is deleted by age. An object
+  /// written before the first answer of a run starts to age at the first look
+  /// that hears an answer. A size limit holds in every case. The dates of your
   /// objects, the timers and the order of size eviction stay as they are.
   ///
   /// It protects against a clock that is wrong at a write and at a look: an
