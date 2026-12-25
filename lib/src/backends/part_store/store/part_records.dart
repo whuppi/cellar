@@ -10,6 +10,8 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
+    show encryptedObjectMetadata2_0;
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreObjectRecord1_0;
 import 'package:cellar/src/foundation/clock.dart';
@@ -17,6 +19,8 @@ import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show metaSeal, metaSealLongestValue;
 import 'package:cellar/src/rules/write_conditions.dart';
 
 const String _fVersion = 'v';
@@ -47,6 +51,13 @@ const String fShared = 'shared';
 /// that has taken a full record can never give it more room, so this number can
 /// never be raised.
 const int partRecordHeadroom = 256;
+
+/// The pattern of the seal entry; its one group is the run table.
+final RegExp _sealEntry = RegExp(
+  encryptedObjectMetadata2_0.fields
+      .firstWhere((field) => field.name == metaSeal)
+      .pattern!,
+);
 
 final RegExp _crcText = RegExp(r'^[0-9a-f]{8}$');
 
@@ -322,6 +333,13 @@ final class PartRecords {
   /// age stamp, the mark of a shared generation and a checksum, whatever this
   /// instance writes itself, and [partRecordHeadroom] for a later version. So
   /// an object the store takes can always be stamped, copied and moved.
+  ///
+  /// The encryption layer's seal entry is counted at its longest, since a later
+  /// move or change of the wrapping key can write a longer one: 244 characters,
+  /// or, with a run table, the table as it is and the grant at 166 characters.
+  /// Text that does not match the entry's pattern counts as the longer of its
+  /// real length and 244, and the store refuses nothing on shape, since judging
+  /// an entry is the layer's job.
   void checkProjectedRecord(
     String key,
     String? contentType,
@@ -336,7 +354,7 @@ final class PartRecords {
         _fPartSize: 999999999999999,
         _fSize: 999999999999999,
         fContentType: contentType,
-        fMetadata: metadata,
+        fMetadata: _withLongestSeal(metadata),
         _fWrittenAt: 999999999999999,
         // Sixteen digits, and the largest whole number a browser keeps.
         fAgedFrom: 9007199254740991,
@@ -352,6 +370,18 @@ final class PartRecords {
           'the record for this metadata needs room for $needed bytes, '
           'above the store limit of ${_store.maxValueBytes} bytes',
     );
+  }
+
+  /// [metadata] with the seal entry, when it has one, filled up to its longest.
+  static Map<String, String> _withLongestSeal(Map<String, String> metadata) {
+    final entry = metadata[metaSeal];
+    if (entry == null) return metadata;
+    final runs = _sealEntry.firstMatch(entry)?.group(1) ?? '';
+    final rest = entry.substring(0, entry.length - runs.length);
+    return {
+      ...metadata,
+      metaSeal: '${rest.padRight(metaSealLongestValue, '0')}$runs',
+    };
   }
 
   /// What a caller sees of [rec].
