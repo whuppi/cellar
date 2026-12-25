@@ -6,9 +6,7 @@ import 'package:cellar/cellar.dart';
 
 import 'package:cellar/src/testing/kit/expect.dart';
 
-/// The reading of one key: its etag, its bytes and what a read shows, and the
-/// announcements of a Cellar, shared by the conditions laws.
-/// The metadata the conditions checks write with.
+/// The content type and the metadata the conditions checks write with.
 const conditionsMeta = WriteOptions(
   contentType: 'text/a',
   metadata: {'k': 'v'},

@@ -22,7 +22,7 @@ final class ListPage {
 }
 
 /// Throws [ArgumentError] when [limit] cannot be a page size. Every backend
-/// calls it first, so a bad limit is refused the same way everywhere.
+/// calls it before it lists, so a bad limit is refused the same way everywhere.
 void validatePageLimit(int limit) {
   if (limit < 1) {
     throw ArgumentError.value(limit, 'limit', 'must be at least 1');
@@ -202,7 +202,8 @@ final class ObjectEntry {
   /// [info] gives the plaintext size.
   final int storedBytes;
 
-  /// When the object last changed (UTC).
+  /// The object's `ObjectInfo.lastModified` (UTC): when its bytes were written.
+  /// A change of its metadata does not move it.
   final DateTime lastModified;
 
   /// What `head` answers for this object, produced in the same pass as the

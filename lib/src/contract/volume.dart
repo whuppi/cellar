@@ -9,9 +9,11 @@
 /// engine what the engine needs to open it. Cellar never reads or writes
 /// what the engine keeps in it.
 ///
-/// A volume is not an object. No object operation, listing, count, lifecycle
-/// pass or stored-bytes total reaches one, and a volume and an object may
-/// have the same key: they are two spaces.
+/// A volume is not an object. No operation on one object, listing, count,
+/// lifecycle pass or stored-bytes total reaches one, and a volume and an object
+/// may have the same key: they are two spaces. The calls of a `Cellar` that
+/// copy or move a prefix or a bucket take its volumes with them, and a clear
+/// of the bucket deletes them.
 ///
 /// Each time a volume comes into being it gets a new incarnation: a new path or
 /// a new database name. A delete ends the incarnation, and a later `create`

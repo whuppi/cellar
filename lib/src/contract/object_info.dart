@@ -87,7 +87,8 @@ final class ObjectInfo {
   /// It is the store's date for the object, for display and for the caller's
   /// own use, and never a fact cellar vouches for: a store keeps it as the
   /// device's clock read it at the write, so it is only as right as that
-  /// clock. Age deletions count from [agedFrom], never from this.
+  /// clock. Age deletions count from [agedFrom] where the object has one, and
+  /// from this date only as [agedFrom] says.
   ///
   /// Per-backend source:
   ///   - Local: filesystem `stat.modified`
@@ -102,11 +103,12 @@ final class ObjectInfo {
   /// store keeps no stamp for it: an object a backend wrote without one (a
   /// body with no stamp, or one another program wrote) or one whose backend
   /// offers no `AgeStamper`. An object with no stamp is aged from
-  /// [lastModified].
+  /// [lastModified]. A cellar with a `trustedNow` source never uses that date:
+  /// a pass gives the object a stamp first and ages it from there.
   ///
-  /// It is cellar's own age stamp, written when the object is written and,
-  /// for an object without one, at a pass that can vouch for the time; it is
-  /// never a date to show a caller. A backend stores it beside the object —
+  /// It is cellar's own age stamp, written when a `Cellar` writes the object
+  /// and, for an object without one, at a pass that can vouch for the time; it
+  /// is never a date to show a caller. A backend stores it beside the object —
   /// in the filesystem's sidecar, in the record of IndexedDB or of a
   /// part store — and writes it with `AgeStamper.stamp` without changing the
   /// object's etag or [lastModified].
@@ -127,10 +129,9 @@ final class ObjectInfo {
   /// parse or order it. Null from a backend that keeps no etags (its
   /// `capabilities.conditions` is false).
   ///
-  /// One case repeats an etag, and it is correct: an object that has no
-  /// metadata, given metadata and then cleared of it, has the etag it had
-  /// at first, and it is the same object as at first (same bytes, no
-  /// metadata). Equal etags mean an equal object.
+  /// An earlier etag does not come back: an object that is given metadata and
+  /// then has it taken away looks as it did at first, and has a new etag. Equal
+  /// etags mean an equal object.
   ///
   /// A change made while the object is being read can give an etag older
   /// than the content read with it, never a newer one: a write that uses it

@@ -32,7 +32,10 @@
 /// contract answers `BackendCapabilities.none()` from `capabilities`.
 ///
 /// To wrap a backend, extend `ForwardingBackend` and override what you
-/// change. It offers no capability until you pass one through.
+/// change. It passes on `conditions`, `leftovers` and `storeAccess`, and
+/// offers no other capability until you pass one through. A wrapper that
+/// keeps the keys and the bytes can pass on `clearer`, `ageStamps` and
+/// `keyLocks` too.
 library;
 
 // The contract every backend implements, plus the types its signatures
@@ -119,8 +122,9 @@ export 'src/backends/part_store/part_store_backend.dart' show PartStoreBackend;
 export 'src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show ChunkedBackendUpgrade;
 
-// The base for a decorator of your own: forwards the whole contract and
-// offers no capability until you pass one through.
+// The base for a decorator of your own: forwards the whole contract, with
+// `conditions`, `leftovers` and `storeAccess`, and offers no other capability
+// until you pass one through.
 export 'src/decorators/forwarding/forwarding_backend.dart'
     show ForwardingBackend;
 

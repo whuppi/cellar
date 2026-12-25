@@ -9,8 +9,9 @@
 ///   documentation says so.
 /// - A commit of this instance, whether it succeeds or fails and however many
 ///   are in flight, never moves [mark].
-/// - A commit that is not an object's (the record the lifecycle runner keeps
-///   beside its objects) is not counted.
+/// - A commit of the record the lifecycle runner keeps beside its objects is
+///   not counted. A change of a volume is counted on the filesystem and on
+///   IndexedDB, although no listing shows it: it is a false alarm.
 abstract interface class OtherWriters {
   /// A number that is different from an earlier answer when an instance other
   /// than this one has committed a change since that answer. Compare two

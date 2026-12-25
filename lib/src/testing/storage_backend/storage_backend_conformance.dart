@@ -23,10 +23,10 @@ import 'package:cellar/src/testing/storage_backend/write_atomicity_law.dart';
 
 /// The [StorageBackend] contract, as an executable specification.
 ///
-/// Every backend cellar ships — Local, IndexedDb, Chunked, Encrypted, plus
-/// any custom [StorageBackend] — must pass this suite identically. That
-/// uniformity is the entire point of the interface: `on ObjectNotFoundError`,
-/// prefix listing, metadata round-trips, and range reads must mean the same
+/// Every backend cellar ships — the filesystem, IndexedDB, the part store and
+/// the encryption layer over each — and any custom [StorageBackend] must pass
+/// this suite identically. That uniformity is the entire point of the
+/// interface: `on ObjectNotFoundError`, prefix listing, metadata round-trips, and range reads must mean the same
 /// thing on every substrate. Divergence is a bug in the backend, not a reason
 /// to loosen the contract.
 ///
@@ -43,7 +43,7 @@ final class StorageBackendConformance {
   /// A fresh, empty backend for each check.
   final FutureOr<StorageBackend> Function() create;
 
-  /// How long one check may run before it fails naming itself, at a desk.
+  /// How long one check may run before it fails, at a desk.
   final Duration checkBound;
 
   /// Multiplies [checkBound], for a machine slower than a desk.
@@ -67,8 +67,8 @@ final class StorageBackendConformance {
       reportOf('StorageBackend conformance', checks);
 }
 
-/// The tag of the one check about a platform handle, which only a backend
-/// that hands one out must pass.
+/// The tag of the checks about a platform handle, which only a backend that
+/// hands one out must pass.
 const String materializeTag = 'materialize';
 
 /// Declares every check of the contract on [s], law by law, in the order the

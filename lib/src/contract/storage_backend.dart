@@ -20,8 +20,8 @@ import 'package:cellar/src/contract/write_options.dart';
 /// (`\ : * ? " < > |`). See `validateKey` for the full rules.
 ///
 /// Stream-first: [readStream] and [writeStream] are the primary paths;
-/// [read] and [write] are convenience wrappers that buffer internally
-/// for small files.
+/// [read] and [write] hold the whole object in memory and are for small
+/// files.
 ///
 /// ## Cross-backend contract
 ///
@@ -41,7 +41,9 @@ import 'package:cellar/src/contract/write_options.dart';
 /// Every backend cellar ships is safe for operations on one key at the same
 /// time inside one backend instance: each mutation lands whole and the last
 /// to commit wins, and a read that has started finishes on the object it
-/// started on, even when the key is overwritten or deleted meanwhile. Several
+/// started on, even when the key is overwritten or deleted meanwhile. The one
+/// exception is [readRange] of an encrypted object, which starts again on the
+/// new object, and throws `ReadError` when the object keeps changing. Several
 /// instances on one store are covered where the backend says so: the
 /// filesystem backend across isolates and processes, and `IndexedDbBackend`
 /// across the tabs and workers of an origin in a secure context. A backend
@@ -101,7 +103,7 @@ abstract interface class StorageBackend {
   /// Write a byte stream with optional write options.
   ///
   /// Creates parent structure if needed. Replaces any existing object.
-  /// Primary write path — [write] delegates to this.
+  /// Primary write path: it holds a small part of the body at a time.
   ///
   /// [options] controls encryption, content type, and metadata, and may make
   /// the write conditional: `ifAbsent` writes only to a key that holds no
@@ -122,7 +124,7 @@ abstract interface class StorageBackend {
     WriteOptions options = const WriteOptions(),
   ]);
 
-  /// Write bytes. Convenience wrapper over [writeStream].
+  /// Write bytes that are already in memory, with the rules of [writeStream].
   Future<void> write(
     String key,
     Uint8List bytes, [
@@ -134,7 +136,8 @@ abstract interface class StorageBackend {
   /// Read as a byte stream. Primary read path.
   Stream<List<int>> readStream(String key);
 
-  /// Read entire contents as bytes. Convenience wrapper over [readStream].
+  /// Read entire contents as bytes, held in memory: the bytes [readStream]
+  /// gives.
   Future<Uint8List> read(String key);
 
   /// Read a byte range.
@@ -178,7 +181,7 @@ abstract interface class StorageBackend {
   /// backend. `deletePrefix('photos')` removes `photos/a` AND
   /// `photos_old/b` AND `photos2`; end the prefix with `/` to scope to a
   /// pseudo-directory: `deletePrefix('photos/')` removes only `photos/*`.
-  /// The empty prefix deletes everything.
+  /// The empty prefix deletes every object. Volumes stay.
   Future<void> deletePrefix(String prefix);
 
   // ── List ──
@@ -201,11 +204,11 @@ abstract interface class StorageBackend {
   /// [limit] entries, and may hold none while its cursor is not null.
   ///
   /// An entry carries the bytes the object occupies in the store, not its
-  /// logical size. With [withInfo] false, the page carries no information and
-  /// no read of an object's metadata: each entry's `info` is null. With
-  /// [withInfo] true, each entry's `info` is what [head] answers for the object
-  /// the entry describes (same size, content type, metadata, time, `encrypted`
-  /// and etag), produced in the same pass as the entry:
+  /// logical size. With [withInfo] false, each entry's `info` is null, and a
+  /// store that keeps an object's metadata in a file of its own does not read
+  /// it. With [withInfo] true, each entry's `info` is what [head] answers for
+  /// the object the entry describes (same size, content type, metadata, time,
+  /// `encrypted` and etag), produced in the same pass as the entry:
   ///
   /// - `info.key` equals the entry's key;
   /// - the cursor and the set of entries do not depend on [withInfo];
@@ -235,9 +238,10 @@ abstract interface class StorageBackend {
 
   /// Copy an object, including its metadata.
   ///
-  /// Local: filesystem-level copy. Encrypted: re-encrypts when the
-  /// destination resolves to a different encryption key. Remote: server-
-  /// side `CopyObject`. The metadata travels with the body.
+  /// Local: filesystem-level copy. Encrypted: re-encrypts whenever an
+  /// encryption key resolves for both places, also when it is the same key;
+  /// when none resolves for either, the stored bytes are copied as they are.
+  /// Remote: server-side `CopyObject`. The metadata travels with the body.
   Future<void> copy(String sourceKey, String destKey);
 
   // ── Metadata update ──
@@ -279,7 +283,9 @@ abstract interface class StorageBackend {
   /// Release the resources this backend itself constructed (database
   /// connections, HTTP clients). Idempotent — safe to call twice. Every
   /// method except [dispose] throws [StateError] afterwards. It completes
-  /// after the work this backend started by itself has stopped.
+  /// after the work this backend started by itself has stopped. The filesystem
+  /// backend waits for that work, and for the calls that still run, five
+  /// seconds at most.
   ///
   /// Ownership rule: a backend disposes ONLY what it created. Decorators
   /// (`EncryptedBackend`, `ForwardingBackend`, `ChunkedBackendUpgrade`) never dispose the backend

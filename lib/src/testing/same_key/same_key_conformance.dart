@@ -56,7 +56,7 @@ final class SameKeyConformance {
   /// A fresh, empty stack for each check.
   final FutureOr<SameKeyStack> Function() create;
 
-  /// How long one check may run before it fails naming itself, at a desk.
+  /// How long one check may run before it fails, at a desk.
   final Duration checkBound;
 
   /// Multiplies [checkBound], for a machine slower than a desk.
@@ -64,9 +64,9 @@ final class SameKeyConformance {
 
   /// Whether the stack holds a key from the start of a streamed write to its
   /// end, so that a second write of the key waits for the first one's stream
-  /// to finish (an encrypted layer does). The checks then never wait for the
-  /// second writer before the first has finished, and the writer that was
-  /// started later wins.
+  /// to finish. No backend cellar ships does: each commits once, when the
+  /// stream ends. With true, the checks never wait for the second writer before
+  /// the first has finished, and the writer that was started later wins.
   ///
   /// Required, since no capability says it: a wrong value makes a check wait
   /// until its timeout.
