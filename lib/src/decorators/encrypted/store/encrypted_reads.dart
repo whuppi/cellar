@@ -256,6 +256,9 @@ final class EncryptedReads {
     }
 
     final g = await _seen.geometry(key, info);
+    // A start at or past the end answers no bytes, and no chunk of the body is
+    // read or decrypted for it.
+    if (start >= g.originalSize) return Uint8List(0);
 
     // Chunk-aware range read — only decrypt overlapping chunks
     final firstChunk = start ~/ g.chunkSize;

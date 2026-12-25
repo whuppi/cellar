@@ -552,6 +552,59 @@ void runEncryptedBattery() {
     });
   });
 
+  group('a range at the end of an object', () {
+    final body = Uint8List.fromList(List<int>.generate(300, (i) => i & 0xFF));
+
+    EncryptedBackend layer(StorageBackend inner) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(streamChunkSize: 64),
+      keyResolver: const FixedKeyResolver('k'),
+    );
+
+    for (final encrypted in [true, false]) {
+      final kind = encrypted ? 'an encrypted object' : 'a plain object';
+
+      test('$kind: a start at the end, or past it, answers no bytes', () async {
+        final enc = layer(InMemoryBackend());
+        await enc.write('a', body, WriteOptions(encrypt: encrypted));
+        expect(
+          await enc.readRange('a', start: body.length, length: 5),
+          isEmpty,
+        );
+        expect(
+          await enc.readRange('a', start: body.length + 1000, length: 5),
+          isEmpty,
+        );
+        await enc.dispose();
+      });
+
+      test(
+        '$kind: a range that begins inside and runs past the end is clipped',
+        () async {
+          final enc = layer(InMemoryBackend());
+          await enc.write('a', body, WriteOptions(encrypt: encrypted));
+          expect(
+            await enc.readRange('a', start: body.length - 5, length: 1000),
+            body.sublist(body.length - 5),
+          );
+          expect(
+            await enc.readRange('a', start: 130, length: 1000),
+            body.sublist(130),
+          );
+          await enc.dispose();
+        },
+      );
+    }
+
+    test('the empty encrypted object answers no bytes for any range', () async {
+      final enc = layer(InMemoryBackend());
+      await enc.write('e', Uint8List(0));
+      expect(await enc.readRange('e', start: 0, length: 5), isEmpty);
+      expect(await enc.readRange('e', start: 7, length: 5), isEmpty);
+      await enc.dispose();
+    });
+  });
+
   group('the record says whether an object is encrypted', () {
     final magicPlain = Uint8List.fromList(utf8.encode('FAKE plain bytes'));
 
