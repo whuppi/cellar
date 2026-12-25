@@ -166,7 +166,7 @@ final class UnsupportedEncryptionError extends StorageError {
 }
 
 /// Why an encrypted object cannot be opened by this cellar. A minor version
-/// may add a value.
+/// may add a value; switch with a default.
 enum UnsupportedEncryptionReason {
   /// The object's suite is not one the cellar was given.
   suiteNotGiven,
