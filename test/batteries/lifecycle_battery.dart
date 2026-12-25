@@ -3,14 +3,18 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/lifecycle/believed_time.dart';
+import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart'
     show EvictionCandidates;
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/key_validation.dart'
     show stateKey, encryptedStateKey;
@@ -46,6 +50,8 @@ void runLifecycleBattery() {
   _oversized();
   _candidateSet();
   _recordLoad();
+  _tie();
+  _outcomes();
 }
 
 /// An in-memory bucket that records every call the runner makes, can hold a
@@ -2780,6 +2786,462 @@ void _target() {
 
       expect(rig.evicted, [for (var i = 0; i < 30; i++) _key(i)]);
       expect(rig.stored, 100);
+    });
+  });
+}
+
+/// A clock that stands still: the wall time and the monotonic reading never
+/// move, so every write of a run falls in one clock step.
+final class _FrozenClock implements Clock {
+  _FrozenClock(this.wall);
+
+  final DateTime wall;
+
+  @override
+  DateTime now() => wall;
+
+  @override
+  Duration monotonic() => Duration.zero;
+}
+
+/// An in-memory store that counts the age stamps a pass writes to it.
+final class _CountingStamps extends InMemoryBackend {
+  int stamps = 0;
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) {
+    stamps++;
+    return super.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
+  }
+}
+
+void _tie() {
+  group('Lifecycle pass: objects written in one clock step', () {
+    final frozen = _FrozenClock(DateTime.utc(2030, 1, 1));
+
+    LifecycleRunner runnerOn(
+      StorageScope scope,
+      Lifecycle? lifecycle, {
+      Future<DateTime?> Function()? trustedNow,
+    }) {
+      final runner = LifecycleRunner(clock: frozen, trustedNow: trustedNow);
+      runner.register('cache', scope, lifecycle);
+      addTearDown(runner.dispose);
+      return runner;
+    }
+
+    test('a second stamp in one clock step is later than the first', () {
+      final time = BelievedTime(
+        trustedSource: null,
+        clock: frozen,
+        now: () => frozen.wall,
+        stopped: Completer<void>(),
+        onEvictionError: null,
+      );
+      final bucket = BucketLedger(
+        'cache',
+        StorageScope(InMemoryBackend()),
+        null,
+      );
+      final first = time.stampForWrite(bucket)!;
+      final second = time.stampForWrite(bucket)!;
+      expect(second.isAfter(first), isTrue);
+    });
+
+    test('with a trusted source that has answered, a second stamp in one '
+        'clock step is later too', () {
+      final time = BelievedTime(
+        trustedSource: () async => frozen.wall,
+        clock: frozen,
+        now: () => frozen.wall,
+        stopped: Completer<void>(),
+        onEvictionError: null,
+      )..heard = (time: frozen.wall, at: Duration.zero);
+      final bucket = BucketLedger(
+        'cache',
+        StorageScope(InMemoryBackend()),
+        null,
+      );
+      final first = time.stampForWrite(bucket)!;
+      final second = time.stampForWrite(bucket)!;
+      expect(second.isAfter(first), isTrue);
+    });
+
+    test('two writes in one clock step: the earlier write goes first, '
+        'whatever its name', () async {
+      final probe = _Probe();
+      final scope = StorageScope(probe);
+      final runner = runnerOn(scope, const Lifecycle(maxBytes: 12));
+      await scope.write('zzz', _bytes(10));
+      await scope.write('aaa', _bytes(10));
+
+      await runner.evaluate('cache');
+
+      expect(await probe.memory.exists('zzz'), isFalse);
+      expect(await probe.memory.exists('aaa'), isTrue);
+    });
+
+    test('the same with `EvictionOrder.unreadFirst` and no read', () async {
+      final probe = _Probe();
+      final scope = StorageScope(probe);
+      final runner = runnerOn(
+        scope,
+        const Lifecycle(maxBytes: 12, order: EvictionOrder.unreadFirst),
+      );
+      await scope.write('zzz', _bytes(10));
+      await scope.write('aaa', _bytes(10));
+
+      await runner.evaluate('cache');
+
+      expect(await probe.memory.exists('zzz'), isFalse);
+      expect(await probe.memory.exists('aaa'), isTrue);
+    });
+
+    test('the same through `shrinkTo` on a bucket with no limit', () async {
+      final probe = _Probe();
+      final scope = StorageScope(probe);
+      final runner = runnerOn(scope, null);
+      await scope.write('zzz', _bytes(10));
+      await scope.write('aaa', _bytes(10));
+
+      await runner.shrinkTo('cache', 10);
+
+      expect(await probe.memory.exists('zzz'), isFalse);
+      expect(await probe.memory.exists('aaa'), isTrue);
+    });
+
+    test('two objects stamped by one trusted pass tie on the stamp: the '
+        'earlier date goes first, not the name', () async {
+      final mem = InMemoryBackend();
+      final scope = StorageScope(mem);
+      final runner = runnerOn(
+        scope,
+        const Lifecycle(maxAge: Duration(days: 365), maxBytes: 100),
+        trustedNow: () async => frozen.wall,
+      );
+      await mem.write('zzz', _bytes(10));
+      mem.setLastModified('zzz', DateTime.utc(2029, 1, 1));
+      await mem.write('aaa', _bytes(10));
+      mem.setLastModified('aaa', DateTime.utc(2029, 6, 1));
+
+      await runner.evaluate('cache');
+      expect(
+        (await mem.head('zzz'))!.agedFrom,
+        (await mem.head('aaa'))!.agedFrom,
+        reason: 'the trusted pass stamped both with one time',
+      );
+      await runner.shrinkTo('cache', 12);
+
+      expect(await mem.exists('zzz'), isFalse);
+      expect(await mem.exists('aaa'), isTrue);
+    });
+
+    test('a pass in the clock step of 1,000 writes rewrites no stamp and '
+        'evicts the first written', () async {
+      final mem = _CountingStamps();
+      final scope = StorageScope(mem);
+      final runner = runnerOn(
+        scope,
+        const Lifecycle(maxAge: Duration(days: 365), maxBytes: 9990),
+      );
+      // The first written has the largest name, so a name order is the
+      // reverse of the write order.
+      for (var i = 0; i < 1000; i++) {
+        await scope.write(
+          'k${(1000 - i).toString().padLeft(4, '0')}',
+          _bytes(10),
+        );
+      }
+
+      await runner.evaluate('cache');
+
+      expect(mem.stamps, 0, reason: 'no object is aged or stamped again');
+      expect(await mem.exists('k1000'), isFalse);
+      expect(await mem.exists('k0999'), isTrue);
+    });
+
+    test('two runners on one store in one clock step leave one object within '
+        'the cap', () async {
+      final mem = InMemoryBackend();
+      final a = StorageScope(mem);
+      final b = StorageScope(mem);
+      final runnerA = runnerOn(a, const Lifecycle(maxBytes: 12));
+      final runnerB = runnerOn(b, const Lifecycle(maxBytes: 12));
+      await a.write('a', _bytes(10));
+      await b.write('b', _bytes(10));
+
+      await runnerA.evaluate('cache');
+      await runnerB.evaluate('cache');
+
+      expect(mem.totalBytes, lessThanOrEqualTo(12));
+      expect(await mem.exists('a') != await mem.exists('b'), isTrue);
+    });
+
+    test('equal stamps rank by lastModified, then by key', () {
+      final stamp = DateTime.utc(2029, 1, 1);
+      final early = DateTime.utc(2028, 1, 1);
+      final late = DateTime.utc(2028, 6, 1);
+      ObjectEntry entry(String key, DateTime lastModified) => ObjectEntry(
+        key: key,
+        storedBytes: 10,
+        lastModified: lastModified,
+        info: ObjectInfo(
+          key: key,
+          size: 10,
+          storedBytes: 10,
+          lastModified: lastModified,
+          encrypted: false,
+          agedFrom: stamp,
+        ),
+      );
+      List<String> oldestFirst(List<ObjectEntry> entries) {
+        final set = EvictionCandidates(entries.length);
+        for (final item in entries) {
+          set.add(item);
+        }
+        set.finish();
+        final keys = <String>[];
+        while (set.isNotEmpty) {
+          keys.add(set.takeOldest().key);
+        }
+        return keys;
+      }
+
+      expect(oldestFirst([entry('a', late), entry('b', early)]), ['b', 'a']);
+      expect(oldestFirst([entry('b', early), entry('a', early)]), ['a', 'b']);
+    });
+  });
+}
+
+/// A store whose deletes refuse with `IncompatibleStoreError`, and count them.
+final class _RefusingDeletes extends InMemoryBackend {
+  int deletes = 0;
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    deletes++;
+    throw const IncompatibleStoreError(
+      found: 2,
+      opensOldest: 1,
+      opensNewest: 1,
+      readable: true,
+    );
+  }
+}
+
+void _outcomes() {
+  group('Lifecycle pass: outcomes, callbacks and the dispose', () {
+    final frozen = _FrozenClock(DateTime.utc(2030, 1, 1));
+
+    test('a backend without conditions evicts its oldest object and stays '
+        'within the limit', () async {
+      final mem = InMemoryBackend(conditions: false);
+      final scope = StorageScope(mem);
+      final runner = LifecycleRunner(clock: frozen);
+      runner.register('cache', scope, const Lifecycle(maxBytes: 25));
+      addTearDown(runner.dispose);
+      for (var i = 0; i < 4; i++) {
+        await scope.write('k$i', _bytes(10));
+      }
+
+      await runner.evaluate('cache');
+
+      expect(await mem.exists('k0'), isFalse);
+      expect(mem.totalBytes, lessThanOrEqualTo(25));
+    });
+
+    test('an object removed inside its own head is not announced as evicted', () async {
+      final rig = _Rig(_Probe(), const Lifecycle(maxBytes: 150));
+      await _plant(rig.probe, 40, 10);
+      rig.probe.beforeHead = () => rig.probe.memory.delete(_key(0));
+
+      await rig.pass();
+
+      expect(rig.announced, isNot(contains(_key(0))));
+      expect(rig.announced, [for (var i = 1; i <= 25; i++) _key(i)]);
+    });
+
+    test('a delete that refuses with IncompatibleStoreError is reported once, '
+        'with no key, and no further delete is made', () async {
+      final mem = _RefusingDeletes();
+      final scope = StorageScope(mem);
+      final errors = <String?>[];
+      final runner = LifecycleRunner(
+        clock: frozen,
+        onEvictionError: (bucket, key, error) => errors.add(key),
+      );
+      runner.register(
+        'cache',
+        scope,
+        const Lifecycle(maxBytes: 12, enforceOnWrite: true),
+      );
+      addTearDown(runner.dispose);
+      await scope.write('a', _bytes(10));
+      await scope.write('b', _bytes(10));
+
+      await runner.idle;
+
+      expect(errors, [null]);
+      expect(mem.deletes, 1);
+    });
+
+    test('an onEvictionError that throws, after a failing delete, does not stop '
+        'the pass: the zone hears the error', () async {
+      final probe = _Probe();
+      await _plant(probe, 40, 10);
+      probe.failingDeletes.add(_key(0));
+      final heard = <Object>[];
+      final runner = LifecycleRunner(
+        clock: frozen,
+        onEvictionError: (bucket, key, error) => throw StateError('the hook'),
+      );
+      runner.register('cache', StorageScope(probe), const Lifecycle(maxBytes: 150));
+      addTearDown(runner.dispose);
+
+      await runZonedGuarded(
+        () async {
+          await runner.evaluate('cache');
+        },
+        (error, stack) => heard.add(error),
+      );
+
+      expect(heard, hasLength(1));
+      expect(probe.memory.totalBytes, lessThanOrEqualTo(150));
+    });
+
+    test('a canEvict that throws for one key keeps that key, evicts the '
+        'others down to the target, and reports the key', () async {
+      final rig = _Rig(
+        _Probe(),
+        Lifecycle(
+          maxBytes: 150,
+          canEvict: (entry) {
+            if (entry.key == _key(0)) throw StateError('no');
+            return true;
+          },
+        ),
+      );
+      await _plant(rig.probe, 40, 10);
+
+      await rig.pass();
+
+      expect(rig.probe.deleted, [for (var i = 1; i <= 25; i++) _key(i)]);
+      expect(rig.errors, isNotEmpty);
+      expect(rig.errors, everyElement(_key(0)));
+    });
+
+    test('a canEvict that waits for a call of its own cellar is answered safe '
+        'within the bound', () {
+      return runFakeTime((time) async {
+        final probe = _Probe();
+        final runner = LifecycleRunner(clock: time.clock(frozen.wall));
+        runner.register(
+          'cache',
+          StorageScope(probe),
+          Lifecycle(
+            maxBytes: 12,
+            canEvict: (_) => runner.countBytes('cache').then((_) => true),
+          ),
+        );
+        await _plant(probe, 2, 10);
+
+        var done = false;
+        unawaited(runner.evaluate('cache').then((_) => done = true));
+        await time.elapse(const Duration(seconds: 4));
+
+        expect(done, isTrue);
+        await runner.dispose();
+      });
+    });
+
+    test('a pass held in a slow backend, then a dispose: countBytes throws a '
+        'StateError', () async {
+      final probe = _Probe();
+      final runner = LifecycleRunner(clock: frozen);
+      runner.register('cache', StorageScope(probe), const Lifecycle(maxBytes: 12));
+      await _plant(probe, 2, 10);
+      final hold = Completer<void>();
+      probe.hold = hold;
+      final pass = runner.evaluate('cache');
+      await probe.listingBegun.future;
+
+      final disposing = runner.dispose();
+      await expectLater(runner.countBytes('cache'), throwsStateError);
+
+      hold.complete();
+      await disposing;
+      await pass;
+    });
+
+    test('a trusted time answered after the dispose: the backend records no '
+        'call after the dispose', () {
+      return runFakeTime((time) async {
+        final probe = _Probe();
+        final runner = LifecycleRunner(
+          clock: time.clock(frozen.wall),
+          trustedNow: () => Future<DateTime?>.delayed(
+            const Duration(seconds: 1),
+            () => frozen.wall,
+          ),
+        );
+        runner.register(
+          'cache',
+          StorageScope(probe),
+          const Lifecycle(maxAge: Duration(days: 365), maxBytes: 12),
+        );
+        await _plant(probe, 2, 10);
+
+        unawaited(runner.evaluate('cache').catchError((_) {}));
+        final disposing = runner.dispose();
+        await time.elapse(const Duration(seconds: 2));
+        await disposing;
+        final callsAtDispose = probe.calls.length;
+        await time.elapse(const Duration(seconds: 5));
+
+        expect(probe.calls, hasLength(callsAtDispose));
+      });
+    });
+
+    test('a saved record of a higher version is left as it is by the load, a '
+        'pass and the dispose', () async {
+      final mem = InMemoryBackend();
+      final newer = Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({
+            'v': 2,
+            'bits': 0,
+            'current': '',
+            'previous': '',
+            'turnBytes': 0,
+            'estimate': null,
+            'objects': null,
+            'lastPassAt': null,
+            'witnessed': false,
+            'believed': null,
+            'extra': 'kept',
+          }),
+        ),
+      );
+      await mem.write(stateKey, newer);
+      final scope = StorageScope(mem);
+      final runner = LifecycleRunner(clock: frozen);
+      runner.register(
+        'cache',
+        scope,
+        const Lifecycle(maxBytes: 12, order: EvictionOrder.unreadFirst),
+      );
+      await runner.loadStates();
+      await scope.write('a', _bytes(10));
+      await scope.write('b', _bytes(10));
+
+      await runner.evaluate('cache');
+      await runner.dispose();
+
+      expect(await mem.read(stateKey), newer);
     });
   });
 }
