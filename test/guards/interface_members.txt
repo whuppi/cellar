@@ -32,7 +32,7 @@ PartStore	Future<PartKeyPage> listGenerations({String? cursor, required int limi
 PartStore	Future<PartKeyPage> listRecords(String prefix, {String? cursor, required int limit});
 PartStore	Future<PartRecord?> readRecord(String key);
 PartStore	Future<String?> writeRecord(String key, Uint8List value, {String? ifRev, bool ifAbsent = false});
-PartStore	Future<Uint8List?> readPart(String generation, int index);
+PartStore	Future<Uint8List?> readPart(String generation, int index, {int start = 0, int? length});
 PartStore	Future<void> deleteParts(String generation);
 PartStore	Future<void> deleteRecord(String key, {String? ifRev});
 PartStore	Future<void> putPart(String generation, int index, Uint8List bytes);
