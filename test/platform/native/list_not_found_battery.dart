@@ -25,7 +25,10 @@ void registerListNotFoundTests() {
         leftover.writeAsBytesSync(const [1]);
         final keeper = File('$folder/a');
         keeper.writeAsBytesSync(const [2]);
-        await LinuxFileSystemOs().sweepTombstones('${root.path}/store');
+        await LinuxFileSystemOs().sweepTombstones(
+          '${root.path}/store',
+          isTombstone: (_) => true,
+        );
         expect(leftover.existsSync(), isFalse, reason: 'swept');
         expect(keeper.existsSync(), isTrue, reason: 'a key is kept');
       } finally {

@@ -145,9 +145,14 @@ abstract interface class FileSystemOs {
   /// not the file, and cellar never stores an object as a link.
   Future<bool> sameFile(String pathA, String pathB);
 
-  /// Reap deferred-delete leftovers under [baseDir], if this OS produces
-  /// any. Safe to call any time.
-  Future<void> sweepTombstones(String baseDir);
+  /// Deletes every file under [baseDir] that [isTombstone] says is a tombstone:
+  /// what a delete of an open file leaves on Windows. A file that is still open
+  /// stays for the next sweep. The port knows no name of its own here: the
+  /// caller asks the format.
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  });
 
   /// Exclude [directoryPath] from the OS backup mechanism (iCloud,
   /// Time Machine, …). Returns true when an exclusion was applied;

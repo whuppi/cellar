@@ -69,6 +69,7 @@ import '../platform/native/file_system_order_battery.dart';
 import '../platform/native/file_system_os_battery.dart';
 import '../platform/native/file_system_other_writers_battery.dart';
 import '../platform/native/file_system_partial_state_battery.dart';
+import '../platform/native/file_system_own_folders_battery.dart';
 import '../platform/native/file_system_paths_battery.dart';
 import '../platform/native/file_system_persistence_battery.dart';
 import '../platform/native/file_system_power_cut_battery.dart';
@@ -226,6 +227,7 @@ void main() {
   registerFileSystemVolumeConcurrencyTests();
   registerFileSystemVolumeCrashTests();
   registerFileSystemVolumeMarkerTests();
+  registerFileSystemOwnFoldersTests();
   registerFormat1ReservedNamesTests();
   registerFileSystemVolumesTests();
   registerFileSystemVolumesTests(windowsStyle: true);

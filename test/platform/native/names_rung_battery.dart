@@ -1391,12 +1391,15 @@ class _SweepFailsOnce extends VolatileFileSystem {
   bool _failed = false;
 
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     if (!_failed) {
       _failed = true;
       throw FileSystemException('injected', baseDir);
     }
-    return super.sweepTombstones(baseDir);
+    return super.sweepTombstones(baseDir, isTombstone: isTombstone);
   }
 }
 

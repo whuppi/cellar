@@ -270,16 +270,22 @@ final class LeftoverSweep {
     await _owners.forgetDead(dead);
   }
 
+  /// What is directly in [folder], a folder of cellar's own, under a name the
+  /// format lists. Every sweep of such a folder lists it here: anything else in
+  /// it was put there by someone else and stays, with no notice, since nobody
+  /// has to act on it.
+  Future<List<FolderEntry>> _ownEntries(String folder) async => [
+    await for (final entry in _context.os.listFolder(folder, recursive: false))
+      if (_context.os.isOwnName(entry.path)) entry,
+  ];
+
   /// Removes the format mark temps a crash left in the reserved folder, by the
   /// rule the object temps follow: a temp goes when its owner is gone. Only the
   /// opening runs it, before any write of this instance's mark.
   Future<void> _sweepMarkTemps(MayChange change, DateTime? deletionNow) async {
     if (!await _context.os.folderExists(_paths.reservedFolder)) return;
     final temps = [
-      await for (final entry in _context.os.listFolder(
-        _paths.reservedFolder,
-        recursive: false,
-      ))
+      for (final entry in await _ownEntries(_paths.reservedFolder))
         if (entry.isFile && formatMarkTempName.hasMatch(nameOf(entry.path)))
           entry.path,
     ];
@@ -375,10 +381,7 @@ final class LeftoverSweep {
   }) async {
     if (!await _context.os.folderExists(_paths.handlesFolder)) return;
     final instances = [
-      await for (final entry in _context.os.listFolder(
-        _paths.handlesFolder,
-        recursive: false,
-      ))
+      for (final entry in await _ownEntries(_paths.handlesFolder))
         if (!entry.isFile) entry.path,
     ];
     for (final key in instances) {
@@ -421,13 +424,7 @@ final class LeftoverSweep {
   }) async {
     for (final folder in [_paths.trashFolder, _paths.stagingFolder]) {
       if (!await _context.os.folderExists(folder)) continue;
-      final entries = [
-        await for (final entry in _context.os.listFolder(
-          folder,
-          recursive: false,
-        ))
-          entry,
-      ];
+      final entries = await _ownEntries(folder);
       if (folder == _paths.trashFolder && entries.isNotEmpty) {
         // An object folder in the trash may come from a delete that stopped
         // before it flushed its rename. A power cut that lost the rename and
@@ -503,10 +500,7 @@ final class LeftoverSweep {
   Future<List<String>> _unmarkedUnder(String folder) async {
     if (!await _context.os.folderExists(folder)) return const [];
     final folders = [
-      await for (final entry in _context.os.listFolder(
-        folder,
-        recursive: false,
-      ))
+      for (final entry in await _ownEntries(folder))
         if (!entry.isFile) entry.path,
     ];
     final found = <String>[];

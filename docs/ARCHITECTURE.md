@@ -1330,6 +1330,18 @@ count, sweep or empty-folder removal reaches it; `deletePrefix('')` leaves it
 and its files in place. Held by
 `test/platform/native/file_system_reserved_folder_battery.dart`.
 
+**A sweep touches only names of the format.** A file manager's `.DS_Store`, or a
+file of an application, can lie in `.cellar`. Each sweep of a folder there lists
+it through `LeftoverSweep._ownEntries`, which asks the file-system spec about
+every name and passes over one that no rule lists: it is not deleted, not
+renamed, and nobody is told, since nobody has to act on it. A tombstone is asked
+the same way, by its whole name, and a file inside an engine's folder never is
+one. A sweep that skips the question fails: the checked port
+(`SpecCheckedFileSystemOs`), in every build, refuses to delete an unlisted name in
+`.cellar`. Only a clear of the whole bucket takes strangers away. Held by
+`test/platform/native/file_system_own_folders_battery.dart`, which reads the
+folders from the spec and plants strangers in each.
+
 **An object or a folder of objects, never both.** A store that keeps an object
 as a file at its key's path cannot hold `a` and `a/x`: one needs a file named
 `a`, the other a folder named `a`. Cellar keeps the body at that path, because

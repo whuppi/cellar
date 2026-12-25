@@ -214,6 +214,7 @@ Data written by any 1.0.0 build opens in 2.0.0. A 1.0.0 IndexedDB store (`files`
 - Fixed a write to a key that a delete left as an empty folder — it now succeeds, where 1.0.0 refused it with a `FileSystemException`
 - Fixed a copy or move from an object with no content type or metadata onto a key that holds some — the destination now loses them, where 1.0.0 kept the destination's old ones
 - Fixed `deletePrefix` on the filesystem failing with an error when another isolate or process removed something under the same prefix at the same time — what is gone already counts as deleted
+- Fixed an open on Windows deleting every file of a store whose path contains `.cellar_tombstone.`, one that cellar did not make included — a sweep now deletes only what cellar's own format names, and leaves everything else in its folders, such as a file manager's `.DS_Store`, where it is
 - Fixed a delete on Windows failing at once when another program has the file open: a sharing violation or an access denied is now tried again for a second, where 1.0.0 gave up at the first refusal and a lifecycle pass left that object in place
 
 ## 1.0.0-dev.0
