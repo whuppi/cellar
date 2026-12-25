@@ -35,7 +35,7 @@
 // Now the caller decides explicitly. `encrypt: null` defers to the
 // EncryptedBackend's `encryptByDefault`, so apps that encrypt
 // everything don't need to pass WriteOptions on every call.
-class WriteOptions {
+final class WriteOptions {
   /// Defaults: defer encryption to the backend policy, no content type,
   /// no metadata, no progress reporting, no condition.
   ///
@@ -145,4 +145,25 @@ class WriteOptions {
   /// bucket's age rule; a caller that writes a backend directly leaves it
   /// null unless it stamps the object itself.
   final DateTime? agedFrom;
+
+  /// Create a copy with some fields replaced.
+  WriteOptions copyWith({
+    bool? encrypt,
+    Object? encryptionKey,
+    String? contentType,
+    Map<String, String>? metadata,
+    void Function(int bytesWritten, int? totalBytes)? onProgress,
+    bool? ifAbsent,
+    String? ifMatch,
+    DateTime? agedFrom,
+  }) => WriteOptions(
+    encrypt: encrypt ?? this.encrypt,
+    encryptionKey: encryptionKey ?? this.encryptionKey,
+    contentType: contentType ?? this.contentType,
+    metadata: metadata ?? this.metadata,
+    onProgress: onProgress ?? this.onProgress,
+    ifAbsent: ifAbsent ?? this.ifAbsent,
+    ifMatch: ifMatch ?? this.ifMatch,
+    agedFrom: agedFrom ?? this.agedFrom,
+  );
 }
