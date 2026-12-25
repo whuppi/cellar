@@ -1067,7 +1067,12 @@ void _steering() {
         },
         onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
       );
-      await cellar.open();
+      // Open starts a pass of its own, in the zone that opens the cellar, so
+      // the guard covers the open as well as the run.
+      await runZonedGuarded(
+        () => cellar.open(),
+        (error, stack) => heard.add(error),
+      );
       addTearDown(cellar.dispose);
       await _fill(cellar, probe, 3, 10);
       final changed = <String>[];
