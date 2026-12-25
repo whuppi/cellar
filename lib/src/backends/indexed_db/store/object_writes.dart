@@ -177,7 +177,11 @@ final class ObjectWrites {
     var overOld = false;
     final rung = _older.engine;
     await _transactions.write(
-      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      [
+        indexedDbObjectsStore,
+        indexedDbPartsStore,
+        if (rung != null) ...rung.spaces,
+      ],
       key,
       (tx) => _host.partsKept(tx, key, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);

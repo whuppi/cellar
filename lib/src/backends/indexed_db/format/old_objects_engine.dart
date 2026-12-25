@@ -524,7 +524,7 @@ final class OldObjectsEngine {
       await debugBeforeOldMoveCommit?.call(key);
       try {
         await _host.rungWrite<void>(
-          [indexedDbObjectsStore, ...reader.spaces],
+          [indexedDbObjectsStore, indexedDbPartsStore, ...reader.spaces],
           key,
           (tx) => _host.partsKept(tx, key, token!, partCount, noted, () {
             final objects = tx.store(indexedDbObjectsStore);

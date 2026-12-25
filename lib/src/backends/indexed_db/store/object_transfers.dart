@@ -73,7 +73,11 @@ final class ObjectTransfers {
     var overOld = false;
     final rung = _older.engine;
     await _transactions.write(
-      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      [
+        indexedDbObjectsStore,
+        indexedDbPartsStore,
+        if (rung != null) ...rung.spaces,
+      ],
       destKey,
       (tx) => _host.partsKept(tx, destKey, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);
@@ -308,15 +312,20 @@ final class ObjectTransfers {
     required String token,
     required ParsedRecord source,
     required String expectedEtag,
+    required int noted,
   }) async {
     ParsedRecord? replaced;
     var before = 0;
     var overOld = false;
     final rung = _older.engine;
     await _transactions.write(
-      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      [
+        indexedDbObjectsStore,
+        indexedDbPartsStore,
+        if (rung != null) ...rung.spaces,
+      ],
       destKey,
-      (tx) {
+      (tx) => _host.partsKept(tx, destKey, token, source.partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);
         tx.read(objects.get(sourceKey.toJS), (sourceRaw) {
           final srcNow = sourceRaw == null
@@ -384,7 +393,7 @@ final class ObjectTransfers {
             }
           });
         });
-      },
+      }),
       counts: !isStateKey(destKey),
     );
     if (overOld) await _older.reapAfterChange(destKey);
@@ -425,6 +434,7 @@ final class ObjectTransfers {
       var retry = false;
       String? replacedGen;
       try {
+        final noted = await _host.noteConnection(destKey);
         for (var i = 0; i < v.parts.length; i++) {
           put.add(i);
           await _leases.putPart(
@@ -455,6 +465,7 @@ final class ObjectTransfers {
               token: token,
               source: sourceNow,
               expectedEtag: v.record.etag,
+              noted: noted,
             );
             replaced = committed.replaced;
             _records.reports.changed(
