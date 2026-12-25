@@ -18,7 +18,7 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_ranges.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/contract/errors.dart'
-    show CorruptedObjectError, ObjectNotFoundError;
+    show CorruptedObjectError, ObjectNotFoundError, ReadError;
 import 'package:web/web.dart' as web;
 
 import 'indexed_db_from_1_names.dart';
@@ -45,8 +45,7 @@ void _isLiveChunkIn(OldTx tx, String key, void Function(bool live) then) {
   final owner = match.group(1)!;
   final generation = int.parse(match.group(2)!);
   final index = int.parse(match.group(3)!);
-  final store = tx.store(indexedDbFrom1FilesStore);
-  tx.read(store.get(manifestKey(owner).toJS), (manifest) {
+  _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(owner), (manifest) {
     then(_namesLiveChunk(owner, manifest, generation, index));
   });
 }
@@ -56,9 +55,10 @@ Future<bool> _isLiveChunkOf(web.IDBDatabase db, String key) async {
   final match = _chunkKey.firstMatch(key);
   if (match == null) return false;
   final owner = match.group(1)!;
-  final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-  final manifest = await _one(
-    tx.objectStore(indexedDbFrom1FilesStore).get(manifestKey(owner).toJS),
+  final manifest = await _rowOf(
+    db,
+    indexedDbFrom1FilesStore,
+    manifestKey(owner),
   );
   return _namesLiveChunk(
     owner,
@@ -67,6 +67,56 @@ Future<bool> _isLiveChunkOf(web.IDBDatabase db, String key) async {
     int.parse(match.group(3)!),
   );
 }
+
+/// The rule of the 1.0.0 reader (part 20): a `get` that answers nothing is
+/// believed only with a `count` of the same key that answers 0 in the same
+/// transaction. A count of 1 asks one more `get`; if that answers nothing too,
+/// the read failed and the transaction fails with a [ReadError], so nothing is
+/// changed or deleted.
+void _rowIn(
+  OldTx tx,
+  String store,
+  String key,
+  void Function(JSAny? row) then,
+) {
+  tx.read(tx.store(store).get(key.toJS), (row) {
+    if (row != null) {
+      then(row);
+      return;
+    }
+    tx.read(tx.store(store).count(key.toJS), (count) {
+      if (_countOf(count) == 0) {
+        then(null);
+        return;
+      }
+      tx.read(tx.store(store).get(key.toJS), (again) {
+        if (again != null) {
+          then(again);
+          return;
+        }
+        tx.fail(_noValue(key));
+      });
+    });
+  });
+}
+
+/// The rule of [_rowIn], for a read in a transaction of its own.
+Future<JSAny?> _rowOf(web.IDBDatabase db, String store, String key) async {
+  final tx = transactionOn(db, store.toJS, 'readonly');
+  final objects = tx.objectStore(store);
+  final row = await _one(objects.get(key.toJS));
+  if (row != null) return row;
+  if (_countOf(await _one(objects.count(key.toJS))) == 0) return null;
+  final again = await _one(objects.get(key.toJS));
+  if (again != null) return again;
+  throw _noValue(key);
+}
+
+int _countOf(JSAny? count) =>
+    wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
+
+ReadError _noValue(String key) =>
+    ReadError(key, cause: 'the browser returned no value for a stored row');
 
 /// The frozen reader of the 1.0.0 `files` layout.
 final class IndexedDbFrom1Reader implements OldObjectReader {
@@ -90,8 +140,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void findIn(OldTx tx, String key, void Function(OldObject? object) then) {
-    final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(manifestKey(key).toJS), (raw) {
+    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
       if (raw != null && isManifestShape(raw)) {
         then(parseOld(key, raw).object());
         return;
@@ -101,7 +150,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           then(null);
           return;
         }
-        tx.read(store.get(key.toJS), (row) {
+        _rowIn(tx, indexedDbFrom1FilesStore, key, (row) {
           if (row != null && isPlainShape(row)) {
             then(parsePlain(key, row).object());
             return;
@@ -201,7 +250,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
         c.continue_();
         return;
       }
-      tx.read(store.get(recordKey.toJS), (value) {
+      _rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
         final found = _listedAt(recordKey, value);
         if (found != null &&
             (after == null || found.key.compareTo(after) > 0)) {
@@ -236,8 +285,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   /// [scanIn]). A read of such a key still answers from [findIn].
   @override
   void probeIn(OldTx tx, String key, void Function(OldObject? object) then) {
-    final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(manifestKey(key).toJS), (raw) {
+    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
       if (raw != null && isManifestShape(raw)) {
         then(parseOld(key, raw).object());
         return;
@@ -246,7 +294,12 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
         then(null);
         return;
       }
-      tx.read(store.get(key.toJS), (row) => then(_listedAt(key, row)));
+      _rowIn(
+        tx,
+        indexedDbFrom1FilesStore,
+        key,
+        (row) => then(_listedAt(key, row)),
+      );
     });
   }
 
@@ -260,10 +313,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final whole = start == 0 && end == null;
     final stop = min(end ?? object.size, object.size);
     if (object.proof.startsWith('p|')) {
-      final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-      final raw = await _one(
-        tx.objectStore(indexedDbFrom1FilesStore).get(object.key.toJS),
-      );
+      final raw = await _rowOf(db, indexedDbFrom1FilesStore, object.key);
       if (raw == null ||
           !isPlainShape(raw) ||
           await _isLiveChunkOf(db, object.key)) {
@@ -319,8 +369,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
-    final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(manifestKey(object.key).toJS), (raw) {
+    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
       if (raw != null && isManifestShape(raw)) {
         final rec = parseOld(object.key, raw);
         if (rec.signature != object.proof) {
@@ -336,7 +385,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           then(false);
           return;
         }
-        tx.read(store.get(object.key.toJS), (row) {
+        _rowIn(tx, indexedDbFrom1FilesStore, object.key, (row) {
           if (row != null && isPlainShape(row)) {
             final rec = parsePlain(object.key, row);
             if (rec.signature != object.proof) {
@@ -365,7 +414,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   void _reapChunksIn(OldTx tx, String key, {required bool keepNamed}) {
     final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(manifestKey(key).toJS), (manifestRaw) {
+    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (manifestRaw) {
       final manifest = manifestRaw != null && isManifestShape(manifestRaw)
           ? parseOld(key, manifestRaw)
           : null;
@@ -426,11 +475,10 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     int generation,
     int index,
   ) async {
-    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-    final raw = await _one(
-      tx
-          .objectStore(indexedDbFrom1FilesStore)
-          .get(chunkKeyOf(key, generation, index).toJS),
+    final raw = await _rowOf(
+      db,
+      indexedDbFrom1FilesStore,
+      chunkKeyOf(key, generation, index),
     );
     if (raw == null) {
       throw CorruptedObjectError(
