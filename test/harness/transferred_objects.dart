@@ -20,6 +20,12 @@ import 'timeouts.dart';
 
 final _text = Uint8List.fromList(utf8.encode('the secret text'));
 
+/// [_text] as an application added to it, before it wrote the object back with
+/// the metadata it had.
+final _grown = Uint8List.fromList(
+  utf8.encode('the secret text, and much more of it than a header is long'),
+);
+
 /// One store of 1.0.0, opened by today's backend.
 typedef TransferredStore = ({
   StorageBackend backend,
@@ -46,6 +52,7 @@ void runTransferredObjects(
       'copied': _text,
       'moved': _text,
       'by_hand': _text,
+      'grown': _grown,
       'like_ciphertext': testEncryptBytes(_text, 'other key'),
       'empty': Uint8List(0),
       'no_size': _text,
@@ -109,7 +116,7 @@ void runTransferredObjects(
       expect(
         {
           for (final entry in page.entries)
-            if (!entry.key.startsWith('.') && entry.key != 'grown')
+            if (!entry.key.startsWith('.'))
               entry.key: (entry.info!.encrypted, entry.info!.size),
         },
         {
@@ -120,29 +127,16 @@ void runTransferredObjects(
       );
     }, timeout: t(30));
 
-    test('an object that grew before it was written back reads as its '
-        'bytes', () async {
-      final content = utf8.encode(
-        'the secret text, and much more of it than a header is long',
-      );
-      expect(await layer.read('grown'), content);
-      final streamed = BytesBuilder();
-      await layer.readStream('grown').forEach(streamed.add);
-      expect(streamed.takeBytes(), content);
-      expect(
-        await layer.readRange('grown', start: 10, length: 20),
-        content.sublist(10, 30),
-      );
-    }, timeout: t(30));
-
     test('the sizes say it, and no byte is read', () async {
       await layer.head('real');
-      reads.count = 0;
       for (final key in plain.keys) {
         if (key == 'no_size') continue;
+        reads.count = 0;
         await layer.head(key);
-        expect(reads.count, 0, reason: key);
+        // No ciphertext of the size it names is as long, so its bytes say it.
+        expect(reads.count, key == 'grown' ? 1 : 0, reason: key);
       }
+      reads.count = 0;
       // An object no longer than a header is plain without a look.
       await layer.head('no_size');
       expect(reads.count, 0);
@@ -221,13 +215,13 @@ void runTransferredObjects(
         addTearDown(cellar.dispose);
 
         for (final MapEntry(:key, value: content) in plain.entries) {
-          if (key == 'no_size') continue;
+          if (key == 'no_size' || key == 'grown') continue;
           expect(await cellar.read(key), content, reason: key);
           final info = (await cellar.head(key))!;
           expect(info.encrypted, isFalse, reason: key);
           expect(info.metadata.keys, isNot(contains('encrypted')), reason: key);
         }
-        for (final key in ['real', 'no_size', 'new']) {
+        for (final key in ['real', 'no_size', 'grown', 'new']) {
           await expectLater(
             cellar.read(key),
             throwsA(isA<EncryptionKeyMissingError>()),
