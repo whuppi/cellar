@@ -254,7 +254,7 @@ void runIndexedDbOtherWritersBattery() {
     test('a store written before the count existed opens and counts from '
         'zero', () async {
       final name = 'cellar_other_writers_old_${_databases++}';
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       await plantOldChunkedObject(name, 'old', _bytes(30));
 
       final backend = IndexedDbBackend(databaseName: name);
