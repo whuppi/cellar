@@ -47,3 +47,12 @@ const markLaws = [
   MarkLaw(owner: 'encryption', place: '.cellar-state-encrypted'),
   MarkLaw(owner: 'part_store', place: '.cellar/format'),
 ];
+
+/// The mark field naming the lowest minor of its owner that may change the
+/// store. Absent means 0.
+const writerField = 'writer';
+
+/// Whether a build may change the store of [owner] when the mark says [writer]
+/// is the lowest minor that may: a build whose minor is below it reads only.
+bool mayWrite(String owner, int? writer) =>
+    (writer ?? 0) <= buildMinorOf(owner);
