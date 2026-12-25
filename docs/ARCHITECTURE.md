@@ -959,7 +959,9 @@ the process ends.
 instance does: the queue and the clock still run in the process. The first
 commit tells the `onNotice` callback of the constructor once. No write fails
 because a lock is missing; instances on such a filesystem are not coordinated with
-each other. `Cellar` passes no callback. The browser is still one process.
+each other. `Cellar(name:)` passes its own `onNotice` to every backend it
+builds; a backend given to `Cellar.withBackends` keeps the one it was built
+with. The browser is still one process.
 
 Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
@@ -3086,9 +3088,11 @@ it, and its bytes stay counted, so newer objects are evicted in its place; a
 pass in which every candidate fails ends after one walk. `canEvict` is asked
 before an object becomes a candidate or is evicted for age; a kept object
 still counts toward the limit, so a bucket whose objects all stay ends over
-the limit without an error, and a `canEvict` that throws fails the pass. A
-callback that throws is reported with the object's key and does not stop the
-pass. Held by the "the walk", "bounded memory and order" and "Lifecycle
+the limit without an error. A `canEvict` that throws, or gives no answer within
+three seconds, keeps its object, and the error goes to `onEvictionError` with
+the object's key. An `onEvicted` or an `onEvictionError` that throws fails
+nothing: the error goes once to the zone's uncaught-error handler, and the pass
+goes on. Held by the "the walk", "bounded memory and order" and "Lifecycle
 callbacks" groups of the lifecycle battery, which run over the in-memory
 backend, `PartStoreBackend` over `MemoryPartStore` and the encrypted layer.
 

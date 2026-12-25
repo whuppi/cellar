@@ -165,7 +165,7 @@ void registerFileSystemHearingCallbackTests() {
           expect(await disk.fileExists('$_root/aA'), isFalse);
         },
       );
-      expect(told.where((m) => m.contains(' of ')), isNotEmpty);
+      expect(told.where((m) => m.contains('so far')), isNotEmpty);
     });
 
     test('names that cannot be renamed: the open goes on and they are '
@@ -249,5 +249,29 @@ void registerFileSystemHearingCallbackTests() {
     );
     expect(heard, hasLength(2));
     expect(await backend.read('k'), _bytes('onetwo'));
+  });
+
+  test('a source stream that ends with an error stops a filesystem write: the '
+      'write ends with that error and nothing is stored', () async {
+    final disk = VolatileFileSystem();
+    final backend = fileSystemBackendWithSeams(_root, os: disk);
+    addTearDown(backend.dispose);
+    await backend.write('old', _bytes('kept'));
+    final before = await _contents(disk);
+    final cancelled = StateError('cancelled');
+    Stream<List<int>> source() async* {
+      yield _bytes('one');
+      throw cancelled;
+    }
+
+    for (final key in ['old', 'new']) {
+      await expectLater(
+        backend.writeStream(key, source()),
+        throwsA(same(cancelled)),
+      );
+    }
+    expect(await backend.read('old'), _bytes('kept'));
+    expect(await backend.exists('new'), isFalse);
+    expect(await _contents(disk), before);
   });
 }

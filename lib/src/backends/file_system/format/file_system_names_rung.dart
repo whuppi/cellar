@@ -99,7 +99,6 @@ final class FileSystemNamesRung {
   /// no phase of this run, so each keeps its partner beside it.
   final Set<String> _paired = {};
 
-  int _pending = 0;
   int _renamed = 0;
   int _failures = 0;
 
@@ -251,10 +250,10 @@ final class FileSystemNamesRung {
     }
     tell(
       () => onNotice?.call(
-        'cellar: renaming $count names an earlier build wrote plain',
+        'cellar: renaming the names an earlier build wrote plain: $count '
+        'objects and folders',
       ),
     );
-    _pending = count;
     _renamed = 0;
     // A folder renamed late or never changes nothing for what lies in it, so
     // the folders are flushed with the next phase.
@@ -267,6 +266,9 @@ final class FileSystemNamesRung {
     await _flushPhase();
     await _removeMergedPhase(change, folder, folder);
     await _flushPhase();
+    if (_renamed > 0) {
+      tell(() => onNotice?.call('cellar: renamed $_renamed names'));
+    }
     return _renamed;
   }
 
@@ -656,14 +658,13 @@ final class FileSystemNamesRung {
     return entries.isNotEmpty;
   }
 
+  /// Counts one rename. The progress it tells names no total: the renames
+  /// include metadata files and the bodies of a merged folder, so no count
+  /// made before the first one can equal their number.
   void _count() {
     _renamed++;
-    if (_renamed == _pending) {
-      tell(() => onNotice?.call('cellar: renamed $_renamed names'));
-    } else if (_renamed % noticeEvery == 0) {
-      tell(
-        () => onNotice?.call('cellar: renamed $_renamed of $_pending names'),
-      );
+    if (_renamed % noticeEvery == 0) {
+      tell(() => onNotice?.call('cellar: renamed $_renamed names so far'));
     }
   }
 
