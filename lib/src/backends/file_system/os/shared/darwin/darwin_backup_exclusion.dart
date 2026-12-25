@@ -53,8 +53,15 @@ mixin DarwinBackupExclusion on FileSystemOs {
 
   @override
   Future<bool> excludeFromBackup(String directoryPath) async {
-    final excluded = await isExcludedFromBackup(directoryPath);
-    if (excluded) return true;
+    if (await isExcludedFromBackup(directoryPath)) {
+      // An exclusion already on the folder becomes cellar's once it is marked.
+      // When the mark cannot be set the folder stays excluded, and the next
+      // open with true tries again.
+      if (!await _hasAttribute(directoryPath, ownMark)) {
+        await _setAttribute(directoryPath, ownMark);
+      }
+      return true;
+    }
     // The mark goes on first: an exclusion without a mark could never be taken
     // off, and a mark without an exclusion does nothing.
     if (!await _setAttribute(directoryPath, ownMark)) return false;

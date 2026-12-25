@@ -286,13 +286,11 @@ void registerFileSystemQuirksTests() {
         expect(await os.isExcludedFromBackup(folder), isTrue);
       }, skip: skipUnlessApple);
 
-      test('an exclusion from an earlier build goes at the first open, and one set later survives', () async {
+      test('an exclusion cellar has only met at opens with false stays, and the folder gains no mark', () async {
         final roots = rootsIn(tempDir.path);
         final folder = '${roots.persistent}/app/main';
         await Directory(folder).create(recursive: true);
         final os = appleOs();
-        // As cellar 1.x left it: the raw attribute bytes on disk, not a live
-        // property-layer write racing this open.
         expect(
           await os.writeRawAttribute(
             folder,
@@ -301,28 +299,180 @@ void registerFileSystemQuirksTests() {
           ),
           isTrue,
         );
-        expect(await os.isExcludedFromBackup(folder), isTrue);
 
-        final opened = await initBackendForBucket(
-          name: 'app',
-          bucket: 'main',
-          purgeable: false,
-          roots: roots,
+        for (var open = 0; open < 2; open++) {
+          final off = await initBackendForBucket(
+            name: 'app',
+            bucket: 'main',
+            purgeable: false,
+            roots: roots,
+          );
+          await off.exists('a');
+          await off.dispose();
+          expect(await os.isExcludedFromBackup(folder), isTrue);
+        }
+        expect(
+          await os.readRawAttribute(folder, DarwinBackupExclusion.ownMark),
+          isNull,
         );
-        addTearDown(opened.dispose);
-        await opened.exists('a');
-        expect(await os.isExcludedFromBackup(folder), isFalse);
+        expect(await os.readRawAttribute(folder, 'cellar.opened'), isNull);
+      }, skip: skipUnlessApple);
+
+      test('an exclusion the app sets, found on the folder by an open with true, is cellar\'s from then on: a later open with false takes it off', () async {
+        final roots = rootsIn(tempDir.path);
+        final folder = '${roots.persistent}/app/main';
+        await Directory(folder).create(recursive: true);
+        final os = appleOs();
+        final notices = <String>[];
+        final before = fileSystemBackendWithSeams(
+          folder,
+          os: os,
+          onNotice: notices.add,
+        );
+        addTearDown(before.dispose);
+        await before.exists('a');
 
         await os.setExclusion(folder);
-        final again = await initBackendForBucket(
+        final on = fileSystemBackendWithSeams(
+          folder,
+          os: os,
+          excludeFromBackup: true,
+          onNotice: notices.add,
+        );
+        addTearDown(on.dispose);
+        await on.exists('a');
+        expect(await os.isExcludedFromBackup(folder), isTrue);
+
+        final off = fileSystemBackendWithSeams(
+          folder,
+          os: os,
+          onNotice: notices.add,
+        );
+        addTearDown(off.dispose);
+        await off.exists('a');
+        expect(await os.isExcludedFromBackup(folder), isFalse);
+        expect(notices, isEmpty);
+      }, skip: skipUnlessApple);
+
+      test('an exclusion the app sets after an open with false survives the next one', () async {
+        final roots = rootsIn(tempDir.path);
+        final folder = '${roots.persistent}/app/main';
+        await Directory(folder).create(recursive: true);
+        final os = appleOs();
+        final first = await initBackendForBucket(
           name: 'app',
           bucket: 'main',
           purgeable: false,
           roots: roots,
         );
-        addTearDown(again.dispose);
-        await again.exists('a');
+        await first.exists('a');
+        await first.dispose();
+        await os.setExclusion(folder);
         expect(await os.isExcludedFromBackup(folder), isTrue);
+
+        final second = await initBackendForBucket(
+          name: 'app',
+          bucket: 'main',
+          purgeable: false,
+          roots: roots,
+        );
+        await second.exists('a');
+        await second.dispose();
+        expect(await os.isExcludedFromBackup(folder), isTrue);
+        expect(
+          await os.readRawAttribute(folder, DarwinBackupExclusion.ownMark),
+          isNull,
+        );
+      }, skip: skipUnlessApple);
+
+      test('an unmarked exclusion that an open with true takes over is taken off by the next open with false', () async {
+        final roots = rootsIn(tempDir.path);
+        final folder = '${roots.persistent}/app/main';
+        await Directory(folder).create(recursive: true);
+        final os = appleOs();
+        expect(
+          await os.writeRawAttribute(
+            folder,
+            'com.apple.metadata:com_apple_backup_excludeItem',
+            Platform.isIOS ? iosExclusionValue : macosExclusionValue,
+          ),
+          isTrue,
+        );
+
+        final on = await initBackendForBucket(
+          name: 'app',
+          bucket: 'main',
+          purgeable: false,
+          excludeFromBackup: true,
+          roots: roots,
+        );
+        await on.exists('a');
+        await on.dispose();
+        expect(await os.isExcludedFromBackup(folder), isTrue);
+        expect(
+          await os.readRawAttribute(folder, DarwinBackupExclusion.ownMark),
+          isNotNull,
+        );
+
+        final off = await initBackendForBucket(
+          name: 'app',
+          bucket: 'main',
+          purgeable: false,
+          roots: roots,
+        );
+        await off.exists('a');
+        await off.dispose();
+        expect(await os.isExcludedFromBackup(folder), isFalse);
+        expect(
+          await os.readRawAttribute(folder, DarwinBackupExclusion.ownMark),
+          isNull,
+        );
+      }, skip: skipUnlessApple);
+
+      test('an open with true whose mark cannot be set leaves the folder excluded and tells nothing; the next open with true marks it', () async {
+        final root = '${tempDir.path}/unmarkable';
+        await Directory(root).create(recursive: true);
+        final os = appleOs();
+        expect(
+          await os.writeRawAttribute(
+            root,
+            'com.apple.metadata:com_apple_backup_excludeItem',
+            Platform.isIOS ? iosExclusionValue : macosExclusionValue,
+          ),
+          isTrue,
+        );
+        addTearDown(() => Process.runSync('chmod', ['755', root]));
+        expect((await Process.run('chmod', ['555', root])).exitCode, 0);
+
+        final notes = <String>[];
+        final refused = FileSystemBackend(
+          root,
+          excludeFromBackup: true,
+          onNotice: notes.add,
+        );
+        await refused.exists('a');
+        await refused.dispose();
+        expect(await os.isExcludedFromBackup(root), isTrue);
+        expect(
+          await os.readRawAttribute(root, DarwinBackupExclusion.ownMark),
+          isNull,
+        );
+        expect(notes, isEmpty);
+
+        expect((await Process.run('chmod', ['755', root])).exitCode, 0);
+        final marked = FileSystemBackend(
+          root,
+          excludeFromBackup: true,
+          onNotice: notes.add,
+        );
+        await marked.exists('a');
+        await marked.dispose();
+        expect(await os.isExcludedFromBackup(root), isTrue);
+        expect(
+          await os.readRawAttribute(root, DarwinBackupExclusion.ownMark),
+          isNotNull,
+        );
+        expect(notes, isEmpty);
       }, skip: skipUnlessApple);
 
       test('a folder that does not exist yet gets its exclusion at the first write', () async {
@@ -365,6 +515,13 @@ void registerFileSystemQuirksTests() {
         await Directory(folder).create(recursive: true);
         final os = _RemovalFailOs();
         await os.setExclusion(folder);
+        final marking = fileSystemBackendWithSeams(
+          folder,
+          os: os,
+          excludeFromBackup: true,
+        );
+        await marking.exists('a');
+        await marking.dispose();
         final notices = <String>[];
         final first = fileSystemBackendWithSeams(
           folder,
@@ -432,6 +589,13 @@ void registerFileSystemQuirksTests() {
         await Directory(folder).create(recursive: true);
         final os = appleOs();
         await os.setExclusion(folder);
+        final marking = fileSystemBackendWithSeams(
+          folder,
+          os: os,
+          excludeFromBackup: true,
+        );
+        await marking.exists('a');
+        await marking.dispose();
         final notices = <String>[];
         final first = fileSystemBackendWithSeams(
           folder,
@@ -448,43 +612,6 @@ void registerFileSystemQuirksTests() {
         await Future.wait([first.exists('a'), second.exists('a')]);
         expect(notices, isEmpty);
         expect(await os.isExcludedFromBackup(folder), isFalse);
-      }, skip: skipUnlessApple);
-
-      test('an external exclusion survives cellar excluding and unexcluding '
-          'around it', () async {
-        final roots = rootsIn(tempDir.path);
-        final folder = '${roots.persistent}/app/main';
-        await Directory(folder).create(recursive: true);
-        final os = appleOs();
-        final notices = <String>[];
-        final before = fileSystemBackendWithSeams(
-          folder,
-          os: os,
-          onNotice: notices.add,
-        );
-        addTearDown(before.dispose);
-        await before.exists('a');
-
-        await os.setExclusion(folder);
-        final on = fileSystemBackendWithSeams(
-          folder,
-          os: os,
-          excludeFromBackup: true,
-          onNotice: notices.add,
-        );
-        addTearDown(on.dispose);
-        await on.exists('a');
-        expect(await os.isExcludedFromBackup(folder), isTrue);
-
-        final off = fileSystemBackendWithSeams(
-          folder,
-          os: os,
-          onNotice: notices.add,
-        );
-        addTearDown(off.dispose);
-        await off.exists('a');
-        expect(await os.isExcludedFromBackup(folder), isTrue);
-        expect(notices, isEmpty);
       }, skip: skipUnlessApple);
 
       test(
