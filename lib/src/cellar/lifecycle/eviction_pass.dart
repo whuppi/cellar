@@ -20,7 +20,6 @@ import 'package:meta/meta.dart';
 /// before it deletes on that etag. Null outside tests.
 @visibleForTesting
 Future<void> Function(String key)? debugBeforeEvictionDelete;
-
 /// The heads read before `canEvict` was asked in one pass, by key. A delete
 /// takes its head from here when there is one, so it is made on the etag the
 /// question was asked about, and a head is taken once.
