@@ -453,7 +453,9 @@ final class _RecordingBackend extends ForwardingBackend implements ObjectMover {
 
   /// The inner backend's mover, offered through this one and logged.
   @override
-  late final BackendCapabilities capabilities = BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: this,
     storedBytes: null,

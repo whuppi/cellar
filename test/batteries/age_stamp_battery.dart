@@ -110,7 +110,9 @@ final class _RacingBackend extends ForwardingBackend {
   );
 
   @override
-  late final BackendCapabilities capabilities = _capabilitiesOf();
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = _capabilitiesOf();
 
   BackendCapabilities _capabilitiesOf() {
     final c = inner.capabilities;

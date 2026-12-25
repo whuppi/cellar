@@ -105,7 +105,9 @@ final class _Permission extends ForwardingBackend {
   final _Answer _answer;
 
   @override
-  late final BackendCapabilities capabilities = BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,

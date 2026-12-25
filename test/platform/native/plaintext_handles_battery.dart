@@ -96,7 +96,9 @@ final class _FailOnceStore extends ForwardingBackend
   int fills = 0;
 
   @override
-  late final BackendCapabilities capabilities = BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,

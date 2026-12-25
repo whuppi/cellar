@@ -11,7 +11,9 @@ class CapabilityWrapper extends ForwardingBackend {
   final bool passesOn;
 
   @override
-  late final BackendCapabilities capabilities = passesOn
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = passesOn
       ? BackendCapabilities(
           volumes: inner.capabilities.volumes,
           mover: inner.capabilities.mover,
