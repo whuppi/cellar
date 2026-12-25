@@ -1414,6 +1414,7 @@ void _reports() {
       expect(
         report.checks.where((check) => !check.applied).map((c) => c.name),
         [
+          'listPage a volume is in no listing and no page where the stack hosts one',
           'materialize a missing key throws ObjectNotFoundError',
           'materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key',
         ],

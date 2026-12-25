@@ -263,7 +263,7 @@ void listPageLaw(Suite s, StorageBackend Function() backend) {
     s.check('a volume is in no listing and no page where the stack hosts '
         'one', () async {
       final host = backend().capabilities.volumes;
-      if (host == null) return;
+      if (host == null) s.notApplicable('this backend hosts no volumes');
       await fill();
       const key = 'db/engine.sqlite';
       final before = (await listAll(backend(), '')).map((info) => info.key);
