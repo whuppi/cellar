@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 
 /// One object on the disk: its body file and its sidecar, read as a pair that
@@ -65,7 +66,10 @@ final class ObjectPairs {
   Future<String?> _etagAt(String path) async {
     final body = await _context.os.statFile(path);
     if (body == null) return null;
-    final (:entry, :sidecarModified, carried: _) = await readEntry(path, body);
+    final (:entry, :sidecarModified, carried: _, damaged: _) = await readEntry(
+      path,
+      body,
+    );
     return etagOf(body, entry, sidecarModified);
   }
 
@@ -204,12 +208,13 @@ final class ObjectPairs {
     FileFacts stat, {
     bool? sidecarListed,
   }) async {
-    final (:entry, :sidecarModified, carried: _) = await readEntry(
+    final (:entry, :sidecarModified, carried: _, :damaged) = await readEntry(
       path,
       stat,
       sidecarListed: sidecarListed,
     );
-    return ObjectInfo(
+    if (damaged) _tellOfDamage(key);
+    return (damaged ? DamagedObjectInfo.new : ObjectInfo.new)(
       key: key,
       size: stat.size,
       storedBytes: stat.size,
@@ -222,10 +227,29 @@ final class ObjectPairs {
     );
   }
 
+  /// Whether [_tellOfDamage] has told.
+  bool _toldOfDamage = false;
+
+  /// Tells `onNotice`, once per instance, that the metadata file of [key]
+  /// cannot be read.
+  void _tellOfDamage(String key) {
+    final notice = _context.onNotice;
+    if (_toldOfDamage || notice == null) return;
+    _toldOfDamage = true;
+    tell(
+      () => notice(
+        'cellar: the metadata file of "$key" in the bucket at '
+        '${_context.os.systemPath(_context.baseDir)} is damaged: the object '
+        'has no content type and no metadata until it is written again. '
+        'Other objects may be in the same state',
+      ),
+    );
+  }
+
   /// The content type and metadata of the body at [path], which has [facts];
   /// the caller took them just now. A sidecar that is absent or is not a JSON
   /// object says nothing, and is left where it is: the next write of the key
-  /// replaces it.
+  /// replaces it. `damaged` tells the second from the first.
   ///
   /// The entry's body is the identity the sidecar gave the answer by: the
   /// body's own when it matched, else the current entry's. The returned
@@ -243,13 +267,16 @@ final class ObjectPairs {
   /// the entry starts again. That keeps the time and the entry's metadata from
   /// two different sidecars. A bounded number of rounds, then a `Contended`
   /// that the read's caller answers (`CommitGate.readingPair`).
-  Future<({SidecarEntry entry, int? sidecarModified, Carried carried})>
+  Future<
+    ({SidecarEntry entry, int? sidecarModified, Carried carried, bool damaged})
+  >
   readEntry(String path, FileFacts facts, {bool? sidecarListed}) async {
     if (sidecarListed == false) {
       return (
         entry: SidecarEntry.none,
         sidecarModified: null,
         carried: Carried.none,
+        damaged: false,
       );
     }
     final sidecarPath = _paths.sidecarOf(path);
@@ -260,6 +287,7 @@ final class ObjectPairs {
           entry: SidecarEntry.none,
           sidecarModified: null,
           carried: Carried.none,
+          damaged: false,
         );
       }
       // A read that comes back short does not parse, and would count as no
@@ -282,7 +310,12 @@ final class ObjectPairs {
               ) ??
               false);
       if (describes) {
-        return (entry: entry, sidecarModified: null, carried: carried);
+        return (
+          entry: entry,
+          sidecarModified: null,
+          carried: carried,
+          damaged: false,
+        );
       }
       final sidecarModified = (await _context.os.statFile(sidecarPath))
           ?.modified
@@ -293,6 +326,7 @@ final class ObjectPairs {
           entry: entry,
           sidecarModified: sidecarModified,
           carried: carried,
+          damaged: sidecar == null,
         );
       }
       if (round == weakRounds) {

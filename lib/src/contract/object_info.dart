@@ -1,3 +1,5 @@
+import 'package:meta/meta.dart';
+
 /// Metadata about a stored object.
 ///
 /// Returned by `StorageBackend.head` and, with `withInfo`, by
@@ -188,4 +190,47 @@ final class ObjectInfo {
       'ObjectInfo($key, ${size}B${contentType != null ? ', $contentType' : ''}'
       '${encrypted ? ', encrypted' : ''}'
       '${etag != null ? ', etag: $etag' : ''})';
+}
+
+/// What a store answers for an object whose record it holds and cannot read: the
+/// object with no content type and no metadata, and the word that they are lost
+/// and not absent. It reaches the layers above through every
+/// [ObjectInfo.copyWith]; a caller sees an ordinary [ObjectInfo].
+@internal
+final class DamagedObjectInfo extends ObjectInfo {
+  /// As [ObjectInfo], for a record that cannot be read.
+  const DamagedObjectInfo({
+    required super.key,
+    required super.size,
+    required super.storedBytes,
+    required super.lastModified,
+    required super.encrypted,
+    super.contentType,
+    super.metadata,
+    super.etag,
+    super.agedFrom,
+  });
+
+  @override
+  DamagedObjectInfo copyWith({
+    String? key,
+    int? size,
+    int? storedBytes,
+    String? contentType,
+    Map<String, String>? metadata,
+    DateTime? lastModified,
+    bool? encrypted,
+    String? etag,
+    DateTime? agedFrom,
+  }) => DamagedObjectInfo(
+    key: key ?? this.key,
+    size: size ?? this.size,
+    storedBytes: storedBytes ?? this.storedBytes,
+    contentType: contentType ?? this.contentType,
+    metadata: metadata ?? this.metadata,
+    lastModified: lastModified ?? this.lastModified,
+    encrypted: encrypted ?? this.encrypted,
+    etag: etag ?? this.etag,
+    agedFrom: agedFrom ?? this.agedFrom,
+  );
 }

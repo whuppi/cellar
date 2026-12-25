@@ -116,6 +116,9 @@ final class ObjectMetadata {
                 actual: etag,
               );
             }
+            // A stamp would be a whole record that no longer says the old one
+            // is lost, and the layers above judge the object by that.
+            if (seen.damaged) return;
             final sidecarPath = _paths.sidecarOf(path);
             final temps = <String>[];
             try {

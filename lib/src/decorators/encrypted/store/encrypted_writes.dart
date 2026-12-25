@@ -162,7 +162,7 @@ final class EncryptedWrites {
   /// source had before it was copied, or null on a backend that keeps none: a
   /// move deletes the source only while it still has it.
   Future<String?> _copy(String sourceKey, String destKey) async {
-    final info = await _inner.head(sourceKey);
+    final info = await _seen.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
 
     if (!_seen.isEncrypted(info)) {
@@ -201,7 +201,7 @@ final class EncryptedWrites {
           );
         }
         current =
-            await _inner.head(sourceKey) ??
+            await _seen.head(sourceKey) ??
             (throw ObjectNotFoundError(sourceKey));
       }
     }
@@ -268,7 +268,7 @@ final class EncryptedWrites {
     String destKey,
     ObjectMover inner,
   ) async {
-    final info = await _inner.head(sourceKey);
+    final info = await _seen.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
     if (!_seen.isEncrypted(info)) {
       return inner.move(sourceKey, destKey);
@@ -280,7 +280,10 @@ final class EncryptedWrites {
         sourceEncKey == null ? sourceKey : destKey,
       );
     }
-    if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
+    // An inner move of an object whose record cannot be read would leave a
+    // whole record that does not say it is encrypted.
+    if (info is! DamagedObjectInfo &&
+        (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey)) {
       return inner.move(sourceKey, destKey);
     }
     // The source goes only if it is still the version that was copied: a
@@ -315,7 +318,7 @@ final class EncryptedWrites {
       // replace of an object another writer changed in between names the
       // encryption names of the object it saw, so it is tried again.
       for (var attempt = 1; ; attempt++) {
-        final info = await _inner.head(key);
+        final info = await _seen.head(key);
         final kept = {
           for (final entry
               in (info?.metadata ?? const <String, String>{}).entries)

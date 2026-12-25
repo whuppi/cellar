@@ -77,12 +77,15 @@ final class CorruptedObjectError extends StorageError {
 /// A record cellar keeps about a store or a volume cannot be read: the store's
 /// format mark, or the record that names a volume.
 ///
-/// The bytes of the objects may still be intact. The metadata of one object
-/// never throws this error. On the filesystem, an object whose metadata file
-/// cannot be parsed is answered with no content type and no metadata.
+/// The bytes of the objects may still be intact. On the filesystem, an object
+/// whose metadata file cannot be parsed is answered with no content type and no
+/// metadata, and `onNotice` hears of it. The metadata of one object throws this
+/// error in one case: a cellar with no encryption reads, copies or moves it in
+/// a bucket that a cellar with encryption opened, where the object may be
+/// encrypted and nothing can say so. [cause] then says what to do.
 final class CorruptedMetadataError extends StorageError {
-  /// [key] names the record that failed to parse: the format mark, or the
-  /// volume.
+  /// [key] names the record that failed to parse: the format mark, the volume,
+  /// or the object.
   const CorruptedMetadataError(String key, {this.cause})
     : super('Metadata corrupted', key: key);
 
@@ -90,7 +93,8 @@ final class CorruptedMetadataError extends StorageError {
   final Object? cause;
 
   @override
-  String toString() => 'CorruptedMetadataError($key)';
+  String toString() =>
+      'CorruptedMetadataError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
 /// Per-chunk MAC verification failed — chunk has been tampered with

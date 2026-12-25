@@ -27,6 +27,10 @@ import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 /// stored size. A delete, a write over the key and a materialize with
 /// `decrypt: false` work, as does every call on a plain object.
 ///
+/// An object whose record the store cannot read may be encrypted, and only an
+/// encryptor could tell: a read, a copy, a move and a metadata change of it
+/// throw [CorruptedMetadataError], a plain object's too.
+///
 /// Each read costs one `head` more than a read of [inner]. The record is the
 /// one the head found, so an object that another instance replaces between the
 /// head and the read is judged by the version before.
@@ -110,11 +114,25 @@ final class LockedBackend extends ForwardingBackend
   bool _isEncrypted(ObjectInfo info) =>
       info.encrypted || isEncryptedRecord(info.metadata, _storeBorn);
 
+  /// Throws when the record of [info] cannot be read.
+  static void _refuseDamaged(ObjectInfo info) {
+    if (info is! DamagedObjectInfo) return;
+    throw CorruptedMetadataError(
+      info.key,
+      cause:
+          'the metadata of the object is damaged, and this bucket holds '
+          'encrypted objects: open the cellar with its encryption, take the '
+          'stored bytes with materialize(decrypt: false), or write the object '
+          'again',
+    );
+  }
+
   /// Throws unless the object at [key] may be read or copied as it is stored.
   Future<void> _refuseEncrypted(String key) async {
     if (isStateKey(key)) return;
     final info = await inner.head(key);
     if (info == null) throw ObjectNotFoundError(key);
+    _refuseDamaged(info);
     if (_isEncrypted(info)) throw EncryptionKeyMissingError(key);
   }
 
@@ -218,6 +236,7 @@ final class LockedBackend extends ForwardingBackend
     checkNotDisposed();
     for (var attempt = 1; ; attempt++) {
       final info = await inner.head(key);
+      if (info != null) _refuseDamaged(info);
       final locked = info != null && _isEncrypted(info);
       try {
         return await inner.replaceMetadata(

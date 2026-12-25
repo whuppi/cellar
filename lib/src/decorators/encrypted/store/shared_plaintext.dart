@@ -8,6 +8,7 @@ import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
+import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 
 /// A decrypted handle one instance shares among the callers of one version of
 /// an object. [handle] completes when the fill does; [holds] counts the
@@ -30,12 +31,14 @@ final class PlaintextFiles {
   PlaintextFiles({
     required this._opening,
     required this._reads,
+    required this._seen,
     required this.checkNotDisposed,
     required this._inner,
     required this._plaintextMaterializer,
   });
   final EncryptedOpening _opening;
   final EncryptedReads _reads;
+  final SeenInfo _seen;
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
@@ -68,7 +71,7 @@ final class PlaintextFiles {
             'hand one out',
       );
     }
-    final info = await _inner.head(key);
+    final info = await _seen.head(key);
     if (info == null) throw ObjectNotFoundError(key);
 
     final isEncrypted = isEncryptedRecord(info.metadata, _opening.storeBorn);

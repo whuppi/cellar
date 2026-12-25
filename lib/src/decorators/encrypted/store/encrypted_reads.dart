@@ -44,7 +44,7 @@ final class EncryptedReads {
     checkNotDisposed();
     await _opening.ready();
     for (var attempt = 1; ; attempt++) {
-      final info = await _inner.head(key);
+      final info = await _seen.head(key);
       if (info == null) throw ObjectNotFoundError(key);
       final raw = await _inner.read(key);
       final recorded = _recorded(info);
@@ -117,7 +117,7 @@ final class EncryptedReads {
     checkNotDisposed();
     if (ready != null) await ready;
     for (var attempt = 1; ; attempt++) {
-      final info = await _inner.head(key);
+      final info = await _seen.head(key);
       if (info == null) throw ObjectNotFoundError(key);
       final recorded = _recorded(info);
       // The first bytes are held until the record and they agree, so nothing
@@ -178,7 +178,7 @@ final class EncryptedReads {
     await _opening.ready();
     Object? earlier;
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
-      final before = await _inner.head(key);
+      final before = await _seen.head(key);
       if (before == null) throw ObjectNotFoundError(key);
       Uint8List? result;
       Object? failure;
@@ -316,7 +316,7 @@ final class EncryptedReads {
     checkNotDisposed();
     await _opening.ready();
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
-      final before = await _inner.head(key);
+      final before = await _seen.head(key);
       if (before == null) return null;
       if (!_seen.needsHeader(before)) return _seen.of(before);
       final seen = await _seen.seenInfoOf(before);
@@ -391,11 +391,14 @@ final class EncryptedReads {
     final listed = entry.info;
     if (listed == null) return entry;
     try {
-      if (!_seen.needsHeader(listed)) {
-        return _seen.entryWith(entry, await _seen.of(listed));
+      // A record that cannot be read is judged by the bytes, as head does.
+      if (listed is! DamagedObjectInfo) {
+        if (!_seen.needsHeader(listed)) {
+          return _seen.entryWith(entry, await _seen.of(listed));
+        }
+        final seen = await _seen.seenInfoOf(listed);
+        if (seen != null) return _seen.entryWith(entry, seen);
       }
-      final seen = await _seen.seenInfoOf(listed);
-      if (seen != null) return _seen.entryWith(entry, seen);
     } on CorruptedObjectError {
       return _seen.entryWith(entry, null);
     } on ObjectNotFoundError {

@@ -29,6 +29,40 @@ final class SeenInfo {
   /// The store's birth, read once the opening step has run.
   final int Function() _storeBorn;
 
+  /// How often [head] starts over when the object changes under it.
+  static const int _headAttempts = 4;
+
+  /// The inner backend's record of [key], or null when there is no object: what
+  /// every step of the layer judges the object by.
+  ///
+  /// A record the store holds and cannot read says nothing, so the bytes decide,
+  /// as they did for the build whose power cut can leave such a record: an
+  /// object that begins with a header the encryptor accepts is given the name
+  /// that says it is encrypted. A plain object that happens to begin with one is
+  /// then taken for encrypted, and its read fails. The etag and the bytes are of
+  /// one version.
+  Future<ObjectInfo?> head(String key) async {
+    for (var attempt = 0; attempt < _headAttempts; attempt++) {
+      final info = await _inner.head(key);
+      if (info is! DamagedObjectInfo) return info;
+      final Uint8List first;
+      try {
+        first = await _inner.readRange(
+          key,
+          start: 0,
+          length: _encryptor.headerSize,
+        );
+      } on ObjectNotFoundError {
+        continue;
+      }
+      if ((await _inner.head(key))?.etag != info.etag) continue;
+      return _encryptor.isEncrypted(first)
+          ? info.copyWith(metadata: const {metaEncrypted: 'true'})
+          : info;
+    }
+    throw ReadError(key, cause: 'the object kept being replaced');
+  }
+
   /// Whether [info] is an encrypted object, by its record.
   bool isEncrypted(ObjectInfo info) =>
       isEncryptedRecord(info.metadata, _storeBorn());
@@ -42,7 +76,7 @@ final class SeenInfo {
   /// from the header. Both inner heads must name that version around the read,
   /// so the size is of that version; null when the key holds another one.
   Future<ObjectInfo?> seenInfoOf(ObjectInfo listed) async {
-    final before = await _inner.head(listed.key);
+    final before = await head(listed.key);
     if (before == null || before.etag != listed.etag) return null;
     final geometry = await this.geometry(listed.key, before);
     final after = await _inner.head(listed.key);

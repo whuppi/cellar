@@ -168,6 +168,7 @@ final class EncryptedBackend
   late final PlaintextFiles _files = PlaintextFiles(
     opening: _opening,
     reads: _reads,
+    seen: _seen,
     checkNotDisposed: checkNotDisposed,
     inner: _inner,
     plaintextMaterializer: _plaintextMaterializer,
