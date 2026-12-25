@@ -115,7 +115,12 @@ const _keyName =
     r'(?!\.)(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:[./]|$))[a-z0-9_.!-]+';
 
 // The bucket's own records, beside the objects: their names are their keys.
-const _recordName = r'\.cellar-state(?:-encrypted)?';
+// This build writes `.cellar-state` and `.cellar-state-encrypted`. A later
+// version may add a record of this form: this build hides it, never counts,
+// evicts, copies or moves it, and removes it only with a prefix delete or a
+// clear that covers it. A record's key that has another form, or lies under a
+// prefix, is escaped as any key is.
+const _recordName = r'\.cellar-[a-z0-9]+(?:-[a-z0-9]+)*';
 
 // The path of a key: folders, then the object's name.
 const _keyPath = '(?:(?:$_keyName/)*$_keyName|$_recordName)';

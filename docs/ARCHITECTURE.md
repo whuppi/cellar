@@ -1312,17 +1312,38 @@ method on web. A prefix is checked the same way by `validatePrefix`, which runs
 `validateKey` on the prefix. The three strings are declared there and the
 filesystem backend takes them from there; the "frozen strings" test pins their
 text. An object that an earlier version stored under such a key is unreachable
-from this version on every platform. The bucket's own two records (`.cellar-state`
-and `.cellar-state-encrypted`) pass the backend check through
-`validateBackendKey`, which exempts exactly those. Held by
+from this version on every platform. A key that starts with a dot passes the
+backend check through `validateBackendKey`, since the layers above a backend
+read and write the bucket's own records there. Held by
 `test/batteries/key_namespace_battery.dart`.
 
-A fourth name belongs to cellar: `.cellar-state`, the record a bucket's runner
-keeps (see the lifecycle section). No segment may start with a dot, so every
-call refuses it with `InvalidKeyError`, and the scope hides it from listings,
-sizes and reports. Held by `test/batteries/state_scope_battery.dart`.
+A family of names belongs to cellar's layers: a backend key whose last segment
+begins with `.cellar-` (`isStateKey`), under any prefix. This build writes two:
+`.cellar-state`, the record a bucket's runner keeps (see the lifecycle
+section), and `.cellar-state-encrypted`, the encryption layer's mark. No
+segment may start with a dot, so every call refuses such a key with
+`InvalidKeyError`. The scope and the encryption layer hide the whole family,
+also a record this build does not know. Held by
+`test/batteries/state_scope_battery.dart` and, for each call below,
+`test/batteries/own_records_battery.dart`.
 
-A fifth name belongs to cellar on the filesystem: the folder `.cellar` at the
+| Call | What it does with such a record |
+|---|---|
+| a listing, a walk, `storedBytes`, a stored-bytes report | leaves it out |
+| a lifecycle pass, `shrinkTo` | never counts it and never evicts it |
+| `copyPrefix`, `movePrefix`, `moveBucket` | leaves it at its source, byte for byte, and moves the objects |
+| `deletePrefix` | removes it with the objects when the prefix covers its key |
+| `clearBucket`, `clearOnOpen` | removes it; the encryption layer writes its own mark again |
+| a call with such a key, a volume call included | `InvalidKeyError` |
+| the drain of a 1.0.0 layout | moves it as it moves an object, and it stays hidden |
+
+Only the last segment is asked, and it always comes from a key the grammar
+checked, so no `keyPrefix` can make an object look like a record. On the
+filesystem a record at the root of a bucket whose key is a safe file name
+(`.cellar-` and small letters, digits and single hyphens) is a file of that
+name; any other is escaped as a key is.
+
+One more name belongs to cellar on the filesystem: the folder `.cellar` at the
 root of a bucket, which holds the lock files and the clock (**The commit
 lock**), the volumes, their staging, the trash, and the handles of
 `materialize`. No key can lie in it, for the same reason, and no walk, listing,
@@ -1557,7 +1578,7 @@ the reserved record `.cellar/format`, a map named by `lib/src/format/specs/part_
 or unreadable mark is `CorruptedMetadataError`, a mark above this build's
 version refuses the store with `IncompatibleStoreError` and changes nothing;
 `deletePrefix('')` leaves the mark, and `clear()` (`capabilities.clearer`)
-removes every record, every part and the mark.
+removes every other record and every part, and leaves the mark too.
 
 - **A write** puts the parts of a fresh random generation (32 lower-case hex
   characters), then commits the record naming it in one conditional write.
@@ -1999,10 +2020,17 @@ prefix included), a prefix copy or move, the sweeps of objects' leftovers. It
 does not look inside to decide.
 S3. **Every new cellar-owned thing goes inside it.** Outside it, the only
 names cellar owns are the three 1.0.0 already skips (`.meta.json` at the end,
-`.cellar_write.` and `.cellar_tombstone.` inside a key), the two hidden state
-records 2.0.0 already has (`.cellar-state` and `.cellar-state-encrypted`) and
-the part-store kit's mark inside the record space it owns. That set is closed:
-the S3 guard in `test/guards/format_rules_guard_test.dart` refuses a new one.
+`.cellar_write.` and `.cellar_tombstone.` inside a key), one family of hidden
+records beside the objects, and the part-store kit's mark inside the record
+space it owns. The family is every backend key whose last segment begins with
+`.cellar-`. It is for a layer above a backend, which cannot reach the backend's
+reserved space. This build writes two members, `.cellar-state` and
+`.cellar-state-encrypted`; a later version may add a third, and this build
+hides it. A new member is one flat name in small letters, digits and hyphens
+(`.cellar-journal-1`, never `.cellar-journal/1`), since only the last segment
+is asked. That set is closed: the S3 guard in
+`test/guards/format_rules_guard_test.dart` refuses a name outside it, and a new
+member until its table says why.
 S4. **A build changes inside the reserved space only what it knows by name.**
 Anything else there stays byte for byte. The one exception is an explicit
 whole-bucket clear (`clearBucket`, `clearOnOpen`), which removes every object

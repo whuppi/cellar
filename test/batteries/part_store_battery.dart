@@ -1032,9 +1032,8 @@ void runPartStoreBattery() {
 
         await backend.capabilities.clearer!.clear();
         // The mark is the one record a clear leaves: it keeps the store's minor.
-        expect(store.recordCount, 1);
+        expect(store.recordKeys, [partStoreFormatMarkKey]);
         expect(store.partCount, 0);
-        expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
         await backend.write('b', seq(4));
         expect(await backend.read('b'), seq(4));
       });

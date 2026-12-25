@@ -631,6 +631,8 @@ final class Cellar {
   /// Delete every object whose key starts with [prefix] within the
   /// chosen bucket (honors [keyPrefix]). Volumes under the prefix are left
   /// alone: `volumes.delete` deletes one, and [clearBucket] deletes them all.
+  /// The empty prefix removes every object that cellar can name; a file in the
+  /// bucket's folder that is not cellar's stays.
   ///
   /// Not for: everything of a bucket; use clearBucket.
   Future<void> deletePrefix(String prefix, {String? bucket}) =>
@@ -872,6 +874,9 @@ final class Cellar {
   /// [VolumeInUseError]) does not stop the rest: everything else is deleted,
   /// the bucket is announced, and then one error names the volumes that
   /// stayed.
+  ///
+  /// It removes the objects and the volumes that cellar can name. A file in the
+  /// bucket's folder that is not cellar's stays.
   ///
   /// A backend without `capabilities.clearer` deletes its objects and the
   /// volumes it knows, and leaves anything else in its reserved space as it
