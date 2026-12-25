@@ -13,7 +13,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
 
 /// The chunk size of a write that replaces an object with one chunk: the
-/// size 1.0.0 wrote.
+/// size the old layout has always written.
 const int _defaultChunkSize = 64 * 1024;
 
 /// What a removal of one key's record answered.
@@ -188,8 +188,8 @@ final class OldSide {
   }
 
   /// The chunk size of a write that replaces [previous]: the length of its
-  /// chunk 0 when it has more than one chunk, else 64 KiB. 1.0.0 finds a range
-  /// by the length of chunk 0, so the new chunks must have that length too.
+  /// chunk 0 when it has more than one chunk, else 64 KiB. The old layout finds
+  /// a range by the length of chunk 0, so the new chunks must have that length.
   Future<int> _replacedChunkSize(OldChunkObject previous) async {
     if (previous.chunkCount <= 1) return _defaultChunkSize;
     final chunk = await _old.head(

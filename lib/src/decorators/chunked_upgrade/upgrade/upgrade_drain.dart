@@ -168,7 +168,7 @@ final class UpgradeDrain {
       } on Object catch (error, stack) {
         oldFault = error;
         oldFaultStack = stack;
-        rethrow;
+        Error.throwWithStackTrace(error, stack);
       }
       final again = await _oldSide.oldManifest(key);
       if (again == null) {
