@@ -58,7 +58,8 @@ void registerIndexedDbTransferredTests() {
 
       final body = fieldsOf('real__g0__c0')['body']! as Map;
       final cipher = base64Decode(body['v'] as String);
-      body['v'] = base64Encode(cipher.sublist(0, 32));
+      // The header of an empty object names no size.
+      body['v'] = base64Encode(cipher.sublist(0, 32)..fillRange(4, 12, 0));
       final metadata = (fieldsOf('real__manifest')['metadata']! as Map)['v']!;
       for (final MapEntry(key: field, :value) in {
         'originalSize': '0',

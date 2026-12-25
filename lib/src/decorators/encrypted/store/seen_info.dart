@@ -287,12 +287,13 @@ final class SeenInfo {
   /// Whether bytes that are a header alone are an empty object under the record
   /// [metadata] in a store born at [storeBorn].
   ///
-  /// The encryptor of an application may have written an empty object so in
-  /// 1.0.0, which took it for one. This build stores no header alone, so in a
-  /// store born at 2 it is always a cut. In one born before, the record decides:
-  /// it names the size 0, or neither a size nor a chunk size, which is the first
-  /// of the two commits 1.0.0 made of a streamed object. The names may be this
-  /// build's: a change of the metadata writes them anew over the old bytes.
+  /// The encryptor of an application may have written an empty object so for an
+  /// earlier build, which took it for one. This build stores no header alone, so
+  /// in a store born at 2 it is always a cut. In one born before, the record
+  /// decides: it names the size 0, or neither a size nor a chunk size, which is
+  /// the first of the two commits that build made of a streamed object. The
+  /// names may be this build's: a change of the metadata writes them anew over
+  /// the old bytes.
   static bool _headerAloneIsEmpty(Map<String, String> metadata, int storeBorn) {
     if (storeBorn >= 2 || !isEncryptedRecord(metadata, storeBorn)) return false;
     final size = namedOriginalSize(metadata, storeBorn);
@@ -481,9 +482,8 @@ final class SeenInfo {
             'the record one of $chunk',
       );
     }
-    if (header.originalSize == 0 &&
-        storedSize <= header.headerSize &&
-        !namesEmpty) {
+    if (storedSize <= header.headerSize &&
+        (header.originalSize > 0 || !namesEmpty)) {
       throw CorruptedObjectError(key, cause: cutToHeader);
     }
     final geometry = resolveEncryptedGeometry(

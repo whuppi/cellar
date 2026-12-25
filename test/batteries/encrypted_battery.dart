@@ -1451,6 +1451,25 @@ void runEncryptedBattery() {
       },
     );
 
+    test('are damage when the header itself names a size, whatever the record '
+        'says', () async {
+      final cipher = await FakeEncryptor(streamChunkSize: 4)
+          .encryptBytes(seqBytes(9), 'one');
+      for (final names in emptyNames.values) {
+        final inner = InMemoryBackend();
+        await inner.write(
+          'k',
+          cipher.sublist(0, 32),
+          WriteOptions(metadata: names),
+        );
+        final enc = over(inner);
+        final corrupt = throwsA(isA<CorruptedObjectError>());
+        for (final MapEntry(key: name, value: read) in reads.entries) {
+          await expectLater(read(enc), corrupt, reason: '$name, $names');
+        }
+      }
+    });
+
     test('in a store whose mark is gone are an empty object: the store counts '
         'as born at 1', () async {
       final inner = await storeOf(2, {metaEncrypted: 'true'});
