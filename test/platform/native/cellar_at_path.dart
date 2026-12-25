@@ -2,6 +2,10 @@
 /// `Cellar.atPath` in the native tests: a [FileSystemBackend] per bucket under
 /// `path/<bucket>`, and for an encrypted bucket an [EncryptedBackend] whose
 /// `plaintextMaterializer` is `path/.cellar-plaintext/<bucket>`.
+///
+/// A cellar does not dispose the backends its caller built (ruling 10). The
+/// helper builds them, so it records them, and [DisposeAtPath.disposeWithBackends]
+/// disposes them with the cellar.
 library;
 
 import 'package:cellar/backend.dart';
@@ -11,9 +15,15 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FileSystemOs;
 
-/// A [Cellar] over the folders under `path`. Its [Cellar.dispose] also disposes
-/// the backends it built, as `Cellar.atPath` did. With [os], each bucket's
-/// backend makes its file calls through that port.
+/// The backends [cellarAtPath] built for each cellar it returned, outermost
+/// first: an encryption wrapper, then the backend it wraps, then the plaintext
+/// backend of its materializer.
+final Expando<List<StorageBackend>> _built = Expando<List<StorageBackend>>(
+  'cellarAtPath backends',
+);
+
+/// A [Cellar] over the folders under `path`. With [os], each bucket's backend
+/// makes its file calls through that port.
 Cellar cellarAtPath(
   String path, {
   required String name,
@@ -51,7 +61,6 @@ Cellar cellarAtPath(
             verifyReads: config.verifyReads,
             onNotice: onNotice,
           );
-    built.add(raw);
     final lifecycle = config.lifecycle;
     if (lifecycle != null) lifecycles[bucket] = lifecycle;
     if (encryption != null) {
@@ -60,54 +69,62 @@ Cellar cellarAtPath(
         excludeFromBackup: true,
         onNotice: onNotice,
       );
-      built.add(plaintext);
-      backends[bucket] = EncryptedBackend(
+      final wrapper = EncryptedBackend(
         inner: raw,
         encryptor: encryption.encryptor,
         keyResolver: encryption.keyResolver,
         encryptByDefault: encryption.encryptByDefault,
         plaintextMaterializer: plaintext,
       );
+      built.addAll([wrapper, raw, plaintext]);
+      backends[bucket] = wrapper;
     } else {
+      built.add(raw);
       backends[bucket] = raw;
     }
   }
-  return _PathCellar(
+  final cellar = Cellar.withBackends(
     backends,
     defaultBucket: defaultBucket,
     keyPrefix: keyPrefix,
     lifecycles: lifecycles,
     onEvictionError: onEvictionError,
     onNotice: onNotice,
-    built: built,
   );
+  _built[cellar] = built;
+  return cellar;
 }
 
-final class _PathCellar extends Cellar {
-  _PathCellar(
-    super.backends, {
-    required super.defaultBucket,
-    super.keyPrefix,
-    super.lifecycles,
-    super.onEvictionError,
-    super.onNotice,
-    required this.built,
-  }) : super.withBackends();
-
-  final List<StorageBackend> built;
-
-  @override
-  Future<void> dispose() async {
+extension DisposeAtPath on Cellar {
+  /// Disposes this cellar, then every backend [cellarAtPath] built for it,
+  /// outermost first. Each is disposed in its own `try`, and the first error is
+  /// rethrown once all of them ran. Throws [StateError] for a cellar the helper
+  /// did not build, so a wrong call fails loudly.
+  Future<void> disposeWithBackends() async {
+    final built = _built[this];
+    if (built == null) {
+      throw StateError(
+        'disposeWithBackends: this cellar was not built by cellarAtPath',
+      );
+    }
+    Object? firstError;
+    StackTrace? firstStack;
     try {
-      await super.dispose();
-    } finally {
-      for (final backend in built) {
-        try {
-          await backend.dispose();
-        } catch (_) {
-          // The cellar's own dispose reports its failure.
-        }
+      await dispose();
+    } catch (error, stack) {
+      firstError = error;
+      firstStack = stack;
+    }
+    for (final backend in built) {
+      try {
+        await backend.dispose();
+      } catch (error, stack) {
+        firstError ??= error;
+        firstStack ??= stack;
       }
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError, firstStack!);
     }
   }
 }
