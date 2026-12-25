@@ -498,8 +498,25 @@ void runChunkRemovalBattery() {
   group('the removal record of an encrypted old store', () {
     test('is recognised, and the next open removes its chunks', () async {
       final inner = InMemoryBackend();
-      final old = encryptedOver(inner);
-      await writeOldTwoChunks(old, 'k', 0);
+      // The records of the old layout, each encrypted as 1.0.0 did it.
+      final plain = InMemoryBackend();
+      await writeOldTwoChunks(plain, 'k', 0);
+      final legacy = testLegacy();
+      for (final key in await keysOf(plain)) {
+        final info = (await plain.head(key))!;
+        await plantLegacy(
+          inner,
+          key,
+          await plain.read(key),
+          legacy: legacy,
+          metadata: info.metadata,
+          contentType: info.contentType,
+        );
+      }
+      final old = encryptedOver(
+        inner,
+        encryption: testEncryption(legacy: legacy),
+      );
       await old.replaceMetadata(
         'k__manifest',
         metadata: {'cellar.removed': '1'},
