@@ -11,7 +11,7 @@ extension ScopeVolumes on StorageScope {
   /// Throws the refusal of a volume when this scope's bucket is under the
   /// cache root. Nothing is checked on the substrate first.
   void refuseVolume() {
-    final bucket = cacheRootBucket;
+    final bucket = purgeableBucket;
     if (bucket == null) return;
     throw ArgumentError.value(
       bucket,

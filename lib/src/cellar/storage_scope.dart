@@ -84,10 +84,10 @@ final class StorageScope {
   /// Use it to isolate data contexts (per-user, per-profile, per-device).
   /// Pass null for no prefixing (keys used as-is).
   ///
-  /// [cacheRootBucket] is the name of the bucket this scope is, when the
+  /// [purgeableBucket] is the name of the bucket this scope is, when the
   /// cellar placed that bucket under its cache root; such a bucket takes no
   /// volume (see [Volumes.create]).
-  StorageScope(this._backend, {this.keyPrefix, this.cacheRootBucket});
+  StorageScope(this._backend, {this.keyPrefix, this.purgeableBucket});
 
   late final ScopeMetadata _metadataChanges = ScopeMetadata(
     forCaller: _forCaller,
@@ -122,9 +122,9 @@ final class StorageScope {
     return options.copyWith(agedFrom: stamp);
   }
 
-  /// The bucket's name when the cellar placed it under its cache root, where
-  /// the system may delete files one at a time; null otherwise.
-  final String? cacheRootBucket;
+  /// The bucket's name when it lies under `StorageRoots.purgeable`; such a
+  /// bucket takes no volume.
+  final String? purgeableBucket;
 
   /// The underlying backend (for advanced or raw operations that need
   /// to bypass the prefix layer).

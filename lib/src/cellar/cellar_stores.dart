@@ -180,7 +180,7 @@ final class CellarStores {
         final scope = scopes[bucketName] = StorageScope(
           backend,
           keyPrefix: keyPrefix,
-          cacheRootBucket: placedInCacheRoot ? bucketName : null,
+          purgeableBucket: placedInCacheRoot ? bucketName : null,
         );
         built.add((
           bucket: bucketName,
