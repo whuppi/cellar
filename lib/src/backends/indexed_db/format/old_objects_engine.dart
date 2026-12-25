@@ -341,6 +341,28 @@ final class OldObjectsEngine {
     }
   }
 
+  /// Does what [reapRemoved] does for every removed old object under [prefix].
+  Future<void> reapRemovedUnder(String prefix) async {
+    for (final reader in _readers) {
+      try {
+        await _reapUnder(reader, prefix);
+      } catch (_) {
+        // The removal records stay, and the next drain finishes them.
+      }
+    }
+  }
+
+  Future<void> _reapUnder(OldObjectReader reader, String prefix) async {
+    final db = await _host.rungDatabase(prefix);
+    for (final removed in await reader.removedUnder(db, prefix)) {
+      try {
+        await _reap(reader, removed);
+      } on StorageError {
+        // This removal record stays for the next open.
+      }
+    }
+  }
+
   Future<void> _reap(OldObjectReader reader, OldObject removed) async {
     if (!await _host.mayDrain()) return;
     await debugBeforeOldReap?.call(removed.key);
@@ -358,7 +380,8 @@ final class OldObjectsEngine {
   }
 
   /// Removes the old records of every object under [prefix] inside the main
-  /// path's transaction.
+  /// path's transaction. The rows a reader may still hold stay until
+  /// [reapRemovedUnder], which the caller starts after the commit.
   void removeUnderIn(OldTx tx, String prefix) {
     for (final reader in _readers) {
       reader.removeUnderIn(ScopedOldTx(tx, reader.spaces), prefix);
@@ -642,13 +665,7 @@ final class OldObjectsEngine {
     try {
       for (final reader in _readers) {
         final db = await _host.rungDatabase('');
-        for (final removed in await reader.removedUnder(db, '')) {
-          try {
-            await _reap(reader, removed);
-          } on StorageError {
-            // The removal record stays for the next open.
-          }
-        }
+        await _reapUnder(reader, '');
         String? after;
         while (true) {
           final page = await reader.listUnder(db, '', after: after, limit: 64);

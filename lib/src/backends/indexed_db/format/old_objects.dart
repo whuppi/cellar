@@ -160,7 +160,10 @@ abstract interface class OldObjectReader {
   /// The removed objects below [prefix] whose rows still stand.
   Future<List<OldObject>> removedUnder(web.IDBDatabase db, String prefix);
 
-  /// Removes every record below [prefix], in [tx].
+  /// Removes every object below [prefix], in [tx], and every record below it
+  /// that belongs to no object. The rows of a removed object stay, named by its
+  /// removal record, as after [removeIn]; a row of an object that is not below
+  /// [prefix] stays with it.
   void removeUnderIn(OldTx tx, String prefix);
 
   /// The raw keys in this reader's spaces that are not an object of this

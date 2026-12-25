@@ -43,6 +43,14 @@ final class OlderObjects {
     await reap;
   }
 
+  /// Takes the rows that a committed delete of every key under [prefix] left,
+  /// as background work: it may be many objects, and each takes a lock and a
+  /// transaction of its own.
+  void reapAfterPrefix(String prefix) {
+    final rung = engine;
+    if (rung != null) background.add(rung.reapRemovedUnder(prefix));
+  }
+
   Future<void> _openOlder() async {
     try {
       await _host.rungDatabase('');

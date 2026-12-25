@@ -440,6 +440,66 @@ void _answerNothingOnGet(String key, List<int> nths) {
   );
 }
 
+/// Counts every read of `files` that asks for values; the answer lists them so
+/// far, as `<method> <key>`. Undone by [_restorePatches].
+List<String> Function() _countValueReads() {
+  globalContext.setProperty('__valueReads'.toJS, <JSAny>[].toJS);
+  final factory = globalContext
+      .getProperty<JSFunction>('Function'.toJS)
+      .callAsConstructor<JSFunction>(
+        'original'.toJS,
+        'method'.toJS,
+        r'''return function (key) {
+          if (this.name === 'files') {
+            window.__valueReads.push(method + ' ' + String(key));
+          }
+          return original.apply(this, arguments); };'''
+            .toJS,
+      );
+  final store = _prototype('IDBObjectStore');
+  for (final method in ['get', 'getAll', 'openCursor']) {
+    final original = store.getProperty<JSFunction>(method.toJS);
+    _patch(
+      store,
+      method,
+      factory.callAsFunction(null, original, method.toJS)! as JSFunction,
+    );
+  }
+  return () => [
+    for (final read
+        in globalContext
+            .getProperty<JSArray<JSString>>('__valueReads'.toJS)
+            .toDart)
+      read.toDart,
+  ];
+}
+
+/// Plants the 1.0.0 object [key] of [count] chunks of one byte, in one
+/// transaction.
+Future<void> _plantManyChunks(String name, String key, int count) async {
+  final db = await _openDb(name);
+  final done = Completer<void>();
+  final tx = db.transaction('files'.toJS, 'readwrite');
+  tx.oncomplete = ((web.Event _) => done.complete()).toJS;
+  tx.onabort = ((web.Event _) => done.completeError(StateError('plant'))).toJS;
+  final store = tx.objectStore('files');
+  final when = DateTime.utc(2024, 5, 6);
+  final chunk = _oldRecord(Uint8List.fromList([1]), const {}, when);
+  for (var i = 0; i < count; i++) {
+    store.put(chunk, '${key}__g0__c$i'.toJS);
+  }
+  store.put(
+    _oldRecord(Uint8List(0), {
+      'generation': '0',
+      'chunkCount': '$count',
+      'totalSize': '$count',
+    }, when),
+    '${key}__manifest'.toJS,
+  );
+  await done.future;
+  db.close();
+}
+
 /// The reply of one request, as a Dart value.
 Future<JSAny?> _replyOf(web.IDBRequest request) {
   final answer = Completer<JSAny?>();
@@ -2223,6 +2283,195 @@ void runIndexedDbMigrationsBattery() {
         await backend.dispose();
       }
     }, timeout: t(60));
+  });
+
+  group('P22 prefix delete: over the rows of old objects', () {
+    final three = Uint8List.fromList(List.generate(300, (i) => i % 251));
+    final plain = Uint8List.fromList([7, 7, 7]);
+
+    /// [name] with `k` as three chunks, and an instance whose drain has passed
+    /// it by; [plant] adds rows first.
+    Future<IndexedDbBackend> openK(
+      String name, [
+      Future<void> Function()? plant,
+    ]) async {
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'k', three, chunkSize: 100);
+      await plant?.call();
+      final hold = await _holdLeases(name, ['k', 'caller__manifest']);
+      final backend = IndexedDbBackend(databaseName: name);
+      expect(await backend.exists('__probe__'), isFalse);
+      await indexedDbBackendSettled(backend);
+      for (final release in hold) {
+        await release();
+      }
+      return backend;
+    }
+
+    for (final prefix in ['k__g0', 'k__m', 'k__']) {
+      test('a prefix $prefix that covers rows of k and not k leaves k whole, '
+          'and does not list it', () async {
+        final name = _name('p22_prefix_part');
+        final backend = await openK(
+          name,
+          () => plantPlainOldRecord(name, 'k__g1__c0', plain),
+        );
+        try {
+          expect(await _listedKeys(backend, prefix), isEmpty);
+          await backend.deletePrefix(prefix);
+          await indexedDbBackendSettled(backend);
+          expect(await backend.read('k'), three);
+          expect(
+            await rawStringKeys(name, 'files'),
+            containsAll(['k__g0__c0', 'k__g0__c1', 'k__g0__c2', 'k__manifest']),
+          );
+          // No manifest names it, so the prefix that covers it takes it.
+          expect(
+            await rawGet(name, 'files', 'k__g1__c0'.toJS),
+            prefix == 'k__' ? isNull : isNotNull,
+          );
+        } finally {
+          await backend.dispose();
+        }
+      }, timeout: t(30));
+    }
+
+    test('a chunk-shaped plain record under the prefix goes', () async {
+      final name = _name('p22_prefix_plain');
+      final backend = await openK(
+        name,
+        () => plantPlainOldRecord(name, 'd__g0__c0', plain),
+      );
+      try {
+        expect(await backend.exists('d__g0__c0'), isTrue);
+        await backend.deletePrefix('d');
+        expect(await backend.exists('d__g0__c0'), isFalse);
+        expect(await backend.read('k'), three);
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+
+    test('a prefix that covers k takes it at once, and the reap leaves no row '
+        'of it', () async {
+      final name = _name('p22_prefix_whole');
+      final backend = await openK(
+        name,
+        () => plantPlainOldRecord(name, 'k__g1__c0', plain),
+      );
+      try {
+        await backend.deletePrefix('k');
+        expect(await backend.exists('k'), isFalse);
+        expect(await _listedKeys(backend, ''), isEmpty);
+        await indexedDbBackendSettled(backend);
+        expect(await rawStringKeys(name, 'files'), isEmpty);
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+
+    test('4 a prefix delete while a stream of k is open: the stream delivers '
+        'the whole object, and no row is left after it', () async {
+      final name = _name('p22_prefix_stream');
+      final bytes = Uint8List(3 * bodyPartSize);
+      for (var i = 0; i < bytes.length; i++) {
+        bytes[i] = i % 251;
+      }
+      await makeOldStore(name);
+      await plantOldChunkedObject(name, 'k', bytes);
+      final hold = await _holdLeases(name, ['k']);
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        for (final release in hold) {
+          await release();
+        }
+        final out = BytesBuilder(copy: false);
+        var deleted = false;
+        await for (final piece in backend.readStream('k')) {
+          out.add(piece);
+          if (deleted) continue;
+          deleted = true;
+          await backend.deletePrefix('k');
+          await indexedDbBackendSettled(backend);
+          expect(await backend.exists('k'), isFalse);
+        }
+        expect(sha256Hex(out.takeBytes()), sha256Hex(bytes));
+        expect(await rawStringKeys(name, 'files'), isEmpty);
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(60));
+
+    test('a prefix over 10000 chunk rows of a live object reads its manifest '
+        'once and no chunk', () async {
+      final name = _name('p22_prefix_count');
+      await makeOldStore(name);
+      await _plantManyChunks(name, 'k', 10000);
+      final hold = await _holdLeases(name, ['k']);
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(backend);
+        final reads = _countValueReads();
+        await backend.deletePrefix('k__g0');
+        await indexedDbBackendSettled(backend);
+        expect(reads(), ['get k__manifest']);
+        _restorePatches();
+        expect(await rawAllKeys(name, 'files'), hasLength(10001));
+      } finally {
+        _restorePatches();
+        for (final release in hold) {
+          await release();
+        }
+        await backend.dispose();
+      }
+    }, timeout: t(60));
+
+    test('a plain record at caller__manifest goes with its prefix', () async {
+      final name = _name('p22_prefix_caller');
+      final backend = await openK(
+        name,
+        () => plantPlainOldRecord(name, 'caller__manifest', plain),
+      );
+      try {
+        expect(await backend.read('caller__manifest'), plain);
+        await backend.deletePrefix('caller');
+        expect(await backend.exists('caller__manifest'), isFalse);
+        expect(await rawGet(name, 'files', 'caller__manifest'.toJS), isNull);
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+
+    test('a manifest that cannot be parsed goes with its chunks under its '
+        'prefix, and its chunks stay under a prefix that is not its '
+        'own', () async {
+      final name = _name('p22_prefix_damaged');
+      final damaged =
+          <String, Object?>{
+                'metadata': <String, Object?>{
+                  'generation': '0',
+                  'chunkCount': '1',
+                  'totalSize': '3',
+                },
+              }.jsify()!
+              as JSObject;
+      final backend = await openK(name, () async {
+        await plantPlainOldRecord(name, 'bad__g0__c0', plain);
+        await rawPut(name, 'files', 'bad__manifest'.toJS, damaged);
+      });
+      try {
+        await backend.deletePrefix('bad__g0');
+        expect(await rawGet(name, 'files', 'bad__g0__c0'.toJS), isNotNull);
+        await backend.deletePrefix('bad');
+        expect(await rawGet(name, 'files', 'bad__g0__c0'.toJS), isNull);
+        expect(await rawGet(name, 'files', 'bad__manifest'.toJS), isNull);
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(30));
   });
 
   group('P22: the drain counts each object it gives up on', () {

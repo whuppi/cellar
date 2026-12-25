@@ -141,6 +141,7 @@ final class ObjectChanges {
           rung?.removeUnderIn(tx, prefix);
         },
       );
+      _older.reapAfterPrefix(prefix);
     } finally {
       _records.reports.unknown(prefix);
     }

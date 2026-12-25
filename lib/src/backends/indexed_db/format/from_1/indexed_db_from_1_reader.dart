@@ -182,7 +182,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       if (!_chunkKey.hasMatch(recordKey)) {
         final owner = _ownerOf(recordKey);
         if (owner != null && isManifestShape(value)) {
-          if (parseOld(owner, value).removed) {
+          if (!owner.startsWith(prefix) || parseOld(owner, value).removed) {
             c.continue_();
             return;
           }
@@ -221,7 +221,8 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           // One damaged record does not end the walk; unknownKeys names it.
           return true;
         }
-        if (found == null) return true;
+        // A manifest's row can be under a prefix that its object is not.
+        if (found == null || !found.key.startsWith(prefix)) return true;
         objects.add(found);
         if (objects.length < limit) return true;
         next = recordKey;
@@ -258,7 +259,9 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
       _rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
         final found = _listedAt(recordKey, value);
+        // A manifest's row can be under a prefix that its object is not.
         if (found != null &&
+            found.key.startsWith(prefix) &&
             (after == null || found.key.compareTo(after) > 0)) {
           objects.add(found);
           if (objects.length == limit) {
@@ -382,12 +385,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           then(false);
           return;
         }
-        final row = manifestKey(object.key).toJS;
-        if (manifest.chunkCount == 0) {
-          tx.delete(indexedDbFrom1FilesStore, row);
-        } else {
-          tx.put(indexedDbFrom1FilesStore, removalRecordOf(manifest), row);
-        }
+        _removeManifestIn(tx, manifest);
         then(true);
         return;
       }
@@ -509,13 +507,65 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void removeUnderIn(OldTx tx, String prefix) {
-    final range = keysUnder(prefix);
-    tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
+    // The manifest of the chunk rows the walk is among, read once: the rows of
+    // one owner stand together in key order.
+    _Owner? known;
+    void withOwner(String key, void Function(_Owner owner) then) {
+      final last = known;
+      if (last != null && last.key == key) {
+        then(last);
+        return;
+      }
+      _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+        then(known = _Owner.of(key, raw));
+      });
+    }
+
+    final store = tx.store(indexedDbFrom1FilesStore);
+    tx.read(store.openKeyCursor(keysUnder(prefix)), (cursor) {
       if (cursor == null) return;
-      final c = cursor as web.IDBCursorWithValue;
-      tx.deleteAt(indexedDbFrom1FilesStore, c);
-      c.continue_();
+      final c = cursor as web.IDBCursor;
+      final recordKey = (c.key! as JSString).toDart;
+      final row = recordKey.toJS;
+      final chunk = _chunkKey.firstMatch(recordKey);
+      final owner = chunk?.group(1) ?? _ownerOf(recordKey);
+      if (owner == null) {
+        tx.delete(indexedDbFrom1FilesStore, row);
+        c.continue_();
+        return;
+      }
+      withOwner(owner, (at) {
+        final manifest = at.manifest;
+        final covered = owner.startsWith(prefix);
+        if (chunk != null) {
+          final named =
+              manifest != null &&
+              int.parse(chunk.group(2)!) == manifest.generation &&
+              int.parse(chunk.group(3)!) < manifest.chunkCount;
+          final kept = named || (at.damaged && !covered);
+          if (!kept) tx.delete(indexedDbFrom1FilesStore, row);
+        } else if (manifest == null) {
+          // A plain record, or a damaged manifest of an object under [prefix].
+          if (!at.damaged || covered) {
+            tx.delete(indexedDbFrom1FilesStore, row);
+          }
+        } else if (covered && !manifest.removed) {
+          _removeManifestIn(tx, manifest);
+        }
+        c.continue_();
+      });
     });
+  }
+
+  /// Takes the object of [manifest] away in [tx]: a removal record over its
+  /// manifest while it has chunks, and no row when it has none.
+  void _removeManifestIn(OldTx tx, From1Record manifest) {
+    final row = manifestKey(manifest.key).toJS;
+    if (manifest.chunkCount == 0) {
+      tx.delete(indexedDbFrom1FilesStore, row);
+    } else {
+      tx.put(indexedDbFrom1FilesStore, removalRecordOf(manifest), row);
+    }
   }
 
   @override
@@ -575,6 +625,24 @@ String? _ownerOf(String recordKey) =>
 /// absent or no manifest.
 From1Record? _manifestAt(String key, JSAny? raw) =>
     raw != null && isManifestShape(raw) ? parseOld(key, raw) : null;
+
+/// What stands at the manifest key of [key]: a manifest or removal record, a
+/// damaged one, or neither.
+final class _Owner {
+  const _Owner(this.key, this.manifest, {this.damaged = false});
+
+  factory _Owner.of(String key, JSAny? raw) {
+    try {
+      return _Owner(key, _manifestAt(key, raw));
+    } on CorruptedObjectError {
+      return _Owner(key, null, damaged: true);
+    }
+  }
+
+  final String key;
+  final From1Record? manifest;
+  final bool damaged;
+}
 
 /// Whether the record [value] at [recordKey] is a removal record.
 bool _isRemovalAt(String recordKey, JSAny value) {
