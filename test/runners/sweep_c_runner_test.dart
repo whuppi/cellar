@@ -9,6 +9,7 @@ import '../platform/native/cellar_at_path_battery.dart';
 import '../platform/native/encryption_refusal_battery.dart';
 import '../platform/native/file_system_checksum_battery.dart';
 import '../platform/native/file_system_conditions_battery.dart';
+import '../platform/native/file_system_conformance_battery.dart';
 import '../platform/native/file_system_every_call_battery.dart';
 import '../platform/native/file_system_key_namespace_battery.dart';
 import '../platform/native/file_system_materialize_name_battery.dart';
@@ -28,6 +29,10 @@ void main() {
   group('[encryption_refusal]', registerEncryptionRefusalTests);
   group('[file_system_checksum]', registerFileSystemChecksumTests);
   group('[file_system_conditions]', registerFileSystemConditionsTests);
+  group('[file_system_conformance]', () {
+    registerFileSystemConformanceTests();
+    registerFileSystemConformanceTests(windowsStyle: true);
+  });
   group('[file_system_every_call]', registerFileSystemEveryCallTests);
   group('[file_system_key_namespace]', registerFileSystemKeyNamespaceTests);
   group(

@@ -829,6 +829,11 @@ void registerFileSystemEveryCallTests() {
         final uncaught = <Object>[];
         await runZonedGuarded(() async {
           final stream = start(fileSystemBackendWithSeams('/store', os: disk));
+          // The refusal is for this opening: the encryption layer tests its
+          // cipher suite before it calls the disk.
+          while (disk.refused == null) {
+            await Future<void>.delayed(Duration.zero);
+          }
           // Another instance's work, long enough for the opening to have failed
           // before anything listens to the stream.
           final other = fileSystemBackendWithSeams('/store', os: disk);

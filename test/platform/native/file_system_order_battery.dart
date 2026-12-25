@@ -583,9 +583,12 @@ void registerFileSystemOrderTests() {
       lost: (disk) async => _check([(await _drained(disk), 'k')], [_new, _old]),
     );
 
+    // The move seals the object's data key for the new place and renames the
+    // stored body, with the record that holds the new grant: the changes of
+    // `mover.move k to l` above, so its states.
     order(
       'a move that re-encrypts',
-      states: 11,
+      states: 6,
       arrange: (disk) => _put(_encrypted(disk), 'k', _new),
       act: (disk) => _encrypted(disk).capabilities.mover!.move('k', 'l'),
       lost: (disk) {

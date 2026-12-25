@@ -124,7 +124,6 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
           _volatileBase(windowsStyle, '${counter++}'),
           VolatileFileSystem(windowsStyle: windowsStyle),
         ),
-        'conformance-key',
       ),
     );
 
