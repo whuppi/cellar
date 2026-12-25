@@ -1,12 +1,17 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/indexed_db/browser/browser_persistence.dart';
 import 'package:cellar/src/cellar/persistence_notice.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
+import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
 
 /// A [PersistencePermission] that answers what it is told and counts its asks.
@@ -41,6 +46,20 @@ class _ThrowingPermission extends _FakePermission {
   Future<StoragePersistence> state() async {
     states++;
     throw StateError('the backend failed');
+  }
+}
+
+/// A [PersistencePermission] whose `state` answers when a test says so.
+class _SlowPermission extends _FakePermission {
+  _SlowPermission() : super(StoragePersistence.bestEffort);
+
+  final Completer<void> answers = Completer<void>();
+
+  @override
+  Future<StoragePersistence> state() async {
+    states++;
+    await answers.future;
+    return stateAnswer;
   }
 }
 
@@ -329,5 +348,54 @@ void runPersistenceBattery() {
     test('no entries: false', () async {
       expect(await lastingStorageIsBestEffort(const []), isFalse);
     }, timeout: t(10));
+  });
+
+  group('the notice about storage the system may delete, at open', () {
+    test('a permission that never answers holds neither open nor dispose, and '
+        'one that answers after the dispose tells nothing', () async {
+      final permission = _SlowPermission();
+      final notices = <String>[];
+      final cellar = Cellar.withBackends(
+        {'one': _PlacedBackend(permission)},
+        defaultBucket: 'one',
+        onNotice: notices.add,
+      );
+      await cellar.open().boundedStep(
+        const Duration(seconds: 2),
+        'open returns while the permission is asked',
+      );
+      expect(permission.states, 1);
+      await cellar.write('k', Uint8List.fromList([1]));
+      await cellar.dispose().boundedStep(
+        const Duration(seconds: 2),
+        'dispose returns while the permission is asked',
+      );
+      permission.answers.complete();
+      await eventLoopTurn();
+      expect(notices, isEmpty);
+    });
+
+    test('one that answers later still tells it, once', () async {
+      final permission = _SlowPermission();
+      final told = Completer<String>();
+      final cellar = Cellar.withBackends(
+        {'one': _PlacedBackend(permission)},
+        defaultBucket: 'one',
+        onNotice: told.complete,
+      );
+      addTearDown(cellar.dispose);
+      await cellar.open().boundedStep(
+        const Duration(seconds: 2),
+        'open returns while the permission is asked',
+      );
+      permission.answers.complete();
+      expect(
+        await told.future.boundedStep(
+          const Duration(seconds: 2),
+          'the notice arrives',
+        ),
+        contains('requestPersistence'),
+      );
+    });
   });
 }

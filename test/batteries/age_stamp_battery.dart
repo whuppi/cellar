@@ -65,6 +65,159 @@ LifecycleRunner _runner(
   return runner;
 }
 
+/// The stamp of a write when the device's two clocks agree about the time since
+/// the source's answer, and none when they do not.
+void _registerTwoClocks() {
+  group('the age stamp: the two clocks of the device', () {
+    /// Hears an answer at [_today], then lets the wall clock and the monotonic
+    /// clock move by [wall] and [elapsed], and writes `k`. Answers its stamp,
+    /// the store, the clock and the runner, which goes on hearing [_Source.now].
+    Future<
+      ({
+        DateTime? stamp,
+        InMemoryBackend store,
+        _DeviceClock clock,
+        LifecycleRunner runner,
+        _Source source,
+      })
+    >
+    write({
+      required Duration wall,
+      required Duration elapsed,
+      DateTime? deviceNow,
+    }) async {
+      final store = InMemoryBackend();
+      final scope = StorageScope(store);
+      final clock = _DeviceClock(deviceNow ?? _today);
+      final source = _Source(_today);
+      final runner = _runner(scope, clock: clock, trustedNow: source.call);
+      addTearDown(runner.dispose);
+      await runner.evaluate('b');
+      clock
+        ..wall = clock.wall.add(wall)
+        ..elapse(elapsed);
+      await scope.write('k', Uint8List(3));
+      return (
+        stamp: store.agedFromOf('k'),
+        store: store,
+        clock: clock,
+        runner: runner,
+        source: source,
+      );
+    }
+
+    const minute = Duration(minutes: 1);
+
+    test('the monotonic clock stood still while the device slept: no stamp, '
+        'and the next answer dates the object, which is not deleted', () async {
+      final run = await write(wall: const Duration(days: 10), elapsed: minute);
+      expect(run.stamp, isNull);
+
+      final later = _today.add(const Duration(days: 10));
+      run.source.now = later;
+      await run.runner.evaluate('b');
+      expect(await run.store.exists('k'), isTrue);
+      expect(run.store.agedFromOf('k'), later);
+
+      // From here the clocks count from the new answer.
+      run.clock
+        ..wall = run.clock.wall.add(minute)
+        ..elapse(minute);
+      await run.runner.dispose();
+    }, timeout: t(10));
+
+    test('a wall clock that jumps gives no stamp, either way', () async {
+      for (final jump in const [
+        Duration(days: 365),
+        Duration(days: -1),
+        Duration(seconds: 66),
+        Duration(seconds: 54),
+      ]) {
+        final run = await write(wall: jump, elapsed: minute);
+        expect(run.stamp, isNull, reason: 'the wall clock moved $jump');
+      }
+    }, timeout: t(10));
+
+    test('within five seconds the stamp is the answer plus the larger of the '
+        'two', () async {
+      for (final (wall, larger) in const [
+        (62, 62),
+        (58, 60),
+        (65, 65),
+        (55, 60),
+        (60, 60),
+      ]) {
+        final run = await write(
+          wall: Duration(seconds: wall),
+          elapsed: minute,
+        );
+        expect(
+          run.stamp,
+          _today.add(Duration(seconds: larger)),
+          reason: 'wall $wall s, monotonic 60 s',
+        );
+      }
+    }, timeout: t(10));
+
+    test('a wall clock that is wrong by years, and a local one, stamp as a '
+        'right one does', () async {
+      for (final deviceNow in [
+        DateTime.utc(2031),
+        DateTime.utc(2001),
+        // A summer date read as local time: its offset is no part of a
+        // difference between two instants.
+        DateTime(2026, 7, 1, 12),
+      ]) {
+        final run = await write(
+          wall: minute,
+          elapsed: minute,
+          deviceNow: deviceNow,
+        );
+        expect(run.stamp, _today.add(minute), reason: '$deviceNow');
+      }
+    }, timeout: t(10));
+
+    test('a new answer ends the doubt', () async {
+      final run = await write(wall: const Duration(hours: 1), elapsed: minute);
+      expect(run.stamp, isNull);
+      final later = _today.add(const Duration(hours: 1));
+      run.source.now = later;
+      await run.runner.evaluate('b');
+      final scope = StorageScope(run.store);
+      run.runner.register('b', scope, _lifecycle);
+      run.clock
+        ..wall = run.clock.wall.add(minute)
+        ..elapse(minute);
+      await scope.write('next', Uint8List(3));
+      expect(run.store.agedFromOf('next'), later.add(minute));
+    }, timeout: t(10));
+
+    test(
+      'without a source a jump of the wall clock stamps as before',
+      () async {
+        final store = InMemoryBackend();
+        final scope = StorageScope(store);
+        final clock = _DeviceClock(_today);
+        final runner = _runner(scope, clock: clock);
+        addTearDown(runner.dispose);
+        clock.wall = _today.add(const Duration(days: 10));
+        await scope.write('k', Uint8List(3));
+        expect(store.agedFromOf('k'), clock.wall);
+      },
+      timeout: t(10),
+    );
+  });
+}
+
+/// A trusted source a test moves.
+final class _Source {
+  _Source(this.now);
+
+  DateTime now;
+
+  Future<DateTime?> call() async => now;
+}
+
 /// One full run of [scope] at [clock]'s wall time: loads the record, runs the
 /// open pass it starts, and disposes (which saves the record).
 Future<void> _run(StorageScope scope, _DeviceClock clock) async {
@@ -162,6 +315,8 @@ final class _StampsWithoutMover extends ForwardingBackend {
 }
 
 void runAgeStampBattery() {
+  _registerTwoClocks();
+
   group('the age stamp: the age-stamp laws', () {
     test('law 1: source at today and device at 2020 at the write: the object is kept and goes maxAge of trusted time later', () async {
       final store = InMemoryBackend();
@@ -663,7 +818,8 @@ void runAgeStampBattery() {
     test('law 10: an object written under a behind clock is not the first victim of a size pass', () async {
       final store = InMemoryBackend();
       final scope = StorageScope(store);
-      final clock = _DeviceClock(_today);
+      // Behind by years, and steady: it runs beside the answers.
+      final clock = _DeviceClock(DateTime.utc(2020, 1, 1));
       var sourceTime = _today;
       final evicted = <String>[];
       final runner = _runner(
@@ -685,7 +841,6 @@ void runAgeStampBattery() {
         'b',
       ); // hears the new time; one object, under the cap
 
-      clock.wall = DateTime.utc(2020, 1, 1);
       await scope.write('new', _bytes(10));
       expect(
         store.agedFromOf('new'),
@@ -702,6 +857,48 @@ void runAgeStampBattery() {
       );
       expect(await store.exists('old'), isFalse);
       expect(evicted, ['old']);
+    }, timeout: t(10));
+
+    test('a clock set back between two answers: an object written then has no '
+        'date yet, and with maxBytes alone it can go before an older one; with a '
+        'maxAge the next pass dates it first', () async {
+      for (final maxAge in [null, const Duration(days: 30)]) {
+        final store = InMemoryBackend();
+        final scope = StorageScope(store);
+        final clock = _DeviceClock(_today);
+        final evicted = <String>[];
+        var answer = _today;
+        final runner = _runner(
+          scope,
+          clock: clock,
+          lifecycle: Lifecycle(
+            maxBytes: 15,
+            maxAge: maxAge,
+            runInterval: const Duration(hours: 1),
+          ),
+          trustedNow: () async => answer,
+          evicted: evicted,
+        );
+        addTearDown(runner.dispose);
+        await runner.evaluate('b'); // hears today
+        await scope.write('old', _bytes(10));
+        store.setStoreDate('old', _today);
+
+        clock.wall = DateTime.utc(2020, 1, 1);
+        await scope.write('new', _bytes(10));
+        store.setStoreDate('new', clock.wall);
+        expect(store.agedFromOf('new'), isNull);
+
+        answer = _today.add(const Duration(hours: 1));
+        await runner.evaluate('b');
+        expect(
+          evicted,
+          [if (maxAge == null) 'new' else 'old'],
+          reason:
+              'maxAge $maxAge: the size holds, and the order is by the '
+              'best date there is',
+        );
+      }
     }, timeout: t(10));
   });
 }

@@ -236,13 +236,16 @@ final class CellarStores {
     _scopes = scopes;
     this.runner = runner;
     _opened = true;
-    await _noticeBestEffort();
+    // Not awaited: it asks the permission of a backend that may be the
+    // caller's own, and one that never answers must hold neither the open nor
+    // the dispose that waits for the open.
+    unawaited(_noticeBestEffort());
   }
 
   /// Tells [onNotice], once, that the system may delete the storage on its
   /// own, when a bucket meant to last (no lifecycle, or one outside the cache
   /// root) lives where it may. A notice that throws goes to the zone once; it
-  /// never fails an open.
+  /// never fails an open, and none is told once the dispose has begun.
   Future<void> _noticeBestEffort() async {
     final notice = onNotice;
     if (notice == null) return;
@@ -253,7 +256,7 @@ final class CellarStores {
           permission: entry.value.persistence,
         ),
     ];
-    if (!await lastingStorageIsBestEffort(buckets)) return;
+    if (!await lastingStorageIsBestEffort(buckets) || _closing) return;
     tell(
       () => notice(
         'The system may delete the storage of this cellar without asking, '

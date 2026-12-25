@@ -367,7 +367,7 @@ lib/
   testing.dart               ← the checks for a backend of your own (no test framework)
   src/
     foundation/              ← small pure tools, below everything: clock, crc32, key_queue,
-                                rev, random_hex; event_loop/ is its one switch
+                                rev, random_hex; event_loop/ and monotonic/ are its two switches
     contract/                ← what a backend implements and an app sees: storage_backend,
                                 errors, object_info, volume, write_options, key_locks
       capabilities/          ← the optional parts a backend may offer, one file each
@@ -578,6 +578,7 @@ the facade.
 |---|---|---|
 | The OS seam, `lib/src/backends/file_system/os/` | the calls that differ between native systems | yes: it is the only code that does |
 | The event loop seam, `lib/src/foundation/event_loop/` | one turn of the event loop, by a port message on native and a MessageChannel on the web, never a timer | native against web |
+| The elapsed-time seam, `lib/src/foundation/monotonic/` | the reading behind `Clock.monotonic`: a `Stopwatch` on native, and `performance.now()` on the web, since a compiled `Stopwatch` reads the wall clock in a worker | native against web |
 | A backend, `lib/src/backends/` | one substrate; it says what it can do in `BackendCapabilities`, by need | its own substrate |
 | The switch, `lib/src/cellar/default_backend/` | the one choice between native and web, by conditional import; its functions return backends and nothing else | native against web |
 | The facade, `lib/src/cellar/` and the shared layers | needs | no: not in a name, a parameter, an enum value, an error or a branch |
@@ -1060,7 +1061,7 @@ through `lib/src/foundation/clock.dart` (`Clock.now`, `Clock.monotonic`); the
 native operating system seam reads it through `now()` and `monotonic()`, and the
 web backend takes a `Clock` when it is built.
 `test/guards/clock_guard_test.dart` refuses `DateTime.now` and `Stopwatch(`
-anywhere else. The wall clock is read in exactly two places: the web record's
+anywhere else but in the elapsed-time seam behind it. The wall clock is read in exactly two places: the web record's
 `writtenAt` and `putAt` (stored in the record, never used to decide what an
 object is), and the age rule of the leftover sweeps: a metadata leftover always,
 and a write temp, staging folder or copy tombstone only where there are no file
@@ -3070,9 +3071,17 @@ the filesystem's sidecar, the IndexedDB record, the part-store record) and
 `AgeStamper.stamp` writes it at a pass without changing the object's etag,
 rev, `lastModified`, bytes, metadata or stored-bytes reports; a backend that
 offers no `ageStamps` keeps none and ages by `lastModified`. With a
-`trustedNow`, a write is stamped with the source's latest answer plus the
-monotonic time since it came, or gets no stamp when the source has not
-answered in this run; a pass that hears an answer T stamps an object with no
+`trustedNow`, a write is stamped with the source's latest answer plus the time
+since it came: the larger of what the monotonic clock and the wall clock say. A
+stamp is an upper bound of its write's time, or absent. So a write gets no stamp
+when the source has not answered in this run, and none when the two clocks
+differ by more than five seconds (`stampClockTolerance`): the monotonic clock
+stands still while Android, Linux and most browsers sleep, and the wall clock can
+be set, so nobody knows then how long ago the answer came. Not covered: a sleep
+and a wall clock set back by the same length, within the tolerance, between two
+answers; and the time an answer took to arrive, at most the three seconds a pass
+waits for it. On the web the monotonic clock is `performance.now()`, in a page
+and in a worker; a pass that hears an answer T stamps an object with no
 stamp, or with a stamp later than T, with T and keeps it in that pass; a stamp
 written while the cellar had no `trustedNow` is believed as it is; a pass
 that hears no answer leaves such an object alone, even when it believes an
@@ -3460,8 +3469,8 @@ Chrome 86, Firefox 111 or Safari 26, which is why the fallback exists. The
 sizes above are Chrome's; the suite runs both paths in every browser. Held by
 `test/platform/web/indexed_db_blob_battery.dart`.
 
-The plaintext of an encrypted object never goes into its bucket. `Cellar` gives
-each encrypted bucket on native a store of its own for it,
+The plaintext of an encrypted object never goes among its bucket's objects.
+`Cellar(name:, roots:)` gives each encrypted bucket on native a store of its own for it,
 `.cellar-plaintext/<bucket>/` under the cache root of `Cellar(name:, roots:)`
 (`<cache>/<name>/`), or under the `plaintextMaterializer` of an
 `EncryptedBackend` in `Cellar.withBackends`: a `FileSystemBackend` that asks the
@@ -3475,8 +3484,12 @@ later version of the object gets a handle of its own, and the fill checks the
 etag after it reads, so a write that landed in between starts the materialize
 again. Two instances on one folder each decrypt their own copy. Where an engine
 builds the encryption layer itself (`Cellar.withBackends`), the caller gives it
-a `plaintextMaterializer` of their own; without one, the layer hands its
-plaintext to the inner backend's `materializeStream`. The layer's own hidden
+a `plaintextMaterializer` of their own. Without one, the layer hands its
+plaintext to the inner backend's `materializeStream`: the decrypted file is then
+in the bucket's own handles folder (`.cellar/handles/`), so a backup of the
+bucket's folder can hold it. After a crash, a decrypted file stays until the
+store it is in is opened again. A shared handle is given only to a caller for
+whom the resolver answers an encryption key. The layer's own hidden
 mark (`.cellar-state-encrypted`, `lib/src/rules/key_validation.dart`) is left
 out of listings, stored totals and reports. A version 1.0.0 leftover in the
 bucket, a decrypted temp under the reserved marker with the source

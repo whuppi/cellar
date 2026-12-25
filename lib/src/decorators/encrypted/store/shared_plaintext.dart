@@ -6,6 +6,7 @@ import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart';
+import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
 
@@ -33,6 +34,7 @@ final class PlaintextFiles {
     required this.checkNotDisposed,
     required this._inner,
     required this._plaintextMaterializer,
+    required this._keyResolver,
   });
   final EncryptedOpening _opening;
   final EncryptedReads _reads;
@@ -41,6 +43,7 @@ final class PlaintextFiles {
   final void Function() checkNotDisposed;
   final StorageBackend _inner;
   final ObjectMaterializer? _plaintextMaterializer;
+  final EncryptionKeyResolver? _keyResolver;
 
   /// The decrypted handles this instance shares, by object key and etag: one
   /// per version that a caller holds. Its decrypt is this instance's alone.
@@ -94,6 +97,11 @@ final class PlaintextFiles {
     // An object with no etag has no version to share by, so it is decrypted
     // on each call and never shared.
     if (!privateCopy && info.etag != null) {
+      // A caller that joins a handle reads nothing, so the key is asked for
+      // here: a caller that may not read the object gets no handle of it.
+      if (await _keyResolver?.resolveKey(key) == null) {
+        throw EncryptionKeyMissingError(key);
+      }
       final shared = await _materializeShared(key, info);
       if (shared != null) return shared;
     }

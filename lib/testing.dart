@@ -21,9 +21,11 @@
 ///   for two states of a key, over a run of writes, metadata changes, moves
 ///   and deletes.
 /// - `ObjectEncryptorConformance`: the `ObjectEncryptor` contract. An empty
-///   plaintext is framed, a ciphertext that was cut is refused, the length of a
-///   ciphertext tells the plaintext size, and whole objects come back. It takes
-///   an encryptor and an encryption key, and needs no backend.
+///   plaintext is framed, a ciphertext that was cut, changed or put together
+///   from two is refused, so is another encryption key, no two ciphertexts are
+///   alike, the length of a ciphertext tells the plaintext size, and whole
+///   objects come back. It takes an encryptor and two encryption keys, and needs
+///   no backend. It cannot tell whether the cipher is secure.
 ///
 /// A suite asserts nothing. It builds a fresh backend for each check, runs the
 /// check, and leaves the verdict to the caller, in one of two ways. A report,

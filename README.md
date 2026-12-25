@@ -192,7 +192,7 @@ final cellar = Cellar(
       lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),       // at most 100 MB
       excludeFromBackup: true,                                       // not in the system's backup
     ),
-    'pending_uploads': BucketConfig(lifecycle: Lifecycle.scratch()), // cleared at every open()
+    'previews': BucketConfig(lifecycle: Lifecycle.scratch()), // cleared at every open()
   },
   defaultBucket: 'main',
 );
@@ -355,7 +355,7 @@ Stream<Uint8List> avatarOf(String userId) async* {
 ```
 
 - `KeyChanged` is for one key: a write, a delete, a copy onto it, an eviction.
-- `PrefixChanged` is for everything under a prefix: `deletePrefix`, `clearBucket`, `movePrefix`.
+- `PrefixChanged` is for everything under a prefix: `deletePrefix`, `clearBucket`, `copyPrefix`, `movePrefix`, `moveBucket`.
 - `changes` reports only what this `Cellar` object did. To see the changes of another tab or process, compare etags.
 
 ### Write only if nobody else did
@@ -441,7 +441,7 @@ final buckets = {
 | know which objects were evicted | `onEvicted`, your function |
 | check more often, or less often | `runInterval` |
 | leave free room after a check | `evictTo` |
-| start with an empty bucket at every `open()` | `Lifecycle.scratch()` |
+| start with an empty bucket at every `open()`, also when another tab or process has it open | `Lifecycle.scratch()` |
 | put the bucket in the cache folder, which the system may delete | `purgeable: true`. `Lifecycle.cache` sets it |
 
 If an eviction fails, cellar calls the `onEvictionError` function that you gave to `Cellar`, and continues.
@@ -449,6 +449,8 @@ If an eviction fails, cellar calls the `onEvictionError` function that you gave 
 </details>
 
 **`maxAge` and the clock.** `maxAge` deletes data, and the clock of a device can be wrong. So cellar never deletes by age after only one reading of the clock. If you have a better clock, for example the time from your server, give it as `trustedNow`. cellar then uses only that time for age. Each object keeps a stamp of the time of its write. A stamp written while the cellar had no `trustedNow` is believed as it is.
+
+A size limit always holds, but the order needs dates too. If the clock of the device is set back between two answers of your `trustedNow`, an object written in between can look older than it is until a check gives it a date. Such an object can then be deleted for `maxBytes` before an older one.
 
 ```dart
 final cellar = Cellar(
@@ -511,6 +513,8 @@ final outcome = await cellar.verify('docs/a.pdf');
 
 cellar has no cryptography of its own. You write two small classes with a library that you trust. cellar then encrypts every write with them.
 
+No ready encryptor is published for cellar yet. Until one is, you write it. Start from the [example](https://pub.dev/packages/cellar/example), put a real cipher in the place of its toy, and run cellar's encryptor check on it.
+
 ```dart
 final cellar = Cellar(
   name: 'my_app',
@@ -533,8 +537,10 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - If your resolver has no key, a read throws `EncryptionKeyMissingError`. But a cellar that you open without `encryption:` returns the encrypted bytes, with no error.
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
 - An empty object is encrypted too: your `ObjectEncryptor` makes a header and one last chunk that holds only its MAC. If it makes a header alone, the write throws `WriteError` and stores nothing.
-- Test your `ObjectEncryptor` with `ObjectEncryptorConformance` from `package:cellar/testing.dart` before you store anything with it.
-- The [example](https://pub.dev/packages/cellar/example) has a complete `ObjectEncryptor`. Its cipher is not secure. It only shows how the class works.
+- Test your `ObjectEncryptor` with `ObjectEncryptorConformance` from `package:cellar/testing.dart` before you store anything with it. Give it your encryptor and two encryption keys.
+- The example's `ObjectEncryptor` passes this check, but its cipher is a toy and not secure. The check finds a wrong format. It cannot find a weak cipher.
+
+**What encryption protects.** cellar gives each object to your encryptor in chunks, and an encrypted object stays encrypted when you copy or move it. Use an encryptor with a sound cipher that also passes the check. Then a person who can read your stored files cannot read the bytes of an object. And a person who can change the files cannot change, reorder or mix the chunks of an object unseen: a read that needs a wrong chunk fails.
 
 **What encryption does not protect.** cellar encrypts the bytes of an object and nothing else. These limits matter when another person or program can read or change your stored files:
 
@@ -542,10 +548,11 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - A person can replace an encrypted object with plain bytes. `read` returns those bytes, with no error.
 - An encrypted object is not tied to its key name. If your resolver gives two objects the same encryption key, a person can put the encrypted bytes of one in the place of the other. `read` returns the wrong object, with no error.
 - A person can put back an older version of an object.
+- `materialize` writes the decrypted bytes of an object to a file, until you call `dispose()`. After a crash the file stays until your app opens the bucket again. `Cellar(name:)` keeps these files in your `purgeable` folder, outside the bucket, and on iOS and macOS it marks them to be left out of a backup. With `Cellar.withBackends`, give your `EncryptedBackend` a `plaintextMaterializer`: a `FileSystemBackend` in a cache folder, with `excludeFromBackup: true`. Without one, the files are in the bucket's own folder, and a backup of that folder can hold them.
 
 If your app needs more:
 
-- Return a different encryption key for each object from your `EncryptionKeyResolver`. `resolveKey` gets the key name, so you can derive the encryption key from it and a secret. Then an object in the wrong place fails to decrypt, if your cipher authenticates each chunk with the key. The resolver does not get the bucket name, so this does not separate the same key name in two buckets.
+- Return a different encryption key for each object from your `EncryptionKeyResolver`. `resolveKey` gets the key name, so you can derive the encryption key from it and a secret. Then an object in the wrong place fails to decrypt, if your encryptor passes the check. A move to a key name with another encryption key then encrypts the object again. The resolver does not get the bucket name, so this does not separate the same key name in two buckets.
 - Check that `(await cellar.head(key))?.encrypted` is true before you trust an object. It is false for plain bytes.
 - Put the facts that you must trust, such as the key name, the bucket, the size and a version number, inside the bytes that you write. Compare them after the read. To find an older version, keep the newest version number in a place that the other person cannot change.
 
