@@ -560,7 +560,7 @@ final class VolumeFolders {
   /// at open removes what stays.
   Future<void> _discardStaging(String staging) async {
     try {
-      final change = await _gate.mayFillOrNull();
+      final change = await _gate.mayCleanUp();
       if (change == null) return;
       if (await _context.os.folderExists(staging)) {
         await change.os.deleteFolder(staging, recursive: true);

@@ -193,7 +193,7 @@ final class ObjectCommit {
           _context.checksum || contentType != null || metadata.isNotEmpty;
       crc = await body.fill(fill, bodyPath, wantCrc: wantCrc);
     } catch (error, stack) {
-      await _pairs.removeTemps(await _gate.mayFillOrNull(), temps);
+      await _pairs.removeTemps(await _gate.mayCleanUp(), temps);
       Error.throwWithStackTrace(error, stack);
     }
     Future<void> commit() => _commitObject(
@@ -273,7 +273,7 @@ final class ObjectCommit {
       });
     } catch (error, stack) {
       if (!locked) {
-        await _pairs.removeTemps(await _gate.mayFillOrNull(), temps);
+        await _pairs.removeTemps(await _gate.mayCleanUp(), temps);
       }
       Error.throwWithStackTrace(error, stack);
     }

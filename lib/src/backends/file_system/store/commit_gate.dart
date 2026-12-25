@@ -275,6 +275,10 @@ final class CommitGate {
   /// checks them again under its stripes before it changes the store.
   Future<MayChange> mayFill() async {
     _context.checkNotDisposed();
+    return _mayFillNow();
+  }
+
+  Future<MayChange> _mayFillNow() async {
     if (!_markRead || await _readEpoch() != _epoch) await _obeyMarkNow();
     _checkMark();
     return MayChange._(ChangingOs(_context.os), LocksHeld.none);
@@ -295,6 +299,21 @@ final class CommitGate {
     } on IncompatibleStoreError catch (error, stack) {
       if (error.readable) return null;
       Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// The proof for a failed call that removes what it made itself, a temp or a
+  /// staged folder. It is given after dispose too, while dispose waits for the
+  /// call: the owner is this instance's until then. Null where the store may not
+  /// be changed, once dispose has stopped waiting, and when the look itself
+  /// fails. It never throws, so the call's own error is the one its caller
+  /// hears; what stays is the sweep's.
+  Future<MayChange?> mayCleanUp() async {
+    try {
+      _context.checkNotStopped();
+      return await _mayFillNow();
+    } on Object {
+      return null;
     }
   }
 
