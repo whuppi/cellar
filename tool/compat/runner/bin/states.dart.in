@@ -161,6 +161,11 @@ Future<Object?> _chunkNames(String folder) async {
     'sizeText': {'totalSize': '12 MB', 'owner': 'ada'},
     'sizeNumber': {'totalSize': '5'},
     'sizeEqual': {'totalSize': '10'},
+    // Larger than the ten bytes, as the full size of a partial download.
+    'sizeLarger': {'totalSize': '999'},
+    // Inside the last chunk, whose bytes are 8 and 9.
+    'sizeInLast': {'totalSize': '9'},
+    'sizeJustOver': {'totalSize': '12'},
     'generationText': {'generation': 'v2'},
     'generationNumber': {'generation': '3'},
     'countText': {'chunkCount': 'x'},
@@ -170,7 +175,30 @@ Future<Object?> _chunkNames(String folder) async {
   for (final entry in metadata.entries) {
     await cellar.write(entry.key, _bytes('0123456789'), metadata: entry.value);
   }
-  return _answers(cellar, metadata.keys.toList());
+  // One chunk only, with a size on either side of its three bytes.
+  await cellar.write('oneSmaller', _bytes('abc'), metadata: {'totalSize': '2'});
+  await cellar.write('oneLarger', _bytes('abc'), metadata: {'totalSize': '7'});
+  final keys = [...metadata.keys, 'oneSmaller', 'oneLarger'];
+  return {
+    ...await _answers(cellar, keys),
+    'ranges': {
+      for (final key in keys)
+        key: {
+          for (final (start, length) in [(0, 2), (1, 100), (6, 3), (9, 1)])
+            '$start+$length': await _range(cellar, key, start, length),
+        },
+    },
+  };
+}
+
+Future<String> _range(Cellar cellar, String key, int start, int length) async {
+  try {
+    return utf8.decode(
+      await cellar.readRange(key, start: start, length: length),
+    );
+  } catch (error) {
+    return '${error.runtimeType}';
+  }
 }
 
 /// The temp of a `materialize` that was cut after its bytes landed and before

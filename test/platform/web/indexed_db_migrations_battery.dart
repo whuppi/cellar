@@ -4200,6 +4200,10 @@ final class _CrossSpaceReader implements OldObjectReader {
       false;
 
   @override
+  Future<int> rangeSizeOf(web.IDBDatabase db, OldObject object) async =>
+      object.size;
+
+  @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
     tx.store(indexedDbObjectsStore);
     then(false);

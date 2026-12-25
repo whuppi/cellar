@@ -146,6 +146,12 @@
       "k.meta.json__g0__c2": "89",
       "k.meta.json__manifest": "",
       "k.meta.json__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"10\",\"owner\":\"ada\"}}",
+      "oneLarger__g0__c0": "abc",
+      "oneLarger__manifest": "",
+      "oneLarger__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"1\",\"totalSize\":\"7\"}}",
+      "oneSmaller__g0__c0": "abc",
+      "oneSmaller__manifest": "",
+      "oneSmaller__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"1\",\"totalSize\":\"2\"}}",
       "plain__g0__c0": "0123",
       "plain__g0__c1": "4567",
       "plain__g0__c2": "89",
@@ -156,6 +162,21 @@
       "sizeEqual__g0__c2": "89",
       "sizeEqual__manifest": "",
       "sizeEqual__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"10\"}}",
+      "sizeInLast__g0__c0": "0123",
+      "sizeInLast__g0__c1": "4567",
+      "sizeInLast__g0__c2": "89",
+      "sizeInLast__manifest": "",
+      "sizeInLast__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"9\"}}",
+      "sizeJustOver__g0__c0": "0123",
+      "sizeJustOver__g0__c1": "4567",
+      "sizeJustOver__g0__c2": "89",
+      "sizeJustOver__manifest": "",
+      "sizeJustOver__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"12\"}}",
+      "sizeLarger__g0__c0": "0123",
+      "sizeLarger__g0__c1": "4567",
+      "sizeLarger__g0__c2": "89",
+      "sizeLarger__manifest": "",
+      "sizeLarger__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"999\"}}",
       "sizeNumber__g0__c0": "0123",
       "sizeNumber__g0__c1": "4567",
       "sizeNumber__g0__c2": "89",
@@ -184,6 +205,18 @@
         "read": "0123456789",
         "size": 10
       },
+      "sizeLarger": {
+        "read": "0123456789",
+        "size": 999
+      },
+      "sizeInLast": {
+        "read": "0123456789",
+        "size": 9
+      },
+      "sizeJustOver": {
+        "read": "0123456789",
+        "size": 12
+      },
       "generationText": {
         "read": "0123456789",
         "size": 10
@@ -204,23 +237,122 @@
         "read": "0123456789",
         "size": 10
       },
+      "oneSmaller": {
+        "read": "abc",
+        "size": 2
+      },
+      "oneLarger": {
+        "read": "abc",
+        "size": 7
+      },
       "list": [
         "countLess",
         "countText",
         "generationNumber",
         "generationText",
         "k.meta.json",
+        "oneLarger",
+        "oneSmaller",
         "plain",
         "sizeEqual",
+        "sizeInLast",
+        "sizeJustOver",
+        "sizeLarger",
         "sizeNumber",
         "sizeText"
-      ]
+      ],
+      "ranges": {
+        "plain": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "sizeText": {
+          "0+2": "",
+          "1+100": "",
+          "6+3": "",
+          "9+1": ""
+        },
+        "sizeNumber": {
+          "0+2": "01",
+          "1+100": "1234",
+          "6+3": "",
+          "9+1": ""
+        },
+        "sizeEqual": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "sizeLarger": {
+          "0+2": "01",
+          "1+100": "CorruptedFileError",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "sizeInLast": {
+          "0+2": "01",
+          "1+100": "12345678",
+          "6+3": "678",
+          "9+1": ""
+        },
+        "sizeJustOver": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "generationText": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "generationNumber": {
+          "0+2": "CorruptedFileError",
+          "1+100": "CorruptedFileError",
+          "6+3": "CorruptedFileError",
+          "9+1": "CorruptedFileError"
+        },
+        "countText": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "countLess": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "k.meta.json": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "oneSmaller": {
+          "0+2": "ab",
+          "1+100": "b",
+          "6+3": "",
+          "9+1": ""
+        },
+        "oneLarger": {
+          "0+2": "ab",
+          "1+100": "CorruptedFileError",
+          "6+3": "CorruptedFileError",
+          "9+1": ""
+        }
+      }
     }
   },
   "decryptedTemp": {
     "files": {
       "d/secret": "FAKE\u000e\u0000\u0000\u0000\u0000\u0000\u0000\u0000@\u0000\u0000\u0000\u0003\u0014%6GXiz­¾Ïàñ\u0002\u0017\u0007\bP\u0011\u0018L\u0002\u000bY\u0017\n\u0015\u0004\u0000\u0000\b³",
-      "d/secret.__decrypted.1798222199767373-0": "the plain text",
+      "d/secret.__decrypted.1798242532082594-0": "the plain text",
       "d/secret.meta.json": "{\"contentType\":null,\"metadata\":{\"encrypted\":\"true\",\"originalSize\":\"14\"}}"
     },
     "answers": {
@@ -235,9 +367,9 @@
   },
   "writeTemp": {
     "files": {
-      "d/fresh.cellar_write.663793b722b99": "half of d/fresh",
+      "d/fresh.cellar_write.6637df758df02": "half of d/fresh",
       "d/kept": "whole",
-      "d/kept.cellar_write.663793b722afb": "half of d/kept"
+      "d/kept.cellar_write.6637df758de95": "half of d/kept"
     },
     "answers": {
       "d/kept": {

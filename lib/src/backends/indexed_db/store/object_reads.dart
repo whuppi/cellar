@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_object_reads.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_read.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
@@ -313,16 +314,10 @@ final class ObjectReads {
         final rec = found.current?.whole;
         final rung = _older.engine;
         if (rec == null) {
-          final info = found.old?.whole;
-          if (rung != null && info != null) {
-            final end = min(start + length, info.size);
-            if (start >= info.size || end <= start) return Uint8List(0);
+          if (rung != null && found.old?.whole != null) {
+            if (length <= 0) return Uint8List(0);
             try {
-              return await rung.readRange(
-                key,
-                start: start,
-                length: end - start,
-              );
+              return await rung.readRange(key, start: start, length: length);
             } on ObjectNotFoundError {
               continue;
             }

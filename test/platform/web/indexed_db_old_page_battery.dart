@@ -424,6 +424,7 @@ void registerOldPageTests() {
     const metadata = <String, Map<String, String>>{
       'sizeText': {'totalSize': '12 MB', 'owner': 'ada'},
       'sizeNumber': {'totalSize': '5'},
+      'sizeLarger': {'totalSize': '999'},
       'generationText': {'generation': 'v2'},
       'generationNumber': {'generation': '3'},
       'countText': {'chunkCount': 'x'},
@@ -441,6 +442,7 @@ void registerOldPageTests() {
     expect(answers, {
       'sizeText': 'text of sizeText',
       'sizeNumber': 'text of sizeNumber',
+      'sizeLarger': 'text of sizeLarger',
       'generationText': 'text of generationText',
       'generationNumber': null,
       'countText': '',
@@ -468,6 +470,13 @@ void registerOldPageTests() {
             await for (final piece in cellar.readStream(key)) ...piece,
           ]),
           text,
+          reason: key,
+        );
+        // A range goes by the bytes the chunks hold; where the count is the
+        // caller's, by the size, as 1.0.0's did, so it reaches them all.
+        expect(
+          utf8.decode(await cellar.readRange(key, start: 1, length: 500)),
+          'text of $key'.substring(1),
           reason: key,
         );
         await cellar.copy(key, 'copy');
@@ -502,7 +511,9 @@ void registerOldPageTests() {
       throwsA(isA<CorruptedObjectError>()),
     );
     expect(await _oldRowKeys(database), contains(chunk));
-    await cellar.write('countText', utf8.encode('text of countText'));
+    final size = (await cellar.head('countText'))!.size;
+    final all = await cellar.readRange('countText', start: 0, length: size);
+    await cellar.write('countText', all);
     expect(utf8.decode(await cellar.read('countText')), 'text of countText');
     expect(await _oldRowKeys(database), isNot(contains(chunk)));
   }, timeout: t(60));

@@ -325,17 +325,50 @@ void registerOldStatesTests() {
     test('an object whose own metadata uses a name of the chunk layer has the '
         'bytes 1.0.0 answered, before the drain and after it', () async {
       final said = states['chunkNames']!.answers! as Map<String, Object?>;
+      final old = FileSystemBackend(await planted('chunkNames'));
+      addTearDown(old.dispose);
       final before = ChunkedBackendUpgrade(
-        oldStore: FileSystemBackend(await planted('chunkNames')),
+        oldStore: old,
         current: _FullStore(InMemoryBackend()),
       );
       addTearDown(before.dispose);
       final (after, _) = await drained();
       for (final MapEntry(:key, value: answer) in said.entries) {
-        if (key == 'list') continue;
-        final text = (answer! as Map<String, Object?>)['read'];
+        if (key == 'list' || key == 'ranges') continue;
+        final {'read': text, 'size': size} = answer! as Map<String, Object?>;
+        final ranges =
+            ((said['ranges']! as Map<String, Object?>)[key]!
+                    as Map<String, Object?>)
+                .cast<String, String>();
+        // Before the move the size is the one 1.0.0 gave.
+        expect((await before.head(key))!.size, size, reason: key);
         for (final upgrade in [before, after]) {
           expect(await upgrade.exists(key), isTrue, reason: key);
+          for (final MapEntry(key: range, value: old) in ranges.entries) {
+            if (text == 'CorruptedFileError') continue;
+            final [start, length] = range.split('+').map(int.parse).toList();
+            final given = await _text(
+              upgrade.readRange(key, start: start, length: length),
+            );
+            // A count of the caller's: the range 1.0.0 gave. A size of the
+            // caller's: what the chunks hold, so never less than 1.0.0 gave.
+            if (key.startsWith('count')) {
+              expect(given, old, reason: '$key $range');
+            } else {
+              final whole = text! as String;
+              expect(
+                given,
+                start >= whole.length
+                    ? ''
+                    : whole.substring(
+                        start,
+                        (start + length).clamp(0, whole.length),
+                      ),
+                reason: '$key $range',
+              );
+              if (old != 'CorruptedFileError') expect(given, startsWith(old));
+            }
+          }
           if (text == 'CorruptedFileError') {
             await expectLater(
               upgrade.read(key),
@@ -389,7 +422,9 @@ void registerOldStatesTests() {
         expect(await chunksOf(key), chunks, reason: key);
 
         // What the guide says makes it whole.
-        await upgrade.writeStream(key, Stream.value(utf8.encode('0123456789')));
+        final info = (await upgrade.head(key))!;
+        final all = await upgrade.readRange(key, start: 0, length: info.size);
+        await upgrade.write(key, all, WriteOptions(metadata: info.metadata));
         expect(await _text(current.read(key)), '0123456789');
         expect((await upgrade.head(key))!.size, 10);
         expect(await chunksOf(key), isEmpty, reason: key);

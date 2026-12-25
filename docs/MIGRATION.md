@@ -451,7 +451,25 @@ A custom backend passes `encrypted: false` and `storedBytes` when it builds an `
 
 **Names that begin `cellar.`** — A 1.0.0 object whose metadata holds such a name keeps it in the store, but `head` and `list` no longer show it and an app can no longer write it. 2.0.0 also acts on the names it uses itself: it takes an object with your own `cellar.encrypted: 'true'` for an encrypted one. Rename the name before the upgrade.
 
-**`generation`** — Only names that begin `cellar.` are cellar's own now (`cellar.encrypted` is one). A write, `replaceMetadata` or `patchMetadata` that uses one throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through. Your own `encrypted` and `originalSize` are free: 2.0.0 writes names that begin `cellar.` for an encrypted object, such as `cellar.encrypted`. In a store that 1.0.0 created, an object that 1.0.0 wrote with a bare `encrypted` is still read as encrypted. `generation`, `chunkCount` and `totalSize` are ordinary names now, since the 1.0.0 chunk layer that used them is gone (see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors)). 1.0.0 accepted them too, but on web and over a `ChunkedBackend` your value replaced cellar's own value for the object, and `head` never returned the name: such an object could report a wrong size, or fail to read. 2.0.0 reads the bytes that 1.0.0 read, and the name is not in the object's metadata. An object that 1.0.0 could not read stays unreadable. Your own `chunkCount` hides a part of the object from 1.0.0 and from 2.0.0 alike: 2.0.0 deletes nothing of it, does not move it and does not change its metadata. To make it whole, write the object anew without that name, from a source your app has. Over a `ChunkedBackend`, your own `totalSize` that is a whole number can look like the size of an object that lost its end: then every read throws `CorruptedObjectError`, and the chunks stay. `validateMetadata` runs the same check on a map before you write it.
+**`generation`** — Only names that begin `cellar.` are cellar's own now (`cellar.encrypted` is one). A write, `replaceMetadata` or `patchMetadata` that uses one throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through. Your own `encrypted` and `originalSize` are free: 2.0.0 writes names that begin `cellar.` for an encrypted object, such as `cellar.encrypted`. In a store that 1.0.0 created, an object that 1.0.0 wrote with a bare `encrypted` is still read as encrypted. `generation`, `chunkCount` and `totalSize` are ordinary names now, since the 1.0.0 chunk layer that used them is gone (see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors)). 1.0.0 accepted them too, but on web and over a `ChunkedBackend` your value replaced cellar's own value for the object, and `head` never returned the name: such an object could report a wrong size, or fail to read. In 2.0.0 the name is not in the object's metadata, and the next paragraphs say what a read of such an object gives. `validateMetadata` runs the same check on a map before you write it.
+
+This is what 1.0.0 gave for an object of ten bytes, `0123456789`, stored in chunks of 4, 4 and 2 bytes, for each value the app had written:
+
+| Your value | `read` | size in `head` | `readRange(start: 1, length: 100)` | `readRange(start: 6, length: 3)` |
+|:---|:---|:---|:---|:---|
+| `totalSize: '999'` | all 10 bytes | 999 | `CorruptedFileError` | `678` |
+| `totalSize: '12'` | all 10 bytes | 12 | `123456789` | `678` |
+| `totalSize: '9'` | all 10 bytes | 9 | `12345678` | `678` |
+| `totalSize: '5'` | all 10 bytes | 5 | `1234` | empty |
+| `totalSize: '12 MB'` | all 10 bytes | 0 | empty | empty |
+| `chunkCount: '1'` | `0123` | 10 | `123456789` | `678` |
+| `chunkCount: 'x'` | empty | 10 | `123456789` | `678` |
+
+- **Your own `totalSize`:** 2.0.0 reads all the bytes, in `read` and in `readRange`. `head` and `list` give your number until cellar has moved the object to its new layout, which it does in the background, and the true size after that.
+- **Your own `chunkCount`:** 2.0.0 gives what 1.0.0 gave. It does not move the object, does not change its metadata and deletes nothing of it. To make the object whole, read it with `readRange` from 0 to the size that `head` gives, and write those bytes to the key without that name in the metadata.
+- **Your own `generation`:** a text that is no number changes nothing. With a number, 1.0.0 could not read the object, and 2.0.0 cannot either.
+
+For an object that 1.0.0 stored in chunks, cellar cannot tell bytes lost from the last chunk from a size that the app wrote itself. 1.0.0 could not tell it either. Objects that 2.0.0 writes do not have this: the names it uses are cellar's own.
 
 Before:
 ```dart before:generationMetadata

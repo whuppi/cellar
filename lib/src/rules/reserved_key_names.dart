@@ -19,14 +19,17 @@ const String tombstoneSuffix = '.cellar_tombstone.';
 final RegExp _tempName = RegExp(
   '${RegExp.escape(writeTempSuffix)}'
   r'(?:[0-9a-f]{13}|[0-9a-f]{16}|[0-9a-f]{32})$'
-  '|${RegExp.escape(tombstoneSuffix)}'
-  r'(?:[0-9a-f]{13}|[0-9a-f]{16})$',
+  '|^${RegExp.escape(tombstoneSuffix)}'
+  r'[0-9a-f]{16}$'
+  '|.${RegExp.escape(tombstoneSuffix)}'
+  r'[0-9a-f]{13}$',
 );
 
 /// Whether [name] is one a build of cellar gives to a write temp or to a
-/// tombstone: the marker and a stamp of 16 or 32 hex digits, or of 13 (a
-/// clock in microseconds, which an earlier build used). A name with the marker
-/// and any other ending is an object's that an earlier build stored.
+/// tombstone: the marker and a stamp of 16 or 32 hex digits, or, after the name
+/// of the object's file, of 13 (a clock in microseconds, which an earlier build
+/// used). A name with the marker and any other ending is an object's that an
+/// earlier build stored.
 bool isTempName(String name) => _tempName.hasMatch(name);
 
 /// The refusal of one key [segment] that names a file-system file cellar owns,

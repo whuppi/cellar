@@ -11,6 +11,7 @@ OldObject.lease : String
 OldObject.metadata : Map<String, String>
 OldObject.proof : String
 OldObject.size : int
+OldObject.sized method OldObject((int size))
 OldObject.writtenAt : DateTime
 OldObjectReader.body method Stream<Uint8List>((web.IDBDatabase db, OldObject object, {int start = 0, int? end}))
 OldObjectReader.findIn method void((OldTx tx, String key, void Function(OldObject? object) then))
@@ -19,6 +20,7 @@ OldObjectReader.format get int()
 OldObjectReader.holdsAny method Future<bool>((web.IDBDatabase db))
 OldObjectReader.holdsUncounted method Future<bool>((web.IDBDatabase db, OldObject object))
 OldObjectReader.listUnder method Future<({List<OldObject> objects, String? next})>((web.IDBDatabase db, String prefix, {String? after, required int limit}))
+OldObjectReader.rangeSizeOf method Future<int>((web.IDBDatabase db, OldObject object))
 OldObjectReader.reapIn method void((OldTx tx, String key))
 OldObjectReader.reapNamedIn method void((OldTx tx, String key))
 OldObjectReader.reclaim method void((OldTx tx, OldObject object))

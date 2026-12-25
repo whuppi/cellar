@@ -163,50 +163,40 @@ final class ChunkedFrom1Reader implements OldChunkReader {
           cause: 'Missing chunk $index referenced by manifest',
         );
 
+  /// The chunks the manifest counts, in one list. They are whole when they add
+  /// up to the size it states, or when each is as long as its place asks: a
+  /// caller's metadata can have replaced the size, and 1.0.0 read by the count.
   @override
   Future<Uint8List> read(StorageBackend store, OldChunkObject object) async {
     final builder = BytesBuilder(copy: false);
-    var first = 0;
+    final lengths = <int>[];
     for (var i = 0; i < object.chunkCount; i++) {
       final chunk = await _chunk(store, object, i);
-      if (i == 0) first = chunk.length;
+      lengths.add(chunk.length);
       builder.add(chunk);
     }
-    final bytes = builder.takeBytes();
-    await _checkSize(store, object, bytes.length, first: first);
-    return bytes;
+    _checkLengths(object, lengths);
+    return builder.takeBytes();
   }
 
-  /// Refuses chunk [index], which holds [length] bytes, unless [right].
-  void _checkChunk(OldChunkObject object, int index, bool right, int length) {
-    if (right) return;
+  /// Refuses counted chunks of [lengths] that are neither the size the manifest
+  /// states nor each as long as its place asks.
+  void _checkLengths(OldChunkObject object, List<int> lengths) {
+    if (lengths.fold(0, (sum, length) => sum + length) == object.size) return;
+    for (final (index, length) in lengths.indexed) {
+      _checkChunk(object, index, length, lengths.first);
+    }
+  }
+
+  /// Refuses chunk [index] of [length] bytes when its place does not allow it:
+  /// every chunk but the last is as long as the first, [full], and the last is
+  /// not empty and not longer.
+  void _checkChunk(OldChunkObject object, int index, int length, int full) {
+    final isLast = index == object.chunkCount - 1;
+    if (length > 0 && (length == full || isLast && length < full)) return;
     throw CorruptedObjectError(
       object.key,
       cause: 'chunk $index holds $length bytes, which its place does not allow',
-    );
-  }
-
-  /// Refuses a body of [length] bytes whose first chunk has [first], when the
-  /// manifest names another size that is the layer's own. A size and a chunk
-  /// count that a caller's metadata put in the layer's place are no sign of
-  /// damage: 1.0.0 read what the count names.
-  Future<void> _checkSize(
-    StorageBackend store,
-    OldChunkObject object,
-    int length, {
-    required int first,
-  }) async {
-    if (length == object.size) return;
-    // The layer's own size ends inside the last chunk. One that ends before it
-    // is a caller's, or no number.
-    final before = object.chunkCount == 1
-        ? length - 1
-        : (object.chunkCount - 1) * first;
-    if (object.chunkCount > 0 && object.size <= before) return;
-    if (await _holdsUncounted(store, object)) return;
-    throw CorruptedObjectError(
-      object.key,
-      cause: 'the chunks hold $length bytes, the manifest says ${object.size}',
     );
   }
 
@@ -236,33 +226,35 @@ final class ChunkedFrom1Reader implements OldChunkReader {
   }
 
   /// The chunks of [object]'s body, each read as a stream, so a chunk is never
-  /// read whole through the store's whole-body call. A body that is not as long
-  /// as the manifest says ends in the error [read] throws.
+  /// read whole through the store's whole-body call. Chunks that are not whole
+  /// end the stream in the error [read] throws.
   @override
   Stream<Uint8List> body(StorageBackend store, OldChunkObject object) async* {
-    var length = 0;
-    var first = 0;
+    final lengths = <int>[];
     for (var i = 0; i < object.chunkCount; i++) {
       final key = chunkKey(object.key, object.generation, i);
+      var length = 0;
       try {
         await for (final piece in store.readStream(key)) {
           length += piece.length;
-          if (i == 0) first += piece.length;
           yield piece is Uint8List ? piece : Uint8List.fromList(piece);
         }
       } on ObjectNotFoundError {
         throw await _missing(store, object, i);
       }
+      lengths.add(length);
     }
-    await _checkSize(store, object, length, first: first);
+    _checkLengths(object, lengths);
   }
 
   /// The range is found by the length of chunk 0, which every chunk but the last
-  /// has. So the lengths of the first and the last chunk, asked without their
-  /// bodies, tell whether the object adds up to its manifest; when it does not,
-  /// every range of it is refused, as [read] refuses it. A chunk between them
-  /// is checked when a range reads it: asking for the length of each one would
-  /// cost a call per chunk of the object for every range.
+  /// has. It is one of the bytes the counted chunks hold, which the length of
+  /// the last one tells: the size the manifest states can be a caller's own.
+  /// Where the count is the caller's, the range goes by that size instead, as
+  /// 1.0.0's did, and so reaches the chunks a whole read leaves out. A chunk
+  /// between the first and the last is checked when a range reads it, since
+  /// asking for the length of each would cost a call per chunk for every range;
+  /// they are all asked where the stated size is another one.
   @override
   Future<Uint8List> readRange(
     StorageBackend store,
@@ -270,28 +262,37 @@ final class ChunkedFrom1Reader implements OldChunkReader {
     int start,
     int length,
   ) async {
-    if (object.chunkCount == 0) {
-      await _checkSize(store, object, 0, first: 0);
-      return Uint8List(0);
-    }
     final lastIndex = object.chunkCount - 1;
-    final chunkSize = await _chunkLength(store, object, 0);
-    final lastLength = lastIndex == 0
-        ? chunkSize
-        : await _chunkLength(store, object, lastIndex);
-    final size = lastIndex * chunkSize + lastLength;
-    await _checkSize(store, object, size, first: chunkSize);
-    _checkChunk(object, lastIndex, lastLength <= chunkSize, lastLength);
+    var full = 0;
+    var size = 0;
+    if (lastIndex >= 0) {
+      full = await _chunkLength(store, object, 0);
+      _checkChunk(object, 0, full, full);
+      final tail = lastIndex == 0
+          ? full
+          : await _chunkLength(store, object, lastIndex);
+      _checkChunk(object, lastIndex, tail, full);
+      size = lastIndex * full + tail;
+    }
+    final counted =
+        size == object.size || !await _holdsUncounted(store, object);
+    if (!counted) {
+      size = object.size;
+      if (lastIndex < 0) full = await _chunkLength(store, object, 0);
+    } else if (size != object.size) {
+      for (var i = 1; i < lastIndex; i++) {
+        _checkChunk(object, i, await _chunkLength(store, object, i), full);
+      }
+    }
     final end = (start + length).clamp(0, size);
-    if (end <= start) return Uint8List(0);
-    final first = start ~/ chunkSize;
-    final last = (end - 1) ~/ chunkSize;
+    if (end <= start || full == 0) return Uint8List(0);
+    final first = start ~/ full;
+    final last = (end - 1) ~/ full;
     final builder = BytesBuilder(copy: false);
     for (var i = first; i <= last; i++) {
       final chunk = await _chunk(store, object, i);
-      final whole = i == lastIndex ? lastLength : chunkSize;
-      _checkChunk(object, i, chunk.length == whole, chunk.length);
-      final chunkStart = i * chunkSize;
+      if (counted) _checkChunk(object, i, chunk.length, full);
+      final chunkStart = i * full;
       final lo = (start > chunkStart ? start : chunkStart) - chunkStart;
       final hi =
           (end < chunkStart + chunk.length ? end : chunkStart + chunk.length) -

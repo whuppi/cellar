@@ -333,6 +333,28 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   }
 
   @override
+  Future<int> rangeSizeOf(web.IDBDatabase db, OldObject object) async {
+    if (object.proof.startsWith('p|')) return object.size;
+    final manifest = _manifestProof(object);
+    final last = manifest.chunkCount - 1;
+    var held = 0;
+    if (last >= 0) {
+      Future<int> lengthOf(int index) async =>
+          (await _readChunk(db, object.key, manifest.generation, index)).length;
+      try {
+        final tail = await lengthOf(last);
+        held = tail + (last == 0 ? 0 : last * await lengthOf(0));
+      } on CorruptedObjectError {
+        // A chunk is missing: a range of the others is still read, as before.
+        return object.size;
+      }
+    }
+    return held == object.size || await holdsUncounted(db, object)
+        ? object.size
+        : held;
+  }
+
+  @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
     if (object.damage != null) {
       removeDamagedIn(tx, object.key, then);

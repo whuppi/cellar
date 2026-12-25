@@ -70,6 +70,18 @@ final class OldObject {
        proof = '',
        lease = '';
 
+  /// This object with another [size].
+  OldObject sized(int size) => OldObject(
+    key: key,
+    size: size,
+    contentType: contentType,
+    metadata: metadata,
+    writtenAt: writtenAt,
+    etag: etag,
+    proof: proof,
+    lease: lease,
+  );
+
   /// The object's key.
   final String key;
 
@@ -162,6 +174,10 @@ abstract interface class OldObjectReader {
   /// counts, since a caller's metadata replaced the count: a move would delete
   /// them.
   Future<bool> holdsUncounted(web.IDBDatabase db, OldObject object);
+
+  /// The size a range of [object] goes by: the one its record states, unless
+  /// a caller's metadata replaced it and the counted rows hold another.
+  Future<int> rangeSizeOf(web.IDBDatabase db, OldObject object);
 
   /// Removes what [object] pointed at, by exact key, in [tx], right after
   /// [removeIn] reported it removed the record. The caller holds the object's

@@ -8,8 +8,6 @@ import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
-import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
-    show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine_host.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_page.dart';
@@ -374,8 +372,8 @@ final class OldObjectsEngine {
   /// stay or go. A drain passes the key by while the lease is held. A change of
   /// the key does not wait: it leaves the object's rows to the readers that hold
   /// them (see [reapRemoved]). The read is of every byte the object's rows hold.
-  /// With [from] it begins there, and ends at the size the record states, as a
-  /// range read of the older build did.
+  /// With [from] it begins there, and ends at the size a range goes by
+  /// ([OldObjectReader.rangeSizeOf]).
   Future<OldRead> openRead(String key, {int? from}) async {
     final found = await _find(key);
     if (found == null) throw ObjectNotFoundError(key);
@@ -385,18 +383,32 @@ final class OldObjectsEngine {
     await debugBeforeOldLease?.call(key);
     final release = await _host.holdShared(first.lease);
     await debugOldLeaseHeld?.call(key);
+    final OldObject ranged;
+    try {
+      ranged = from == null
+          ? first
+          : await _checkedAgainst(
+              reader,
+              key,
+              first,
+              () async => first.sized(await reader.rangeSizeOf(db, first)),
+            );
+    } catch (error, stack) {
+      await release();
+      Error.throwWithStackTrace(error, stack);
+    }
     final read = OldRead(
       first,
       (start) => from == null
           ? OldRead.without(reader.body(db, first), start)
-          : reader.body(db, first, start: start, end: first.size),
+          : reader.body(db, ranged, start: start, end: ranged.size),
       (body) => _checkedAgainst(reader, key, first, body),
       () async {
         await release();
         // A change under this read left the object's rows to it.
         await reapRemoved(key);
       },
-      from == null ? null : first.size,
+      from == null ? null : ranged.size,
     );
     try {
       await _sameRecord(reader, key, first);
@@ -406,21 +418,6 @@ final class OldObjectsEngine {
       Error.throwWithStackTrace(error, stack);
     }
     return read;
-  }
-
-  /// Every byte of the object held at [key].
-  Future<Uint8List> readWhole(String key) async {
-    final read = await openRead(key);
-    try {
-      final builder = BytesBuilder(copy: false);
-      while (true) {
-        final part = await read.part(builder.length, bodyPartSize);
-        if (part.isEmpty) return builder.takeBytes();
-        builder.add(part);
-      }
-    } finally {
-      await read.close();
-    }
   }
 
   /// Fails with [ObjectNotFoundError] unless the record at [key] is still the
@@ -456,20 +453,6 @@ final class OldObjectsEngine {
         throw ObjectNotFoundError(key);
       }
       Error.throwWithStackTrace(error, stack);
-    }
-  }
-
-  /// The bytes `[start, start+length)` of the object held at [key].
-  Future<Uint8List> readRange(
-    String key, {
-    required int start,
-    required int length,
-  }) async {
-    final read = await openRead(key, from: start);
-    try {
-      return await read.part(start, length);
-    } finally {
-      await read.close();
     }
   }
 
