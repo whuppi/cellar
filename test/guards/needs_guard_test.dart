@@ -17,7 +17,7 @@ Set<String> _publicNames() {
   final names = <String>{};
   for (final entry in _libraries) {
     if (!File(entry).existsSync()) continue;
-    for (final name in exportedNames(entry)) {
+    for (final name in exportedNames(entry, includeInternal: false)) {
       names.add(name.full);
     }
   }

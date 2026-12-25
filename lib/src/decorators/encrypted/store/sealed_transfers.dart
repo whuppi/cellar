@@ -7,6 +7,8 @@ import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
+import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
+    show laterNamesOf;
 import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
 import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
@@ -74,7 +76,7 @@ final class SealedTransfers {
           await _settle(info);
           return _copyPlain(sourceKey, destKey);
         }
-        await _carry(info, destKey, agedFrom: null);
+        await _carry(info, destKey, agedFrom: null, moves: false);
       });
 
   /// Moves [sourceKey] to [destKey] with [inner], the inner backend's mover,
@@ -106,7 +108,7 @@ final class SealedTransfers {
       await _settle(info);
       await _copyPlain(sourceKey, destKey);
     } else {
-      await _carry(info, destKey, agedFrom: ageToKeep(info));
+      await _carry(info, destKey, agedFrom: ageToKeep(info), moves: true);
     }
     // The source goes only while it is the version that was carried: a write
     // that landed on it meanwhile is kept, and the move ends with the conflict.
@@ -188,11 +190,13 @@ final class SealedTransfers {
   }
 
   /// Writes the encrypted object [info] at [destKey]: a sealed one with its
-  /// stored bytes and a grant for that place, an old one sealed anew.
+  /// stored bytes and a grant for that place, an old one sealed anew. The names
+  /// of a later build go along when it [moves], and a copy starts with none.
   Future<void> _carry(
     ObjectInfo info,
     String destKey, {
     required DateTime? agedFrom,
+    required bool moves,
   }) async {
     if (!_seen.isSealed(info)) {
       return _sealed.write(
@@ -200,7 +204,10 @@ final class SealedTransfers {
         _whileUnchanged(info, _reads.readStream(info.key)),
         WriteOptions(
           contentType: info.contentType,
-          metadata: _seen.withoutOwnNames(info.metadata),
+          metadata: {
+            ..._seen.withoutOwnNames(info.metadata),
+            if (moves) ..._laterNames(info.metadata),
+          },
           agedFrom: agedFrom,
         ),
       );
@@ -214,6 +221,7 @@ final class SealedTransfers {
           contentType: info.contentType,
           metadata: {
             ...withoutCellarNames(info.metadata),
+            if (moves) ..._laterNames(info.metadata),
             ...carriedSealHints(info.metadata),
             metaSeal: await _sealed.entryFor(seal, destKey),
           },
@@ -265,7 +273,7 @@ final class SealedTransfers {
             _whileUnchanged(info, _reads.readStream(key)),
             WriteOptions(
               contentType: contentType,
-              metadata: metadata,
+              metadata: {...metadata, ..._laterNames(info.metadata)},
               ifMatch: condition,
               agedFrom: info.agedFrom,
             ),
@@ -286,21 +294,30 @@ final class SealedTransfers {
           throw WriteError(key, cause: 'the object kept being replaced');
         }
       } on PreconditionFailedError catch (error, stack) {
-        if (ifMatch != null || attempt >= _attempts) {
-          Error.throwWithStackTrace(error, stack);
+        if (ifMatch != null) Error.throwWithStackTrace(error, stack);
+        // Never written without a condition in the end: the record of another
+        // version would take the seal entry of the object there away.
+        if (attempt >= _attempts) {
+          Error.throwWithStackTrace(
+            WriteError(key, cause: 'the object kept being replaced'),
+            stack,
+          );
         }
       }
     }
   }
 
+  /// The entries of [metadata] that a later build wrote, but for the hints,
+  /// which have a bound of their own.
+  static Map<String, String> _laterNames(Map<String, String> metadata) => {
+    for (final MapEntry(:key, :value) in laterNamesOf(metadata).entries)
+      if (!isEncryptionHintName(key)) key: value,
+  };
+
   /// The names of [info] that a change of its metadata keeps: the ones a later
   /// build wrote, and on a sealed object its entry and the hints a carry keeps.
   Map<String, String> _kept(ObjectInfo info) => {
-    for (final MapEntry(:key, :value) in info.metadata.entries)
-      if (isLaterCellarName(key) &&
-          !encryptedMetadataNames.contains(key) &&
-          !isEncryptionHintName(key))
-        key: value,
+    ..._laterNames(info.metadata),
     ...carriedSealHints(info.metadata),
     if (info.metadata[metaSeal] case final entry?) metaSeal: entry,
   };

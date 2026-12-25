@@ -82,6 +82,7 @@ export 'src/cellar/bucket_config.dart' show BucketConfig, defaultBucketName;
 
 // ── Result + handle types you'll touch in regular use ───────────────
 export 'src/contract/object_info.dart' show ObjectInfo;
+export 'src/contract/object_seal.dart' show ObjectSeal;
 export 'src/contract/capabilities/object_verifier.dart' show VerifyOutcome;
 export 'src/contract/list_page.dart' show ListPage, ObjectEntry;
 export 'src/contract/materialized_object.dart'

@@ -16,8 +16,8 @@ import 'package:cellar/src/rules/key_validation.dart'
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/test_encryption.dart';
 
 /// An inner store that counts the writes of the encryption mark, fails them when
 /// told to, and runs [beforeMarkWrite] once before the next one. It offers the
@@ -69,11 +69,10 @@ final class _MarkWrites extends ForwardingBackend {
   return (mark: _MarkWrites(raw), raw: raw);
 }
 
-EncryptedBackend _layer(StorageBackend inner) => EncryptedBackend(
-  inner: inner,
-  encryptor: FakeEncryptor(),
-  keyResolver: const FixedKeyResolver('k'),
-);
+/// The layer over [inner], which also reads the objects of 1.0.0: a store born
+/// at 1 may hold them.
+EncryptedBackend _layer(StorageBackend inner) =>
+    encryptedOver(inner, encryption: testEncryption(legacy: testLegacy()));
 
 /// A clear of the whole store, as `Cellar.clearBucket` makes it on [shape].
 Future<void> _clearAll(EncryptedBackend layer, String shape) =>
