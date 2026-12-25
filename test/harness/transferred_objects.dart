@@ -221,12 +221,35 @@ void runTransferredObjects(
           expect(info.encrypted, isFalse, reason: key);
           expect(info.metadata.keys, isNot(contains('encrypted')), reason: key);
         }
-        for (final key in ['real', 'no_size', 'grown', 'new']) {
+        for (final key in ['real', 'new']) {
           await expectLater(
             cellar.read(key),
             throwsA(isA<EncryptionKeyMissingError>()),
             reason: key,
           );
+        }
+      },
+      timeout: t(30),
+    );
+
+    test(
+      'without encryption a plain object whose record names another size, or '
+      'none, is refused: only an encryptor can tell it is plain',
+      () async {
+        await layer.write('new', _text);
+        final cellar = Cellar.withBackends({
+          'main': store.backend,
+        }, defaultBucket: 'main');
+        await cellar.open();
+        addTearDown(cellar.dispose);
+
+        for (final key in ['grown', 'no_size']) {
+          await expectLater(
+            cellar.read(key),
+            throwsA(isA<EncryptionKeyMissingError>()),
+            reason: key,
+          );
+          expect(await store.backend.read(key), plain[key], reason: key);
         }
       },
       timeout: t(30),

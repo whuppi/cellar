@@ -271,32 +271,7 @@ final class ObjectPairs {
       damaged: damaged,
       namesAnotherBody: entry.body != null,
       tellStale: () => _tellOfStale(key),
-      firstBytes: (length) => _firstBytesOf(path, stat, length),
     );
-  }
-
-  /// The first [length] bytes of the body at [path], or null when it is not the
-  /// one with [facts] any more: every commit gives its body a time no other of
-  /// the key has, so the same facts after the read are the same body.
-  Future<Uint8List?> _firstBytesOf(
-    String path,
-    FileFacts facts,
-    int length,
-  ) async {
-    final Uint8List first;
-    try {
-      first = await _context.os.readFileRange(path, start: 0, length: length);
-    } on FileSystemException catch (error, stack) {
-      if (await _context.os.fileExists(path)) {
-        Error.throwWithStackTrace(
-          ReadError(_paths.keyOfPath(path), cause: error),
-          stack,
-        );
-      }
-      return null;
-    }
-    final now = await _context.os.statFile(path);
-    return now != null && sameBody(now, facts) ? first : null;
   }
 
   /// Whether [_tellOfStale] has told.

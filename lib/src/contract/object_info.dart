@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:meta/meta.dart';
 
 /// Metadata about a stored object.
@@ -221,7 +219,6 @@ final class UnboundObjectInfo extends ObjectInfo {
     this.namesAnotherBody = false,
     this.recordStands = false,
     this.tellStale,
-    this.firstBytes,
   });
 
   /// Whether the record is there and cannot be read: what it said is lost.
@@ -239,11 +236,6 @@ final class UnboundObjectInfo extends ObjectInfo {
   /// Tells the application, once per store, that the record is an earlier
   /// object's. A layer that finds the record proven wrong calls it.
   final void Function()? tellStale;
-
-  /// Reads the first bytes, up to the given length, of the very body this
-  /// information describes: null when the object has another body by then. It
-  /// spares a layer the second look at the record that would prove the same.
-  final Future<Uint8List?> Function(int length)? firstBytes;
 
   @override
   UnboundObjectInfo copyWith({
@@ -271,6 +263,5 @@ final class UnboundObjectInfo extends ObjectInfo {
     namesAnotherBody: namesAnotherBody,
     recordStands: recordStands ?? this.recordStands,
     tellStale: tellStale,
-    firstBytes: firstBytes,
   );
 }
