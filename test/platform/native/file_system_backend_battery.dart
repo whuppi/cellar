@@ -8,6 +8,13 @@ import 'package:test/test.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 
+/// Whether the port the system is named by answers a handle as a `/proc` path
+/// into the descriptor table. The names are the Linux-kernel ports' names in
+/// `_fileSystemOsFor` (current_file_system_os.dart), the ones the port is
+/// chosen by.
+bool _answersWithProcFd(String system) =>
+    system == 'linux' || system == 'android';
+
 void registerFileSystemBackendTests() {
   group('FileSystemBackend on a real folder', () {
     late Directory tempDir;
@@ -282,22 +289,32 @@ void registerFileSystemBackendTests() {
 
       group('materialize', () {
         test(
-          'privateCopy: false returns a hard link of the file (no copy)',
+          'privateCopy: false returns a handle on the object, no copy',
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
             final handle = await backend.materialize('a', privateCopy: false);
-            expect(
-              handle.path,
-              startsWith(systemPath('${tempDir.path}/.cellar/handles/')),
-            );
-            expect(handle.path, isNot(systemPath('${tempDir.path}/a')));
             expect(handle.isSnapshot, isTrue);
             expect(
               File(handle.path).readAsBytesSync(),
               Uint8List.fromList([1, 2, 3]),
             );
+            if (_answersWithProcFd(Platform.operatingSystem)) {
+              // A descriptor of the object's own file: the path it resolves to
+              // is the object's, so no copy exists under another name.
+              expect(handle.path, startsWith('/proc/'));
+              expect(
+                File(handle.path).resolveSymbolicLinksSync(),
+                File('${tempDir.path}/a').resolveSymbolicLinksSync(),
+              );
+            } else {
+              expect(
+                handle.path,
+                startsWith(systemPath('${tempDir.path}/.cellar/handles/')),
+              );
+              expect(handle.path, isNot(systemPath('${tempDir.path}/a')));
+            }
             await handle.dispose();
-            // Release removed the link; the original still exists.
+            // Release removed the handle; the original still exists.
             expect(File(handle.path).existsSync(), isFalse);
             expect(File('${tempDir.path}/a').existsSync(), isTrue);
           },

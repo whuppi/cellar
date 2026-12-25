@@ -12,6 +12,7 @@ dependencies:
   cellar:
     path: ..
   material_ui: ^1.11.1
+  path_provider: ^2.1.7
 
 dev_dependencies:
   flutter_test:
