@@ -17,6 +17,9 @@ enum VerifyOutcome {
 /// wrote the bytes or whether two objects are equal. On the filesystem a file
 /// that another program rewrote does not match either, whatever its size and
 /// modification time are now.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class ObjectVerifier {
   /// Reads the stored bytes of [key] once and compares them with the
   /// checksum kept with the object. Throws `ObjectNotFoundError` when there is

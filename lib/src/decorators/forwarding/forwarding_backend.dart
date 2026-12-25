@@ -40,6 +40,13 @@ import 'package:cellar/src/contract/write_options.dart';
 /// wrong object. A subclass that keeps the keys and the bytes of [inner]
 /// passes `clearer`, `ageStamps` and `keyLocks` through itself.
 ///
+/// `ageStamps` is null here too, and a `Lifecycle.maxAge` over this layer then
+/// misses objects in a cellar with a `trustedNow`: one written without a stamp
+/// is never dated and never deleted by age, and `Cellar.open` tells `onNotice`
+/// so. A layer that keeps the keys and the etags of [inner] passes
+/// `ageStamps: inner.capabilities.ageStamps`; one that changes either offers an
+/// `AgeStamper` of its own that names [inner]'s key and etag.
+///
 /// Handles are one of those capabilities: `materialize` is no method of
 /// [StorageBackend], so a decorator whose objects keep the keys and bytes of
 /// [inner] passes `materializer: inner.capabilities.materializer` through,

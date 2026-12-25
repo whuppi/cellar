@@ -4,6 +4,8 @@ import 'package:cellar/src/testing/kit/report.dart';
 import 'package:meta/meta.dart';
 
 /// What a check found when it ran without throwing.
+///
+/// A minor version may add a value; switch with a default.
 enum CheckOutcome {
   /// The backend kept the promise.
   passed,

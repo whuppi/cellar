@@ -2,10 +2,12 @@
 ///
 /// `BackendCapabilities.ageStamps`, offered by the backends that keep an age
 /// stamp beside each object — the filesystem, IndexedDB, and the part store
-/// when its store checks conditions — and passed through by the encryption
-/// layer, which changes neither the keys nor the etags. An object of a backend
-/// that offers none gets no stamp after its write, and an age rule counts an
-/// object without a stamp from `ObjectInfo.lastModified`.
+/// when its store checks conditions — passed through by the encryption layer,
+/// which changes neither the keys nor the etags, and offered by
+/// `ChunkedBackendUpgrade` when its current store does. An object of a backend
+/// that offers none gets no stamp after its write. An age rule counts an object
+/// without a stamp from `ObjectInfo.lastModified`, and with a `trustedNow` it
+/// leaves such an object alone.
 ///
 /// The stamp changes no fact of the object it is written on:
 ///
@@ -18,6 +20,9 @@
 ///
 /// It is conditional on the object's etag: a missing object or another etag
 /// throws `PreconditionFailedError` and changes nothing.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class AgeStamper {
   /// Sets [agedFrom], in UTC, as the time the object at [key] ages from, only
   /// when the object's `ObjectInfo.etag` is [ifMatch].

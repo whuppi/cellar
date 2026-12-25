@@ -236,10 +236,31 @@ final class CellarStores {
     _scopes = scopes;
     this.runner = runner;
     _opened = true;
+    _noticeUndatedAge();
     // Not awaited: it asks the permission of a backend that may be the
     // caller's own, and one that never answers must hold neither the open nor
     // the dispose that waits for the open.
     unawaited(_noticeBestEffort());
+  }
+
+  /// Tells [onNotice], once for each bucket, of a `maxAge` that cannot reach
+  /// every object: with a [trustedNow] an object ages from its stamp alone, and
+  /// a backend that keeps none leaves an object that was written without one
+  /// undated for good.
+  void _noticeUndatedAge() {
+    final notice = onNotice;
+    if (notice == null || trustedNow == null) return;
+    for (final MapEntry(key: bucket, value: scope) in _scopes!.entries) {
+      if (_buckets[bucket]!.lifecycle?.maxAge == null) continue;
+      if (scope.ageStamps != null) continue;
+      tell(
+        () => notice(
+          'The maxAge of bucket "$bucket" cannot delete every object: with a '
+          'trustedNow it needs age stamps, and the backend of this bucket '
+          'keeps none (BackendCapabilities.ageStamps).',
+        ),
+      );
+    }
   }
 
   /// Tells [onNotice], once, that the system may delete the storage on its

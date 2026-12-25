@@ -285,8 +285,7 @@ Future<List<String>> volumeShowcase(String path) async {
   final volume = await cellar.volumes.create('profiles/ada');
   final folder = switch (volume) {
     VolumeDirectory(:final path) => path,
-    VolumeIndexedDb(:final databaseName) => databaseName,
-    VolumeOpfsDirectory() => throw UnsupportedError(
+    _ => throw UnsupportedError(
       'this example runs on the native file system, where a volume is a folder',
     ),
   };

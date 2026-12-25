@@ -470,6 +470,10 @@ final class Cellar {
 
   /// Read the full body at [key]. Throws `ObjectNotFoundError` if absent.
   ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
+  ///
   /// Not for: anything large, read in order; use readStream.
   /// Not for: anything large, read in several ranges.
   Future<Uint8List> read(String key, {String? bucket}) =>
@@ -477,12 +481,20 @@ final class Cellar {
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
   ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
+  ///
   /// Not for: seeking.
   Stream<List<int>> readStream(String key, {String? bucket}) =>
       _stores.scopeForRead(bucket, key).readStream(key);
 
   /// Read a byte range from [key]. For chunked or encrypted objects,
   /// only the chunks overlapping the range are touched.
+  ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
   ///
   /// Not for: several ranges that must agree.
   Future<Uint8List> readRange(
@@ -633,6 +645,8 @@ final class Cellar {
   /// Delete every object whose key starts with [prefix] within the
   /// chosen bucket (honors [keyPrefix]). Volumes under the prefix are left
   /// alone: `volumes.delete` deletes one, and [clearBucket] deletes them all.
+  /// The empty prefix deletes every object that cellar can name; a file in the
+  /// bucket's folder that is not cellar's stays.
   ///
   /// Not for: everything of a bucket; use clearBucket.
   Future<void> deletePrefix(String prefix, {String? bucket}) =>
@@ -734,6 +748,8 @@ final class Cellar {
   /// object already there, or one that appears before the copy commits,
   /// throws [PreconditionFailedError] naming [toKey] and leaves the
   /// destination and the source as they were.
+  ///
+  /// It reads the source as [read] does, and can wait and fail as [read] can.
   ///
   /// Not for: several keys as one step (no API; a README pattern).
   Future<void> copy(
@@ -888,6 +904,9 @@ final class Cellar {
   /// [VolumeInUseError]) does not stop the rest: everything else is deleted,
   /// the bucket is announced, and then one error names the volumes that
   /// stayed.
+  ///
+  /// It deletes the objects and the volumes that cellar can name. A file in the
+  /// bucket's folder that is not cellar's stays.
   ///
   /// A backend without `capabilities.clearer` deletes its objects and the
   /// volumes it knows, and leaves anything else in its reserved space as it

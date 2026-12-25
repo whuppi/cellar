@@ -6,6 +6,7 @@ library;
 import 'dart:convert';
 
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/format/mark_law.dart' show readerField, writerField;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/spec_types.dart';
 import 'package:cellar/src/format/specs/cellar_state/format_1_0.dart';
@@ -124,6 +125,51 @@ void registerRecordBuildTests() {
         'body': null,
       }, carried: carried);
       expect(last.map.keys.last, 'laterField');
+    });
+  });
+
+  group('what this build obeys and never writes is no field of its spec', () {
+    void expectCarried(
+      RecordSpec spec,
+      Map<String, Object?> written,
+      String name,
+    ) {
+      expect([
+        for (final field in spec.fields) field.name,
+      ], isNot(contains(name)));
+      final decoded = decodeRecord(spec, {...written, name: 7});
+      expect(decoded.carried.fields, {name: 7});
+      expect(buildRecord(spec, written, carried: decoded.carried).map, {
+        ...written,
+        name: 7,
+      });
+    }
+
+    for (final (label, spec) in [
+      ('file-system', fileSystemFormatMark2_0),
+      ('indexed-db', indexedDbFormatMark2_0),
+      ('encryption', encryptionStateMark2_0),
+      ('part-store', partStoreFormatMark1_0),
+    ]) {
+      test('writer and reader of the $label mark are carried', () {
+        for (final name in [writerField, readerField]) {
+          expectCarried(spec, {'v': 1, 'born': 1, 'minor': 0}, name);
+        }
+      });
+    }
+
+    test('partSize of an objects row is carried', () {
+      expectCarried(indexedDbObjectsRow2_0, {
+        'size': 0,
+        'contentType': null,
+        'metadata': <String, String>{},
+        'writtenAt': 1,
+        'agedFrom': null,
+        'generation': '0' * 16,
+        'lease': '0' * 16,
+        'partCount': 0,
+        'crc32': null,
+      }, 'partSize');
     });
   });
 

@@ -41,6 +41,9 @@ final class PartKeyPage {
 /// A hold ends when its holder's process ends, however it ends. One that
 /// outlives it keeps the parts of its generation for good: the sweep leaves a
 /// held generation alone.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class PartHolds {
   /// Holds [generation] shared until the returned function is called. Waits
   /// only while an exclusive hold of that generation is in progress. The
@@ -74,6 +77,9 @@ abstract interface class PartHolds {
 /// A record key is any string cellar accepts as a key, or a name of cellar's own
 /// that begins with `.cellar/`. Keys are compared exactly: letter case counts,
 /// and a key that begins with another key is a record of its own.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class PartStore {
   /// The largest value, in bytes, this store accepts for one record or one
   /// part. The engine never exceeds it.
@@ -81,6 +87,13 @@ abstract interface class PartStore {
   /// It is the room for the value's bytes alone. Take off what your store counts
   /// beside them: the key, the names of attributes, and what an encoding such as
   /// base64 adds. By default the engine fills a part to exactly this number.
+  ///
+  /// The content type and the metadata of an object are in its one record, and
+  /// each record keeps 256 bytes free for the fields of a later 2.x version. So
+  /// a store needs at least 545 bytes to take an object that has neither. Under
+  /// the encryption layer an object of 100 bytes needs 598, and each further
+  /// digit of the size needs one more. An object whose record does not fit is
+  /// refused with a `WriteError` before anything is stored.
   int get maxValueBytes;
 
   /// Whether the store checks the revision of a record in its own write and

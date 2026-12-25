@@ -43,6 +43,9 @@ import 'package:cellar/src/contract/volume.dart';
 /// moved to another bucket, can make its database or folder again, empty.
 /// Cellar never takes it for a volume, and does not delete it.
 ///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
+///
 /// [StorageBackend]: package:cellar/src/contract/storage_backend.dart
 abstract interface class VolumeHost {
   /// Creates the volume at [key] when there is none; nothing is done when it

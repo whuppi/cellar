@@ -36,6 +36,9 @@ enum KeyLockSpace {
 /// of the locks. A wrapper that changes the keys maps them, or offers null;
 /// null is always a correct answer, and a caller then falls back to the
 /// contract alone.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class KeyLocks {
   /// The hold of [key] in [space], shared when [exclusive] is false.
   ///
@@ -52,6 +55,9 @@ abstract interface class KeyLocks {
 }
 
 /// A hold taken by [KeyLocks.take], held until [release].
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class KeyLock {
   /// False where the system has no locks: the hold excludes nobody.
   bool get holds;

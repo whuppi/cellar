@@ -59,6 +59,7 @@ import '../batteries/later_minor_cellar_state_battery.dart';
 import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
 import '../batteries/pack_battery.dart';
+import '../batteries/own_records_battery.dart';
 import '../batteries/part_store_battery.dart';
 import '../batteries/part_store_faults_battery.dart';
 import '../batteries/part_store_moves_battery.dart';
@@ -319,6 +320,19 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  for (final encrypted in [false, true]) {
+    final layer = encrypted ? 'EncryptedBackend over ' : '';
+    runOwnRecordsBattery(
+      '${layer}PartStoreBackend',
+      partStoreBackend,
+      encrypted: encrypted,
+    );
+    runOwnRecordsBattery(
+      '${layer}IndexedDbBackend',
+      () => IndexedDbBackend(databaseName: 'cellar_own_records_${dbCounter++}'),
+      encrypted: encrypted,
+    );
+  }
   runKeyLengthBattery(
     'IndexedDbBackend',
     () async => keyLengthStackOf(
