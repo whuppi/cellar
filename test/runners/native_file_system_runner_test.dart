@@ -74,6 +74,7 @@ import '../platform/native/file_system_paths_battery.dart';
 import '../platform/native/file_system_persistence_battery.dart';
 import '../platform/native/file_system_power_cut_battery.dart';
 import '../platform/native/file_system_quirks_battery.dart';
+import '../platform/native/file_system_record_rewrite_battery.dart';
 import '../platform/native/file_system_refusal_battery.dart';
 import '../platform/native/file_system_reserved_folder_battery.dart';
 import '../platform/native/file_system_restore_battery.dart';
@@ -192,6 +193,7 @@ void main() {
   registerFileSystemClockReadTests();
   registerFileSystemMoveCrashTests();
   registerFileSystemOrderTests();
+  registerFileSystemRecordRewriteTests();
   registerFileSystemOsTests();
   registerWin32StructTests();
   registerWindowsRefusalTests();

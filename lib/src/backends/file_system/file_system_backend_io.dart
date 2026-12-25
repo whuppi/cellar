@@ -28,6 +28,7 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/file_system/store/volume_folders.dart';
 import 'package:cellar/src/backends/file_system/store/file_durable_point.dart';
 import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
@@ -150,11 +151,12 @@ final class FileSystemBackend
     implements
         StorageBackend,
         ObjectMaterializer,
-        ObjectMover,
+        MetadataRewritingMover,
         OtherWriters,
         ObjectVerifier,
         LeftoverSweeper,
         AgeStamper,
+        CellarNamesStamper,
         StoreClearer {
   /// Create a backend rooted at `baseDir`.
   ///
@@ -605,7 +607,20 @@ final class FileSystemBackend
   /// move or after it.
   @override
   Future<void> move(String sourceKey, String destKey) =>
-      _transfers.move(sourceKey, destKey);
+      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
+
+  /// [move], where the destination's sidecar holds what [rewrite] answers for
+  /// the source's metadata. It is asked once, under the locks of both keys and
+  /// before anything on the disk changes. A crash leaves the source with its
+  /// own metadata, the destination with the rewritten one, or both names for
+  /// the one body, each with its own.
+  @override
+  @internal
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => _transfers.moveRewritingMetadata(sourceKey, destKey, rewrite);
 
   // ── Metadata update ──
 
@@ -638,6 +653,25 @@ final class FileSystemBackend
     required DateTime agedFrom,
     required String ifMatch,
   }) => _metadata.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
+
+  /// Writes the names that begin `cellar.` into the sidecar as [stamp] writes
+  /// the age: the etag, `lastModified`, the body and the age stamp stay, and
+  /// nothing is reported. With [durable] a power cut after the call returned
+  /// does not bring the old names back, whatever the bucket's durability; on
+  /// a volume that has no full flush a `relaxed` bucket keeps its own level.
+  @override
+  @internal
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) => _metadata.stampCellarNames(
+    key,
+    rewrite,
+    ifMatch: ifMatch,
+    durable: durable,
+  );
 
   // ── Materialize ──
 
