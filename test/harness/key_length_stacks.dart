@@ -3,14 +3,13 @@
 /// registered by the runner that has it, with [runKeyLengthBattery].
 library;
 
-import 'package:cellar/backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
 
 import '../batteries/key_length_battery.dart';
-import 'fake_encryptor.dart';
 import 'in_memory_backend.dart';
 import 'part_stacks.dart';
+import 'test_encryption.dart';
 
 /// Runs the length checks over every stack that needs no platform.
 void runPureKeyLengthBatteries() {
@@ -24,13 +23,7 @@ void runPureKeyLengthBatteries() {
   );
   runKeyLengthBattery(
     'EncryptedBackend over InMemory',
-    () async => keyLengthStackOf(
-      EncryptedBackend(
-        inner: InMemoryBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('key-length-key'),
-      ),
-    ),
+    () async => keyLengthStackOf(encryptedOver(InMemoryBackend())),
   );
   runKeyLengthBattery('ChunkedBackendUpgrade over InMemory', () async {
     final oldStore = InMemoryBackend();
