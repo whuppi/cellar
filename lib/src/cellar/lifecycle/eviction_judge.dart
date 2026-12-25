@@ -4,6 +4,7 @@ import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
+import 'package:cellar/src/cellar/lifecycle/unanswered_run.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
@@ -23,16 +24,20 @@ final class EvictionJudge {
   /// carries, so an object rewritten after the question is never evicted. With
   /// no `canEvict` nothing is read here; the eviction reads the head itself. An
   /// object whose head cannot be read is reported, kept and added to [failed].
+  /// Once [questions] says that the callback does not answer, it is not asked
+  /// and the object is kept.
   Future<bool> mayEvict(
     BucketLedger bucket,
     ObjectEntry entry,
     HeadsSeen heads,
-    Set<String> failed, {
+    Set<String> failed,
+    UnansweredRun questions, {
     DateTime? cutoff,
     required bool trusted,
   }) async {
     final canEvict = bucket.lifecycle?.canEvict;
     if (canEvict == null) return true;
+    if (questions.stopped) return false;
     bucket.step = 'asking canEvict about ${entry.key}';
     ObjectInfo? read;
     try {
@@ -47,13 +52,32 @@ final class EvictionJudge {
     heads[entry.key] = head;
     if (head == null) return true;
     if (!stillMeets(entry, head, cutoff, trusted: trusted)) return false;
-    return ask(
-      () => canEvict(_entryOf(head)),
+    // A throw came back in time, whatever it threw: it is no answer, and it
+    // cost the pass no wait.
+    var cameBack = false;
+    var threw = false;
+    final may = await ask(
+      () async {
+        try {
+          return await canEvict(_entryOf(head));
+        } catch (_) {
+          threw = true;
+          rethrow;
+        } finally {
+          cameBack = true;
+        }
+      },
       bound: trustedNowWait,
       safe: false,
       report: (error) =>
           tell(() => onEvictionError?.call(bucket.name, entry.key, error)),
     );
+    if (!cameBack) {
+      questions.unanswered();
+    } else if (!threw) {
+      questions.answered();
+    }
+    return may;
   }
 
   /// Whether the object of [entry], which a listing gave no information for,

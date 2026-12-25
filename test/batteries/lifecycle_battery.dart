@@ -34,6 +34,7 @@ import '../harness/forwarding_part_store.dart';
 
 void runLifecycleBattery() {
   _stuckObjects();
+  _silentCanEvict();
   _walk();
   _bounds();
   _steering();
@@ -229,6 +230,120 @@ class _Probe extends ForwardingBackend {
     await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
+}
+
+/// A `canEvict` that does not answer never holds a pass for long.
+void _silentCanEvict() {
+  group('Lifecycle pass: a canEvict that does not answer', () {
+    /// Runs [passes] passes on a fake clock over [objects] objects of 10 bytes,
+    /// `k0000` the oldest, with a limit of 15 bytes. Answers for each pass the
+    /// time it took, and in all the keys asked about, evicted and reported.
+    Future<
+      ({
+        List<Duration> took,
+        List<String> asked,
+        List<String> evicted,
+        List<(String?, Object)> reported,
+      })
+    >
+    run(
+      int objects,
+      FutureOr<bool> Function(String key) canEvict, {
+      int passes = 1,
+    }) async {
+      final memory = InMemoryBackend();
+      final start = DateTime.utc(2026);
+      for (var i = 0; i < objects; i++) {
+        final key = 'k${'$i'.padLeft(4, '0')}';
+        await memory.write(key, _bytes(10));
+        final at = start.add(Duration(minutes: i));
+        memory
+          ..setLastModified(key, at)
+          ..setAgedFrom(key, at);
+      }
+      final took = <Duration>[];
+      final asked = <String>[];
+      final evicted = <String>[];
+      final reported = <(String?, Object)>[];
+      await runFakeTime((time) async {
+        final clock = time.clock(start.add(const Duration(days: 30)));
+        final runner = LifecycleRunner(
+          clock: clock,
+          now: clock.now,
+          onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+          onEvictionError: (bucket, key, error) => reported.add((key, error)),
+        );
+        runner.register(
+          'b',
+          StorageScope(memory),
+          Lifecycle(
+            maxBytes: 15,
+            runInterval: const Duration(days: 365),
+            canEvict: (entry) {
+              asked.add(entry.key);
+              return canEvict(entry.key);
+            },
+          ),
+        );
+        for (var pass = 0; pass < passes; pass++) {
+          final began = time.elapsed;
+          var done = false;
+          unawaited(runner.evaluate('b').whenComplete(() => done = true));
+          await time.elapse(Duration.zero);
+          while (!done && time.elapsed - began < const Duration(hours: 5)) {
+            await time.elapse(const Duration(seconds: 1));
+          }
+          took.add(time.elapsed - began);
+        }
+        await runner.dispose();
+      });
+      return (took: took, asked: asked, evicted: evicted, reported: reported);
+    }
+
+    Future<bool> never() => Completer<bool>().future;
+
+    for (final objects in [100, 1000]) {
+      test('$objects objects and no answer at all: the pass stops asking after '
+          'eight and takes at most 24 seconds', () async {
+        final pass = await run(objects, (key) => never());
+        expect(
+          pass.took.single,
+          lessThanOrEqualTo(const Duration(seconds: 24)),
+        );
+        expect(pass.asked, hasLength(8));
+        expect(pass.reported, hasLength(8));
+        expect([
+          for (final (_, error) in pass.reported) error,
+        ], everyElement(isA<TimeoutException>()));
+        expect(pass.evicted, isEmpty, reason: 'what is not asked about stays');
+      }, timeout: t(20));
+    }
+
+    test(
+      'an answer in between starts the count again, a no as well as a yes',
+      () async {
+        // Seven without an answer, one no, and so on.
+        final no = await run(40, (key) {
+          final i = int.parse(key.substring(1));
+          return i % 8 == 7 ? false : never();
+        });
+        expect(no.asked, hasLength(40));
+        expect(no.took.single, const Duration(seconds: 35 * 3));
+      },
+      timeout: t(20),
+    );
+
+    test('a canEvict that throws, a TimeoutException of its own too, costs no '
+        'wait and does not count', () async {
+      final pass = await run(
+        40,
+        (key) => throw TimeoutException('the database of the app'),
+      );
+      expect(pass.asked, hasLength(40));
+      expect(pass.reported, hasLength(40));
+      expect(pass.took.single, lessThan(const Duration(seconds: 3)));
+    }, timeout: t(20));
+  });
 }
 
 /// How the objects named `stuck…` of a [_StuckBackend] refuse to go.
