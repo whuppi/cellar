@@ -305,13 +305,17 @@ void registerNativeBatteries() {
   );
   runConditionsBattery(
     'InMemoryBackend without conditions',
-    () =>
-        ConditionsStack(stack: InMemoryBackend(conditions: false), files: null, dispose: null),
+    () => ConditionsStack(
+      stack: InMemoryBackend(conditions: false),
+      files: null,
+      dispose: null,
+    ),
     conditions: false,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore',
-    () => ConditionsStack(stack: partStoreBackend(), files: null, dispose: null),
+    () =>
+        ConditionsStack(stack: partStoreBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(

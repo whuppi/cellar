@@ -86,20 +86,27 @@ Set<String> _allChecks() {
     names.add(check.name);
   }
   for (final check in ConditionsConformance(
-    create: () => ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
+    create: () =>
+        ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
   ).checks) {
     names.add(check.name);
   }
   for (final check in SameKeyConformance(
-    create: () => SameKeyStack(stack: InMemoryBackend(), checkResidue: null, dispose: null),
+    create: () => SameKeyStack(
+      stack: InMemoryBackend(),
+      checkResidue: null,
+      dispose: null,
+    ),
     serialisesStreams: false,
     reportsProgress: false,
   ).checks) {
     names.add(check.name);
   }
   for (final check in KeyLocksConformance(
-    create: () =>
-        KeyLocksStack(backend: InMemoryBackend(), openSecond: () async => InMemoryBackend()),
+    create: () => KeyLocksStack(
+      backend: InMemoryBackend(),
+      openSecond: () async => InMemoryBackend(),
+    ),
   ).checks) {
     names.add(check.name);
   }

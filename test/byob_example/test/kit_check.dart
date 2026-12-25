@@ -17,7 +17,8 @@ void main() {
   group('conditions', () {
     _run(
       ConditionsConformance(
-        create: () => ConditionsStack(stack: MapBackend(), files: null, dispose: null),
+        create: () =>
+            ConditionsStack(stack: MapBackend(), files: null, dispose: null),
       ).checks,
     );
   });
@@ -25,7 +26,11 @@ void main() {
   group('same key at once', () {
     _run(
       SameKeyConformance(
-        create: () => SameKeyStack(stack: MapBackend(), checkResidue: null, dispose: null),
+        create: () => SameKeyStack(
+          stack: MapBackend(),
+          checkResidue: null,
+          dispose: null,
+        ),
         serialisesStreams: false,
         reportsProgress: false,
       ).checks,
