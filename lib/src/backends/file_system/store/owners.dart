@@ -173,61 +173,54 @@ final class Owners {
     if (!await _context.os.folderExists(_paths.ownersFolder)) {
       await _context.os.createFolder(_paths.ownersFolder);
     }
-    try {
-      _ownerLock = await _lockOwnFile();
-      // The owner file is flushed, with its folder chain, before any temp of
-      // this instance is made. Where the folder flush is durable, a power cut
-      // cannot keep a temp and lose its owner's entry. Where it is not (a
-      // relaxed flush on a disk that orders but does not persist entries), a
-      // power cut can, and the sweep removes that temp once it has gone
-      // unchanged for lostOwnerGrace. The chain names the owners folder and the
-      // reserved folder whether this instance made them or found them.
-      await _context.os.flush(
-        files: [_ownerPath],
-        folders: _flusher.chainOf(_paths.ownersFolder),
-        level: _context.durability,
-      );
-    } catch (error, stack) {
-      // A failed attempt gives up the lock it took, so the next one takes it
-      // afresh; the error reported is the attempt's own.
-      final taken = _ownerLock;
-      _ownerLock = null;
-      if (taken != null) {
-        try {
-          await taken.release();
-        } on Object {
-          // Left to the next open: the owner file's lock is not kept past the
-          // instance's life either way.
-        }
-      }
-      Error.throwWithStackTrace(error, stack);
-    }
-  }
-
-  /// How often [_lockOwnFile] makes the file again. A sweep must fall between
-  /// the making and the lock each time for one more round.
-  static const int _ownFileRounds = 16;
-
-  /// Makes this instance's owner file and takes its lock, and answers it only
-  /// while the file has its name. Nobody else makes a file of this name, so a
-  /// name that is there names the locked file.
-  Future<StoreLock> _lockOwnFile() async {
     for (var round = 1; ; round++) {
-      final StoreLock lock;
       try {
-        lock = await _context.os.lockFile(_ownerPath);
-      } on FileSystemException catch (error, stack) {
-        // Deleted between its making and its open.
-        if (round < _ownFileRounds && _context.os.isAbsent(error)) continue;
+        _ownerLock = await _context.os.lockFile(_ownerPath);
+        // The owner file is flushed, with its folder chain, before any temp of
+        // this instance is made. Where the folder flush is durable, a power cut
+        // cannot keep a temp and lose its owner's entry. Where it is not (a
+        // relaxed flush on a disk that orders but does not persist entries), a
+        // power cut can, and the sweep removes that temp once it has gone
+        // unchanged for lostOwnerGrace. The chain names the owners folder and
+        // the reserved folder whether this instance made them or found them.
+        //
+        // The flush opens the file by its name, so it is also the look that the
+        // locked file still has one: nobody else makes a file of this name, and
+        // while the lock is held no sweep deletes it.
+        await _context.os.flush(
+          files: [_ownerPath],
+          folders: _flusher.chainOf(_paths.ownersFolder),
+          level: _context.durability,
+        );
+        return;
+      } catch (error, stack) {
+        // A failed attempt gives up the lock it took, so the next one takes it
+        // afresh; the error reported is the attempt's own.
+        final taken = _ownerLock;
+        _ownerLock = null;
+        if (taken != null) {
+          try {
+            await taken.release();
+          } on Object {
+            // Left to the next open: the owner file's lock is not kept past the
+            // instance's life either way.
+          }
+        }
+        // A sweep of another instance deleted the file between its making and
+        // its lock: it is made again.
+        if (round < _ownFileRounds &&
+            error is FileSystemException &&
+            _context.os.isAbsent(error)) {
+          continue;
+        }
         Error.throwWithStackTrace(error, stack);
       }
-      if (await _context.os.fileExists(_ownerPath)) return lock;
-      await lock.release();
-      if (round == _ownFileRounds) {
-        throw FileSystemException('The owner file does not stay', _ownerPath);
-      }
     }
   }
+
+  /// How often [_takeOwnership] makes the file again. A sweep must fall between
+  /// the making and the lock each time for one more round.
+  static const int _ownFileRounds = 16;
 
   /// The owner a leftover's name carries: the 16 characters before its last 16,
   /// when the name ends in 32 lower-case hex characters; null otherwise.

@@ -354,7 +354,9 @@ final class LeftoverSweep {
           isMetadata: !isTemp,
           atOpen: atOpen,
         );
-      } on FileSystemException {
+      } on FileSystemException catch (error, stack) {
+        // A sweep that was asked for says what it could not remove.
+        if (!atOpen) Error.throwWithStackTrace(error, stack);
         // Left for the next sweep, and the owner's file with it: what cannot
         // be removed stops no operation, since no read ever answers it.
         final owner = isTemp ? Owners.ownerOf(path) : null;

@@ -193,15 +193,18 @@ final class StoreOpening {
       case LocksHeld.volume:
         await _markUnderVolumeLock(change);
       case LocksHeld.none:
-        await _gate.changing([CommitGate.volumeStripe], _markUnderVolumeLock);
+        // The mark is read again under the lock, and what it says decides, so
+        // the epoch that only points to it is not asked for.
+        await _gate.underStripes([
+          CommitGate.volumeStripe,
+        ], (_) => _markUnderVolumeLock(change));
       case LocksHeld.keys:
         return false;
     }
     return true;
   }
 
-  /// The part of [ensureFormatMark] that [change], which holds the volume lock,
-  /// covers: a present mark of this major and at least this minor is never
+  /// The part of [ensureFormatMark] that runs under the volume lock: a present mark of this major and at least this minor is never
   /// rewritten, and this instance remembers what it found.
   Future<void> _markUnderVolumeLock(MayChange change) async {
     // Another write of this instance may have marked the store while this one

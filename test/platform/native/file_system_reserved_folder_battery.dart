@@ -68,9 +68,10 @@ void registerFileSystemReservedFolderTests() {
       // The delete took every stripe, so every lock file is there now.
       final after = await _filesUnder(disk, '/store/.cellar');
       expect(after, containsAll(before));
-      // 16 lock files, the clock, the owner's file (plan A8, group 2) and the
-      // store's format mark: 16 + 1 + 1 + 1 = 19.
-      expect(after, hasLength(19));
+      // 16 lock files, the volume's lock file, under which the first write put
+      // the format mark, the clock, the owner's file and the mark:
+      // 16 + 1 + 1 + 1 + 1 = 20.
+      expect(after, hasLength(20));
       await backend.write('a', _bytes(5));
       expect(await backend.exists('a'), isTrue);
     });
@@ -216,13 +217,14 @@ void registerFileSystemReservedFolderTests() {
         };
         await backend.deletePrefix('');
         expect(await backend.list(''), isEmpty);
-        // The delete took every stripe, so every lock file is there now.
+        // The delete took every stripe, so every lock file is there now, and
+        // the volume's, which the first write took for the format mark.
         final after = {
           for (final e in Directory('${folder.path}/.cellar/locks').listSync())
             e.path,
         };
         expect(after, containsAll(locks));
-        expect(after, hasLength(16));
+        expect(after, hasLength(17));
         expect(File('${folder.path}/.cellar/clock').existsSync(), isTrue);
       },
     );
