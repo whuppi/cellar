@@ -7,6 +7,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/object_seal.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
@@ -19,6 +20,10 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
         encryptedLayerNames,
         isEncryptedRecord,
         namedOriginalSize;
+import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart'
+    show sealOf;
 import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
@@ -52,9 +57,12 @@ final class LockedBackend extends ForwardingBackend
   /// name of the older layout marks an encrypted object.
   final int _storeBorn;
 
-  /// A guard over [raw]: what a bucket with no encryption layer opens [bucket]
-  /// on, whether or not the store holds the layer's mark, which is read once,
-  /// here.
+  /// [raw], or a guard over it: what a bucket with no encryption layer opens
+  /// [bucket] on. A store that holds the layer's mark is guarded, and so is
+  /// every bucket of a cellar that seals others ([sealsOthers]). Any other
+  /// store is read as it is: nothing says that it holds a sealed object, and
+  /// a guard costs a look at the record before each read. The mark is read
+  /// once, here, so one that appears later counts from the next open.
   ///
   /// A mark that cannot be read does not fail the open: the guard then reads
   /// both layouts' names, which refuses the most. A stack that brings its own
@@ -63,15 +71,17 @@ final class LockedBackend extends ForwardingBackend
     StorageBackend raw, {
     required String bucket,
     required void Function(String message)? onNotice,
+    bool sealsOthers = false,
   }) async {
     if (raw.capabilities.encryption || _decrypts(raw)) return raw;
     int born;
     String notice;
     try {
       final mark = await readEncryptedFormatMark(raw);
-      // A store with no mark may still hold a sealed object, whose record says
-      // so; the bare names are the application's own there.
-      if (!mark.present) return LockedBackend(raw, storeBorn: 2);
+      // The bare names are the application's own in a store with no mark.
+      if (!mark.present) {
+        return sealsOthers ? LockedBackend(raw, storeBorn: 2) : raw;
+      }
       born = mark.born;
       notice =
           'cellar: the bucket "$bucket" was opened with encryption before, and '
@@ -87,6 +97,12 @@ final class LockedBackend extends ForwardingBackend
     if (onNotice != null) tell(() => onNotice(notice));
     return LockedBackend(raw, storeBorn: born);
   }
+
+  /// The type of the backend the application gave or chose, for an error that
+  /// says what [backend] cannot do: a guard is no name it knows.
+  static String nameOf(StorageBackend backend) =>
+      (backend is LockedBackend ? backend.inner : backend).runtimeType
+          .toString();
 
   static bool _decrypts(StorageBackend backend) => switch (backend) {
     EncryptedBackend() => true,
@@ -193,8 +209,19 @@ final class LockedBackend extends ForwardingBackend
     return inner.readRange(key, start: start, length: length);
   }
 
+  /// The seal the record of [info] describes, or null when it has none that
+  /// this build can read.
+  static ObjectSeal? _sealOf(ObjectInfo info) {
+    try {
+      final entry = SealEntry.of(info.metadata);
+      return entry == null ? null : sealOf(entry);
+    } on SealProblem {
+      return null;
+    }
+  }
+
   ObjectInfo _seen(ObjectInfo info) => _isEncrypted(info)
-      ? info.copyWith(encrypted: true)
+      ? info.copyWith(encrypted: true, seal: _sealOf(info))
       : _isStoredPlain(info)
       ? info.copyWith(
           metadata: callerMetadata(
@@ -291,8 +318,15 @@ final class LockedBackend extends ForwardingBackend
               ifMatch ?? (inner.capabilities.conditions ? info?.etag : null),
         );
       } on PreconditionFailedError catch (error, stack) {
-        if (ifMatch != null || attempt >= _replaceAttempts) {
-          Error.throwWithStackTrace(error, stack);
+        if (ifMatch != null) Error.throwWithStackTrace(error, stack);
+        // Never written without a condition in the end: the record of another
+        // version could take the seal entry of a sealed object away, and with
+        // it the object's content.
+        if (attempt >= _replaceAttempts) {
+          Error.throwWithStackTrace(
+            WriteError(key, cause: 'the object kept being replaced'),
+            stack,
+          );
         }
       }
     }

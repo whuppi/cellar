@@ -178,6 +178,10 @@ final class EncryptedBackend
     plaintextMaterializer: _plaintextMaterializer,
   );
 
+  /// The name of the bucket every grant of this layer is bound to.
+  @internal
+  String get bucket => _bucket;
+
   /// The store the layer decrypts handles into, or null without one.
   final StorageBackend? _plaintextStore;
 

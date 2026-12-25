@@ -286,8 +286,14 @@ final class SealedTransfers {
           throw WriteError(key, cause: 'the object kept being replaced');
         }
       } on PreconditionFailedError catch (error, stack) {
-        if (ifMatch != null || attempt >= _attempts) {
-          Error.throwWithStackTrace(error, stack);
+        if (ifMatch != null) Error.throwWithStackTrace(error, stack);
+        // Never written without a condition in the end: the record of another
+        // version would take the seal entry of the object there away.
+        if (attempt >= _attempts) {
+          Error.throwWithStackTrace(
+            WriteError(key, cause: 'the object kept being replaced'),
+            stack,
+          );
         }
       }
     }
