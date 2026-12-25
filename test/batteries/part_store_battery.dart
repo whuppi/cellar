@@ -725,7 +725,7 @@ void runPartStoreBattery() {
       /// The longest metadata [accept] takes: one character more is a
       /// `WriteError`.
       Future<int> longest(Future<void> Function(int length) accept) async {
-        for (var length = 100; length < limit; length++) {
+        for (var length = 1; length < limit; length++) {
           try {
             await accept(length);
           } on WriteError {
@@ -778,13 +778,76 @@ void runPartStoreBattery() {
         await expectStamped('a');
       });
 
-      test('a copy of the largest object is made, moved and stamped', () async {
-        final most = await longest((length) => writes['write']!('a', length));
-        await tight.copy('a', 'b');
+      test('the largest object is stamped, moved, stamped again and moved '
+          'back', () async {
+        await longest((length) => writes['write']!('a', length));
+        await expectStamped('a');
+        await tight.move('a', 'b');
+        await expectStamped('b');
+        await tight.move('b', 'a');
+        await expectStamped('a');
+      });
+
+      test('the largest object of an instance with checksums is copied by one '
+          'without, changed, stamped and moved', () async {
+        final summing = PartStoreBackend(store: small, checksum: true);
+        addTearDown(summing.dispose);
+        final most = await longest(
+          (length) => summing.write(
+            'a',
+            body,
+            WriteOptions(metadata: metadata(length)),
+          ),
+        );
+        final narrow = PartStoreBackend(store: small, partSize: 7);
+        addTearDown(narrow.dispose);
+        await narrow.copy('a', 'b');
+        await narrow.replaceMetadata('b', metadata: metadata(most));
         expect((await tight.head('b'))!.metadata, metadata(most));
         await expectStamped('b');
-        await tight.move('a', 'c');
+        await narrow.move('b', 'c');
         await expectStamped('c');
+      });
+
+      test(
+        'a write that carries a stamp is refused before a part is put',
+        () async {
+          final most = await longest((length) => writes['write']!('a', length));
+          await tight.deletePrefix('');
+          final parts = small.memory.partPuts;
+          for (final write in [
+            (WriteOptions options) => tight.write('a', body, options),
+            (WriteOptions options) =>
+                tight.writeStream('a', Stream.value(body), options),
+          ]) {
+            await expectLater(
+              write(
+                WriteOptions(metadata: metadata(most + 1), agedFrom: stamp),
+              ),
+              throwsA(isA<WriteError>()),
+            );
+          }
+          expect(small.memory.partPuts, parts);
+          await tight.write(
+            'a',
+            body,
+            WriteOptions(metadata: metadata(most), agedFrom: stamp),
+          );
+          expect((await tight.head('a'))!.agedFrom, stamp);
+        },
+      );
+
+      test('the room kept for a later version is 64 bytes beyond every field '
+          'this one writes', () async {
+        final most = await longest((length) => writes['write']!('a', length));
+        await expectStamped('a');
+        await tight.move('a', 'b');
+        await expectStamped('b');
+        final record = (await small.readRecord('b'))!;
+        // The room of a checksum, which this instance does not write, is there
+        // besides.
+        expect(record.value.length + 64 + 19, lessThanOrEqualTo(limit));
+        printOnFailure('$most characters of metadata at $limit bytes');
       });
 
       test('a copy of a record with no room for one is refused before a part '

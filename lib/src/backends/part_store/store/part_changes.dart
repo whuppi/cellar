@@ -53,18 +53,13 @@ final class PartChanges {
     if (!_conditional) {
       refuseMatchCondition(key, ifMatch, runtimeType.toString());
     }
+    _records.checkProjectedRecord(key, contentType, metadata);
     final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
         final rec = await _records.read(key);
         _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
         if (rec == null) throw ObjectNotFoundError(key);
-        _records.checkProjectedRecord(
-          key,
-          contentType,
-          metadata,
-          checksummed: rec.crc32 != null,
-        );
         final bytes = _records.rewritten(rec, {
           fRev: PartRecords.newRev(),
           fContentType: contentType,
@@ -200,12 +195,7 @@ final class PartChanges {
     final held = await _holds.holdRecord(sourceKey);
     try {
       final rec = held.rec;
-      _records.checkProjectedRecord(
-        destKey,
-        rec.contentType,
-        rec.metadata,
-        checksummed: rec.crc32 != null,
-      );
+      _records.checkProjectedRecord(destKey, rec.contentType, rec.metadata);
       await _writes.writeChunkedStream(
         leave,
         destKey,
