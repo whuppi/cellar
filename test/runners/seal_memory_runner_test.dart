@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import '../batteries/cellar_names_stamp_battery.dart';
 import '../batteries/move_rewriting_battery.dart';
+import '../batteries/sealed_move_time_battery.dart';
 import '../batteries/sealed_objects_battery.dart';
 import '../batteries/sealed_transfers_battery.dart';
 import '../harness/in_memory_backend.dart';
@@ -46,4 +47,5 @@ void main() {
   SealedStore memory() => (store: InMemoryBackend(), close: () async {});
   runSealedObjectsBattery('InMemoryBackend', memory);
   runSealedTransfersBattery('InMemoryBackend', memory);
+  runSealedMoveTimeBattery();
 }

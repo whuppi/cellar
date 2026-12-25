@@ -227,7 +227,7 @@ final class CellarStores {
             scope.storedBytes == null) {
           throw CapabilityMissingError(
             capability: 'storedBytes',
-            backend: item.backend.runtimeType.toString(),
+            backend: LockedBackend.nameOf(item.backend),
             needed:
                 'Lifecycle.enforceOnWrite of bucket "${item.bucket}" needs the '
                 'stored bytes of its objects, so there is something to '

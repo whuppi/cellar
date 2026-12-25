@@ -366,6 +366,86 @@ void runSealedLayerBattery(
       await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
     });
 
+    for (final rewrites in [true, false]) {
+      final by = rewrites ? 'its store alone' : 'a store that only moves';
+      test(
+        'a move by $by keeps the names of a later version, as a metadata '
+        'change does, and a copy of an encrypted object drops them',
+        () async {
+          const later = {'cellar.later': 'x'};
+          const hint = {'cellar.enc.hint.h': 'y'};
+          await plantOld('old', _bytes(30));
+          await plantOld('oldChanged', _bytes(30));
+          // Plain, under the names an earlier build left on it.
+          await store.write(
+            'claimChanged',
+            _bytes(30),
+            const WriteOptions(
+              metadata: {'encrypted': 'true', 'originalSize': '30'},
+            ),
+          );
+          final box = layer(
+            EncryptionMode.byDefault,
+            legacy: _legacy,
+            over: rewrites ? store : _OnlyMoves(store),
+          );
+          await box.write('sealed', _bytes(5000));
+          await box.write('plain', _bytes(5), const WriteOptions.plaintext());
+          for (final key in [
+            'sealed',
+            'plain',
+            'old',
+            'oldChanged',
+            'claimChanged',
+          ]) {
+            final record = (await store.head(key))!;
+            await store.replaceMetadata(
+              key,
+              metadata: {
+                ...record.metadata,
+                ...later,
+                if (key == 'sealed') ...hint,
+              },
+            );
+          }
+          for (final key in ['sealed', 'plain', 'old']) {
+            final plain = await box.read(key);
+            await box.copy(key, '$key-copy');
+            await box.capabilities.mover!.move(key, '$key-moved');
+            final copied = (await store.head('$key-copy'))!.metadata;
+            final moved = (await store.head('$key-moved'))!.metadata;
+            // A plain copy is the store's own, which takes the whole record.
+            if (key != 'plain') {
+              expect(copied.keys, isNot(contains('cellar.later')), reason: key);
+            }
+            expect(moved, containsPair('cellar.later', 'x'), reason: key);
+            if (key == 'sealed') {
+              expect(copied, containsPair('cellar.enc.hint.h', 'y'));
+              expect(moved, containsPair('cellar.enc.hint.h', 'y'));
+            }
+            if (key == 'old') expect(moved['title'], 'x');
+            expect(await box.read('$key-moved'), plain, reason: key);
+            expect(await box.read('$key-copy'), plain, reason: key);
+            expect(
+              (await box.head('$key-moved'))!.metadata.keys,
+              isNot(contains('cellar.later')),
+            );
+          }
+          await box.replaceMetadata('claimChanged', metadata: {'new': '1'});
+          expect((await store.head('claimChanged'))!.metadata, {
+            'new': '1',
+            ...later,
+          });
+          await box.replaceMetadata('oldChanged', metadata: {'new': '1'});
+          final changed = (await store.head('oldChanged'))!.metadata;
+          expect(
+            changed.keys,
+            unorderedEquals(['new', 'cellar.later', metaSeal]),
+          );
+        },
+      );
+    }
+
     test('an old body cut between chunks is not served', () async {
       final body = await plantOld('a', _bytes(200));
       final metadata = (await store.head('a'))!.metadata;
@@ -912,6 +992,82 @@ void runSealedLayerBattery(
     );
   });
 
+  test('a metadata change with no condition of the caller never fails as a '
+      'condition, and never writes over a record it did not see', () async {
+    final settings = CellarEncryption(
+      suite: testAes256Gcm,
+      wrappingKeys: _Keys(),
+    );
+    final store = InMemoryBackend();
+    EncryptedBackend layer(StorageBackend over) =>
+        EncryptedBackend(inner: over, bucket: 'photos', encryption: settings);
+    await layer(store).write('a', _bytes(10));
+    final before = (await store.head('a'))!;
+    for (final box in <StorageBackend>[
+      layer(_Churning(store)),
+      LockedBackend(_Churning(store), storeBorn: 2),
+    ]) {
+      await expectLater(
+        box.replaceMetadata('a', metadata: {'title': 'new'}),
+        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'a')),
+      );
+      // The caller's own condition fails as one.
+      await expectLater(
+        box.replaceMetadata('a', ifMatch: 'x-y'),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+    }
+    expect(await store.head('a'), before);
+  });
+
+  test('an error names the backend the application gave, also behind the '
+      'guard', () async {
+    final store = InMemoryBackend(conditions: false);
+    final cellar = Cellar.withBackends(
+      {'one': store, 'two': InMemoryBackend()},
+      defaultBucket: 'one',
+      encryption: CellarEncryption(suite: testAes256Gcm, wrappingKeys: _Keys()),
+      encryptionModes: {'one': EncryptionMode.none},
+    );
+    await cellar.open();
+    await cellar.write('a', _bytes(3));
+    await cellar.write('b', _bytes(3), bucket: 'two');
+    for (final (what, call) in <(String, Future<void> Function())>[
+      ('verify', () => cellar.verify('a')),
+      ('materialize', () => cellar.materialize('a')),
+      ('encrypt', () => cellar.write('c', _bytes(3), encrypt: true)),
+      ('patch', () => cellar.patchMetadata('a', ifMatch: 'x-y')),
+      (
+        'copy',
+        () => cellar.copy(
+          'b',
+          'c',
+          bucket: 'two',
+          toBucket: 'one',
+          ifAbsent: true,
+        ),
+      ),
+      (
+        'copy of a sealed object',
+        () => cellar.copy('b', 'c', bucket: 'two', toBucket: 'one'),
+      ),
+      ('volume', () => cellar.volumes.forms()),
+    ]) {
+      await expectLater(
+        Future.sync(call),
+        throwsA(
+          isA<CapabilityMissingError>().having(
+            (e) => e.backend,
+            'backend',
+            'InMemoryBackend',
+          ),
+        ),
+        reason: what,
+      );
+    }
+    await cellar.dispose();
+  });
+
   test('the settings refuse what they cannot use', () {
     final keys = _Keys();
     CellarEncryption make({int chunkSize = 65536, List<CipherSuite>? also}) =>
@@ -937,4 +1093,48 @@ void runSealedLayerBattery(
       throwsArgumentError,
     );
   });
+}
+
+/// A store whose mover can move and nothing more, as an application's own.
+final class _OnlyMoves extends ForwardingBackend implements ObjectMover {
+  _OnlyMoves(super.inner);
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: null,
+      mover: this,
+      storedBytes: null,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: null,
+      verifier: null,
+      materializer: null,
+      persistence: null,
+      clearer: null,
+      keyLocks: null,
+      storeAccess: null,
+      leftovers: null,
+      ageStamps: of.ageStamps,
+    );
+  }
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      inner.capabilities.mover!.move(sourceKey, destKey);
+}
+
+/// A store whose object is another version at each look.
+final class _Churning extends ForwardingBackend {
+  _Churning(super.inner);
+
+  int _heads = 0;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<ObjectInfo?> head(String key) async =>
+      (await inner.head(key))?.copyWith(etag: 'churn-${++_heads}');
 }
