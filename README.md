@@ -669,7 +669,7 @@ cellar does these things by itself:
 
 On a page without Web Locks (not a secure context, or an old browser), cellar frees the storage of what you delete, replace or clear. It cannot free what another tab left half written, because it cannot know that the tab is gone. Serve the application over HTTPS.
 
-If an engine opens a volume again after the volume was deleted, or moved to another bucket, the browser can make its database or folder again, empty. cellar never takes it for a volume, and does not remove it. Close every engine before you delete or move a volume.
+If an engine opens a volume again after the volume was deleted, or moved to another bucket, the browser can make its database or folder again, empty. cellar never takes it for a volume, and does not delete it. Close every engine before you delete or move a volume.
 
 Only your app can do two things.
 

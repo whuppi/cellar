@@ -34,14 +34,14 @@ import 'package:cellar/src/contract/volume.dart';
 /// On the filesystem the path [create] answers is a folder `data` that cellar
 /// made inside the volume. Use the path you are given; do not keep it across a
 /// move, and do not make it yourself. A folder that an engine makes again at an
-/// old path is not a volume, and cellar removes it later. On Windows an engine
+/// old path is not a volume, and cellar deletes it later. On Windows an engine
 /// that cannot open a path of more than 260 characters needs a short key: under
 /// a typical application folder about 140 characters of key fit, a guide and
 /// not a promise. Cellar's own calls have no such limit.
 ///
 /// On IndexedDB an engine that opens a volume again after it was deleted, or
 /// moved to another bucket, can make its database or folder again, empty.
-/// Cellar never takes it for a volume, and does not remove it.
+/// Cellar never takes it for a volume, and does not delete it.
 ///
 /// [StorageBackend]: package:cellar/src/contract/storage_backend.dart
 abstract interface class VolumeHost {

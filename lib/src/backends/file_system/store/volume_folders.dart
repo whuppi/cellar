@@ -85,10 +85,11 @@ final class FileSystemVolumes implements VolumeHost {
 /// folder `data` inside it. A folder is a volume by the file `made` that cellar
 /// writes last in it, never by its name alone: an engine that makes its old
 /// path again makes a folder with no `made`, which is nobody's volume. It is
-/// listed nowhere, blocks nothing, and the sweep at open removes it. Every change of the
-/// volume space of a bucket holds one lock file, `locks/10`, for its whole
-/// length: volume changes are rare, and one lock makes the key's folders,
-/// which other keys share, safe to remove.
+/// listed nowhere, blocks nothing, and the sweep at open removes it.
+///
+/// Every change of the volume space of a bucket holds one lock file,
+/// `locks/10`, for its whole length: volume changes are rare, and one lock makes
+/// the key's folders, which other keys share, safe to remove.
 final class VolumeFolders {
   /// Made once by the backend, after the parts it works with.
   VolumeFolders({
@@ -312,29 +313,12 @@ final class VolumeFolders {
     return _opening.reading(key, () async {
       final incarnation = await _incarnationOf(key);
       if (incarnation == null) return 0;
-      return _sizeOfTree(incarnation);
+      return volumeTreeSize(
+        _context,
+        incarnation,
+        without: StorePaths.volumeMarkerOf(incarnation),
+      );
     });
-  }
-
-  /// The bytes of the files of the volume [folder] without its marker; 0 when
-  /// it is gone by the time it is listed.
-  Future<int> _sizeOfTree(String folder) async {
-    final marker = StorePaths.volumeMarkerOf(folder);
-    var total = 0;
-    try {
-      await for (final entry in _context.os.listFolder(
-        folder,
-        recursive: true,
-      )) {
-        if (entry.isFile && entry.path != marker) {
-          total += (await _context.os.statFile(entry.path))?.size ?? 0;
-        }
-      }
-    } on FileSystemException catch (error, stack) {
-      if (!await _context.os.folderExists(folder)) return 0;
-      Error.throwWithStackTrace(error, stack);
-    }
-    return total;
   }
 
   /// Deletes the volume at [key]: one rename to the trash under the volume

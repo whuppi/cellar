@@ -34,7 +34,7 @@ import 'package:cellar/src/contract/volume.dart';
 ///
 /// Where a volume is a folder, the path [create] answers is a folder that cellar
 /// made inside the volume. Use the path you are given; do not keep it across a
-/// move, and do not make it yourself. Cellar removes later what an engine makes
+/// move, and do not make it yourself. Cellar deletes later what an engine makes
 /// again at an old path. To restore a volume from your own backup, call [create]
 /// and copy into the path it answers.
 ///
