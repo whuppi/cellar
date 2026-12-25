@@ -201,10 +201,21 @@ final class MemoryPartStore implements PartStore, PartHolds {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
+    RangeError.checkNotNegative(start, 'start');
+    if (length != null) RangeError.checkNotNegative(length, 'length');
     partReads++;
     final bytes = _parts[_partKey(generation, index)];
-    return bytes == null ? null : Uint8List.fromList(bytes);
+    if (bytes == null) return null;
+    final end = length == null || start + length > bytes.length
+        ? bytes.length
+        : start + length;
+    return start < end ? bytes.sublist(start, end) : Uint8List(0);
   }
 
   @override

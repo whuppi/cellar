@@ -107,6 +107,20 @@ final class StoreFlush {
     }
   }
 
+  /// Completes when everything this bucket has flushed so far survives any power
+  /// cut that a later change in [then] survives; [then] is null for a place that
+  /// is no folder here. The caller is about to remove the only other copy.
+  ///
+  /// At `strict` it is on the media already, and at `relaxed` the flushes keep
+  /// the order on one device. Elsewhere one full flush carries it: it puts on
+  /// the media all that was flushed on the bucket's device before, whatever
+  /// folder it names.
+  Future<void> orderBefore({required String? then}) async {
+    if (_context.durability == Durability.strict) return;
+    if (await _context.os.keepsOrder(_context.baseDir, then: then)) return;
+    await foldersInFull({_context.baseDir});
+  }
+
   /// Flushes [folders] in full, whatever the bucket's level: what is removed
   /// next must not outlive the names flushed here.
   ///

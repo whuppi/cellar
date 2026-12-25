@@ -70,8 +70,12 @@ class ForwardingPartStore implements PartStore {
       inner.putPart(generation, index, bytes);
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) =>
-      inner.readPart(generation, index);
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) => inner.readPart(generation, index, start: start, length: length);
 
   @override
   Future<void> deleteParts(String generation) => inner.deleteParts(generation);

@@ -211,17 +211,43 @@ final class UpgradeDrain {
       return _retireAfterCopy(key);
     }
     if (_filling.containsKey(key)) return Move.writing;
-    final sent = Crc32();
-    var sentBytes = 0;
-    await for (final piece in _oldSide.oldBody(manifest)) {
-      sent.add(piece);
-      sentBytes += piece.length;
-    }
-    return switch (await _checkCopy(key, existing, sentBytes, sent.value)) {
+    final sent = await _sumOf(_oldSide.oldBody(manifest));
+    return switch (await _checkCopy(key, existing, sent.size, sent.crc)) {
       _Copy.whole => _retireAfterCopy(key),
       _Copy.deleted => null,
       _Copy.replaced => _afterReplaced(key),
     };
+  }
+
+  /// Whether the current object of [key] holds the bytes of its old object;
+  /// true when no old object is left. It changes nothing.
+  Future<bool> copyMatches(String key) async {
+    final manifest = await _oldSide.oldManifest(key);
+    if (manifest == null) return true;
+    final sent = await _sumOf(_oldSide.oldBody(manifest));
+    return _currentIs(key, sent.size, sent.crc);
+  }
+
+  /// The length and the CRC-32 of [body].
+  Future<({int size, int crc})> _sumOf(Stream<List<int>> body) async {
+    final crc = Crc32();
+    var size = 0;
+    await for (final piece in body) {
+      crc.add(piece);
+      size += piece.length;
+    }
+    return (size: size, crc: crc.value);
+  }
+
+  /// Whether the current object of [key] reads as [size] bytes with [crc].
+  Future<bool> _currentIs(String key, int size, int crc) async {
+    try {
+      return await _sumOf(_current.readStream(key)) == (size: size, crc: crc);
+    } on CorruptedObjectError {
+      return false;
+    } on ObjectNotFoundError {
+      return false;
+    }
   }
 
   /// Reads [copy], the move's own object at [key], against the [size] and [crc]
@@ -233,22 +259,7 @@ final class UpgradeDrain {
     int size,
     int crc,
   ) async {
-    final landed = Crc32();
-    var landedBytes = 0;
-    var readable = true;
-    try {
-      await for (final piece in _current.readStream(key)) {
-        landed.add(piece);
-        landedBytes += piece.length;
-      }
-    } on CorruptedObjectError {
-      readable = false;
-    } on ObjectNotFoundError {
-      readable = false;
-    }
-    if (readable && landedBytes == size && landed.value == crc) {
-      return _Copy.whole;
-    }
+    if (await _currentIs(key, size, crc)) return _Copy.whole;
     // If this delete fails, the copy keeps the old object's etag, and the next
     // move of the key checks it again. A copy that a user's write replaced since
     // is no longer the version named here: the bytes that did not match were the

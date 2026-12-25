@@ -68,6 +68,7 @@ import '../batteries/own_records_battery.dart';
 import '../batteries/part_store_battery.dart';
 import '../batteries/part_store_faults_battery.dart';
 import '../batteries/part_store_moves_battery.dart';
+import '../batteries/part_store_ranges_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
 import '../batteries/rev_law_battery.dart';
@@ -219,6 +220,7 @@ void registerNativeBatteries() {
   registerPartStoreSpecTests();
   registerPartStoreMovesBattery();
   registerPartStoreFaultsBattery();
+  registerPartStoreRangesBattery();
   registerLaterMinorEncryptionTests();
   registerLaterMinorPartStoreTests();
   registerLaterMinorCellarStateTests();

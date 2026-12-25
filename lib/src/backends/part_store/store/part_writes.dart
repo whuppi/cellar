@@ -264,8 +264,8 @@ final class PartWrites {
 
   /// Refuses to commit [generation] once its parts were removed. Over a store
   /// without holds, another instance's clear, or its sweep by another clock, can
-  /// remove them. A removal takes every part, so the first one answers for all
-  /// that were there. An object of one part puts it just before the commit, so a
+  /// remove them. A removal takes every part, so one byte of the first answers for
+  /// all that were there. An object of one part puts it just before the commit, so a
   /// read of it would prove nothing more.
   Future<void> _requireParts(
     String key,
@@ -274,7 +274,7 @@ final class PartWrites {
   ) async {
     if (partCount < 2 || _store.holds != null) return;
     try {
-      if (await _store.readPart(generation, 0) != null) return;
+      if (await _store.readPart(generation, 0, length: 1) != null) return;
     } on StorageError catch (error) {
       throw rekeyed(error, key);
     }

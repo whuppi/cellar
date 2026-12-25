@@ -66,6 +66,7 @@ import '../batteries/own_records_battery.dart';
 import '../batteries/part_store_battery.dart';
 import '../batteries/part_store_faults_battery.dart';
 import '../batteries/part_store_moves_battery.dart';
+import '../batteries/part_store_ranges_battery.dart';
 import '../batteries/rev_law_battery.dart';
 import '../format/binary_layout_battery.dart';
 import '../format/door_battery.dart';
@@ -233,6 +234,7 @@ void runWebBatteries() {
   registerPartStoreSpecTests();
   registerPartStoreMovesBattery();
   registerPartStoreFaultsBattery();
+  registerPartStoreRangesBattery();
   registerLaterMinorEncryptionTests();
   registerLaterMinorPartStoreTests();
   registerLaterMinorCellarStateTests();

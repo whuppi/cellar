@@ -938,22 +938,23 @@ class VolatileFileSystem implements FileSystemOs {
   void _makeDurable(_Folder folder, List<_EntryOp> ops) {
     for (final op in ops) {
       // An unlink that completes a rename makes its link durable first.
-      if (op is _Unlink) {
-        final link = op.link;
-        final home = op.linkFolder;
-        if (link != null && home != null && home.pending.remove(link)) {
-          link.apply(home.durable);
-        }
-      }
+      if (op is _Unlink) _otherHalf(op.linkFolder, op.link);
       // The link of an atomic rename makes its unlink durable with it.
-      if (op is _Link) {
-        final unlink = op.unlink;
-        final home = op.unlinkFolder;
-        if (unlink != null && home != null && home.pending.remove(unlink)) {
-          unlink.apply(home.durable);
-        }
-      }
+      if (op is _Link) _otherHalf(op.unlinkFolder, op.unlink);
       if (folder.pending.remove(op)) op.apply(folder.durable);
+    }
+  }
+
+  /// Makes [half], one half of a rename, durable in its folder [home]. What
+  /// happened to the same name there before goes with it: a name is not removed
+  /// on the disk and then made by an older change.
+  void _otherHalf(_Folder? home, _EntryOp? half) {
+    final at = half == null ? -1 : home!.pending.indexOf(half);
+    if (at < 0) return;
+    final names = half!.names;
+    for (final op in home!.pending.sublist(0, at + 1)) {
+      if (op != half && !op.names.any(names.contains)) continue;
+      if (home.pending.remove(op)) op.apply(home.durable);
     }
   }
 
@@ -1940,6 +1941,9 @@ bool _flushedAt(_Node? node) =>
 sealed class _EntryOp {
   void apply(Map<String, _Node> entries);
 
+  /// The names of its folder that the operation makes or removes.
+  Set<String> get names;
+
   /// The inode this operation makes visible, or null for an operation that
   /// makes none visible.
   _Node? get moved => null;
@@ -1981,6 +1985,9 @@ final class _Link extends _EntryOp {
 
   @override
   void apply(Map<String, _Node> entries) => entries[name] = target;
+
+  @override
+  Set<String> get names => {name};
 }
 
 final class _Unlink extends _EntryOp {
@@ -1995,6 +2002,9 @@ final class _Unlink extends _EntryOp {
 
   @override
   void apply(Map<String, _Node> entries) => entries.remove(name);
+
+  @override
+  Set<String> get names => {name};
 }
 
 final class _Rename extends _EntryOp {
@@ -2016,6 +2026,9 @@ final class _Rename extends _EntryOp {
     final node = entries.remove(from);
     if (node != null) entries[to] = node;
   }
+
+  @override
+  Set<String> get names => {from, to};
 }
 
 /// The count a lock holds a path with when it is exclusive.

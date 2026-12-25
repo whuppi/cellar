@@ -765,7 +765,10 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   store has reached its durable point (`DurablePoint`, internal): the
   filesystem backend asks whether the two buckets are on one device
   (`FileSystemOs.keepsOrder`, by `st_dev`), and flushes the copy's device in
-  full when they are not, once for each object. On Linux and Android a commit's
+  full when they are not, once for each object. The move of a volume between
+  two filesystems does the same once its copy is in place
+  (`StoreFlush.orderBefore`). One full flush of the bucket's folder is enough:
+  it carries everything flushed on that device before it. On Linux and Android a commit's
   `fsync` has put the copy on the disk already, and on Windows its write-through
   rename has, so nothing is added there. The encryption layer has the point of
   its inner store. `ChunkedBackendUpgrade` has one of its own, which is never on
@@ -1642,8 +1645,8 @@ put may carry, `conditions` saying whether the record space checks `ifRev` and
 when instances on the store must see each other's readers and fillers. A
 record is read, conditionally written and conditionally deleted by its key
 (`PartRecord`, `listRecords` by key page); a part is put and read by generation
-and index, and the parts of a generation are deleted together (`putPart`,
-`readPart`, `deleteParts`, `listGenerations` by page). `PartStoreBackend` (`lib/src/backends/part_store/part_store_backend.dart`)
+and index, whole or a range of it, and the parts of a generation are deleted
+together (`putPart`, `readPart`, `deleteParts`, `listGenerations` by page). `PartStoreBackend` (`lib/src/backends/part_store/part_store_backend.dart`)
 turns one into a whole `StorageBackend`.
 
 Each object is one record in the record space and the parts of one random
@@ -1689,8 +1692,8 @@ write is filling and no read holds.
   `PreconditionFailedError`.
 - **The proof before a commit.** Over a store without holds, one instance's clear
   or sweep can take the parts another is filling. So there a write of more than
-  one part reads its first part again just before it writes the record, and fails
-  with `WriteError` when that part is gone: a removal takes every part of a
+  one part reads one byte of its first part just before it writes the record, and
+  fails with `WriteError` when that part is gone: a removal takes every part of a
   generation. The time from that read to the record write stays open, since a
   part store has no transaction over the two. Held by
   `test/batteries/part_store_faults_battery.dart`.
@@ -1721,7 +1724,9 @@ reader, a fault at every write, a fresh store runs no reader).
 
 An old object whose chunks do not add up to the size its manifest names is
 refused by every whole read, and the drain leaves it where it is and counts it
-among those that could not be moved. Held by
+among those that could not be moved. A range read asks for the lengths of the
+first and the last chunk and refuses every range when they do not fit the
+manifest's size; a chunk between them is checked when a range reads it. Held by
 `test/batteries/chunk_short_body_battery.dart`.
 
 A move writes the copy, reads it back against the old object's bytes, and only
@@ -1729,7 +1734,9 @@ then removes the old object. A crash in between leaves both. The next move of
 the key tells the copy by the old object's etag in its `cellar.carriedEtag`,
 and checks it before the old object goes: a copy that does not match is
 deleted, and the object moves again. A metadata change of such a copy checks it
-first. A current object without that etag is a user's write: it is not read, and
+first. Over a store without conditions, a copy beside a streamed write that is
+still open cannot be deleted, so there a change of one that does not match fails
+with `WriteError` and changes nothing. A current object without that etag is a user's write: it is not read, and
 the old object goes. Held by `test/batteries/chunk_unchecked_copy_battery.dart`
 and `test/platform/native/chunked_crash_battery.dart`.
 
