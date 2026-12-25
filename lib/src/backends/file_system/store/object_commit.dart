@@ -186,10 +186,9 @@ final class ObjectCommit {
     // may commit while this one fills.
     try {
       temps.add(bodyPath);
-      // The checksum is only kept in a sidecar, so a body that will have none
-      // is not walked for it. A sidecar already at the key is no reason: a
-      // new object with no metadata removes it, and the one case that needs a
-      // CRC to tell two bodies apart is computed by the commit.
+      // The checksum is for a later check of the bytes alone: no read chooses
+      // between two bodies by it. An object without metadata in a bucket that
+      // keeps no checksum is not walked for one.
       final wantCrc =
           _context.checksum || contentType != null || metadata.isNotEmpty;
       crc = await body.fill(fill, bodyPath, wantCrc: wantCrc);
@@ -287,8 +286,10 @@ final class ObjectCommit {
   /// changed, and the temps are removed.
   ///
   /// The body at [bodyPath] is a temp that is whole, or, when [moved], the
-  /// file of another object with [movedFacts]. The commit takes a time from
-  /// the bucket's clock: a filled body's temp and the sidecar carry it, and a
+  /// file of another object with [movedFacts]. A filled body has the time its
+  /// temp was written, which the sidecar names; no time comes from the bucket's
+  /// clock, which counts the commit. A filled body gets another time only when it
+  /// ties the body it replaces, and a
   /// moved body keeps its own time unless that ties the body it replaces. A
   /// moved body has a path of its own: with [bodyPath] and [path] one, the last
   /// step would remove the object it had just committed, so that is refused.
@@ -473,9 +474,10 @@ final class ObjectCommit {
         sourceAfter = 0;
         sourceUnknown = false;
       }
-      // The source's folder alone may be gone: another instance removes an
-      // empty folder when it deletes its last object. Only that one is
-      // checked; a folder of the chain that is gone fails the commit.
+      // The source's folder alone may be gone: a prefix delete of another
+      // instance, or a write of a key that is this folder's path, removes an
+      // empty one. Only that one is checked; a folder of the chain that is gone
+      // fails the commit.
       final chain = _flusher.chainOf(folder);
       final sourceFolder = moved ? parentOf(bodyPath) : null;
       await _context.os.flush(

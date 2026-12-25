@@ -19,8 +19,11 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// Removes what dead instances left: temps, metadata with no object, staged and
-/// trashed volumes, folders that are no volume, handle folders. It removes only
-/// what a lock proves dead, or what a day proves so where there are no locks.
+/// trashed volumes, folders that are no volume, handle folders. It removes what
+/// a lock proves dead, and what has not changed for a day where no lock can tell:
+/// a leftover whose owner file is missing, and an unmarked volume folder on a
+/// system without file locks. On such a system the opening's sweep removes
+/// every other instance's temps, staging folders and handles, and no other does.
 final class LeftoverSweep {
   /// Made once by the backend, after the parts it works with.
   LeftoverSweep({

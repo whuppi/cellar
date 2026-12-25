@@ -115,7 +115,8 @@ import 'package:meta/meta.dart';
 /// On Linux and Android, where links are refused (Android refuses them to
 /// apps), the handle is the path of a descriptor the backend keeps open,
 /// `/proc/<pid>/fd/<n>`: a snapshot, with no file name of the key and one
-/// descriptor per live handle, which `dispose` closes.
+/// descriptor per live handle, which `dispose` closes. The path is for this
+/// process only.
 ///
 /// A filesystem that makes no links on any other system (FAT, exFAT) gets the
 /// object's own path with `isSnapshot` false, a dispose that does nothing, and

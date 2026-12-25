@@ -823,10 +823,8 @@ Held by `test/platform/native/folder_chain_battery.dart` and
 - A body changed or restored from outside cellar, so that it matches
   neither identity in its sidecar, keeps the metadata last written.
 - Two replaces of one key with the same size inside one tick of the file
-  system's clock and with different metadata cost one extra read of a body
-  to compute a checksum that is missing: in the writer for a side that was
-  copied by the operating system or written by 1.0.0, and in a reader that
-  meets a crash between the sidecar and the body.
+  system's clock cost the second one a change of its body's time, by the
+  smallest step the disk keeps, so no two generations ever tie.
 
 ### The filesystem sidecar
 
@@ -863,22 +861,23 @@ the disk keeps, at most two seconds, and fails when the disk keeps none.
    metadata, and nothing deleted;
 2. the body matches `previous`'s size and time and not the current
    identity: the previous content type and metadata;
-3. the body matches both and they differ in content type or metadata: when
-   both carry a `crc32`, the one that matches the CRC-32 of the body, the
-   current one if neither does;
-4. anything else, a body that matches neither included: the current
-   content type and metadata.
+3. anything else, a body that matches neither included: the current
+   content type and metadata. No commit leaves two generations that one body
+   matches, and the reader never reads the body's bytes to choose.
 
 **The writer** (`write`, `writeStream`, `copy`) fills
 and flushes a body temp, then commits a sidecar describing both outcomes
 (a temp, flushed, renamed over, its folder flushed), then renames the body
 temp over the key (the commit point) and flushes the folders. When the
-new body has the same size and modification time as the one it replaces
-and the metadata differs, the writer first computes the checksum of each
-side that has none, so the reader can always tell them apart. Every commit
+new body has the same size and modification time as the one it replaces, the
+writer first moves the new body's time a step on, so the reader can always
+tell them apart. Every commit
 writes its sidecar first, with the new `rev`, even when the new object has no
-metadata; a failed commit removes the sidecar it committed. A sidecar is never
-rewritten in place.
+metadata. A commit that fails after that leaves the new sidecar: the old body
+matches its `previous` and keeps its own metadata, and one with no body beside it
+is ignored and swept. The sidecar of a new key is removed at once when the key
+turns out to be a folder. A commit that fails at its last flush has replaced the
+object already. A sidecar is never rewritten in place.
 `replaceMetadata` commits a sidecar the same way, with a new `rev`, even when
 the new metadata is empty, and throws `ObjectNotFoundError` for a key
 with no object. `delete` removes the body and flushes, then removes the
@@ -1039,7 +1038,9 @@ finds the owner gone, and a sweep deletes it only while it holds the file's lock
 (`FileSystemOs.deleteFreeLock`). An owner makes its file and locks it in two
 steps, so a sweep can still delete the file between them: once an owner holds
 the lock it looks for the file's name, and makes the file again when the name is
-gone. A descriptor whose isolate
+gone. Android may delete the files of a cache folder one at a time, the oldest
+first, and a bucket there has its lock files among them: two instances on such a
+bucket are then not coordinated, and nothing reports it. A descriptor whose isolate
 was killed in the middle of a commit stays open, and its lock with it, until
 the process ends.
 
@@ -1076,10 +1077,11 @@ folder).
 
 ### The commit counter
 
-`.cellar/clock` is the bucket's commit counter. It is 16 bytes, in the shape
-1.0.0 wrote, so a bucket that a 1.0.0 build wrote reads the same: the first eight
-bytes are unused and zero, and the second eight hold the number of commits, least
-significant byte first. Nothing in it is a time. A commit holds its stripes, takes
+`.cellar/clock` is the bucket's commit counter, which 1.0.0 does not have. It is
+16 bytes: the first eight hold the store's epoch, which a build raises when it
+changes what the format mark lets other builds do, and the second eight the number
+of commits, each least significant byte first. A commit writes the epoch back as
+it read it. Nothing in it is a time. A commit holds its stripes, takes
 the counter's lock, reads the count, writes count plus one in place (one write at
 offset 0, `FileSystemOs.overwriteFile`, never truncating the file), and releases the
 lock, without a flush. A counter file that is missing or short counts zero. Another
@@ -1152,7 +1154,7 @@ so `ifMatch` on a key that holds no object is `PreconditionFailedError` with
 
 **Times.** A body is given the device's time at the write. A move keeps the body's time, and a commit moves a time only off a tie (see [The filesystem sidecar](#the-filesystem-sidecar)). `lastModified` is that device time, a label; `agedFrom` is cellar's own age stamp, written at a write or a pass and kept in the sidecar, and every age rule counts from it ([The facade](#the-facade)); nothing compares times to decide what an object is.
 
-**Every object has a sidecar.** A write with no metadata writes a sidecar too, holding its `rev`. A clear of metadata writes a sidecar with a new `rev` and never removes one. A failed write removes the sidecar it committed.
+**Every object has a sidecar.** A write with no metadata writes a sidecar too, holding its `rev`. A clear of metadata writes a sidecar with a new `rev` and never removes one. A failed write may leave the sidecar it committed, which names the old object as its `previous`.
 
 **Reads.** `list` reads each object's sidecar once, since its metadata and etag come from it. Measured with the fake disk on 100 objects: `statFile` 200 and `readFile` 100, which is one read per sidecar and no second one. `listPage` reads no sidecar. It stats each body it returns, and its folder read holds the sidecars as well, so the folder read is twice the names. Measured with the fake disk on 100 bare objects, one page walk makes the same calls as before the change: `folderExists` 1, `listFolder` 1, `statFile` 100. Measured on one Mac with 3,000 objects, each with the sidecar the design writes beside it: a walk with no information at a page of 1,000 took a median of 49 ms and at 256 took 121 ms; a walk with information at 1,000 took 142 ms, and `Cellar.list` (which walks at 1,000) took 155 ms. A resumed page re-lists the folder its cursor is in, which is why the page size matters. The sidecar read per object is the floor of a walk with information, about 120 ms of the 142.
 
@@ -1406,7 +1408,8 @@ backend and stack to it:
   system has no file locks the opening step removes it, and nothing else does. A
   metadata file is dead when the stripe lock of its key is free and it still has
   no object beside it: every commit and every delete of the key holds that lock
-  while it moves the two. No age decides either. Cellar removes a file only when
+  while it moves the two. An age decides for one leftover alone, one that
+  names an owner whose owner file is missing (see the owners paragraph below). Cellar removes a file only when
   it can tell the file is its own, since version 1.0.0 let a caller store an
   object under a key that looks like one of cellar's files. A write temp is one
   when its name ends with the temp marker and 16 lower-case hex digits (a
@@ -1433,8 +1436,11 @@ backend and stack to it:
   handle folder, and the lock is held for life; `dispose` removes the file and
   gives the lock up. Each such leftover carries its owner's id in its name. A
   sweep removes another owner's leftover only when that owner's lock is free,
-  and never its own while the object lives. Where the system has no file
-  locks an owner cannot be told gone, so the age rule above decides. Held by
+  and never its own while the object lives. A leftover whose owner file is
+  missing goes once it has not changed for 24 hours, and only in a sweep that
+  was given a time. Where the system has no file locks an owner cannot be told
+  gone and no age is read: the opening step removes the leftovers of every
+  other instance, and a later sweep none. Held by
   `platform/native/file_system_liveness_battery.dart` and
   `platform/native/file_system_handle_battery.dart`.
 - `IndexedDbBackend` checks a condition and the key rule inside the commit
