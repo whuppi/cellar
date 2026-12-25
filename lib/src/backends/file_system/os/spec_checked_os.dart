@@ -170,12 +170,6 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   }
 
   @override
-  Future<void> takeOverBackupExclusion(String directoryPath) {
-    _check(directoryPath, 'takeOverBackupExclusion', baseAllowed: true);
-    return _inner.takeOverBackupExclusion(directoryPath);
-  }
-
-  @override
   Future<void> removeOwnExclusion(String directoryPath) {
     _check(directoryPath, 'removeOwnExclusion', baseAllowed: true);
     return _inner.removeOwnExclusion(directoryPath);

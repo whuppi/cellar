@@ -52,10 +52,6 @@ final class StoreOpening {
   /// Whether this instance has written or read the current format mark.
   bool formatMarked = false;
 
-  /// Whether the opening's schema rungs failed, so the first write must leave
-  /// the store at its old version and the next open retries them.
-  bool _rungsFailed = false;
-
   /// The format the store was born at, once its opening read the mark.
   int? storeBorn;
 
@@ -101,12 +97,9 @@ final class StoreOpening {
   Future<void> _runSchemaRungs() async {
     if (!await _context.os.folderExists(_context.baseDir)) return;
     // A build that may not change the store leaves its names as they are.
-    final change = await _gate.mayFillOrNull();
-    if (change == null) return;
+    if (await _gate.mayFillOrNull() == null) return;
     final rungs = await runFileSystemSchemaRungs(
       os: _context.os,
-      change: change,
-      folder: _context.baseDir,
       reservedFolder: _paths.reservedFolder,
       namesRung: _names.renameAll,
       markRung: _markAfterNames,
@@ -115,19 +108,10 @@ final class StoreOpening {
     storeBorn = rungs.born;
     storeMinor = rungs.minor;
     storeCarried = rungs.carried;
-    final takeover = rungs.takeoverError;
-    if (takeover != null) {
-      // A takeover that failed leaves the store at its old version for the
-      // next open to try again.
-      _rungsFailed = true;
-      _context.onNotice?.call(
-        'cellar: could not take over the backup exclusion at ${_context.os.systemPath(_context.baseDir)}: $takeover',
-      );
-    }
   }
 
-  /// The mark part of rung 2, after the names were renamed and the takeover
-  /// succeeded. It runs under every stripe and the volume lock, after a re-read
+  /// The mark part of rung 2, after the names were renamed. It runs under
+  /// every stripe and the volume lock, after a re-read
   /// of the mark: a mark another instance wrote meanwhile stands. The renames
   /// were flushed before the locks were released, so the mark never reaches the
   /// disk ahead of a name it would hide. Answers whether the mark is there.
@@ -174,12 +158,11 @@ final class StoreOpening {
   /// A mark that cannot be written throws, and the commit fails with it.
   Future<void> ensureFormatMark() async {
     final change = await _gate.mayFill();
-    if (!formatMarked && !_rungsFailed) {
+    if (!formatMarked) {
       await change.os.createFolder(_context.baseDir);
       await change.os.createFolder(_paths.reservedFolder);
     }
     await _flusher.baseNames();
-    if (_rungsFailed) return;
     if (formatMarked) return;
     // A name still under its old spelling is renamed by a later open: no mark
     // may say that every name is already in its format.

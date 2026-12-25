@@ -502,10 +502,6 @@ final class KeptNamesOs implements FileSystemOs {
       _inner.excludeFromBackup(directoryPath);
 
   @override
-  Future<void> takeOverBackupExclusion(String directoryPath) =>
-      _inner.takeOverBackupExclusion(directoryPath);
-
-  @override
   Future<void> removeOwnExclusion(String directoryPath) =>
       _inner.removeOwnExclusion(directoryPath);
 

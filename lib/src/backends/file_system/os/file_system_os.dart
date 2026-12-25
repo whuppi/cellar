@@ -148,13 +148,6 @@ abstract interface class FileSystemOs {
   /// false when this OS has no such concept.
   Future<bool> excludeFromBackup(String directoryPath);
 
-  /// Take over an exclusion already on [directoryPath]: when the folder is
-  /// excluded and carries no mark of cellar's, mark it as cellar's so
-  /// [removeOwnExclusion] can take it off. Throws a `FileSystemException` when
-  /// the OS refuses to mark it, leaving the takeover for the next open. A
-  /// no-op where the OS has no backup exclusion.
-  Future<void> takeOverBackupExclusion(String directoryPath);
-
   /// Take off the exclusion [excludeFromBackup] set on [directoryPath], but
   /// only when cellar set it: a folder excluded by someone else keeps its
   /// exclusion. Throws a `FileSystemException` when the OS refuses to remove

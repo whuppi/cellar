@@ -95,12 +95,6 @@ final class _Recorder extends VolatileFileSystem {
   }
 
   @override
-  Future<void> takeOverBackupExclusion(String directoryPath) {
-    log.add('takeOverBackupExclusion($directoryPath)');
-    return super.takeOverBackupExclusion(directoryPath);
-  }
-
-  @override
   Future<void> removeOwnExclusion(String directoryPath) {
     log.add('removeOwnExclusion($directoryPath)');
     return super.removeOwnExclusion(directoryPath);
@@ -364,7 +358,6 @@ Future<List<String>> _everyMember(FileSystemOs os) async {
   );
   await os.sweepTombstones('/s');
   out.add('${await os.excludeFromBackup('/s/e')}');
-  await os.takeOverBackupExclusion('/s/e');
   await os.removeOwnExclusion('/s/e');
   await os.createTempFolder('probe');
   final lock = await os.lockFile('/s/lock');
@@ -672,7 +665,6 @@ void registerKeptNamesOsTests() {
     ) async {
       final os = _port(await _store(folds: folds));
       await os.sweepTombstones('/b');
-      await os.takeOverBackupExclusion('/b');
       expect(await os.excludeFromBackup('/b'), isA<bool>());
       await os.removeOwnExclusion('/b');
       expect(await os.createTempFolder('probe'), isNotEmpty);

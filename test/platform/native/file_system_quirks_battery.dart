@@ -315,7 +315,6 @@ void registerFileSystemQuirksTests() {
           await os.readRawAttribute(folder, DarwinBackupExclusion.ownMark),
           isNull,
         );
-        expect(await os.readRawAttribute(folder, 'cellar.opened'), isNull);
       }, skip: skipUnlessApple);
 
       test('an exclusion the app sets, found on the folder by an open with true, is cellar\'s from then on: a later open with false takes it off', () async {

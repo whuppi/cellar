@@ -22,7 +22,6 @@ const _mutators = [
   'overwriteFile',
   'setModified',
   'sweepTombstones',
-  'takeOverBackupExclusion',
   'removeOwnExclusion',
   'excludeFromBackup',
 ];

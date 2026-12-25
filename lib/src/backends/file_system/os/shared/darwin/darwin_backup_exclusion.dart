@@ -12,9 +12,9 @@
 /// The property names no owner, so cellar also marks each folder it excludes
 /// with an attribute of its own ([DarwinBackupExclusion.ownMark]). Taking the
 /// exclusion off is done only for a folder that carries the mark, and the mark
-/// goes with it. An exclusion found on a folder without the mark is taken over
-/// once per folder by the filesystem store's schema rung
-/// ([DarwinBackupExclusion.takeOverBackupExclusion]).
+/// goes with it. An exclusion found on a folder without the mark becomes
+/// cellar's when the folder is opened with `excludeFromBackup: true`, and is
+/// left alone at an open with `false`.
 library;
 
 import 'dart:ffi';
@@ -34,14 +34,10 @@ import 'package:meta/meta.dart';
 /// Sets, reads and takes off the backup exclusion of a folder through
 /// CoreFoundation, and keeps the attributes that say what cellar did to it.
 mixin DarwinBackupExclusion on FileSystemOs {
-  /// The attribute a folder carries when cellar set its exclusion. A folder
-  /// without it was excluded by someone else, and cellar leaves it so, unless
-  /// the store's schema rung took it over (see [takeOverBackupExclusion]).
+  /// The attribute a folder carries when cellar set its exclusion, or was handed
+  /// one at an open with `excludeFromBackup: true`. A folder without it was
+  /// excluded by someone else, and cellar leaves it so.
   static const String ownMark = 'cellar.excluded_from_backup';
-
-  /// The attribute a folder carries from its first open, so the takeover runs
-  /// once per folder.
-  static const String _openedAttribute = 'cellar.opened';
 
   /// The value this system's property layer writes to the exclusion attribute.
   List<int> get exclusionValue;
@@ -68,24 +64,6 @@ mixin DarwinBackupExclusion on FileSystemOs {
     if (await _setExclusionFailure(directoryPath) == null) return true;
     await _removeAttributeFailure(directoryPath, ownMark);
     return false;
-  }
-
-  /// Marks an exclusion already on [directoryPath] as cellar's, once per
-  /// folder: a folder without the opened attribute is opened for the first
-  /// time, and an exclusion with no mark is taken over and marked. Run by the
-  /// filesystem schema rung on open. Throws [FileSystemException] when an
-  /// attribute cannot be set, leaving the takeover to be tried again on the
-  /// next open.
-  @override
-  Future<void> takeOverBackupExclusion(String directoryPath) async {
-    if (await _hasAttribute(directoryPath, _openedAttribute)) return;
-    if (!await _hasAttribute(directoryPath, ownMark) &&
-        await isExcludedFromBackup(directoryPath)) {
-      final failure = await _setAttributeFailure(directoryPath, ownMark);
-      if (failure != null) throw failure;
-    }
-    final failure = await _setAttributeFailure(directoryPath, _openedAttribute);
-    if (failure != null) throw failure;
   }
 
   /// Sets the exclusion through the property layer, as another app does. Cellar

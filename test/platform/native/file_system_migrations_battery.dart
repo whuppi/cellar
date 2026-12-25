@@ -1,7 +1,7 @@
 /// The filesystem store's ladder over the volatile disk: the format mark file
 /// (absent reads as version 1; the first write writes version 2; a present
-/// mark that cannot be read throws), the backup-exclusion takeover once per
-/// folder, and a store that already carries the current mark runs no rung.
+/// mark that cannot be read throws), and a store that already carries the
+/// current mark runs no rung.
 library;
 
 import 'dart:convert';
@@ -97,7 +97,6 @@ void registerFileSystemMigrationsTests() {
       await reader.dispose();
 
       expect(fileSystemSchemaRungLog, ['to:2']);
-      expect(disk.backupTakeOvers, isEmpty);
       expect(disk.mutations, before, reason: 'a read-only open writes nothing');
       expect(await disk.fileExists(_mark), isFalse);
 
@@ -107,7 +106,6 @@ void registerFileSystemMigrationsTests() {
       await writer.dispose();
       expect(await disk.fileExists(_mark), isTrue);
       expect(await _markOf(disk, _mark), {'v': 2, 'born': 1, 'minor': 0});
-      final takeOvers = disk.backupTakeOvers.length;
 
       // A later open finds the current mark and runs no rung.
       fileSystemSchemaRungLog.clear();
@@ -115,7 +113,6 @@ void registerFileSystemMigrationsTests() {
       await again.exists('k');
       await again.dispose();
       expect(fileSystemSchemaRungLog, isEmpty);
-      expect(disk.backupTakeOvers, hasLength(takeOvers));
     });
 
     test(
@@ -128,22 +125,16 @@ void registerFileSystemMigrationsTests() {
         await backend.dispose();
 
         expect(fileSystemSchemaRungLog, isEmpty);
-        expect(disk.backupTakeOvers, isEmpty);
         expect(await disk.fileExists(_mark), isTrue);
         expect(await _markOf(disk, _mark), {'v': 2, 'born': 2, 'minor': 0});
       },
     );
 
-    test('a 1.0.0 layout gets its format mark whatever the backup takeover '
-        'would do', () async {
+    test('a 1.0.0 layout gets its format mark', () async {
       final disk = VolatileFileSystem();
       await disk.createFolder('/store');
       await disk.createFolder('/store/.cellar');
       await disk.writeFile('/store/Ab', _bytes(3));
-      disk.backupTakeOverFailure = FileSystemException(
-        'takeover refused',
-        '/store',
-      );
 
       final backend = fileSystemBackendWithSeams('/store', os: disk);
       expect(await backend.exists('Ab'), isTrue);

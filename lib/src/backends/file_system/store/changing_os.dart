@@ -44,10 +44,6 @@ final class ChangingOs {
   Future<bool> excludeFromBackup(String directoryPath) =>
       _os.excludeFromBackup(directoryPath);
 
-  /// Takes over the backup exclusion of the folder [directoryPath].
-  Future<void> takeOverBackupExclusion(String directoryPath) =>
-      _os.takeOverBackupExclusion(directoryPath);
-
   /// Removes the backup exclusion cellar set on the folder [directoryPath].
   Future<void> removeOwnExclusion(String directoryPath) =>
       _os.removeOwnExclusion(directoryPath);
