@@ -72,6 +72,10 @@ final class Win32FfiCalls implements Win32Calls {
       );
 
   @override
+  Future<void> deleteWithPosixSemantics(String path) =>
+      _helperIsolate.run(() => _deleteWithPosixSemanticsNative(path));
+
+  @override
   Future<void> createHardLink(String existingPath, String linkPath) =>
       _helperIsolate.run(() => _createHardLinkNative(existingPath, linkPath));
 }
@@ -195,6 +199,39 @@ void _replaceWithPosixSemanticsNative(String fromPath, String toPath) {
     }
   } finally {
     calloc.free(block);
+    _closeNative(handle);
+  }
+}
+
+/// Deletes the file at [path] with POSIX semantics through a written-through
+/// handle. The name goes when the handle closes, so the close is part of the
+/// delete. Microsoft of the flag: "A write-through request via
+/// FILE_FLAG_WRITE_THROUGH also causes NTFS to flush any metadata changes, such
+/// as a time stamp update or a rename operation, that result from processing
+/// the request" (the CreateFileW page).
+void _deleteWithPosixSemanticsNative(String path) {
+  final handle = _openNative(
+    NtOperation.delete,
+    path,
+    win32DeleteAccess | win32Synchronize,
+    win32DeleteOptions,
+  );
+  final block = calloc<IoStatusBlock>();
+  final flags = calloc<Uint32>();
+  try {
+    flags.value = win32DispositionDelete | win32DispositionPosixSemantics;
+    final status = _ntSetInformationFile(
+      handle,
+      block,
+      flags.cast(),
+      sizeOf<Uint32>(),
+      win32FileDispositionInformationExClass,
+    );
+    if (status < 0) throw ntFailure(NtOperation.delete, path, status);
+  } finally {
+    calloc
+      ..free(block)
+      ..free(flags);
     _closeNative(handle);
   }
 }

@@ -175,6 +175,13 @@ class _ScriptedCalls extends DartIoWin32Calls {
     _enter('replaceWithPosixSemantics');
   }
 
+  /// The native delete removes the file.
+  @override
+  Future<void> deleteWithPosixSemantics(String path) async {
+    _enter('deleteWithPosixSemantics');
+    await Zone.root.run(() => File(path).delete());
+  }
+
   /// The native link succeeds as a copy: the test checks the link exists.
   @override
   Future<void> createHardLink(String existingPath, String linkPath) async {
@@ -367,6 +374,97 @@ void registerFileSystemOsTests() {
       expect(refusals.refused, 3);
       expect(File(path).existsSync(), isFalse);
     });
+
+    test('a file whose rename aside is refused is deleted in place through the '
+        'written-through call, never by a plain delete', () async {
+      final refusals = _Refusals(windowsAccessDenied);
+      final calls = _ScriptedCalls();
+      await _underRefusals(
+        refusals,
+        () => WindowsFileSystemOs(calls: calls).deleteFile(path),
+      );
+      expect(refusals.refused, 1, reason: 'the rename alone was refused');
+      expect(calls.calls['deleteWithPosixSemantics'], 1);
+      expect(File(path).existsSync(), isFalse);
+    });
+
+    test('a file that another program holds waits, and each try begins with '
+        'the rename aside', () async {
+      final refusals = _Refusals(windowsSharingViolation, times: 2);
+      final calls = _ScriptedCalls()
+        ..queued['deleteWithPosixSemantics'] = [
+          for (var i = 0; i < 2; i++)
+            FileSystemException(
+              'delete failed',
+              path,
+              const OSError('', windowsSharingViolation),
+            ),
+        ];
+      await _underRefusals(
+        refusals,
+        () => WindowsFileSystemOs(calls: calls).deleteFile(path),
+      );
+      expect(refusals.refused, 2);
+      expect(calls.calls['deleteWithPosixSemantics'], 2);
+      expect(File(path).existsSync(), isFalse);
+      expect(dir.listSync(), isEmpty, reason: 'the tombstone went too');
+    });
+
+    for (final code in [
+      winErrorInvalidParameter,
+      winErrorNotSupported,
+      winErrorInvalidFunction,
+    ]) {
+      test('a volume that refuses the POSIX delete with $code gets the plain '
+          'delete, and is not asked again', () async {
+        final calls = _ScriptedCalls()
+          ..forever['deleteWithPosixSemantics'] = FileSystemException(
+            'delete failed',
+            path,
+            OSError('', code),
+          );
+        final os = WindowsFileSystemOs(calls: calls);
+        await _underRefusals(
+          _Refusals(notSameDevice, times: 1),
+          () => os.deleteFile(path),
+        );
+        expect(File(path).existsSync(), isFalse);
+        File(path).writeAsStringSync('held');
+        await _underRefusals(
+          _Refusals(notSameDevice, times: 1),
+          () => os.deleteFile(path),
+        );
+        expect(File(path).existsSync(), isFalse);
+        expect(calls.calls['deleteWithPosixSemantics'], 1);
+      });
+    }
+
+    test('on Windows, a folder that takes no new name lets the delete in place '
+        'remove the name at once, and an open reader goes on', () async {
+      final all = r'*S-1-1-0:(WD)';
+      Future<void> icacls(List<String> change) async {
+        final done = await Process.run('icacls', [dir.path, ...change]);
+        expect(done.exitCode, 0, reason: '${done.stdout}${done.stderr}');
+      }
+
+      final os = WindowsFileSystemOs(calls: hostWin32Calls());
+      final reader = StreamIterator(os.openRead(path));
+      expect(await reader.moveNext(), isTrue);
+      await icacls(['/deny', all]);
+      try {
+        await expectLater(
+          File(path).rename('${dir.path}/aside'),
+          throwsA(isA<FileSystemException>()),
+          reason: 'the folder takes a new name',
+        );
+        await os.deleteFile(path);
+        expect(File(path).existsSync(), isFalse);
+      } finally {
+        await icacls(['/remove:d', '*S-1-1-0']);
+      }
+      expect(String.fromCharCodes(reader.current), 'held');
+      await reader.cancel();
+    }, testOn: 'windows');
 
     test('an access denial refused for the whole wait is thrown with its code, '
         'and the file is still there', () async {

@@ -906,15 +906,16 @@ What keeps a sidecar's removal from reaching the disk before its body's, in
 |---|---|
 | Linux, Android | `fsync` of the folder, at both levels |
 | macOS, iOS | `fcntl` on the folder: `F_BARRIERFSYNC` at `relaxed`, `F_FULLFSYNC` at `strict` |
-| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused, the file is deleted directly, with no write-through |
-| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds: a power cut can leave an object without its metadata, or leave a deleted folder in place |
+| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused (the folder takes no new name: a full disk, a right to delete and not to add), the file is deleted in place with POSIX semantics through a handle opened with `FILE_WRITE_THROUGH`; Microsoft: "A write-through request via FILE_FLAG_WRITE_THROUGH also causes NTFS to flush any metadata changes, such as a time stamp update or a rename operation, that result from processing the request". That a delete is such a change is cellar's reading |
+| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds, a plain delete in place on Windows included: a power cut can leave an object without its metadata, or leave a deleted folder in place |
 
 Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
 `test/platform/native/names_rung_battery.dart`. That no act at `relaxed`, and no
 copy that then removes its source inside one device, loses a body or its
 metadata on a barrier disk is held by
-`test/platform/native/file_system_order_battery.dart`, which also pins the one
-known loss: the delete in place on Windows.
+`test/platform/native/file_system_order_battery.dart`, which also pins the loss
+that is left on Windows: the plain delete in place, on a volume that takes no
+POSIX delete.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
