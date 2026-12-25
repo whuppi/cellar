@@ -87,8 +87,16 @@ final class ObjectPairs {
     required String? ifMatch,
   }) async {
     if (!ifAbsent && ifMatch == null) return;
-    final actual = await _etagAt(path);
-    if (ifAbsent ? actual == null : actual == ifMatch) return;
+    if (ifAbsent && await _context.os.statFile(path) == null) return;
+    String? actual;
+    try {
+      actual = await _etagAt(path);
+    } on FileSystemException catch (error, stack) {
+      // The body is there whatever its metadata file says. An etag needs that
+      // file.
+      if (!ifAbsent) Error.throwWithStackTrace(error, stack);
+    }
+    if (!ifAbsent && actual == ifMatch) return;
     throw PreconditionFailedError(
       _paths.keyOfPath(path),
       expected: ifMatch,

@@ -125,6 +125,8 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   await collect(
     StorageBackendConformance(
       create: () => BrokenBackend(InMemoryBackend(), fault),
+      damageObject: (backend, key) =>
+          (backend as BrokenBackend).damageObject(key),
     ).run(),
   );
   await collect(
@@ -378,6 +380,26 @@ final Map<Fault, Set<String>> _table = {
     'writes a streamed write that commits last wins whole over a streamed one',
     'writes eight buffered writes started together leave one writer whole',
     'writes three writers in turn leave the one that commits last',
+  },
+  Fault.damagedEndsListing: {
+    'a damaged object keeps its entry in a listing, with no info, beside the others',
+  },
+  Fault.damagedKeptByDelete: {'a damaged object is removed by a delete'},
+  Fault.damagedKeptByPrefixDelete: {
+    'a damaged object is removed by a prefix delete, and by a clear',
+  },
+  Fault.damagedRefusesWrite: {
+    'a damaged object is replaced by a write with no condition',
+    'a damaged object is replaced by a writeStream with no condition',
+  },
+  Fault.damagedReadsAsAbsent: {
+    'a damaged object is left as it is by a call with a condition',
+  },
+  Fault.damagedRefusesTransfer: {
+    'a damaged object is replaced by a copy and by a move onto it',
+  },
+  Fault.damagedCopiedAsEmpty: {
+    'a damaged object is no source of a copy or a move, which fail and change nothing',
   },
   Fault.encryptionAskedStoredPlain: {
     'a write that asks for encryption is never stored plain write',

@@ -33,6 +33,7 @@ import '../batteries/compat_driver_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
+import '../batteries/damaged_record_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
@@ -86,6 +87,7 @@ import '../format/name_check_battery.dart';
 import '../format/part_store_spec_battery.dart';
 import '../format/record_build_battery.dart';
 import '../format/store_validator_battery.dart';
+import '../harness/damageable_store.dart';
 import '../harness/checksum_stacks.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
@@ -126,16 +128,14 @@ void registerNativeBatteries() {
   for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
     runStorageBackendConformance(
       'PartStoreBackend on a capped fake of $limit bytes',
-      create: () => partStoreBackend(partSize: limit, maxValueBytes: limit),
+      create: () => damageableBackend(
+        damageablePartStore(partSize: limit, maxValueBytes: limit),
+      ),
     );
   }
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
-    create: () => EncryptedBackend(
-      inner: InMemoryBackend(),
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('conformance-key'),
-    ),
+    create: () => damageableEncrypted(InMemoryBackend(), 'conformance-key'),
   );
 
   // ── What each stack declares, and what a scope does without it ──
@@ -383,6 +383,14 @@ void registerNativeBatteries() {
     );
   });
   runEncryptionAskedUpgradeBattery();
+  runDamagedUpgradeBattery();
+  runNewerPartRecordBattery();
+  for (final conditions in [true, false]) {
+    runDamagedRecordBattery(
+      'PartStoreBackend over MemoryPartStore, conditions $conditions',
+      () => damageablePartStore(conditions: conditions),
+    );
+  }
   runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveBucketBattery(
     'PartStoreBackend over MemoryPartStore',

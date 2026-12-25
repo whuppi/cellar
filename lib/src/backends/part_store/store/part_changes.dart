@@ -57,9 +57,10 @@ final class PartChanges {
     final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
-        final rec = await _records.read(key);
-        _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
-        if (rec == null) throw ObjectNotFoundError(key);
+        final standing = await _records.standing(key);
+        _records.checkCaller(key, standing, ifAbsent: false, ifMatch: ifMatch);
+        if (standing == null) throw ObjectNotFoundError(key);
+        final rec = standing.whole;
         final bytes = _records.rewritten(rec, {
           fRev: PartRecords.newRev(),
           fContentType: contentType,
@@ -92,7 +93,7 @@ final class PartChanges {
     final leave = await _mark.mayChange(create: false);
     await _queue.run(key, () async {
       for (var round = 0; round < 32; round++) {
-        final rec = await _records.read(key);
+        final rec = await _records.standing(key);
         _records.checkCaller(key, rec, ifAbsent: false, ifMatch: ifMatch);
         if (rec == null) return;
         final before = rec.size;
@@ -115,7 +116,7 @@ final class PartChanges {
           Error.throwWithStackTrace(error, stack);
         }
         _reports.changed(key, before: before, after: 0);
-        await _holds.afterSwapRemove(leave, key, rec);
+        await _holds.afterSwapRemove(leave, key, rec.readable);
         return;
       }
       throw WriteError(key, cause: 'the object kept changing');
@@ -132,7 +133,7 @@ final class PartChanges {
         final keys = await _records.listAllKeys(prefix);
         for (final key in keys) {
           if (isReservedRecordName(key)) continue;
-          final rec = await _records.read(key);
+          final rec = await _records.standing(key);
           if (rec == null) continue;
           try {
             if (_conditional) {
@@ -143,7 +144,7 @@ final class PartChanges {
           } on StorageError catch (error) {
             throw rekeyed(error, prefix);
           }
-          await _holds.afterSwapRemove(leave, key, rec);
+          await _holds.afterSwapRemove(leave, key, rec.readable);
         }
       });
     } finally {
@@ -250,7 +251,7 @@ final class PartChanges {
           }
           continue;
         }
-        final destOld = await _records.read(destKey);
+        final destOld = await _records.standing(destKey);
         final bytes = _records.rewritten(source, {fRev: PartRecords.newRev()});
         _records.checkRecordSize(destKey, bytes.length);
         final destBefore = destOld?.size ?? 0;
@@ -294,7 +295,7 @@ final class PartChanges {
           await _holds.afterSwapRemove(
             leave,
             destKey,
-            destOld,
+            destOld?.readable,
             keep: source.generation,
           );
           continue;
@@ -308,7 +309,7 @@ final class PartChanges {
         await _holds.afterSwapRemove(
           leave,
           destKey,
-          destOld,
+          destOld?.readable,
           keep: source.generation,
         );
         return;

@@ -650,6 +650,12 @@ Future<void> main() async {
 }
 ```
 
+`StorageBackendConformance` takes these arguments:
+
+- `create` makes a new, empty backend for each check.
+- `damageObject` makes one object of your store impossible to read, for example with random bytes in place of its record. The tests then check that a damaged object stays in the listing, and that you can delete it and write it again. Without this argument, cellar does not run these checks and reports them as not applicable.
+- `checkBound` and `timeFactor` set how long one check can take.
+
 Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/).
 
 For your own tests you need no backend. `memoryCellar()` from `package:cellar/testing.dart` gives you a cellar that keeps everything in memory.
@@ -760,7 +766,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `WriteError` | The write failed, for example no permission, or a device error. |
 | `StorageFullError` | A `WriteError`: the disk or the browser's quota is full, at a write or when the store opens. Nothing was written. |
 | `ReadError` | cellar could not read the store. A missing key is never this error. |
-| `CorruptedObjectError` | The bytes are damaged, or they do not match their checksum. |
+| `CorruptedObjectError` | The object is damaged, or its bytes do not match their checksum. Write the key again to replace the object, or delete it. |
 | `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
 | `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your resolver returned no key. |
 | `ChunkVerificationError` | A chunk of an encrypted object was changed, or the encryption key is wrong. `chunkIndex` says which chunk. |

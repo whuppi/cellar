@@ -76,6 +76,10 @@ class _Probe extends ForwardingBackend {
   /// A delete of one of these keys throws.
   final Set<String> failingDeletes = {};
 
+  /// A head of one of these keys throws what it maps to, as an object whose
+  /// record cannot be read does.
+  final Map<String, Object> failingHeads = {};
+
   /// Set by a test when `Cellar.close` has returned.
   bool closed = false;
 
@@ -206,6 +210,7 @@ class _Probe extends ForwardingBackend {
     final act = beforeHead;
     beforeHead = null;
     await act?.call();
+    if (failingHeads[key] case final error?) throw error;
     return super.head(key);
   }
 
@@ -1000,6 +1005,72 @@ void _bounds() {
 
 void _steering() {
   group('Lifecycle callbacks', () {
+    test(
+      'an object whose head fails before canEvict is asked costs itself: it '
+      'is reported once with its key and skipped, and the rest are evicted',
+      () async {
+        final errors = <(String, String?, Object)>[];
+        final asked = <String>[];
+        final probe = _Probe();
+        final cellar = Cellar.withBackends(
+          {'cache': probe},
+          defaultBucket: 'cache',
+          lifecycles: {
+            'cache': Lifecycle(
+              maxBytes: 15,
+              runInterval: const Duration(days: 1),
+              canEvict: (entry) {
+                asked.add(entry.key);
+                return true;
+              },
+            ),
+          },
+          onEvictionError: (bucket, key, error) =>
+              errors.add((bucket, key, error)),
+        );
+        addTearDown(cellar.dispose);
+        await cellar.open();
+        await probe.passDone.future.boundedStep(
+          _wait,
+          'the open pass finishes',
+        );
+        final now = DateTime.now().toUtc();
+        for (final (i, key) in ['a', 'b', 'c', 'd'].indexed) {
+          await cellar.write(key, _bytes(10));
+          probe.memory.setLastModified(
+            key,
+            now.subtract(Duration(hours: 9 - i)),
+          );
+        }
+        probe.failingHeads['a'] = ReadError(
+          'a',
+          cause: 'its record is damaged',
+        );
+
+        await cellar.runLifecycle();
+
+        expect(errors, hasLength(1));
+        expect(errors.single.$1, 'cache');
+        expect(errors.single.$2, 'a');
+        expect(errors.single.$3, isA<ReadError>());
+        expect(asked, isNot(contains('a')));
+        // 40 bytes, 10 of them stuck: the oldest others go until 15 fit.
+        expect(probe.deleted, ['b', 'c', 'd']);
+
+        // A store this build may not use still ends the pass.
+        probe.failingHeads['a'] = IncompatibleStoreError(
+          key: 'a',
+          found: 3,
+          opensOldest: 1,
+          opensNewest: 2,
+        );
+        await expectLater(
+          cellar.runLifecycle(),
+          throwsA(isA<IncompatibleStoreError>()),
+        );
+      },
+    );
+
     test('onEvicted gets the key, the entry and the reason of each of the '
         'three reasons, and changes carries the same keys', () async {
       final events = <String>[];

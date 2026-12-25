@@ -54,6 +54,11 @@
 /// file handle, completes with `CheckOutcome.notApplicable` and counts as
 /// passed in a report.
 ///
+/// `StorageBackendConformance` takes a `damageObject`, which makes an object of
+/// your store unreadable. With it the suite checks that a damaged object can
+/// always be listed, deleted and replaced; without it those checks complete with
+/// `CheckOutcome.notApplicable`.
+///
 /// The suites check one live backend. They prove nothing about what survives a
 /// restart, a crash or a second process. A later minor may add checks to a
 /// suite; a backend that passed may then fail until it keeps the new promise.

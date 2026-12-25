@@ -110,8 +110,6 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     pins: _pins,
     doors: _doors,
     checkNotDisposed: checkNotDisposed,
-    old: _old,
-    reader: _reader,
     holds: _holds,
   );
   late final UpgradeDrain _drain = UpgradeDrain(
@@ -272,7 +270,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   @override
   Future<bool> exists(String key) async {
     checkNotDisposed();
-    return await head(key) != null;
+    return _view.exists(key);
   }
 
   @override
