@@ -85,7 +85,106 @@ final class _ReplacesOnFirstRange extends ForwardingBackend {
   }
 }
 
+/// A store that runs [_once] between the head it answers and the caller's
+/// next call: the object is changed in that gap.
+final class _RunsAfterHead extends ForwardingBackend {
+  _RunsAfterHead(super.inner, this._once);
+
+  final Future<void> Function() _once;
+  bool _ran = false;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    if (!_ran) {
+      _ran = true;
+      await _once();
+    }
+    return info;
+  }
+}
+
+/// A store that runs [_once] before its first delete, and whose own
+/// delete is the one a move of the layer makes.
+final class _RunsBeforeDelete extends InMemoryBackend {
+  _RunsBeforeDelete(this._once);
+
+  final Future<void> Function() _once;
+  bool _ran = false;
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    if (!_ran) {
+      _ran = true;
+      await _once();
+    }
+    return super.delete(key, ifMatch: ifMatch);
+  }
+}
+
 void runEncryptedBattery() {
+  group('the conditions of the layer', () {
+    test('a metadata change made on an object that another writer replaces '
+        'keeps the names of the object it changed', () async {
+      final raw = InMemoryBackend();
+      final writer = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      await writer.write(
+        'k',
+        Uint8List.fromList([1, 2, 3]),
+        const WriteOptions(encrypt: false),
+      );
+      final enc = EncryptedBackend(
+        inner: _RunsAfterHead(
+          raw,
+          () => writer.write('k', Uint8List.fromList([9, 9, 9])),
+        ),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+
+      await enc.replaceMetadata('k', metadata: {'x': '1'});
+      expect(await enc.read('k'), [9, 9, 9]);
+      final info = await enc.head('k');
+      expect(info!.metadata, {'x': '1'});
+      expect(info.encrypted, isTrue);
+      await writer.dispose();
+      await enc.dispose();
+    });
+
+    test('a move between two keys keeps a write that lands on the source '
+        'meanwhile', () async {
+      late final EncryptedBackend writer;
+      final raw = _RunsBeforeDelete(
+        () => writer.write('a', Uint8List.fromList([7, 7, 7])),
+      );
+      const resolver = MapKeyResolver({'a': 'ka', 'b': 'kb'});
+      writer = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: resolver,
+      );
+      final enc = EncryptedBackend(
+        inner: raw,
+        encryptor: FakeEncryptor(),
+        keyResolver: resolver,
+      );
+      await enc.write('a', Uint8List.fromList([1, 2, 3]));
+
+      await expectLater(
+        enc.capabilities.mover!.move('a', 'b'),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+      expect(await enc.read('a'), [7, 7, 7]);
+      expect(await enc.read('b'), [1, 2, 3]);
+      await writer.dispose();
+      await enc.dispose();
+    });
+  });
+
   group('the names of cellar that a layer above keeps', () {
     for (final name in [metaCrc32, metaRemoved]) {
       test(

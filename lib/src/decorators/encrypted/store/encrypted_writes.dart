@@ -120,17 +120,19 @@ final class EncryptedWrites {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
     await _opening.refuseWrite();
-    return _queue.run(destKey, () => _copy(sourceKey, destKey));
+    await _queue.run(destKey, () => _copy(sourceKey, destKey));
   }
 
-  /// [copy], for a caller that holds [destKey].
-  Future<void> _copy(String sourceKey, String destKey) async {
+  /// [copy], for a caller that holds [destKey]. Answers the etag of the source
+  /// it copied, or null when the copy was the inner backend's own.
+  Future<String?> _copy(String sourceKey, String destKey) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
 
     if (info.metadata[metaEncrypted] != 'true') {
       // Not encrypted — simple copy
-      return _inner.copy(sourceKey, destKey);
+      await _inner.copy(sourceKey, destKey);
+      return null;
     }
 
     // Encrypted — re-encrypt with the destination key
@@ -142,7 +144,8 @@ final class EncryptedWrites {
       // Locked copy — neither side resolves (e.g. a locked profile).
       // A byte copy keeps the object intact and still encrypted with its
       // original key: nothing is exposed, nothing is mis-keyed.
-      return _inner.copy(sourceKey, destKey);
+      await _inner.copy(sourceKey, destKey);
+      return null;
     }
     if (sourceEncKey == null || destEncKey == null) {
       // Exactly one side resolves. A byte copy here would stamp the
@@ -167,6 +170,7 @@ final class EncryptedWrites {
         metadata: _seen.withoutOwnNames(info.metadata),
       ),
     );
+    return info.etag;
   }
 
   /// Moves the object the way [copy] decides to copy it, by the encryption
@@ -216,8 +220,14 @@ final class EncryptedWrites {
     if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
       return inner.move(sourceKey, destKey);
     }
-    await _copy(sourceKey, destKey);
-    await _inner.delete(sourceKey);
+    // The source goes only if it is still the version that was copied: a
+    // write that landed on it meanwhile is kept, and the move ends with the
+    // conflict.
+    final copied = await _copy(sourceKey, destKey);
+    await _inner.delete(
+      sourceKey,
+      ifMatch: _inner.capabilities.conditions ? copied : null,
+    );
   }
 
   /// What `EncryptedBackend.replaceMetadata` does.
@@ -238,26 +248,35 @@ final class EncryptedWrites {
     // The names cellar keeps that a caller does not see (a later build's) are
     // carried from the stored record too, encrypted or not.
     return _queue.run(key, () async {
-      final info = await _inner.head(key);
-      final kept = {
-        for (final entry
-            in (info?.metadata ?? const <String, String>{}).entries)
-          if (isLaterCellarName(entry.key)) entry.key: entry.value,
-      };
-      if (info == null || info.metadata[metaEncrypted] != 'true') {
-        return _inner.replaceMetadata(
-          key,
-          contentType: contentType,
-          metadata: {...metadata, ...kept},
-          ifMatch: ifMatch,
-        );
+      // Without a caller's condition, the head's etag is the condition: a
+      // replace of an object another writer changed in between names the
+      // encryption names of the object it saw, so it is tried again.
+      for (var attempt = 1; ; attempt++) {
+        final info = await _inner.head(key);
+        final kept = {
+          for (final entry
+              in (info?.metadata ?? const <String, String>{}).entries)
+            if (isLaterCellarName(entry.key)) entry.key: entry.value,
+        };
+        final names = {
+          ...metadata,
+          ...kept,
+          if (info != null && info.metadata[metaEncrypted] == 'true')
+            ..._seen.copiedNames(info.metadata),
+        };
+        final condition =
+            ifMatch ?? (_inner.capabilities.conditions ? info?.etag : null);
+        try {
+          return await _inner.replaceMetadata(
+            key,
+            contentType: contentType,
+            metadata: names,
+            ifMatch: condition,
+          );
+        } on PreconditionFailedError {
+          if (ifMatch != null || attempt >= 3) rethrow;
+        }
       }
-      return _inner.replaceMetadata(
-        key,
-        contentType: contentType,
-        metadata: {...metadata, ...kept, ..._seen.copiedNames(info.metadata)},
-        ifMatch: ifMatch,
-      );
     });
   }
 }
