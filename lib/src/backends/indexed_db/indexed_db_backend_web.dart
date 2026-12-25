@@ -189,9 +189,10 @@ final class IndexedDbBackend
         // A volume of a form this build cannot read stays for the clear below.
       }
     }
-    for (final tombstone in tombstones) {
-      await _volumes.discard(tombstone.name, tombstone.form);
-    }
+    await Future.wait([
+      for (final tombstone in tombstones)
+        _volumes.discard(tombstone.name, tombstone.form),
+    ]);
     await _raw.clearStore();
   }
 

@@ -85,10 +85,27 @@ final class VolumeHostStore {
   /// The storage removals of deleted volumes the browser finishes on its own.
   final BackgroundWork released = BackgroundWork();
 
+  /// How long cellar waits for a removal the browser has not answered. A
+  /// request queued behind a blocked one answers only when its holder lets go,
+  /// so the wait is bounded; the removal itself still happens then.
+  static const Duration removalWait = Duration(seconds: 1);
+
+  /// The removal in flight for each database name: one request per name per
+  /// instance, until the browser answers it.
+  final Map<String, ({Future<void> settled, Future<void> removed})> _removals =
+      {};
+
   ({Future<void> settled, Future<void> removed}) _discard(String name) {
+    final inFlight = _removals[name];
+    if (inFlight != null) return inFlight;
+
     final settled = Completer<void>();
     final removed = Completer<void>();
-    released.add(removed.future);
+    // Only an answer the browser gave is waited for by dispose: a removal
+    // queued behind a holder is not, and it is retried by the next sweep.
+    final answerGiven = Completer<void>();
+    released.add(answerGiven.future);
+    Timer? bound;
     void settle() {
       if (!settled.isCompleted) settled.complete();
     }
@@ -97,31 +114,43 @@ final class VolumeHostStore {
       if (!removed.isCompleted) removed.complete();
     }
 
+    void answered() {
+      bound?.cancel();
+      _removals.remove(name);
+      if (!answerGiven.isCompleted) answerGiven.complete();
+    }
+
+    void giveUp() {
+      settle();
+      finishRemoved();
+    }
+
     Future<void> send() async {
       final leave = await _raw.mayChangeOrNull(
         (failure) => mapWriteFailure(name, failure),
       );
       if (leave == null) {
-        settle();
-        finishRemoved();
+        answered();
+        giveUp();
         return;
       }
       final web.IDBOpenDBRequest request;
       try {
         request = deleteDatabaseOf(leave, name);
       } catch (_) {
-        settle();
-        finishRemoved();
+        answered();
+        giveUp();
         return;
       }
       request.onblocked = (web.Event event) {
         settle();
       }.toJS;
       request.onerror = (web.Event event) {
-        settle();
-        finishRemoved();
+        answered();
+        giveUp();
       }.toJS;
       request.onsuccess = (web.Event event) {
+        answered();
         unawaited(
           _forget(name).whenComplete(() {
             settle();
@@ -131,6 +160,12 @@ final class VolumeHostStore {
       }.toJS;
     }
 
+    final answer = (settled: settled.future, removed: removed.future);
+    _removals[name] = answer;
+    bound = Timer(removalWait, () {
+      settle();
+      finishRemoved();
+    });
     // At once, or after the page's closed connections of this name are gone,
     // as an open does.
     if (hasClosedConnections(name)) {
@@ -138,7 +173,7 @@ final class VolumeHostStore {
     } else {
       unawaited(send());
     }
-    return (settled: settled.future, removed: removed.future);
+    return answer;
   }
 
   Future<void> _forget(String name) async {
@@ -153,6 +188,7 @@ final class VolumeHostStore {
   /// of gone instances.
   Future<void> sweepTombstones({DateTime? deletionNow}) async {
     checkNotDisposed();
+    final removals = <Future<void>>[];
     for (final tombstone in await _raw.tombstones()) {
       if (tombstone.copy) {
         await _sweepCopy(
@@ -162,9 +198,10 @@ final class VolumeHostStore {
           deletionNow: deletionNow,
         );
       } else {
-        await discard(tombstone.name, tombstone.form);
+        removals.add(discard(tombstone.name, tombstone.form));
       }
     }
+    await Future.wait(removals);
     await _handles.sweep();
   }
 
