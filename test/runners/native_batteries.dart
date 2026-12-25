@@ -58,6 +58,7 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/later_minor_cellar_state_battery.dart';
 import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
+import '../batteries/own_key_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../batteries/part_store_battery.dart';
@@ -282,6 +283,24 @@ void registerNativeBatteries() {
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('walk-key'),
     ),
+  );
+  runOwnKeyBattery('InMemoryBackend', InMemoryBackend.new);
+  runOwnKeyBattery(
+    'InMemoryBackend without conditions',
+    () => InMemoryBackend(conditions: false),
+  );
+  runOwnKeyBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 64),
+  );
+  runOwnKeyBattery(
+    'PartStoreBackend over MemoryPartStore without conditions',
+    () => partStoreBackend(partSize: 64, conditions: false),
+  );
+  runOwnKeyBattery(
+    'FileSystemBackend',
+    () => fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+    volumes: true,
   );
   runListContractBattery();
   runEvictionOrderBattery();

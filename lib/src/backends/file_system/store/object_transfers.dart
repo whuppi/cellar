@@ -85,6 +85,14 @@ final class ObjectTransfers {
   Future<void> move(String sourceKey, String destKey) async {
     _context.checkNotDisposed();
     final source = _paths.file(sourceKey);
+    if (sourceKey == destKey) {
+      await _opening.reading(sourceKey, () async {
+        if (await _context.os.fileExists(source)) return;
+        await _gate.checkEpoch();
+        throw ObjectNotFoundError(sourceKey);
+      });
+      return;
+    }
     final dest = _paths.file(destKey);
     await _opening.writing(
       destKey,

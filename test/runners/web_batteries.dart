@@ -57,6 +57,7 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/later_minor_cellar_state_battery.dart';
 import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
+import '../batteries/own_key_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/part_store_battery.dart';
 import '../batteries/part_store_moves_battery.dart';
@@ -330,6 +331,16 @@ void runWebBatteries() {
         keyResolver: const FixedKeyResolver('key-length-key'),
       ),
     ),
+  );
+  runOwnKeyBattery('InMemoryBackend', InMemoryBackend.new);
+  runOwnKeyBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 64),
+  );
+  runOwnKeyBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_own_key_${dbCounter++}'),
+    volumes: true,
   );
   runWalkBattery(
     'IndexedDbBackend',

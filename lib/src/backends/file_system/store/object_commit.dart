@@ -289,7 +289,9 @@ final class ObjectCommit {
   /// The body at [bodyPath] is a temp that is whole, or, when [moved], the
   /// file of another object with [movedFacts]. The commit takes a time from
   /// the bucket's clock: a filled body's temp and the sidecar carry it, and a
-  /// moved body keeps its own time unless that ties the body it replaces.
+  /// moved body keeps its own time unless that ties the body it replaces. A
+  /// moved body has a path of its own: with [bodyPath] and [path] one, the last
+  /// step would remove the object it had just committed, so that is refused.
   Future<void> commitLocked(
     MayChange change,
     String path, {
@@ -307,6 +309,9 @@ final class ObjectCommit {
     Carried incomingCarried = Carried.none,
     BodyIdentity? movedBody,
   }) async {
+    if (bodyPath == path) {
+      throw ArgumentError.value(path, 'bodyPath', 'is the path it commits to');
+    }
     final folder = parentOf(path);
     final sidecarPath = _paths.sidecarOf(path);
     var committedSidecar = false;
