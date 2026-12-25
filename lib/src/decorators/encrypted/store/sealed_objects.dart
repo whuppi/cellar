@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/object_seal.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
@@ -67,10 +68,12 @@ final class SealedObjects {
   /// and the metadata without cellar's names. Asks for no key and reads no
   /// byte; the size is the store's claim.
   ObjectInfo describe(ObjectInfo inner) {
-    final frame = _frameOf(inner, _required(inner));
+    final entry = _required(inner);
+    final frame = _frameOf(inner, entry);
     return inner.copyWith(
       size: frame.plaintextLength,
       encrypted: true,
+      seal: sealOf(entry),
       metadata: {
         for (final MapEntry(:key, :value) in inner.metadata.entries)
           if (!isLaterCellarName(key)) key: value,
@@ -460,6 +463,18 @@ final class SealedObjects {
     return now;
   }
 }
+
+/// What a caller is told of the seal entry [entry]. All of it is in the clear.
+ObjectSeal sealOf(SealEntry entry) => ObjectSeal(
+  sealId: [
+    for (final byte in sealIdOf(entry.header.commitment, entry.runsBytes))
+      byte.toRadixString(16).padLeft(2, '0'),
+  ].join(),
+  wrappingKeyId: entry.grant.wrappingKeyId,
+  suiteId: entry.header.suiteId,
+  grantSuiteId: entry.grant.suiteId,
+  chunkSize: entry.header.chunkSize,
+);
 
 /// The error a caller sees for [failure], what the codec threw about the object
 /// at [key]: the table of the format's section on reading.

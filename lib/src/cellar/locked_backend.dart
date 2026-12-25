@@ -7,6 +7,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/object_seal.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
@@ -19,6 +20,10 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
         encryptedLayerNames,
         isEncryptedRecord,
         namedOriginalSize;
+import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart'
+    show sealOf;
 import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
@@ -198,8 +203,19 @@ final class LockedBackend extends ForwardingBackend
     return inner.readRange(key, start: start, length: length);
   }
 
+  /// The seal the record of [info] describes, or null when it has none that
+  /// this build can read.
+  static ObjectSeal? _sealOf(ObjectInfo info) {
+    try {
+      final entry = SealEntry.of(info.metadata);
+      return entry == null ? null : sealOf(entry);
+    } on SealProblem {
+      return null;
+    }
+  }
+
   ObjectInfo _seen(ObjectInfo info) => _isEncrypted(info)
-      ? info.copyWith(encrypted: true)
+      ? info.copyWith(encrypted: true, seal: _sealOf(info))
       : _isStoredPlain(info)
       ? info.copyWith(
           metadata: callerMetadata(
