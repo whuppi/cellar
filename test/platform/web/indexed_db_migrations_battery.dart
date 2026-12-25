@@ -61,6 +61,7 @@ import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/fixture_law.dart';
+import '../../harness/heard_by_zone.dart';
 import '../../harness/no_timers.dart';
 import '../../harness/sha256.dart';
 import '../../harness/step_log.dart';
@@ -587,6 +588,31 @@ void runIndexedDbMigrationsBattery() {
         );
       }, timeout: t(30));
     }
+
+    test('a notice of the move that throws goes to the zone once, and every '
+        'object moves', () async {
+      final name = _name('g3_throws');
+      await loadStoreFixture(name, defaultStackStore);
+      final heard = await heardByZone(() async {
+        final backend = IndexedDbBackend(
+          databaseName: name,
+          onNotice: (message) => throw StateError(message),
+        );
+        addTearDown(backend.dispose);
+        expect(await backend.exists('__probe__'), isFalse);
+        await waitForOldStoreDrained(name, backend);
+        await indexedDbBackendSettled(backend);
+        await _expectAllObjects(backend, defaultStackStore);
+      });
+      expect(heard, [
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('were moved'),
+        ),
+      ]);
+      expect(await rawAllKeys(name, 'files'), isEmpty);
+    }, timeout: t(30));
 
     test('F5: after the drain, new writes land in the current space and no '
         'old-layout key is written again', () async {

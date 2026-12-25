@@ -9,6 +9,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
@@ -444,7 +445,7 @@ final class UpgradeDrain {
                   'is not kept out while old objects remain, so keep one '
                   'instance open until the store has no old objects'
             : '';
-        _onNotice?.call('$text$lockNote');
+        tell(() => _onNotice?.call('$text$lockNote'));
       }
     }
   }

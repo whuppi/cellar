@@ -169,7 +169,8 @@ final class FileSystemBackend
   /// reclaim it to free space; [capabilities].persistence answers `bestEffort`
   /// only when the system cleans that place file by file. [onNotice] hears,
   /// once, that the filesystem has no file locks, so instances on it are not
-  /// coordinated with each other.
+  /// coordinated with each other. A throw of [onNotice] goes once to the zone's
+  /// uncaught-error handler and fails nothing.
   FileSystemBackend(
     String baseDir, {
     bool excludeFromBackup = false,

@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 
 /// Hands out objects as files of their own.
@@ -238,16 +239,14 @@ final class Handles {
   void _noticeMissingLinks() {
     if (_linksNoticed) return;
     _linksNoticed = true;
-    try {
-      _context.onNotice?.call(
+    tell(
+      () => _context.onNotice?.call(
         'The filesystem of ${_context.os.systemPath(_context.baseDir)} makes no hard links and this system '
         'gives an open file no path: the path that materialize hands out is '
         'the stored file itself, so a write of the key changes it and a '
         'delete of the key removes it.',
-      );
-    } catch (_) {
-      // A notice is told, never a reason to fail a read.
-    }
+      ),
+    );
   }
 
   String get _handleFolder => '${_paths.handlesFolder}/${_owners.id}';

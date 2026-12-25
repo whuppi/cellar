@@ -58,6 +58,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FolderEntry, isGoneNow;
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/reserved_key_names.dart' show sidecarSuffix;
 
 /// How many renames pass between two progress notices.
@@ -248,8 +249,10 @@ final class FileSystemNamesRung {
       await _flushPhase();
       return 0;
     }
-    onNotice?.call(
-      'cellar: renaming $count names an earlier build wrote plain',
+    tell(
+      () => onNotice?.call(
+        'cellar: renaming $count names an earlier build wrote plain',
+      ),
     );
     _pending = count;
     _renamed = 0;
@@ -656,9 +659,11 @@ final class FileSystemNamesRung {
   void _count() {
     _renamed++;
     if (_renamed == _pending) {
-      onNotice?.call('cellar: renamed $_renamed names');
+      tell(() => onNotice?.call('cellar: renamed $_renamed names'));
     } else if (_renamed % noticeEvery == 0) {
-      onNotice?.call('cellar: renamed $_renamed of $_pending names');
+      tell(
+        () => onNotice?.call('cellar: renamed $_renamed of $_pending names'),
+      );
     }
   }
 

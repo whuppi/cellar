@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/store_access.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
@@ -158,11 +159,7 @@ final class IndexedDbOpening {
     _setAccess(StoreAccess.heldByOlderBuild);
     if (_noticed) return;
     _noticed = true;
-    try {
-      _notice?.call();
-    } catch (_) {
-      // A notice is told, never a reason to fail the open.
-    }
+    tell(() => _notice?.call());
   }
 
   Future<void> _askHeld(web.LockManager locks) async {

@@ -13,6 +13,7 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
+import '../harness/heard_by_zone.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 
@@ -852,6 +853,27 @@ void _facade() {
         expect(calls, isNotEmpty);
         expect(calls.last, payload.length);
         expect(await cellar.read('big'), payload);
+      });
+
+      test('one that throws over a part-store stack goes to the zone once for '
+          'each call, and the write lands whole', () async {
+        final cellar = Cellar.withBackends({
+          'default': partStoreBackend(),
+        }, defaultBucket: 'default');
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        final heard = await heardByZone(
+          () => cellar.writeStream(
+            'big',
+            Stream<List<int>>.fromIterable([
+              [1, 2],
+              [3],
+            ]),
+            onProgress: (written, total) => throw StateError('no'),
+          ),
+        );
+        expect(heard, hasLength(2));
+        expect(await cellar.read('big'), [1, 2, 3]);
       });
     });
 

@@ -16,6 +16,7 @@ import 'package:test/test.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/gate_refusal_matcher.dart';
+import '../harness/heard_by_zone.dart';
 import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
@@ -1538,6 +1539,24 @@ void runEncryptedBattery() {
               '(header/MAC overhead would overshoot the source size)',
         );
         expect(calls.map((c) => c.$2), everyElement(isNull));
+      });
+
+      test('one that throws goes to the zone once for each call, and the '
+          'write lands whole', () async {
+        final heard = await heardByZone(
+          () => enc.writeStream(
+            'p',
+            Stream<List<int>>.fromIterable([
+              [1, 2],
+              [3],
+            ]),
+            WriteOptions(
+              onProgress: (written, total) => throw StateError('no'),
+            ),
+          ),
+        );
+        expect(heard, hasLength(2));
+        expect(await enc.read('p'), [1, 2, 3]);
       });
     });
 
