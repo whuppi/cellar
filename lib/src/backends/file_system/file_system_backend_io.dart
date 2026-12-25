@@ -264,6 +264,7 @@ final class FileSystemBackend
     );
     _handles = Handles(
       context: context,
+      gate: gate,
       opening: opening,
       owners: owners,
       pairs: pairs,

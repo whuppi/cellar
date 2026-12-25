@@ -192,4 +192,80 @@ void registerFileSystemClockReadTests() {
       },
     );
   });
+
+  group('a missing key, an exists and a listing answer only under a mark this build may use', () {
+    Future<(_ClockProbe, FileSystemBackend)> stale() async {
+      final (disk, backend) = await _open();
+      addTearDown(backend.dispose);
+      await backend.write('k', _bytes('one'));
+      await backend.write('keep', _bytes('two'));
+      await disk.deleteFile('/s/k');
+      await _raise(disk, {'reader': 1}, bumpEpoch: true);
+      return (disk, backend);
+    }
+
+    test('a read of the missing key is refused as incompatible', () async {
+      final (_, backend) = await stale();
+      await expectLater(
+        backend.read('k'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
+
+    test('a stream of the missing key is refused as incompatible', () async {
+      final (_, backend) = await stale();
+      await expectLater(
+        backend.readStream('k').toList(),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
+
+    test('a range of the missing key is refused as incompatible', () async {
+      final (_, backend) = await stale();
+      await expectLater(
+        backend.readRange('k', start: 0, length: 1),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
+
+    test('a verify of the missing key is refused as incompatible', () async {
+      final (_, backend) = await stale();
+      await expectLater(
+        backend.verify('k'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
+
+    test('a materialize of the missing key is refused as incompatible', () async {
+      final (_, backend) = await stale();
+      await expectLater(
+        backend.materialize('k'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
+
+    test('exists of the missing key is refused, not answered false', () async {
+      final (_, backend) = await stale();
+      await expectLater(
+        backend.exists('k'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
+
+    test('a listing page is refused at its end, not answered short', () async {
+      final (_, backend) = await stale();
+      await expectLater(
+        backend.listPage('', limit: 10),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
+
+    test('a walk is refused at its end, not closed short', () async {
+      final (_, backend) = await stale();
+      await expectLater(
+        backend.walk('').toList(),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
+  });
 }

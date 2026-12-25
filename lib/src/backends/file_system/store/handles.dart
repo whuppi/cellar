@@ -4,6 +4,7 @@ import 'dart:io' show FileSystemException;
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show nameOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
@@ -23,12 +24,14 @@ final class Handles {
   /// Made once by the backend, after the parts it works with.
   Handles({
     required this._context,
+    required this._gate,
     required this._opening,
     required this._owners,
     required this._pairs,
     required this._paths,
   });
   final StoreContext _context;
+  final CommitGate _gate;
   final StoreOpening _opening;
   final Owners _owners;
   final ObjectPairs _pairs;
@@ -46,7 +49,10 @@ final class Handles {
       key,
       () => _context.os.fileExists(file),
     );
-    if (!present) throw ObjectNotFoundError(key);
+    if (!present) {
+      await _gate.checkEpoch();
+      throw ObjectNotFoundError(key);
+    }
 
     // The handle is counted before anything is awaited, so the lease cannot
     // be removed between its creation and the handle's folder.
@@ -178,7 +184,10 @@ final class Handles {
     try {
       await _context.os.hardLink(file, path);
     } on FileSystemException {
-      if (!await _context.os.fileExists(file)) throw ObjectNotFoundError(key);
+      if (!await _context.os.fileExists(file)) {
+        await _gate.checkEpoch();
+        throw ObjectNotFoundError(key);
+      }
       return null;
     }
     return _handle(key, folder, path);
@@ -192,6 +201,7 @@ final class Handles {
           return await _context.os.holdOpen(file);
         } on FileSystemException catch (error, stack) {
           if (!await _context.os.fileExists(file)) {
+            await _gate.checkEpoch();
             throw ObjectNotFoundError(key);
           }
           Error.throwWithStackTrace(error, stack);

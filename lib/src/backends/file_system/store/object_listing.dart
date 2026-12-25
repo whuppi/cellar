@@ -105,6 +105,7 @@ final class ObjectListing {
         keys.add(walked);
       }
       final entries = await _entriesOf(keys, withInfo: withInfo);
+      await _gate.checkEpoch();
       return ListPage(
         entries: entries,
         cursor: more ? '$_cursorTag${keys.last.key}' : null,
@@ -127,6 +128,16 @@ final class ObjectListing {
   /// an entry may describe an object removed after the caller paused. Nothing
   /// but the names of the folder being walked is held.
   Stream<ObjectEntry> _walkEntries(
+    String prefix, {
+    required bool withInfo,
+    required Future<void>? ready,
+  }) async* {
+    yield* _walkWithin(prefix, withInfo: withInfo, ready: ready);
+    // The walk's last answer is given under a mark this build may use.
+    await _gate.checkEpoch();
+  }
+
+  Stream<ObjectEntry> _walkWithin(
     String prefix, {
     required bool withInfo,
     required Future<void>? ready,

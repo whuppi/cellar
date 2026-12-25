@@ -42,6 +42,7 @@ final class ObjectReads {
     if (ready != null) await ready;
     final file = _paths.file(key);
     if (!await _opening.reading(key, () => _context.os.fileExists(file))) {
+      await _gate.checkEpoch();
       throw ObjectNotFoundError(key);
     }
     final kept = _context.verifyReads
@@ -78,7 +79,10 @@ final class ObjectReads {
         // Subtype varies by substrate (PathNotFoundException on the real
         // filesystem, base FileSystemException on dart:io-compatible
         // fakes) — decide not-found by existence, then rethrow.
-        if (!await _context.os.fileExists(path)) throw ObjectNotFoundError(key);
+        if (!await _context.os.fileExists(path)) {
+          await _gate.checkEpoch();
+          throw ObjectNotFoundError(key);
+        }
         Error.throwWithStackTrace(error, stack);
       }
     });
@@ -119,6 +123,7 @@ final class ObjectReads {
     if (_namedBy(kept.crcs, kept.facts.size, actual)) return;
     final now = await _opening.reading(key, () => _context.os.statFile(path));
     if (now == null || !_pairs.sameBody(now, kept.facts)) return;
+    await _gate.checkEpoch();
     throw CorruptedObjectError(
       key,
       cause: _mismatch(kept.facts.size, actual, kept.crcs),
@@ -147,14 +152,21 @@ final class ObjectReads {
   Future<VerifyOutcome> verify(String key) async {
     _context.checkNotDisposed();
     final path = _paths.file(key);
-    return _opening.reading(
-      key,
-      () => _gate.readingPair(
-        key,
-        () => _verifyRounds(key, path),
-        ifAbsent: () => throw ObjectNotFoundError(key),
-      ),
-    );
+    return _opening.reading(key, () async {
+      try {
+        return await _gate.readingPair(
+          key,
+          () => _verifyRounds(key, path),
+          ifAbsent: () => throw ObjectNotFoundError(key),
+        );
+      } on ObjectNotFoundError {
+        await _gate.checkEpoch();
+        rethrow;
+      } on CorruptedObjectError {
+        await _gate.checkEpoch();
+        rethrow;
+      }
+    });
   }
 
   /// The checks of [verify] without the key's stripe lock: a body replaced
@@ -213,6 +225,7 @@ final class ObjectReads {
       } on FileSystemException catch (error, stack) {
         // Same substrate-varying subtype as in read() — decide by existence.
         if (!await _context.os.fileExists(_paths.file(key))) {
+          await _gate.checkEpoch();
           throw ObjectNotFoundError(key);
         }
         Error.throwWithStackTrace(error, stack);
@@ -263,9 +276,10 @@ final class ObjectReads {
   /// What `FileSystemBackend.exists` does.
   Future<bool> exists(String key) async {
     _context.checkNotDisposed();
-    return _opening.reading(
-      key,
-      () => _context.os.fileExists(_paths.file(key)),
-    );
+    return _opening.reading(key, () async {
+      final present = await _context.os.fileExists(_paths.file(key));
+      if (!present) await _gate.checkEpoch();
+      return present;
+    });
   }
 }
