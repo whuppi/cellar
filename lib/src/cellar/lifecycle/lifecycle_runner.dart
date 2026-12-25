@@ -60,6 +60,8 @@ import 'package:meta/meta.dart';
 /// Eviction goes on past a victim that fails to delete: it is reported
 /// via [onEvictionError] and SKIPPED for the rest of the pass —
 /// one stuck object must not shield everything newer from the size cap.
+/// After eight failures of the store in a row the pass stops, and the next one
+/// passes over those objects (see `RefusalRun`).
 ///
 /// ## One pass at a time
 ///

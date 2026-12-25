@@ -168,6 +168,11 @@ final class Lifecycle {
   /// between two answers of that source can be taken for older than it is, until
   /// a pass dates it.
   ///
+  /// A pass goes past an object it may not delete, one [canEvict] keeps or one
+  /// the store refuses, and evicts newer ones in its place. After eight objects
+  /// in a row that the store refused it stops, and the next pass goes on after
+  /// them. What cannot be deleted still counts toward the size.
+  ///
   /// Without [enforceOnWrite] the cap is met at the end of a pass: shortly
   /// after `Cellar.open`, on the timer, or when the application calls
   /// `Cellar.runLifecycle`, and a
@@ -324,7 +329,8 @@ final class Lifecycle {
   /// objects on every pass, so the answer should be cheap. A call that
   /// throws, or has not answered after 3 seconds, keeps the object:
   /// `Cellar.onEvictionError` hears of it with the object's key, and the pass
-  /// goes on.
+  /// goes on. An object it keeps never ends a pass, however many there are: the
+  /// pass goes past each and evicts newer ones.
   final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
 
   /// Called once for each object the runner deleted, after the delete, with

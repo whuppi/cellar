@@ -15,6 +15,7 @@ import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart'
     show EvictionCandidates;
 import 'package:cellar/src/cellar/lifecycle/bucket_state.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
+import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/key_validation.dart'
@@ -32,6 +33,7 @@ import '../harness/timeouts.dart';
 import '../harness/forwarding_part_store.dart';
 
 void runLifecycleBattery() {
+  _stuckObjects();
   _walk();
   _bounds();
   _steering();
@@ -222,6 +224,166 @@ class _Probe extends ForwardingBackend {
     await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
+}
+
+/// How the objects named `stuck…` of a [_StuckBackend] refuse to go.
+enum _Refusal { delete, head, canEvictSaysNo, canEvictThrows }
+
+/// A bucket whose objects named `stuck…` cannot be evicted, in one way.
+final class _StuckBackend extends ForwardingBackend {
+  _StuckBackend(this.memory, this.refusal) : super(memory);
+
+  final InMemoryBackend memory;
+  _Refusal? refusal;
+
+  bool stuck(String key) => key.startsWith('stuck');
+
+  @override
+  BackendCapabilities get capabilities => memory.capabilities;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    if (refusal == _Refusal.head && stuck(key)) {
+      throw ReadError(key, cause: 'its record is damaged');
+    }
+    return super.head(key);
+  }
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    if (refusal == _Refusal.delete && stuck(key)) {
+      throw WriteError(key, cause: 'another program holds it');
+    }
+    return super.delete(key, ifMatch: ifMatch);
+  }
+}
+
+/// Objects a pass cannot delete never shield the newer ones for good.
+void _stuckObjects() {
+  group('Lifecycle pass: objects that cannot be deleted', () {
+    /// A bucket of [stuck] stuck objects, the oldest, and [newer] newer ones, 10
+    /// bytes each, with a limit of 15.
+    Future<
+      ({
+        _StuckBackend backend,
+        LifecycleRunner runner,
+        List<String> evicted,
+        List<String?> failed,
+      })
+    >
+    bucket(_Refusal refusal, {required int stuck, int newer = 3}) async {
+      final memory = InMemoryBackend();
+      final backend = _StuckBackend(memory, refusal);
+      final evicted = <String>[];
+      final failed = <String?>[];
+      final runner = LifecycleRunner(
+        onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+        onEvictionError: (bucket, key, error) => failed.add(key),
+      );
+      addTearDown(runner.dispose);
+      runner.register(
+        'b',
+        StorageScope(backend),
+        Lifecycle(
+          maxBytes: 15,
+          runInterval: const Duration(days: 1),
+          canEvict: switch (refusal) {
+            _Refusal.canEvictSaysNo => (entry) => !backend.stuck(entry.key),
+            _Refusal.canEvictThrows =>
+              (entry) => backend.stuck(entry.key)
+                  ? throw StateError('no answer')
+                  : true,
+            _ => null,
+          },
+        ),
+      );
+      final start = DateTime.utc(2026);
+      for (var i = 0; i < stuck + newer; i++) {
+        final key = i < stuck
+            ? 'stuck${'$i'.padLeft(5, '0')}'
+            : 'newer${i - stuck}';
+        await memory.write(key, _bytes(10));
+        final at = start.add(Duration(minutes: i));
+        memory
+          ..setLastModified(key, at)
+          ..setAgedFrom(key, at);
+      }
+      return (
+        backend: backend,
+        runner: runner,
+        evicted: evicted,
+        failed: failed,
+      );
+    }
+
+    const newer = ['newer0', 'newer1', 'newer2'];
+
+    for (final refusal in _Refusal.values) {
+      test('7, 8, 9 and 20 of them, by ${refusal.name}: the newer ones are '
+          'evicted all the same', () async {
+        for (final stuck in [7, 8, 9, 20]) {
+          final b = await bucket(refusal, stuck: stuck);
+          // A pass tries eight, and the next one goes on after them.
+          for (var pass = 0; pass <= stuck ~/ 8; pass++) {
+            b.failed.clear();
+            await b.runner.evaluate('b');
+            final store =
+                refusal == _Refusal.delete || refusal == _Refusal.head;
+            if (store) expect(b.failed.length, lessThanOrEqualTo(8));
+          }
+          expect(b.evicted, newer, reason: '$stuck stuck');
+        }
+      });
+    }
+
+    test('a pass that runs to its end forgets them, so one that can be deleted '
+        'again goes first', () async {
+      final b = await bucket(_Refusal.delete, stuck: 8);
+      await b.runner.evaluate('b');
+      expect(b.evicted, isEmpty);
+      await b.runner.evaluate('b');
+      expect(b.evicted, newer);
+
+      b.backend.refusal = null;
+      b.evicted.clear();
+      await b.runner.evaluate('b');
+      expect(b.evicted, [
+        for (var i = 0; i < 7; i++) 'stuck0000$i',
+      ], reason: 'one object of 10 bytes fits in 15');
+    });
+
+    test('a count of the bucket between two passes forgets nothing', () async {
+      final b = await bucket(_Refusal.delete, stuck: 9);
+      await b.runner.evaluate('b');
+      expect(b.evicted, isEmpty);
+      expect(await b.runner.countBytes('b'), 120);
+      await b.runner.evaluate('b');
+      expect(b.evicted, newer);
+    });
+
+    test('a store that refuses everything is asked eight times a pass, and what '
+        'is remembered of it is bounded', () async {
+      const total = RefusalRun.remembers + 80;
+      final b = await bucket(_Refusal.delete, stuck: total, newer: 0);
+      final tried = <String?>{};
+      const passes = RefusalRun.remembers ~/ RefusalRun.stopsAt;
+      for (var pass = 0; pass < passes; pass++) {
+        b.failed.clear();
+        await b.runner.evaluate('b');
+        expect(b.failed, hasLength(RefusalRun.stopsAt), reason: 'pass $pass');
+        tried.addAll(b.failed);
+      }
+      expect(tried, hasLength(RefusalRun.remembers), reason: 'none twice');
+
+      // One pass more is past the bound: the list starts again from the oldest.
+      b.failed.clear();
+      await b.runner.evaluate('b');
+      expect(tried, isNot(contains(b.failed.first)));
+      b.failed.clear();
+      await b.runner.evaluate('b');
+      expect(b.failed.first, 'stuck00000');
+    }, timeout: t(30));
+  });
 }
 
 /// A backend whose stored-bytes reports are the ones a test makes.

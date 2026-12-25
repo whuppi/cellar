@@ -140,6 +140,11 @@ class BucketLedger {
   /// The walk of the running pass, while it reads pages.
   WalkTracker? walk;
 
+  /// The keys the passes before this one failed on, when each of them stopped
+  /// at a run of refusals (see `RefusalRun`); the next pass passes over them.
+  /// Empty after a pass that ran to its end. Not saved.
+  Set<String> stuck = {};
+
   /// The keys with a notice no report has closed yet, and their `before`.
   final Map<String, int> open = {};
 }
