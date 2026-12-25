@@ -266,6 +266,7 @@ final class FileSystemBackend
     );
     _handles = Handles(
       context: context,
+      failures: failures,
       gate: gate,
       opening: opening,
       owners: owners,
@@ -274,6 +275,7 @@ final class FileSystemBackend
     );
     final listing = _listing = ObjectListing(
       context: context,
+      failures: failures,
       gate: gate,
       opening: opening,
       pairs: pairs,
@@ -685,8 +687,13 @@ final class FileSystemBackend
     _stopped = true;
     // A handle outlives this backend: the owner stays while one is live, and
     // the last handle's release gives it up (see _uncountHandle).
-    if (_handles.live == 0) await _owners.giveUp(keepFile: !idle);
-    await helperIsolate.release();
+    try {
+      if (_handles.live == 0) {
+        await _failures.write('', () => _owners.giveUp(keepFile: !idle));
+      }
+    } finally {
+      await helperIsolate.release();
+    }
   }
 }
 

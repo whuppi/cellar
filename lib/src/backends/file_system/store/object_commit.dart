@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show parentOf;
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
@@ -20,7 +21,6 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
-import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
@@ -42,15 +42,6 @@ final class FilledBody {
     required bool wantCrc,
   })
   fill;
-}
-
-/// An error of the stream a caller handed to [ObjectCommit.writeStream],
-/// carried through the write wrapper so it reaches the caller unconverted.
-class _CallerStreamFailure implements Exception {
-  _CallerStreamFailure(this.error, this.stack);
-
-  final Object error;
-  final StackTrace stack;
 }
 
 /// Replaces an object: fills a temp, and commits it with its sidecar.
@@ -593,68 +584,55 @@ final class ObjectCommit {
     checkConditionsExclusive(options);
     final file = _paths.file(key);
 
-    // The caller's stream is not the store: what it throws reaches the
-    // caller as it is, even when it is a FileSystemException of the
-    // caller's own, so it crosses the write wrapper inside a carrier.
-    final source = byteStream.transform(
-      StreamTransformer<List<int>, List<int>>.fromHandlers(
-        handleError: (error, stack, sink) =>
-            sink.addError(_CallerStreamFailure(error, stack), stack),
-      ),
-    );
-    try {
-      await _opening.writing(key, () async {
-        // Fails fast when the condition already does not hold, before any
-        // byte is read from the stream. It decides nothing: the check at the
-        // commit is the one that counts.
-        await _gate.readingPair(
-          key,
-          () => _pairs.checkCondition(
-            file,
-            ifAbsent: options.ifAbsent,
-            ifMatch: options.ifMatch,
-          ),
-          ifAbsent: () {},
-        );
-        await _backup.ensure();
-        // A stream that errors (or a crash) must never leave a readable
-        // partial object at the key — a torn cache fill or interrupted
-        // upload would otherwise be served as complete.
-        await replace(
+    await _opening.writingFrom(key, byteStream, (source) async {
+      // Fails fast when the condition already does not hold, before any
+      // byte is read from the stream. It decides nothing: the check at the
+      // commit is the one that counts.
+      await _gate.readingPair(
+        key,
+        () => _pairs.checkCondition(
           file,
-          FilledBody((fill, temp, {required wantCrc}) async {
-            final sink = await fill.os.openWrite(temp);
-            final crc = wantCrc ? Crc32() : null;
-            var bytesWritten = 0;
-            try {
-              await for (final chunk in source) {
-                await sink.add(chunk);
-                crc?.add(chunk);
-                bytesWritten += chunk.length;
-                tell(() => options.onProgress?.call(bytesWritten, null));
-              }
-              await sink.close();
-            } catch (error, stack) {
-              try {
-                await sink.close();
-              } on FileSystemException {
-                // The sink may already be broken; removing the temp is what
-                // matters.
-              }
-              Error.throwWithStackTrace(error, stack);
-            }
-            return crc?.value;
-          }),
-          contentType: options.contentType,
-          metadata: options.metadata,
-          agedFrom: options.agedFrom,
           ifAbsent: options.ifAbsent,
           ifMatch: options.ifMatch,
-        );
-      });
-    } on _CallerStreamFailure catch (failure) {
-      Error.throwWithStackTrace(failure.error, failure.stack);
-    }
+        ),
+        ifAbsent: () {},
+      );
+      await _backup.ensure();
+      // A stream that errors (or a crash) must never leave a readable
+      // partial object at the key — a torn cache fill or interrupted
+      // upload would otherwise be served as complete.
+      await replace(
+        file,
+        FilledBody((fill, temp, {required wantCrc}) async {
+          final sink = await fill.os.openWrite(temp);
+          final crc = wantCrc ? Crc32() : null;
+          var bytesWritten = 0;
+          try {
+            await for (final chunk in source) {
+              await sink.add(chunk);
+              crc?.add(chunk);
+              bytesWritten += chunk.length;
+              tell(() => options.onProgress?.call(bytesWritten, null));
+            }
+            await sink.close();
+          } catch (error, stack) {
+            try {
+              await sink.close();
+            } on FileSystemException {
+              // The sink may already be broken; removing the temp is what
+              // matters.
+            }
+            Error.throwWithStackTrace(error, stack);
+          }
+          return crc?.value;
+        }),
+        contentType: options.contentType,
+        metadata: options.metadata,
+        agedFrom: options.agedFrom,
+        ifAbsent: options.ifAbsent,
+        ifMatch: options.ifMatch,
+      );
+    });
   }
 
   /// What `FileSystemBackend.write` does.

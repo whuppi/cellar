@@ -134,7 +134,15 @@ final class PlaintextFiles {
     var seen = info;
     for (var round = 1; round <= _fillRounds; round++) {
       final handle = await _holdShared(key, seen);
-      final after = await _inner.head(key);
+      final ObjectInfo? after;
+      try {
+        after = await _inner.head(key);
+      } catch (error, stack) {
+        // The caller gets the error and no handle, so its hold ends here: the
+        // decrypted copy goes with it.
+        await handle.dispose();
+        Error.throwWithStackTrace(error, stack);
+      }
       if (after?.etag == seen.etag) return handle;
       await handle.dispose();
       if (after == null) throw ObjectNotFoundError(key);
