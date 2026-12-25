@@ -3325,7 +3325,10 @@ evicted, on the timer's tick as well as `runLifecycle()`, so a pass
 that deletes nothing wakes nobody; the volume operations announce nothing,
 since a volume is no object and the facade never writes what an engine keeps
 there. A `deletePrefix`, `clearBucket` or `clearOnOpen` announces its prefix as
-before.
+before. A call that fails announces the events of its success when one of its
+changes was made, or may have been: `ChangeSteps` (`cellar_change.dart`) follows
+each commit of the call, so a refusal at the first object of a `movePrefix`
+announces nothing and the same refusal at the second announces both prefixes.
 
 Intentionally NOT in the facade: per-key TTL (design key names so
 eviction can target by prefix), user-visible file storage (device_io's

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/scope_errors.dart';
 import 'package:cellar/src/cellar/scope_metadata.dart';
 import 'package:cellar/src/cellar/scope_stored_bytes.dart';
@@ -537,13 +538,24 @@ final class StorageScope {
 
   /// Copy within this scope, metadata included. A copy is a new object: it
   /// takes a new age stamp, as a write does.
-  Future<void> copy(String fromKey, String toKey) async {
+  Future<void> copy(String fromKey, String toKey) =>
+      copyInSteps(ChangeSteps(), fromKey, toKey);
+
+  /// What [copy] does, its commit a step of [steps].
+  @internal
+  Future<void> copyInSteps(
+    ChangeSteps steps,
+    String fromKey,
+    String toKey,
+  ) async {
     validateKey(fromKey);
     validateKey(toKey);
     final check = checkCreatable(toKey);
     if (check != null) await check;
-    await _forCaller(
-      () => _backend.copy(backendKey(fromKey), backendKey(toKey)),
+    await steps.step(
+      () => _forCaller(
+        () => _backend.copy(backendKey(fromKey), backendKey(toKey)),
+      ),
     );
     await _stampDestination(backendKey(toKey));
   }
@@ -585,7 +597,16 @@ final class StorageScope {
   ///
   /// A move onto the same key does nothing to the object: it stays as it
   /// is, and a missing object still throws `ObjectNotFoundError`.
-  Future<void> move(String fromKey, String toKey) async {
+  Future<void> move(String fromKey, String toKey) =>
+      moveInSteps(ChangeSteps(), fromKey, toKey);
+
+  /// What [move] does, each of its commits a step of [steps].
+  @internal
+  Future<void> moveInSteps(
+    ChangeSteps steps,
+    String fromKey,
+    String toKey,
+  ) async {
     validateKey(fromKey);
     validateKey(toKey);
     final source = backendKey(fromKey);
@@ -601,12 +622,15 @@ final class StorageScope {
     final dest = backendKey(toKey);
     final mover = _backend.capabilities.mover;
     if (mover != null) {
-      await _forCaller(() => mover.move(source, dest));
+      await steps.manyCommits(
+        () => _forCaller(() => mover.move(source, dest)),
+        _backend.capabilities.storedBytes,
+      );
       return;
     }
     final sourceInfo = await _forCaller(() => _backend.head(source));
     final carried = sourceInfo?.agedFrom;
-    await _forCaller(() => _backend.copy(source, dest));
+    await steps.step(() => _forCaller(() => _backend.copy(source, dest)));
     final stamper = _backend.capabilities.ageStamps;
     if (carried != null && stamper != null) {
       final etag = (await _forCaller(() => _backend.head(dest)))?.etag;
@@ -620,7 +644,10 @@ final class StorageScope {
         }
       }
     }
-    await _forCaller(() => _backend.delete(source, ifMatch: sourceInfo?.etag));
+    await steps.step(
+      () =>
+          _forCaller(() => _backend.delete(source, ifMatch: sourceInfo?.etag)),
+    );
   }
 
   /// Copy into another scope — the backends must share a

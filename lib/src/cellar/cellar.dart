@@ -390,22 +390,23 @@ final class Cellar {
   }) async {
     checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
     await announcingChange(
-      () => _stores
-          .scopeFor(bucket)
-          .write(
-            key,
-            bytes,
-            WriteOptions(
-              contentType: contentType,
-              metadata: metadata,
-              encrypt: encrypt,
-              ifAbsent: ifAbsent,
-              ifMatch: ifMatch,
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .write(
+              key,
+              bytes,
+              WriteOptions(
+                contentType: contentType,
+                metadata: metadata,
+                encrypt: encrypt,
+                ifAbsent: ifAbsent,
+                ifMatch: ifMatch,
+              ),
             ),
-          ),
+      ),
       [KeyChanged(bucket ?? _defaultBucket, key)],
       _stores.announce,
-      singleKey: true,
     );
   }
 
@@ -438,23 +439,24 @@ final class Cellar {
   }) async {
     checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
     await announcingChange(
-      () => _stores
-          .scopeFor(bucket)
-          .writeStream(
-            key,
-            byteStream,
-            WriteOptions(
-              contentType: contentType,
-              metadata: metadata,
-              encrypt: encrypt,
-              onProgress: onProgress,
-              ifAbsent: ifAbsent,
-              ifMatch: ifMatch,
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .writeStream(
+              key,
+              byteStream,
+              WriteOptions(
+                contentType: contentType,
+                metadata: metadata,
+                encrypt: encrypt,
+                onProgress: onProgress,
+                ifAbsent: ifAbsent,
+                ifMatch: ifMatch,
+              ),
             ),
-          ),
+      ),
       [KeyChanged(bucket ?? _defaultBucket, key)],
       _stores.announce,
-      singleKey: true,
     );
   }
 
@@ -552,17 +554,18 @@ final class Cellar {
     String? ifMatch,
   }) async {
     await announcingChange(
-      () => _stores
-          .scopeFor(bucket)
-          .replaceMetadata(
-            key,
-            contentType: contentType,
-            metadata: metadata,
-            ifMatch: ifMatch,
-          ),
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .replaceMetadata(
+              key,
+              contentType: contentType,
+              metadata: metadata,
+              ifMatch: ifMatch,
+            ),
+      ),
       [KeyChanged(bucket ?? _defaultBucket, key)],
       _stores.announce,
-      singleKey: true,
     );
   }
 
@@ -593,12 +596,13 @@ final class Cellar {
     String? ifMatch,
   }) async {
     await announcingChange(
-      () => _stores
-          .scopeFor(bucket)
-          .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch),
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch),
+      ),
       [KeyChanged(bucket ?? _defaultBucket, key)],
       _stores.announce,
-      singleKey: true,
     );
   }
 
@@ -615,10 +619,11 @@ final class Cellar {
   /// Not for: several keys as one step (no API; a README pattern).
   Future<void> delete(String key, {String? bucket, String? ifMatch}) =>
       announcingChange(
-        () => _stores.scopeFor(bucket).delete(key, ifMatch: ifMatch),
+        (steps) => steps.step(
+          () => _stores.scopeFor(bucket).delete(key, ifMatch: ifMatch),
+        ),
         [KeyChanged(bucket ?? _defaultBucket, key)],
         _stores.announce,
-        singleKey: true,
       );
 
   /// Delete every object whose key starts with [prefix] within the
@@ -627,9 +632,17 @@ final class Cellar {
   ///
   /// Not for: everything of a bucket; use clearBucket.
   Future<void> deletePrefix(String prefix, {String? bucket}) =>
-      announcingChange(() => _stores.scopeFor(bucket).deletePrefix(prefix), [
-        PrefixChanged(bucket ?? _defaultBucket, prefix),
-      ], _stores.announce);
+      announcingChange(
+        (steps) async {
+          final scope = _stores.scopeFor(bucket);
+          await steps.manyCommits(
+            () => scope.deletePrefix(prefix),
+            scope.storedBytes,
+          );
+        },
+        [PrefixChanged(bucket ?? _defaultBucket, prefix)],
+        _stores.announce,
+      );
 
   // ══════════════════════════════════════════════════════════════════════
   // LIST
@@ -845,7 +858,13 @@ final class Cellar {
   /// volumes it knows, and leaves anything else in its reserved space as it
   /// is: a declared answer to the capability's absence.
   Future<void> clearBucket(String bucket) => announcingChange(
-    () => clearStore(_stores.scopeFor(bucket).backend),
+    (steps) async {
+      final backend = _stores.scopeFor(bucket).backend;
+      await steps.manyCommits(
+        () => clearStore(backend),
+        backend.capabilities.storedBytes,
+      );
+    },
     [PrefixChanged(bucket, '')],
     _stores.announce,
   );
