@@ -1240,13 +1240,14 @@ void runIndexedDbCommitBattery() {
             );
             expect([for (final call in deletes) call.key], ['a', null]);
             // One transaction for the part put, the commit, and the sweep of
-            // the source generation; the sweep rechecks the record and
-            // deletes the parts in that one transaction.
+            // the source generation; the sweep rechecks the record and the
+            // `kept/<generation>` row, and deletes the parts in that one
+            // transaction.
             final writes = opened.where((t) => t.mode == 'readwrite').toList();
             expect(writes.map((t) => t.stores), [
               ['parts'],
               ['objects', 'reserved'],
-              ['objects', 'parts'],
+              ['objects', 'parts', 'reserved'],
             ]);
             expect(await backend.read('b'), threeChunks);
             expect(
@@ -1344,7 +1345,7 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['objects', 'reserved'],
-          ['objects', 'parts'],
+          ['objects', 'parts', 'reserved'],
         ]);
         expect(await storedKeys(), isEmpty);
       });

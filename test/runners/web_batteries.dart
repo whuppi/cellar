@@ -506,8 +506,8 @@ void runWebBatteries() {
   runSameKeyBattery(
     'EncryptedBackend over IndexedDbBackend',
     () => idbSameKeyStack(encrypted: true),
-    serialisesStreams: true,
-    holdsStreamEnd: true,
+    serialisesStreams: false,
+    holdsStreamEnd: false,
     holdsRangeRead: true,
     encrypts: true,
   );
