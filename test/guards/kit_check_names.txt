@@ -158,3 +158,13 @@ SameKeyConformance	deletes while a write is filling a prefix delete that complet
 IdentityConformance	no etag repeats for two states of a key over a generated run of writes, metadata changes, moves and deletes
 IdentityConformance	a move gives the destination an etag no state of its key had
 IdentityConformance	an etag is compared for equality: its own copy meets its condition, and the text with one character changed does not
+ObjectEncryptorConformance	headerSize and chunkMacSize are above 0
+ObjectEncryptorConformance	encryptBytes frames an empty plaintext as a header and one final chunk that holds only its MAC
+ObjectEncryptorConformance	encryptBytes makes a ciphertext whose length tells the plaintext size, and gives the plaintext back
+ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when it was cut to its header
+ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when it was cut at a chunk edge
+ObjectEncryptorConformance	encryptStream frames an empty plaintext as a header and one final chunk that holds only its MAC
+ObjectEncryptorConformance	encryptStream makes a ciphertext whose length tells the plaintext size, and gives the plaintext back
+ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when it was cut to its header
+ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when it was cut at a chunk edge
+ObjectEncryptorConformance	bytes that are no header are not taken for one

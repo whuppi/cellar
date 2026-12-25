@@ -14,6 +14,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
+import '../../tool/compat/api_2/encryptor.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/gate_refusal_matcher.dart';
@@ -67,25 +68,11 @@ final class _RefillsItsBuffer extends ForwardingBackend {
   }
 }
 
-/// A store in which [_replace] lands right after the first head of [_key]: the
-/// object is replaced between a read's head and its body.
-final class _ReplacedAfterHead extends ForwardingBackend {
-  _ReplacedAfterHead(super.inner, this._key, this._replace);
-
-  final String _key;
-  final Future<void> Function() _replace;
-  bool _replaced = false;
-
-  @override
-  Future<ObjectInfo?> head(String key) async {
-    final info = await inner.head(key);
-    if (key == _key && !_replaced) {
-      _replaced = true;
-      await _replace();
-    }
-    return info;
-  }
-}
+/// The bytes that [digits] spell in base 16.
+Uint8List _hex(String digits) => Uint8List.fromList([
+  for (var i = 0; i < digits.length; i += 2)
+    int.parse(digits.substring(i, i + 2), radix: 16),
+]);
 
 /// The bytes 0, 1, 2 ... of [length].
 Uint8List seqBytes(int length) =>
@@ -99,6 +86,17 @@ Future<void> _cutToHeader(InMemoryBackend inner) async {
     Uint8List.sublistView(await inner.read('k'), 0, FakeEncryptor().headerSize),
     WriteOptions(metadata: stored.metadata),
   );
+}
+
+/// A [FakeEncryptor] that gives other sizes than its own.
+final class _Sizes extends FakeEncryptor {
+  _Sizes({this.headerSize = 32, this.chunkMacSize = 4});
+
+  @override
+  final int headerSize;
+
+  @override
+  final int chunkMacSize;
 }
 
 /// A [FakeEncryptor] of 4-byte chunks that writes an empty object as one empty
@@ -795,146 +793,131 @@ void runEncryptedBattery() {
   });
 
   group('a ciphertext cut to its header, and an empty object', () {
-    for (final framesEmpty in [true, false]) {
-      final kind = framesEmpty
-          ? 'an encryptor that frames an empty object'
-          : 'an encryptor that does not frame an empty object';
-      late InMemoryBackend inner;
-      late EncryptedBackend enc;
+    late InMemoryBackend inner;
 
-      setUp(() {
-        inner = InMemoryBackend();
-        enc = EncryptedBackend(
-          inner: inner,
-          encryptor: _EmptyFraming(framesEmpty: framesEmpty),
-          keyResolver: const FixedKeyResolver('k'),
-        );
-      });
+    setUp(() => inner = InMemoryBackend());
 
-      final reads = <String, Future<Object?> Function()>{
-        'read': () => enc.read('k'),
-        'readStream': () => enc.readStream('k').toList(),
-        'readRange': () => enc.readRange('k', start: 0, length: 4),
-      };
+    EncryptedBackend over({required bool framesEmpty}) => EncryptedBackend(
+      inner: inner,
+      encryptor: _EmptyFraming(framesEmpty: framesEmpty),
+      keyResolver: const FixedKeyResolver('k'),
+    );
 
-      test('$kind: a streamed object cut to its header is corrupt for every '
-          'read, as for head', () async {
-        await enc.writeStream('k', Stream.value(seqBytes(12)));
-        await _cutToHeader(inner);
-        final corrupt = throwsA(isA<CorruptedObjectError>());
-        await expectLater(enc.head('k'), corrupt);
-        for (final MapEntry(key: name, value: read) in reads.entries) {
-          await expectLater(read(), corrupt, reason: name);
+    Map<String, Future<Object?> Function()> readsOf(EncryptedBackend enc) => {
+      'read': () => enc.read('k'),
+      'readStream': () => enc.readStream('k').toList(),
+      'readRange': () => enc.readRange('k', start: 0, length: 4),
+    };
+
+    final emptyWrites = <String, Future<void> Function(EncryptedBackend enc)>{
+      'write': (enc) => enc.write('k', Uint8List(0)),
+      'writeStream of no event': (enc) =>
+          enc.writeStream('k', const Stream.empty()),
+      'writeStream of an empty event': (enc) =>
+          enc.writeStream('k', Stream.value(const [])),
+    };
+
+    test('a streamed object cut to its header is corrupt for every read, as '
+        'for head', () async {
+      final enc = over(framesEmpty: true);
+      await enc.writeStream('k', Stream.value(seqBytes(12)));
+      await _cutToHeader(inner);
+      final corrupt = throwsA(isA<CorruptedObjectError>());
+      await expectLater(enc.head('k'), corrupt);
+      for (final MapEntry(key: name, value: read) in readsOf(enc).entries) {
+        await expectLater(read(), corrupt, reason: name);
+      }
+    });
+
+    test('a buffered object cut to its header fails every read', () async {
+      final enc = over(framesEmpty: true);
+      await enc.write('k', seqBytes(12));
+      await _cutToHeader(inner);
+      for (final MapEntry(key: name, value: read) in readsOf(enc).entries) {
+        await expectLater(read(), throwsA(isA<StorageError>()), reason: name);
+      }
+    });
+
+    for (final MapEntry(key: name, value: write) in emptyWrites.entries) {
+      test('$name of no bytes reads as empty', () async {
+        final enc = over(framesEmpty: true);
+        await write(enc);
+        expect((await enc.head('k'))!.size, 0);
+        for (final MapEntry(key: name, value: read) in readsOf(enc).entries) {
+          expect(await read(), isEmpty, reason: name);
         }
       });
 
       test(
-        '$kind: a buffered object cut to its header fails every read',
+        '$name of no bytes with an encryptor that writes a header alone is a '
+        'WriteError that names the contract, and stores nothing',
         () async {
-          await enc.write('k', seqBytes(12));
-          await _cutToHeader(inner);
-          for (final MapEntry(key: name, value: read) in reads.entries) {
-            await expectLater(
-              read(),
-              throwsA(isA<StorageError>()),
-              reason: name,
-            );
-          }
+          final enc = over(framesEmpty: false);
+          final refused = throwsA(
+            isA<WriteError>()
+                .having((e) => e.key, 'key', 'k')
+                .having(
+                  (e) => '${e.cause}',
+                  'cause',
+                  contains(
+                    'an empty plaintext is encrypted to a header and one final '
+                    'chunk that holds only its MAC',
+                  ),
+                ),
+          );
+          await expectLater(write(enc), refused);
+          expect(await inner.exists('k'), isFalse);
+          // An object already there stays, and the encryptor writes others.
+          await enc.write('k', seqBytes(5));
+          await expectLater(write(enc), refused);
+          expect(await enc.read('k'), seqBytes(5));
         },
       );
-
-      test('$kind: an object of no bytes reads as empty, written whole or as a '
-          'stream', () async {
-        final writes = <String, Future<void> Function()>{
-          'write': () => enc.write('k', Uint8List(0)),
-          'writeStream of no event': () =>
-              enc.writeStream('k', const Stream.empty()),
-          'writeStream of an empty event': () =>
-              enc.writeStream('k', Stream.value(const [])),
-        };
-        for (final MapEntry(key: name, value: write) in writes.entries) {
-          await write();
-          expect((await enc.head('k'))!.size, 0, reason: name);
-          expect(await enc.read('k'), isEmpty, reason: name);
-          expect(
-            (await enc.readStream('k').toList()).expand((piece) => piece),
-            isEmpty,
-            reason: name,
-          );
-          expect(
-            await enc.readRange('k', start: 0, length: 4),
-            isEmpty,
-            reason: name,
-          );
-        }
-      });
     }
-  });
 
-  group('two known limits of an encryptor that does not frame an empty object', () {
-    test(
-      'a read that an empty object overtakes says corrupt once, and the next '
-      'read is empty',
-      () async {
-        final raw = InMemoryBackend();
-        EncryptedBackend over(StorageBackend inner) => EncryptedBackend(
-          inner: inner,
-          encryptor: _EmptyFraming(framesEmpty: false),
-          keyResolver: const FixedKeyResolver('k'),
-        );
-        final writer = over(raw);
-        final reads = <String, Future<List<int>> Function(EncryptedBackend)>{
-          'read': (enc) => enc.read('k'),
-          'readStream': (enc) async => [
-            for (final piece in await enc.readStream('k').toList()) ...piece,
-          ],
-        };
-        for (final MapEntry(key: name, value: read) in reads.entries) {
-          await writer.write('k', seqBytes(12));
-          final racing = over(
-            _ReplacedAfterHead(raw, 'k', () => writer.write('k', Uint8List(0))),
-          );
-          await expectLater(
-            read(racing),
-            throwsA(isA<CorruptedObjectError>()),
-            reason: name,
-          );
-          expect(await read(racing), isEmpty, reason: name);
-        }
-      },
-    );
-
-    test('a 1.0.0 streamed write of no bytes that ended before its size was '
-        'stored reads as corrupt', () async {
-      // 1.0.0 stored a streamed object in two commits: the ciphertext with the
-      // name `encrypted` alone, then the metadata again with the size. A crash
-      // between the two leaves the first, and 1.0.0 read it as empty.
-      for (final framesEmpty in [true, false]) {
-        final inner = InMemoryBackend();
-        final encryptor = _EmptyFraming(framesEmpty: framesEmpty);
-        final sealed = BytesBuilder();
-        await encryptor
-            .encryptStream(const Stream.empty(), 'k')
-            .forEach(sealed.add);
-        await inner.write(
-          'k',
-          sealed.takeBytes(),
-          const WriteOptions(metadata: {'encrypted': 'true'}),
-        );
-        final enc = EncryptedBackend(
-          inner: inner,
-          encryptor: encryptor,
-          keyResolver: const FixedKeyResolver('k'),
-        );
-        if (framesEmpty) {
-          expect(await enc.read('k'), isEmpty);
-          expect((await enc.head('k'))!.size, 0);
-        } else {
-          final corrupt = throwsA(isA<CorruptedObjectError>());
-          await expectLater(enc.read('k'), corrupt);
-          await expectLater(enc.head('k'), corrupt);
-        }
+    test('an empty object with a final chunk that 1.0.0 stored, and could not '
+        'read, reads as empty', () async {
+      // The bytes and the metadata are what 1.0.0 wrote for `write` and for
+      // `writeStream` of no bytes, with the encryptor of the compat runs. Its
+      // reads threw a CorruptedFileError, and its head said 0.
+      await inner.write(
+        'k',
+        _hex(
+          '46414b45000000000000000040000000031425364758697a8b9cadbecfe0f102'
+          '00000728',
+        ),
+        const WriteOptions(
+          metadata: {'encrypted': 'true', 'originalSize': '0'},
+        ),
+      );
+      final enc = EncryptedBackend(
+        inner: inner,
+        encryptor: const TestObjectEncryptorV2(),
+        keyResolver: const FixedKeyResolver('key'),
+      );
+      expect((await enc.head('k'))!.size, 0);
+      expect((await listAll(enc, '')).single.size, 0);
+      for (final MapEntry(key: name, value: read) in readsOf(enc).entries) {
+        expect(await read(), isEmpty, reason: name);
       }
+      await enc.copy('k', 'copy');
+      expect(await enc.read('copy'), isEmpty);
+    });
+
+    test('an encryptor with a headerSize or a chunkMacSize of 0 is an '
+        'ArgumentError when the layer is built', () {
+      for (final (name, encryptor) in [
+        ('headerSize', _Sizes(headerSize: 0)),
+        ('chunkMacSize', _Sizes(chunkMacSize: 0)),
+      ]) {
+        expect(
+          () => EncryptedBackend(inner: inner, encryptor: encryptor),
+          throwsA(
+            isA<ArgumentError>().having((e) => e.name, 'name', contains(name)),
+          ),
+        );
+      }
+      EncryptedBackend(inner: inner, encryptor: _Sizes());
     });
   });
 

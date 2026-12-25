@@ -39,6 +39,10 @@ final class EncryptionHeader {
 /// This interface is the STREAM construction: a header with a nonce, then
 /// chunks with a counter and a MAC each.
 ///
+/// `ObjectEncryptorConformance` in `package:cellar/testing.dart` checks an
+/// implementation against this contract. Run it before the encryptor meets a
+/// store.
+///
 /// ## File format the implementation must produce
 ///
 /// ```
@@ -64,10 +68,11 @@ abstract interface class ObjectEncryptor {
   /// overhead against memory per chunk in flight.
   static const int defaultChunkSize = 256 * 1024;
 
-  /// Size of the file header in bytes.
+  /// Size of the file header in bytes, greater than 0.
   int get headerSize;
 
-  /// Size of per-chunk MAC in bytes (appended after each encrypted chunk).
+  /// Size of per-chunk MAC in bytes (appended after each encrypted chunk),
+  /// greater than 0.
   int get chunkMacSize;
 
   /// True streaming encrypt.
@@ -76,6 +81,10 @@ abstract interface class ObjectEncryptor {
   ///
   /// Never buffers more than one chunk in memory. Safe for arbitrarily
   /// large files (7GB model files, FLAC audio, video).
+  ///
+  /// An empty plaintext is encrypted to a header and one final chunk that holds
+  /// only its MAC. A ciphertext is never a header alone: `EncryptedBackend`
+  /// refuses to store one.
   ///
   /// [chunkSize] is the plaintext chunk size in bytes (default 256KB) that
   /// `EncryptedBackend` asks for. An implementation may choose its own: the
@@ -91,6 +100,9 @@ abstract interface class ObjectEncryptor {
   ///
   /// Internally wraps [plaintext] as a single-element stream and collects
   /// the result. For large files, use [encryptStream] directly.
+  ///
+  /// An empty plaintext is encrypted to a header and one final chunk that holds
+  /// only its MAC, as in [encryptStream].
   Future<Uint8List> encryptBytes(
     Uint8List plaintext,
     Object key, {

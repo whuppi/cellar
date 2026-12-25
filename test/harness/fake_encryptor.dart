@@ -212,31 +212,29 @@ class FakeEncryptor implements ObjectEncryptor {
 
   @override
   Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) async {
+    if (ciphertext.length < headerSize) {
+      throw const InvalidHeaderError('(unknown)', cause: 'short header');
+    }
     final header = _parse(Uint8List.sublistView(ciphertext, 0, headerSize));
+    final unit = header.chunkSize + chunkMacSize;
     final out = BytesBuilder();
     var offset = headerSize;
-    for (var i = 0; i < header.chunkCount; i++) {
-      final remaining = header.originalSize - i * header.chunkSize;
-      final chunkLen = remaining < header.chunkSize
-          ? remaining
-          : header.chunkSize;
-      if (offset + chunkLen + chunkMacSize > ciphertext.length) {
-        throw ChunkVerificationError('(unknown)', i);
-      }
-      final chunkWithMac = Uint8List.sublistView(
-        ciphertext,
-        offset,
-        offset + chunkLen + chunkMacSize,
+    // The end of the bytes says which chunk is the last. A header alone gives
+    // an empty last chunk, which has no MAC and fails.
+    for (var i = 0; ; i++) {
+      final isLast = offset + unit >= ciphertext.length;
+      final end = isLast ? ciphertext.length : offset + unit;
+      out.add(
+        await decryptChunk(
+          Uint8List.sublistView(ciphertext, offset, end),
+          key,
+          header.nonce,
+          i,
+          isFinalChunk: isLast,
+        ),
       );
-      final plain = await decryptChunk(
-        chunkWithMac,
-        key,
-        header.nonce,
-        i,
-        isFinalChunk: i == header.chunkCount - 1,
-      );
-      out.add(plain);
-      offset += chunkLen + chunkMacSize;
+      offset = end;
+      if (isLast) break;
     }
     return out.takeBytes();
   }

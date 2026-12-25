@@ -70,51 +70,61 @@ final class StreamCipher {
       }
       // onProgress is deliberately absent: the counting stream above
       // already reports it in plaintext space.
-      WriteOptions stored({required bool empty}) => WriteOptions(
-        contentType: options.contentType,
-        metadata: {
-          ...options.metadata,
-          ..._seen.ownNames({
-            metaEncrypted: 'true',
-            if (empty) metaOriginalSize: '0',
-            if (chunkSize > 0) metaEncryptionChunkSize: chunkSize.toString(),
-          }),
-        },
-        ifAbsent: options.ifAbsent,
-        ifMatch: options.ifMatch,
-        agedFrom: options.agedFrom,
-      );
-
-      // An encryptor may write an empty plaintext as its header alone, which
-      // looks like a ciphertext that was cut unless its size is named. That is
-      // known only when the stream ends, and a wait for it here would keep the
-      // store's own failure from a caller whose source stalls. So the stream
-      // fails at that point, before the store commits, and the header is
-      // written with the size: still one commit.
-      var endsAtHeader = false;
+      WriteError? unframed;
       try {
         await _inner.writeStream(
           key,
           _replayed(
             first,
             encrypted,
+            // Before the store commits, so nothing is stored.
             atEnd: (bytes) {
-              if (bytes > _encryptor.headerSize || plainBytes > 0) return;
-              endsAtHeader = true;
-              throw const _EndsAtHeader();
+              try {
+                refuseUnframed(key, bytes);
+              } on WriteError catch (error, stack) {
+                unframed = error;
+                Error.throwWithStackTrace(error, stack);
+              }
             },
           ),
-          stored(empty: false),
+          WriteOptions(
+            contentType: options.contentType,
+            metadata: {
+              ...options.metadata,
+              ..._seen.ownNames({
+                metaEncrypted: 'true',
+                if (chunkSize > 0)
+                  metaEncryptionChunkSize: chunkSize.toString(),
+              }),
+            },
+            ifAbsent: options.ifAbsent,
+            ifMatch: options.ifMatch,
+            agedFrom: options.agedFrom,
+          ),
         );
       } on Object catch (error, stack) {
-        if (!endsAtHeader) Error.throwWithStackTrace(error, stack);
-        await _inner.write(key, first, stored(empty: true));
+        // A store may report what the stream threw as an error of its own.
+        Error.throwWithStackTrace(unframed ?? error, stack);
       }
     } finally {
       // However the inner write ended, the encrypted stream, and through it
       // the caller's, is not left open.
       await encrypted.cancel();
     }
+  }
+
+  /// Refuses a ciphertext of [length] bytes that holds no whole final chunk: the
+  /// encryptor broke its contract, and the object would read as one that was
+  /// cut.
+  void refuseUnframed(String key, int length) {
+    if (length >= _encryptor.headerSize + _encryptor.chunkMacSize) return;
+    throw WriteError(
+      key,
+      cause:
+          'the encryptor made a ciphertext of $length bytes with no final '
+          'chunk: an empty plaintext is encrypted to a header and one final '
+          'chunk that holds only its MAC (ObjectEncryptor.encryptStream)',
+    );
   }
 
   /// The bytes of [encrypted] up to and including its header, which may come
@@ -263,9 +273,4 @@ final class StreamCipher {
     }
     return encKey;
   }
-}
-
-/// The encryptor wrote an empty plaintext as its header alone.
-final class _EndsAtHeader implements Exception {
-  const _EndsAtHeader();
 }
