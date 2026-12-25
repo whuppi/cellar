@@ -101,10 +101,11 @@ final class VolumeHostStore {
 
     final settled = Completer<void>();
     final removed = Completer<void>();
-    // Only an answer the browser gave is waited for by dispose: a removal
-    // queued behind a holder is not, and it is retried by the next sweep.
-    final answerGiven = Completer<void>();
-    released.add(answerGiven.future);
+    // Completes when the handler that takes the tombstone off has run to its
+    // end, so a settled backend has no tombstone left to remove. A removal the
+    // browser has not answered stays tracked until it answers.
+    final handled = Completer<void>();
+    released.add(handled.future);
     Timer? bound;
     void settle() {
       if (!settled.isCompleted) settled.complete();
@@ -117,12 +118,12 @@ final class VolumeHostStore {
     void answered() {
       bound?.cancel();
       _removals.remove(name);
-      if (!answerGiven.isCompleted) answerGiven.complete();
     }
 
     void giveUp() {
       settle();
       finishRemoved();
+      if (!handled.isCompleted) handled.complete();
     }
 
     Future<void> send() async {
@@ -155,6 +156,7 @@ final class VolumeHostStore {
           _forget(name).whenComplete(() {
             settle();
             finishRemoved();
+            if (!handled.isCompleted) handled.complete();
           }),
         );
       }.toJS;
