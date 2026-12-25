@@ -65,6 +65,7 @@ StorageBackendConformance	readRange reads from the start
 StorageBackendConformance	readRange reads a mid-object slice crossing a chunk boundary
 StorageBackendConformance	readRange reads the tail
 StorageBackendConformance	readRange an over-length read clamps to the available bytes
+StorageBackendConformance	readRange a start at or past the end answers no bytes
 StorageBackendConformance	materialize a missing key throws ObjectNotFoundError
 StorageBackendConformance	materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key
 StorageBackendConformance	a key is never both an object and a folder of objects write refuses a key below an object, naming both
