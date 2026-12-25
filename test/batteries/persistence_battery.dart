@@ -376,6 +376,58 @@ void runPersistenceBattery() {
       expect(notices, isEmpty);
     });
 
+    test('one that answers at once is told before open returns', () async {
+      final notices = <String>[];
+      final cellar = Cellar.withBackends(
+        {'one': _PlacedBackend(_FakePermission(StoragePersistence.bestEffort))},
+        defaultBucket: 'one',
+        onNotice: notices.add,
+      );
+      await cellar.open();
+      expect(notices, hasLength(1));
+      await cellar.dispose();
+      expect(notices, hasLength(1));
+    });
+
+    test('an answer that comes while the open waits ends the wait and is told '
+        'before open returns', () async {
+      final permission = _SlowPermission();
+      final notices = <String>[];
+      final cellar = Cellar.withBackends(
+        {'one': _PlacedBackend(permission)},
+        defaultBucket: 'one',
+        onNotice: notices.add,
+      );
+      addTearDown(cellar.dispose);
+      final opening = cellar.open();
+      await eventLoopTurn();
+      permission.answers.complete();
+      await opening;
+      expect(notices, hasLength(1));
+    });
+
+    test('an answer that comes during the dispose is told, and a dispose ends '
+        'the wait of the open', () async {
+      final permission = _SlowPermission();
+      final notices = <String>[];
+      final cellar = Cellar.withBackends(
+        {'one': _PlacedBackend(permission)},
+        defaultBucket: 'one',
+        onNotice: notices.add,
+      );
+      final opening = cellar.open();
+      while (permission.states == 0) {
+        await eventLoopTurn();
+      }
+      final waited = Stopwatch()..start();
+      final disposing = cellar.dispose();
+      permission.answers.complete();
+      await opening;
+      await disposing;
+      expect(waited.elapsed, lessThan(const Duration(milliseconds: 900)));
+      expect(notices, hasLength(1));
+    });
+
     test('one that answers later still tells it, once', () async {
       final permission = _SlowPermission();
       final told = Completer<String>();
