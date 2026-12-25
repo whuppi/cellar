@@ -43,7 +43,7 @@ IndexedDbBackend indexedDbBackendWithSeams({
 );
 
 /// Native stub for the web-only IndexedDB backend — constructor throws.
-class IndexedDbBackend
+final class IndexedDbBackend
     with DisposeGuard
     implements
         StorageBackend,

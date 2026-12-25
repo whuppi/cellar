@@ -56,7 +56,7 @@ import 'package:meta/meta.dart';
 /// the object records, which no object operation reads, so no listing, count
 /// or lifecycle pass sees a volume. A delete never waits for the engine:
 /// see [sweep].
-class IndexedDbBackend
+final class IndexedDbBackend
     with DisposeGuard
     implements
         StorageBackend,
