@@ -45,25 +45,22 @@ final class StoreHost implements OldObjectsHost {
   /// forbids a change.
   @override
   Future<bool> mayDrain() async =>
-      await _connection.mayChangeOrNull(
-        failed: (failure) => _transactions.writeFailed('', failure),
-      ) !=
-      null;
+      await _connection.mayChangeOrNull('') != null;
 
   /// The connection count now, once the connection is open: a write notes it
   /// before its first part.
   @override
   Future<int> noteConnection(String key) async {
-    await _connection.open(
-      (failure) => _transactions.writeFailed(key, failure),
-    );
+    await _connection.open(key);
     return _connection.connections;
   }
 
-  /// Runs [proceed] inside a commit's transaction. A commit on a connection
-  /// other than the one [noted] names first counts the parts of [generation]:
-  /// the store may have been deleted under the write, so fewer than [partCount]
-  /// fails the transaction and no record names parts that are gone.
+  /// Runs [proceed] inside a commit's transaction once that transaction has
+  /// counted the parts of [generation]: fewer than [partCount] fails it, so no
+  /// record names parts that are gone. A lock alone is no proof, since a
+  /// browser may take it from a page that it stops. [noted] is the connection
+  /// count at the first part and only chooses the error's words. The
+  /// transaction holds the parts store.
   @override
   void partsKept(
     OldTx tx,
@@ -73,10 +70,6 @@ final class StoreHost implements OldObjectsHost {
     int noted,
     void Function() proceed,
   ) {
-    if (noted == _connection.connections) {
-      proceed();
-      return;
-    }
     tx.read(
       tx
           .store(indexedDbPartsStore)
@@ -86,7 +79,10 @@ final class StoreHost implements OldObjectsHost {
           tx.fail(
             WriteError(
               key,
-              cause: 'the store was deleted while the object was written',
+              cause: noted == _connection.connections
+                  ? 'the parts of the object were removed before it was '
+                        'committed'
+                  : 'the store was deleted while the object was written',
             ),
           );
           return;
@@ -97,7 +93,7 @@ final class StoreHost implements OldObjectsHost {
   }
 
   @override
-  Future<web.IDBDatabase> rungDatabase(String key) => _connection.toRead(key);
+  Future<web.IDBDatabase> rungDatabase(String key) => _connection.open(key);
 
   @override
   Future<T> rungWrite<T>(
@@ -169,7 +165,7 @@ final class StoreHost implements OldObjectsHost {
     int partCount,
     void Function(int length) onPart,
   ) async {
-    final db = await _connection.toRead(key);
+    final db = await _connection.open(key);
     final crc = Crc32();
     var size = 0;
     for (var i = 0; i < partCount; i++) {
@@ -180,10 +176,14 @@ final class StoreHost implements OldObjectsHost {
         indexedDbPartsStore.toJS,
         'readonly',
       ).objectStore(indexedDbPartsStore);
-      final reply = await readRequest(
-        store.get(<JSAny>[key.toJS, token.toJS, i.toJS].toJS),
-        key,
-      );
+      final id = <JSAny>[key.toJS, token.toJS, i.toJS].toJS;
+      final reply = await readRequest(store.get(id), key);
+      if (reply == null) {
+        final count = await readRequest(store.count(id), key);
+        if ((count! as JSNumber).toDartInt > 0) {
+          throw ReadError(key, cause: noValueCause);
+        }
+      }
       final part = PartBody.stored(reply);
       if (part == null) {
         throw CorruptedObjectError(

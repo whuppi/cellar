@@ -1028,7 +1028,11 @@ void runIndexedDbCommitBattery() {
           );
           await expectLater(
             _orHang(fresh.exists('k'), 'open'),
-            throwsA(isA<ReadError>()),
+            throwsA(
+              isA<StoreOpenError>()
+                  .having((e) => e.key, 'key', 'k')
+                  .having((e) => e.causeName, 'causeName', 'ConstraintError'),
+            ),
           );
         },
         timeout: patience,
@@ -1044,7 +1048,7 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['parts'],
-          ['objects', 'reserved'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
 
@@ -1201,7 +1205,7 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['parts'],
-          ['objects', 'reserved'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
 
@@ -1246,7 +1250,7 @@ void runIndexedDbCommitBattery() {
             final writes = opened.where((t) => t.mode == 'readwrite').toList();
             expect(writes.map((t) => t.stores), [
               ['parts'],
-              ['objects', 'reserved'],
+              ['objects', 'parts', 'reserved'],
               ['objects', 'parts', 'reserved'],
             ]);
             expect(await backend.read('b'), threeChunks);
@@ -1370,7 +1374,7 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['parts'],
-          ['objects', 'reserved'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
 

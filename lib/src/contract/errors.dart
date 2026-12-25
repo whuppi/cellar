@@ -217,7 +217,7 @@ final class WriteError extends StorageError {
       'WriteError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
-/// A write failed because the store has no room left for it.
+/// A write failed, or the store could not open, because it has no room left.
 ///
 /// The write did not happen: the object holds what it held before, or does
 /// not exist. Free space, or tell the user, then write again. A store may
@@ -259,20 +259,32 @@ final class ReadError extends StorageError {
 ///
 /// The store itself refused to open: the system or the page gave an error
 /// with its own name and message before any object could be read. No object was
-/// read or written. [causeName] and [causeMessage] hold the system's own
-/// words, when it gave them. For a database that opens and lacks a part cellar
+/// read or written. A store that cannot open because the disk is full, or its
+/// quota is used up, is a [StorageFullError] instead. [causeName] and
+/// [causeMessage] hold the system's own words, when it gave them. For a database that opens and lacks a part cellar
 /// needs, [causeName] is null and [causeMessage] says what is missing.
 final class StoreOpenError extends StorageError {
-  /// [key] names the store when one is named; [causeName] and [causeMessage]
-  /// are the system's own words for the failure, when it gave them.
-  const StoreOpenError({super.key, this.causeName, this.causeMessage})
-    : super('Store could not be opened');
+  /// [key] is the key or prefix of the call that needed the store, or the name
+  /// of a bucket whose folder could not be found; [causeName] and
+  /// [causeMessage] are the system's own words for the failure, when it gave
+  /// them, and [cause] the failure underneath.
+  const StoreOpenError({
+    super.key,
+    this.causeName,
+    this.causeMessage,
+    this.cause,
+  }) : super('Store could not be opened');
 
   /// The name the system gave the failure, or null when it gave none.
   final String? causeName;
 
   /// The message the system gave the failure, or null when it gave none.
   final String? causeMessage;
+
+  /// The underlying failure, as `ReadError.cause` holds it, or null when
+  /// nothing of the system's lies underneath. On the filesystem backend it is a
+  /// `FileSystemException`.
+  final Object? cause;
 
   @override
   String toString() =>

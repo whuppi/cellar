@@ -19,7 +19,7 @@ Future<web.IDBDatabase?> _openExistingDatabase(String name, String key) async {
   try {
     request = indexedDb.open(name);
   } catch (error) {
-    return Future<web.IDBDatabase?>.error(IdbConnection.openFailure(error));
+    return Future<web.IDBDatabase?>.error(mapOpenFailure(key, error));
   }
   var missing = false;
   request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
@@ -27,22 +27,20 @@ Future<web.IDBDatabase?> _openExistingDatabase(String name, String key) async {
     missing = true;
     request.transaction?.abort();
   }).toJS;
-  request.onsuccess = guarded(
-    completer,
-    (f) => StoreOpenError(causeMessage: '$f'),
-    (web.Event event) {
-      final db = request.result as web.IDBDatabase;
-      connectionOpened(name, db, onVersionChange: () {});
-      completer.complete(db);
-    },
-  ).toJS;
+  request.onsuccess = guarded(completer, (f) => mapOpenFailure(key, f), (
+    web.Event event,
+  ) {
+    final db = request.result as web.IDBDatabase;
+    connectionOpened(name, db, onVersionChange: () {});
+    completer.complete(db);
+  }).toJS;
   request.onerror = ((web.Event event) {
     if (missing) {
       if (!completer.isCompleted) completer.complete(null);
       return;
     }
     if (!completer.isCompleted) {
-      completer.completeError(IdbConnection.openFailure(request.error));
+      completer.completeError(mapOpenFailure(key, request.error));
     }
   }).toJS;
   return completer.future;

@@ -145,20 +145,17 @@ class IndexedDbStore
   late final ObjectWrites _writes;
   late final VolumeRegistry _registry;
 
-  /// The yes to change this bucket's store, or its mark's refusal.
-  Future<MayChange> mayChange(StorageError Function(Object? failure) failed) =>
-      _connection.mayChange(failed: failed);
+  /// The yes to change this bucket's store for a call on [key], or its mark's
+  /// refusal.
+  Future<MayChange> mayChange(String key) => _connection.mayChange(key);
 
   /// [mayChange] for background work: null, in silence, when the mark forbids.
-  Future<MayChange?> mayChangeOrNull(
-    StorageError Function(Object? failure) failed,
-  ) => _connection.mayChangeOrNull(failed: failed);
+  Future<MayChange?> mayChangeOrNull(String key) =>
+      _connection.mayChangeOrNull(key);
 
   /// The yes to change one volume database of this bucket.
-  Future<MayChange> mayChangeOfVolume(
-    web.IDBDatabase volume,
-    StorageError Function(Object? failure) failed,
-  ) => _connection.mayChangeOfVolume(volume, failed: failed);
+  Future<MayChange> mayChangeOfVolume(web.IDBDatabase volume, String key) =>
+      _connection.mayChangeOfVolume(volume, key);
 
   /// The bucket's database name — the stem every volume this bucket owns is
   /// named from.
@@ -193,7 +190,7 @@ class IndexedDbStore
 
   /// Asks once whether the store holds objects an older layout still holds,
   /// and starts serving and draining them when it does.
-  Future<void> ensureOlder() => _older.ensure();
+  Future<void> ensureOlder() => _older.ensure('');
 
   /// Whether an older layout still holds objects, for the tests of the rung.
   bool get holdsOlderObjects => _older.engine != null;

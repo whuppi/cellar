@@ -30,9 +30,10 @@ abstract interface class OldObjectsHost {
   /// its first part.
   Future<int> noteConnection(String key);
 
-  /// Runs [proceed] inside a commit's transaction, counting the parts of
-  /// [generation] first when the store was reopened since [noted]; fewer than
-  /// [partCount] fails the transaction.
+  /// Runs [proceed] inside a commit's transaction, which holds the parts
+  /// store, after counting the parts of [generation] there; fewer than
+  /// [partCount] fails the transaction. [noted] is what [noteConnection]
+  /// answered.
   void partsKept(
     OldTx tx,
     String key,

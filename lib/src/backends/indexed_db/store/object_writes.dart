@@ -61,7 +61,7 @@ final class ObjectWrites {
     _connection.checkNotDisposed();
     checkConditionsExclusive(options);
     refuseEncryptionAsked(key, options, 'IndexedDbBackend');
-    await _older.ensure();
+    await _older.ensure(key);
     await _writeStream(key, byteStream, options);
   }
 
@@ -179,7 +179,11 @@ final class ObjectWrites {
     var overOld = false;
     final rung = _older.engine;
     await _transactions.write(
-      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      [
+        indexedDbObjectsStore,
+        indexedDbPartsStore,
+        if (rung != null) ...rung.spaces,
+      ],
       key,
       (tx) => _host.partsKept(tx, key, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);

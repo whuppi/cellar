@@ -1156,6 +1156,10 @@ the origin (`lib/src/backends/indexed_db/browser/web_locks_coordination.dart`):
   it reads its parts; and the sweep takes a generation exclusive with
   `ifAvailable` to delete parts no record names. A generation any reader or
   writer holds is left alone, and its parts go when a later sweep finds it free.
+  A commit does not trust the lock alone. The commit of a write, a copy or a
+  move counts the parts of its new generation in its own transaction. When
+  there are fewer than the record says, it fails with `WriteError` and changes
+  nothing (`partsKept`). Held by `test/platform/web/indexed_db_commit_proof_battery.dart`.
 - `cellar h <db> <instance>`, the handle lock. A backend object holds it
   exclusively from before its first materialized file is made until its last
   handle is released, so a sweep that is granted it knows the instance is gone.
@@ -1696,19 +1700,32 @@ bytes it returns are those of the object it opened, even when the key changes
 meanwhile. A read whose record has gone when it takes the lease fails with
 `ObjectNotFoundError`, and the caller looks the key up again.
 
+**Who waits.** A change never waits for a reader, except a metadata change and a
+move of an old source, which wait up to 30 seconds. A read of an old object
+waits while another instance moves that object, and a read that arrives while
+such a change waits is served after it. The wait of a read has no limit: it
+ends when the other instance has moved the object, has failed to, or is gone.
+Giving that wait the same 30 seconds is open work after the release tag.
+
 **The count rule.** A `get` that answers nothing for a row is believed only
 when a `count` of the same key, in the same transaction, answers 0. A count of
 1 asks for the row once more. If that answers nothing as well, the transaction
 fails with `ReadError` and changes nothing (`rowIn` in
-`format/from_1/indexed_db_from_1_rows.dart`).
+`format/from_1/indexed_db_from_1_rows.dart`). A part of a current object that
+answers no value is counted in the same way: a count of 1 is a `ReadError`, and
+a count of 0 is a missing part. A value that is neither bytes nor a Blob is a
+`CorruptedObjectError`. Held by
+`test/platform/web/indexed_db_no_value_battery.dart`.
 
 **The drain.** At the first operation that needs old objects, the engine drains
 each reader's objects, 64 at a time. A move that finds an object's lease held by
-another holder passes that object by. It is not counted, and the next open tries
-it. Any other object that is still old after its try is counted: a record that
+another holder passes that object by, counts it apart as held, and leaves it to
+that holder or to the next open. Any other object that is still old after its try
+is counted as not moved: a record that
 changed under the move, a move that failed, and the object that met a full
 store with every object after it. The drain ends with one notice,
-`this store held objects in an older layout; N were moved; M could not be moved`.
+`this store held objects in an older layout; N were moved; M could not be moved`,
+and the number held, when there are any.
 Separately, it says once for each record in a shape it cannot read, and leaves
 that record as it is.
 
@@ -2141,7 +2158,7 @@ version (`indexedDbSchemaVersion`).
 
 A failure that can happen at run time is a subtype of `StorageError`, an `abstract final` class that implements `Exception`, and is meant to be caught. A programmer's mistake is an `ArgumentError`, a `StateError` or another real `Error`, thrown before anything is changed and outside `StorageError`. The names stay `…Error` for both.
 
-The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its `StorageFullError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the browser's own name and message, and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
+The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its `StorageFullError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the system's or the browser's own name and message (a store that cannot open for lack of room is a `StorageFullError`), and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
 
 `CapabilityMissingError`, `ArgumentError` and `StateError` are mistakes of the calling code and are not caught: `on StorageError` does not catch them, and a caller who may meet a missing capability reads `capabilities` first. Because `CapabilityMissingError` is outside the family, a layer that turns a record's key back into the caller's key handles it beside `StorageError` (`rekeyedCapability`), so it names the key the caller used too.
 
