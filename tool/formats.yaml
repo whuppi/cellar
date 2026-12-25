@@ -243,6 +243,8 @@ formats:
 
 # Refusal sites outside the owners: the error class and its rekey.
 refusals:
+  - file: lib/src/format/mark_law.dart
+    reads: the one shape of a writer or reader gate refusal, for every owner's mark
   - file: lib/src/rules/error_rekeying.dart
     reads: rekeys an IncompatibleStoreError
   - file: lib/src/contract/errors.dart

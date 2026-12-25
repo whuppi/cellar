@@ -16,7 +16,8 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:test/test.dart';
-import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show mayChangeForTesting;
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show mayChangeForTesting;
 
 import '../../harness/host_win32_calls.dart';
 import '../../harness/temp_dir.dart';

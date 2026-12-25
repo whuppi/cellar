@@ -24,26 +24,20 @@ void registerFileSystemLaterBuildTests() {
     });
     tearDown(() async => root.delete(recursive: true));
 
-    test(
-      '.cellar/later/x survives an open, a sweep and a write, and is in no '
-      'listing',
-      () async {
-        await Directory('$bucket/.cellar/later').create(recursive: true);
-        final injected = _bytes('later');
-        await File('$bucket/.cellar/later/x').writeAsBytes(injected);
+    test('.cellar/later/x survives an open, a sweep and a write, and is in no '
+        'listing', () async {
+      await Directory('$bucket/.cellar/later').create(recursive: true);
+      final injected = _bytes('later');
+      await File('$bucket/.cellar/later/x').writeAsBytes(injected);
 
-        final backend = FileSystemBackend(bucket);
-        addTearDown(backend.dispose);
-        await backend.write('a', _bytes('one'));
-        await backend.sweep();
+      final backend = FileSystemBackend(bucket);
+      addTearDown(backend.dispose);
+      await backend.write('a', _bytes('one'));
+      await backend.sweep();
 
-        expect(
-          await File('$bucket/.cellar/later/x').readAsBytes(),
-          injected,
-        );
-        final keys = await backend.walk('').map((entry) => entry.key).toList();
-        expect(keys, ['a']);
-      },
-    );
+      expect(await File('$bucket/.cellar/later/x').readAsBytes(), injected);
+      final keys = await backend.walk('').map((entry) => entry.key).toList();
+      expect(keys, ['a']);
+    });
   });
 }

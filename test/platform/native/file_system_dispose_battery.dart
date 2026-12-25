@@ -37,7 +37,9 @@ void registerFileSystemDisposeTests() {
         var disposed = false;
         final dispose = backend.dispose().then((_) => disposed = true);
 
-        await pumpEventQueue();
+        for (var i = 0; i < 100; i++) {
+          await Future<void>.microtask(() {});
+        }
         expect(disposed, isFalse, reason: 'dispose returned under a write');
 
         source.add([1, 2, 3]);
@@ -45,41 +47,44 @@ void registerFileSystemDisposeTests() {
         await write;
         await dispose;
         expect(disposed, isTrue);
-        expect(File('$bucket/a').readAsBytesSync(), Uint8List.fromList([1, 2, 3]));
-      },
-    );
-
-    test(
-      'past its bound, dispose completes and keeps the owner file; the held '
-      'write then commits nothing',
-      () async {
-        final backend = fileSystemBackendWithSeams(
-          bucket,
-          ownerId: _ownerId,
-          disposeWait: const Duration(milliseconds: 200),
-        );
-        await backend.write('x', Uint8List.fromList([9]));
-        final filling = Completer<void>();
-        final source = StreamController<List<int>>(
-          onListen: () => filling.complete(),
-        );
-        final write = backend.writeStream('a', source.stream);
-        await filling.future;
-        final writeOutcome = write.then<Object?>((_) => null, onError: (Object error) => error);
-
-        await backend.dispose();
         expect(
-          File('$bucket/.cellar/owners/$_ownerId').existsSync(),
-          isTrue,
-          reason: 'the owner file is left for the sweep past the bound',
+          File('$bucket/a').readAsBytesSync(),
+          Uint8List.fromList([1, 2, 3]),
         );
-
-        source.add([1, 2, 3]);
-        await source.close();
-        expect(await writeOutcome, isNotNull, reason: 'the write must fail');
-        expect(File('$bucket/a').existsSync(), isFalse);
       },
     );
+
+    test('past its bound, dispose completes and keeps the owner file; the held '
+        'write then commits nothing', () async {
+      final backend = fileSystemBackendWithSeams(
+        bucket,
+        ownerId: _ownerId,
+        disposeWait: const Duration(milliseconds: 200),
+      );
+      await backend.write('x', Uint8List.fromList([9]));
+      final filling = Completer<void>();
+      final source = StreamController<List<int>>(
+        onListen: () => filling.complete(),
+      );
+      final write = backend.writeStream('a', source.stream);
+      await filling.future;
+      final writeOutcome = write.then<Object?>(
+        (_) => null,
+        onError: (Object error) => error,
+      );
+
+      await backend.dispose();
+      expect(
+        File('$bucket/.cellar/owners/$_ownerId').existsSync(),
+        isTrue,
+        reason: 'the owner file is left for the sweep past the bound',
+      );
+
+      source.add([1, 2, 3]);
+      await source.close();
+      expect(await writeOutcome, isNotNull, reason: 'the write must fail');
+      expect(File('$bucket/a').existsSync(), isFalse);
+    });
 
     test('a second dispose returns the first call\'s future', () async {
       final backend = fileSystemBackendWithSeams(bucket, ownerId: _ownerId);

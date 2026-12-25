@@ -9,7 +9,8 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FolderEntry, isGoneNow;
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/contract/durability.dart';
-import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show MayChange;
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show MayChange;
 
 /// The folders of keys on the disk, by the pieces of their names: found, made
 /// and walked.
@@ -77,7 +78,11 @@ final class NamesTree {
   /// The folder [pieces] makes under [dir], created where it is missing. Each
   /// folder created is flushed before anything is renamed into it, so its name
   /// is on the disk first.
-  Future<String> folderFor(MayChange change, String dir, List<String> pieces) async {
+  Future<String> folderFor(
+    MayChange change,
+    String dir,
+    List<String> pieces,
+  ) async {
     var current = dir;
     for (final piece in pieces) {
       final next = '$current/$piece';

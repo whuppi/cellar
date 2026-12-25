@@ -86,9 +86,6 @@ final class NamesUpgrade {
         'renames them. First error: ${rung.firstError}',
       );
     }
-    return renamed &&
-        kept.isEmpty &&
-        !rung.vanished &&
-        rung.firstError == null;
+    return renamed && kept.isEmpty && !rung.vanished && rung.firstError == null;
   }
 }

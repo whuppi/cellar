@@ -51,7 +51,8 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/format/names_tree.dart';
-import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show MayChange;
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show MayChange;
 import 'package:cellar/src/backends/file_system/format/plain_names.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FolderEntry, isGoneNow;
@@ -295,7 +296,8 @@ final class FileSystemNamesRung {
   /// Runs one rename of a phase. A failure that says the volume as a whole
   /// cannot change (no room, a read-only volume) stops the phases. Any other
   /// failure leaves this name plain, counts it, and the walk goes on.
-  Future<bool> _attempt(MayChange change, 
+  Future<bool> _attempt(
+    MayChange change,
     Future<void> Function() act, {
     bool gated = true,
   }) async {
@@ -325,7 +327,10 @@ final class FileSystemNamesRung {
     final pairs = await _pairsIn(dir, names);
     for (final MapEntry(key: name, value: sidecar) in pairs.entries) {
       final moved = await _attempt(change, () async {
-        await change.os.renameOverPlain('$dir/$sidecar', '$dir/$name$sidecarSuffix');
+        await change.os.renameOverPlain(
+          '$dir/$sidecar',
+          '$dir/$name$sidecarSuffix',
+        );
         _touched.add(dir);
       });
       if (!moved) {
@@ -543,7 +548,11 @@ final class FileSystemNamesRung {
   // Phase 4: a merged folder is removed once it is empty. One that still holds
   // a file that is not the store's (a stranger, a write temp) stays: no key
   // names it, so no listing enters it.
-  Future<void> _removeMergedPhase(MayChange change, String src, String dst) async {
+  Future<void> _removeMergedPhase(
+    MayChange change,
+    String src,
+    String dst,
+  ) async {
     for (final child in await _tree.children(src, dst)) {
       await _removeMergedPhase(change, child.src, child.dst);
       if (child.src == child.dst || (await _tree.list(child.src)).isNotEmpty) {
@@ -562,7 +571,8 @@ final class FileSystemNamesRung {
   /// A power cut can leave one file under both names when the rename crossed
   /// two folders, and a rename between two names of one file does nothing: the
   /// old name is then removed by itself.
-  Future<void> _moveFile(MayChange change, 
+  Future<void> _moveFile(
+    MayChange change,
     String src,
     String name,
     String dir,

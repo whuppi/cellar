@@ -142,9 +142,8 @@ final class VolumeFolders {
     }
     if (_context.baseDir.compareTo(other._context.baseDir) < 0) {
       return _underVolumeLock(
-        (change) => other._underVolumeLock(
-          (otherChange) => body(change, otherChange),
-        ),
+        (change) =>
+            other._underVolumeLock((otherChange) => body(change, otherChange)),
       );
     }
     return other._underVolumeLock(
@@ -544,10 +543,7 @@ final class VolumeFolders {
     // its name: a crash must not lose the folder the volume is moved into.
     await _flusher.chain(folder);
     try {
-      await change.os.renameFolder(
-        staging,
-        '$folder/.v${Owners.randomName()}',
-      );
+      await change.os.renameFolder(staging, '$folder/.v${Owners.randomName()}');
     } on FileSystemException catch (error, stack) {
       if (!await _context.os.folderExists(staging)) throw removed;
       Error.throwWithStackTrace(error, stack);
@@ -602,10 +598,7 @@ final class VolumeFolders {
           await dest._adopt(destChange, copy, destKey);
           await dest._clock.count(destChange);
           try {
-            trashed.add((
-              this,
-              await _trashIncarnation(change, key, crossing),
-            ));
+            trashed.add((this, await _trashIncarnation(change, key, crossing)));
             await _clock.count(change);
           } on VolumeInUseError catch (error, stack) {
             // The source cannot go from under an engine: take the committed

@@ -79,38 +79,32 @@ void registerFileSystemEpochTests() {
       },
     );
 
-    test(
-      'a head of a missing key throws, and does not answer null, when the '
-      'epoch was raised under a running instance',
-      () async {
-        final running = FileSystemBackend(bucket);
-        addTearDown(running.dispose);
-        await running.write('a', _bytes('one'));
+    test('a head of a missing key throws, and does not answer null, when the '
+        'epoch was raised under a running instance', () async {
+      final running = FileSystemBackend(bucket);
+      addTearDown(running.dispose);
+      await running.write('a', _bytes('one'));
 
-        await _addToMark(bucket, {'reader': 1});
-        await _raiseEpoch(bucket, 1);
+      await _addToMark(bucket, {'reader': 1});
+      await _raiseEpoch(bucket, 1);
 
-        await expectLater(
-          running.head('missing'),
-          throwsA(isA<IncompatibleStoreError>()),
-        );
-      },
-    );
+      await expectLater(
+        running.head('missing'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+    });
 
-    test(
-      'a commit writes the epoch it read back, unchanged',
-      () async {
-        final first = FileSystemBackend(bucket);
-        await first.write('a', _bytes('one'));
-        await first.dispose();
-        await _raiseEpoch(bucket, 5);
+    test('a commit writes the epoch it read back, unchanged', () async {
+      final first = FileSystemBackend(bucket);
+      await first.write('a', _bytes('one'));
+      await first.dispose();
+      await _raiseEpoch(bucket, 5);
 
-        final second = FileSystemBackend(bucket);
-        addTearDown(second.dispose);
-        await second.write('x', _bytes('two'));
+      final second = FileSystemBackend(bucket);
+      addTearDown(second.dispose);
+      await second.write('x', _bytes('two'));
 
-        expect(await _epochOf(bucket), 5);
-      },
-    );
+      expect(await _epochOf(bucket), 5);
+    });
   });
 }

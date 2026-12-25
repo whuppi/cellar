@@ -66,7 +66,37 @@ List<String> rawMutatorCalls() {
   return found;
 }
 
+/// The files under lib/ that name the file-system test token maker, outside
+/// the one file that makes it.
+List<String> testMakerUses() {
+  final found = <String>[];
+  for (final entity in Directory('lib').listSync(recursive: true)) {
+    if (entity is! File || !entity.path.endsWith('.dart')) continue;
+    final path = entity.path.replaceAll(r'\', '/');
+    if (path.endsWith('store/commit_gate.dart')) continue;
+    final lines = entity.readAsLinesSync();
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].contains('mayChangeForTesting')) {
+        found.add('$path:${i + 1}: ${lines[i].trimLeft()}');
+      }
+    }
+  }
+  found.sort();
+  return found;
+}
+
 void main() {
+  test('only commit_gate.dart names the file-system test token maker', () {
+    final found = testMakerUses();
+    expect(
+      found,
+      isEmpty,
+      reason:
+          'the test token maker is for tests of a single disk, and no lib '
+          'file may call it:\n${found.join('\n')}',
+    );
+  });
+
   test('the pattern tells a token-less call from a call on a token', () {
     expect(_rawMutator.hasMatch('await _context.os.deleteFile(path);'), isTrue);
     expect(_rawMutator.hasMatch('await os.renameOver(a, b);'), isTrue);

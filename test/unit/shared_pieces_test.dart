@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 
 void main() {
   test('rekeyed keeps readable on an IncompatibleStoreError', () {
-    const error = IncompatibleStoreError(
+    final error = IncompatibleStoreError(
       found: 3,
       opensOldest: 1,
       opensNewest: 2,

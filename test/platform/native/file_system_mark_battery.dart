@@ -56,65 +56,65 @@ void registerFileSystemMarkTests() {
       await root.delete(recursive: true);
     });
 
+    test('a mark that says writer 1 refuses every change, reads on, and '
+        'leaves the folder as it was', () async {
+      final first = FileSystemBackend(bucket);
+      await first.write('a', _bytes('one'));
+      await first.dispose();
+      await _addToMark(bucket, {'writer': 1});
+
+      final later = FileSystemBackend(bucket);
+      addTearDown(later.dispose);
+      expect(await later.read('a'), _bytes('one'));
+      final before = await _tree(bucket);
+
+      for (final change in <Future<Object?> Function()>[
+        () => later.write('b', _bytes('two')),
+        () => later.delete('a'),
+        () => later.clear(),
+      ]) {
+        await expectLater(
+          change(),
+          throwsA(
+            isA<IncompatibleStoreError>().having(
+              (error) => error.readable,
+              'readable',
+              isTrue,
+            ),
+          ),
+        );
+      }
+      expect(await _tree(bucket), before);
+    });
+
     test(
-      'a mark that says writer 1 refuses every change, reads on, and '
-      'leaves the folder as it was',
+      'a mark that says reader 1 refuses every call and changes nothing',
       () async {
         final first = FileSystemBackend(bucket);
         await first.write('a', _bytes('one'));
         await first.dispose();
-        await _addToMark(bucket, {'writer': 1});
+        await _addToMark(bucket, {'reader': 1});
 
         final later = FileSystemBackend(bucket);
         addTearDown(later.dispose);
-        expect(await later.read('a'), _bytes('one'));
         final before = await _tree(bucket);
-
-        for (final change in <Future<Object?> Function()>[
-          () => later.write('b', _bytes('two')),
-          () => later.delete('a'),
-          () => later.clear(),
-        ]) {
-          await expectLater(
-            change(),
-            throwsA(
-              isA<IncompatibleStoreError>().having(
-                (error) => error.readable,
-                'readable',
-                isTrue,
-              ),
+        await expectLater(
+          later.read('a'),
+          throwsA(
+            isA<IncompatibleStoreError>().having(
+              (error) => error.readable,
+              'readable',
+              isFalse,
             ),
-          );
-        }
+          ),
+        );
+        await expectLater(
+          later.write('b', _bytes('two')),
+          throwsA(isA<IncompatibleStoreError>()),
+        );
         expect(await _tree(bucket), before);
       },
     );
-
-    test('a mark that says reader 1 refuses every call and changes nothing', () async {
-      final first = FileSystemBackend(bucket);
-      await first.write('a', _bytes('one'));
-      await first.dispose();
-      await _addToMark(bucket, {'reader': 1});
-
-      final later = FileSystemBackend(bucket);
-      addTearDown(later.dispose);
-      final before = await _tree(bucket);
-      await expectLater(
-        later.read('a'),
-        throwsA(
-          isA<IncompatibleStoreError>().having(
-            (error) => error.readable,
-            'readable',
-            isFalse,
-          ),
-        ),
-      );
-      await expectLater(
-        later.write('b', _bytes('two')),
-        throwsA(isA<IncompatibleStoreError>()),
-      );
-      expect(await _tree(bucket), before);
-    });
 
     test(
       'a mark with an unknown field and a higher minor is kept byte for byte '
@@ -132,18 +132,21 @@ void registerFileSystemMarkTests() {
       },
     );
 
-    test('a clear leaves the mark as it was, unknown fields included', () async {
-      await Directory('$bucket/.cellar').create(recursive: true);
-      const injected = '{"v":2,"born":2,"minor":1,"future":"keep"}';
-      await File(_markPath(bucket)).writeAsString(injected);
+    test(
+      'a clear leaves the mark as it was, unknown fields included',
+      () async {
+        await Directory('$bucket/.cellar').create(recursive: true);
+        const injected = '{"v":2,"born":2,"minor":1,"future":"keep"}';
+        await File(_markPath(bucket)).writeAsString(injected);
 
-      final backend = FileSystemBackend(bucket);
-      addTearDown(backend.dispose);
-      await backend.write('a', _bytes('one'));
-      await backend.clear();
+        final backend = FileSystemBackend(bucket);
+        addTearDown(backend.dispose);
+        await backend.write('a', _bytes('one'));
+        await backend.clear();
 
-      expect(await File(_markPath(bucket)).readAsString(), injected);
-    });
+        expect(await File(_markPath(bucket)).readAsString(), injected);
+      },
+    );
 
     test('a new bucket with only a volume has the mark born at 2', () async {
       final backend = FileSystemBackend(bucket);
@@ -206,7 +209,9 @@ void registerFileSystemMarkTests() {
         final sidecar = File('$bucket/a.meta.json');
         final time = body.lastModifiedSync();
         final off = DateTime.fromMillisecondsSinceEpoch(
-          time.millisecondsSinceEpoch - time.millisecondsSinceEpoch % 1000 - 1000,
+          time.millisecondsSinceEpoch -
+              time.millisecondsSinceEpoch % 1000 -
+              1000,
           isUtc: time.isUtc,
         );
         final json = (jsonDecode(await sidecar.readAsString()) as Map)

@@ -61,6 +61,8 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     opensOldest: error.opensOldest,
     opensNewest: error.opensNewest,
     readable: error.readable,
+    requiredMinor: error.requiredMinor,
+    buildMinor: error.buildMinor,
   ),
   PreconditionFailedError() => PreconditionFailedError(
     key,

@@ -30,7 +30,8 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
-import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show mayChangeForTesting;
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show mayChangeForTesting;
 
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';

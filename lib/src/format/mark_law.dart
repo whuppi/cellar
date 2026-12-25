@@ -7,6 +7,7 @@
 /// read.
 library;
 
+import 'package:cellar/src/contract/errors.dart' show IncompatibleStoreError;
 import 'package:cellar/src/format/specs.dart';
 
 /// The mark of one owner: its place in the store, the field that holds the
@@ -64,3 +65,25 @@ const readerField = 'reader';
 /// Whether a build may use the store of [owner] when the mark says [reader] is
 /// the lowest minor that may: a build below it refuses every call.
 bool mayRead(String owner, int? reader) => (reader ?? 0) <= buildMinorOf(owner);
+
+/// The one shape of a refusal by a `writer` or `reader` gate: the error of an
+/// owner whose mark asks for [requiredMinor] of [owner]'s format. [readable]
+/// is true for a `writer` gate (the store may be read but not changed) and
+/// false for a `reader` gate (no call may use the store). [major] is the
+/// store's major, which this build opens; [oldestMajor] the oldest it opens.
+IncompatibleStoreError gateRefusal({
+  required String owner,
+  required String key,
+  required int major,
+  required int oldestMajor,
+  required int requiredMinor,
+  required bool readable,
+}) => IncompatibleStoreError(
+  key: key,
+  found: major,
+  opensOldest: oldestMajor,
+  opensNewest: major,
+  readable: readable,
+  requiredMinor: requiredMinor,
+  buildMinor: buildMinorOf(owner),
+);

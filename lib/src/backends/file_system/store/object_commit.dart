@@ -214,7 +214,9 @@ final class ObjectCommit {
   /// [StoreOpening.forget].
   Future<bool> createFolderOf(String path) async {
     try {
-      final created = await (await _gate.mayFill()).os.createFolder(parentOf(path));
+      final created = await (await _gate.mayFill()).os.createFolder(
+        parentOf(path),
+      );
       return created.contains(_context.baseDir);
     } on FileSystemException catch (error, stack) {
       // A path the system refuses as too long goes up unchanged to the one

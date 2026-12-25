@@ -16,7 +16,8 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/key_locks.dart';
 import 'package:cellar/src/format/binary_layout.dart';
-import 'package:cellar/src/format/mark_law.dart' show mayRead, mayWrite;
+import 'package:cellar/src/format/mark_law.dart'
+    show gateRefusal, mayRead, mayWrite;
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemClockLayout2_0;
 import 'package:cellar/src/foundation/key_hash.dart';
@@ -214,10 +215,15 @@ final class CommitGate {
     Duration? wait,
   }) async {
     try {
-      return await changing<T?>(stripes, body, ifAbsent: () => null, wait: wait);
-    } on IncompatibleStoreError catch (error) {
+      return await changing<T?>(
+        stripes,
+        body,
+        ifAbsent: () => null,
+        wait: wait,
+      );
+    } on IncompatibleStoreError catch (error, stack) {
       if (error.readable) return null;
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
@@ -244,9 +250,9 @@ final class CommitGate {
   Future<MayChange?> mayFillOrNull() async {
     try {
       return await mayFill();
-    } on IncompatibleStoreError catch (error) {
+    } on IncompatibleStoreError catch (error, stack) {
       if (error.readable) return null;
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
@@ -320,14 +326,14 @@ final class CommitGate {
 
   /// The refusal of a mark this build may not change (`readable` true) or
   /// may not use (`readable` false).
-  IncompatibleStoreError _refusal({required bool readable}) =>
-      IncompatibleStoreError(
-        key: '${_paths.reservedFolder}/format',
-        found: _version,
-        opensOldest: 1,
-        opensNewest: fileSystemFormatVersion,
-        readable: readable,
-      );
+  IncompatibleStoreError _refusal({required bool readable}) => gateRefusal(
+    owner: 'file_system',
+    key: '${_paths.reservedFolder}/format',
+    major: _version,
+    oldestMajor: 1,
+    requiredMinor: readable ? _writer : _reader,
+    readable: readable,
+  );
 
   /// Reads a key's pair with [read], which signals [Contended] when the pair
   /// changes in each of its rounds. Without the key's stripe the read runs

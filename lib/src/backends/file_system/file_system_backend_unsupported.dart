@@ -27,7 +27,7 @@ import 'package:cellar/src/rules/key_validation.dart' as keys;
 /// the native constructor's `os:` seam and its `lockWait:` default are typed
 /// and defined through `dart:io`, which this file cannot import; white-box
 /// tests of the native impl import them directly.
-class FileSystemBackend
+final class FileSystemBackend
     with DisposeGuard
     implements
         StorageBackend,

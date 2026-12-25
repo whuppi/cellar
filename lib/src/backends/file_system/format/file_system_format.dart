@@ -12,7 +12,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show MayChange;
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show MayChange;
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart'
     show CorruptedMetadataError, IncompatibleStoreError;
