@@ -9,10 +9,10 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/fakes/memory_part_store.dart';
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 
 /// A [PersistencePermission] that answers what it is told and counts its asks.
@@ -240,11 +240,7 @@ void runPersistenceBattery() {
         'engine says unknown', () async {
       final fake = _FakePermission(StoragePersistence.persistent);
       final cellar = await _open({
-        'encrypted': EncryptedBackend(
-          inner: _PlacedBackend(fake),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('k'),
-        ),
+        'encrypted': encryptedOver(_PlacedBackend(fake)),
         'parts': partStoreBackend(),
       });
 

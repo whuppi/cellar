@@ -6,12 +6,15 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
+import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart'
+    show sealTagLength;
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaSeal;
 import 'package:cellar/src/testing/conditions/conditions_observed.dart'
     show announcedSoFar;
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'chunk_drain_race_battery.dart'
     show WalkCount, WalkingStore, keysOf, walkGateKey, writeOldTwoChunks;
@@ -32,19 +35,14 @@ Matcher _noEncryption(String key) => isA<CapabilityMissingError>()
 Matcher _noKey(String key) =>
     isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', key);
 
-/// A resolver with one key for every storage key but [refused].
-final class _KeyResolverBut implements EncryptionKeyResolver {
-  const _KeyResolverBut(this.refused);
+/// A wrapping key that [testEncryption] does not have.
+final WrappingKeys _anotherKey = WrappingKeys.single(
+  WrappingKey('another', Uint8List.fromList(List.filled(32, 9))),
+);
 
-  final String refused;
-
-  @override
-  Future<Object?> resolveKey(String storageKey) async =>
-      storageKey == refused ? null : 'other-key';
-
-  @override
-  void clearCache() {}
-}
+/// The wrapping key of a test at every storage key but [refused].
+WrappingKeys _keysBut(String refused) =>
+    TestWrappingKeys()..missing.add(refused);
 
 /// The encryption of an object is kept or refused, never lost, over the bare
 /// store [create] builds: a write that asks for it on a stack with no
@@ -63,13 +61,12 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
     EncryptedBackend layer(
       StorageBackend inner, {
       bool byDefault = false,
-      EncryptionKeyResolver resolver = const FixedKeyResolver('one-key'),
+      WrappingKeys? keys,
     }) {
-      final encrypted = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: resolver,
-        encryptByDefault: byDefault,
+      final encrypted = encryptedOver(
+        inner,
+        encryption: testEncryption(wrappingKeys: keys),
+        mode: byDefault ? EncryptionMode.byDefault : EncryptionMode.onRequest,
       );
       built.add(encrypted);
       return encrypted;
@@ -242,17 +239,13 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
 
       for (final MapEntry(key: name, value: carry) in carries.entries) {
         for (final byDefault in [false, true]) {
-          test('$name keeps an encrypted object encrypted, into a layer with '
-              'encryptByDefault $byDefault', () async {
+          test('$name keeps an encrypted object encrypted, into a layer that '
+              'encrypts ${byDefault ? 'by default' : 'on request'}', () async {
             final source = bare().backend;
             final target = bare().backend;
             final cellar = await open(
               layer(source),
-              layer(
-                target,
-                byDefault: byDefault,
-                resolver: const FixedKeyResolver('another-key'),
-              ),
+              layer(target, byDefault: byDefault, keys: _anotherKey),
             );
             await cellar.write(
               'p/s',
@@ -296,7 +289,7 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
           final target = bare().backend;
           final cellar = await open(
             layer(bare().backend),
-            layer(target, resolver: const _KeyResolverBut('p/s')),
+            layer(target, keys: _keysBut('p/s')),
           );
           await cellar.write('p/s', _bytes('secret'), encrypt: true);
           final etag = (await cellar.head('p/s'))!.etag;
@@ -388,10 +381,10 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
 
       for (final hasLayer in [false, true]) {
         final why = hasLayer
-            ? 'its key resolver has no key'
+            ? 'its wrapping keys have none'
             : 'it has no layer';
         StorageBackend destination() => hasLayer
-            ? layer(bare().backend, resolver: const _KeyResolverBut('p/5'))
+            ? layer(bare().backend, keys: _keysBut('p/5'))
             : bare().backend;
         final refusal = hasLayer ? _noKey('p/5') : _noEncryption('p/5');
 
@@ -447,7 +440,7 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
         test('$name inside one bucket that ends at a fifth key with no '
             'encryption key announces the four before it', () async {
           final (cellar, heard) = await open(
-            layer(bare().backend, resolver: const _KeyResolverBut('q/5')),
+            layer(bare().backend, keys: _keysBut('q/5')),
             bare().backend,
           );
           for (var i = 1; i <= 5; i++) {
@@ -544,12 +537,7 @@ void runEncryptionAskedUpgradeBattery() {
     test('over one encrypted store, a write to an object that stays in the '
         'old layout is stored encrypted', () async {
       final raw = InMemoryBackend();
-      final store = EncryptedBackend(
-        inner: raw,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('one-key'),
-        encryptByDefault: false,
-      );
+      final store = encryptedOver(raw, mode: EncryptionMode.onRequest);
       // A key of the old layout's own shape: the object stays where it is.
       await writeOldTwoChunks(store, 'a__g0__c0', 0);
       final up = ChunkedBackendUpgrade(oldStore: store, current: store);
@@ -567,14 +555,20 @@ void runEncryptionAskedUpgradeBattery() {
       );
 
       expect(await up.read('a__g0__c0'), _bytes('secret'));
-      // Every record that holds bytes of the object is a ciphertext: an old
-      // object's chunks are a few bytes each, so none holds the whole text.
+      // Every record that holds bytes of the object is sealed: an old object's
+      // chunks are a few bytes each, so none holds the whole text.
       var chunks = 0;
       for (final key in await keysOf(raw)) {
-        final stored = await raw.read(key);
-        if (!key.startsWith('a__g0__c0') || stored.isEmpty) continue;
+        final stored = (await raw.head(key))!;
+        if (!key.startsWith('a__g0__c0') || stored.size == 0) continue;
         chunks++;
-        expect(FakeEncryptor().isEncrypted(stored), isTrue, reason: key);
+        expect(stored.metadata.keys, contains(metaSeal), reason: key);
+        // Longer than its content by the tag of its one chunk and of its end.
+        expect(
+          stored.size,
+          (await store.head(key))!.size + 2 * sealTagLength,
+          reason: key,
+        );
       }
       expect(chunks, greaterThan(0));
     }, timeout: t(15));

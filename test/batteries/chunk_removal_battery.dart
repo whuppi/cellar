@@ -7,8 +7,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/testing/same_key/same_key_conformance.dart';
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'chunk_drain_race_battery.dart'
     show
@@ -498,11 +498,7 @@ void runChunkRemovalBattery() {
   group('the removal record of an encrypted old store', () {
     test('is recognised, and the next open removes its chunks', () async {
       final inner = InMemoryBackend();
-      final old = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('removal-key'),
-      );
+      final old = encryptedOver(inner);
       await writeOldTwoChunks(old, 'k', 0);
       await old.replaceMetadata(
         'k__manifest',
