@@ -24,18 +24,21 @@ void main() {
     );
   });
 
-  test('a reader gate refusal is not readable and says it must not use the store', () {
-    final error = gateRefusal(
-      owner: 'file_system',
-      key: 'k',
-      major: 2,
-      oldestMajor: 1,
-      requiredMinor: 3,
-      readable: false,
-    );
-    expect(error.readable, isFalse);
-    expect(error.message, contains('must not use the store'));
-  });
+  test(
+    'a reader gate refusal is not readable and says it must not use the store',
+    () {
+      final error = gateRefusal(
+        owner: 'file_system',
+        key: 'k',
+        major: 2,
+        oldestMajor: 1,
+        requiredMinor: 3,
+        readable: false,
+      );
+      expect(error.readable, isFalse);
+      expect(error.message, contains('must not use the store'));
+    },
+  );
 
   test('rekeying keeps both new fields', () {
     final error = gateRefusal(

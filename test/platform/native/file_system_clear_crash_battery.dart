@@ -23,51 +23,57 @@ void registerFileSystemClearCrashTests() {
         await disk.writeFile(_mark, _bytes(_injected));
       }
 
-      test('a clear cut at every mutation keeps the mark byte for byte', () async {
-        await forEveryCrashState(
-          level: level,
-          arrange: (backend) async {
-            await backend.mark();
-          },
-          arrangeOnDisk: injectMark,
-          act: (backend) => backend.clear(),
-          oneOff: true,
-          check: (fresh, returned) async {
-            await fresh.mark();
-          },
-          checkDisk: (state, returned) async {
-            expect(
-              utf8.decode(await state.readFile(_mark)),
-              _injected,
-              reason: 'the mark changed; returned: $returned',
-            );
-          },
-        );
-      });
+      test(
+        'a clear cut at every mutation keeps the mark byte for byte',
+        () async {
+          await forEveryCrashState(
+            level: level,
+            arrange: (backend) async {
+              await backend.mark();
+            },
+            arrangeOnDisk: injectMark,
+            act: (backend) => backend.clear(),
+            oneOff: true,
+            check: (fresh, returned) async {
+              await fresh.mark();
+            },
+            checkDisk: (state, returned) async {
+              expect(
+                utf8.decode(await state.readFile(_mark)),
+                _injected,
+                reason: 'the mark changed; returned: $returned',
+              );
+            },
+          );
+        },
+      );
 
-      test('a write cut at every mutation keeps the mark byte for byte', () async {
-        await forEveryCrashState(
-          level: level,
-          arrange: (backend) async {
-            await backend.mark();
-          },
-          arrangeOnDisk: injectMark,
-          act: (backend) => backend.write('b', _bytes('two')),
-          // Under relaxed the full set of crash states is over the cap, so
-          // each unflushed unit is checked alone, as the crash model allows.
-          oneOff: level == Durability.relaxed,
-          check: (fresh, returned) async {
-            await fresh.mark();
-          },
-          checkDisk: (state, returned) async {
-            expect(
-              utf8.decode(await state.readFile(_mark)),
-              _injected,
-              reason: 'the mark changed; returned: $returned',
-            );
-          },
-        );
-      });
+      test(
+        'a write cut at every mutation keeps the mark byte for byte',
+        () async {
+          await forEveryCrashState(
+            level: level,
+            arrange: (backend) async {
+              await backend.mark();
+            },
+            arrangeOnDisk: injectMark,
+            act: (backend) => backend.write('b', _bytes('two')),
+            // Under relaxed the full set of crash states is over the cap, so
+            // each unflushed unit is checked alone, as the crash model allows.
+            oneOff: level == Durability.relaxed,
+            check: (fresh, returned) async {
+              await fresh.mark();
+            },
+            checkDisk: (state, returned) async {
+              expect(
+                utf8.decode(await state.readFile(_mark)),
+                _injected,
+                reason: 'the mark changed; returned: $returned',
+              );
+            },
+          );
+        },
+      );
     });
   }
 }
