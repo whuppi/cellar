@@ -104,6 +104,23 @@ final class _RunsAfterHead extends ForwardingBackend {
   }
 }
 
+/// A store whose streamed write fails on the first chunk it receives, as a
+/// full disk does.
+final class _FailsOnFirstChunk extends ForwardingBackend {
+  _FailsOnFirstChunk(super.inner);
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await for (final _ in byteStream) {
+      throw StateError('the disk is full');
+    }
+  }
+}
+
 /// A store that runs [_once] before its first delete, and whose own
 /// delete is the one a move of the layer makes.
 final class _RunsBeforeDelete extends InMemoryBackend {
@@ -309,6 +326,23 @@ void runEncryptedBattery() {
       await controller.close();
       await pending.timeout(const Duration(seconds: 2));
       expect(await enc.read('k'), [1, 2, 3]);
+      await enc.dispose();
+    });
+
+    test('a full disk on the first chunk of a streamed write fails it within a '
+        'second, while the source stalls', () async {
+      final enc = EncryptedBackend(
+        inner: _FailsOnFirstChunk(InMemoryBackend()),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+      final source = StreamController<List<int>>();
+      source.add(List<int>.filled(100, 7));
+      await expectLater(
+        enc.writeStream('k', source.stream).timeout(const Duration(seconds: 1)),
+        throwsA(isA<StateError>()),
+      );
+      unawaited(source.close());
       await enc.dispose();
     });
 
