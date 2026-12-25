@@ -25,7 +25,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/cellar_lowlevel.dart' show ChunkedBackend, FileSystemBackend;
+import 'package:cellar/cellar_lowlevel.dart'
+    show ChunkedBackend, FileSystemBackend;
 
 Map<String, Object?> _errorOf(String? key, Object error) => {
   'key': key,
@@ -49,30 +50,27 @@ Future<void> main(List<String> args) async {
   // objects and its lifecycle pass evicts nothing.
   final hugeErrors = <Map<String, Object?>>[];
   final huge = chunked
-      ? Cellar.withBackends(
-          {
-            'default': ChunkedBackend(
-              backing: FileSystemBackend('$root/default'),
-              chunkSize: 65536,
-            ),
-          },
-          defaultPartition: 'default',
-        )
+      ? Cellar.withBackends({
+          'default': ChunkedBackend(
+            backing: FileSystemBackend('$root/default'),
+            chunkSize: 65536,
+          ),
+        }, defaultPartition: 'default')
       : Cellar.atPath(
-    root,
-    name: 'app',
-    partitions: const {
-      'default': PartitionConfig(lifecycle: Lifecycle(maxBytes: 1 << 30)),
-    },
-    encryption: encrypted
-        ? const CellarEncryption(
-            encryptor: _DgEncryptor(),
-            keyResolver: _DgKey(),
-          )
-        : null,
-    onEvictionError: (bucket, key, error) =>
-        hugeErrors.add(_errorOf(key, error)),
-  );
+          root,
+          name: 'app',
+          partitions: const {
+            'default': PartitionConfig(lifecycle: Lifecycle(maxBytes: 1 << 30)),
+          },
+          encryption: encrypted
+              ? const CellarEncryption(
+                  encryptor: _DgEncryptor(),
+                  keyResolver: _DgKey(),
+                )
+              : null,
+          onEvictionError: (bucket, key, error) =>
+              hugeErrors.add(_errorOf(key, error)),
+        );
   await huge.open();
   try {
     final listed = await huge.listKeys('');
@@ -131,8 +129,8 @@ Future<void> main(List<String> args) async {
     report['read'] = read;
 
     final ranges = <Map<String, Object?>>[];
-    for (final raw in (plan['ranges'] as List? ?? const [])
-        .cast<Map<String, Object?>>()) {
+    for (final raw
+        in (plan['ranges'] as List? ?? const []).cast<Map<String, Object?>>()) {
       final key = raw['key']! as String;
       final start = raw['start']! as int;
       final length = raw['length']! as int;
@@ -286,8 +284,7 @@ final class _DgEncryptor implements FileEncryptor {
   @override
   bool isEncrypted(Uint8List bytes) =>
       bytes.length >= _dgMagic.length &&
-      List.generate(_dgMagic.length, (i) => bytes[i]).join() ==
-          _dgMagic.join();
+      List.generate(_dgMagic.length, (i) => bytes[i]).join() == _dgMagic.join();
 }
 
 final class _DgKey implements EncryptionKeyResolver {
