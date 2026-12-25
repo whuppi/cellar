@@ -2927,7 +2927,8 @@ offers no `ageStamps` keeps none and ages by `lastModified`. With a
 `trustedNow`, a write is stamped with the source's latest answer plus the
 monotonic time since it came, or gets no stamp when the source has not
 answered in this run; a pass that has an answer T stamps an object with no
-stamp, or with a stamp later than T, with T and keeps it in that pass; a pass
+stamp, or with a stamp later than T, with T and keeps it in that pass; a stamp
+written while the cellar had no `trustedNow` is believed as it is; a pass
 with no answer leaves such an object alone; and `lastModified` is never read
 for age. Without a trusted source the
 bucket's record keeps `believed`, the highest time any pass has used as
@@ -3173,8 +3174,17 @@ the bucket then starts without one. `StorageScope.readState` and `writeState`
 are the only ways to it, and the write is unencrypted: it holds no object's
 bytes and no key. Its content is JSON, `{"v":1,"bits":N,"current":"<base64>",
 "previous":"<base64>","turnBytes":N,"estimate":N or null,"objects":N or
-null}`; a record that does not parse, holds another `v`, or gives sets that
-are not `bits` bits is ignored and replaced by the next save.
+null,"lastPassAt":N or null,"witnessed":true or false,"believed":N or null}`; a
+record that does not parse, or gives sets that are not `bits` bits, is ignored
+and replaced by the next save, and one with a higher `v` is ignored and left as
+it is.
+
+A field added to a bucket's record at `v: 1` must be one whose absence means a
+later deletion, never an earlier one, because a build that does not know the
+field drops it when it rewrites the record; a field whose absence could delete
+earlier needs a higher `v`, which older builds leave untouched and do not use.
+Held by the "a field a later build adds to the bucket's record" group of
+`test/batteries/later_minor_cellar_state_battery.dart`.
 
 `Cellar.open` loads it for each bucket that keeps one: the marks and
 `turnBytes` as they were, and `estimate` and `objects` as the runner's
