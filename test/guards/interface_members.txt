@@ -19,6 +19,7 @@ ObjectEncryptor	bool isEncrypted(Uint8List bytes);
 ObjectEncryptor	int get chunkMacSize;
 ObjectEncryptor	int get headerSize;
 ObjectEncryptor	static const int defaultChunkSize = 256 * 1024;
+ObjectEncryptor	static const int maxChunkSize = 64 * 1024 * 1024;
 ObjectMaterializer	Future<MaterializedObject> materialize(String key, {bool decrypt = true, bool privateCopy = false});
 ObjectMaterializer	Future<MaterializedObject> materializeStream(Stream<List<int>> stream, {required String key});
 ObjectMover	Future<void> move(String sourceKey, String destKey);
