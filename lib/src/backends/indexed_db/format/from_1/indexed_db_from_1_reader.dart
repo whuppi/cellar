@@ -25,6 +25,49 @@ import 'indexed_db_from_1_names.dart';
 
 final RegExp _chunkKey = RegExp(indexedDbFrom1ChunkKeyPattern);
 
+/// Whether [manifest], the manifest row of [owner], makes the chunk at
+/// [generation] and [index] a live chunk of that object: the same generation,
+/// and more chunks than its index. A live chunk row is no object of its own,
+/// since 1.0.0 wrote none at a bare key.
+bool _namesLiveChunk(String owner, JSAny? manifest, int generation, int index) {
+  if (manifest == null || !isManifestShape(manifest)) return false;
+  final rec = parseOld(owner, manifest);
+  return rec.generation == generation && index < rec.chunkCount;
+}
+
+/// Calls [then] with whether [key] is a live chunk row (see [_namesLiveChunk]).
+void _isLiveChunkIn(OldTx tx, String key, void Function(bool live) then) {
+  final match = _chunkKey.firstMatch(key);
+  if (match == null) {
+    then(false);
+    return;
+  }
+  final owner = match.group(1)!;
+  final generation = int.parse(match.group(2)!);
+  final index = int.parse(match.group(3)!);
+  final store = tx.store(indexedDbFrom1FilesStore);
+  tx.read(store.get(manifestKey(owner).toJS), (manifest) {
+    then(_namesLiveChunk(owner, manifest, generation, index));
+  });
+}
+
+/// Whether [key] is a live chunk row, read in a transaction of its own.
+Future<bool> _isLiveChunkOf(web.IDBDatabase db, String key) async {
+  final match = _chunkKey.firstMatch(key);
+  if (match == null) return false;
+  final owner = match.group(1)!;
+  final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
+  final manifest = await _one(
+    tx.objectStore(indexedDbFrom1FilesStore).get(manifestKey(owner).toJS),
+  );
+  return _namesLiveChunk(
+    owner,
+    manifest,
+    int.parse(match.group(2)!),
+    int.parse(match.group(3)!),
+  );
+}
+
 /// The frozen reader of the 1.0.0 `files` layout.
 final class IndexedDbFrom1Reader implements OldObjectReader {
   /// The reader is stateless; one instance serves every open.
@@ -53,12 +96,18 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
         then(parseOld(key, raw).object());
         return;
       }
-      tx.read(store.get(key.toJS), (row) {
-        if (row != null && isPlainShape(row)) {
-          then(parsePlain(key, row).object());
+      _isLiveChunkIn(tx, key, (live) {
+        if (live) {
+          then(null);
           return;
         }
-        then(null);
+        tx.read(store.get(key.toJS), (row) {
+          if (row != null && isPlainShape(row)) {
+            then(parsePlain(key, row).object());
+            return;
+          }
+          then(null);
+        });
       });
     });
   }
@@ -215,7 +264,9 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       final raw = await _one(
         tx.objectStore(indexedDbFrom1FilesStore).get(object.key.toJS),
       );
-      if (raw == null || !isPlainShape(raw)) {
+      if (raw == null ||
+          !isPlainShape(raw) ||
+          await _isLiveChunkOf(db, object.key)) {
         throw ObjectNotFoundError(object.key);
       }
       final rec = parsePlain(object.key, raw);
@@ -224,7 +275,6 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
       final bytes = rec.body!;
       if (whole) {
-        _checkCrc(object.key, rec.crc32, From1Crc32.of(bytes));
         yield bytes;
         return;
       }
@@ -234,25 +284,19 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     }
 
     final manifest = _manifestProof(object);
-    if (manifest.chunkCount == 0) {
-      if (whole) _checkCrc(object.key, manifest.crc32, 0);
-      return;
-    }
+    if (manifest.chunkCount == 0) return;
     final chunkZero = await _readChunk(db, object.key, manifest.generation, 0);
     final chunkSize = chunkZero.length;
     if (whole) {
-      final crc = From1Crc32();
       var i = 0;
       while (i < manifest.chunkCount) {
         final bytes = i == 0
             ? chunkZero
             : await _readChunk(db, object.key, manifest.generation, i);
-        crc.add(bytes);
         yield bytes;
         if (chunkSize == 0) break;
         i++;
       }
-      _checkCrc(object.key, manifest.crc32, crc.value);
       return;
     }
     if (chunkSize == 0 || start >= object.size || stop <= start) return;
@@ -287,18 +331,24 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
         then(true);
         return;
       }
-      tx.read(store.get(object.key.toJS), (row) {
-        if (row != null && isPlainShape(row)) {
-          final rec = parsePlain(object.key, row);
-          if (rec.signature != object.proof) {
-            then(false);
-            return;
-          }
-          tx.delete(indexedDbFrom1FilesStore, object.key.toJS);
-          then(true);
+      _isLiveChunkIn(tx, object.key, (live) {
+        if (live) {
+          then(false);
           return;
         }
-        then(false);
+        tx.read(store.get(object.key.toJS), (row) {
+          if (row != null && isPlainShape(row)) {
+            final rec = parsePlain(object.key, row);
+            if (rec.signature != object.proof) {
+              then(false);
+              return;
+            }
+            tx.delete(indexedDbFrom1FilesStore, object.key.toJS);
+            then(true);
+            return;
+          }
+          then(false);
+        });
       });
     });
   }
@@ -392,29 +442,12 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   }
 }
 
-({int generation, int chunkCount, String? crc32}) _manifestProof(
-  OldObject object,
-) {
+({int generation, int chunkCount}) _manifestProof(OldObject object) {
   final parts = object.proof.split('|');
-  if (parts.length < 5) {
+  if (parts.length < 3) {
     throw StateError('manifest proof has no generation and chunk count');
   }
-  final crc = parts[4];
-  return (
-    generation: int.parse(parts[1]),
-    chunkCount: int.parse(parts[2]),
-    crc32: crc.isNotEmpty && from1CrcText.hasMatch(crc) ? crc : null,
-  );
-}
-
-void _checkCrc(String key, String? kept, int actual) {
-  if (kept == null || From1Crc32.text(actual) == kept) return;
-  throw CorruptedObjectError(
-    key,
-    cause:
-        'the stored bytes have CRC-32 ${From1Crc32.text(actual)}, but the checksum '
-        'kept with the object is $kept',
-  );
+  return (generation: int.parse(parts[1]), chunkCount: int.parse(parts[2]));
 }
 
 /// Calls [step] with each record of the cursor [request] opens, until it
