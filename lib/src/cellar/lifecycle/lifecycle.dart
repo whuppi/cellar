@@ -4,6 +4,8 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:meta/meta.dart';
 
 /// Why the lifecycle runner deleted an object.
+///
+/// A minor version may add a value; switch with a default.
 enum EvictionReason {
   /// The object was older than [Lifecycle.maxAge].
   maxAge,
@@ -19,6 +21,8 @@ enum EvictionReason {
 /// The order in which a pass that must free bytes picks the objects to evict.
 /// It never changes `Lifecycle.maxAge`, which evicts an object that is too old
 /// whether it was read or not.
+///
+/// A minor version may add a value; switch with a default.
 enum EvictionOrder {
   /// The oldest written object goes first, read or not. An image shown every
   /// day goes before one fetched once yesterday, once it was written first.

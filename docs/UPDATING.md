@@ -161,8 +161,7 @@ object store cannot, and stays a plain backend.
    Answer the `Volume` form the backend speaks (a folder, an IndexedDB
    database and an OPFS folder ship). A backend that is truly a fourth kind
    adds a subtype of the sealed `Volume`: a minor version may do that, since
-   the type's doc tells every switch to end with a wildcard. Say so in the
-   changelog.
+   the type's doc promises no closed set. The changelog names it.
 2. `create` makes the volume when there is none and answers the same volume
    when asked again, also when two instances ask at once: decide it in one
    step of the store (a lock, a transaction), never by looking and then

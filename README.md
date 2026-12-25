@@ -583,16 +583,15 @@ import 'indexed_db_form.dart';
 import 'native_form.dart';
 import 'opfs_form.dart';
 
-/// The one switch an app holds: it opens the engine in the form the volume
-/// has. An app that never asks for the folder form writes that arm as a
-/// `throw`.
+/// The one place in an app that asks for the form of a volume: it opens the
+/// engine that fits. A later 2.x can add a form, so the last line refuses any
+/// form the app does not know.
 Future<Object> openProfile(Cellar cellar) async {
   final volume = await cellar.volumes.create('profiles/ada');
-  return switch (volume) {
-    VolumeDirectory native => openNativeDatabase(native),
-    VolumeIndexedDb indexedDb => await openIndexedDbDatabase(indexedDb),
-    VolumeOpfsDirectory folder => await OpfsDatabase.open(folder),
-  };
+  if (volume is VolumeDirectory) return openNativeDatabase(volume);
+  if (volume is VolumeIndexedDb) return openIndexedDbDatabase(volume);
+  if (volume is VolumeOpfsDirectory) return OpfsDatabase.open(volume);
+  throw UnsupportedError('no engine of this app opens $volume');
 }
 ```
 
@@ -607,7 +606,7 @@ Future<Object> openProfile(Cellar cellar) async {
 - A volume is not an object. Listings, limits and the encryption of the bucket do not apply to it.
 - A bucket in the cache folder (`purgeable: true`) cannot have a volume.
 
-The three functions of the switch are compiled samples, with drift and `package:sqlite3`:
+The three functions it calls are compiled samples, with drift and `package:sqlite3`:
 
 - [`native_form.dart`](test/readme_drift/lib/native_form.dart)
 - [`indexed_db_form.dart`](test/readme_drift/lib/indexed_db_form.dart)

@@ -817,7 +817,7 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 
 **`dispose` ends the calls in flight first.** `Cellar.dispose()` ends an `open()` that is running, which then throws `StateError`. It waits at most five seconds for each running lifecycle pass (and throws `LifecycleStopTimeoutError` if one does not stop), then disposes each backend that the cellar built. The backends you gave to `Cellar.withBackends` are yours to dispose. A file system backend waits at most five seconds for its calls in flight. An IndexedDB backend does not wait for calls in flight. Once `dispose` has begun, a call on the cellar throws `StateError`. On Windows, a store's folder cannot be deleted or moved until every backend you built is disposed.
 
-**Enums can grow.** A minor version may add a value to an enum. Give every `switch` over one a `default` branch.
+**Enums, volumes and change events can grow.** A minor version may add a value to an enum, a subtype to `Volume` and a subtype to `CellarChange`. Give every `switch` over one a `default` or `_` branch. When a `switch` names every value of today, the analyzer reports that branch as unreachable: name only the values you treat in their own way, or use `is` tests and end with the refusal. `MaterializedObject` and `StoredBytesReport` are closed, and a `switch` over them can name every subtype.
 
 **Among objects of equal age no order is promised** for an eviction pass, and an object's age counts from the moment its write was called, not from its commit.
 
