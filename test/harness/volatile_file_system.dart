@@ -384,6 +384,23 @@ class VolatileFileSystem implements FileSystemOs {
     _shortPrefixes[path] = bytes;
   }
 
+  /// The renames, deletes and flush calls of the port, in order.
+  final List<String> trace = [];
+
+  int _flushCalls = 0;
+  final Set<_EntryOp> _stamped = {};
+
+  /// Gives each new pending change the number of flush calls before it.
+  void _stampChanges() {
+    final folders = <_Folder>[];
+    _collect(_root, <_Node>{}, folders, <_Inode>[]);
+    for (final folder in folders) {
+      for (final op in folder.pending) {
+        if (_stamped.add(op)) op.madeAfter = _flushCalls;
+      }
+    }
+  }
+
   // ── Crash states ──
 
   /// Every disk state the pending work allows, each an independent copy
@@ -527,6 +544,86 @@ class VolatileFileSystem implements FileSystemOs {
       add({unit});
     }
     return states;
+  }
+
+  /// The pending name changes of every folder whose path [relevant] accepts, in
+  /// the order of each folder, with words for each; and the disk a power cut
+  /// leaves when it keeps the changes in `mask` (bit i keeps change i) and every
+  /// change that is not listed. Null for a mask that the rename rules of
+  /// [crashStates] forbid. The bytes a kept change names are whole, since each
+  /// body here is flushed before its rename; a body nothing names is whole too,
+  /// which no reader sees.
+  ///
+  /// [ordered] reads a flush call as a barrier for names too: a change that is
+  /// kept keeps every change whose folder was flushed before it was made. With
+  /// it off a folder flush orders nothing, as [FlushModel.barrier] has it.
+  ({
+    List<({String folder, String words})> changes,
+    VolatileFileSystem? Function(int mask) cut,
+  })
+  nameChanges({
+    required bool Function(String folder) relevant,
+    required bool ordered,
+  }) {
+    _stampChanges();
+    final paths = <_Folder, String>{};
+    void walk(_Folder folder, String path) {
+      if (paths.containsKey(folder)) return;
+      paths[folder] = path;
+      for (final entry in folder.view().entries) {
+        final node = entry.value;
+        if (node is _Folder) walk(node, '$path/${entry.key}');
+      }
+    }
+
+    walk(_root, '');
+    final ops = <_EntryOp>[];
+    final homes = <_EntryOp, _Folder>{};
+    final words = <({String folder, String words})>[];
+    for (final MapEntry(key: folder, value: path) in paths.entries) {
+      for (final op in folder.pending) {
+        if (!relevant(path)) continue;
+        ops.add(op);
+        homes[op] = folder;
+        words.add((
+          folder: path,
+          words: switch (op) {
+            _Link() => 'create ${op.name}',
+            _Unlink(link: null) => 'delete ${op.name}',
+            _Unlink() => 'rename away ${op.name}',
+            _Rename() => 'rename ${op.from} -> ${op.to}',
+          },
+        ));
+      }
+    }
+    return (
+      changes: words,
+      cut: (mask) {
+        final dropped = <_EntryOp>{
+          for (var i = 0; i < ops.length; i++)
+            if (mask >> i & 1 == 0) ops[i],
+        };
+        for (final op in ops) {
+          if (dropped.contains(op)) continue;
+          if (op is _Unlink && op.link != null && dropped.contains(op.link)) {
+            return null;
+          }
+          if (op is _Link && op.unlink != null && dropped.contains(op.unlink)) {
+            return null;
+          }
+          if (ordered &&
+              dropped.any(
+                (d) => d.flushedBy != null && d.flushedBy! <= op.madeAfter,
+              )) {
+            return null;
+          }
+        }
+        return _copy(
+          keep: (folder, index) => !dropped.contains(folder.pending[index]),
+          dataOf: (i) => i.pending ?? i.ordered ?? i.durable ?? Uint8List(0),
+        );
+      },
+    );
   }
 
   /// The state after a process kill: everything pending applied, nothing
@@ -755,6 +852,7 @@ class VolatileFileSystem implements FileSystemOs {
     _mutate();
     final node = _lookup(path);
     if (node is! _Inode) return;
+    trace.add('delete $path');
     _parentOf(path)!.pending.add(_Unlink(_nameOf(path)));
   }
 
@@ -771,6 +869,7 @@ class VolatileFileSystem implements FileSystemOs {
     final fromParent = _parentOf(fromPath)!;
     final toParent = _parentOf(toPath);
     if (toParent == null) throw _missing(toPath);
+    trace.add('rename $fromPath -> $toPath');
     final existing = toParent.view()[_nameOf(toPath)];
     if (existing is _Folder) throw _notAFile(toPath);
     final fromName = _nameOf(fromPath);
@@ -886,6 +985,16 @@ class VolatileFileSystem implements FileSystemOs {
   }) async {
     await eventLoopTurn();
     final full = level == Durability.strict;
+    _stampChanges();
+    trace.add('flush(files: $files, folders: $folders)');
+    final call = ++_flushCalls;
+    for (final path in folders) {
+      final node = _lookup(path);
+      if (node is! _Folder) continue;
+      for (final op in node.pending) {
+        op.flushedBy ??= call;
+      }
+    }
     for (final path in files) {
       flushLog.add(path);
       await flushFile(path, full: full);
@@ -1695,6 +1804,13 @@ sealed class _EntryOp {
   /// the operation was made. A crash state that keeps the operation keeps
   /// those bytes whole; see `crashStates`.
   bool afterFlush = false;
+
+  /// How many flush calls the disk had finished when this change was made.
+  int madeAfter = 0;
+
+  /// The first flush call that flushed this change's folder after it, or null:
+  /// see [VolatileFileSystem.nameChanges].
+  int? flushedBy;
 }
 
 final class _Link extends _EntryOp {
