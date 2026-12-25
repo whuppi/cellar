@@ -62,6 +62,7 @@ void runStackBattery() {
       setUp(() async {
         store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
         final stack = encryptedOver(
+          bucket: 'main',
           partStoreBackend(store: store, partSize: 64),
         );
         cellar = Cellar.withBackends(
@@ -385,7 +386,8 @@ void _volumeClaims() {
 void _plantedCellarNames() {
   const planted = 'cellar.later';
   final bytes = Uint8List.fromList(List.generate(64, (i) => i));
-  StorageBackend encrypted(StorageBackend inner) => encryptedOver(inner);
+  StorageBackend encrypted(StorageBackend inner) =>
+      encryptedOver(inner, bucket: 'main');
   final stacks =
       <String, ({StorageBackend stack, StorageBackend raw}) Function()>{
         'InMemory': () {
@@ -587,10 +589,13 @@ void _patchValidatesSet() {
   });
 }
 
-/// Every stack that holds encrypted objects, built fresh each call.
-final Map<String, StorageBackend Function()> _encryptedStacks = {
-  'Encrypted over InMemory': () => encryptedOver(InMemoryBackend()),
-  'Encrypted over PartStoreBackend': () => encryptedOver(partStoreBackend()),
+/// Every stack that holds encrypted objects, built fresh each call for the
+/// bucket it is given.
+final Map<String, StorageBackend Function({String bucket})> _encryptedStacks = {
+  'Encrypted over InMemory': ({String bucket = 'main'}) =>
+      encryptedOver(InMemoryBackend(), bucket: bucket),
+  'Encrypted over PartStoreBackend': ({String bucket = 'main'}) =>
+      encryptedOver(partStoreBackend(), bucket: bucket),
 };
 
 /// What a caller reads back is what the caller wrote: a layer's own names
@@ -774,8 +779,8 @@ void _callerMetadata() {
           late Cellar cellar;
           setUp(() async {
             cellar = Cellar.withBackends({
-              'one': entry.value(),
-              'two': entry.value(),
+              'one': entry.value(bucket: 'one'),
+              'two': entry.value(bucket: 'two'),
             }, defaultBucket: 'one');
             await cellar.open();
             await cellar.write(

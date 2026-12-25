@@ -765,7 +765,7 @@ void _facade() {
       test('over an encrypted bucket it is the sum of the entries stored '
           'bytes, and larger than the plain sum', () async {
         final cellar = Cellar.withBackends({
-          'main': encryptedOver(InMemoryBackend()),
+          'main': encryptedOver(InMemoryBackend(), bucket: 'main'),
         }, defaultBucket: 'main');
         await cellar.open();
         addTearDown(cellar.dispose);

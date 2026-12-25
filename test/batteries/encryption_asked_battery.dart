@@ -58,13 +58,16 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
       return store;
     }
 
+    /// The encryption layer over [inner] for [bucket] of a cellar.
     EncryptedBackend layer(
       StorageBackend inner, {
+      String bucket = 'a',
       bool byDefault = false,
       WrappingKeys? keys,
     }) {
       final encrypted = encryptedOver(
         inner,
+        bucket: bucket,
         encryption: testEncryption(wrappingKeys: keys),
         mode: byDefault ? EncryptionMode.byDefault : EncryptionMode.onRequest,
       );
@@ -245,7 +248,12 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
             final target = bare().backend;
             final cellar = await open(
               layer(source),
-              layer(target, byDefault: byDefault, keys: _anotherKey),
+              layer(
+                target,
+                bucket: 'b',
+                byDefault: byDefault,
+                keys: _anotherKey,
+              ),
             );
             await cellar.write(
               'p/s',
@@ -289,7 +297,7 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
           final target = bare().backend;
           final cellar = await open(
             layer(bare().backend),
-            layer(target, keys: _keysBut('p/s')),
+            layer(target, bucket: 'b', keys: _keysBut('p/s')),
           );
           await cellar.write('p/s', _bytes('secret'), encrypt: true);
           final etag = (await cellar.head('p/s'))!.etag;
@@ -309,7 +317,9 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
             final target = bare().backend;
             final cellar = await open(
               layer(bare().backend),
-              byDefault == null ? target : layer(target, byDefault: byDefault),
+              byDefault == null
+                  ? target
+                  : layer(target, bucket: 'b', byDefault: byDefault),
             );
             await cellar.write('p/s', _bytes('open'), encrypt: false);
 
@@ -384,7 +394,7 @@ void runEncryptionAskedBattery(String label, BareStore Function() create) {
             ? 'its wrapping keys have none'
             : 'it has no layer';
         StorageBackend destination() => hasLayer
-            ? layer(bare().backend, keys: _keysBut('p/5'))
+            ? layer(bare().backend, bucket: 'b', keys: _keysBut('p/5'))
             : bare().backend;
         final refusal = hasLayer ? _noKey('p/5') : _noEncryption('p/5');
 

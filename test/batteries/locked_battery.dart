@@ -57,11 +57,13 @@ void registerLockedTests() {
     Future<Cellar> opened(
       StorageBackend backend, {
       CellarEncryption? encryption,
+      Map<String, EncryptionMode>? encryptionModes,
     }) async {
       final cellar = Cellar.withBackends(
         {'main': backend},
         defaultBucket: 'main',
         encryption: encryption,
+        encryptionModes: encryptionModes,
         onNotice: notices.add,
       );
       await cellar.open();
@@ -72,23 +74,14 @@ void registerLockedTests() {
     final legacy = testLegacy();
     final encryption = testEncryption(legacy: legacy);
 
-    /// The encryption layer of the bucket `main`, which holds plain objects
-    /// too.
-    EncryptedBackend layered() {
-      final layer = EncryptedBackend(
-        inner: raw(),
-        bucket: 'main',
-        encryption: encryption,
-        mode: EncryptionMode.byDefault,
-      );
-      addTearDown(layer.dispose);
-      return layer;
-    }
-
     /// `secret` stored encrypted and `open` stored plain, by a cellar with
     /// encryption.
     Future<void> seed() async {
-      final cellar = await opened(layered());
+      final cellar = await opened(
+        raw(),
+        encryption: encryption,
+        encryptionModes: {'main': EncryptionMode.byDefault},
+      );
       await cellar.write(
         'secret',
         _secret,
@@ -253,7 +246,13 @@ void registerLockedTests() {
     test('a stack that brings its own encryption layer is left as it '
         'is', () async {
       await seed();
-      final cellar = await opened(ForwardingBackend(layered()));
+      final layer = encryptedOver(
+        raw(),
+        bucket: 'main',
+        encryption: encryption,
+      );
+      addTearDown(layer.dispose);
+      final cellar = await opened(ForwardingBackend(layer));
 
       expect(await cellar.read('secret'), _secret);
       expect(notices, isEmpty);

@@ -8,11 +8,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/cellar/cellar.dart' show cellarOpenPassesIdle;
-import 'package:cellar/src/cellar/cellar_assembly.dart';
-import 'package:cellar/src/cellar/cellar_origin.dart';
-import 'package:cellar/src/cellar/cellar_stores.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
-import 'package:cellar/src/cellar/store_access_watch.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:test/test.dart';
 
@@ -56,7 +52,7 @@ void _ask(
 }
 
 /// A cellar over buckets `a` (the default) and `b`, both empty in memory. When
-/// [encrypted], each is under an encryption layer that takes plain writes too.
+/// [encrypted], each encrypts by default and takes plain writes too.
 Future<(Cellar, InMemoryBackend, InMemoryBackend)> _two({
   Map<String, Lifecycle>? lifecycles,
   bool encrypted = false,
@@ -66,11 +62,13 @@ Future<(Cellar, InMemoryBackend, InMemoryBackend)> _two({
   final a = InMemoryBackend();
   final b = InMemoryBackend();
   final cellar = Cellar.withBackends(
-    encrypted
-        ? {'a': encryptedOver(a), 'b': encryptedOver(b)}
-        : {'a': a, 'b': b},
+    {'a': a, 'b': b},
     defaultBucket: 'a',
     lifecycles: lifecycles,
+    encryption: encrypted ? testEncryption() : null,
+    encryptionModes: encrypted
+        ? {'a': EncryptionMode.byDefault, 'b': EncryptionMode.byDefault}
+        : null,
     keyPrefix: keyPrefix,
     onEvictionError: onEvictionError,
   );
@@ -248,6 +246,27 @@ void _registerWithBackendsAsks() {
       }
     },
   );
+
+  test('ask: Cellar.withBackends.encryptionModes', () async {
+    final answers = <Map<String, EncryptionMode>?, String>{
+      null: 'sealed/refused/refused',
+      {'a': EncryptionMode.required}: 'sealed/refused/refused',
+      {'a': EncryptionMode.byDefault}: 'sealed/plain/read',
+      {'a': EncryptionMode.onRequest}: 'plain/plain/read',
+      {'a': EncryptionMode.none}: 'plain/plain/read',
+    };
+    for (final MapEntry(key: modes, value: answer) in answers.entries) {
+      expect((await _storesIn(modes)).seen, answer, reason: '$modes');
+    }
+    expect(
+      await askLaw(
+        'ask: Cellar.withBackends.encryptionModes',
+        values: answers.keys.toList(),
+        observe: (value) => _storesIn(value as Map<String, EncryptionMode>?),
+      ),
+      AskOutcome.kept,
+    );
+  }, timeout: t(10));
 
   _ask('ask: Cellar.withBackends.keyPrefix', <Object?>[null, 'p'], (
     value,
@@ -1308,27 +1327,6 @@ void _registerEncryptionAsks() {
       ),
     ),
   );
-
-  test('ask: BucketConfig.encryptionMode', () async {
-    final seen = [
-      for (final mode in EncryptionMode.values)
-        (mode, (await _storesIn(mode)).seen),
-    ];
-    expect(seen, [
-      (EncryptionMode.required, 'sealed/refused/refused'),
-      (EncryptionMode.byDefault, 'sealed/plain/read'),
-      (EncryptionMode.onRequest, 'plain/plain/read'),
-      (EncryptionMode.none, 'plain/plain/read'),
-    ]);
-    expect(
-      await askLaw(
-        'ask: BucketConfig.encryptionMode',
-        values: EncryptionMode.values,
-        observe: (value) => _storesIn(value! as EncryptionMode),
-      ),
-      AskOutcome.kept,
-    );
-  }, timeout: t(10));
 }
 
 /// A key resolver of the older format that has no key.
@@ -1342,65 +1340,40 @@ final class _NoOldKey implements EncryptionKeyResolver {
   void clearCache() {}
 }
 
-/// How a bucket with [mode] stores a write that says nothing, how it stores one
-/// that asks for plain, and whether it reads a plain object it finds.
-///
-/// `Cellar.withBackends` takes no `BucketConfig`, and a `Cellar` with one needs
-/// a platform's store, so the buckets are opened as `Cellar` opens them, over a
-/// store of memory.
-Future<AskSeen> _storesIn(EncryptionMode mode) async {
+/// How a bucket opened with [modes] stores a write that says nothing, how it
+/// stores one that asks for plain, and whether it reads a plain object it finds.
+Future<AskSeen> _storesIn(Map<String, EncryptionMode>? modes) async {
   final store = InMemoryBackend();
   await store.write('found', _b('abc'));
-  final signal = Completer<void>();
-  final buckets = CellarStores(
-    buckets: {'a': BucketConfig(encryptionMode: mode)},
-    trustedNow: null,
-    onEvictionError: null,
-    origin: CellarOrigin.withBackends,
-    roots: null,
-    assembly: CellarAssembly(
-      origin: CellarOrigin.withBackends,
-      name: null,
-      roots: null,
-      onNotice: null,
-      heldStoreWait: null,
-      providedBackends: {'a': store},
-    ),
-    accessWatch: StoreAccessWatch(disposeSignal: signal),
-    encryption: testEncryption(),
-    keyPrefix: null,
-    disposeSignal: signal,
-    onNotice: null,
+  final cellar = Cellar.withBackends(
+    {'a': store},
     defaultBucket: 'a',
+    encryption: testEncryption(),
+    encryptionModes: modes,
   );
-  await buckets.open();
+  await cellar.open();
   try {
-    final bucket = buckets.scopeFor('a');
     Future<String> stored(String key) async =>
         _text(await store.read(key)) == 'abc' ? 'plain' : 'sealed';
 
-    await bucket.write('silent', _b('abc'));
+    await cellar.write('silent', _b('abc'));
     var plain = 'refused';
     try {
-      await bucket.write(
-        'plain',
-        _b('abc'),
-        const WriteOptions(encrypt: false),
-      );
+      await cellar.write('plain', _b('abc'), encrypt: false);
       plain = await stored('plain');
     } on ArgumentError {
       expect(await store.exists('plain'), isFalse);
     }
     var found = 'refused';
     try {
-      expect(_text(await bucket.read('found')), 'abc');
+      expect(_text(await cellar.read('found')), 'abc');
       found = 'read';
     } on PlainObjectError {
       // The answer is `refused`.
     }
     return AskSeen('${await stored('silent')}/$plain/$found');
   } finally {
-    await buckets.dispose();
+    await cellar.dispose();
   }
 }
 

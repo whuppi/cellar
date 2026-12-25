@@ -33,8 +33,8 @@ void runOwnRecordsBattery(
   StorageBackend Function() create, {
   bool encrypted = false,
 }) {
-  StorageBackend stackOver(StorageBackend store) =>
-      encrypted ? encryptedOver(store) : store;
+  StorageBackend stackOver(StorageBackend store, String bucket) =>
+      encrypted ? encryptedOver(store, bucket: bucket) : store;
 
   for (final record in _records) {
     group('Own records over $name: $record', () {
@@ -46,9 +46,9 @@ void runOwnRecordsBattery(
       setUp(() async {
         store = create();
         otherStore = create();
-        stack = stackOver(store);
+        stack = stackOver(store, 'main');
         cellar = Cellar.withBackends(
-          {'main': stack, 'other': stackOver(otherStore)},
+          {'main': stack, 'other': stackOver(otherStore, 'other')},
           defaultBucket: 'main',
           lifecycles: const {'main': Lifecycle()},
         );

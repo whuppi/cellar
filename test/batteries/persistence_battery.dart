@@ -240,7 +240,7 @@ void runPersistenceBattery() {
         'engine says unknown', () async {
       final fake = _FakePermission(StoragePersistence.persistent);
       final cellar = await _open({
-        'encrypted': encryptedOver(_PlacedBackend(fake)),
+        'encrypted': encryptedOver(_PlacedBackend(fake), bucket: 'encrypted'),
         'parts': partStoreBackend(),
       });
 
