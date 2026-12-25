@@ -421,6 +421,7 @@ final class ObjectCommit {
         }
         final stopped = await _leftovers.removeEmptyFolders(
           change,
+          null,
           path,
           lockedStripe: _gate.stripeOf(_paths.keyOfPath(path)),
         );

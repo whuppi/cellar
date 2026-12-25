@@ -118,9 +118,45 @@ Future<List<String>> bucketProblemsAfterSweep(
     if (value.nameClass != NameClass.transient) continue;
     final owner = fileSystemOwnerOfName(key);
     if (owner == null) continue;
+    // A leftover whose owner file is missing may stay for the grace the
+    // sweep gives it; the bound after the sweep below judges it.
+    if (!await disk.fileExists('$root/.cellar/owners/$owner')) continue;
     if (await fileSystemBackendOwnerIsGone(fresh, owner)) {
       problems.add('$key is transient and its owner $owner is gone');
     }
   }
   return problems;
+}
+
+/// The owner-named leftovers of [root] on [disk] that remain: a transient name
+/// whose owner the name carries. Every such name is a leftover of a write, a
+/// mark, a staging folder or a handle.
+Future<List<String>> ownerNamedLeftovers(VolatileFileSystem disk, String root) async {
+  final names = await _fileNames(disk, root);
+  final verdict = validateNames(
+    _fileSystemSpec,
+    names,
+    reservedPrefixes: const ['.cellar/'],
+  );
+  return [
+    for (final MapEntry(:key, :value) in verdict.matched.entries)
+      if (value.nameClass == NameClass.transient &&
+          fileSystemOwnerOfName(key) != null)
+        key,
+  ];
+}
+
+/// The latest modification time of a file under [root] on [disk], or null when
+/// there is none.
+Future<DateTime?> latestModified(VolatileFileSystem disk, String root) async {
+  DateTime? latest;
+  await for (final entry in disk.listFolder(root, recursive: true)) {
+    if (!entry.isFile) continue;
+    final facts = await disk.statFile(entry.path);
+    if (facts == null) continue;
+    if (latest == null || facts.modified.isAfter(latest)) {
+      latest = facts.modified;
+    }
+  }
+  return latest;
 }

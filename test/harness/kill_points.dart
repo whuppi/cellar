@@ -84,6 +84,17 @@ Future<void> _checkAfterKill({
     isEmpty,
     reason: 'the open sweep after $at left a name whose owner is gone',
   );
+  // The bound: a sweep given a time 25 hours after the last change on the disk
+  // leaves no owner-named leftover, so a store never keeps one for ever.
+  final latest = await latestModified(left, _root);
+  if (latest != null) {
+    await fresh.sweep(deletionNow: latest.add(const Duration(hours: 25)));
+  }
+  expect(
+    await ownerNamedLeftovers(left, _root),
+    isEmpty,
+    reason: 'a sweep 25 hours on left a leftover of $at for ever',
+  );
 }
 
 /// Runs [act] once per mutation it performs, making that mutation throw

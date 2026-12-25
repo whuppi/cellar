@@ -22,6 +22,10 @@ final class DeadOwners {
   final Set<String> kept = {};
 }
 
+/// How long a leftover whose owner file is missing waits, by its own time, before
+/// a sweep that was given a time removes it.
+const Duration lostOwnerGrace = Duration(hours: 24);
+
 /// The owner of this instance, whose id every leftover carries, and what is
 /// known of the others: an owner lives while its lock is held.
 ///
@@ -99,6 +103,23 @@ final class Owners {
     if (!await _ownerIsFree(owner)) return false;
     sweeping?.owners.add(owner);
     return true;
+  }
+
+  /// Whether a leftover of [owner] may go: its owner is gone ([isGone]), or its
+  /// owner file is missing, a sweep was given a time, and the leftover has not
+  /// changed for [lostOwnerGrace] before that time. Nothing is forgotten for a
+  /// lost owner: there is no file to forget.
+  Future<bool> isGoneOrLost(
+    String owner, {
+    required DateTime modified,
+    required DateTime? deletionNow,
+  }) async {
+    if (await isGone(owner)) return true;
+    if (deletionNow == null) return false;
+    if (await _context.os.fileExists('${_paths.ownersFolder}/$owner')) {
+      return false;
+    }
+    return modified.add(lostOwnerGrace).isBefore(deletionNow);
   }
 
   /// Whether the owner [owner]'s lock is free. It leaves the owner file in

@@ -452,7 +452,10 @@ final class FileSystemBackend
   @override
   Future<void> sweep({DateTime? deletionNow}) async {
     checkNotDisposed();
-    await _opening.writing('', () => _leftovers.sweep(atOpen: false));
+    await _failures.write(
+      '',
+      () => _leftovers.sweep(atOpen: false, deletionNow: deletionNow),
+    );
   }
 
   // ── Write ──

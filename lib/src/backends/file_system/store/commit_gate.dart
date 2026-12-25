@@ -245,6 +245,22 @@ final class CommitGate {
     if (!mayWrite('file_system', _writer)) throw _refusal(readable: true);
   }
 
+  /// The token of a background sweep: it checks the mark this instance holds,
+  /// and reads the disk only when it holds none yet. A sweep removes what no
+  /// live owner holds, and reads nothing it would not need to. Answers null, in
+  /// silence, when the store may not be changed by this build.
+  Future<MayChange?> mayRunSweep() async {
+    _context.checkNotStopped();
+    if (!_markRead) await _obeyMarkNow();
+    try {
+      _checkMark();
+    } on IncompatibleStoreError catch (error, stack) {
+      if (error.readable) return null;
+      Error.throwWithStackTrace(error, stack);
+    }
+    return MayChange._(ChangingOs(_context.os));
+  }
+
   /// [mayFill] for cleanup and background work: answers null, in silence, when
   /// the store may not be changed by this build.
   Future<MayChange?> mayFillOrNull() async {
