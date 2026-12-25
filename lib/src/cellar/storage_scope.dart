@@ -116,6 +116,23 @@ final class StorageScope {
   @internal
   set writeStamp(DateTime? Function()? stamp) => _writeStamp = stamp;
 
+  bool _agesByStoreDate = false;
+
+  /// Whether an object with no age stamp ages from its store date
+  /// (`ObjectInfo.lastModified`): the lifecycle runner sets it when it
+  /// registers the bucket, and only without a trusted time source, which never
+  /// believes that date.
+  @internal
+  set agesByStoreDate(bool value) => _agesByStoreDate = value;
+
+  /// The age stamp a move that copies the object of [info] gives its
+  /// destination, so the object keeps its age: its own stamp, else the store
+  /// date it ages from, which the copy does not keep. Null when it has no age
+  /// to keep.
+  @internal
+  DateTime? ageToKeep(ObjectInfo info) =>
+      info.agedFrom ?? (_agesByStoreDate ? info.lastModified.toUtc() : null);
+
   /// [options] with the scope's write stamp as its `agedFrom` when it names
   /// none.
   WriteOptions _stamped(WriteOptions options) {
@@ -629,7 +646,7 @@ final class StorageScope {
       return;
     }
     final sourceInfo = await _forCaller(() => _backend.head(source));
-    final carried = sourceInfo?.agedFrom;
+    final carried = sourceInfo == null ? null : ageToKeep(sourceInfo);
     await steps.step(() => _forCaller(() => _backend.copy(source, dest)));
     final stamper = _backend.capabilities.ageStamps;
     if (carried != null && stamper != null) {

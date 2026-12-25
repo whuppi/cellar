@@ -164,7 +164,7 @@ final class BucketTransfers {
             WriteOptions(
               contentType: head.contentType,
               metadata: head.metadata,
-              agedFrom: keepAge ? head.agedFrom : null,
+              agedFrom: keepAge ? src.ageToKeep(head) : null,
               ifAbsent: ifAbsent && destEtag == null,
               ifMatch: ifAbsent ? destEtag : null,
             ),
