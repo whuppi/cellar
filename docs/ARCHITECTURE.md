@@ -998,7 +998,9 @@ commit tells the `onNotice` callback of the constructor once. No write fails
 because a lock is missing; instances on such a filesystem are not coordinated with
 each other. `Cellar(name:)` passes its own `onNotice` to every backend it
 builds; a backend given to `Cellar.withBackends` keeps the one it was built
-with. The browser is still one process.
+with. The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
+workers of one origin through Web Locks (**Two tabs on one store**), and a page
+without them coordinates one instance only.
 
 Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
