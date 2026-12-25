@@ -227,6 +227,45 @@ try {
 
 **A 1.0.0 tab still open on the upgrade day.** A 1.0.0 tab that has used the store keeps working until it is closed or reloaded, so its user can still read and write there while the new tab waits. The new tab reports `StoreAccess.heldByOlderBuild` after about one second. Its `open()` throws `StoreHeldError` after ten seconds, unless you set `heldStoreWait: null`, and then it waits. When the old tab closes, an `open()` that still waits completes, and `storeAccess` returns to `StoreAccess.free`. After a `StoreHeldError`, call `open()` again. A tab that starts 1.0.0 after that, from a cached page, cannot use the store: each read and write fails with a message such as `The requested version (1) is less than the existing version (2000)`, and nothing in the store changes. Show a notice while the state is `heldByOlderBuild`, and ask the person to close or reload the other tab. [On the web](../README.md#on-the-web) in the README has the code.
 
+### Stopping a streamed write
+
+**`onProgress`** — A throw from the `onProgress` of `Cellar.writeStream` or `WriteOptions` no longer stops the write. In 1.0.0 it did, on the filesystem, on web, over a `ChunkedBackend` and in an encrypted bucket. Now the throw goes to the zone's uncaught-error handler, the write goes on, and the object is stored. The code compiles unchanged, so the compiler will not point at it: search for a `throw` inside an `onProgress`. To stop a write, end its source stream with an error.
+
+Before:
+```dart before:onProgress
+var cancelled = false;
+final source = Stream<List<int>>.fromIterable([bytes]);
+try {
+  await cellar.writeStream(
+    'videos/a',
+    source,
+    onProgress: (written, _) {
+      if (cancelled) throw StateError('cancelled');
+    },
+  );
+} on StateError {
+  print('The upload was cancelled.');
+}
+```
+After:
+```dart after:onProgress
+var cancelled = false;
+final source = Stream<List<int>>.fromIterable([bytes]);
+Stream<List<int>> untilCancelled() async* {
+  await for (final chunk in source) {
+    if (cancelled) throw StateError('cancelled');
+    yield chunk;
+  }
+}
+
+try {
+  await cellar.writeStream('videos/a', untilCancelled());
+} on StateError {
+  print('The upload was cancelled.');
+}
+```
+The future of `writeStream` completes with the error that ended the stream, unchanged. Nothing is stored: a new key holds no object, and a key that held one keeps it.
+
 ### Storage errors
 
 **`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private copy. The original exception is in `cause`. One case is left: when `materialize` of an encrypted object cannot write the decrypted copy, it throws the `FileSystemException` on native, and on web the browser's own error, or `StorageFullError` when the storage is full. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
@@ -662,7 +701,7 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 
 **An event means "may have changed".** An event from `changes` means the key or prefix may have changed. A call that fails after it began to change the store announces too, so read the key again.
 
-**Callbacks that only hear cannot fail cellar's work.** A callback that only hears, such as `onEvictionError` and `onEvicted`, cannot fail cellar's work: what it throws goes to the zone's uncaught-error handler, and the call that ran it carries on. A `canEvict` that throws, or does not answer within three seconds, keeps that object, and the error goes to `onEvictionError`. Do not await a call of the same cellar inside `canEvict`: the answer waits at most three seconds, and then the object is kept. A `trustedNow` that throws or does not answer within three seconds is ignored for that pass.
+**Callbacks that only hear cannot fail cellar's work.** A callback that only hears (`onNotice`, `onProgress`, `onEvicted` and `onEvictionError`) cannot fail cellar's work: what it throws goes to the zone's uncaught-error handler, and the call that ran it carries on. A `canEvict` that throws, or does not answer within three seconds, keeps that object, and the error goes to `onEvictionError`. Do not await a call of the same cellar inside `canEvict`: the answer waits at most three seconds, and then the object is kept. A `trustedNow` that throws or does not answer within three seconds is ignored for that pass.
 
 **Two streamed writes of one encrypted key** do not wait for each other: a streamed write holds no key while its stream runs, and the last commit wins, as on an unencrypted bucket. So a `delete` does not wait for a streamed write in progress either.
 

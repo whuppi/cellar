@@ -118,5 +118,28 @@ void runIndexedDbPersistenceBattery() {
       expect(heard, hasLength(2));
       expect(await backend.read('k'), [1, 2, 3]);
     }, timeout: t(10));
+
+    test('a source stream that ends with an error stops the write: the write '
+        'ends with that error and nothing is stored', () async {
+      final backend = IndexedDbBackend(
+        databaseName: 'cellar_persistence_${_databases++}',
+      );
+      addTearDown(backend.dispose);
+      await backend.write('old', Uint8List.fromList([7]));
+      final cancelled = StateError('cancelled');
+      Stream<List<int>> source() async* {
+        yield [1, 2, 3];
+        throw cancelled;
+      }
+
+      for (final key in ['old', 'new']) {
+        await expectLater(
+          backend.writeStream(key, source()),
+          throwsA(same(cancelled)),
+        );
+      }
+      expect(await backend.read('old'), [7]);
+      expect(await backend.exists('new'), isFalse);
+    }, timeout: t(10));
   });
 }
