@@ -2087,7 +2087,9 @@ void runEncryptedBattery() {
       await holding.hold.reached;
       final writing = backend.write('src', after);
       // Every step the write can take while the copy is held.
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      for (var turn = 0; turn < 50; turn++) {
+        await eventLoopTurn();
+      }
       holding.hold.release();
       await Future.wait([copying, writing]);
       expect(await backend.read('dst'), before);
