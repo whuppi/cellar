@@ -19,6 +19,11 @@ import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:meta/meta.dart';
 
+/// Test hook: awaited by a delete before its lookup, once it holds the key's
+/// queue. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeDeleteLookup;
+
 /// Test hook: awaited by a delete after its lookup and before its transaction.
 /// Null outside tests.
 @visibleForTesting
@@ -48,6 +53,7 @@ final class ObjectChanges {
     await _older.ensure();
     await _records.queue.run(key, () async {
       final rung = _older.engine;
+      await debugBeforeDeleteLookup?.call(key);
       final found = await _records.find(key);
       final opened = found.current?.size ?? found.old?.size ?? 0;
       _records.reports.changing(key, before: opened);

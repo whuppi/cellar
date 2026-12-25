@@ -4,9 +4,11 @@
 /// succeeds.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show
         indexedDbBackendHoldsOlderObjects,
@@ -14,11 +16,14 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
         indexedDbBackendSettled;
 import 'package:test/test.dart';
 
-import '../../harness/timeouts.dart';
-
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
     show debugBeforeDrain;
+import 'package:cellar/src/backends/indexed_db/store/object_changes.dart'
+    show debugAfterDeleteLookup, debugBeforeDeleteLookup;
 
+import '../../harness/faulty_backend.dart';
+import '../../harness/in_memory_backend.dart';
+import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
 var _databases = 0;
@@ -91,5 +96,76 @@ void registerIndexedDbRowEtagTests() {
       },
       timeout: t(40),
     );
+
+    // A move that copies and then deletes on the etag it copied: the drain runs
+    // whole between the two, before or after the delete has looked the key up.
+    final moves = <(String, Future<Uint8List> Function(IndexedDbBackend))>[
+      (
+        'StorageScope.move without a mover',
+        (backend) async {
+          final faulty = FaultyBackend(backend);
+          expect(faulty.capabilities.mover, isNull);
+          final scope = StorageScope(faulty);
+          await scope.move('k', 'moved');
+          return scope.read('moved');
+        },
+      ),
+      (
+        'moveBucket',
+        (backend) async {
+          final cellar = Cellar.withBackends({
+            'from': backend,
+            'to': InMemoryBackend(),
+          }, defaultBucket: 'from');
+          await cellar.open();
+          await cellar.moveBucket(fromBucket: 'from', toBucket: 'to');
+          final bytes = await cellar.read('k', bucket: 'to');
+          await cellar.dispose();
+          return bytes;
+        },
+      ),
+    ];
+    for (final (label, move) in moves) {
+      for (final beforeLookup in [true, false]) {
+        test('$label succeeds when the drain finishes '
+            '${beforeLookup ? 'before' : 'after'} its delete looks the key '
+            'up', () async {
+          final name = 'cellar_row_etag_move_${_databases++}';
+          final bytes = Uint8List.fromList([1, 2, 3]);
+          await makeOldStore(name);
+          await plantOldChunkedObject(name, 'k', bytes);
+          final drainGo = Completer<void>();
+          debugBeforeDrain = () => drainGo.future;
+          final backend = IndexedDbBackend(databaseName: name);
+          var drained = false;
+          Future<void> drain(String key) async {
+            if (key != 'k' || drained) return;
+            drained = true;
+            expect(await rawAllKeys(name, 'files'), isNotEmpty);
+            drainGo.complete();
+            await indexedDbBackendSettled(backend);
+            expect(await rawAllKeys(name, 'files'), isEmpty);
+            expect(await rawObjectKeys(name), contains('k'));
+          }
+
+          if (beforeLookup) {
+            debugBeforeDeleteLookup = drain;
+          } else {
+            debugAfterDeleteLookup = drain;
+          }
+          try {
+            expect(await move(backend), bytes);
+            expect(drained, isTrue, reason: 'the drain never ran');
+            expect(await backend.exists('k'), isFalse);
+          } finally {
+            if (!drainGo.isCompleted) drainGo.complete();
+            debugBeforeDrain = null;
+            debugBeforeDeleteLookup = null;
+            debugAfterDeleteLookup = null;
+            await backend.dispose();
+          }
+        }, timeout: t(40));
+      }
+    }
   });
 }
