@@ -68,6 +68,9 @@ final class WrappingKey {
 /// Answer null when a place has no key now: a locked profile, a signed-out
 /// user. The call then throws `EncryptionKeyMissingError` and leaves the store
 /// as it was.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class WrappingKeys {
   /// One wrapping key for every place.
   ///

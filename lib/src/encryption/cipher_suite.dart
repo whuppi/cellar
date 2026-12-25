@@ -5,6 +5,9 @@ import 'dart:typed_data';
 ///
 /// An implementation keeps no state between calls and may be called for
 /// several chunks at once.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class CipherSuite {
   /// The number stored in every object and grant this suite seals: 1, 2 or 3
   /// for the suites cellar names, 128 to 255 for a suite of your own.
@@ -16,11 +19,13 @@ abstract interface class CipherSuite {
   /// Prepares the 32 bytes of [keyBytes] for [seal] and [open].
   ///
   /// Copies the bytes: the caller may overwrite [keyBytes] as soon as this
-  /// call has completed, and the key must go on working.
+  /// call has completed, and the key must go on working. Throws an
+  /// [ArgumentError] when [keyBytes] is not 32 bytes.
   FutureOr<SuiteKey> importKey(Uint8List keyBytes);
 
   /// Encrypts [plaintext] and answers the ciphertext followed by the 16-byte
-  /// tag, in a new list.
+  /// tag, in a new list. Throws an [ArgumentError] when [nonce] is not
+  /// [nonceLength] bytes.
   FutureOr<Uint8List> seal(
     SuiteKey suiteKey,
     Uint8List nonce,
@@ -29,7 +34,8 @@ abstract interface class CipherSuite {
   );
 
   /// Decrypts what [seal] answered, or throws [SealAuthenticationError] when
-  /// the tag does not verify.
+  /// the tag does not verify. Throws an [ArgumentError] when [nonce] is not
+  /// [nonceLength] bytes.
   FutureOr<Uint8List> open(
     SuiteKey suiteKey,
     Uint8List nonce,
@@ -39,6 +45,9 @@ abstract interface class CipherSuite {
 }
 
 /// A key a [CipherSuite] has prepared; cellar never looks inside.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class SuiteKey {
   /// Frees what the key holds; a second call frees nothing more.
   void dispose();
