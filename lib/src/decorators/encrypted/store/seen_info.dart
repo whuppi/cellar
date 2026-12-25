@@ -5,16 +5,16 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isBareEncrypted;
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart';
-import 'package:cellar/src/format/record_check.dart' show buildRecord;
+import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
+import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
     show encryptedName1_0;
-import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
-    show encryptedObjectMetadata2_0;
 import 'package:cellar/src/rules/metadata_validation.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
@@ -27,11 +27,17 @@ final class SeenInfo {
   /// Made once by the backend, after the parts it works with.
   SeenInfo({
     required this._inner,
-    required this._encryptor,
+    required this._sealed,
+    required this._legacy,
+    required this._mode,
     required this._storeBorn,
   });
   final StorageBackend _inner;
-  final ObjectEncryptor _encryptor;
+  final SealedObjects _sealed;
+  final LegacyEncryption? _legacy;
+  final EncryptionMode _mode;
+
+  ObjectEncryptor get _encryptor => _legacy!.encryptor;
 
   /// The store's birth, read once the opening step has run.
   final int Function() _storeBorn;
@@ -52,7 +58,8 @@ final class SeenInfo {
       final info = await _inner.head(key);
       if (info == null) return null;
       final settled = judgedBySizes(info);
-      if (settled != null && !(proven && claims(settled))) return settled;
+      final asksBytes = proven && _legacy != null;
+      if (settled != null && !(asksBytes && claims(settled))) return settled;
       final seen = await judgedByHeader(info);
       if (seen != null) return seen;
     }
@@ -68,7 +75,53 @@ final class SeenInfo {
   /// build. That build copied and moved encrypted objects into places that do
   /// not encrypt, stored them plain and kept their names, so the name is a claim
   /// that is never believed over the bytes.
-  bool claims(ObjectInfo info) => isBareEncrypted(info.metadata, _bornOf(info));
+  bool claims(ObjectInfo info) =>
+      !isSealed(info) && isBareEncrypted(info.metadata, _bornOf(info));
+
+  /// Whether [info]'s record has a seal entry. Such an object is sealed also
+  /// when the store cannot say that the record is of its body: its chunks
+  /// decide. Throws when the record holds a name of the family that this build
+  /// does not know, sealed or not.
+  bool isSealed(ObjectInfo info) => _sealed.isSealed(info);
+
+  /// Refuses a read of [info]'s object, which is not sealed, when nothing of it
+  /// may be handed out: an old encrypted object with no reader for it, and a
+  /// plain one in a bucket that holds encrypted ones only.
+  void refuseUnreadable(ObjectInfo info) {
+    if (isOldEncrypted(info)) {
+      if (_legacy != null) return;
+      throw UnsupportedEncryptionError(
+        info.key,
+        reason: UnsupportedEncryptionReason.legacyNotGiven,
+      );
+    }
+    if (_mode == EncryptionMode.required) throw PlainObjectError(info.key);
+  }
+
+  /// [info], which is not sealed, judged with no reader of old objects, so by
+  /// its record and its size alone. A body exactly as long as the plaintext its
+  /// bare names tell is plain; any other claim stands.
+  ObjectInfo _judgedWithoutReader(ObjectInfo info) {
+    if (claims(info)) {
+      final named = namedOriginalSize(info.metadata, _bornOf(info));
+      return named == '${info.size}' ? _judgedPlain(info) : info;
+    }
+    _refuseDamaged(info);
+    return info;
+  }
+
+  /// Refuses an object whose record is there and cannot be read: it may have
+  /// been a sealed one, so its bytes are never taken for plain content.
+  static void _refuseDamaged(ObjectInfo info) {
+    if (info is! UnboundObjectInfo || !info.damaged) return;
+    throw CorruptedMetadataError(
+      info.key,
+      cause:
+          'the metadata of the object is damaged, and the object may be '
+          'encrypted: take the stored bytes with materialize(decrypt: false), '
+          'or write the object again',
+    );
+  }
 
   /// [info] when no byte is needed to know what it is, null when the bytes must
   /// say. A record that describes its body is believed, but for a bare claim.
@@ -76,6 +129,8 @@ final class SeenInfo {
   /// that by its header at least: an object of just that size is plain. A longer
   /// one is taken as the claim says, unless its record does not describe it.
   ObjectInfo? judgedBySizes(ObjectInfo info) {
+    if (isSealed(info)) return info;
+    if (_legacy == null) return _judgedWithoutReader(info);
     final described = info is! UnboundObjectInfo;
     if (!claims(info)) return described ? info : null;
     final named = int.tryParse(
@@ -139,7 +194,10 @@ final class SeenInfo {
         info.tellStale?.call();
       }
     }
-    if (!encrypted) return _judgedPlain(info);
+    if (!encrypted) {
+      _refuseDamaged(info);
+      return _judgedPlain(info);
+    }
     final size = _geometryOf(
       info.key,
       first,
@@ -179,6 +237,25 @@ final class SeenInfo {
     );
   }
 
+  /// [info] as the plain object its bytes showed it to be.
+  ObjectInfo asPlain(ObjectInfo info) => _judgedPlain(info);
+
+  /// The plaintext size the record of the old object [info] names, or null.
+  int? namedSizeOf(ObjectInfo info) =>
+      int.tryParse(namedOriginalSize(info.metadata, _bornOf(info)) ?? '');
+
+  /// The marker a plain object needs beside the caller's [metadata]: one whose
+  /// caller says the bare `encrypted` gets the name that says it is not, so no
+  /// store reads it as an old encrypted object. None for a sealed [info].
+  Map<String, String> plainMark(
+    ObjectInfo? info,
+    Map<String, String> metadata,
+  ) => {
+    if (metadata.containsKey(encryptedName1_0) &&
+        !(info != null && isSealed(info)))
+      metaEncrypted: 'false',
+  };
+
   /// Writes on the object [info] describes, as [head] judged it, the record that
   /// is true of it, and nothing else of it changes but its etag. For an object
   /// whose stored record is not: an inner copy or move would carry that one, and
@@ -190,14 +267,16 @@ final class SeenInfo {
     ifMatch: _inner.capabilities.conditions ? info.etag : null,
   );
 
-  /// Whether [info] is an encrypted object, by its record.
-  bool isEncrypted(ObjectInfo info) =>
-      isEncryptedRecord(info.metadata, _storeBorn());
+  /// Whether [info] is encrypted in the older format, by its record.
+  bool isOldEncrypted(ObjectInfo info) =>
+      !isSealed(info) && isEncryptedRecord(info.metadata, _storeBorn());
 
   /// Whether the plaintext size of [info] comes from a header read: an
   /// encrypted object whose metadata names no size.
   bool needsHeader(ObjectInfo info) =>
-      isEncrypted(info) && _namedSize(info, strict: true) == null;
+      _legacy != null &&
+      isOldEncrypted(info) &&
+      _namedSize(info, strict: true) == null;
 
   /// Whether the metadata of the encrypted object [info] names a plaintext of
   /// no bytes. Only such an object may end at its header: with no size named, a
@@ -233,9 +312,13 @@ final class SeenInfo {
   /// can't even parse means the object can't be decrypted at all — surface
   /// that as corruption instead of quietly reporting ciphertext size.
   Future<ObjectInfo> of(ObjectInfo info) async {
-    if (!isEncrypted(info)) {
+    if (isSealed(info)) return _sealed.describe(info);
+    if (!isOldEncrypted(info)) {
       return info.copyWith(metadata: _callerOf(info.metadata));
     }
+    // The plaintext size follows from the encryptor's own sizes, so without a
+    // reader the stored size is what there is to say.
+    if (_legacy == null) return _asSeen(info, size: info.size);
     final named = _namedSize(info, strict: true);
     if (named != null) return _asSeen(info, size: named);
     final g = await geometry(info.key, info);
@@ -296,7 +379,10 @@ final class SeenInfo {
   void refuseOwnNames(String key, Map<String, String> metadata) =>
       refuseOwnMetadataNames(
         metadata,
-        encryptedMetadataNames,
+        {
+          ...encryptedMetadataNames,
+          ...metadata.keys.where(isEncryptionFamilyName),
+        },
         key: key,
         layer: 'EncryptedBackend',
       );
@@ -308,22 +394,6 @@ final class SeenInfo {
     lastModified: entry.lastModified,
     info: info,
   );
-
-  /// The metadata names this layer writes on an encrypted object, built through
-  /// the encrypted object metadata spec: a name the spec does not list is
-  /// refused.
-  Map<String, String> ownNames(Map<String, String> names) => {
-    for (final entry in buildRecord(
-      encryptedObjectMetadata2_0,
-      names,
-    ).map.entries)
-      entry.key: entry.value! as String,
-  };
-
-  /// The layer's names a replace of [head]'s object carries forward, built
-  /// through the spec: an old object's names come out as the 2.0.0 names.
-  Map<String, String> layerNames(Map<String, String> head) =>
-      ownNames(encryptedLayerNames(head, _storeBorn()));
 
   /// Resolve the chunk geometry (plaintext size + chunk count) of the
   /// encrypted object at [key]. [info] is the INNER head — `info.size`

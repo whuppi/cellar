@@ -167,7 +167,6 @@ final class OldSide {
         Uint8List.sublistView(bytes, start, end),
         WriteOptions(
           encrypt: options.encrypt,
-          encryptionKey: options.encryptionKey,
           contentType: options.contentType,
         ),
       );

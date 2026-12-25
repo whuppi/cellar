@@ -110,7 +110,14 @@ export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
 
 // Decorators — wrap any backend.
+export 'src/decorators/encrypted/cellar_encryption.dart'
+    show CellarEncryption, LegacyEncryption;
 export 'src/decorators/encrypted/encrypted_backend.dart' show EncryptedBackend;
+export 'src/encryption/cipher_suite.dart'
+    show CipherSuite, SealAuthenticationError, SuiteKey;
+export 'src/encryption/encryption_mode.dart' show EncryptionMode;
+export 'src/encryption/wrapping_keys.dart'
+    show ObjectPlace, WrappingKey, WrappingKeys;
 
 // The part-store kit: a store of records and parts, and the engine that
 // turns it into a whole StorageBackend.

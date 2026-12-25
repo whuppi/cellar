@@ -1,0 +1,100 @@
+import 'dart:typed_data';
+
+import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
+import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
+import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/encryption/wrapping_keys.dart';
+import 'package:meta/meta.dart';
+
+/// The encryption settings of a `Cellar`.
+final class CellarEncryption {
+  /// Seals objects in [suite] under the keys of [wrappingKeys].
+  ///
+  /// Throws [ArgumentError] for a [chunkSize] that is not a power of two
+  /// from 4 KiB to 16 MiB, and for two suites with one id.
+  CellarEncryption({
+    required this.suite,
+    required this.wrappingKeys,
+    List<CipherSuite> alsoReads = const [],
+    this.chunkSize = 65536,
+    this.legacy,
+  }) : alsoReads = List.unmodifiable(alsoReads),
+       chunkExponent = _exponentOf(chunkSize) {
+    final ids = <int>{};
+    for (final given in [suite, ...alsoReads]) {
+      if (!sealSuiteIsAssigned(given.id)) {
+        throw ArgumentError.value(
+          given.id,
+          'suite.id',
+          'is not 1 to 3 or 128 to 255',
+        );
+      }
+      if (!ids.add(given.id)) {
+        throw ArgumentError.value(given.id, 'alsoReads', 'two suites have it');
+      }
+    }
+  }
+
+  /// The simple case: one suite and one wrapping key of 32 bytes.
+  factory CellarEncryption.withKey(
+    CipherSuite suite,
+    Uint8List wrappingKeyBytes, {
+    String wrappingKeyId = 'default',
+    LegacyEncryption? legacy,
+  }) => CellarEncryption(
+    suite: suite,
+    wrappingKeys: WrappingKeys.single(
+      WrappingKey(wrappingKeyId, wrappingKeyBytes),
+    ),
+    legacy: legacy,
+  );
+
+  /// The suite new objects and grants are sealed in.
+  final CipherSuite suite;
+
+  /// Where the wrapping key of each object comes from.
+  final WrappingKeys wrappingKeys;
+
+  /// Other suites this cellar opens: the suites of objects written earlier.
+  final List<CipherSuite> alsoReads;
+
+  /// The plaintext bytes in one chunk of a new object.
+  final int chunkSize;
+
+  /// The reader of objects that the release before this format encrypted, or
+  /// null.
+  final LegacyEncryption? legacy;
+
+  /// The exponent of [chunkSize].
+  @internal
+  final int chunkExponent;
+
+  static int _exponentOf(int chunkSize) {
+    var size = 1;
+    for (var exponent = 0; exponent <= sealMaxChunkExponent; exponent++) {
+      if (size == chunkSize && exponent >= sealMinChunkExponent) {
+        return exponent;
+      }
+      size *= 2;
+    }
+    throw ArgumentError.value(
+      chunkSize,
+      'chunkSize',
+      'is not a power of two from 4 KiB to 16 MiB',
+    );
+  }
+}
+
+/// The two classes an application encrypted with before this format, kept to
+/// read what they wrote.
+final class LegacyEncryption {
+  /// Reads old objects with [encryptor] under the keys of [keyResolver].
+  const LegacyEncryption({required this.encryptor, required this.keyResolver});
+
+  /// The application's old encryptor; only its decrypting members are called.
+  final ObjectEncryptor encryptor;
+
+  /// The application's old key resolver.
+  final EncryptionKeyResolver keyResolver;
+}

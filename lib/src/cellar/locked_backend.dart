@@ -22,6 +22,8 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
 import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show isEncryptionFamilyName, isEncryptionHintName;
 
 /// A store that an encryption layer wrote to, opened with none: the stored
 /// bytes of an encrypted object are never handed out as its content.
@@ -50,8 +52,9 @@ final class LockedBackend extends ForwardingBackend
   /// name of the older layout marks an encrypted object.
   final int _storeBorn;
 
-  /// [raw], or a guard over it when it holds the encryption layer's mark: what
-  /// a cellar with no encryption opens [bucket] on. The mark is read once, here.
+  /// A guard over [raw]: what a bucket with no encryption layer opens [bucket]
+  /// on, whether or not the store holds the layer's mark, which is read once,
+  /// here.
   ///
   /// A mark that cannot be read does not fail the open: the guard then reads
   /// both layouts' names, which refuses the most. A stack that brings its own
@@ -66,7 +69,9 @@ final class LockedBackend extends ForwardingBackend
     String notice;
     try {
       final mark = await readEncryptedFormatMark(raw);
-      if (!mark.present) return raw;
+      // A store with no mark may still hold a sealed object, whose record says
+      // so; the bare names are the application's own there.
+      if (!mark.present) return LockedBackend(raw, storeBorn: 2);
       born = mark.born;
       notice =
           'cellar: the bucket "$bucket" was opened with encryption before, and '
@@ -120,7 +125,14 @@ final class LockedBackend extends ForwardingBackend
 
   bool _isEncrypted(ObjectInfo info) =>
       info.encrypted ||
+      _isSealed(info) ||
       isEncryptedRecord(info.metadata, _storeBorn) && !_isStoredPlain(info);
+
+  /// Whether [info] has a name that the encryption layer alone writes, a later
+  /// build's too. A hint alone does not make an object a sealed one.
+  static bool _isSealed(ObjectInfo info) => info.metadata.keys.any(
+    (name) => isEncryptionFamilyName(name) && !isEncryptionHintName(name),
+  );
 
   /// Whether [info] is a plain object that an earlier build named encrypted: it
   /// copied an encrypted one to a place that does not encrypt, and kept the
@@ -269,7 +281,11 @@ final class LockedBackend extends ForwardingBackend
           contentType: contentType,
           metadata: {
             ...metadata,
-            if (locked) ...encryptedLayerNames(info.metadata, _storeBorn),
+            if (info != null)
+              for (final MapEntry(:key, :value) in info.metadata.entries)
+                if (isEncryptionFamilyName(key)) key: value,
+            if (locked && !_isSealed(info))
+              ...encryptedLayerNames(info.metadata, _storeBorn),
           },
           ifMatch:
               ifMatch ?? (inner.capabilities.conditions ? info?.etag : null),

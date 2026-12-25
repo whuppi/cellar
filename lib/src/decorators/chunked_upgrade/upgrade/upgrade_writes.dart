@@ -171,7 +171,6 @@ final class UpgradeWrites {
       bytes,
       WriteOptions(
         encrypt: options.encrypt,
-        encryptionKey: options.encryptionKey,
         contentType: options.contentType,
         metadata: options.metadata,
         agedFrom: options.agedFrom,
@@ -301,7 +300,6 @@ final class UpgradeWrites {
     }
     return WriteOptions(
       encrypt: options.encrypt,
-      encryptionKey: options.encryptionKey,
       contentType: options.contentType,
       metadata: options.metadata,
       onProgress: options.onProgress,

@@ -1,5 +1,6 @@
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/encryption/encryption_mode.dart';
 
 /// Configuration for a bucket in `Cellar`.
 ///
@@ -25,6 +26,7 @@ final class BucketConfig {
     this.durability = Durability.relaxed,
     this.checksum = false,
     this.verifyReads = false,
+    this.encryptionMode = EncryptionMode.required,
   });
 
   /// Eviction rules. Null means the bucket is permanent (no eviction).
@@ -110,6 +112,14 @@ final class BucketConfig {
   /// object, which `materialize` makes with a whole read. Allowed without
   /// [checksum]: it then checks whatever has a checksum.
   final bool verifyReads;
+
+  /// What this bucket holds in a cellar that was given encryption; a cellar
+  /// without it stores every bucket plain.
+  ///
+  /// By default every object is encrypted, and a plain one found in the store
+  /// is refused with `PlainObjectError`: cellar cannot tell an object written
+  /// before the bucket was encrypted from one that another party put there.
+  final EncryptionMode encryptionMode;
 }
 
 /// Default bucket name used when `Cellar` is constructed without a

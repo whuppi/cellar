@@ -51,10 +51,7 @@
 ///   },
 ///   defaultBucket: 'main',
 ///   keyPrefix: 'user/ada',
-///   encryption: CellarEncryption(
-///     encryptor: myEncryptor,
-///     keyResolver: myKeyResolver,
-///   ),
+///   encryption: CellarEncryption.withKey(mySuite, wrappingKeyBytes),
 /// );
 /// await cellar.open();
 ///
@@ -68,14 +65,15 @@
 /// `PartStoreBackend`, `StorageScope`). Compose your own stack and pass
 /// it to `Cellar.withBackends`, including a folder of your own: a
 /// `FileSystemBackend` per bucket, an `EncryptedBackend` with a
-/// `plaintextMaterializer` where the bucket is encrypted.
+/// `plaintextStore` where the bucket is encrypted.
 library;
 
 // ── The class ──────────────────────────────────────────────────────
 export 'src/cellar/cellar.dart' show Cellar;
 export 'src/cellar/cellar_change.dart'
     show CellarChange, KeyChanged, PrefixChanged;
-export 'src/cellar/cellar_encryption.dart' show CellarEncryption;
+export 'src/decorators/encrypted/cellar_encryption.dart'
+    show CellarEncryption, LegacyEncryption;
 export 'src/cellar/lifecycle/lifecycle.dart'
     show EvictionOrder, EvictionReason, Lifecycle;
 export 'src/cellar/lifecycle/eviction_callback.dart' show EvictionErrorCallback;

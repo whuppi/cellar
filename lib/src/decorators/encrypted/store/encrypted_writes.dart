@@ -2,51 +2,57 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
-import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
-import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
-import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
-import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_transfers.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
-import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
+import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
-import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
-    show encryptedName1_0;
-import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
-import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:cellar/src/rules/key_validation.dart'
+    show encryptedStateKey, isStateKey;
 
 /// Writes, copies, moves and changes objects.
 final class EncryptedWrites {
   /// Made once by the backend, after the parts it works with.
   EncryptedWrites({
-    required this._cipher,
+    required this._sealed,
+    required this._transfers,
     required this._opening,
-    required this._reads,
     required this._seen,
     required this.checkNotDisposed,
-    required this.encryptByDefault,
+    required this._mode,
     required this._queue,
     required this._inner,
-    required this._encryptor,
-    required this._keyResolver,
   });
-  final StreamCipher _cipher;
+  final SealedObjects _sealed;
+  final SealedTransfers _transfers;
   final EncryptedOpening _opening;
-  final EncryptedReads _reads;
   final SeenInfo _seen;
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
-
-  /// Whether an object is encrypted when its write does not say.
-  final bool encryptByDefault;
+  final EncryptionMode _mode;
   final KeyQueue _queue;
   final StorageBackend _inner;
-  final ObjectEncryptor _encryptor;
-  final EncryptionKeyResolver? _keyResolver;
+
+  /// Whether a write of [key] with [options] is sealed. Throws for one that
+  /// asks for plain in a bucket that holds encrypted objects only. Cellar's
+  /// own records are plain in every mode: the lifecycle saves them when no key
+  /// is there to ask for.
+  bool _seals(String key, WriteOptions options) {
+    if (isStateKey(key)) return false;
+    if (_mode == EncryptionMode.required && options.encrypt == false) {
+      throw ArgumentError.value(
+        false,
+        'encrypt',
+        'this bucket holds encrypted objects only (EncryptionMode.required)',
+      );
+    }
+    return options.encrypt ?? _mode != EncryptionMode.onRequest;
+  }
 
   /// What `EncryptedBackend.write` does.
   Future<void> write(
@@ -55,41 +61,28 @@ final class EncryptedWrites {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    final seals = _seals(key, options);
     _opening.refuseTempKey(key);
     await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, options.metadata);
-    final shouldEncrypt = options.encrypt ?? encryptByDefault;
-
     // A write waits for the change that holds the key. A streamed write holds
     // no key while it fills, so this write may land before it commits.
-    if (!shouldEncrypt) {
-      return _queue.run(
-        key,
-        () => _inner.write(key, bytes, _plainOptions(options)),
-      );
-    }
-
-    final encKey = await _cipher.resolveKey(key, options);
-    final encrypted = await _encryptor.encryptBytes(bytes, encKey);
-    _cipher
-      ..refuseUnframed(key, encrypted.length)
-      ..headerToStore(key, encrypted);
-
-    final encOptions = WriteOptions(
-      contentType: options.contentType,
-      metadata: {
-        ...options.metadata,
-        ..._seen.ownNames({
-          metaEncrypted: 'true',
-          metaOriginalSize: bytes.length.toString(),
-        }),
-      },
-      ifAbsent: options.ifAbsent,
-      ifMatch: options.ifMatch,
-      agedFrom: options.agedFrom,
+    return _queue.run(
+      key,
+      () => seals
+          ? _sealed.write(key, Stream.value(bytes), _quiet(options))
+          : _inner.write(key, bytes, _plainOptions(options)),
     );
-    return _queue.run(key, () => _inner.write(key, encrypted, encOptions));
   }
+
+  /// [options] with no progress: a buffered write reports none.
+  WriteOptions _quiet(WriteOptions options) => WriteOptions(
+    contentType: options.contentType,
+    metadata: options.metadata,
+    ifAbsent: options.ifAbsent,
+    ifMatch: options.ifMatch,
+    agedFrom: options.agedFrom,
+  );
 
   /// What `EncryptedBackend.writeStream` does.
   Future<void> writeStream(
@@ -98,29 +91,27 @@ final class EncryptedWrites {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    final seals = _seals(key, options);
     _opening.refuseTempKey(key);
     await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, options.metadata);
-    final shouldEncrypt = options.encrypt ?? encryptByDefault;
-
     // No hold on the key: the inner backend commits once, when the stream
     // ends, and the last commit wins as on every plain backend.
-    if (!shouldEncrypt) {
-      return _inner.writeStream(key, byteStream, _plainOptions(options));
-    }
-    return _cipher.write(key, byteStream, options);
+    return seals
+        ? _sealed.write(key, byteStream, options)
+        : _inner.writeStream(key, byteStream, _plainOptions(options));
   }
 
   /// [options] for a plain write. A caller's bare `encrypted` gets the marker
   /// that says the object is not encrypted, so no store reads it as an old
   /// encrypted object.
   WriteOptions _plainOptions(WriteOptions options) {
-    if (!options.metadata.containsKey(encryptedName1_0)) return options;
+    final mark = _seen.plainMark(null, options.metadata);
+    if (mark.isEmpty) return options;
     return WriteOptions(
       encrypt: options.encrypt,
-      encryptionKey: options.encryptionKey,
       contentType: options.contentType,
-      metadata: {...options.metadata, metaEncrypted: 'false'},
+      metadata: {...options.metadata, ...mark},
       onProgress: options.onProgress,
       ifAbsent: options.ifAbsent,
       ifMatch: options.ifMatch,
@@ -157,120 +148,15 @@ final class EncryptedWrites {
     await _opening.refuseWrite(destKey);
     // The source too: whether it is encrypted decides how it is copied, so no
     // buffered write may change it in between.
-    await _queue.runAll([sourceKey, destKey], () => _copy(sourceKey, destKey));
-  }
-
-  /// [copy], for a caller that holds both keys. Answers the etag the
-  /// source had before it was copied, or null on a backend that keeps none: a
-  /// move deletes the source only while it still has it. With
-  /// [ageToKeep] a re-encrypted destination gets the age stamp it answers for
-  /// the source, as a move does; a copy is a new object and carries none.
-  Future<String?> _copy(
-    String sourceKey,
-    String destKey, {
-    DateTime? Function(ObjectInfo source)? ageToKeep,
-  }) async {
-    final info = await _seen.head(sourceKey);
-    if (info == null) throw ObjectNotFoundError(sourceKey);
-
-    if (!_seen.isEncrypted(info)) {
-      // Not encrypted — simple copy, of a record that is true.
-      if (info is UnboundObjectInfo && !info.recordStands) {
-        await _seen.settle(info);
-        return _copy(sourceKey, destKey, ageToKeep: ageToKeep);
-      }
-      await _inner.copy(sourceKey, destKey);
-      return info.etag;
-    }
-
-    // Encrypted — re-encrypt with the destination key
-    // This ensures cross-profile copies work correctly
-    final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
-    final destEncKey = await _keyResolver?.resolveKey(destKey);
-
-    if (sourceEncKey == null || destEncKey == null) {
-      // A byte copy here could stamp the destination with ciphertext its own
-      // key can't decrypt (MAC failures later, far from the cause), and while
-      // a side does not resolve nothing says whether the two keys are one.
-      throw EncryptionKeyMissingError(
-        sourceEncKey == null ? sourceKey : destKey,
-      );
-    }
-
-    // Read-decrypt source → write-encrypt dest, carrying the caller's
-    // metadata across. A source that moves while it is read is read again, so
-    // the destination is one version of the source, never a mix.
-    var current = info;
-    for (var attempt = 1; ; attempt++) {
-      try {
-        await _reencrypt(
-          sourceKey,
-          destKey,
-          current,
-          destEncKey,
-          agedFrom: ageToKeep?.call(current),
-        );
-        return current.etag;
-      } on _SourceMoved {
-        if (attempt >= _copyAttempts) {
-          throw WriteError(
-            destKey,
-            cause: 'the source kept changing while it was copied',
-          );
-        }
-        current =
-            await _seen.head(sourceKey) ??
-            (throw ObjectNotFoundError(sourceKey));
-      }
-    }
-  }
-
-  /// How many times a re-encrypting copy starts over when its source changes.
-  static const int _copyAttempts = 3;
-
-  /// One re-encrypting copy of the object [info] describes. Its last piece is
-  /// followed by a check that the source still has [info]'s etag; the commit
-  /// comes after the check, so a moved source commits nothing.
-  Future<void> _reencrypt(
-    String sourceKey,
-    String destKey,
-    ObjectInfo info,
-    Object destEncKey, {
-    required DateTime? agedFrom,
-  }) {
-    Stream<List<int>> unchanged() async* {
-      yield* _reads.readStream(sourceKey);
-      final etag = info.etag;
-      if (etag != null && (await _inner.head(sourceKey))?.etag != etag) {
-        throw const _SourceMoved();
-      }
-    }
-
-    return _cipher.write(
+    await _queue.runAll([
+      sourceKey,
       destKey,
-      unchanged(),
-      WriteOptions(
-        encrypt: true,
-        encryptionKey: destEncKey,
-        contentType: info.contentType,
-        metadata: _seen.withoutOwnNames(info.metadata),
-        agedFrom: agedFrom,
-      ),
-    );
+    ], () => _transfers.copy(sourceKey, destKey));
   }
 
-  /// Moves the object the way [copy] decides to copy it, by the encryption
-  /// keys the two keys resolve to: an object that is not encrypted and the
-  /// same key on both sides are the inner backend's move ([inner]), since the
-  /// ciphertext does not depend on the storage key; a key that does not resolve
-  /// on either side throws `EncryptionKeyMissingError`, and two different
-  /// keys re-encrypt the object into the destination, then delete the source.
-  /// The inner moves keep the time the object was written; the re-encrypting
-  /// move writes new bytes, so the destination takes a new `lastModified`. It
-  /// is the one move that does not keep that date. Every move keeps the
-  /// object's age: the re-encrypted object gets the stamp [ageToKeep] answers
-  /// for the source, which is its own stamp or, for an object with none in a
-  /// cellar with no `trustedNow`, the date it was written.
+  /// Moves the object at [sourceKey] to [destKey] with [inner], the inner
+  /// backend's mover. The object keeps its age, and the time it was written
+  /// where it is not written again: see [SealedTransfers.move].
   Future<void> moveObject(
     String sourceKey,
     String destKey,
@@ -283,46 +169,7 @@ final class EncryptedWrites {
     return _queue.runAll([
       sourceKey,
       destKey,
-    ], () => _moveHeld(sourceKey, destKey, inner, ageToKeep));
-  }
-
-  /// [moveObject], for a caller that holds both keys.
-  Future<void> _moveHeld(
-    String sourceKey,
-    String destKey,
-    ObjectMover inner,
-    DateTime? Function(ObjectInfo source) ageToKeep,
-  ) async {
-    final info = await _seen.head(sourceKey);
-    if (info == null) throw ObjectNotFoundError(sourceKey);
-    // The inner move carries the stored record, and the destination's is then
-    // one of its body, so a record the bytes prove wrong is made true first.
-    Future<void> moveStored() async {
-      if (info is UnboundObjectInfo && !info.recordStands) {
-        await _seen.settle(info);
-      }
-      return inner.move(sourceKey, destKey);
-    }
-
-    if (!_seen.isEncrypted(info)) return moveStored();
-    final sourceEncKey = await _keyResolver?.resolveKey(sourceKey);
-    final destEncKey = await _keyResolver?.resolveKey(destKey);
-    if (sourceEncKey == null || destEncKey == null) {
-      throw EncryptionKeyMissingError(
-        sourceEncKey == null ? sourceKey : destKey,
-      );
-    }
-    if (identical(sourceEncKey, destEncKey) || sourceEncKey == destEncKey) {
-      return moveStored();
-    }
-    // The source goes only if it is still the version that was copied: a
-    // write that landed on it meanwhile is kept, and the move ends with the
-    // conflict.
-    final copied = await _copy(sourceKey, destKey, ageToKeep: ageToKeep);
-    await _inner.delete(
-      sourceKey,
-      ifMatch: _inner.capabilities.conditions ? copied : null,
-    );
+    ], () => _transfers.move(sourceKey, destKey, inner, ageToKeep));
   }
 
   /// What `EncryptedBackend.replaceMetadata` does.
@@ -335,55 +182,15 @@ final class EncryptedWrites {
     checkNotDisposed();
     await _opening.refuseWrite(key);
     _seen.refuseOwnNames(key, metadata);
-    // Preserve the internal encryption names. metadata is REPLACED, not
-    // merged, so passing only user metadata would strip
-    // [encryptedMetadataNames] — leaving readStream, readRange, and head
-    // unable to tell the object is encrypted, handing back ciphertext as
-    // plaintext. The head and the update are one step of the key's queue.
-    // The names cellar keeps that a caller does not see (a later build's) are
-    // carried from the stored record too, encrypted or not.
-    return _queue.run(key, () async {
-      // Without a caller's condition, the head's etag is the condition: a
-      // replace of an object another writer changed in between names the
-      // encryption names of the object it saw, so it is tried again.
-      for (var attempt = 1; ; attempt++) {
-        final info = await _seen.head(key, proven: true);
-        final kept = {
-          for (final entry
-              in (info?.metadata ?? const <String, String>{}).entries)
-            if (isLaterCellarName(entry.key)) entry.key: entry.value,
-        };
-        // An encrypted object keeps the layer's names; a plain one whose
-        // caller says the bare `encrypted` gets the marker that says it is not
-        // encrypted, so no store reads it as an old encrypted object.
-        final names = {
-          ...metadata,
-          ...kept,
-          if (info != null && _seen.isEncrypted(info))
-            ..._seen.layerNames(info.metadata)
-          else if (metadata.containsKey(encryptedName1_0))
-            metaEncrypted: 'false',
-        };
-        final condition =
-            ifMatch ?? (_inner.capabilities.conditions ? info?.etag : null);
-        try {
-          return await _inner.replaceMetadata(
-            key,
-            contentType: contentType,
-            metadata: names,
-            ifMatch: condition,
-          );
-        } on PreconditionFailedError catch (error, stack) {
-          if (ifMatch != null || attempt >= 3) {
-            Error.throwWithStackTrace(error, stack);
-          }
-        }
-      }
-    });
+    // The head and the update are one step of the key's queue.
+    return _queue.run(
+      key,
+      () => _transfers.replaceMetadata(
+        key,
+        contentType: contentType,
+        metadata: metadata,
+        ifMatch: ifMatch,
+      ),
+    );
   }
-}
-
-/// The source of a re-encrypting copy changed while it was read.
-final class _SourceMoved implements Exception {
-  const _SourceMoved();
 }

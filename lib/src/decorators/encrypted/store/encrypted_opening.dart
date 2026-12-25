@@ -11,6 +11,8 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
         writeMergedFormatMark;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isDecryptedTempKey, provenFresh, runEncryptedOpening;
+import 'package:cellar/src/decorators/encrypted/sealed/suite_self_test.dart';
+import 'package:cellar/src/encryption/cipher_suite.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show buildMinorOf, encryptionOwner, gateRefusal, mayWrite;
 import 'package:cellar/src/rules/error_rekeying.dart';
@@ -24,10 +26,12 @@ final class EncryptedOpening {
   EncryptedOpening({
     required this._inner,
     required this._plaintextStore,
+    required this._suites,
     required this.checkNotDisposed,
   });
   final StorageBackend _inner;
   final StorageBackend? _plaintextStore;
+  final List<CipherSuite> _suites;
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
@@ -71,6 +75,10 @@ final class EncryptedOpening {
 
   Future<void> _runOpening() async {
     try {
+      // Before the store is read or written with a suite that does not work.
+      for (final suite in _suites) {
+        await selfTestSuite(suite);
+      }
       final complete = await runEncryptedOpening(
         inner: _inner,
         plaintext: _plaintextStore,

@@ -54,6 +54,7 @@ const Set<String> encryptedMetadataNames = {
   metaEncrypted,
   metaOriginalSize,
   metaEncryptionChunkSize,
+  metaSeal,
 };
 
 /// A prefix reserved for names cellar adds. The application cannot use a name

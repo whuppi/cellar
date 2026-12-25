@@ -1,9 +1,10 @@
 import 'dart:async';
 
+import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
-import 'package:cellar/src/cellar/cellar_encryption.dart';
+import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
@@ -166,7 +167,7 @@ final class CellarStores {
         var backend = raw;
         final enc = _encryption;
         StorageBackend? plaintext;
-        if (enc != null) {
+        if (enc != null && cfg.encryptionMode != EncryptionMode.none) {
           plaintext = await _untilDisposed(
             _assembly.buildPlaintextBackend(bucketName),
             onLate: _onLateBackend,
@@ -174,10 +175,10 @@ final class CellarStores {
           if (plaintext != null) plaintextBackends.add(plaintext);
           backend = EncryptedBackend(
             inner: backend,
-            encryptor: enc.encryptor,
-            keyResolver: enc.keyResolver,
-            encryptByDefault: enc.encryptByDefault,
-            plaintextMaterializer: plaintext,
+            bucket: bucketName,
+            encryption: enc,
+            mode: cfg.encryptionMode,
+            plaintextStore: plaintext,
           );
         }
         built.add((

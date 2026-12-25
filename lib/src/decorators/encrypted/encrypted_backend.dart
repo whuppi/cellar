@@ -14,34 +14,36 @@ import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
-import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
-import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
+import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_writes.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_transfers.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/shared_plaintext.dart';
-import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
+import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:meta/meta.dart';
 
-/// Transparent encryption decorator for [StorageBackend].
+/// Wraps a [StorageBackend] so that objects are sealed and opened by a
+/// [CellarEncryption], as the bucket of a name.
 ///
-/// Wraps any backend. Per-write encryption decisions come from
-/// [WriteOptions]:
-/// - `encrypt: true` → encrypt (fails if no key resolves)
-/// - `encrypt: false` → plaintext passthrough
-/// - `encrypt: null` → fall back to [encryptByDefault]
+/// What a write does without being told, and whether a plain object is read, is
+/// the bucket's [EncryptionMode]:
+/// - `encrypt: true` → sealed (fails when the application has no wrapping key)
+/// - `encrypt: false` → plain, or an [ArgumentError] in a `required` bucket
+/// - `encrypt: null` → plain in an `onRequest` bucket, else sealed
 ///
-/// The decorator never inspects the key string to decide encryption —
-/// the caller is in charge.
+/// The name of the bucket and the object's key are bound into every grant. A
+/// store that is opened under another name reads none of its sealed objects.
 ///
 /// ## Read behavior
 ///
-/// The metadata stored with an object says whether it is encrypted, and the body
-/// of an encrypted object must begin with the encryption header. A read needs no
-/// [WriteOptions].
+/// The record stored with an object says whether it is sealed. A read needs no
+/// [WriteOptions]. Cellar's own records are plain in every mode, and no caller
+/// can name one.
 ///
 /// ## Streaming
 ///
@@ -61,21 +63,11 @@ import 'package:meta/meta.dart';
 /// the mark again before it returns, and throws when it cannot; the layer then
 /// writes it before its next change.
 ///
-/// Open case, on purpose: a `read` whose record says encrypted, replaced between
-/// its head and its body by a plain object whose bytes are themselves a valid
-/// ciphertext, returns that ciphertext decrypted, once. The bytes and the
-/// record agree, so nothing detects it; a reader that answers the etag it read
-/// would close it, and the contract cannot yet say so.
-///
-/// A read sees one object. `read` and `readStream` take the object's record and
-/// the first bytes of its body, and the two must agree on whether it is
-/// encrypted. When they do not, the read takes a second head: a changed etag
-/// starts the read over, at most four attempts, then fails with a [ReadError].
-/// An unchanged object that is plain is read as it is, and a record that says
-/// encrypted over bytes with no header throws [CorruptedObjectError].
-/// `readRange` needs several inner calls, so it compares the inner head before
-/// and after and starts over when the object changed under it, at most four
-/// attempts; then it fails with a [ReadError].
+/// A read sees one object. A sealed one is opened with the keys of the one
+/// grant its record holds, and a chunk of another version does not open; a
+/// plain one is read between two equal heads. A read whose object changed under
+/// it starts over while no byte was handed out, a bounded number of times, and
+/// fails with a [ReadError] after that.
 ///
 /// ## Conditions
 ///
@@ -86,60 +78,47 @@ import 'package:meta/meta.dart';
 //
 // DESIGN NOTES.
 //
-// 1. The plaintext size of a streamed object is not known until the stream
-//    ends, but it follows exactly from the stored length once the chunk size
-//    is known, and the chunk size is final when the encryptor emits its
-//    header. writeStream therefore takes the header off the encrypted stream
-//    before the inner write starts and stores the chunk size it carries
-//    (metaEncryptionChunkSize) in the one commit. The file header gets a
-//    provisional originalSize=0. head and list take the size from
-//    originalSize (a buffered write), else from the chunk size and the stored
-//    length, else from the header; readStream and read need
-//    none of them, since the end of the stream says which chunk is the last.
+// 1. The plaintext size of a sealed object follows from its stored length and
+//    the chunk size in its record, so a streamed write is one commit, and head
+//    and list read no byte.
 //
-// 2. The object's record decides whether it is encrypted, and the magic
-//    header bytes confirm it. Bytes alone cannot decide: a caller's plain
-//    object may begin like a ciphertext. So a ciphertext copied into another
-//    backend is read as encrypted only when its metadata is copied with it.
+// 2. The object's record decides whether it is sealed: a sealed body carries no
+//    mark of its own. A body copied into another store without its record is
+//    therefore not recognised, and nobody can open it.
 //
-// 3. copy() re-encrypts an encrypted object whenever its source and
-//    destination keys both resolve, even when they are the same key: the copy
-//    then takes a new time and a new etag. A raw byte copy is made only for an
-//    object that is not encrypted: when a key does not resolve, nothing says
-//    whether the destination could be decrypted, and the copy is refused.
+// 3. A copy or a move never opens the body: the data key is sealed again for
+//    the new place, and the stored bytes go as they are.
 final class EncryptedBackend
     with DisposeGuard
     implements StorageBackend, ObjectMaterializer {
-  /// Wrap `inner` with transparent encryption via `encryptor`, resolving
-  /// per-object keys through `keyResolver` (or explicit per-write keys).
+  /// Wraps `inner` so that objects are sealed and opened by `encryption`, as
+  /// the bucket named `bucket`.
   ///
-  /// `materialize` decrypts an object into a file that [plaintextMaterializer]
-  /// makes. Give one that no backup takes: a `FileSystemBackend` in a cache
-  /// folder, with `excludeFromBackup: true`. Without one, `inner` makes the file,
-  /// in the bucket's own folder. After a crash the file stays until the store it
-  /// is in is opened again.
+  /// `materialize` decrypts an object into a file that [plaintextStore] makes.
+  /// Give one that no backup takes: a `FileSystemBackend` in a cache folder,
+  /// with `excludeFromBackup: true`. Without one, `inner` makes the file, in the
+  /// bucket's own folder. After a crash the file stays until the store it is in
+  /// is opened again.
   ///
-  /// Throws [ArgumentError] for a [plaintextMaterializer] whose
-  /// `capabilities.materializer` is null: a decrypted handle is made by the
-  /// store, so the store must be able to hand one out. Throws one as well for an
-  /// `encryptor` whose `headerSize` or `chunkMacSize` is not above 0.
+  /// Throws [ArgumentError] for a `mode` of [EncryptionMode.none], and for a
+  /// [plaintextStore] whose `capabilities.materializer` is null: a decrypted
+  /// handle is made by the store, so the store must be able to hand one out.
+  /// The first operation fails with a [StateError] when a suite does not pass
+  /// its self-test.
   EncryptedBackend({
     required this._inner,
-    required this._encryptor,
-    this._keyResolver,
-    StorageBackend? plaintextMaterializer,
-    this.encryptByDefault = true,
-  }) : _plaintextStore = plaintextMaterializer,
-       _plaintextMaterializer = _materializerOfPlaintextStore(
-         plaintextMaterializer,
-       ) {
-    for (final (name, size) in [
-      ('headerSize', _encryptor.headerSize),
-      ('chunkMacSize', _encryptor.chunkMacSize),
-    ]) {
-      if (size < 1) {
-        throw ArgumentError.value(size, 'encryptor.$name', 'must be above 0');
-      }
+    required this._bucket,
+    required this._encryption,
+    this._mode = EncryptionMode.required,
+    StorageBackend? plaintextStore,
+  }) : _plaintextStore = plaintextStore,
+       _plaintextMaterializer = _materializerOfPlaintextStore(plaintextStore) {
+    if (_mode == EncryptionMode.none) {
+      throw ArgumentError.value(
+        _mode,
+        'mode',
+        'is a bucket with no encryption layer',
+      );
     }
     // Every commit of this layer is the inner store's.
     final point = durablePointOf(_inner);
@@ -149,39 +128,46 @@ final class EncryptedBackend
   late final EncryptedOpening _opening = EncryptedOpening(
     inner: _inner,
     plaintextStore: _plaintextStore,
+    suites: [_encryption.suite, ..._encryption.alsoReads],
     checkNotDisposed: checkNotDisposed,
   );
-  late final StreamCipher _cipher = StreamCipher(
-    seen: _seen,
-    encryptor: _encryptor,
+  late final SealedObjects _sealed = SealedObjects(
     inner: _inner,
-    keyResolver: _keyResolver,
+    bucket: _bucket,
+    suite: _encryption.suite,
+    wrappingKeys: _encryption.wrappingKeys,
+    chunkExponent: _encryption.chunkExponent,
+    alsoReads: _encryption.alsoReads,
   );
   late final SeenInfo _seen = SeenInfo(
     inner: _inner,
-    encryptor: _encryptor,
+    sealed: _sealed,
+    legacy: _encryption.legacy,
+    mode: _mode,
     storeBorn: () => _opening.storeBorn,
   );
   late final EncryptedReads _reads = EncryptedReads(
-    cipher: _cipher,
+    sealed: _sealed,
+    legacy: _encryption.legacy,
     opening: _opening,
     seen: _seen,
     checkNotDisposed: checkNotDisposed,
     inner: _inner,
-    encryptor: _encryptor,
-    keyResolver: _keyResolver,
   );
   late final EncryptedWrites _writes = EncryptedWrites(
-    cipher: _cipher,
+    sealed: _sealed,
+    transfers: SealedTransfers(
+      inner: _inner,
+      sealed: _sealed,
+      seen: _seen,
+      reads: _reads,
+    ),
     opening: _opening,
-    reads: _reads,
     seen: _seen,
     checkNotDisposed: checkNotDisposed,
-    encryptByDefault: encryptByDefault,
+    mode: _mode,
     queue: _queue,
     inner: _inner,
-    encryptor: _encryptor,
-    keyResolver: _keyResolver,
   );
   late final PlaintextFiles _files = PlaintextFiles(
     opening: _opening,
@@ -190,7 +176,6 @@ final class EncryptedBackend
     checkNotDisposed: checkNotDisposed,
     inner: _inner,
     plaintextMaterializer: _plaintextMaterializer,
-    keyResolver: _keyResolver,
   );
 
   /// The store the layer decrypts handles into, or null without one.
@@ -209,7 +194,7 @@ final class EncryptedBackend
     if (materializer == null) {
       throw ArgumentError.value(
         cache,
-        'plaintextMaterializer',
+        'plaintextStore',
         'must offer capabilities.materializer: a decrypted handle is a handle '
             'of the cache entry',
       );
@@ -222,9 +207,8 @@ final class EncryptedBackend
     // The engine owns a volume's bytes and opens them in place, so cellar
     // does not encrypt them: the inner host is offered as it is.
     volumes: _inner.capabilities.volumes,
-    // An encryption layer is not a chunk store. The ciphertext is not bound to
-    // the storage key, so an object whose key is the same on both sides moves
-    // as it is; see [EncryptedWrites.moveObject].
+    // A sealed object moves with the inner mover, its grant sealed for the new
+    // place; see [SealedTransfers.move].
     mover: switch (_inner.capabilities.mover) {
       final inner? => _EncryptedMover(this, inner),
       null => null,
@@ -273,14 +257,12 @@ final class EncryptedBackend
   /// Holds a key across the steps of an operation that changes it in more
   /// than one call of `inner`.
   final KeyQueue _queue = KeyQueue();
-  final ObjectEncryptor _encryptor;
-  final EncryptionKeyResolver? _keyResolver;
+  final String _bucket;
+  final CellarEncryption _encryption;
+  final EncryptionMode _mode;
 
   /// The plaintext store's materializer, null without a plaintext store.
   final ObjectMaterializer? _plaintextMaterializer;
-
-  /// Default encryption policy when [WriteOptions.encrypt] is null.
-  final bool encryptByDefault;
 
   @override
   Future<void> write(
@@ -405,10 +387,11 @@ final class EncryptedBackend
 
   @override
   Future<void> dispose() async {
-    // Ownership rule: inner and plaintextMaterializer are caller-provided, so
+    // Ownership rule: inner and plaintextStore are caller-provided, so
     // their creators dispose them — this layer only arms its own guard.
     markDisposed();
     _files.shared.clear();
+    _sealed.dispose();
   }
 }
 

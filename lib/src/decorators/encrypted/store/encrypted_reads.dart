@@ -5,11 +5,12 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
-import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
-import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
+import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 
 /// A range read that returned fewer bytes than the object it was made on
 /// holds there: the object changed under it. Never leaves `EncryptedBackend`.
@@ -17,107 +18,154 @@ final class _ShortRange implements Exception {
   const _ShortRange();
 }
 
-/// Reads and lists objects in plaintext.
+/// Reads and lists objects in plaintext: a sealed one through [SealedObjects],
+/// one of the older format through the reader the application kept, a plain
+/// one as it is where the bucket's mode allows it.
+///
+/// Cellar's own records are read as they are stored, in every mode: they are
+/// plain, and no caller can name one.
 final class EncryptedReads {
   /// Made once by the backend, after the parts it works with.
   EncryptedReads({
-    required this._cipher,
+    required this._sealed,
+    required this._legacy,
     required this._opening,
     required this._seen,
     required this.checkNotDisposed,
     required this._inner,
-    required this._encryptor,
-    required this._keyResolver,
-  });
-  final StreamCipher _cipher;
+  }) : _oldStreams = _legacy == null ? null : StreamCipher(_legacy);
+  final SealedObjects _sealed;
+  final LegacyEncryption? _legacy;
+  final StreamCipher? _oldStreams;
   final EncryptedOpening _opening;
   final SeenInfo _seen;
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
   final StorageBackend _inner;
-  final ObjectEncryptor _encryptor;
-  final EncryptionKeyResolver? _keyResolver;
+
+  /// How many times a read starts over when its object is replaced under it:
+  /// the first attempt and three more.
+  static const int _attempts = 4;
+
+  static Never _keptChanging(String key) =>
+      throw ReadError(key, cause: 'the object kept being replaced');
+
+  Future<ObjectInfo> _headOf(String key) async =>
+      await _inner.head(key) ?? (throw ObjectNotFoundError(key));
+
+  /// Whether [after] is still the version [before] describes. The identity of
+  /// a version is its etag. A time and a size only stand in for it on a backend
+  /// that keeps no etags.
+  static bool _isSame(ObjectInfo before, ObjectInfo? after) =>
+      after != null &&
+      (before.etag != null && after.etag != null
+          ? after.etag == before.etag
+          : after.size == before.size &&
+                after.lastModified == before.lastModified);
 
   /// What `EncryptedBackend.read` does.
   Future<Uint8List> read(String key) async {
     checkNotDisposed();
     await _opening.ready(key);
-    for (var attempt = 1; ; attempt++) {
-      var info = await _inner.head(key);
-      if (info == null) throw ObjectNotFoundError(key);
-      final raw = await _inner.read(key);
-      info = _seen.judgedBySizes(info) ?? _seen.judged(info, raw);
-      final recorded = _recorded(info);
-      // The record and the first bytes agree on a plain object without a
-      // header and on an encrypted one with it: nothing more is read.
-      if (recorded == _encryptor.isEncrypted(raw)) {
-        return recorded ? _decryptWhole(key, info, raw) : raw;
-      }
-      // They disagree: the object was replaced between the head and the body,
-      // or it is a plain object that begins like a ciphertext. The head again
-      // tells which: a new version starts the read over.
-      final after = await _inner.head(key);
-      if (after == null || after.etag != info.etag) {
-        if (attempt >= _replaceAttempts) {
-          throw ReadError(key, cause: 'the object kept being replaced');
+    if (isStateKey(key)) return _inner.read(key);
+    for (var attempt = 1; attempt <= _attempts; attempt++) {
+      final info = await _headOf(key);
+      if (_seen.isSealed(info)) {
+        try {
+          return await _sealed.read(key, known: info);
+        } on NoLongerSealed {
+          continue;
         }
-        continue;
       }
-      if (!recorded || _seen.claims(info)) return raw;
-      throw CorruptedObjectError(
-        key,
-        cause: 'the record says encrypted, and the bytes have no header',
-      );
+      final sized = _seen.judgedBySizes(info);
+      if (sized != null) _seen.refuseUnreadable(sized);
+      final raw = await _inner.read(key);
+      // A sealed body carries no mark of its own, so only the record tells
+      // whether these bytes are the ones it described.
+      if (!_isSame(info, await _inner.head(key))) continue;
+      final judged = sized ?? _seen.judged(info, raw);
+      if (_isPlain(judged, raw)) {
+        _refusePlain(judged);
+        return raw;
+      }
+      _seen.refuseUnreadable(judged);
+      return _decryptWhole(key, judged, raw);
     }
+    _keptChanging(key);
   }
 
-  /// How many times a read starts over when its object is replaced under it:
-  /// the first attempt and three more.
-  static const int _replaceAttempts = 4;
+  /// Whether the object [judged], whose body begins with [first], is plain: by
+  /// its record, or because a bare claim stands over bytes with no header.
+  /// Throws when any other record says encrypted over such bytes.
+  bool _isPlain(ObjectInfo judged, Uint8List first) {
+    if (!_seen.isOldEncrypted(judged)) return true;
+    final legacy = _legacy;
+    if (legacy == null || legacy.encryptor.isEncrypted(first)) return false;
+    if (_seen.claims(judged)) return true;
+    throw CorruptedObjectError(
+      judged.key,
+      cause: 'the record says encrypted, and the bytes have no header',
+    );
+  }
 
-  /// The plaintext of [raw], the whole body of the encrypted object [info].
+  /// Refuses the plain object [info] where only encrypted ones are read.
+  void _refusePlain(ObjectInfo info) =>
+      _seen.refuseUnreadable(_seen.asPlain(info));
+
+  /// The plaintext of [raw], the whole body of [info], an object of the older
+  /// format.
   Future<Uint8List> _decryptWhole(
     String key,
     ObjectInfo info,
     Uint8List raw,
   ) async {
-    final encKey = await _keyResolver?.resolveKey(key);
-    // The object is encrypted but no key resolved. Returning the ciphertext
-    // here would hand a caller raw encrypted bytes as if they were plaintext —
-    // a silent data-integrity hole. Fail loudly instead.
+    final encryptor = _legacy!.encryptor;
+    final encKey = await _legacy.keyResolver.resolveKey(key);
     if (encKey == null) throw EncryptionKeyMissingError(key);
-    if (raw.length < _encryptor.headerSize) {
+    if (raw.length < encryptor.headerSize) {
       throw CorruptedObjectError(key, cause: cutToHeader);
     }
-
-    // A streaming write leaves a provisional header (originalSize == 0); the
-    // true size is not in the header. decryptBytes trusts only the header, so
-    // for provisional headers cut the bytes already read into chunks the way
-    // [readStream] does, without a second read of the inner object.
-    if (_encryptor.parseHeader(raw).originalSize > 0) {
-      return _encryptor.decryptBytes(raw, encKey);
+    final Uint8List plaintext;
+    // A streamed write left a header with no size: such a body is cut into
+    // chunks as a stream is.
+    if (encryptor.parseHeader(raw).originalSize > 0) {
+      plaintext = await encryptor.decryptBytes(raw, encKey);
+    } else {
+      final builder = BytesBuilder(copy: false);
+      await _oldStream(key, info, Stream.value(raw)).forEach(builder.add);
+      plaintext = builder.takeBytes();
     }
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in _cipher.decrypting(
-      key,
-      Stream.value(raw),
-      recorded: true,
-      namesEmpty: _seen.namesEmpty(info),
-    )) {
-      builder.add(chunk);
-    }
-    return builder.takeBytes();
+    _refuseOtherSize(info, plaintext.length);
+    return plaintext;
   }
 
-  /// Whether the record [info] says its object is encrypted: the one
-  /// authority on it.
-  bool _recorded(ObjectInfo info) => _seen.isEncrypted(info);
+  /// [body] of [info], an object of the older format, decrypted.
+  Stream<List<int>> _oldStream(
+    String key,
+    ObjectInfo info,
+    Stream<List<int>> body,
+  ) => _oldStreams!.decrypting(
+    key,
+    body,
+    recorded: true,
+    namesEmpty: _seen.namesEmpty(info),
+  );
+
+  /// Refuses a plaintext of [length] bytes when the record of [info] names
+  /// another size: an old encryptor may not notice a body cut between chunks.
+  void _refuseOtherSize(ObjectInfo info, int length) {
+    final named = _seen.namedSizeOf(info);
+    if (named == null || named == length) return;
+    throw CorruptedObjectError(
+      info.key,
+      cause: 'the record names $named bytes, and the body holds $length',
+    );
+  }
 
   /// What `EncryptedBackend.readStream` does.
-  Stream<List<int>> readStream(String key) {
-    return _readStreamWhenReady(key, _opening.forStream(key));
-  }
+  Stream<List<int>> readStream(String key) =>
+      _readStreamWhenReady(key, _opening.forStream(key));
 
   Stream<List<int>> _readStreamWhenReady(
     String key,
@@ -125,69 +173,68 @@ final class EncryptedReads {
   ) async* {
     checkNotDisposed();
     if (ready != null) await ready;
-    for (var attempt = 1; ; attempt++) {
-      var info = await _inner.head(key);
-      if (info == null) throw ObjectNotFoundError(key);
-      // The first bytes are held until the record and they agree, so nothing
-      // reaches the listener that a restart would take back.
-      final pieces = StreamIterator<List<int>>(_inner.readStream(key));
-      final held = BytesBuilder(copy: false);
-      while (held.length < _encryptor.headerSize && await pieces.moveNext()) {
-        held.add(pieces.current);
-      }
-      final first = held.takeBytes();
-      Stream<List<int>> whole() async* {
-        try {
-          if (first.isNotEmpty) yield first;
-          while (await pieces.moveNext()) {
-            yield pieces.current;
-          }
-        } finally {
-          await pieces.cancel();
-        }
-      }
-
-      try {
-        info = _seen.judgedBySizes(info) ?? _seen.judged(info, first);
-      } on Object catch (error, stack) {
-        await pieces.cancel();
-        Error.throwWithStackTrace(error, stack);
-      }
-      final recorded = _recorded(info);
-      final namesEmpty = _seen.namesEmpty(info);
-      if (recorded == _encryptor.isEncrypted(first)) {
-        yield* recorded
-            ? _cipher.decrypting(
-                key,
-                whole(),
-                recorded: true,
-                namesEmpty: namesEmpty,
-              )
-            : whole();
-        return;
-      }
-      final after = await _inner.head(key);
-      if (after == null || after.etag != info.etag) {
-        await pieces.cancel();
-        if (attempt >= _replaceAttempts) {
-          throw ReadError(key, cause: 'the object kept being replaced');
-        }
-        continue;
-      }
-      if (!recorded || _seen.claims(info)) {
-        yield* whole();
-        return;
-      }
-      await pieces.cancel();
-      throw CorruptedObjectError(
-        key,
-        cause: 'the record says encrypted, and the bytes have no header',
-      );
+    if (isStateKey(key)) {
+      yield* _inner.readStream(key);
+      return;
     }
+    for (var attempt = 1; attempt <= _attempts; attempt++) {
+      final info = await _headOf(key);
+      if (_seen.isSealed(info)) {
+        try {
+          // Not `yield*`: what this stream throws before its first byte may
+          // start the read over.
+          await for (final chunk in _sealed.readStream(key, known: info)) {
+            yield chunk;
+          }
+          return;
+        } on NoLongerSealed {
+          continue;
+        }
+      }
+      final sized = _seen.judgedBySizes(info);
+      if (sized != null) _seen.refuseUnreadable(sized);
+      final pieces = StreamIterator<List<int>>(_inner.readStream(key));
+      try {
+        // The first bytes are held until the record is known to be theirs, so
+        // nothing reaches the listener that a restart would take back.
+        final wanted = _legacy?.encryptor.headerSize ?? 1;
+        final held = BytesBuilder(copy: false);
+        while (held.length < wanted && await pieces.moveNext()) {
+          held.add(pieces.current);
+        }
+        if (!_isSame(info, await _inner.head(key))) continue;
+        final first = held.takeBytes();
+        final judged = sized ?? _seen.judged(info, first);
+        final body = _from(first, pieces);
+        if (_isPlain(judged, first)) {
+          _refusePlain(judged);
+          yield* body;
+          return;
+        }
+        _seen.refuseUnreadable(judged);
+        var length = 0;
+        await for (final chunk in _oldStream(key, judged, body)) {
+          length += chunk.length;
+          yield chunk;
+        }
+        _refuseOtherSize(judged, length);
+        return;
+      } finally {
+        await pieces.cancel();
+      }
+    }
+    _keptChanging(key);
   }
 
-  /// How many times [readRange] starts over when the object changes under it.
-  static const int _rangeAttempts = 4;
+  static Stream<List<int>> _from(
+    Uint8List first,
+    StreamIterator<List<int>> rest,
+  ) async* {
+    if (first.isNotEmpty) yield first;
+    while (await rest.moveNext()) {
+      yield rest.current;
+    }
+  }
 
   /// What `EncryptedBackend.readRange` does.
   Future<Uint8List> readRange(
@@ -197,40 +244,46 @@ final class EncryptedReads {
   }) async {
     checkNotDisposed();
     await _opening.ready(key);
+    if (isStateKey(key)) {
+      return _inner.readRange(key, start: start, length: length);
+    }
     Object? earlier;
-    for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
-      final before = await _seen.head(key);
-      if (before == null) throw ObjectNotFoundError(key);
+    for (var attempt = 1; attempt <= _attempts; attempt++) {
+      final info = await _headOf(key);
+      if (_seen.isSealed(info)) {
+        try {
+          return await _sealed.readRange(
+            key,
+            start: start,
+            length: length,
+            known: info,
+          );
+        } on NoLongerSealed {
+          continue;
+        }
+      }
       Uint8List? result;
       Object? failure;
       StackTrace? failureStack;
       try {
-        result = await _readRangeOnce(key, before, start, length);
+        final judged =
+            _seen.judgedBySizes(info) ?? await _seen.judgedByHeader(info);
+        if (judged == null) continue;
+        _seen.refuseUnreadable(judged);
+        result = await _readRangeOnce(key, judged, start, length);
       } on Object catch (error, stack) {
         if (!_mayBeAChange(error)) Error.throwWithStackTrace(error, stack);
         failure = error;
         failureStack = stack;
       }
-      final after = await _inner.head(key);
-      // The identity of a version is its etag. A time and a size only stand in
-      // for it on a backend that keeps no etags.
-      final unchanged =
-          after != null &&
-          (before.etag != null && after.etag != null
-              ? after.etag == before.etag
-              : after.size == before.size &&
-                    after.lastModified == before.lastModified);
-      if (failure == null) {
-        if (unchanged) return result!;
-        continue;
-      }
-      if (!unchanged) continue;
+      if (!_isSame(info, await _inner.head(key))) continue;
+      if (failure == null) return result!;
       if (earlier != null && earlier.runtimeType == failure.runtimeType) {
         Error.throwWithStackTrace(failure, failureStack!);
       }
       earlier = failure;
     }
-    throw ReadError(key, cause: 'the object kept changing while it was read');
+    _keptChanging(key);
   }
 
   /// Whether [error], thrown while a range was read, may come from the object
@@ -247,7 +300,7 @@ final class EncryptedReads {
         error is ArgumentError;
   }
 
-  /// One attempt of [readRange], on the object [info] describes.
+  /// One attempt of [readRange] on [info], an object that is not sealed.
   Future<Uint8List> _readRangeOnce(
     String key,
     ObjectInfo info,
@@ -261,25 +314,21 @@ final class EncryptedReads {
       return plain;
     }
 
-    if (!_recorded(info)) return plainRange();
+    if (!_seen.isOldEncrypted(info)) return plainRange();
 
-    final encKey = await _keyResolver?.resolveKey(key);
+    final encryptor = _legacy!.encryptor;
+    final encKey = await _legacy.keyResolver.resolveKey(key);
     if (encKey == null) throw EncryptionKeyMissingError(key);
-
-    final headerBytes = await _inner.readRange(
+    final header = await _inner.readRange(
       key,
       start: 0,
-      length: _encryptor.headerSize,
+      length: encryptor.headerSize,
     );
-    if (!_encryptor.isEncrypted(headerBytes)) {
-      if (_seen.claims(info)) return plainRange();
-      throw CorruptedObjectError(
-        key,
-        cause: 'the record says encrypted, and the bytes have no header',
-      );
+    if (_isPlain(info, header)) {
+      _refusePlain(info);
+      return plainRange();
     }
-
-    if (headerBytes.length < _encryptor.headerSize) {
+    if (header.length < encryptor.headerSize) {
       throw CorruptedObjectError(key, cause: cutToHeader);
     }
 
@@ -287,46 +336,36 @@ final class EncryptedReads {
     // A start at or past the end answers no bytes, and no chunk of the body is
     // read or decrypted for it.
     if (start >= g.originalSize) return Uint8List(0);
-
-    // Chunk-aware range read — only decrypt overlapping chunks
     final firstChunk = start ~/ g.chunkSize;
     final lastChunk = (start + length - 1) ~/ g.chunkSize;
-
     final buffer = BytesBuilder(copy: false);
     for (var i = firstChunk; i <= lastChunk && i < g.chunkCount; i++) {
       final isLastChunk = i == g.chunkCount - 1;
       final dataSize = isLastChunk
           ? g.originalSize - (i * g.chunkSize)
           : g.chunkSize;
-      final chunkTotalSize = dataSize + _encryptor.chunkMacSize;
-      final chunkStart =
-          g.headerSize + (i * (g.chunkSize + _encryptor.chunkMacSize));
-
-      final chunkData = await _inner.readRange(
+      final chunk = await _inner.readRange(
         key,
-        start: chunkStart,
-        length: chunkTotalSize,
+        start: g.headerSize + (i * (g.chunkSize + encryptor.chunkMacSize)),
+        length: dataSize + encryptor.chunkMacSize,
       );
-
-      final decrypted = await _encryptor.decryptChunk(
-        chunkData,
-        encKey,
-        g.nonce,
-        i,
-        isFinalChunk: isLastChunk,
+      buffer.add(
+        await encryptor.decryptChunk(
+          chunk,
+          encKey,
+          g.nonce,
+          i,
+          isFinalChunk: isLastChunk,
+        ),
       );
-      buffer.add(decrypted);
     }
 
-    // Slice to the exact requested range. Clamp the end so an over-length
-    // request returns the available bytes instead of throwing — matching the
-    // clamping every other backend does.
-    final chunkAlignedStart = firstChunk * g.chunkSize;
-    final offsetInFirstChunk = start - chunkAlignedStart;
-    final fullDecrypted = buffer.takeBytes();
-    final end = (offsetInFirstChunk + length).clamp(0, fullDecrypted.length);
-
-    final slice = Uint8List.sublistView(fullDecrypted, offsetInFirstChunk, end);
+    // The end is clamped, so a request past the end returns the available
+    // bytes, as every other backend does.
+    final from = start - firstChunk * g.chunkSize;
+    final plaintext = buffer.takeBytes();
+    final end = (from + length).clamp(0, plaintext.length);
+    final slice = Uint8List.sublistView(plaintext, from, end);
     if (slice.length < _rangeLength(g.originalSize, start, length)) {
       throw const _ShortRange();
     }
@@ -339,18 +378,31 @@ final class EncryptedReads {
     return end > start ? end - start : 0;
   }
 
+  /// Asks the application for the key that opens [info], as every read does,
+  /// for a caller that is given plaintext decrypted before. Throws when there
+  /// is none.
+  Future<void> askForKey(ObjectInfo info) async {
+    if (_seen.isSealed(info)) return _sealed.askForKey(info);
+    _seen.refuseUnreadable(info);
+    if (!_seen.isOldEncrypted(info)) return;
+    if (await _legacy!.keyResolver.resolveKey(info.key) == null) {
+      throw EncryptionKeyMissingError(info.key);
+    }
+  }
+
   /// What `EncryptedBackend.head` does.
   Future<ObjectInfo?> head(String key) async {
     checkNotDisposed();
     await _opening.ready(key);
-    for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
+    if (isStateKey(key)) return _inner.head(key);
+    for (var attempt = 1; attempt <= _attempts; attempt++) {
       final before = await _seen.head(key);
       if (before == null) return null;
       if (!_seen.needsHeader(before)) return _seen.of(before);
       final seen = await _seen.seenInfoOf(before);
       if (seen != null) return seen;
     }
-    throw ReadError(key, cause: 'the object kept changing while it was read');
+    _keptChanging(key);
   }
 
   /// What `EncryptedBackend.exists` does.
@@ -409,13 +461,20 @@ final class EncryptedReads {
     return ListPage(entries: entries, cursor: page.cursor);
   }
 
+  /// Whether [error] says that an object cannot be described: a listing keeps
+  /// its entry with no information, and `head` names the error.
+  static bool _isUndescribed(Object error) =>
+      error is CorruptedObjectError ||
+      error is CorruptedMetadataError ||
+      error is InvalidHeaderError ||
+      error is UnsupportedEncryptionError;
+
   /// [entry] with its information, as a listing gives it. The entry describes
-  /// the version its information describes: the plaintext size of an object
+  /// the version its information describes: the plaintext size of an old object
   /// whose metadata names none comes from a header read pinned to the listed
   /// etag ([SeenInfo.seenInfoOf]). When the key holds another version by then,
   /// the whole entry is rebuilt from [head], and dropped when the key is gone.
-  /// A corrupt object, or one whose header the encryptor refuses, is listed
-  /// with a null info, and `head` names the error.
+  /// An object that [head] refuses is listed with a null info.
   Future<ObjectEntry?> _listedEntry(ObjectEntry entry) async {
     final listed = entry.info;
     if (listed == null) return entry;
@@ -432,14 +491,15 @@ final class EncryptedReads {
         final seen = await _seen.seenInfoOf(listed);
         if (seen != null) return _seen.entryWith(entry, seen);
       }
-    } on CorruptedObjectError {
-      return _seen.entryWith(entry, null);
     } on ObjectNotFoundError {
       // The object went between the listing and its header read: judged below
       // as a replacement, which head then answers.
     } on InvalidHeaderError {
       // The header is damaged, or a plain object replaced this one before its
       // header was read: head below tells which.
+    } on StorageError catch (error) {
+      if (!_isUndescribed(error)) rethrow;
+      return _seen.entryWith(entry, null);
     }
     try {
       final now = await head(entry.key);
@@ -450,9 +510,8 @@ final class EncryptedReads {
         lastModified: now.lastModified,
         info: now,
       );
-    } on CorruptedObjectError {
-      return _seen.entryWith(entry, null);
-    } on InvalidHeaderError {
+    } on StorageError catch (error) {
+      if (!_isUndescribed(error)) rethrow;
       return _seen.entryWith(entry, null);
     }
   }

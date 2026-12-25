@@ -42,7 +42,6 @@ final class WriteOptions {
   /// [ifAbsent] and [ifMatch] cannot both be given.
   const WriteOptions({
     this.encrypt,
-    this.encryptionKey,
     this.contentType,
     this.metadata = const {},
     this.onProgress,
@@ -63,7 +62,6 @@ final class WriteOptions {
     this.ifMatch,
     this.agedFrom,
   }) : encrypt = false,
-       encryptionKey = null,
        assert(
          !ifAbsent || ifMatch == null,
          'ifAbsent and ifMatch cannot be given together',
@@ -78,7 +76,6 @@ final class WriteOptions {
     this.ifMatch,
     this.agedFrom,
   }) : encrypt = true,
-       encryptionKey = null,
        assert(
          !ifAbsent || ifMatch == null,
          'ifAbsent and ifMatch cannot be given together',
@@ -109,14 +106,6 @@ final class WriteOptions {
   /// - `null`: defer to the `EncryptedBackend`'s default policy. If no
   ///   `EncryptedBackend` is in the stack at all, this is plaintext.
   final bool? encrypt;
-
-  /// Explicit per-call encryption key.
-  ///
-  /// When null (the default), the `EncryptedBackend` looks the key up
-  /// via its `EncryptionKeyResolver`. Only meaningful when this write
-  /// will be encrypted (either [encrypt] is `true` or the default
-  /// resolves to encrypt).
-  final Object? encryptionKey;
 
   /// Content type (MIME type, e.g. "image/png", "audio/mpeg").
   final String? contentType;
@@ -156,7 +145,6 @@ final class WriteOptions {
   /// Create a copy with some fields replaced.
   WriteOptions copyWith({
     bool? encrypt,
-    Object? encryptionKey,
     String? contentType,
     Map<String, String>? metadata,
     void Function(int bytesWritten, int? totalBytes)? onProgress,
@@ -165,7 +153,6 @@ final class WriteOptions {
     DateTime? agedFrom,
   }) => WriteOptions(
     encrypt: encrypt ?? this.encrypt,
-    encryptionKey: encryptionKey ?? this.encryptionKey,
     contentType: contentType ?? this.contentType,
     metadata: metadata ?? this.metadata,
     onProgress: onProgress ?? this.onProgress,

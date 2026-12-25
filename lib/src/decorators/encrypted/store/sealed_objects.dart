@@ -303,6 +303,11 @@ final class SealedObjects {
     }
   }
 
+  /// Asks the application for the wrapping key of the sealed object [inner],
+  /// as every read does. Throws when there is none.
+  Future<void> askForKey(ObjectInfo inner) =>
+      _wrappingKeyOf(inner.key, _required(inner));
+
   /// Forgets every opened seal.
   void dispose() => _sessions.clear();
 

@@ -5,7 +5,7 @@ import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/bucket_transfers.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
-import 'package:cellar/src/cellar/cellar_encryption.dart';
+import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/cellar_stores.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';

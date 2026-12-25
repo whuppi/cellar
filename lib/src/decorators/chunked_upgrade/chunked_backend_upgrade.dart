@@ -225,7 +225,6 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     if (metadata.length == options.metadata.length) return options;
     return WriteOptions(
       encrypt: options.encrypt,
-      encryptionKey: options.encryptionKey,
       contentType: options.contentType,
       metadata: metadata,
       onProgress: options.onProgress,
