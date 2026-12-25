@@ -560,6 +560,7 @@ final class OldObjectsEngine {
         );
       }
       final readBack = await _host.readParts(key, token, partCount);
+      debugHostReturn?.call(readBack.length);
       if (readBack.length != size || Crc32.of(readBack) != crc.value) {
         throw CorruptedObjectError(
           key,
