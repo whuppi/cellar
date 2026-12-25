@@ -2210,11 +2210,15 @@ generations; a crash before that step leaves the source whole and an orphan
 generation that the sweep removes, and after it the destination only. In a
 part-store engine a move writes the destination record naming the same parts
 generation and deletes the source record, copying no part. A move that
-re-encrypts (two different keys) writes new bytes and takes a new time.
+re-encrypts (two different keys) writes new bytes and takes a new time, and
+keeps the age stamp, as every move does.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
 offers one, and copies then deletes the source when not; both go through the
 scope's error wrapper, and `Cellar.move` announces the same keys either way.
+A move that copies gives the destination the source's age stamp; an object with
+no stamp ages from its store date, which a copy does not keep, so the
+destination gets that date as its stamp, unless a trusted source is given.
 `ObjectMover`'s promise: afterwards the destination holds the object with its
 content type, metadata and last-modified time and the source holds none (a move
 writes no bytes, so the time the object was written stays, as it does for a
@@ -3325,7 +3329,10 @@ evicted, on the timer's tick as well as `runLifecycle()`, so a pass
 that deletes nothing wakes nobody; the volume operations announce nothing,
 since a volume is no object and the facade never writes what an engine keeps
 there. A `deletePrefix`, `clearBucket` or `clearOnOpen` announces its prefix as
-before.
+before. A call that fails announces the events of its success when one of its
+changes was made, or may have been: `ChangeSteps` (`cellar_change.dart`) follows
+each commit of the call, so a refusal at the first object of a `movePrefix`
+announces nothing and the same refusal at the second announces both prefixes.
 
 Intentionally NOT in the facade: per-key TTL (design key names so
 eviction can target by prefix), user-visible file storage (device_io's
