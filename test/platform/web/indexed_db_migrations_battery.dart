@@ -922,6 +922,31 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
   });
 
+  group('P47: a live chunk key is no object of its own', () {
+    test('exists is false, a write or delete of a live chunk key leaves the '
+        'chunks whole, and the object reads byte for byte', () async {
+      final name = _name('p47_bare_chunk');
+      await makeOldStore(name);
+      final bytes = Uint8List.fromList(List.generate(200, (i) => i % 251));
+      await plantOldChunkedObject(name, 'k', bytes, chunkSize: 100);
+      final hold = await _holdLeases(name, ['k']);
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        expect(await backend.exists('k__g0__c0'), isFalse);
+        await backend.write('k__g0__c0', Uint8List.fromList([9]));
+        await backend.delete('k__g1__c0');
+        await backend.delete('k__g0__c1');
+        for (final release in hold) {
+          await release();
+        }
+        expect(await backend.read('k'), orderedEquals(bytes));
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(30));
+  });
+
   group('a checksum kept in the 1.0.0 record', () {
     final body = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
     final crc = Crc32.text(Crc32.of(body));

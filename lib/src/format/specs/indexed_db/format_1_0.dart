@@ -20,7 +20,8 @@ const indexedDbFilesRow1_0 = RecordSpec(
 );
 
 /// The IndexedDB backend at 1.0.0. The store has no key path: the key is passed
-/// on every write, and names are the strings `files/<key>`.
+/// on every write, and names are the strings `files/<key>`. A row at a bare key
+/// that is no live chunk is served as an object; 1.0.0 wrote none.
 const indexedDbFormat1_0 = StoreSpec(
   owner: 'indexed_db',
   major: 1,
