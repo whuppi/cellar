@@ -534,7 +534,8 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - `encrypt: true` in a cellar without `encryption:` throws `CapabilityMissingError`. cellar never stores such an object unencrypted.
 - To make a copy that is not encrypted, read the object and write it with `encrypt: false`.
 - cellar encrypts an object in chunks. So `readStream` and `readRange` work on an encrypted object too.
-- If your resolver has no key, a read throws `EncryptionKeyMissingError`. But a cellar that you open without `encryption:` returns the encrypted bytes, with no error.
+- If your resolver has no key, a read throws `EncryptionKeyMissingError`. Once a 2.0.0 cellar with encryption has opened a bucket, a cellar without encryption cannot read that bucket's encrypted objects by mistake: the read throws `EncryptionKeyMissingError`.
+- A cellar opened without `encryption:` cannot look at bytes. For an object with no metadata file it hands out the stored bytes; in a store that 1.0.0 wrote, that can be an encrypted object whose write was interrupted.
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
 - An empty object is encrypted too: your `ObjectEncryptor` makes a header and one last chunk that holds only its MAC. If it makes a header alone, the write throws `WriteError` and stores nothing.
 - Test your `ObjectEncryptor` with `ObjectEncryptorConformance` from `package:cellar/testing.dart` before you store anything with it. Give it your encryptor and two encryption keys.
@@ -590,16 +591,15 @@ import 'indexed_db_form.dart';
 import 'native_form.dart';
 import 'opfs_form.dart';
 
-/// The one switch an app holds: it opens the engine in the form the volume
-/// has. An app that never asks for the folder form writes that arm as a
-/// `throw`.
+/// The one place in an app that asks for the form of a volume: it opens the
+/// engine that fits. A later 2.x can add a form, so the last line refuses any
+/// form the app does not know.
 Future<Object> openProfile(Cellar cellar) async {
   final volume = await cellar.volumes.create('profiles/ada');
-  return switch (volume) {
-    VolumeDirectory native => openNativeDatabase(native),
-    VolumeIndexedDb indexedDb => await openIndexedDbDatabase(indexedDb),
-    VolumeOpfsDirectory folder => await OpfsDatabase.open(folder),
-  };
+  if (volume is VolumeDirectory) return openNativeDatabase(volume);
+  if (volume is VolumeIndexedDb) return openIndexedDbDatabase(volume);
+  if (volume is VolumeOpfsDirectory) return OpfsDatabase.open(volume);
+  throw UnsupportedError('no engine of this app opens $volume');
 }
 ```
 
@@ -614,7 +614,7 @@ Future<Object> openProfile(Cellar cellar) async {
 - A volume is not an object. Listings, limits and the encryption of the bucket do not apply to it.
 - A bucket in the cache folder (`purgeable: true`) cannot have a volume.
 
-The three functions of the switch are compiled samples, with drift and `package:sqlite3`:
+The three functions it calls are compiled samples, with drift and `package:sqlite3`:
 
 - [`native_form.dart`](test/readme_drift/lib/native_form.dart)
 - [`indexed_db_form.dart`](test/readme_drift/lib/indexed_db_form.dart)
@@ -681,6 +681,26 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once.
 - An upgrade from 1.0.0 has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object with the key `data.meta.json` cannot be read after the upgrade.
 - The last row is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
+
+### What a later 2.x may change
+
+A later 2.x release can add:
+
+- methods, optional parameters and capabilities
+- error types under `StorageError`
+- values to an enum, and subtypes where the documentation of the type says so
+- checks to the test kit
+- notices
+
+It can also change the words of a notice or of an error message.
+
+So handle `StorageError` itself after the types you name, let a `switch` over a cellar enum take a value it does not name, and never read the text of a notice or of an error in code.
+
+A later 2.x release never does these:
+
+- It does not delete or rename anything public. A name that will go is marked as deprecated first, and stays until the next major version.
+- It does not add a member to an interface that you implement, or a parameter to a function that you pass.
+- It does not lose a store. A store that any earlier release wrote opens in every later 2.x release.
 
 ---
 
@@ -796,6 +816,8 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 <!-- support:end readme -->
 
 On Android and iOS, use [`cellar_flutter`](https://github.com/whuppi/cellar_flutter): only the app itself can ask Android for its folders. [SUPPORT.md](docs/SUPPORT.md) lists every browser and every architecture.
+
+The floor of a platform can rise in a minor release, when Flutter, Dart or the maker of a browser stops its support for the old one. The changelog names it. Your stores do not change.
 
 ---
 

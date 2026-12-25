@@ -19,6 +19,11 @@ import 'package:cellar/src/contract/write_options.dart';
 /// `//`, no null bytes, no characters unsafe on Windows
 /// (`\ : * ? " < > |`). See `validateKey` for the full rules.
 ///
+/// A key whose last segment begins with `.cellar-` is reserved to cellar's own
+/// layers, which keep their records under such names. A backend stores, lists
+/// and deletes it as any other key, and never refuses it. Code that uses a
+/// backend directly never writes one: `Cellar` would hide it.
+///
 /// Stream-first: [readStream] and [writeStream] are the primary paths;
 /// [read] and [write] hold the whole object in memory and are for small
 /// files.
@@ -70,6 +75,13 @@ import 'package:cellar/src/contract/write_options.dart';
 /// - `IndexedDbBackend` — IndexedDB (web)
 /// - `EncryptedBackend` — transparent encryption decorator
 /// - `PartStoreBackend` — splits objects over a store that caps a value
+///
+/// A returned write of a backend of your own should survive a power cut:
+/// `Cellar.move` into another bucket deletes the source once the copy's write
+/// has returned.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 //
 // DESIGN NOTES — read before modifying this interface.
 //
@@ -173,6 +185,9 @@ abstract interface class StorageBackend {
   /// `PreconditionFailedError` and changes nothing. Without it, a missing key
   /// is a silent success. A backend whose `capabilities.conditions` is false
   /// throws `CapabilityMissingError` when [ifMatch] is given.
+  ///
+  /// When the delete completes while a streamed write of [key] is still filling,
+  /// the write then commits as a write of a missing key does.
   Future<void> delete(String key, {String? ifMatch});
 
   /// Delete every object whose key starts with [prefix] (batch delete).
@@ -182,6 +197,10 @@ abstract interface class StorageBackend {
   /// `photos_old/b` AND `photos2`; end the prefix with `/` to scope to a
   /// pseudo-directory: `deletePrefix('photos/')` removes only `photos/*`.
   /// The empty prefix deletes every object. Volumes stay.
+  ///
+  /// A streamed write under [prefix] that is still filling commits after the
+  /// delete, or fails with `WriteError` and stores nothing. The filesystem can
+  /// fail it; IndexedDB and a part store commit it.
   Future<void> deletePrefix(String prefix);
 
   // ── List ──

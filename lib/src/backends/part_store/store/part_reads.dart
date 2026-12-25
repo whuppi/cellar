@@ -40,29 +40,21 @@ final class PartReads {
   /// Whether a whole read is checked against the checksum of the object.
   final bool verifyReads;
 
-  /// One part of the body of a record, checked against its size.
-  Future<Uint8List> readPart(
+  /// The bytes a read answered for part [index], or the error of a part that is
+  /// not there: the object is gone, or damaged.
+  Future<Uint8List> _present(
     String key,
     StoredPartRecord rec,
     int index,
+    Future<Uint8List?> Function() ask,
   ) async {
     final Uint8List? bytes;
     try {
-      bytes = await _store.readPart(rec.generation, index);
+      bytes = await ask();
     } on StorageError catch (error) {
       throw rekeyed(error, key);
     }
-    if (bytes != null) {
-      final expected = _partLength(rec, index);
-      if (bytes.length != expected) {
-        throw CorruptedObjectError(
-          key,
-          cause:
-              'part $index has ${bytes.length} bytes, the record says $expected',
-        );
-      }
-      return bytes;
-    }
+    if (bytes != null) return bytes;
     final now = await _records.read(key);
     if (now == null || now.generation != rec.generation) {
       throw ObjectNotFoundError(key);
@@ -70,6 +62,55 @@ final class PartReads {
     throw CorruptedObjectError(
       key,
       cause: 'Missing part $index referenced by record',
+    );
+  }
+
+  /// The bytes [from] to [to] of part [index]. The store is asked for no other
+  /// byte, so only a range of the whole part is checked against the size of the
+  /// part; any other is checked against its own length.
+  Future<Uint8List> _readPiece(
+    String key,
+    StoredPartRecord rec,
+    int index,
+    int from,
+    int to,
+  ) async {
+    if (from == 0 && to == _partLength(rec, index)) {
+      return readPart(key, rec, index);
+    }
+    final length = to - from;
+    final bytes = await _present(
+      key,
+      rec,
+      index,
+      () => _store.readPart(rec.generation, index, start: from, length: length),
+    );
+    if (bytes.length == length) return bytes;
+    throw CorruptedObjectError(
+      key,
+      cause:
+          'part $index answered ${bytes.length} bytes for the $length from '
+          '$from on, which the record says it has',
+    );
+  }
+
+  /// One part of the body of a record, checked against its size.
+  Future<Uint8List> readPart(
+    String key,
+    StoredPartRecord rec,
+    int index,
+  ) async {
+    final bytes = await _present(
+      key,
+      rec,
+      index,
+      () => _store.readPart(rec.generation, index),
+    );
+    final expected = _partLength(rec, index);
+    if (bytes.length == expected) return bytes;
+    throw CorruptedObjectError(
+      key,
+      cause: 'part $index has ${bytes.length} bytes, the record says $expected',
     );
   }
 
@@ -142,15 +183,17 @@ final class PartReads {
       final lastPart = (end - 1) ~/ rec.partSize;
       final builder = BytesBuilder(copy: false);
       for (var i = firstPart; i <= lastPart; i++) {
-        final part = await readPart(key, rec, i);
         final partStart = i * rec.partSize;
-        final sliceStart = start > partStart ? start - partStart : 0;
-        final sliceEnd = end < partStart + part.length
-            ? end - partStart
-            : part.length;
-        if (sliceEnd > sliceStart) {
-          builder.add(part.sublist(sliceStart, sliceEnd));
-        }
+        final partLength = _partLength(rec, i);
+        builder.add(
+          await _readPiece(
+            key,
+            rec,
+            i,
+            start > partStart ? start - partStart : 0,
+            end < partStart + partLength ? end - partStart : partLength,
+          ),
+        );
       }
       return builder.takeBytes();
     } finally {

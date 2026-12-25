@@ -184,6 +184,7 @@ final class FileSystemNamesRung {
     for (final entry in entries) {
       final name = nameOf(entry.path);
       if (PlainNames.isLeftAlone(name)) continue;
+      if (!entry.isFile && PlainNames.isStrangerFolder(name)) continue;
       // The entries of a pair are above; its own names are none.
       if (entry.isFile && paired.contains(name)) continue;
       final actual = '$actualDir/$name';
@@ -648,7 +649,7 @@ final class FileSystemNamesRung {
       final name = nameOf(entry.path);
       if (entry.isFile
           ? PlainNames.isLeftAlone(name)
-          : PlainNames.isStranger(name)) {
+          : PlainNames.isStrangerFolder(name)) {
         continue;
       }
       if (entry.isFile || !await _holdsOnlyStrangers('$path/$name')) {

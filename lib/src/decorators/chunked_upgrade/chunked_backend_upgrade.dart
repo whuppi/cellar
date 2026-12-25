@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
+import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
@@ -86,6 +89,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }) : _old = oldStore {
     _current = current;
     _onNotice = onNotice;
+    offerDurablePoint(this, _UpgradePoint(_current));
     _drain.running = Future<void>.microtask(_drain.run);
   }
 
@@ -166,6 +170,13 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
 
   late final _UpgradeLeftovers _leftovers = _UpgradeLeftovers(this);
 
+  /// The age stamps of the current store, or null when it keeps none.
+  late final _UpgradeStamps? _ageStamps =
+      switch (_current.capabilities.ageStamps) {
+        final stamps? => _UpgradeStamps(this, stamps),
+        null => null,
+      };
+
   /// The worse of the two stores' access: an old store that an older build
   /// holds is a hold of this layer too.
   late final StoreAccessReporter? _storeAccess = worseStoreAccess(
@@ -185,7 +196,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     materializer: null,
     persistence: _current.capabilities.persistence,
     leftovers: _leftovers,
-    ageStamps: null,
+    ageStamps: _ageStamps,
     clearer: null,
     keyLocks: null,
     storeAccess: _storeAccess,
@@ -353,6 +364,40 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }
 }
 
+/// Stamps the objects of the current store. Their etags are the ones a caller
+/// sees: a moved object shows the etag it had in the old layout. An object that
+/// is still there has no place for a stamp and is refused as one that changed:
+/// the drain moves it, and a later pass of the age rule stamps it.
+final class _UpgradeStamps implements AgeStamper {
+  _UpgradeStamps(this._upgrade, this._stamps);
+
+  final ChunkedBackendUpgrade _upgrade;
+  final AgeStamper _stamps;
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) async {
+    _upgrade.checkNotDisposed();
+    final current = await _upgrade._view.currentVisible(key);
+    final condition = conditionIn(current, ifMatch);
+    if (current == null || condition == null) {
+      throw PreconditionFailedError(key, expected: ifMatch);
+    }
+    try {
+      await _stamps.stamp(key, agedFrom: agedFrom, ifMatch: condition);
+    } on PreconditionFailedError {
+      throw PreconditionFailedError(
+        key,
+        expected: ifMatch,
+        actual: _upgrade._seen(current)?.etag,
+      );
+    }
+  }
+}
+
 /// The sweeper this upgrade offers as `capabilities.leftovers`.
 final class _UpgradeLeftovers implements LeftoverSweeper {
   _UpgradeLeftovers(this._upgrade);
@@ -376,3 +421,16 @@ final class _UpgradeLeftovers implements LeftoverSweeper {
 @visibleForTesting
 Future<void> chunkedBackendUpgradeDrained(ChunkedBackendUpgrade upgrade) =>
     upgrade._drain.running;
+
+/// The durable point of a stack of two stores. A copy into the stack lands in
+/// its current store. As a source it is never known to be on the device of
+/// another store: a removal may change both of its own.
+final class _UpgradePoint implements DurablePoint {
+  _UpgradePoint(this._current);
+
+  final StorageBackend _current;
+
+  @override
+  Future<void> reach({required DurablePoint? source}) async =>
+      durablePointOf(_current)?.reach(source: source);
+}

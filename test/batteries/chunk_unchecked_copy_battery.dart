@@ -145,6 +145,44 @@ final class _Store extends ForwardingBackend {
   }
 }
 
+/// A current store that runs [before] ahead of a metadata change, and says when
+/// a streamed write committed.
+final class _Interleaved extends ForwardingBackend {
+  _Interleaved(super.inner);
+
+  Future<void> Function()? before;
+  final Completer<void> committed = Completer<void>();
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await super.writeStream(key, byteStream, options);
+    committed.complete();
+  }
+
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) async {
+    await before?.call();
+    return super.replaceMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+      ifMatch: ifMatch,
+    );
+  }
+}
+
 /// A store whose listing is empty, so a drain over it finds no key.
 final class _NoWalk extends ForwardingBackend {
   _NoWalk(super.inner);
@@ -270,6 +308,82 @@ void runChunkUncheckedCopyBattery() {
           await writing;
           expect(await next.read('k'), _bad);
         }, timeout: t(10));
+
+        // Over a store with conditions the change checks the copy by a move.
+        if (!conditions) {
+          test('a metadata change of a bad copy beside an open streamed write '
+              'fails, and the old bytes come back when that write '
+              'fails', () async {
+            await leaveCopy(_bad);
+            final stored = (await current.head('k'))!.metadata;
+            final next = ChunkedBackendUpgrade(
+              oldStore: _NoWalk(old),
+              current: current,
+            );
+            final started = Completer<void>();
+            final go = Completer<void>();
+            Stream<List<int>> body() async* {
+              yield _bad;
+              started.complete();
+              await go.future;
+              throw StateError('the source broke');
+            }
+
+            final writing = expectLater(
+              next.writeStream('k', body()),
+              throwsA(anything),
+            );
+            await started.future;
+            Object? thrown;
+            try {
+              await next.replaceMetadata('k', metadata: {'n': '2'});
+            } on WriteError catch (error) {
+              thrown = error;
+            }
+            final after = (await current.head('k'))!.metadata;
+            go.complete();
+            await writing;
+
+            final reopened = await _drained(old, current);
+            expect(await reopened.read('k'), _whole);
+            expect(thrown, isA<WriteError>().having((e) => e.key, 'key', 'k'));
+            expect(after, stored, reason: 'the refused change changed nothing');
+          }, timeout: t(10));
+
+          test('a streamed write that commits just before a metadata change of '
+              'a copy stays, when the app dies before the old side '
+              'goes', () async {
+            await leaveCopy(_whole);
+            final crash = _Crash();
+            final store = _Interleaved(current);
+            final next = ChunkedBackendUpgrade(
+              oldStore: _Store(_NoWalk(old), crash),
+              current: store,
+            );
+            final user = Uint8List.fromList(List.filled(33, 5));
+            final started = Completer<void>();
+            final go = Completer<void>();
+            Stream<List<int>> body() async* {
+              yield user;
+              started.complete();
+              await go.future;
+            }
+
+            final writing = next.writeStream('k', body());
+            await started.future;
+            store.before = () async {
+              go.complete();
+              await store.committed.future;
+              crash.dead = true;
+            };
+            final done = expectLater(writing, throwsStateError);
+            await next.replaceMetadata('k', metadata: {'n': '2'});
+            await done;
+
+            final reopened = await _drained(old, current);
+            expect(await reopened.read('k'), user);
+          }, timeout: t(10));
+        }
 
         test("a user's object beside an old one is not read, and the old side "
             'goes', () async {

@@ -67,6 +67,12 @@ class IosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
   @override
   bool get cacheRootIsCleanedFileByFile => true;
 
+  /// `F_BARRIERFSYNC` orders the writes of one device and puts none on the
+  /// media.
+  @override
+  Future<bool> keepsOrder(String first, {required String? then}) async =>
+      then != null && await onOneDevicePosix(first, then, numbers.errno);
+
   @override
   Future<void> flush({
     required List<String> files,

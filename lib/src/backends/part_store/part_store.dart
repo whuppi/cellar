@@ -37,6 +37,13 @@ final class PartKeyPage {
 /// left to the sweep. Without a [PartHolds] an engine sees no other instance:
 /// its own readers are still protected inside the instance, and another
 /// instance's read ends with a clean error or starts again, never wrong bytes.
+///
+/// A hold ends when its holder's process ends, however it ends. One that
+/// outlives it keeps the parts of its generation for good: the sweep leaves a
+/// held generation alone.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class PartHolds {
   /// Holds [generation] shared until the returned function is called. Waits
   /// only while an exclusive hold of that generation is in progress. The
@@ -61,9 +68,32 @@ abstract interface class PartHolds {
 /// generation and index, and the parts of a generation are deleted together,
 /// all unconditionally. The only atomicity asked of the store is that one
 /// conditional write or delete of one record takes effect whole.
+///
+/// [readRecord], [readPart], [listRecords] and [listGenerations] see every write
+/// and delete that has returned, from any instance. The sweep deletes the parts
+/// of each generation that no listed record names, so a listing that misses a
+/// record loses that object's bytes.
+///
+/// A record key is any string cellar accepts as a key, or a name of cellar's own
+/// that begins with `.cellar/`. Keys are compared exactly: letter case counts,
+/// and a key that begins with another key is a record of its own.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class PartStore {
   /// The largest value, in bytes, this store accepts for one record or one
   /// part. The engine never exceeds it.
+  ///
+  /// It is the room for the value's bytes alone. Take off what your store counts
+  /// beside them: the key, the names of attributes, and what an encoding such as
+  /// base64 adds. By default the engine fills a part to exactly this number.
+  ///
+  /// The content type and the metadata of an object are in its one record, and
+  /// each record keeps 256 bytes free for the fields of a later 2.x version. So
+  /// a store needs at least 545 bytes to take an object that has neither. Under
+  /// the encryption layer an object of 100 bytes needs 598, and each further
+  /// digit of the size needs one more. An object whose record does not fit is
+  /// refused with a `WriteError` before anything is stored.
   int get maxValueBytes;
 
   /// Whether the store checks the revision of a record in its own write and
@@ -72,6 +102,10 @@ abstract interface class PartStore {
   bool get conditions;
 
   /// The record at [key], or null when the key holds none.
+  ///
+  /// With [conditions] true its etag is never null, and every write of the key
+  /// changes it. A null etag there is a [StateError] of the engine: without one a
+  /// conditional write would have no condition.
   Future<PartRecord?> readRecord(String key);
 
   /// Writes [value] as the record at [key] and answers its new etag.
@@ -80,6 +114,11 @@ abstract interface class PartStore {
   /// With [ifRev] it takes effect only when the record's revision is [ifRev].
   /// A condition that does not hold throws `PreconditionFailedError` naming
   /// [key] and changes nothing.
+  ///
+  /// A call that throws anything other than `PreconditionFailedError` may or
+  /// may not have taken effect, and one that throws it may have met the result
+  /// of its own first attempt; the engine reads the record again before it
+  /// removes a part.
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
@@ -90,6 +129,11 @@ abstract interface class PartStore {
   /// Deletes the record at [key]. With [ifRev] it takes effect only when the
   /// record's revision is [ifRev]; a missing record or another revision
   /// throws `PreconditionFailedError` naming [key] and changes nothing.
+  ///
+  /// A call that throws anything other than `PreconditionFailedError` may or
+  /// may not have taken effect, and one that throws it may have met the result
+  /// of its own first attempt; the engine reads the record again before it
+  /// removes a part.
   Future<void> deleteRecord(String key, {String? ifRev});
 
   /// Up to [limit] record keys that begin with [prefix], after [cursor], and
@@ -104,8 +148,20 @@ abstract interface class PartStore {
   /// Stores [bytes] as part [index] of [generation], replacing any part there.
   Future<void> putPart(String generation, int index, Uint8List bytes);
 
-  /// The bytes of part [index] of [generation], or null when it is absent.
-  Future<Uint8List?> readPart(String generation, int index);
+  /// The bytes of part [index] of [generation] from [start], [length] of them or
+  /// all that follow when it is null, or null when the part is absent.
+  ///
+  /// A range is answered as far as the part goes: a part that ends inside it gives
+  /// the bytes there are, and one that ends before it gives none, which is an
+  /// empty list and never null. Neither number is ever negative. A store that
+  /// cannot read a range reads the part and cuts it; one that can saves the caller
+  /// the rest of the part, since the engine asks only for the bytes a call needs.
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  });
 
   /// Removes every part of [generation]. A generation with no part is not an
   /// error. It may be called again after a failure.
@@ -117,5 +173,19 @@ abstract interface class PartStore {
 
   /// The holds that make readers and fillers of one store visible to every
   /// instance, or null when this instance sees no other.
+  ///
+  /// Without holds, a clear or a sweep by one instance can remove the parts of a
+  /// write that another is still filling. So the engine reads one byte of the
+  /// first part of an object of more than one part just before it writes the
+  /// record, and the write fails with `WriteError` when that part is gone. Parts
+  /// that go between that read and the record write are not seen: the record then
+  /// names parts that are missing, and a read of the object throws
+  /// `CorruptedObjectError`. For an object of one part, that time runs from the
+  /// put of the part.
+  ///
+  /// A sweep without holds removes parts that no record names once their write
+  /// began more than a day ago, by the clock of the device that began it. So keep
+  /// the clocks of two devices on one store within a day of each other, and let
+  /// no write last a day.
   PartHolds? get holds;
 }
