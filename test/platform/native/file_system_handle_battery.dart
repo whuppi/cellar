@@ -373,7 +373,7 @@ void registerFileSystemHandleTests() {
         os: _tracedOs(lines),
       );
       await cellar.open();
-      addTearDown(cellar.dispose);
+      addTearDown(cellar.disposeWithBackends);
       await cellar.write('old', bytes('0123456789'));
       final handle = fileOf(await cellar.materialize('old'));
       addTearDown(handle.dispose);

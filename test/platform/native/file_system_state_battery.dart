@@ -65,7 +65,7 @@ void registerFileSystemStateTests() {
             evictionErrors.add('$bucket/$key: $error'),
       );
       await cellar.open();
-      addTearDown(cellar.dispose);
+      addTearDown(cellar.disposeWithBackends);
       for (var i = 0; i < 20; i++) {
         await cellar.write(_key(i), Uint8List(10));
       }
@@ -106,11 +106,11 @@ void registerFileSystemStateTests() {
         await first.write(_key(i), Uint8List(10));
       }
       await first.read(_key(0));
-      await first.dispose();
+      await first.disposeWithBackends();
 
       final second = open(read, path);
       await second.open();
-      addTearDown(second.dispose);
+      addTearDown(second.disposeWithBackends);
       await second.runLifecycle(bucket: 'cache');
 
       expect(evictionErrors, isEmpty);

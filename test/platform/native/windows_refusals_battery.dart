@@ -427,7 +427,7 @@ void registerWindowsRefusalTests() {
     test('W9: the eviction of old, its sidecar held 200 ms: old is evicted and '
         'no error is reported', () async {
       final (cellar, errors) = await _openEviction(dir.path);
-      addTearDown(cellar.dispose);
+      addTearDown(cellar.disposeWithBackends);
       await cellar.write('old', _bytesOf(10));
       File('${dir.path}/cache/old').setLastModifiedSync(DateTime.utc(2020));
       await cellar.write('new', _bytesOf(10));
@@ -444,7 +444,7 @@ void registerWindowsRefusalTests() {
     test('W9: the same, the sidecar held 2 s: old is kept and one error whose '
         'cause has code 32 is reported', () async {
       final (cellar, errors) = await _openEviction(dir.path);
-      addTearDown(cellar.dispose);
+      addTearDown(cellar.disposeWithBackends);
       await cellar.write('old', _bytesOf(10));
       File('${dir.path}/cache/old').setLastModifiedSync(DateTime.utc(2020));
       await cellar.write('new', _bytesOf(10));
