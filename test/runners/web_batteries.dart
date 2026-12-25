@@ -98,7 +98,9 @@ import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
 import '../batteries/testing_library_battery.dart';
 import '../batteries/callbacks_battery.dart';
+import '../batteries/cellar_names_stamp_battery.dart';
 import '../batteries/gate_refusal_battery.dart';
+import '../batteries/move_rewriting_battery.dart';
 import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
@@ -316,6 +318,14 @@ void runWebBatteries() {
   }, fakeTime: true);
   runStackBattery();
   runPersistenceBattery();
+  runMoveRewritingBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 1024),
+  );
+  runCellarNamesStampBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 1024),
+  );
   runMoveTimeBattery('PartStoreBackend over MemoryPartStore', () {
     final store = ForwardingPartStore.memory(maxValueBytes: 256 * 1024);
     return (
