@@ -45,7 +45,8 @@ final class LeftoverSweep {
   /// prepared) stops it where it is, unless it is a leftover of a crash that a
   /// lock proves dead: [_removeLeftover] removes that.
   Future<String?> removeEmptyFolders(
-    MayChange change, DateTime? deletionNow,
+    MayChange change,
+    DateTime? deletionNow,
     String folder, {
     int? lockedStripe,
   }) async {
@@ -55,7 +56,8 @@ final class LeftoverSweep {
     for (final entry in entries) {
       if (entry.isFile) {
         if (await _removeLeftover(
-          change, deletionNow,
+          change,
+          deletionNow,
           entry.path,
           atOpen: false,
           lockedStripe: lockedStripe,
@@ -65,7 +67,8 @@ final class LeftoverSweep {
         return entry.path;
       }
       final stopped = await removeEmptyFolders(
-        change, deletionNow,
+        change,
+        deletionNow,
         entry.path,
         lockedStripe: lockedStripe,
       );
@@ -86,7 +89,8 @@ final class LeftoverSweep {
   /// whether the file is gone. A file cellar cannot tell is its own is never
   /// removed; see [_removeIfOld].
   Future<bool> _removeLeftover(
-    MayChange change, DateTime? deletionNow,
+    MayChange change,
+    DateTime? deletionNow,
     String path, {
     required bool atOpen,
     int? lockedStripe,
@@ -100,7 +104,8 @@ final class LeftoverSweep {
         );
     if (!isTemp && !isOrphanMetadata) return false;
     return _removeIfOld(
-      change, deletionNow,
+      change,
+      deletionNow,
       path,
       isMetadata: isOrphanMetadata,
       atOpen: atOpen,
@@ -114,7 +119,8 @@ final class LeftoverSweep {
   /// writes one: a caller's object another program stored under such a key
   /// is kept. Answers whether the file is gone.
   Future<bool> _removeIfOld(
-    MayChange change, DateTime? deletionNow,
+    MayChange change,
+    DateTime? deletionNow,
     String path, {
     required bool isMetadata,
     required bool atOpen,
@@ -124,7 +130,8 @@ final class LeftoverSweep {
     if (facts == null) return true;
     if (!isMetadata) {
       return _removeTempIfOld(
-        change, deletionNow,
+        change,
+        deletionNow,
         path,
         facts,
         atOpen: atOpen,
@@ -170,7 +177,8 @@ final class LeftoverSweep {
   /// still the one [facts] describe. An owner that is alive, and this instance
   /// itself, keep their temps. Object temps and mark temps share this rule.
   Future<bool> _removeOwnedTempIfGone(
-    MayChange change, DateTime? deletionNow,
+    MayChange change,
+    DateTime? deletionNow,
     String path,
     FileFacts facts,
     String owner,
@@ -199,7 +207,8 @@ final class LeftoverSweep {
   /// Removes a write temp when its owner is gone, or, for a temp with no
   /// owner, while holding the key's stripe lock and seeing the same file.
   Future<bool> _removeTempIfOld(
-    MayChange change, DateTime? deletionNow,
+    MayChange change,
+    DateTime? deletionNow,
     String path,
     FileFacts facts, {
     required bool atOpen,
@@ -286,7 +295,8 @@ final class LeftoverSweep {
   /// that an older build wrote after the upgrade: the names rung then runs once
   /// more, and the walk is taken again.
   Future<void> _sweepWriteTemps(
-    MayChange change, DateTime? deletionNow, {
+    MayChange change,
+    DateTime? deletionNow, {
     required bool atOpen,
   }) async {
     if (!await _context.os.folderExists(_context.baseDir)) return;
@@ -299,12 +309,24 @@ final class LeftoverSweep {
     }
     for (final path in files) {
       if (_paths.isWriteTemp(path)) {
-        await _removeIfOld(change, deletionNow, path, isMetadata: false, atOpen: atOpen);
+        await _removeIfOld(
+          change,
+          deletionNow,
+          path,
+          isMetadata: false,
+          atOpen: atOpen,
+        );
       } else if (path.endsWith(keys.sidecarSuffix) &&
           !files.contains(
             path.substring(0, path.length - keys.sidecarSuffix.length),
           )) {
-        await _removeIfOld(change, deletionNow, path, isMetadata: true, atOpen: atOpen);
+        await _removeIfOld(
+          change,
+          deletionNow,
+          path,
+          isMetadata: true,
+          atOpen: atOpen,
+        );
       }
     }
   }
@@ -334,7 +356,11 @@ final class LeftoverSweep {
   /// owner's lock is free. Where the system has no file locks, every other
   /// instance's folder goes at the opening step and none during a run. This
   /// instance's own folder stays.
-  Future<void> _sweepHandles(MayChange change, DateTime? deletionNow, {required bool atOpen}) async {
+  Future<void> _sweepHandles(
+    MayChange change,
+    DateTime? deletionNow, {
+    required bool atOpen,
+  }) async {
     if (!await _context.os.folderExists(_paths.handlesFolder)) return;
     final instances = [
       await for (final entry in _context.os.listFolder(
@@ -376,7 +402,8 @@ final class LeftoverSweep {
   /// staged folder gone and fails. A file a dead engine's process still holds
   /// stays for the next sweep.
   Future<void> _sweepVolumeSpaces(
-    MayChange change, DateTime? deletionNow, {
+    MayChange change,
+    DateTime? deletionNow, {
     required bool atOpen,
   }) async {
     for (final folder in [_paths.trashFolder, _paths.stagingFolder]) {
@@ -391,7 +418,13 @@ final class LeftoverSweep {
       for (final entry in entries) {
         try {
           if (folder == _paths.stagingFolder) {
-            if (!await _stagingGone(entry.path, atOpen: atOpen, deletionNow: deletionNow)) continue;
+            if (!await _stagingGone(
+              entry.path,
+              atOpen: atOpen,
+              deletionNow: deletionNow,
+            )) {
+              continue;
+            }
           }
           if (entry.isFile) {
             await change.os.deleteFile(entry.path);
