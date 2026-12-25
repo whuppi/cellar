@@ -15,17 +15,13 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
     show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
     show chunkedUpgradeRungLog;
-import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
-import '../../../tool/compat/api_2/encryptor.dart';
-import '../../../tool/compat/core/test_encryptor.dart';
 import '../../batteries/chunk_drain_race_battery.dart'
     show GatedStore, PausedStream, writeOldTwoChunks;
 import '../../batteries/encrypted_chunk_record.dart';
 import '../../harness/committed_chunked_store.dart';
-import '../../harness/fake_encryptor.dart' show FixedKeyResolver;
 import '../../harness/fixture_law.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/step_log.dart';
@@ -43,16 +39,6 @@ final List<ExpectedObject> _chunkedObjects = committedObjects(
       objects.any((o) => o.size == 100000) &&
       objects.any((o) => o.contentType == null) &&
       objects.any((o) => o.key == 'k3'),
-);
-
-final List<ExpectedObject> _encryptedObjects = committedObjects(
-  'chunkedEncrypted',
-  303,
-  holds:
-      'bodies of 64, 128 and 192 bytes, which end on chunk edges, and a key a',
-  check: (objects) =>
-      [64, 128, 192].every((n) => objects.any((o) => o.size == n)) &&
-      objects.any((o) => o.key == 'b'),
 );
 
 Future<void> _copyTree(Directory from, Directory to) async {
@@ -120,12 +106,6 @@ List<ExpectedObject> _sweepObjects() {
     bySize.last,
   ];
 }
-
-EncryptedBackend _encryptedOver(StorageBackend inner) => EncryptedBackend(
-  inner: inner,
-  encryptor: const TestObjectEncryptorV2(),
-  keyResolver: const FixedKeyResolver(testEncryptionKey),
-);
 
 /// A backend that blocks its first write until [gate] completes, so a test
 /// can read every old object before the drain writes any.
@@ -253,9 +233,30 @@ final class _DrainProbe extends ForwardingBackend {
   }
 
   @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    _note('write $key');
+    if (holding) {
+      holding = false;
+      blocked.complete();
+      await release.future;
+    }
+    return inner.writeStream(key, byteStream, options);
+  }
+
+  @override
   Future<Uint8List> read(String key) async {
     _note('read $key');
     return inner.read(key);
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) {
+    _note('readStream $key');
+    return inner.readStream(key);
   }
 
   @override
@@ -710,8 +711,8 @@ void runChunkUpgradeTests() {
       }
     }, timeout: t(30));
 
-    test('a write of a 1.0.0 object with bytes that match its kept name is not '
-        'checked against it, and the name is carried', () async {
+    test('the bytes are read and a caller name the manifest kept is carried, '
+        'unchecked', () async {
       final r = await rig('kept');
       addTearDown(() => r.folder.delete(recursive: true));
       await r.old.write('checked__g0__c0', body);

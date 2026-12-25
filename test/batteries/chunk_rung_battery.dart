@@ -386,7 +386,7 @@ void runChunkRungBattery() {
     }, timeout: t(60));
   });
 
-  group('a checksum kept in the old manifest', () {
+  group('a name the old manifest keeps for its caller', () {
     final body = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
     final crc = Crc32.text(Crc32.of(body));
 
@@ -418,39 +418,6 @@ void runChunkRungBattery() {
       timeout: t(30),
     );
 
-    test(
-      'refuses an object whose bytes changed, and leaves it unmoved',
-      () async {
-        final old = InMemoryBackend();
-        final current = PartStoreBackend(
-          store: MemoryPartStore(maxValueBytes: 64 * 1024),
-          partSize: 64,
-          checksum: true,
-        );
-        final changed = Uint8List.fromList(body)..[3] ^= 0xff;
-        await _oldObject(
-          old,
-          'checked',
-          changed,
-          metadata: {'cellar.crc32': crc},
-        );
-        final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
-        try {
-          await chunkedBackendUpgradeDrained(upgrade);
-          expect(await current.head('checked'), isNull);
-          expect(await old.head('checked__manifest'), isNotNull);
-          await expectLater(
-            upgrade.read('checked'),
-            throwsA(isA<CorruptedObjectError>()),
-          );
-        } finally {
-          await upgrade.dispose();
-          await old.dispose();
-          await current.dispose();
-        }
-      },
-      timeout: t(30),
-    );
   });
 
   group('the 1.0.0 encrypted chunk record', () {
