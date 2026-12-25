@@ -1347,7 +1347,7 @@ final class _PageHook extends CapabilityWrapper {
   );
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
     mover: inner.capabilities.mover,
     storedBytes: reporter,
@@ -1944,7 +1944,7 @@ final class _SweepCount extends ForwardingBackend implements LeftoverSweeper {
   }
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: inner.capabilities.storedBytes,

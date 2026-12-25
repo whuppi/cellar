@@ -841,7 +841,7 @@ final class _BestEffortWrapper extends ForwardingBackend {
   _BestEffortWrapper(super.inner);
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,

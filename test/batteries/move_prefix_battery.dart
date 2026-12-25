@@ -417,7 +417,9 @@ class _MoverSpyBackend extends ForwardingBackend {
   int deletes = 0;
 
   @override
-  BackendCapabilities get capabilities {
+  late final BackendCapabilities capabilities = _capabilitiesOf();
+
+  BackendCapabilities _capabilitiesOf() {
     final innerCaps = inner.capabilities;
     final mover = innerCaps.mover;
     return BackendCapabilities(
