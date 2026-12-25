@@ -84,8 +84,8 @@ final class StorageScope {
   /// Use it to isolate data contexts (per-user, per-profile, per-device).
   /// Pass null for no prefixing (keys used as-is).
   ///
-  /// [purgeableBucket] is the name of the bucket this scope is, when the
-  /// cellar placed that bucket under its cache root; such a bucket takes no
+  /// [purgeableBucket] is the name of the bucket this scope is, when that
+  /// bucket lies under `StorageRoots.purgeable`; such a bucket takes no
   /// volume (see [Volumes.create]).
   StorageScope(this._backend, {this.keyPrefix, this.purgeableBucket});
 
