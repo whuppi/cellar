@@ -61,9 +61,9 @@ final class EvictionJudge {
       () async {
         try {
           return await canEvict(_entryOf(head));
-        } catch (_) {
+        } catch (error, stack) {
           threw = true;
-          rethrow;
+          Error.throwWithStackTrace(error, stack);
         } finally {
           cameBack = true;
         }

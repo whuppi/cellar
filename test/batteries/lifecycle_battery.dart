@@ -319,6 +319,25 @@ void _silentCanEvict() {
       }, timeout: t(20));
     }
 
+    test('when only the oldest objects get no answer, the pass after goes on '
+        'behind them, and the newer ones are evicted', () async {
+      for (final silent in [7, 8, 9, 20]) {
+        final passes = silent ~/ 8 + 1;
+        final all = await run(
+          silent + 4,
+          (key) => int.parse(key.substring(1)) < silent ? never() : true,
+          passes: passes,
+        );
+        expect(all.evicted, [
+          for (var i = silent; i < silent + 4; i++) 'k${'$i'.padLeft(4, '0')}',
+        ], reason: '$silent without an answer, $passes passes');
+        expect(
+          all.took,
+          everyElement(lessThanOrEqualTo(const Duration(seconds: 24))),
+        );
+      }
+    }, timeout: t(20));
+
     test(
       'an answer in between starts the count again, a no as well as a yes',
       () async {
