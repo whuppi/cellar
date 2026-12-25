@@ -34,7 +34,7 @@ final class ObjectReads {
 
   /// What `FileSystemBackend.readStream` does.
   Stream<List<int>> readStream(String key) {
-    return _readStream(key, _opening.forStream());
+    return _readStream(key, _opening.forStream(key));
   }
 
   Stream<List<int>> _readStream(String key, Future<void>? ready) async* {

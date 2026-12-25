@@ -36,12 +36,12 @@ final class ObjectListing {
     bool withInfo = false,
   }) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(prefix);
     return _transactions.read(prefix, () async {
       validatePageLimit(limit);
       final after = cursorKey(cursor, 'r', prefix);
       final rung = _older.engine;
-      final db = await _connection.toRead(prefix);
+      final db = await _connection.open(prefix);
       final stores = [indexedDbObjectsStore, ...?rung?.spaces];
       final tx = transactionOn(
         db,
@@ -107,7 +107,7 @@ final class ObjectListing {
   /// What `IndexedDbStore.walk` does.
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(prefix);
     String? cursor;
     do {
       final page = await listPage(

@@ -29,6 +29,7 @@ import 'package:web/web.dart' as web;
 
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
+import 'refusing_files.dart';
 import 'indexed_db_helpers.dart' show rawGet, rawPut;
 
 const _bound = Duration(seconds: 10);
@@ -611,6 +612,118 @@ void runVolumesBattery() {
         },
         timeout: t(20),
       );
+
+      for (final (error, full) in [
+        ('NoModificationAllowedError', false),
+        ('QuotaExceededError', true),
+      ]) {
+        test('every call of the private file system refused in turn with '
+            '$error: a folder volume fails with a StorageError naming a key '
+            'of the call, and a size is never a wrong number', () async {
+          if (!indexedDbBackendCanCreateWritable()) {
+            markTestSkipped('this page makes no files');
+            return;
+          }
+          final source = await volumes.create(
+            'v',
+            form: VolumeForm.directory,
+          ) as VolumeOpfsDirectory;
+          final folder = (await _folderAt(source.path))!;
+          final file = await folder
+              .getFileHandle('data', web.FileSystemGetFileOptions(create: true))
+              .toDart;
+          final writable = await file.createWritable().toDart;
+          await writable.write(Uint8List(5).toJS).toDart;
+          await writable.close().toDart;
+
+          final files = RefusingFiles();
+          addTearDown(files.restore);
+          var made = 0;
+          final refused = <String, Set<String?>>{};
+          Future<void> refuseEach(
+            String name,
+            Set<String> keys,
+            Matcher type,
+            Future<void> Function() call,
+          ) async {
+            final before = files.calls;
+            await call();
+            final calls = files.calls - before;
+            expect(calls, greaterThan(1), reason: name);
+            for (var n = 1; n <= calls; n++) {
+              files.refuseCall(n, error);
+              Object? failure;
+              try {
+                await call();
+              } catch (caught) {
+                failure = caught;
+              }
+              final at = '$name, call $n of $calls (${files.refused})';
+              (refused[name] ??= {}).add(files.refused);
+              expect(failure, type, reason: at);
+              if (failure is StorageError) {
+                expect(keys, contains(failure.key), reason: at);
+              }
+            }
+          }
+
+          await refuseEach(
+            'create',
+            {for (var i = 0; i < 20; i++) 'made$i'},
+            // The first look asks whether the page has files at all.
+            anyOf(
+              full ? isA<StorageFullError>() : isA<WriteError>(),
+              isA<CapabilityMissingError>(),
+            ),
+            () => volumes.create('made${made++}', form: VolumeForm.directory),
+          );
+          for (var i = 0; i < made; i++) {
+            final again = await volumes.create(
+              'made$i',
+              form: VolumeForm.directory,
+            );
+            expect(
+              await _folderAt((again as VolumeOpfsDirectory).path),
+              isNotNull,
+            );
+          }
+          await refuseEach(
+            'size',
+            {'v'},
+            // A file that cannot be opened is one an engine holds.
+            anyOf(isA<ReadError>(), isA<VolumeInUseError>()),
+            () async => expect(await volumes.size('v'), 5),
+          );
+          var copies = 0;
+          await refuseEach(
+            'copyTo',
+            {'v', for (var i = 0; i < 40; i++) 'copy$i'},
+            anyOf(
+              full ? isA<StorageFullError>() : isA<WriteError>(),
+              isA<ReadError>(),
+              isA<VolumeInUseError>(),
+            ),
+            () => volumes.copyTo('v', volumes, 'copy${copies++}'),
+          );
+          files.restore();
+          expect(refused['create'], contains('getDirectoryHandle'));
+          expect(refused['size'], containsAll(['values', 'getFile']));
+          expect(
+            refused['copyTo'],
+            containsAll([
+              'values',
+              'getFileHandle',
+              'createWritable',
+              'pipeTo',
+            ]),
+          );
+          expect(await volumes.keys('copy'), [
+            'copy0',
+          ], reason: 'only the copy that met no refusal is there');
+          expect(await volumes.size('copy0'), 5);
+          expect(await volumes.size('v'), 5);
+        }, timeout: t(60));
+      }
 
       test(
         'B4: a copy of a folder volume holding a 256 MB file moves no byte '

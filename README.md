@@ -737,7 +737,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `KeyConflictError` | The key is already a folder of objects, or is under a key that is an object. Or you copy or move a volume to a key that has a volume. Nothing was written. |
 | `PreconditionFailedError` | An `ifAbsent` or `ifMatch` condition was false. Nothing was changed. A `copy` or a `move` also throws it when another writer changes the source during the call. The older version can then be at the destination. |
 | `WriteError` | The write failed, for example no permission, or a device error. |
-| `StorageFullError` | A `WriteError`: the disk or the browser's quota is full. Nothing was written. |
+| `StorageFullError` | A `WriteError`: the disk or the browser's quota is full, at a write or when the store opens. Nothing was written. |
 | `ReadError` | cellar could not read the store. A missing key is never this error. |
 | `CorruptedObjectError` | The bytes are damaged, or they do not match their checksum. |
 | `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
