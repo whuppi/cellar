@@ -501,7 +501,7 @@ final class UpgradeWrites {
       if (answer == Move.stale) {
         throw WriteError(key, cause: 'the object changed on every try');
       }
-      if (answer == Move.cannotMove || answer == Move.busy) {
+      if (answer == Move.cannotMove || answer == Move.writing) {
         // The object stays in the old layout, where it takes the new metadata
         // and stays readable.
         final manifest = await _oldSide.oldManifest(key);
