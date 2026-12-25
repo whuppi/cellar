@@ -84,7 +84,7 @@ void registerFileSystemEnforceOnWriteTests() {
       expect(errors, isEmpty);
       final listed = await _listed(cellar);
       final stored = await cellar.storedBytes();
-      await cellar.dispose();
+      await cellar.disposeWithBackends();
       await done.future.boundedStep(
         const Duration(seconds: 10),
         'the changes stream ends',

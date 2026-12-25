@@ -122,7 +122,7 @@ void registerCellarAtPathTests() {
         );
         await quiet.open();
         await quiet.write('a', Uint8List.fromList([1, 2, 3]));
-        await quiet.dispose();
+        await quiet.disposeWithBackends();
         expect(notices, isEmpty);
 
         final throwing = cellarAtPath(
@@ -133,7 +133,7 @@ void registerCellarAtPathTests() {
         await throwing.open();
         await throwing.write('b', Uint8List.fromList([4]));
         expect(await throwing.read('b'), Uint8List.fromList([4]));
-        await throwing.dispose();
+        await throwing.disposeWithBackends();
       });
     });
 
@@ -183,6 +183,28 @@ void registerCellarAtPathTests() {
       );
     });
 
+    group('Cellar.atPath dispose with its backends', () {
+      test('a second instance finds the first owner gone after '
+          'disposeWithBackends', () async {
+        final first = cellarAtPath(tempDir.path, name: 'first');
+        await first.open();
+        await first.write('k', Uint8List(4));
+        expect(_ownerFiles(tempDir), isNotEmpty);
+
+        await first.disposeWithBackends();
+        expect(
+          _ownerFiles(tempDir),
+          isEmpty,
+          reason: 'the first owner file stays after disposeWithBackends',
+        );
+
+        final second = cellarAtPath(tempDir.path, name: 'second');
+        addTearDown(() => second.disposeWithBackends());
+        await second.open();
+        expect((await second.read('k')).length, 4);
+      });
+    });
+
     group('Cellar.atPath with encryption', () {
       test('the plaintext of a materialized object is outside the bucket and '
           'gone at release', () async {
@@ -212,7 +234,7 @@ void registerCellarAtPathTests() {
           ),
           isEmpty,
         );
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
       });
 
       test(
@@ -235,7 +257,7 @@ void registerCellarAtPathTests() {
           );
           await cellar.open();
           expect(File(handle.path).existsSync(), isTrue);
-          await cellar.dispose();
+          await cellar.disposeWithBackends();
 
           await handle.dispose();
           expect(File(handle.path).existsSync(), isFalse);
@@ -258,7 +280,7 @@ void registerCellarAtPathTests() {
         expect(await cellar.storedBytes(), stored);
         expect(cellar.bucketNames, ['default']);
         await handle.dispose();
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
       });
 
       test('a plaintext store holding version 1.0.0 entries is empty after the '
@@ -289,7 +311,7 @@ void registerCellarAtPathTests() {
           encryption: _encryption(),
         );
         await cellar.open();
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
 
         final after = FileSystemBackend(plainDir);
         expect(await listAll(after, ''), isEmpty);
@@ -305,7 +327,7 @@ void registerCellarAtPathTests() {
         );
         await first.open();
         await first.write('k', _secret);
-        await first.dispose();
+        await first.disposeWithBackends();
 
         final bucket = FileSystemBackend('${tempDir.path}/default');
         await bucket.write(
@@ -324,7 +346,7 @@ void registerCellarAtPathTests() {
           encryption: _encryption(),
         );
         await second.open();
-        await second.dispose();
+        await second.disposeWithBackends();
 
         final after = FileSystemBackend('${tempDir.path}/default');
         expect(
@@ -370,7 +392,7 @@ void registerCellarAtPathTests() {
         await cellar.open();
         expect((await cellar.list('')).map((o) => o.key), ['k']);
         expect(await cellar.storedBytes(), stored);
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
       });
     });
 
@@ -422,7 +444,7 @@ void registerCellarAtPathTests() {
           reason: 'default bucket should land under {path}/default/',
         );
 
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
       });
 
       test('multi-bucket lays out as {path}/{bucket}/...', () async {
@@ -443,7 +465,7 @@ void registerCellarAtPathTests() {
         expect(File('${tempDir.path}/main/a').existsSync(), isTrue);
         expect(File('${tempDir.path}/cache/b').existsSync(), isTrue);
 
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
       });
 
       test('keyPrefix prefixes keys in every bucket', () async {
@@ -471,7 +493,7 @@ void registerCellarAtPathTests() {
           isTrue,
         );
 
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
       });
 
       test('rejects unknown defaultBucket', () {
@@ -512,7 +534,7 @@ void registerCellarAtPathTests() {
         await cellar.open(); // should be a no-op, not throw
         await cellar.write('a', Uint8List.fromList([1]));
         expect(File('${tempDir.path}/default/a').existsSync(), isTrue);
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
       });
 
       test(
@@ -553,7 +575,7 @@ void registerCellarAtPathTests() {
           await cellar.write('b', Uint8List.fromList([1]), bucket: 'cache');
           expect(File('${tempDir.path}/cache/b').existsSync(), isTrue);
           expect(File('${tempDir.path}/cache/a').existsSync(), isFalse);
-          await cellar.dispose();
+          await cellar.disposeWithBackends();
         },
         // The folder is made unreadable with chmod, which Windows has not.
         skip: Platform.isWindows ? 'POSIX permissions' : false,
@@ -562,7 +584,7 @@ void registerCellarAtPathTests() {
       test('close() prevents re-open', () async {
         final cellar = cellarAtPath(tempDir.path, name: 'exports');
         await cellar.open();
-        await cellar.dispose();
+        await cellar.disposeWithBackends();
         expect(() => cellar.open(), throwsA(isA<StateError>()));
       });
     });
