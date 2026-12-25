@@ -8,7 +8,6 @@
 /// later version).
 library;
 
-import 'dart:async';
 import 'dart:js_interop';
 import 'dart:math' show min;
 import 'dart:typed_data';
@@ -18,12 +17,11 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_ranges.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/contract/errors.dart'
-    show CorruptedObjectError, ObjectNotFoundError, ReadError;
+    show CorruptedObjectError, ObjectNotFoundError;
 import 'package:web/web.dart' as web;
 
 import 'indexed_db_from_1_names.dart';
-
-final RegExp _chunkKey = RegExp(indexedDbFrom1ChunkKeyPattern);
+import 'indexed_db_from_1_rows.dart';
 
 /// Whether [manifest], the manifest row of [owner], makes the chunk at
 /// [generation] and [index] a live chunk of that object: the same generation,
@@ -38,7 +36,7 @@ bool _namesLiveChunk(String owner, JSAny? manifest, int generation, int index) {
 
 /// Calls [then] with whether [key] is a live chunk row (see [_namesLiveChunk]).
 void _isLiveChunkIn(OldTx tx, String key, void Function(bool live) then) {
-  final match = _chunkKey.firstMatch(key);
+  final match = chunkRowKey.firstMatch(key);
   if (match == null) {
     then(false);
     return;
@@ -46,17 +44,17 @@ void _isLiveChunkIn(OldTx tx, String key, void Function(bool live) then) {
   final owner = match.group(1)!;
   final generation = int.parse(match.group(2)!);
   final index = int.parse(match.group(3)!);
-  _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(owner), (manifest) {
+  rowIn(tx, indexedDbFrom1FilesStore, manifestKey(owner), (manifest) {
     then(_namesLiveChunk(owner, manifest, generation, index));
   });
 }
 
 /// Whether [key] is a live chunk row, read in a transaction of its own.
 Future<bool> _isLiveChunkOf(web.IDBDatabase db, String key) async {
-  final match = _chunkKey.firstMatch(key);
+  final match = chunkRowKey.firstMatch(key);
   if (match == null) return false;
   final owner = match.group(1)!;
-  final manifest = await _rowOf(
+  final manifest = await rowOf(
     db,
     indexedDbFrom1FilesStore,
     manifestKey(owner),
@@ -68,61 +66,6 @@ Future<bool> _isLiveChunkOf(web.IDBDatabase db, String key) async {
     int.parse(match.group(3)!),
   );
 }
-
-/// The rule of the 1.0.0 reader (part 20): a `get` that answers nothing is
-/// believed only with a `count` of the same key that answers 0 in the same
-/// transaction. A count of 1 asks one more `get`; if that answers nothing too,
-/// the read failed and the transaction fails with a [ReadError], so nothing is
-/// changed or deleted.
-void _rowIn(
-  OldTx tx,
-  String store,
-  String key,
-  void Function(JSAny? row) then,
-) {
-  tx.read(tx.store(store).get(key.toJS), (row) {
-    if (row != null) {
-      then(row);
-      return;
-    }
-    tx.read(tx.store(store).count(key.toJS), (count) {
-      if (_countOf(count) == 0) {
-        then(null);
-        return;
-      }
-      tx.read(tx.store(store).get(key.toJS), (again) {
-        if (again != null) {
-          then(again);
-          return;
-        }
-        tx.fail(_noValue(key));
-      });
-    });
-  });
-}
-
-/// The rule of [_rowIn], for a read in a transaction of its own.
-Future<JSAny?> _rowOf(web.IDBDatabase db, String store, String key) async {
-  final tx = transactionOn(db, store.toJS, 'readonly');
-  return _rowFrom(tx.objectStore(store), key);
-}
-
-/// The rule of [_rowIn], for a read of [objects], a store of a transaction that
-/// only reads.
-Future<JSAny?> _rowFrom(web.IDBObjectStore objects, String key) async {
-  final row = await _one(objects.get(key.toJS));
-  if (row != null) return row;
-  if (_countOf(await _one(objects.count(key.toJS))) == 0) return null;
-  final again = await _one(objects.get(key.toJS));
-  if (again != null) return again;
-  throw _noValue(key);
-}
-
-int _countOf(JSAny? count) =>
-    wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
-
-ReadError _noValue(String key) =>
-    ReadError(key, cause: 'the browser returned no value for a stored row');
 
 /// The frozen reader of the 1.0.0 `files` layout.
 final class IndexedDbFrom1Reader implements OldObjectReader {
@@ -138,7 +81,9 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   Future<bool> holdsAny(web.IDBDatabase db) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-    final count = await _one(tx.objectStore(indexedDbFrom1FilesStore).count());
+    final count = await replyOf(
+      tx.objectStore(indexedDbFrom1FilesStore).count(),
+    );
     final files =
         wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
     return files > 0;
@@ -146,7 +91,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void findIn(OldTx tx, String key, void Function(OldObject? object) then) {
-    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
       final manifest = _manifestAt(key, raw);
       if (manifest != null && !manifest.removed) {
         then(manifest.object());
@@ -157,7 +102,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           then(null);
           return;
         }
-        _rowIn(tx, indexedDbFrom1FilesStore, key, (row) {
+        rowIn(tx, indexedDbFrom1FilesStore, key, (row) {
           if (row != null && isPlainShape(row)) {
             then(parsePlain(key, row).object());
             return;
@@ -178,11 +123,11 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
       final c = cursor as web.IDBCursor;
       final recordKey = (c.key! as JSString).toDart;
-      if (_chunkKey.hasMatch(recordKey)) {
+      if (chunkRowKey.hasMatch(recordKey)) {
         c.continue_();
         return;
       }
-      _rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
+      rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
         final found = value == null ? null : _objectKeyAt(recordKey, value);
         if (found != null && found.startsWith(prefix)) {
           then(found);
@@ -215,7 +160,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final range = keysUnder(prefix, after: after);
     final objects = <OldObject>[];
     String? next;
-    await _eachRecord(tx.objectStore(indexedDbFrom1FilesStore), range, (
+    await eachRecord(tx.objectStore(indexedDbFrom1FilesStore), range, (
       recordKey,
       value,
     ) {
@@ -257,11 +202,11 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
       final c = cursor as web.IDBCursor;
       final recordKey = (c.key! as JSString).toDart;
-      if (_chunkKey.hasMatch(recordKey)) {
+      if (chunkRowKey.hasMatch(recordKey)) {
         c.continue_();
         return;
       }
-      _rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
+      rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
         final found = _listedAt(recordKey, value);
         // A manifest's row can be under a prefix that its object is not.
         if (found != null &&
@@ -297,17 +242,17 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   /// [scanIn]). A read of such a key still answers from [findIn].
   @override
   void probeIn(OldTx tx, String key, void Function(OldObject? object) then) {
-    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
       final manifest = _manifestAt(key, raw);
       if (manifest != null && !manifest.removed) {
         then(manifest.object());
         return;
       }
-      if (_chunkKey.hasMatch(key)) {
+      if (chunkRowKey.hasMatch(key)) {
         then(null);
         return;
       }
-      _rowIn(
+      rowIn(
         tx,
         indexedDbFrom1FilesStore,
         key,
@@ -326,7 +271,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final whole = start == 0 && end == null;
     final stop = min(end ?? object.size, object.size);
     if (object.proof.startsWith('p|')) {
-      final raw = await _rowOf(db, indexedDbFrom1FilesStore, object.key);
+      final raw = await rowOf(db, indexedDbFrom1FilesStore, object.key);
       if (raw == null ||
           !isPlainShape(raw) ||
           await _isLiveChunkOf(db, object.key)) {
@@ -382,7 +327,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
-    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
       final manifest = _manifestAt(object.key, raw);
       if (manifest != null && !manifest.removed) {
         if (manifest.signature != object.proof) {
@@ -398,7 +343,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
           then(false);
           return;
         }
-        _rowIn(tx, indexedDbFrom1FilesStore, object.key, (row) {
+        rowIn(tx, indexedDbFrom1FilesStore, object.key, (row) {
           if (row != null && isPlainShape(row)) {
             final rec = parsePlain(object.key, row);
             if (rec.signature != object.proof) {
@@ -417,7 +362,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void reclaim(OldTx tx, OldObject object) {
-    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
       final standing = _manifestAt(object.key, raw);
       // The caller holds the lease of the object it moved. A removal record of
       // another generation (the moved object was the plain record at a key
@@ -435,14 +380,14 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void reapIn(OldTx tx, String key) {
-    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
       _dropChunksIn(tx, key, keep: _manifestAt(key, raw));
     });
   }
 
   @override
   void reapNamedIn(OldTx tx, String key) {
-    _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
       if (_manifestAt(key, raw)?.removed ?? false) _dropRemovedIn(tx, key);
     });
   }
@@ -462,7 +407,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       if (rawKeys == null) return;
       for (final entry in (rawKeys as JSArray<JSAny?>).toDart) {
         final recordKey = (entry! as JSString).toDart;
-        final match = _chunkKey.firstMatch(recordKey);
+        final match = chunkRowKey.firstMatch(recordKey);
         if (match == null || match.group(1) != key) continue;
         if (keep != null &&
             int.parse(match.group(2)!) == keep.generation &&
@@ -476,7 +421,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   Future<OldObject?> removedAt(web.IDBDatabase db, String key) async {
-    final raw = await _rowOf(db, indexedDbFrom1FilesStore, manifestKey(key));
+    final raw = await rowOf(db, indexedDbFrom1FilesStore, manifestKey(key));
     final manifest = _manifestAt(key, raw);
     return manifest != null && manifest.removed ? manifest.object() : null;
   }
@@ -488,7 +433,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   ) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final removed = <OldObject>[];
-    await _eachRecord(
+    await eachRecord(
       tx.objectStore(indexedDbFrom1FilesStore),
       keysUnder(prefix),
       wants: (recordKey) => _ownerOf(recordKey)?.startsWith(prefix) ?? false,
@@ -518,7 +463,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
         then(last);
         return;
       }
-      _rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+      rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
         then(known = _Owner.of(key, raw));
       });
     }
@@ -529,7 +474,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       final c = cursor as web.IDBCursor;
       final recordKey = (c.key! as JSString).toDart;
       final row = recordKey.toJS;
-      final chunk = _chunkKey.firstMatch(recordKey);
+      final chunk = chunkRowKey.firstMatch(recordKey);
       final owner = chunk?.group(1) ?? _ownerOf(recordKey);
       if (owner == null) {
         tx.delete(indexedDbFrom1FilesStore, row);
@@ -574,7 +519,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   Future<List<String>> unknownKeys(web.IDBDatabase db) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final out = <String>[];
-    await _eachRecord(tx.objectStore(indexedDbFrom1FilesStore), null, (
+    await eachRecord(tx.objectStore(indexedDbFrom1FilesStore), null, (
       recordKey,
       value,
     ) {
@@ -597,7 +542,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     int generation,
     int index,
   ) async {
-    final raw = await _rowOf(
+    final raw = await rowOf(
       db,
       indexedDbFrom1FilesStore,
       chunkKeyOf(key, generation, index),
@@ -657,40 +602,4 @@ bool _isRemovalAt(String recordKey, JSAny value) {
     throw StateError('manifest proof has no generation and chunk count');
   }
   return (generation: int.parse(parts[1]), chunkCount: int.parse(parts[2]));
-}
-
-/// Calls [step] with each record of [store] in [range], in key order, until it
-/// answers false. A key cursor walks the keys: a chunk row's value is never
-/// read, nor that of a key [wants] refuses, and one value is held at a time. A
-/// row the browser gives no value for ends the walk with a [ReadError] (see
-/// [_rowFrom]), so no step takes it for an absent or an unknown record. An error
-/// of [step] is the error of the walk.
-Future<void> _eachRecord(
-  web.IDBObjectStore store,
-  web.IDBKeyRange? range,
-  bool Function(String recordKey, JSAny value) step, {
-  bool Function(String recordKey)? wants,
-}) async {
-  final request = store.openKeyCursor(range);
-  while (true) {
-    final cursor = await _one(request) as web.IDBCursor?;
-    if (cursor == null) return;
-    final recordKey = (cursor.key! as JSString).toDart;
-    if (!_chunkKey.hasMatch(recordKey) && (wants?.call(recordKey) ?? true)) {
-      final value = await _rowFrom(store, recordKey);
-      if (value != null && !step(recordKey, value)) return;
-    }
-    cursor.continue_();
-  }
-}
-
-Future<JSAny?> _one(web.IDBRequest request) {
-  final done = Completer<JSAny?>();
-  request.onsuccess = ((web.Event _) {
-    if (!done.isCompleted) done.complete(request.result);
-  }).toJS;
-  request.onerror = ((web.Event _) {
-    if (!done.isCompleted) done.completeError(StateError('request failed'));
-  }).toJS;
-  return done.future;
 }

@@ -97,7 +97,7 @@ const _sites = <({String file, String member, String reason})>[
     reason: 'the removal of a tombstone a copy or a sweep has already accounted for',
   ),
   (
-    file: 'lib/src/backends/indexed_db/format/old_objects_engine.dart',
+    file: 'lib/src/backends/indexed_db/format/old_objects_engine_host.dart',
     member: 'rungWrite',
     reason: 'the drain of an older layout: the object\'s bytes and metadata are unchanged by the move',
   ),
