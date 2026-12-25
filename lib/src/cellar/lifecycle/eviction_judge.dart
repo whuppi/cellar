@@ -25,7 +25,8 @@ final class EvictionJudge {
   /// no `canEvict` nothing is read here; the eviction reads the head itself. An
   /// object whose head cannot be read is reported, kept and added to [failed].
   /// Once [questions] says that the callback does not answer, it is not asked
-  /// and the object is kept.
+  /// and the object is kept; the objects of that run join [failed], which the
+  /// next pass of [bucket] passes over.
   Future<bool> mayEvict(
     BucketLedger bucket,
     ObjectEntry entry,
@@ -73,7 +74,10 @@ final class EvictionJudge {
           tell(() => onEvictionError?.call(bucket.name, entry.key, error)),
     );
     if (!cameBack) {
-      questions.unanswered();
+      questions.unanswered(entry.key);
+      if (questions.stopped) {
+        bucket.keepStuck(failed..addAll(questions.keys));
+      }
     } else if (!threw) {
       questions.answered();
     }

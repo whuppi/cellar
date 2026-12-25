@@ -343,7 +343,7 @@ final class Lifecycle {
   ///
   /// After eight calls in a row that have not answered in time the pass asks no
   /// more and keeps every object it would have asked about; the next pass asks
-  /// again.
+  /// again, from the object after those eight.
   final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
 
   /// Called once for each object the runner deleted, after the delete, with
