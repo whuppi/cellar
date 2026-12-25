@@ -1622,7 +1622,9 @@ reader, a fault at every write, a fresh store runs no reader).
 
 An old object whose chunks do not add up to the size its manifest names is
 refused by every whole read, and the drain leaves it where it is and counts it
-among those that could not be moved. Held by
+among those that could not be moved. A range read asks for the lengths of the
+first and the last chunk and refuses every range when they do not fit the
+manifest's size; a chunk between them is checked when a range reads it. Held by
 `test/batteries/chunk_short_body_battery.dart`.
 
 A move writes the copy, reads it back against the old object's bytes, and only
