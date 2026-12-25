@@ -99,6 +99,38 @@ void registerFileSystemTwoInstancesTests() {
         expect(await disk.fileExists('/store/k.meta.json'), isFalse);
       });
 
+      for (final (prefix, lands) in [('p/', false), ('p/k', true)]) {
+        test('a buffered write whose body fills while the other instance '
+            'deletes the prefix $prefix, which '
+            '${lands ? 'does not cover its folder, commits after it' : 'covers its folder, fails with a WriteError and stores nothing'}, '
+            'and the next write is whole', () async {
+          await a.write('p/other', _bytes(10, 3), _by('a'));
+          final held = disk.holdNextWrite(
+            (path) => path.contains(FileSystemBackend.writeTempSuffix),
+          );
+          final write = a.write('p/k', _bytes(40, 1), _by('a'));
+          final ended = write.then<Object?>(
+            (_) => null,
+            onError: (Object error) => error,
+          );
+          await held.reached.boundedStep(
+            _bound,
+            'the held call reaches its hold',
+          );
+          await b
+              .deletePrefix(prefix)
+              .boundedStep(_bound, 'the prefix delete finishes');
+          held.release();
+          final error = await ended.boundedStep(_bound, 'the write ends');
+          expect(error, lands ? isNull : isA<WriteError>());
+          expect(await a.exists('p/k'), lands);
+          expect(await disk.fileExists('/store/p/k.meta.json'), lands);
+
+          await a.write('p/k', _bytes(40, 1), _by('a'));
+          await _expectObject(b, 'p/k', _bytes(40, 1), 'a');
+        });
+      }
+
       test('a write of the source asked for by the other instance while a move '
           'waits to rename commits after the move', () async {
         await a.write('a', _bytes(40, 1), _by('a'));

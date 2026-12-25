@@ -907,6 +907,7 @@ What keeps a sidecar's removal from reaching the disk before its body's, in
 | Linux, Android | `fsync` of the folder, at both levels |
 | macOS, iOS | `fcntl` on the folder: `F_BARRIERFSYNC` at `relaxed`, `F_FULLFSYNC` at `strict` |
 | Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused (the folder takes no new name: a full disk, a right to delete and not to add), the file is deleted in place with POSIX semantics through a handle opened with `FILE_WRITE_THROUGH`; Microsoft: "A write-through request via FILE_FLAG_WRITE_THROUGH also causes NTFS to flush any metadata changes, such as a time stamp update or a rename operation, that result from processing the request". That a delete is such a change is cellar's reading |
+| a volume that stores a coarser time than it answers | nothing, for one case: the sidecar names a body by the time the system answered for it. When the volume stores a coarser one, a remount changes the time of every body, and a power cut during a replace can then leave the old object with the new content type and metadata, since the old body matches neither identity. Every etag of the store also turns to its weak form at the remount. Linux cuts a FAT time in memory at once, so its `stat` answers the same before and after; the other systems, their exFAT drivers and network servers are not measured |
 | a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds, a plain delete in place on Windows included: a power cut can leave an object without its metadata, or leave a deleted folder in place |
 
 Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
@@ -1004,6 +1005,15 @@ therefore never wait on each other. Within one instance, the holders of one
 stripe also wait in a queue of their own, so they never poll for a lock their
 own instance holds.
 
+**A write that meets another instance's prefix delete.** Within one instance a
+buffered write holds its key's queue from its first step, so a prefix delete
+waits for it. Between two instances only the stripe is shared, and a write takes
+it after its body is in a temp. A `deletePrefix` of the other instance whose
+prefix covers the key's folder and that runs while the body fills removes the
+temp with the folder, on POSIX; the write then fails with `WriteError` and stores nothing. A streamed write
+can fail so within one instance too. On Windows the open temp refuses the delete,
+and the write commits after it.
+
 **Key locks.** `capabilities.keyLocks` takes a hold on one key in one of two
 spaces, `change` and `pins` (`lib/src/contract/key_locks.dart`). A hold is a lock
 file of the reserved folder, `.cellar/locks/c0` to `cf` for the change space
@@ -1048,7 +1058,13 @@ the leftover it asked about. No write fails
 because a filesystem has no locks; instances on such a filesystem are not coordinated with
 each other. `Cellar(name:)` passes its own `onNotice` to every backend it
 builds; a backend given to `Cellar.withBackends` keeps the one it was built
-with. The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
+with. A network filesystem may also give locks of another
+kind than `flock`'s. Linux emulates it over CIFS with byte-range locks on the
+whole file, and there "any IO on a locked file will always fail with EACCES when
+done from a separate file descriptor" (flock(2)): the commit counter is locked
+and then read through a descriptor of its own, so a commit is expected to fail
+on such a mount. Cellar is not tested on a network filesystem.
+The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
 workers of one origin through Web Locks (**Two tabs on one store**), and a page
 without them coordinates one instance only.
 
