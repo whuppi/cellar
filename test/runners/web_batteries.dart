@@ -125,6 +125,7 @@ import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_helpers.dart';
 import '../platform/web/indexed_db_key_locks_battery.dart';
+import '../platform/web/indexed_db_metadata_rewrite_battery.dart';
 import '../platform/web/indexed_db_migrations_battery.dart';
 import '../platform/web/indexed_db_old_page_battery.dart';
 import '../platform/web/indexed_db_old_tab_battery.dart';
@@ -342,6 +343,15 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runMoveRewritingBattery(
+    'IndexedDbBackend',
+    () =>
+        IndexedDbBackend(databaseName: 'cellar_move_rewriting_${dbCounter++}'),
+  );
+  runCellarNamesStampBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_names_stamp_${dbCounter++}'),
+  );
   runHeaderReadBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_header_reads_${dbCounter++}'),
@@ -727,6 +737,7 @@ void runWebBatteries() {
   runIndexedDbNoValueBattery();
   runIndexedDbVolumeKeyPathBattery();
   runIndexedDbConditionsBattery();
+  runIndexedDbMetadataRewriteBattery();
   runIndexedDbTwoInstancesBattery();
   runIndexedDbOtherWritersBattery();
   runIndexedDbStorageBattery();
