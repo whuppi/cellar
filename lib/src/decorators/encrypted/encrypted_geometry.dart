@@ -76,7 +76,10 @@ NamedGeometrySize namedEncryptedGeometrySize({
   required int macSize,
 }) {
   final original = int.tryParse(metadata[metaOriginalSize] ?? '');
-  if (original != null) return NamedGeometrySize.value(original);
+  // No write names a size below 0, so such a value is damage and names none.
+  if (original != null && original >= 0) {
+    return NamedGeometrySize.value(original);
+  }
   final chunkSize = int.tryParse(metadata[metaEncryptionChunkSize] ?? '');
   if (chunkSize == null || chunkSize <= 0) {
     return const NamedGeometrySize.none();

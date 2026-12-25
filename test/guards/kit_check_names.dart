@@ -31,7 +31,11 @@ List<String> kitCheckNames() {
   add('IdentityConformance', IdentityConformance(create: _noBackend).checks);
   add(
     'ObjectEncryptorConformance',
-    const ObjectEncryptorConformance(create: _noBackend, key: 'key').checks,
+    const ObjectEncryptorConformance(
+      create: _noBackend,
+      encryptionKey: 'one',
+      otherEncryptionKey: 'two',
+    ).checks,
   );
   return lines;
 }

@@ -204,6 +204,20 @@ Future<Uint8List> decryptChunk(
 }
 ```
 
+**What each chunk must authenticate.** 1.0.0 did not say what the MAC of a chunk covers. Now the interface does: the chunk's bytes, its place, whether it is the last one, the encryption key, and the whole header. `parseHeader` can return the whole header as `nonce`; cellar gives those bytes to `decryptChunk` unchanged. Each encryption also draws a new random nonce, and a chunk that is refused throws `ChunkVerificationError`. `ObjectEncryptorConformance` checks all of it.
+
+An encryptor that does not mark the last chunk cannot find every cut. A person can cut an object and write the smaller size into its header, and then the two agree. That is why the interface asks for the mark, and why the check fails without it.
+
+If the format of your 1.0.0 encryptor does not do this, give the new format other first bytes in its header, with the same `headerSize`:
+
+- `isEncrypted` and `parseHeader` accept both formats.
+- `encryptBytes` and `encryptStream` write only the new one.
+- `decryptChunk` looks at the `nonce` it gets, which is the header, and checks the chunk by the rules of that format.
+
+Your old objects stay readable. The check looks only at what your encryptor writes now.
+
+A header also names a chunk size of at most `ObjectEncryptor.maxChunkSize`, 64 MiB. cellar never asked your encryptor for more than 256 KiB, so this concerns you only if your encryptor uses a larger size of its own. A write with a larger chunk throws a `WriteError`, and a read throws a `CorruptedObjectError`. Read such objects with 1.0.0 and write them with a smaller chunk size before you update.
+
 **`ObjectEncryptor.parseHeader`** — It returns an `EncryptionHeader` instead of the record that 1.0.0's `parseHeader` returned. The record had five named fields, `chunkSize`, `originalSize`, `nonce`, `headerSize` and `chunkCount`, and `EncryptionHeader` has the same five. An encryptor of your own that declares the record as its return type no longer compiles: change the return type to `EncryptionHeader`, and keep the values. Code that only calls `parseHeader` and reads its fields needs no change.
 
 Bytes that are no header of your encryptor must now throw an `InvalidHeaderError`. 1.0.0 named no error type, so an encryptor could throw any. The compiler does not point at this:
@@ -264,12 +278,13 @@ EncryptionHeader parseHeader(Uint8List headerBytes) {
 ```dart after:encryptorConformance
 final report = await ObjectEncryptorConformance(
   create: () => myEncryptor,
-  key: 'an encryption key that your encryptor takes',
+  encryptionKey: 'an encryption key that your encryptor takes',
+  otherEncryptionKey: 'another one',
 ).run();
 if (!report.passed) throw StateError(report.toString());
 ```
 
-The check also asks that `headerSize` and `chunkMacSize` are greater than 0. With a size of 0, cellar throws an `ArgumentError` when it opens.
+The check also asks that `headerSize` and `chunkMacSize` are greater than 0, and that every header has the size `headerSize`. A write whose header has another size throws a `WriteError`. With a size of 0, cellar throws an `ArgumentError` when it opens.
 
 Empty objects that 1.0.0 stored stay readable. That is true for a header alone, and also for a header with one final chunk, which 1.0.0 stored but could not read.
 

@@ -3440,8 +3440,8 @@ Chrome 86, Firefox 111 or Safari 26, which is why the fallback exists. The
 sizes above are Chrome's; the suite runs both paths in every browser. Held by
 `test/platform/web/indexed_db_blob_battery.dart`.
 
-The plaintext of an encrypted object never goes into its bucket. `Cellar` gives
-each encrypted bucket on native a store of its own for it,
+The plaintext of an encrypted object never goes among its bucket's objects.
+`Cellar(name:, roots:)` gives each encrypted bucket on native a store of its own for it,
 `.cellar-plaintext/<bucket>/` under the cache root of `Cellar(name:, roots:)`
 (`<cache>/<name>/`), or under the `plaintextMaterializer` of an
 `EncryptedBackend` in `Cellar.withBackends`: a `FileSystemBackend` that asks the
@@ -3455,8 +3455,12 @@ later version of the object gets a handle of its own, and the fill checks the
 etag after it reads, so a write that landed in between starts the materialize
 again. Two instances on one folder each decrypt their own copy. Where an engine
 builds the encryption layer itself (`Cellar.withBackends`), the caller gives it
-a `plaintextMaterializer` of their own; without one, the layer hands its
-plaintext to the inner backend's `materializeStream`. The layer's own hidden
+a `plaintextMaterializer` of their own. Without one, the layer hands its
+plaintext to the inner backend's `materializeStream`: the decrypted file is then
+in the bucket's own handles folder (`.cellar/handles/`), so a backup of the
+bucket's folder can hold it. After a crash, a decrypted file stays until the
+store it is in is opened again. A shared handle is given only to a caller for
+whom the resolver answers an encryption key. The layer's own hidden
 mark (`.cellar-state-encrypted`, `lib/src/rules/key_validation.dart`) is left
 out of listings, stored totals and reports. A version 1.0.0 leftover in the
 bucket, a decrypted temp under the reserved marker with the source
