@@ -77,7 +77,7 @@ Future<void> clearStore(StorageBackend backend) async {
 // in decorators (EncryptedBackend, PartStoreBackend) or in the caller.
 // If you're tempted to add behavior here, it almost always belongs in
 // a new decorator instead.
-class StorageScope {
+final class StorageScope {
   /// Create a scoped view over [backend].
   ///
   /// [keyPrefix] is an optional tenant prefix prepended to every key.
@@ -119,16 +119,7 @@ class StorageScope {
     if (options.agedFrom != null) return options;
     final stamp = _writeStamp?.call();
     if (stamp == null) return options;
-    return WriteOptions(
-      encrypt: options.encrypt,
-      encryptionKey: options.encryptionKey,
-      contentType: options.contentType,
-      metadata: options.metadata,
-      onProgress: options.onProgress,
-      ifAbsent: options.ifAbsent,
-      ifMatch: options.ifMatch,
-      agedFrom: stamp,
-    );
+    return options.copyWith(agedFrom: stamp);
   }
 
   /// The bucket's name when the cellar placed it under its cache root, where
@@ -198,6 +189,7 @@ class StorageScope {
   }
 
   /// The bytes of the bucket's record, or null when there is none.
+  @internal
   Future<Uint8List?> readState() async {
     try {
       return await _forCaller(() => _backend.read(backendKey(stateKey)));
@@ -208,6 +200,7 @@ class StorageScope {
 
   /// Replaces the bucket's record with [bytes], unencrypted: it holds no
   /// object's bytes and no key.
+  @internal
   Future<void> writeState(Uint8List bytes) => _forCaller(
     () => _backend.write(
       backendKey(stateKey),
@@ -581,7 +574,10 @@ class StorageScope {
   /// costs no copy of its bytes, and the object keeps the time it was written.
   /// Any other backend copies, then deletes the source, and a crash between
   /// the two steps leaves both: the copy's time is then its own. Either way a
-  /// move keeps the object's age stamp.
+  /// move keeps the object's age stamp. A write of the source that lands
+  /// during the move stays at the source, the older content is at the
+  /// destination, and the call ends there with `PreconditionFailedError`
+  /// naming that key.
   ///
   /// A move onto the same key does nothing to the object: it stays as it
   /// is, and a missing object still throws `ObjectNotFoundError`.
@@ -604,7 +600,8 @@ class StorageScope {
       await _forCaller(() => mover.move(source, dest));
       return;
     }
-    final carried = (await _forCaller(() => _backend.head(source)))?.agedFrom;
+    final sourceInfo = await _forCaller(() => _backend.head(source));
+    final carried = sourceInfo?.agedFrom;
     await _forCaller(() => _backend.copy(source, dest));
     final stamper = _backend.capabilities.ageStamps;
     if (carried != null && stamper != null) {
@@ -619,7 +616,7 @@ class StorageScope {
         }
       }
     }
-    await _forCaller(() => _backend.delete(source));
+    await _forCaller(() => _backend.delete(source, ifMatch: sourceInfo?.etag));
   }
 
   /// Copy into another scope — the backends must share a
