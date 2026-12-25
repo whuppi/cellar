@@ -157,6 +157,15 @@ void runCellarNamesStampBattery(
       expect(await backend.exists('none'), isFalse);
     }, timeout: t(20));
 
+    test('a key that holds nothing is an ObjectNotFoundError without an '
+        'etag', () async {
+      await expectLater(
+        stamper().stampCellarNames('none', _resealed('two')),
+        throwsA(isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'none')),
+      );
+      expect(await backend.exists('none'), isFalse);
+    }, timeout: t(20));
+
     test("a caller's metadata change afterwards carries the rewritten name and "
         'takes a new etag', () async {
       await stamper().stampCellarNames('k', _resealed('two'));
