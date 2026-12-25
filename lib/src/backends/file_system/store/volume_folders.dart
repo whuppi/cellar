@@ -138,7 +138,14 @@ final class VolumeFolders {
     Future<T> Function(MayChange change, MayChange otherChange) body,
   ) async {
     if (identical(other, this) || await _isSameFolder(other)) {
-      return _underVolumeLock((change) => body(change, change));
+      return _underVolumeLock((change) async {
+        // One lock file for both spellings: the other spelling's paths go
+        // through its own checked disk, issued under this lock.
+        final otherChange = identical(other, this)
+            ? change
+            : await other._gate.underSameLocks();
+        return body(change, otherChange);
+      });
     }
     if (_context.baseDir.compareTo(other._context.baseDir) < 0) {
       return _underVolumeLock(

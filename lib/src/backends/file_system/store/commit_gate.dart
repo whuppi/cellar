@@ -216,6 +216,17 @@ final class CommitGate {
     }
   }
 
+  /// The proof of this store for a body that already holds the lock files of
+  /// the same folder under another spelling. The lock files are one, so the
+  /// proof is this store's own checked disk, issued under those stripes: the
+  /// epoch and the mark are read again, as [changing] reads them before its
+  /// body. Called only by a body of the holder's [changing].
+  Future<MayChange> underSameLocks() async {
+    await _readMarkNow();
+    _checkMark();
+    return MayChange._(ChangingOs(_context.os));
+  }
+
   /// Runs [body] as [changing] does, for background work: when the store may
   /// not be changed by this build, answers null in silence.
   Future<T?> changingOrNull<T>(
