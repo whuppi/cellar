@@ -1609,6 +1609,35 @@ void runEncryptedBattery() {
         expect(await counting.exists('dst'), isFalse);
       });
 
+      test('a write that another writer makes on the source, replaced by a '
+          'plain object as the move starts, is never deleted', () async {
+        final replaced = Uint8List.fromList([1, 2, 3]);
+        final newer = Uint8List.fromList([4, 5, 6]);
+        await seeded(const FixedKeyResolver('test-key'));
+        // The store as another process changes it, outside this layer: a plain
+        // object lands after the move read the source's record, and a newer one
+        // right after the copy.
+        final store = _CopyThen(counting, () => counting.write('src', newer));
+        final backend = EncryptedBackend(
+          inner: store,
+          encryptor: FakeEncryptor(),
+          keyResolver: _ResolveThen(const {
+            'src': 'test-key',
+            'dst': 'other-key',
+          }, () => counting.write('src', replaced)),
+        );
+
+        await expectLater(
+          backend.capabilities.mover!.move('src', 'dst'),
+          throwsA(
+            isA<PreconditionFailedError>().having((e) => e.key, 'key', 'src'),
+          ),
+        );
+
+        expect(await counting.read('src'), newer);
+        expect(await counting.read('dst'), replaced);
+      });
+
       // A write of the source asked for while the move runs waits for it:
       // the destination holds the object the move started on, and the source
       // the object the write made, whichever branch the move took.
@@ -1976,6 +2005,43 @@ class CountingMemory extends InMemoryBackend {
     }
     return super.delete(key, ifMatch: ifMatch);
   }
+}
+
+/// A store that runs [_after] once, right after its first copy.
+final class _CopyThen extends ForwardingBackend {
+  _CopyThen(super.inner, this._after);
+
+  Future<void> Function()? _after;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) async {
+    await super.copy(sourceKey, destKey);
+    final after = _after;
+    _after = null;
+    await after?.call();
+  }
+}
+
+/// A resolver over a map that runs [_before] once, before its first answer.
+class _ResolveThen implements EncryptionKeyResolver {
+  _ResolveThen(this._keys, this._before);
+
+  final Map<String, Object> _keys;
+  Future<void> Function()? _before;
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async {
+    final before = _before;
+    _before = null;
+    await before?.call();
+    return _keys[storageKey];
+  }
+
+  @override
+  void clearCache() {}
 }
 
 /// A resolver that never produces a key — models a locked profile or a mapping

@@ -158,8 +158,9 @@ final class EncryptedWrites {
     await _queue.run(destKey, () => _copy(sourceKey, destKey));
   }
 
-  /// [copy], for a caller that holds [destKey]. Answers the etag of the source
-  /// it copied, or null when the copy was the inner backend's own.
+  /// [copy], for a caller that holds [destKey]. Answers the etag the
+  /// source had before it was copied, or null on a backend that keeps none: a
+  /// move deletes the source only while it still has it.
   Future<String?> _copy(String sourceKey, String destKey) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
@@ -167,7 +168,7 @@ final class EncryptedWrites {
     if (!_seen.isEncrypted(info)) {
       // Not encrypted — simple copy
       await _inner.copy(sourceKey, destKey);
-      return null;
+      return info.etag;
     }
 
     // Encrypted — re-encrypt with the destination key
