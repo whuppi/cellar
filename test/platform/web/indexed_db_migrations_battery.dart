@@ -2697,7 +2697,8 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
 
     const passedBy =
-        '1 were being read and stay in the older layout until a later open';
+        '1 were held by a read or by another tab and are left to it or to a '
+        'later open';
 
     /// Opens a store of [keys] with a read of `k` that holds its object until
     /// the drain has ended, then answers the notices of that open. The read
@@ -2753,7 +2754,7 @@ void runIndexedDbMigrationsBattery() {
       return notices;
     }
 
-    test('an object that a reader holds is counted as being read', () async {
+    test('an object that a reader holds is counted as held', () async {
       final notices = await readThrough('three', ['a', 'k', 'z']);
       expect(notices.single, endsWith('2 were moved; $passedBy'));
     }, timeout: t(30));
@@ -2764,6 +2765,76 @@ void runIndexedDbMigrationsBattery() {
       expect(notices.single, endsWith(passedBy));
       expect(notices.single, isNot(contains('were moved')));
     }, timeout: t(30));
+
+    test('an object that another tab is moving is counted as held, and that '
+        'tab moves it', () async {
+      final name = _name('p22_passed_tab');
+      await makeOldStore(name);
+      for (final key in ['a', 'k']) {
+        await _plantChunked(name, key, _bytesOf('old bytes of $key'));
+      }
+      final moving = Completer<void>();
+      final leave = Completer<void>();
+      debugBeforeOldMoveCommit = (key) async {
+        if (key != 'a' || moving.isCompleted) return;
+        moving.complete();
+        await leave.future;
+      };
+      final notices = <String>[];
+      final one = IndexedDbBackend(databaseName: name);
+      final two = IndexedDbBackend(databaseName: name, onNotice: notices.add);
+      try {
+        expect(await one.exists('__probe__'), isFalse);
+        await moving.future.boundedStep(_bound, 'the first tab moves a');
+        expect(await two.exists('__probe__'), isFalse);
+        await indexedDbBackendSettled(two);
+        expect(notices.single, endsWith('1 were moved; $passedBy'));
+        leave.complete();
+        await waitForOldStoreDrained(name, one);
+        expect(await two.read('a'), _bytesOf('old bytes of a'));
+      } finally {
+        if (!leave.isCompleted) leave.complete();
+        await two.dispose();
+        await one.dispose();
+      }
+    }, timeout: t(30));
+
+    test('two tabs opened together with nobody reading: no notice says that an '
+        'object is being read or stays, and none is left', () async {
+      for (var run = 0; run < 10; run++) {
+        final name = _name('p22_passed_together');
+        await makeOldStore(name);
+        for (final key in ['a', 'b', 'c', 'd']) {
+          await _plantChunked(name, key, _bytesOf('old bytes of $key'));
+        }
+        final notices = <String>[];
+        final tabs = [
+          for (var i = 0; i < 2; i++)
+            IndexedDbBackend(databaseName: name, onNotice: notices.add),
+        ];
+        try {
+          await Future.wait([for (final tab in tabs) tab.exists('__probe__')]);
+          await waitForOldStoreDrained(name, tabs.first, tabs.last);
+          for (final notice in notices) {
+            expect(notice, isNot(contains('being read')));
+            expect(notice, isNot(contains('stay')));
+            if (notice.contains('held by')) {
+              expect(
+                notice,
+                endsWith(
+                  ' were held by a read or by another tab and are left to it '
+                  'or to a later open',
+                ),
+              );
+            }
+          }
+        } finally {
+          for (final tab in tabs) {
+            await tab.dispose();
+          }
+        }
+      }
+    }, timeout: t(60));
 
     test('with nothing passed by, the notice says what moved and no '
         'more', () async {

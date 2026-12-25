@@ -94,7 +94,9 @@ final class OldObjectsEngine {
   /// Objects the drain gave up on and so left old, counted in the notice.
   int _unmoved = 0;
 
-  /// The keys of the objects the drain passed by because a reader held them.
+  /// The keys of the objects the drain passed by because another held their
+  /// lease: a read, or the drain of another tab, which moves them itself. A
+  /// refused lease does not say which.
   final Set<String> _passed = {};
   final Set<String> _noticedUnknown = {};
 
@@ -593,8 +595,8 @@ final class OldObjectsEngine {
 
   /// Moves the object at [key], or leaves it old and counts it: one object that
   /// cannot be moved does not stop the drain, and it is never left in silence.
-  /// An object that a reader holds is passed by for this open and counted apart,
-  /// as being read.
+  /// An object whose lease another holds is passed by for this open and counted
+  /// apart, as held.
   Future<void> _moveOrSkip(String key, void Function() noRoom) async {
     try {
       final answer = await moveNow(key);
@@ -651,8 +653,8 @@ final class OldObjectsEngine {
       _draining = false;
       if (_moved > 0 || _unmoved > 0 || _passed.isNotEmpty) {
         final passed =
-            '${_passed.length} were being read and stay in the older layout '
-            'until a later open';
+            '${_passed.length} were held by a read or by another tab and are '
+            'left to it or to a later open';
         final tail = _unmoved > 0 ? '; $_unmoved could not be moved' : '';
         _host.notice(
           _moved == 0 && _unmoved == 0
