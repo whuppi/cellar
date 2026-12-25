@@ -7,7 +7,7 @@ import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 /// optional [keyResolver] (resolves per-key encryption keys; required
 /// for any backend that needs key lookups). [encryptByDefault] is the
 /// fallback policy when a write's `encrypt:` parameter is null.
-class CellarEncryption {
+final class CellarEncryption {
   /// Bundle the BYO-crypto pieces; [encryptByDefault] sets the policy
   /// for writes that don't pass an explicit `encrypt:` option.
   const CellarEncryption({

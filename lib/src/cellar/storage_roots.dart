@@ -17,7 +17,7 @@
 /// only decides how to store under it. Code that finds a folder does not
 /// belong in this package; `docs/ARCHITECTURE.md`, "How and where", has
 /// the rule.
-class StorageRoots {
+final class StorageRoots {
   /// The folders, as absolute paths without trailing slashes.
   const StorageRoots({
     required this.persistent,
