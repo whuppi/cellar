@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
 import 'kill_store_check.dart';
@@ -165,19 +166,32 @@ Future<void> forEveryThrowPoint({
 /// as a file in a format the backend no longer writes. [now] is the disk's
 /// clock, for a test that needs two files to carry the same modification
 /// time.
+///
+/// [level] is the durability the backend runs at; null is the backend's own
+/// default, and runs the durable disk model, as every battery did before the
+/// per-level runs. Under `relaxed` the disk runs its barrier model
+/// ([FlushModel.barrier]), and under `strict` its durable one.
 Future<void> forEveryCrashState({
   bool checksum = false,
+  Durability? level,
   required Future<void> Function(FileSystemBackend backend) arrange,
   Future<void> Function(VolatileFileSystem disk)? arrangeOnDisk,
   DateTime Function()? now,
   required Future<void> Function(FileSystemBackend backend) act,
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
 }) async {
-  final probe = VolatileFileSystem(now: now);
+  VolatileFileSystem newDisk() => VolatileFileSystem(
+    now: now,
+    flushModel: level == Durability.relaxed
+        ? FlushModel.barrier
+        : FlushModel.durable,
+  );
+  final probe = newDisk();
   final probed = fileSystemBackendWithSeams(
     _root,
     os: probe,
     checksum: checksum,
+    durability: level ?? Durability.relaxed,
   );
   await arrange(probed);
   await arrangeOnDisk?.call(probe);
@@ -196,11 +210,12 @@ Future<void> forEveryCrashState({
   }
 
   for (var kill = 1; kill <= points; kill++) {
-    final disk = VolatileFileSystem(now: now);
+    final disk = newDisk();
     final backend = fileSystemBackendWithSeams(
       _root,
       os: disk,
       checksum: checksum,
+      durability: level ?? Durability.relaxed,
     );
     await arrange(backend);
     await arrangeOnDisk?.call(disk);

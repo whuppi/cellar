@@ -1,0 +1,228 @@
+// vm-only: runs on VolatileFileSystem, whose port file imports dart:io.
+import 'dart:io' show FileSystemException;
+import 'dart:typed_data';
+
+import 'package:cellar/src/contract/durability.dart';
+import 'package:test/test.dart';
+
+import 'volatile_file_system.dart';
+
+/// Eight bytes, so that its zero-filled state has the same length.
+final Uint8List _body = Uint8List.fromList('new body'.codeUnits);
+final Uint8List _zeros = Uint8List(8);
+
+bool _same(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// What [path] holds in each crash state of [disk]; null where the name is
+/// absent.
+Future<List<Uint8List?>> _heldInStates(
+  VolatileFileSystem disk,
+  String path,
+) async {
+  final held = <Uint8List?>[];
+  for (final state in disk.crashStates()) {
+    held.add(await state.fileExists(path) ? await state.readFile(path) : null);
+  }
+  return held;
+}
+
+/// A disk with the folder `/d`, settled so that only the test's own writes
+/// are pending.
+Future<VolatileFileSystem> _folderDisk(FlushModel model) async {
+  final disk = VolatileFileSystem(flushModel: model);
+  await disk.createFolder('/d');
+  disk.settle();
+  return disk;
+}
+
+void registerVolatileFileSystemBattery() {
+  for (final model in FlushModel.values) {
+    group('the ${model.name} model', () {
+      test(
+        'an unflushed write can be zero-filled: the new size, zero bytes',
+        () async {
+          final disk = await _folderDisk(model);
+          await disk.writeFile('/d/a', _body);
+          final held = await _heldInStates(disk, '/d/a');
+          expect(held.any((h) => h != null && _same(h, _zeros)), isTrue);
+        },
+      );
+
+      test('a rename of an unflushed temp can be zero-filled', () async {
+        final disk = await _folderDisk(model);
+        await disk.writeFile('/d/t', _body);
+        await disk.renameOver('/d/t', '/d/a');
+        final held = await _heldInStates(disk, '/d/a');
+        expect(held.any((h) => h != null && _same(h, _zeros)), isTrue);
+      });
+
+      test(
+        'a rename after a flush of its temp keeps the bytes whole',
+        () async {
+          final disk = await _folderDisk(model);
+          await disk.writeFile('/d/t', _body);
+          await disk.flush(
+            files: const ['/d/t'],
+            folders: const [],
+            level: Durability.relaxed,
+          );
+          await disk.renameOver('/d/t', '/d/a');
+          await disk.flush(
+            files: const [],
+            folders: const ['/d'],
+            level: Durability.relaxed,
+          );
+          final held = (await _heldInStates(
+            disk,
+            '/d/a',
+          )).whereType<Uint8List>().toList();
+          expect(held, isNotEmpty);
+          expect(
+            held.every((h) => _same(h, _body)),
+            isTrue,
+            reason:
+                'a crash state holds bytes that are not the whole new object',
+          );
+        },
+      );
+
+      test(
+        'a folder flush makes the name durable only under the durable model',
+        () async {
+          final disk = await _folderDisk(model);
+          await disk.writeFile('/d/a', _body);
+          await disk.flush(
+            files: const [],
+            folders: const ['/d'],
+            level: Durability.relaxed,
+          );
+          final held = await _heldInStates(disk, '/d/a');
+          expect(held.any((h) => h == null), model == FlushModel.barrier);
+        },
+      );
+    });
+  }
+
+  group('the barrier model', () {
+    test('a flush makes no byte durable: a state keeps the name and loses the bytes', () async {
+      final disk = await _folderDisk(FlushModel.barrier);
+      await disk.writeFile('/d/a', _body);
+      await disk.flushFile('/d/a');
+      final held = await _heldInStates(disk, '/d/a');
+      expect(held.any((h) => h != null && h.isEmpty), isTrue);
+      expect(held.any((h) => h != null && _same(h, _body)), isTrue);
+      expect(held.any((h) => h != null && _same(h, _zeros)), isFalse);
+    });
+
+    test(
+      'a flushed file is never zero-filled, even when its name is kept',
+      () async {
+        final disk = await _folderDisk(FlushModel.barrier);
+        await disk.writeFile('/d/a', _body);
+        await disk.flushFile('/d/a');
+        await disk.flush(
+          files: const [],
+          folders: const ['/d'],
+          level: Durability.relaxed,
+        );
+        final held = await _heldInStates(disk, '/d/a');
+        expect(held.any((h) => h != null && _same(h, _zeros)), isFalse);
+      },
+    );
+
+    test('a barrier flush that a fault fails is dropped: the next flush does nothing', () async {
+      final disk = await _folderDisk(FlushModel.barrier);
+      await disk.writeFile('/d/t', _body);
+      disk.throwAt(1, FileSystemException('Input/output error', '/d/t'));
+      await expectLater(
+        disk.flushFile('/d/t'),
+        throwsA(isA<FileSystemException>()),
+      );
+      await disk.flushFile('/d/t');
+      await disk.renameOver('/d/t', '/d/a');
+      await disk.flush(
+        files: const [],
+        folders: const ['/d'],
+        level: Durability.relaxed,
+      );
+      final held = await _heldInStates(disk, '/d/a');
+      expect(held.any((h) => h != null && _same(h, _zeros)), isTrue);
+    });
+  });
+
+  for (final model in FlushModel.values) {
+    group('a commit over an older object under the ${model.name} model', () {
+      test(
+        'that flushes its temp keeps the old or the new object whole',
+        () async {
+          final disk = await _overOld(model, flushTemp: true);
+          await _expectWhole(disk, '/d/a');
+        },
+      );
+
+      test('that skips the flush of its temp is caught by the check', () async {
+        final disk = await _overOld(model, flushTemp: false);
+        await expectLater(
+          _expectWhole(disk, '/d/a'),
+          throwsA(isA<TestFailure>()),
+        );
+      });
+    });
+  }
+}
+
+final Uint8List _old = Uint8List.fromList(
+  'old body, longer than the new'.codeUnits,
+);
+
+/// The test-only commit: `/d/a` holds the old object, then the new one is
+/// written to a temp, optionally flushed, renamed over the key, and the folder
+/// is flushed. The port's own commit is not run here.
+Future<VolatileFileSystem> _overOld(
+  FlushModel model, {
+  required bool flushTemp,
+}) async {
+  final disk = await _folderDisk(model);
+  await disk.writeFile('/d/a', _old);
+  disk.settle();
+  await disk.writeFile('/d/t', _body);
+  if (flushTemp) {
+    await disk.flush(
+      files: const ['/d/t'],
+      folders: const [],
+      level: Durability.relaxed,
+    );
+  }
+  await disk.renameOver('/d/t', '/d/a');
+  await disk.flush(
+    files: const [],
+    folders: const ['/d'],
+    level: Durability.relaxed,
+  );
+  return disk;
+}
+
+/// Every crash state holds the old object or the new one, whole: the head
+/// answers its size and the read answers its bytes.
+Future<void> _expectWhole(VolatileFileSystem disk, String path) async {
+  for (final state in disk.crashStates()) {
+    if (!await state.fileExists(path)) continue;
+    final size = (await state.statFile(path))!.size;
+    final body = await state.readFile(path);
+    final whole = _same(body, _old) || _same(body, _body);
+    expect(
+      whole,
+      isTrue,
+      reason:
+          'a crash state answers head size $size and read ${body.length} bytes '
+          '"${String.fromCharCodes(body).replaceAll('\u0000', '0')}", neither '
+          'the old object nor the new one',
+    );
+  }
+}
