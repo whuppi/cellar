@@ -81,8 +81,14 @@ final class ObjectTransfers {
     }
   }
 
-  /// What `FileSystemBackend.move` does.
-  Future<void> move(String sourceKey, String destKey) async {
+  /// What `FileSystemBackend.move` does, and
+  /// `FileSystemBackend.moveRewritingMetadata`: the destination's record holds
+  /// what [rewrite] answers for the source's metadata.
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
     _context.checkNotDisposed();
     final source = _paths.file(sourceKey);
     final dest = _paths.file(destKey);
@@ -103,6 +109,9 @@ final class ObjectTransfers {
                 return (sourceFacts, read.entry, read.carried);
               },
             );
+            // Before the first change: a rewrite that throws leaves the disk as
+            // it was.
+            final metadata = rewrite(entry.metadata);
             await _opening.ensureFormatMark(held: change);
             if (await _commits.createFolderOf(dest, held: change)) {
               _opening.forget();
@@ -118,7 +127,7 @@ final class ObjectTransfers {
               moved: true,
               temps: [],
               contentType: entry.contentType,
-              metadata: entry.metadata,
+              metadata: metadata,
               reportChanges: true,
               agedFrom: entry.agedFrom,
               incomingCarried: sourceCarried,

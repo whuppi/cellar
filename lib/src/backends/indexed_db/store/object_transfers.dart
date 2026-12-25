@@ -35,6 +35,11 @@ Future<void> Function()? debugBeforeCopyBody;
 @visibleForTesting
 Future<void> Function()? debugBeforeCopyLease;
 
+/// Test hook: awaited by a move after it has read both keys' rows and before
+/// its transaction. Null outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeMoveCommit;
+
 /// Copies and moves an object.
 final class ObjectTransfers {
   /// Made once by the backend, after the parts it works with.
@@ -318,15 +323,20 @@ final class ObjectTransfers {
     }
   }
 
-  /// Commits the move of [source] to [destKey] and answers the record it
+  /// Commits the move of [sourceKey] to [destKey] and answers the record it
   /// replaced there, with the size the transaction saw at [destKey].
+  ///
+  /// The destination's row is made from the source's row as this transaction
+  /// reads it, never from an earlier read: a stamp keeps the etag, so another
+  /// tab's stamp since then does not show in [expectedEtag].
   Future<({ParsedRecord? replaced, int before})> _commitMovedRecord({
     required String sourceKey,
     required String destKey,
     required String token,
-    required ParsedRecord source,
+    required int partCount,
     required String expectedEtag,
     required int noted,
+    required Map<String, String> Function(Map<String, String> metadata) rewrite,
   }) async {
     ParsedRecord? replaced;
     var before = 0;
@@ -341,7 +351,7 @@ final class ObjectTransfers {
         if (rung != null) ...rung.spaces,
       ],
       destKey,
-      (tx) => _host.partsKept(tx, destKey, token, source.partCount, noted, () {
+      (tx) => _host.partsKept(tx, destKey, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);
         tx.read(objects.get(sourceKey.toJS), (sourceRaw) {
           final srcNow = sourceRaw == null
@@ -357,6 +367,7 @@ final class ObjectTransfers {
             );
             return;
           }
+          final metadata = _rows.rewritten(srcNow, rewrite);
           tx.read(objects.get(destKey.toJS), (destRaw) {
             final dest = destRaw == null ? null : _rows.parse(destKey, destRaw);
             void place() {
@@ -364,17 +375,17 @@ final class ObjectTransfers {
               tx.put(
                 indexedDbObjectsStore,
                 _rows.build(
-                  size: source.size,
+                  size: srcNow.size,
                   rev: newRev(),
-                  contentType: source.contentType,
-                  metadata: source.metadata,
-                  writtenAt: source.writtenAt,
-                  agedFrom: source.agedFrom,
+                  contentType: srcNow.contentType,
+                  metadata: metadata,
+                  writtenAt: srcNow.writtenAt,
+                  agedFrom: srcNow.agedFrom,
                   generation: token,
                   lease: token,
-                  partCount: source.partCount,
-                  crc32: source.crc32,
-                  carried: source.carried,
+                  partCount: srcNow.partCount,
+                  crc32: srcNow.crc32,
+                  carried: srcNow.carried,
                 ),
                 destKey.toJS,
               );
@@ -422,8 +433,19 @@ final class ObjectTransfers {
     return (replaced: replaced, before: before);
   }
 
-  /// What `IndexedDbStore.move` does.
-  Future<void> move(String sourceKey, String destKey) async {
+  /// What `IndexedDbStore.moveRewritingMetadata` does. [rewrite] runs inside
+  /// the transaction that moves the object, so it cannot wait for anything.
+  Future<void> move(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => thrownByRewrite(() => _move(sourceKey, destKey, rewrite));
+
+  Future<void> _move(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
     _connection.checkNotDisposed();
     await _older.ensure(destKey);
     if (sourceKey == destKey) {
@@ -481,6 +503,7 @@ final class ObjectTransfers {
               destNow?.size ??
               (rung == null ? 0 : (await rung.recordOf(destKey))?.size ?? 0);
           final sourceSize = sourceNow.size;
+          await debugBeforeMoveCommit?.call();
           _records.reports.changing(destKey, before: destBefore);
           _records.reports.changing(sourceKey, before: sourceSize);
           ParsedRecord? replaced;
@@ -489,9 +512,10 @@ final class ObjectTransfers {
               sourceKey: sourceKey,
               destKey: destKey,
               token: token,
-              source: sourceNow,
+              partCount: sourceNow.partCount,
               expectedEtag: v.record.etag,
               noted: noted,
+              rewrite: rewrite,
             );
             replaced = committed.replaced;
             _records.reports.changed(

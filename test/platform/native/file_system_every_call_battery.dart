@@ -366,6 +366,11 @@ final _operations = <_Operation>[
     (b) => b.replaceMetadata('k', metadata: {'a': '2'}),
   ),
   _Operation('mover: move', (b) => b.move('k', 'k2'), keys: {'k', 'k2'}),
+  _Operation(
+    'mover: moveRewritingMetadata',
+    (b) => b.moveRewritingMetadata('k', 'k2', (_) => {'a': '2'}),
+    keys: {'k', 'k2'},
+  ),
   _Operation('verifier: verify', (b) => b.verify('k')),
   _Operation('otherWriters: mark', (b) => b.mark(), keys: {''}),
   _Operation('otherWriters: settle', (b) => b.settle(), keys: {''}),
@@ -385,6 +390,13 @@ final _operations = <_Operation>[
     arrange: (b) async {
       _etag = (await b.head('k'))!.etag!;
     },
+  ),
+  _Operation(
+    'ageStamps: stampCellarNames',
+    (b) => b.stampCellarNames(
+      'k',
+      (metadata) => {...metadata, 'cellar.test': '1'},
+    ),
   ),
   _Operation('keyLocks: take and release', (b) async {
     final lock = await b.capabilities.keyLocks!.take(

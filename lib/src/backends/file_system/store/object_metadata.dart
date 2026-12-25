@@ -11,10 +11,12 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
+import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// Changes what is kept beside a body: its metadata and its age stamp.
 final class ObjectMetadata {
@@ -85,83 +87,137 @@ final class ObjectMetadata {
     String key, {
     required DateTime agedFrom,
     required String ifMatch,
+  }) => _restate(
+    key,
+    ifMatch: ifMatch,
+    durable: false,
+    change: (entry) => (metadata: entry.metadata, agedFrom: agedFrom.toUtc()),
+  );
+
+  /// What `FileSystemBackend.stampCellarNames` does.
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    required String? ifMatch,
+    required bool durable,
+  }) => _restate(
+    key,
+    ifMatch: ifMatch,
+    durable: durable,
+    change: (entry) {
+      final kept = withoutCellarNames(entry.metadata);
+      final metadata = rewrite(entry.metadata);
+      final answered = withoutCellarNames(metadata);
+      if (answered.length != kept.length ||
+          kept.entries.any((name) => answered[name.key] != name.value)) {
+        throw StateError(
+          'A stamp of cellar\'s own names changed another name of "$key"',
+        );
+      }
+      return (metadata: metadata, agedFrom: entry.agedFrom);
+    },
+  );
+
+  /// Writes the record of the object at [key] again with what [change] answers
+  /// for it, and keeps its rev, its body's identity and with them its etag.
+  /// What [change] throws leaves the record as it was.
+  ///
+  /// With [durable] the record is on the media when this returns, whatever the
+  /// bucket's level, except on a volume that has no full flush.
+  Future<void> _restate(
+    String key, {
+    required String? ifMatch,
+    required bool durable,
+    required ({Map<String, String> metadata, DateTime? agedFrom}) Function(
+      SidecarEntry entry,
+    )
+    change,
   }) async {
     _context.checkNotDisposed();
     final path = _paths.file(key);
+    Never absent() => throw ifMatch == null
+        ? ObjectNotFoundError(key)
+        : PreconditionFailedError(key, expected: ifMatch);
     await _gate.queue.run(
       path,
       () => _opening.writing(
         key,
-        () => _gate.changing(
-          [_gate.stripeOf(key)],
-          ifAbsent: () => throw PreconditionFailedError(key, expected: ifMatch),
-          (change) async {
-            final facts = await _opening.reading(
-              key,
-              () => _context.os.statFile(path),
-            );
-            if (facts == null) {
-              throw PreconditionFailedError(key, expected: ifMatch);
-            }
-            final seen = await _opening.reading(
-              key,
-              () => _pairs.readEntry(path, facts),
-            );
-            final entry = seen.entry;
-            final etag = _pairs.etagOf(facts, entry, seen.sidecarModified);
-            if (etag != ifMatch) {
-              throw PreconditionFailedError(
-                key,
-                expected: ifMatch,
-                actual: etag,
-              );
-            }
-            // A stamp would be a whole record that no longer says the old one
-            // is lost, and the layers above judge the object by that.
-            if (seen.damaged) return;
-            final sidecarPath = _paths.sidecarOf(path);
-            // An etag that is no rev of this body is made of the two files'
-            // times, so the sidecar keeps the time it had: the object has no
-            // rev, or its rev is of a body that was changed from outside.
-            final revNamesBody =
-                entry.rev != null &&
-                (entry.body?.matches(
-                      facts.size,
-                      facts.modified.microsecondsSinceEpoch,
-                    ) ??
-                    false);
-            final temps = <String>[];
-            try {
-              await _pairs.commitSidecar(
-                change,
-                sidecarPath,
-                Sidecar(
-                  current: SidecarEntry(
-                    contentType: entry.contentType,
-                    metadata: entry.metadata,
-                    body: entry.body,
-                    rev: entry.rev,
-                    agedFrom: agedFrom.toUtc(),
-                    carried: seen.carried,
-                  ),
+        () => _gate.changing([_gate.stripeOf(key)], ifAbsent: absent, (
+          held,
+        ) async {
+          final facts = await _opening.reading(
+            key,
+            () => _context.os.statFile(path),
+          );
+          if (facts == null) absent();
+          final seen = await _opening.reading(
+            key,
+            () => _pairs.readEntry(path, facts),
+          );
+          final entry = seen.entry;
+          final etag = _pairs.etagOf(facts, entry, seen.sidecarModified);
+          if (ifMatch != null && etag != ifMatch) {
+            throw PreconditionFailedError(key, expected: ifMatch, actual: etag);
+          }
+          // A stamp would be a whole record that no longer says the old one
+          // is lost, and the layers above judge the object by that.
+          if (seen.damaged) return;
+          final next = change(entry);
+          final sidecarPath = _paths.sidecarOf(path);
+          final folder = parentOf(sidecarPath);
+          final folders = durable ? _flusher.chainOf(folder) : [folder];
+          // An etag that is no rev of this body is made of the two files'
+          // times, so the sidecar keeps the time it had: the object has no
+          // rev, or its rev is of a body that was changed from outside.
+          final revNamesBody =
+              entry.rev != null &&
+              (entry.body?.matches(
+                    facts.size,
+                    facts.modified.microsecondsSinceEpoch,
+                  ) ??
+                  false);
+          final temps = <String>[];
+          try {
+            await _pairs.commitSidecar(
+              held,
+              sidecarPath,
+              Sidecar(
+                current: SidecarEntry(
+                  contentType: entry.contentType,
+                  metadata: next.metadata,
+                  body: entry.body,
+                  rev: entry.rev,
+                  agedFrom: next.agedFrom,
+                  carried: seen.carried,
                 ),
-                temps,
-                folders: [parentOf(sidecarPath)],
-                modified: revNamesBody
-                    ? null
-                    : DateTime.fromMicrosecondsSinceEpoch(
-                        seen.sidecarModified ?? 0,
-                        isUtc: true,
-                      ),
-              );
-            } catch (error, stack) {
-              await _pairs.removeTemps(change, temps);
-              Error.throwWithStackTrace(error, stack);
-            }
-          },
-        ),
+              ),
+              temps,
+              folders: folders,
+              modified: revNamesBody
+                  ? null
+                  : DateTime.fromMicrosecondsSinceEpoch(
+                      seen.sidecarModified ?? 0,
+                      isUtc: true,
+                    ),
+            );
+            if (durable) await _reachMedia(folders);
+          } catch (error, stack) {
+            await _pairs.removeTemps(held, temps);
+            Error.throwWithStackTrace(error, stack);
+          }
+        }),
       ),
     );
+  }
+
+  /// Puts a commit whose files and [folders] were flushed at the bucket's level
+  /// on the media. It is there already at `strict`, and where a flush puts what
+  /// it flushes on the disk. Where a flush only orders, one full flush carries
+  /// everything flushed on the device before it.
+  Future<void> _reachMedia(List<String> folders) async {
+    if (_context.durability == Durability.strict) return;
+    if (await _context.os.keepsOrder(_context.baseDir, then: null)) return;
+    await _flusher.foldersInFull(folders.toSet());
   }
 
   /// Commits a sidecar for the body at [path], which has [facts], giving it

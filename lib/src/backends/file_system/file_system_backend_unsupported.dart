@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
@@ -19,6 +20,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
+import 'package:meta/meta.dart';
 
 /// Web stub for the native-only filesystem backend — constructor throws.
 ///
@@ -32,11 +34,12 @@ final class FileSystemBackend
     implements
         StorageBackend,
         ObjectMaterializer,
-        ObjectMover,
+        MetadataRewritingMover,
         OtherWriters,
         ObjectVerifier,
         LeftoverSweeper,
         AgeStamper,
+        CellarNamesStamper,
         StoreClearer {
   /// Throws [UnsupportedError]: the filesystem requires `dart:io`.
   FileSystemBackend(
@@ -76,10 +79,29 @@ final class FileSystemBackend
 
   /// Throws [UnsupportedError] — see the io variant.
   @override
+  @internal
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => throw UnsupportedError('stub');
+
+  /// Throws [UnsupportedError] — see the io variant.
+  @override
   Future<void> stamp(
     String key, {
     required DateTime agedFrom,
     required String ifMatch,
+  }) => throw UnsupportedError('stub');
+
+  /// Throws [UnsupportedError] — see the io variant.
+  @override
+  @internal
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
   }) => throw UnsupportedError('stub');
 
   /// Mirrors the io variant's field — see it for semantics.

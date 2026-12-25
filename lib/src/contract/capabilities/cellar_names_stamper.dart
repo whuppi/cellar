@@ -7,6 +7,9 @@ abstract interface class CellarNamesStamper {
   /// Replaces the names that begin `cellar.` in the object's metadata with
   /// those [rewrite] answers. Throws [StateError] when [rewrite] changes any
   /// other name. With [ifMatch], only when the etag is that one.
+  ///
+  /// A key that holds no object throws `ObjectNotFoundError`, or
+  /// `PreconditionFailedError` when [ifMatch] is given.
   Future<void> stampCellarNames(
     String key,
     Map<String, String> Function(Map<String, String> metadata) rewrite, {

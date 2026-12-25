@@ -87,12 +87,15 @@ final class IdbTransactions {
   /// A write that [counts] reads the number of commits of the objects store
   /// first and puts it back raised by one, in the same transaction, so a
   /// change that commits is counted and one that does not is not.
+  ///
+  /// [durability] is this write's own, in place of the bucket's.
   Future<T> write<T>(
     List<String> stores,
     String key,
     T Function(WriteTx tx) body, {
     bool counts = true,
     bool marks = true,
+    Durability? durability,
     void Function()? onCommitted,
   }) => unlessSuperseded(
     () => _writeOnce(
@@ -101,6 +104,7 @@ final class IdbTransactions {
       body,
       counts: counts,
       marks: marks,
+      durability: durability ?? this.durability,
       onCommitted: onCommitted,
     ),
   );
@@ -111,6 +115,7 @@ final class IdbTransactions {
     T Function(WriteTx tx) body, {
     required bool counts,
     required bool marks,
+    required Durability durability,
     required void Function()? onCommitted,
   }) async {
     final leave = await _connection.mayChange(key);

@@ -41,6 +41,9 @@ const String metaEncryptionChunkSize = encryptionChunkSizeName;
 /// The encryption layer's seal entry on a sealed object.
 const String metaSeal = sealName;
 
+/// The most characters the value of [metaSeal] has when it holds no run table.
+const int metaSealLongestValue = 244;
+
 /// Whether [name] is one the encryption layer may add to an object.
 bool isEncryptionFamilyName(String name) =>
     name.startsWith(encryptionFamilyPrefix);

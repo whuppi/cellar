@@ -68,6 +68,9 @@ final Map<String, Future<void> Function(FileSystemBackend)> _operations = {
   'move': (b) => b.move('b', 'd'),
   'replaceMetadata': (b) => b.replaceMetadata('a', metadata: {'k': 'v'}),
   'stamp': (b) => b.stamp('a', agedFrom: DateTime.utc(2026), ifMatch: ''),
+  'moveRewritingMetadata': (b) =>
+      b.moveRewritingMetadata('b', 'd', (metadata) => metadata),
+  'stampCellarNames': (b) => b.stampCellarNames('a', (metadata) => metadata),
   'clear': (b) => b.clear(),
   'volume create': _createVolume,
 };

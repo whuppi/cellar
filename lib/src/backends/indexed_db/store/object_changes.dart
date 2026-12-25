@@ -14,10 +14,13 @@ import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:web/web.dart' as web;
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show withoutCellarNames;
 import 'package:meta/meta.dart';
 
 /// Test hook: awaited by a delete before its lookup, once it holds the key's
@@ -366,5 +369,67 @@ final class ObjectChanges {
         );
       });
     }, counts: false);
+  }
+
+  /// What `IndexedDbStore.stampCellarNames` does.
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    required String? ifMatch,
+    required bool durable,
+  }) => thrownByRewrite(() async {
+    _connection.checkNotDisposed();
+    await _older.ensure(key);
+    final rung = _older.engine;
+    final pre = await _records.find(key);
+    if (rung != null && pre.current == null && pre.old != null) {
+      await _records.makeCurrent(key, rung);
+    }
+    await _transactions.write(
+      [indexedDbObjectsStore],
+      key,
+      (tx) {
+        final objects = tx.store(indexedDbObjectsStore);
+        tx.read(objects.get(key.toJS), (raw) {
+          final now = raw == null ? null : _rows.parse(key, raw);
+          _rows.checkCondition(key, now, ifAbsent: false, ifMatch: ifMatch);
+          if (now == null) {
+            tx.fail(ObjectNotFoundError(key));
+            return;
+          }
+          final metadata = _rows.rewritten(now, rewrite);
+          _checkCallerNamesKept(key, now.metadata, metadata);
+          tx.put(
+            indexedDbObjectsStore,
+            _rows.recordOfParsed(
+              now,
+              metadata: metadata,
+              rev: _rows.revOf(now),
+            ),
+            key.toJS,
+          );
+        });
+      },
+      counts: false,
+      durability: durable ? Durability.strict : null,
+    );
+  });
+
+  /// Throws a [StateError] when [after] holds other names of the caller's than
+  /// [before], or other values at them.
+  static void _checkCallerNamesKept(
+    String key,
+    Map<String, String> before,
+    Map<String, String> after,
+  ) {
+    final kept = withoutCellarNames(before);
+    final answered = withoutCellarNames(after);
+    if (kept.length == answered.length &&
+        kept.entries.every((entry) => answered[entry.key] == entry.value)) {
+      return;
+    }
+    throw StateError(
+      'A stamp of cellar\'s names on "$key" changed a name of the caller\'s.',
+    );
   }
 }

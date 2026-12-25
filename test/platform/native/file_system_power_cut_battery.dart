@@ -11,11 +11,18 @@
 ///
 /// Each case runs with objects that have no metadata and with objects that
 /// have some, which must then be the metadata of the body the key holds.
+///
+/// A move that rewrites the metadata, and a stamp of cellar's own names, carry
+/// a value that belongs to one key and one body: no state holds a body with
+/// the value of another place. A stamp that is durable is stored when it
+/// returned, whatever the level.
 library;
 
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:test/test.dart';
@@ -105,6 +112,111 @@ final writes = <String, Write>{
       b.writeStream(key, threeChunks(), options),
   'copy': (b, key, options) => b.copy('src', key),
 };
+
+/// The name the rewriting calls change, and the metadata of an object that
+/// holds one value under it.
+const _name = 'cellar.test';
+Map<String, String> _named(String value) => {'by': 'the caller', _name: value};
+
+/// What [key] holds in [fresh], as `body / value`, or `nothing`. The caller's
+/// own name must be there whenever a body is.
+Future<String> _nameHeld(FileSystemBackend fresh, String key) async {
+  final body = await held(fresh, key);
+  if (body == null) return 'nothing';
+  final metadata = (await fresh.head(key))!.metadata;
+  expect(metadata, _named(metadata[_name] ?? 'missing'), reason: key);
+  return '${String.fromCharCodes(body)} / ${metadata[_name]}';
+}
+
+void _registerRewrites(Durability level) {
+  final moved = String.fromCharCodes(newBody);
+  final replaced = String.fromCharCodes(oldBody);
+
+  for (final (from, to) in [('k', 'l'), ('x/k', 'y/l')]) {
+    for (final over in [false, true]) {
+      test(
+        'a move with a rewrite, $from ${over ? 'over' : 'to'} $to',
+        () async {
+          final seen = <String>{};
+          await forEveryCrashState(
+            level: level,
+            arrange: (b) async {
+              await b.write(
+                from,
+                newBody,
+                WriteOptions(metadata: _named('at k')),
+              );
+              if (over) {
+                await b.write(
+                  to,
+                  oldBody,
+                  WriteOptions(metadata: _named('old')),
+                );
+              }
+            },
+            act: (b) => (b.capabilities.mover! as MetadataRewritingMover)
+                .moveRewritingMetadata(
+                  from,
+                  to,
+                  (metadata) => {...metadata, _name: 'at l'},
+                ),
+            check: (fresh, returned) async {
+              final state =
+                  '${await _nameHeld(fresh, from)}, '
+                  '${await _nameHeld(fresh, to)}';
+              seen.add(state);
+              final before = over ? '$replaced / old' : 'nothing';
+              final done = 'nothing, $moved / at l';
+              expect(
+                state,
+                returned && level == Durability.strict
+                    ? done
+                    : anyOf(
+                        '$moved / at k, $before',
+                        // Both names of the one body, each with its own value.
+                        '$moved / at k, $moved / at l',
+                        done,
+                      ),
+              );
+            },
+          );
+          expect(seen, hasLength(greaterThan(1)), reason: 'before and after');
+        },
+      );
+    }
+  }
+
+  for (final durable in [true, false]) {
+    test('a stamp of cellar\'s own names, durable: $durable', () async {
+      final seen = <String>{};
+      var returnedStates = 0;
+      await forEveryCrashState(
+        level: level,
+        arrange: (b) =>
+            b.write('dir/k', newBody, WriteOptions(metadata: _named('old'))),
+        act: (b) =>
+            (b.capabilities.ageStamps! as CellarNamesStamper).stampCellarNames(
+              'dir/k',
+              (metadata) => {...metadata, _name: 'new'},
+              durable: durable,
+            ),
+        check: (fresh, returned) async {
+          final state = await _nameHeld(fresh, 'dir/k');
+          seen.add(state);
+          if (returned) returnedStates++;
+          expect(
+            state,
+            returned && (durable || level == Durability.strict)
+                ? '$moved / new'
+                : anyOf('$moved / old', '$moved / new'),
+          );
+        },
+      );
+      expect(seen, hasLength(2), reason: 'before and after');
+      expect(returnedStates, greaterThan(0));
+    });
+  }
+}
 
 void registerFileSystemPowerCutTests() {
   for (final level in [Durability.strict, Durability.relaxed]) {
@@ -209,5 +321,6 @@ void registerFileSystemPowerCutTests() {
         });
       }, timeout: metadata ? t(30) : null);
     }
+    group('at ${level.name}', () => _registerRewrites(level), timeout: t(30));
   }
 }

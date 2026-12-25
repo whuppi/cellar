@@ -69,6 +69,7 @@ import '../batteries/part_store_battery.dart';
 import '../batteries/part_store_faults_battery.dart';
 import '../batteries/part_store_moves_battery.dart';
 import '../batteries/part_store_ranges_battery.dart';
+import '../batteries/part_store_seal_battery.dart';
 import '../batteries/rev_law_battery.dart';
 import '../format/binary_layout_battery.dart';
 import '../format/door_battery.dart';
@@ -100,7 +101,9 @@ import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
 import '../batteries/testing_library_battery.dart';
 import '../batteries/callbacks_battery.dart';
+import '../batteries/cellar_names_stamp_battery.dart';
 import '../batteries/gate_refusal_battery.dart';
+import '../batteries/move_rewriting_battery.dart';
 import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
@@ -123,6 +126,7 @@ import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
 import '../platform/web/indexed_db_helpers.dart';
 import '../platform/web/indexed_db_key_locks_battery.dart';
+import '../platform/web/indexed_db_metadata_rewrite_battery.dart';
 import '../platform/web/indexed_db_migrations_battery.dart';
 import '../platform/web/indexed_db_old_page_battery.dart';
 import '../platform/web/indexed_db_old_tab_battery.dart';
@@ -237,6 +241,7 @@ void runWebBatteries() {
   registerPartStoreMovesBattery();
   registerPartStoreFaultsBattery();
   registerPartStoreRangesBattery();
+  registerPartStoreSealBattery();
   registerLaterMinorEncryptionTests();
   registerLaterMinorPartStoreTests();
   registerLaterMinorCellarStateTests();
@@ -327,6 +332,14 @@ void runWebBatteries() {
   }, fakeTime: true);
   runStackBattery();
   runPersistenceBattery();
+  runMoveRewritingBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 1024),
+  );
+  runCellarNamesStampBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 1024),
+  );
   runMoveTimeBattery('PartStoreBackend over MemoryPartStore', () {
     final store = ForwardingPartStore.memory(maxValueBytes: 256 * 1024);
     return (
@@ -339,6 +352,15 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runMoveRewritingBattery(
+    'IndexedDbBackend',
+    () =>
+        IndexedDbBackend(databaseName: 'cellar_move_rewriting_${dbCounter++}'),
+  );
+  runCellarNamesStampBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_names_stamp_${dbCounter++}'),
+  );
   runHeaderReadBattery(
     'IndexedDbBackend',
     () => IndexedDbBackend(databaseName: 'cellar_header_reads_${dbCounter++}'),
@@ -728,6 +750,7 @@ void runWebBatteries() {
   runIndexedDbNoValueBattery();
   runIndexedDbVolumeKeyPathBattery();
   runIndexedDbConditionsBattery();
+  runIndexedDbMetadataRewriteBattery();
   runIndexedDbTwoInstancesBattery();
   runIndexedDbOtherWritersBattery();
   runIndexedDbStorageBattery();
