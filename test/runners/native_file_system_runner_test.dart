@@ -24,6 +24,7 @@ import '../platform/native/file_system_backend_battery.dart';
 import '../platform/native/file_system_big_folder_battery.dart';
 import '../platform/native/file_system_checksum_battery.dart';
 import '../platform/native/file_system_clock_a7_battery.dart';
+import '../platform/native/file_system_clock_reads_battery.dart';
 import '../platform/native/file_system_clock_battery.dart';
 import '../platform/native/file_system_conditions_battery.dart';
 import '../platform/native/file_system_conformance_battery.dart';
@@ -178,6 +179,7 @@ void main() {
   registerFileSystemRefusalTests();
   registerEncryptionRefusalTests();
   registerFileSystemMoveTests();
+  registerFileSystemClockReadTests();
   registerFileSystemMoveCrashTests();
   registerFileSystemOsTests();
   registerWin32StructTests();

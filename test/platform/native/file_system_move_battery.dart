@@ -256,8 +256,10 @@ void registerFileSystemMoveTests() {
       // The reads: the source's facts and its sidecar, the destination's
       // sidecar and facts, the source name after the rename (one read more
       // than a move that did not look), and the metadata file to delete. The
-      // second read of a file is the bucket's clock, and the look at a folder
-      // is the bucket's, before its lock files are taken. The source's
+      // clock file is read twice: once for the commit's permission (its epoch,
+      // under the stripes) and once for its tick (the counter), the table's two
+      // for a move. The look at a folder is the bucket's, before its lock files
+      // are taken. The source's
       // metadata file is looked at by its facts, which give its time to the
       // etag, not by whether it exists. The source's sidecar is read in one
       // prefix read (`readFilePrefix`), with no stat of it (its rev describes
@@ -265,7 +267,7 @@ void registerFileSystemMoveTests() {
       expect(disk.calls, {
         'statFile': 2,
         'fileExists': 3,
-        'readFile': 1,
+        'readFile': 2,
         'readFilePrefix': 1,
         'folderExists': 1,
       });
@@ -297,14 +299,15 @@ void registerFileSystemMoveTests() {
       await scope.move('src', 'dst');
 
       // Derived from the calls the move makes. The reads: the bucket's clock
-      // (1), and the source's sidecar, which the move reads for the entry it
+      // twice (the commit's permission and its tick: the table's two for a
+      // move), and the source's sidecar, which the move reads for the entry it
       // carries (1, new: the source has a sidecar now). The look at a folder:
       // the bucket's, before its lock files are taken (1). The source's folder
       // is in the chain of the new key, so it is not looked at.
       expect(disk.calls, {
         'statFile': 2,
         'fileExists': 3,
-        'readFile': 1,
+        'readFile': 2,
         'readFilePrefix': 1,
         'folderExists': 1,
       });
