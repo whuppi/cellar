@@ -27,12 +27,14 @@ import '../batteries/chunk_random_battery.dart';
 import '../batteries/chunk_removal_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
 import '../batteries/chunk_two_instance_battery.dart';
+import '../batteries/chunk_unchecked_copy_battery.dart';
 import '../batteries/chunk_window_battery.dart';
 import '../batteries/compat_driver_battery.dart';
 import '../batteries/conditions_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encryption_asked_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/header_read_battery.dart';
 import '../batteries/locked_battery.dart';
@@ -162,7 +164,7 @@ void registerNativeBatteries() {
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('conformance-key'),
     ),
-    offers: {'mover', 'storedBytes', 'conditions', 'ageStamps'},
+    offers: {'mover', 'storedBytes', 'conditions', 'encryption', 'ageStamps'},
   );
 
   // ── The feature batteries ──
@@ -178,6 +180,7 @@ void registerNativeBatteries() {
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
+  runChunkUncheckedCopyBattery();
   runChunkDrainRaceBattery();
   runChunkRemovalBattery();
   runChunkMemoryLockBatteries();
@@ -367,6 +370,25 @@ void registerNativeBatteries() {
     ),
     conditions: false,
   );
+  runEncryptionAskedBattery(
+    'InMemoryBackend',
+    () => (backend: InMemoryBackend(), files: null),
+  );
+  runEncryptionAskedBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => (backend: partStoreBackend(), files: null),
+  );
+  runEncryptionAskedBattery('FileSystemBackend over VolatileFileSystem', () {
+    final disk = VolatileFileSystem();
+    return (
+      backend: fileSystemBackendWithSeams('/store', os: disk),
+      files: () async => [
+        await for (final entry in disk.listFolder('/store', recursive: true))
+          entry.path,
+      ]..sort(),
+    );
+  });
+  runEncryptionAskedUpgradeBattery();
   runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
   runMoveBucketBattery(
     'PartStoreBackend over MemoryPartStore',

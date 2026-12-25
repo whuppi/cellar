@@ -218,6 +218,7 @@ final class EncryptedBackend
     // A condition goes to the inner commit, and the etag a caller reads is
     // the inner object's: this layer changes no bytes between them.
     conditions: _inner.capabilities.conditions,
+    encryption: true,
     // The commits are the inner backend's.
     otherWriters: _inner.capabilities.otherWriters,
     // The ciphertext is what the inner backend stores and checksums, so its

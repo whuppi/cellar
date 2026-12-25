@@ -74,6 +74,10 @@ Future<void> announcingChange(
 
 /// The changes one call of the facade makes to objects, each a call of the
 /// store, and whether one of them may have changed an object.
+///
+/// A transfer checks that the destination can encrypt an encrypted object
+/// before that object's first step. So the refusal of a call that names one key
+/// changed nothing, and a bulk call it ends has changed the objects before it.
 final class ChangeSteps {
   /// Whether a step ended well, or failed in a way that does not say that it
   /// changed nothing.

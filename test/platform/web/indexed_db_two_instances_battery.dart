@@ -368,11 +368,73 @@ void runIndexedDbTwoInstancesBattery() {
         }
         await indexedDbBackendSettled(bare);
         addTearDown(_restorePatches);
-        final opened = _endThePageAfterOneChange();
+        final opened = _endThePageAfter(1);
         await change(bare);
         _restorePatches();
         expect(await rawPartRows(databaseName), isEmpty);
         expect(opened(), 1, reason: 'read-write transactions asked for');
+      }, timeout: t(30));
+    }
+
+    final replaces = <String, Future<void> Function(StorageBackend backend)>{
+      'write': (backend) => backend.write('k', Uint8List(2000)),
+      'writeStream': (backend) =>
+          backend.writeStream('k', Stream.value(Uint8List(2000))),
+      'copy': (backend) => backend.copy('from', 'k'),
+      'copy onto itself': (backend) => backend.copy('k', 'k'),
+      'move': (backend) => backend.capabilities.mover!.move('from', 'k'),
+      'move to a new key': (backend) =>
+          backend.capabilities.mover!.move('from', 'new'),
+    };
+    for (final MapEntry(key: name, value: replace) in replaces.entries) {
+      test('$name without Web Locks un-names parts in its commit, and a page '
+          'that ends after it leaves none of them behind', () async {
+        _shadowLocks();
+        final databaseName = 'cellar_replace_${_databases++}';
+        final bare = IndexedDbBackend(databaseName: databaseName);
+        addTearDown(bare.dispose);
+        await bare.write('k', Uint8List(100));
+        await bare.write('from', Uint8List(2000));
+        await indexedDbBackendSettled(bare);
+        addTearDown(_restorePatches);
+        // One transaction for the new part, one for the commit.
+        final opened = _endThePageAfter(2);
+        await replace(bare);
+        _restorePatches();
+        await expectIndexedDbNoResidue(databaseName);
+        expect(opened(), 2, reason: 'read-write transactions asked for');
+        final key = name.endsWith('new key') ? 'new' : 'k';
+        expect(
+          await bare.read(key),
+          hasLength(name.endsWith('itself') ? 100 : 2000),
+        );
+      }, timeout: t(30));
+
+      test('$name without Web Locks leaves the parts a read of this page holds '
+          'to the end of the read', () async {
+        _shadowLocks();
+        final databaseName = 'cellar_replace_${_databases++}';
+        final bare = IndexedDbBackend(databaseName: databaseName);
+        addTearDown(bare.dispose);
+        const part = 4 * 1024 * 1024;
+        for (final key in ['k', 'from']) {
+          await bare.write(key, Uint8List(part + 10));
+        }
+        final reads = [
+          for (final key in ['k', 'from']) StreamIterator(bare.readStream(key)),
+        ];
+        for (final read in reads) {
+          expect(await read.moveNext(), isTrue);
+        }
+        await replace(bare);
+        for (final read in reads) {
+          var length = read.current.length;
+          while (await read.moveNext()) {
+            length += read.current.length;
+          }
+          expect(length, part + 10);
+        }
+        await expectIndexedDbNoResidue(databaseName);
       }, timeout: t(30));
     }
 
@@ -641,14 +703,14 @@ void _patchPartPutCompletions(void Function() onCommit) {
   );
 }
 
-/// Lets one read-write transaction open and refuses every later one, as when
-/// the page ends after the first has committed. Answers how many were asked
-/// for.
-int Function() _endThePageAfterOneChange() {
+/// Lets [changes] read-write transactions open and refuses every later one, as
+/// when the page ends after the last of them has committed. Answers how many
+/// were asked for.
+int Function() _endThePageAfter(int changes) {
   final proto = _prototype('IDBDatabase');
   final original = proto.getProperty<JSFunction>('transaction'.toJS);
   var asked = 0;
-  bool refuse() => ++asked > 1;
+  bool refuse() => ++asked > changes;
   final factory = globalContext
       .getProperty<JSFunction>('Function'.toJS)
       .callAsConstructor<JSFunction>(

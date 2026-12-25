@@ -41,7 +41,7 @@ final class ObjectRecords {
 
   /// The row of [key] in the current layout, or null.
   Future<ParsedRecord?> read(String key) => _transactions.read(key, () async {
-    final db = await _connection.toRead(key);
+    final db = await _connection.open(key);
     final store = transactionOn(
       db,
       indexedDbObjectsStore.toJS,
@@ -125,7 +125,7 @@ final class ObjectRecords {
   });
 
   Future<String?> _conflictOfObjects(String key) async {
-    final db = await _connection.toRead(key);
+    final db = await _connection.open(key);
     final ancestors = keyAncestors(key);
     final prefix = '$key/';
     final tx = transactionOn(db, indexedDbObjectsStore.toJS, 'readonly');

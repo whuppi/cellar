@@ -122,7 +122,7 @@ final class ObjectListing {
     return _walkEntries(
       prefix,
       withInfo: withInfo,
-      ready: _opening.forStream(),
+      ready: _opening.forStream(prefix),
     );
   }
 

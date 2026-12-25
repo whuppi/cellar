@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'dart:math';
 
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
+    show globalLockManager;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:meta/meta.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
@@ -72,10 +74,12 @@ final class ObjectTransfers {
     var before = 0;
     var overOld = false;
     final rung = _older.engine;
+    final bare = globalLockManager() == null;
     await _transactions.write(
       [
         indexedDbObjectsStore,
         indexedDbPartsStore,
+        if (bare) indexedDbReservedStore,
         if (rung != null) ...rung.spaces,
       ],
       destKey,
@@ -104,6 +108,9 @@ final class ObjectTransfers {
               ),
               destKey.toJS,
             );
+            if (bare && current != null) {
+              _leases.removeUnnamedIn(tx, destKey, current.generation);
+            }
           }
 
           if (current != null) {
@@ -142,7 +149,7 @@ final class ObjectTransfers {
   /// What `IndexedDbStore.copy` does.
   Future<void> copy(String sourceKey, String destKey) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(destKey);
     final rung = _older.engine;
     final found = await _records.find(sourceKey);
     final sourceRec = found.current;
@@ -215,7 +222,7 @@ final class ObjectTransfers {
               _records.reports.changed(destKey, before: before, after: before);
               Error.throwWithStackTrace(error, stack);
             }
-            if (replaced != null) {
+            if (replaced != null && globalLockManager() != null) {
               await _leases.sweep(destKey, replaced.generation);
             }
           });
@@ -260,6 +267,10 @@ final class ObjectTransfers {
           await _transactions.read(sourceKey, () => v.parts[i].owned()),
         );
       }
+      // Every part is copied: this call's own hold goes before the commit, which
+      // then removes the parts it un-names itself.
+      final bare = globalLockManager() == null;
+      if (bare) await v.release();
       await _records.queue.run(destKey, () async {
         final found = await _records.find(destKey);
         final before = found.current?.size ?? found.old?.size ?? 0;
@@ -288,7 +299,7 @@ final class ObjectTransfers {
           Error.throwWithStackTrace(error, stack);
         }
         await v.release();
-        if (replaced != null) {
+        if (replaced != null && !bare) {
           await _leases.sweep(destKey, replaced.generation);
         }
       });
@@ -321,10 +332,12 @@ final class ObjectTransfers {
     var before = 0;
     var overOld = false;
     final rung = _older.engine;
+    final bare = globalLockManager() == null;
     await _transactions.write(
       [
         indexedDbObjectsStore,
         indexedDbPartsStore,
+        if (bare) indexedDbReservedStore,
         if (rung != null) ...rung.spaces,
       ],
       destKey,
@@ -366,6 +379,12 @@ final class ObjectTransfers {
                 destKey.toJS,
               );
               tx.delete(indexedDbObjectsStore, sourceKey.toJS);
+              if (bare) {
+                if (dest != null) {
+                  _leases.removeUnnamedIn(tx, destKey, dest.generation);
+                }
+                _leases.removeUnnamedIn(tx, sourceKey, srcNow.generation);
+              }
               if (rung != null) rung.reapIn(tx, sourceKey);
             }
 
@@ -406,7 +425,7 @@ final class ObjectTransfers {
   /// What `IndexedDbStore.move` does.
   Future<void> move(String sourceKey, String destKey) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(destKey);
     if (sourceKey == destKey) {
       if (await _reads.exists(sourceKey)) return;
       throw ObjectNotFoundError(sourceKey);
@@ -447,6 +466,10 @@ final class ObjectTransfers {
             await _transactions.read(sourceKey, () => v.parts[i].owned()),
           );
         }
+        // Every part is copied: this call's own hold goes before the commit,
+        // which then removes the parts it un-names itself.
+        final bare = globalLockManager() == null;
+        if (bare) await v.release();
         await _records.queue.runAll([sourceKey, destKey], () async {
           final sourceNow = await _records.read(sourceKey);
           if (sourceNow == null || sourceNow.etag != v.record.etag) {
@@ -516,6 +539,7 @@ final class ObjectTransfers {
           }
           continue;
         }
+        if (bare) return;
         final replacedGenNow = replacedGen;
         if (replacedGenNow != null) {
           await _leases.sweep(destKey, replacedGenNow);

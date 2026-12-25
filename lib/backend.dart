@@ -32,8 +32,8 @@
 /// contract answers `BackendCapabilities.none()` from `capabilities`.
 ///
 /// To wrap a backend, extend `ForwardingBackend` and override what you
-/// change. It passes on `conditions`, `leftovers` and `storeAccess`, and
-/// offers no other capability until you pass one through. A wrapper that
+/// change. It passes on `conditions`, `encryption`, `leftovers` and
+/// `storeAccess`, and offers no other capability until you pass one through. A wrapper that
 /// keeps the keys and the bytes can pass on `clearer`, `ageStamps` and
 /// `keyLocks` too.
 library;
@@ -50,7 +50,7 @@ export 'src/contract/durability.dart' show Durability;
 export 'src/contract/store_access.dart' show StoreAccess, StoreAccessReporter;
 
 // What a backend can do beyond the contract, as a value read from
-// `StorageBackend.capabilities`: thirteen fields. The volume host is the first.
+// `StorageBackend.capabilities`: fourteen fields. The volume host is the first.
 export 'src/contract/backend_capabilities.dart' show BackendCapabilities;
 export 'src/contract/volume.dart'
     show
@@ -123,8 +123,8 @@ export 'src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show ChunkedBackendUpgrade;
 
 // The base for a decorator of your own: forwards the whole contract, with
-// `conditions`, `leftovers` and `storeAccess`, and offers no other capability
-// until you pass one through.
+// `conditions`, `encryption`, `leftovers` and `storeAccess`, and offers no
+// other capability until you pass one through.
 export 'src/decorators/forwarding/forwarding_backend.dart'
     show ForwardingBackend;
 

@@ -5,7 +5,6 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
-import 'package:cellar/src/decorators/chunked_upgrade/chunked_carried_etag.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
@@ -14,6 +13,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_view.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:cellar/src/rules/write_conditions.dart';
 import 'package:meta/meta.dart';
 
@@ -86,6 +87,13 @@ final class UpgradeWrites {
     if (await _oldSide.isHiddenRecord(key)) throw _oldShapeError(key);
   }
 
+  /// Refuses a write that asks for encryption when the current store has none,
+  /// before this layer moves an old object: a refused call changes no layout.
+  void _refuseEncryptionAsked(String key, WriteOptions options) {
+    if (_current.capabilities.encryption) return;
+    refuseEncryptionAsked(key, options, 'ChunkedBackendUpgrade');
+  }
+
   void _checkWriteConditions(String key, WriteOptions options) {
     if (_current.capabilities.conditions) {
       checkConditionsExclusive(options);
@@ -113,6 +121,7 @@ final class UpgradeWrites {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseEncryptionAsked(key, options);
     await _doors.run(
       key,
       () => _alone.aloneWait(key, () => _writeNow(key, bytes, options)),
@@ -180,6 +189,7 @@ final class UpgradeWrites {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseEncryptionAsked(key, options);
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       final bytes = await _collect(byteStream, options);
       await _doors.run(
@@ -493,7 +503,15 @@ final class UpgradeWrites {
     }
     var movedOld = false;
     final currentInfo = await _current.head(key);
-    if (currentInfo == null || await _oldSide.isHiddenRecord(key)) {
+    // A copy that carries an old object's etag may be one that a crash left
+    // unchecked. The change would take that mark away, so the move ends first.
+    final unchecked =
+        currentInfo != null &&
+        currentInfo.metadata.containsKey(metaCarriedEtag) &&
+        await _oldSide.oldManifest(key) != null;
+    if (currentInfo == null ||
+        unchecked ||
+        await _oldSide.isHiddenRecord(key)) {
       var answer = await _drain.moveNow(key);
       for (var attempt = 2; answer == Move.stale && attempt <= 3; attempt++) {
         answer = await _drain.moveNow(key);
@@ -501,7 +519,10 @@ final class UpgradeWrites {
       if (answer == Move.stale) {
         throw WriteError(key, cause: 'the object changed on every try');
       }
-      if (answer == Move.cannotMove || answer == Move.writing) {
+      // Beside a copy the old object is hidden, so the change goes to the copy,
+      // which the open write replaces when it commits.
+      final toCopy = unchecked && answer == Move.writing;
+      if (!toCopy && (answer == Move.cannotMove || answer == Move.writing)) {
         // The object stays in the old layout, where it takes the new metadata
         // and stays readable.
         final manifest = await _oldSide.oldManifest(key);

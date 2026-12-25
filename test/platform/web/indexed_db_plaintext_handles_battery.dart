@@ -27,6 +27,7 @@ import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../harness/fake_encryptor.dart';
+import 'refusing_files.dart';
 
 /// The bytes a handle's Blob URL serves.
 Future<Uint8List> _bytesAt(MaterializedObject handle) async {
@@ -113,77 +114,6 @@ final class _Layer {
 }
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
-
-/// The calls a handle's file makes in the origin's private file system, by the
-/// class that has them.
-const _fileCalls = {
-  'StorageManager': ['getDirectory'],
-  'FileSystemDirectoryHandle': [
-    'getDirectoryHandle',
-    'getFileHandle',
-    'removeEntry',
-  ],
-  'FileSystemFileHandle': ['createWritable', 'getFile'],
-  'FileSystemWritableFileStream': ['write', 'close', 'abort'],
-};
-
-/// The page's private file system, whose calls are counted and one of which is
-/// refused. No fake of that file system exists, so the browser's own methods are
-/// wrapped, and put back by [restore].
-final class _RefusingFiles {
-  _RefusingFiles() {
-    final wrap = globalContext
-        .getProperty<JSFunction>('Function'.toJS)
-        .callAsConstructor<JSFunction>(
-          'state'.toJS,
-          'name'.toJS,
-          'original'.toJS,
-          'return function () {'
-                  ' state.calls++;'
-                  ' if (state.calls === state.at) {'
-                  ' state.refused = name;'
-                  ' return Promise.reject(new DOMException("simulated", state.error)); }'
-                  ' return original.apply(this, arguments); };'
-              .toJS,
-        );
-    for (final MapEntry(key: type, value: methods) in _fileCalls.entries) {
-      final proto = globalContext
-          .getProperty<JSObject>(type.toJS)
-          .getProperty<JSObject>('prototype'.toJS);
-      for (final method in methods) {
-        final original = proto.getProperty<JSFunction>(method.toJS);
-        _originals.add((proto, method, original));
-        proto.setProperty(
-          method.toJS,
-          wrap.callAsFunction(null, _state, method.toJS, original),
-        );
-      }
-    }
-  }
-
-  final JSObject _state =
-      {'calls': 0, 'at': 0, 'error': ''}.jsify()! as JSObject;
-  final List<(JSObject, String, JSFunction)> _originals = [];
-
-  int get calls => _state.getProperty<JSNumber>('calls'.toJS).toDartInt;
-
-  /// The method that was refused, or null when none was.
-  String? get refused => _state.getProperty<JSString?>('refused'.toJS)?.toDart;
-
-  /// Refuses the [n]-th call from now with a `DOMException` named [error].
-  void refuseCall(int n, String error) {
-    _state
-      ..setProperty('at'.toJS, (calls + n).toJS)
-      ..setProperty('error'.toJS, error.toJS)
-      ..setProperty('refused'.toJS, null);
-  }
-
-  void restore() {
-    for (final (proto, method, original) in _originals) {
-      proto.setProperty(method.toJS, original);
-    }
-  }
-}
 
 /// A clock the test moves by hand: a sweep that reads its age sees the year
 /// the test sets.
@@ -323,7 +253,7 @@ void runIndexedDbPlaintextHandlesBattery() {
           // The first handle decides that the page has files.
           await (await a.layer.materialize('k')).dispose();
 
-          final files = _RefusingFiles();
+          final files = RefusingFiles();
           addTearDown(files.restore);
           final refused = <String?>{};
           for (final privateCopy in [false, true]) {

@@ -113,9 +113,7 @@ final class IdbTransactions {
     required bool marks,
     required void Function()? onCommitted,
   }) async {
-    final leave = await _connection.mayChange(
-      failed: (failure) => writeFailed(key, failure),
-    );
+    final leave = await _connection.mayChange(key);
     final writeMark = marks && !_connection.formatMarked;
     final txStores = <String>{
       ...stores,

@@ -76,7 +76,7 @@ Each section covers one release that broke something, newest first; a release th
 2.0.0 renames the vocabulary to the object store's own words, changes two methods that a custom `ObjectEncryptor` implements, and changes what a failed read or write throws. Your stored data stays readable, except an object whose key names one of cellar's own files ([Keys](#keys)). On the filesystem the first open renames the files whose names hold a capital letter or are special to a system ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. These ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
-2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader`.
+2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader` and throws `InvalidHeaderError`.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write whose metadata name begins `cellar.` throws.
@@ -130,6 +130,8 @@ await cellar.write('thumb/abc', bytes, bucket: 'image_cache');
 
 **`Cellar.copyAcrossPartitions`** and `Cellar.moveAcrossPartitions` — Copying to another bucket is `copy` with `toBucket:`, and moving to another bucket is `move` with `toBucket:`: the source bucket is `bucket:`, as on every other data method, and a `toBucket:` that is null or the same bucket is the copy or move inside one bucket. `wipePartition` is `clearBucket`, and `movePartition` is `moveBucket`.
 
+An encrypted object now stays encrypted in the other bucket, or the call fails before a byte is stored. 1.0.0 stored it unencrypted when the destination had no encryption, or had `encryptByDefault: false`. In 2.0.0 the destination encrypts it with its own key. If the destination has no encryption, the call throws `CapabilityMissingError`; if its resolver has no key, `EncryptionKeyMissingError` → to make a copy that is not encrypted, read the object and write it with `encrypt: false`. A bulk call (`copyPrefix`, `movePrefix`, `moveBucket`) stops at the first object that it cannot carry, and the objects before it are done.
+
 Before:
 ```dart before:copyAcrossPartitions
 await cellar.copyAcrossPartitions(
@@ -145,6 +147,8 @@ After:
 await cellar.copy('photos/a', 'thumb/a', bucket: 'main', toBucket: 'image_cache');
 await cellar.clearBucket('image_cache');
 ```
+
+**`encrypt: true` without encryption** — A write with `encrypt: true` on a cellar without `encryption:`, or on a backend that you use directly, throws `CapabilityMissingError` before a byte is stored. 1.0.0 stored the plain bytes and reported success → pass `encryption:`, or leave `encrypt: true` out. Such an object that 1.0.0 stored is still unencrypted: write it again.
 
 **`fileSize`** — There is no method for the size of one stored thing: read it from `head`.
 
@@ -201,6 +205,59 @@ Future<Uint8List> decryptChunk(
 ```
 
 **`ObjectEncryptor.parseHeader`** — It returns an `EncryptionHeader` instead of the record that 1.0.0's `parseHeader` returned. The record had five named fields, `chunkSize`, `originalSize`, `nonce`, `headerSize` and `chunkCount`, and `EncryptionHeader` has the same five. An encryptor of your own that declares the record as its return type no longer compiles: change the return type to `EncryptionHeader`, and keep the values. Code that only calls `parseHeader` and reads its fields needs no change.
+
+Bytes that are no header of your encryptor must now throw an `InvalidHeaderError`. 1.0.0 named no error type, so an encryptor could throw any. The compiler does not point at this:
+
+- **A listing** (`list`) did not call `parseHeader` in 1.0.0. Now it does, for an encrypted object that is stored without its size: 1.0.0 left one when the app stopped at the end of a streamed write. An `InvalidHeaderError` keeps the object in the listing. Any other error ends the listing, so one damaged object hides all the others.
+- **`head` and the reads** throw the error of your encryptor as it is, as they did in 1.0.0. `head` calls `parseHeader` only for an object that is stored without its size.
+- **A streamed write** did not call `parseHeader` in 1.0.0. Now it does, on the header that your encryptor has just made. Any error from it fails the write with a `WriteError`, which has your error in `cause`.
+
+Before:
+```dart before:parseHeader
+@override
+({
+  int chunkSize,
+  int originalSize,
+  Uint8List nonce,
+  int headerSize,
+  int chunkCount,
+}) parseHeader(Uint8List headerBytes) {
+  if (headerBytes.length < 32) {
+    throw const FormatException('not a header of my encryptor');
+  }
+  final fields = ByteData.sublistView(headerBytes);
+  final originalSize = fields.getUint32(8);
+  return (
+    chunkSize: fields.getUint32(4),
+    originalSize: originalSize,
+    nonce: Uint8List.sublistView(headerBytes, 16, 32),
+    headerSize: 32,
+    chunkCount: fields.getUint32(12),
+  );
+}
+```
+After:
+```dart after:parseHeader
+@override
+EncryptionHeader parseHeader(Uint8List headerBytes) {
+  if (headerBytes.length < 32) {
+    // parseHeader does not get the key name, so the error holds a placeholder.
+    throw const InvalidHeaderError(
+      '(unknown)',
+      cause: 'not a header of my encryptor',
+    );
+  }
+  final fields = ByteData.sublistView(headerBytes);
+  final originalSize = fields.getUint32(8);
+  return EncryptionHeader(
+    chunkSize: fields.getUint32(4),
+    originalSize: originalSize,
+    nonce: Uint8List.sublistView(headerBytes, 16, 32),
+    headerSize: 32,
+    chunkCount: fields.getUint32(12),
+  );
+}
+```
 
 ### Web write errors
 
@@ -268,7 +325,7 @@ The future of `writeStream` completes with the error that ended the stream, unch
 
 ### Storage errors
 
-**`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private or a decrypted copy. On web, a Blob URL that cannot be read later fails in the code that opens the URL, where cellar cannot see it, and a volume that is a folder can still fail with the browser's own error. The original exception is in `cause`. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
+**`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private or a decrypted copy. On web, a Blob URL that cannot be read later fails in the code that opens the URL, where cellar cannot see it. The original exception is in `cause`. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
 
 Before:
 ```dart before:storageError
@@ -410,7 +467,7 @@ If your 1.0.0 app wrote through `IndexedDbBackend.backing` an object whose key e
 
 **`EncryptedBackend.decryptTempMarker`** — The 1.0.0 leftover marker is removed from the public API. A caller that matched temp keys by the marker has no 1.0.0 leftovers to match once the layer opens: the reader removes them.
 
-**`StoreOpenError`** — A new `StorageError` carrying the browser's own name and message when an IndexedDB database cannot be opened; nothing was read or written.
+**`StoreOpenError`** — A new `StorageError` that any call throws, a read or a write, when the system or the browser refuses to open the store; nothing was read or written. It names the key of the call, carries the system's own name and message, and has the failure underneath in `cause`. When the store cannot open because the disk or the quota is full, the call throws `StorageFullError` instead, also for a read.
 
 **`StoreHeldError`** — A new `StorageError` with `waited`, the time that the open had waited: an open on the web that waits for a database an older tab or build holds gives up with it after `heldStoreWait` (`Cellar(heldStoreWait:)`, 10 seconds by default; `null` for no limit). Nothing was read or written → catch it where a web open can wait, and end any `switch` over `StorageError` with a `default`.
 
@@ -424,7 +481,7 @@ If your 1.0.0 app wrote through `IndexedDbBackend.backing` an object whose key e
 
 ### Custom backends
 
-**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host volumes (`volumes`), move an object to another key as one step of its store, keeping the time it was written (`mover`, an `ObjectMover`), report the stored bytes of its objects (`storedBytes`), check conditions (`conditions`, a bool), count the commits of other instances (`otherWriters`), check one object's stored bytes against a checksum kept with it (`verifier`, an `ObjectVerifier`), hand out a platform-local handle of an object (`materializer`, an `ObjectMaterializer`), read or request the persistence of the storage its bytes live in (`persistence`, a `PersistencePermission`), remove the leftovers of dead work during a long run (`leftovers`, a `LeftoverSweeper`) and write the time an object ages from (`ageStamps`, an `AgeStamper`), clear the whole store including its reserved space (`clearer`, a `StoreClearer`), take locks on keys that hold between instances of the store (`keyLocks`, a `KeyLocks`), and report whether this build can use the store now (`storeAccess`, a `StoreAccessReporter`). Each field but `conditions` is the object to call, or null. A method of `StorageBackend` works on every backend; what a backend may lack is one of these fields. Where cellar has another way, the call works all the same (a move without a `mover` copies the object and deletes the source); where it has none, the call throws `CapabilityMissingError`. A backend that offers nothing extra answers `BackendCapabilities.none()`: every field `null` and `conditions` false. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: pass `inner.capabilities.<field>` only where the paragraphs below allow it, and `null` for the rest. A capability that a later version adds is an optional argument, and your wrapper does not offer it until you pass it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding. A subclass offers the inner backend's `conditions`, `leftovers` and `storeAccess`, and nothing else: every other field is `null` until you override `capabilities`. Its `dispose()` leaves the inner backend to whoever built it.
+**`StorageBackend`** — The interface has a new abstract member, `capabilities`, a `BackendCapabilities` value that says what the backend can do beyond the contract: today, host volumes (`volumes`), move an object to another key as one step of its store, keeping the time it was written (`mover`, an `ObjectMover`), report the stored bytes of its objects (`storedBytes`), check conditions (`conditions`, a bool), encrypt an object whose write asks for it (`encryption`, a bool), count the commits of other instances (`otherWriters`), check one object's stored bytes against a checksum kept with it (`verifier`, an `ObjectVerifier`), hand out a platform-local handle of an object (`materializer`, an `ObjectMaterializer`), read or request the persistence of the storage its bytes live in (`persistence`, a `PersistencePermission`), remove the leftovers of dead work during a long run (`leftovers`, a `LeftoverSweeper`) and write the time an object ages from (`ageStamps`, an `AgeStamper`), clear the whole store including its reserved space (`clearer`, a `StoreClearer`), take locks on keys that hold between instances of the store (`keyLocks`, a `KeyLocks`), and report whether this build can use the store now (`storeAccess`, a `StoreAccessReporter`). Each field but `conditions` and `encryption` is the object to call, or null. A method of `StorageBackend` works on every backend; what a backend may lack is one of these fields. Where cellar has another way, the call works all the same (a move without a `mover` copies the object and deletes the source); where it has none, the call throws `CapabilityMissingError`. A backend that offers nothing extra answers `BackendCapabilities.none()`: `conditions` and `encryption` false and every other field `null`. A backend with `encryption` false throws `CapabilityMissingError` for a write with `encrypt: true`, before it stores a byte. A backend that wraps another builds its value from the inner backend's with the full constructor, whose fields are all required: pass `inner.capabilities.<field>` only where the paragraphs below allow it, and `null` for the rest. A capability that a later version adds is an optional argument, and your wrapper does not offer it until you pass it. Extend `ForwardingBackend` to wrap a backend without writing the forwarding. A subclass offers the inner backend's `conditions`, `encryption`, `leftovers` and `storeAccess`, and nothing else: every other field is `null` until you override `capabilities`. Its `dispose()` leaves the inner backend to whoever built it.
 
 Each class in this part is `abstract` only so the sample compiles on its own: your class implements every other member of the interface, as before.
 
@@ -518,6 +575,7 @@ abstract class MyFileBackend implements StorageBackend, ObjectMaterializer {
     mover: null,
     storedBytes: null,
     conditions: false,
+    encryption: false,
     otherWriters: null,
     verifier: null,
     materializer: this,

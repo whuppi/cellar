@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 
@@ -47,6 +48,7 @@ class InMemoryBackend
     mover: this,
     storedBytes: _reports,
     conditions: conditions,
+    encryption: false,
     otherWriters: null,
     verifier: null,
     materializer: null,
@@ -155,6 +157,7 @@ class InMemoryBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    refuseEncryptionAsked(key, options, runtimeType.toString());
     if (conditions) {
       checkConditionsExclusive(options);
       _check(key, ifAbsent: options.ifAbsent, ifMatch: options.ifMatch);
@@ -184,6 +187,7 @@ class InMemoryBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    refuseEncryptionAsked(key, options, runtimeType.toString());
     if (conditions) {
       checkConditionsExclusive(options);
     } else {

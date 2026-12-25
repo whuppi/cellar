@@ -163,6 +163,9 @@ void main() {
     // would be a second spelling of a stored name; a frozen old layout under
     // a from_N/ folder keeps its own copy.
     final spellings = <String>[];
+    final cellarName = RegExp(
+      '[\'"](${RegExp.escape(reservedMetadataPrefix)}[A-Za-z0-9]+)[\'"]',
+    );
     for (final path in _dartFilesUnder('lib')) {
       if (path == 'lib/src/rules/reserved_metadata.dart') continue;
       if (_isOldLayout(path)) continue;
@@ -172,6 +175,13 @@ void main() {
           if (lines[i].contains("'$name'") || lines[i].contains('"$name"')) {
             spellings.add('$path:${i + 1}: $name');
           }
+        }
+        for (final match in cellarName.allMatches(lines[i])) {
+          final name = match.group(1)!;
+          if (name.endsWith('.dart') || encryptedMetadataNames.contains(name)) {
+            continue;
+          }
+          spellings.add('$path:${i + 1}: $name');
         }
       }
     }

@@ -40,7 +40,7 @@ final class FileSystemKeyLocks implements KeyLocks {
   final Future<T> Function<T>(String key, Future<T> Function() body) typed;
 
   /// Runs the backend's opening, as a write does before it changes anything.
-  final Future<void> Function() opening;
+  final Future<void> Function(String key) opening;
 
   /// Tells the backend's one notice that the system has no file locks.
   final void Function() noticeMissingLocks;
@@ -57,7 +57,7 @@ final class FileSystemKeyLocks implements KeyLocks {
   }) async {
     checkNotDisposed();
     return typed<KeyLock?>(key, () async {
-      await opening();
+      await opening(key);
       final StoreLock lock;
       try {
         lock = await os.lockFile(

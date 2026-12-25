@@ -3,6 +3,8 @@ import 'dart:js_interop';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
+    show globalLockManager;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
@@ -21,6 +23,7 @@ import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 
@@ -59,7 +62,8 @@ final class ObjectWrites {
   ]) async {
     _connection.checkNotDisposed();
     checkConditionsExclusive(options);
-    await _older.ensure();
+    refuseEncryptionAsked(key, options, 'IndexedDbBackend');
+    await _older.ensure(key);
     await _writeStream(key, byteStream, options);
   }
 
@@ -140,7 +144,7 @@ final class ObjectWrites {
           _records.reports.changed(key, before: beforeSize, after: beforeSize);
           Error.throwWithStackTrace(error, stack);
         }
-        if (replaced != null) {
+        if (replaced != null && globalLockManager() != null) {
           await _leases.sweep(key, replaced.generation);
         }
       });
@@ -176,10 +180,12 @@ final class ObjectWrites {
     var before = 0;
     var overOld = false;
     final rung = _older.engine;
+    final bare = globalLockManager() == null;
     await _transactions.write(
       [
         indexedDbObjectsStore,
         indexedDbPartsStore,
+        if (bare) indexedDbReservedStore,
         if (rung != null) ...rung.spaces,
       ],
       key,
@@ -208,6 +214,9 @@ final class ObjectWrites {
               ),
               key.toJS,
             );
+            if (bare && current != null) {
+              _leases.removeUnnamedIn(tx, key, current.generation);
+            }
           }
 
           if (current != null) {

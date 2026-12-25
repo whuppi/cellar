@@ -20,9 +20,10 @@ import 'package:cellar/src/contract/write_options.dart';
 /// ## Capabilities
 ///
 /// [capabilities] is [BackendCapabilities.none], whatever [inner] offers, but
-/// for `conditions`, `leftovers` and `storeAccess`: a write, a delete or a
-/// metadata change carries its condition to [inner] untouched, and every
-/// `ObjectInfo` it returns keeps the etag [inner] gave it; the sweep removes
+/// for `conditions`, `encryption`, `leftovers` and `storeAccess`: a write, a
+/// delete or a metadata change carries its condition to [inner] untouched, and
+/// every `ObjectInfo` it returns keeps the etag [inner] gave it; a write that
+/// asks for encryption reaches [inner] with that option; the sweep removes
 /// the leftovers of [inner], which this layer does not change; and the store
 /// is [inner]'s, so its access report is too. A decorator that does not
 /// understand any other capability must not offer it, since it may change
@@ -65,6 +66,7 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: null,

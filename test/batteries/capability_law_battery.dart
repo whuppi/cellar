@@ -14,6 +14,7 @@ const List<String> _abilities = [
   'mover',
   'storedBytes',
   'conditions',
+  'encryption',
   'verifier',
   'materializer',
   'persistence',
@@ -26,6 +27,7 @@ bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
   'mover' => capabilities.mover != null,
   'storedBytes' => capabilities.storedBytes != null,
   'conditions' => capabilities.conditions,
+  'encryption' => capabilities.encryption,
   'verifier' => capabilities.verifier != null,
   'materializer' => capabilities.materializer != null,
   'persistence' => capabilities.persistence != null,
@@ -129,6 +131,23 @@ void runCapabilityLaw(
       await scope.write('more', _held);
       stop();
       expect(reports, isNotEmpty);
+    }, timeout: t(10));
+
+    test('encryption', () async {
+      const asked = WriteOptions(encrypt: true);
+      if (offers.contains('encryption')) {
+        await scope.write('asked', _held, asked);
+        expect((await scope.head('asked'))!.encrypted, isTrue);
+        expect(await scope.read('asked'), _held);
+        return;
+      }
+      final before = await seen();
+      await expectLater(
+        () => scope.write('asked', _held, asked),
+        throwsA(_missing('encryption')),
+      );
+      expect(await seen(), before);
+      expect(await scope.head('asked'), isNull);
     }, timeout: t(10));
 
     test('conditions', () async {

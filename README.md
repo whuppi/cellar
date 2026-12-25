@@ -337,6 +337,7 @@ await cellar.copy('docs/a', 'docs/b', ifAbsent: true);                // never r
 - A move inside one bucket on the filesystem is a rename. No bytes are copied, unless you pass `ifAbsent: true` or your resolver gives the new key another encryption key.
 - A move into another bucket copies the object and then deletes the source.
 - With `ifAbsent: true`, cellar never replaces an object. It throws `PreconditionFailedError`.
+- An encrypted object stays encrypted when you copy or move it. The other bucket encrypts it with its own key. If that bucket has no encryption, the call throws `CapabilityMissingError`, and cellar stores nothing.
 - You also have `copyPrefix` and `moveBucket`.
 
 ### Know when something changes
@@ -526,11 +527,26 @@ final entry = await cellar.read('diary/today');           // you get the plain b
 await cellar.write('cache/thumb', data, encrypt: false);  // this object is not encrypted
 ```
 
+- `encrypt: true` in a cellar without `encryption:` throws `CapabilityMissingError`. cellar never stores such an object unencrypted.
+- To make a copy that is not encrypted, read the object and write it with `encrypt: false`.
 - cellar encrypts an object in chunks. So `readStream` and `readRange` work on an encrypted object too.
 - If your resolver has no key, a read throws `EncryptionKeyMissingError`. Once a 2.0.0 cellar with encryption has opened a bucket, a cellar without encryption cannot read that bucket's encrypted objects by mistake: the read throws `EncryptionKeyMissingError`.
 - A cellar opened without `encryption:` cannot look at bytes. For an object with no metadata file it hands out the stored bytes; in a store that 1.0.0 wrote, that can be an encrypted object whose write was interrupted.
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
 - The [example](https://pub.dev/packages/cellar/example) has a complete `ObjectEncryptor`. Its cipher is not secure. It only shows how the class works.
+
+**What encryption does not protect.** cellar encrypts the bytes of an object and nothing else. These limits matter when another person or program can read or change your stored files:
+
+- The key name, the content type, the metadata and the size are stored as plain text, and nothing detects a change of them. The size from `head` and `list` can then be wrong, and an object can read as empty.
+- A person can replace an encrypted object with plain bytes. `read` returns those bytes, with no error.
+- An encrypted object is not tied to its key name. If your resolver gives two objects the same encryption key, a person can put the encrypted bytes of one in the place of the other. `read` returns the wrong object, with no error.
+- A person can put back an older version of an object.
+
+If your app needs more:
+
+- Return a different encryption key for each object from your `EncryptionKeyResolver`. `resolveKey` gets the key name, so you can derive the encryption key from it and a secret. Then an object in the wrong place fails to decrypt, if your cipher authenticates each chunk with the key. The resolver does not get the bucket name, so this does not separate the same key name in two buckets.
+- Check that `(await cellar.head(key))?.encrypted` is true before you trust an object. It is false for plain bytes.
+- Put the facts that you must trust, such as the key name, the bucket, the size and a version number, inside the bytes that you write. Compare them after the read. To find an older version, keep the newest version number in a place that the other person cannot change.
 
 ### Give other code a file path or a URL
 
@@ -667,7 +683,7 @@ cellar does these things by itself:
 - It coordinates the tabs of your app, so two tabs can use one store.
 - It upgrades the store when a newer version of your app opens it.
 
-On a page without Web Locks (not a secure context, or an old browser), cellar frees the storage of what you delete, replace or clear. It cannot free what another tab left half written, because it cannot know that the tab is gone. Serve the application over HTTPS.
+On a page without Web Locks (not a secure context, or an old browser), cellar frees the storage of what you delete, replace or clear, unless the page closes while it still reads that object. It cannot free what another tab left half written, because it cannot know that the tab is gone. Serve the application over HTTPS.
 
 Only your app can do two things.
 
@@ -738,7 +754,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `KeyConflictError` | The key is already a folder of objects, or is under a key that is an object. Or you copy or move a volume to a key that has a volume. Nothing was written. |
 | `PreconditionFailedError` | An `ifAbsent` or `ifMatch` condition was false. Nothing was changed. A `copy` or a `move` also throws it when another writer changes the source during the call. The older version can then be at the destination. |
 | `WriteError` | The write failed, for example no permission, or a device error. |
-| `StorageFullError` | A `WriteError`: the disk or the browser's quota is full. Nothing was written. |
+| `StorageFullError` | A `WriteError`: the disk or the browser's quota is full, at a write or when the store opens. Nothing was written. |
 | `ReadError` | cellar could not read the store. A missing key is never this error. |
 | `CorruptedObjectError` | The bytes are damaged, or they do not match their checksum. |
 | `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |

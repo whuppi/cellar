@@ -193,6 +193,7 @@ final class PartStoreBackend
     mover: this,
     storedBytes: _reports,
     conditions: _conditional,
+    encryption: false,
     otherWriters: null,
     verifier: this,
     materializer: null,
