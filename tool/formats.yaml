@@ -111,9 +111,8 @@ formats:
     tags: {}
     mark: "<bucket>/.cellar/format"
     reason: >-
-      The file-system store had no format mark (1.0.0 wrote none) and the
-      backup-exclusion takeover runs once per folder: a mark and a schema
-      rung, neither a data field to add.
+      The file-system store had no format mark (1.0.0 wrote none): the mark
+      is a file in each bucket, neither a data field to add.
     reader: lib/src/backends/file_system/format
     fixtures: []
     allowed_imports:
