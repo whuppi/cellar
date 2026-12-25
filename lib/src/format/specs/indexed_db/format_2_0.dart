@@ -210,6 +210,13 @@ const indexedDbFormat2_0 = StoreSpec(
       nameClass: NameClass.owned,
       record: _tombstoneRow,
     ),
+    // A kept generation: the parts of the generation named by the row are never
+    // swept. This build never writes the row.
+    NameRule(
+      'kept',
+      pattern: r'^reserved/kept/[0-9a-f]{16}$',
+      nameClass: NameClass.reserved,
+    ),
     NameRule(
       'bucketDatabase',
       pattern: _bucketDatabaseName,

@@ -103,7 +103,7 @@ final class GenerationLeases {
   Future<void> _deletePartsIfDead(String key, String generation) async {
     try {
       await _transactions.write(
-        [indexedDbObjectsStore, indexedDbPartsStore],
+        [indexedDbObjectsStore, indexedDbPartsStore, indexedDbReservedStore],
         key,
         (tx) {
           tx.read(tx.store(indexedDbObjectsStore).get(key.toJS), (raw) {
@@ -111,10 +111,18 @@ final class GenerationLeases {
               final record = _rows.parse(key, raw);
               if (record.generation == generation) return;
             }
-            tx.deleteGeneration(
-              key,
-              generation,
-              generationRange(key, generation),
+            tx.read(
+              tx.store(indexedDbReservedStore).get(
+                '$indexedDbKeptPrefix$generation'.toJS,
+              ),
+              (kept) {
+                if (kept != null) return;
+                tx.deleteGeneration(
+                  key,
+                  generation,
+                  generationRange(key, generation),
+                );
+              },
             );
           });
         },

@@ -65,6 +65,8 @@ import '../format/store_validator_battery.dart';
 import '../platform/web/later_minor_indexed_db_battery.dart';
 import '../platform/web/indexed_db_mark_writer_battery.dart';
 import '../platform/web/indexed_db_mark_born_battery.dart';
+import '../platform/web/indexed_db_row_clear_tombstone_battery.dart';
+import '../platform/web/indexed_db_row_kept_battery.dart';
 import '../platform/web/indexed_db_row_locks_battery.dart';
 import '../platform/web/indexed_db_row_parts_battery.dart';
 import '../platform/web/indexed_db_row_volume_battery.dart';
@@ -214,6 +216,8 @@ void runWebBatteries() {
   registerIndexedDbRowPartsTests();
   registerIndexedDbRowLocksTests();
   registerIndexedDbRowVolumeTests();
+  registerIndexedDbRowClearTombstoneTests();
+  registerIndexedDbRowKeptTests();
   registerRecordBuildTests();
   registerNameCheckTests();
   registerFileSystemNamesTests();
