@@ -3,9 +3,9 @@
 /// `BackendCapabilities.ageStamps`, offered by the backends that keep an age
 /// stamp beside each object — the filesystem, IndexedDB, and the part store
 /// when its store checks conditions — passed through by the encryption layer,
-/// which changes neither the keys nor the etags, and offered by the layer over
-/// a 1.0.0 chunk store when its current store does. An object of a backend that
-/// offers none gets no stamp after its write. An age rule counts an object
+/// which changes neither the keys nor the etags, and offered by
+/// `ChunkedBackendUpgrade` when its current store does. An object of a backend
+/// that offers none gets no stamp after its write. An age rule counts an object
 /// without a stamp from `ObjectInfo.lastModified`, and with a `trustedNow` it
 /// leaves such an object alone.
 ///
