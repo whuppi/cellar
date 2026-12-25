@@ -47,6 +47,10 @@ final class _RefusingDisk extends VolatileFileSystem {
   /// The name of the call that was refused, or null when none was.
   String? refused;
 
+  /// The folder that lies on a disk of its own, so no rename crosses its edge;
+  /// null when there is one disk.
+  String? secondDevice;
+
   /// Refuses the [n]-th call from now with [error].
   void refuseCall(int n, FileSystemException error) {
     _at = portCalls + n;
@@ -75,6 +79,15 @@ final class _RefusingDisk extends VolatileFileSystem {
   @override
   Future<void> renameFolder(String fromPath, String toPath) async {
     _call('renameFolder $toPath');
+    final other = secondDevice;
+    if (other != null &&
+        fromPath.startsWith('$other/') != toPath.startsWith('$other/')) {
+      throw FileSystemException(
+        'Invalid cross-device link',
+        fromPath,
+        const OSError('Invalid cross-device link', 18),
+      );
+    }
     return super.renameFolder(fromPath, toPath);
   }
 
@@ -614,6 +627,85 @@ void registerFileSystemEveryCallTests() {
         ], isEmpty);
       },
     );
+
+    for (final error in [_denied, _full]) {
+      test('volumes: moveTo a store on another disk, ${error.message}: the '
+          'volume is whole at one of its keys, and the sweep leaves no copy '
+          'and no trash', () async {
+        Future<({_RefusingDisk disk, VolumeHost from, VolumeHost to})>
+        arranged() async {
+          final disk = _RefusingDisk()..secondDevice = '/other';
+          final from = _volumes(fileSystemBackendWithSeams('/store', os: disk));
+          final to = _volumes(fileSystemBackendWithSeams('/other', os: disk));
+          final made = await from.create('v') as VolumeDirectory;
+          await disk.writeFile('${made.path}/data', _body);
+          await to.keys('');
+          return (disk: disk, from: from, to: to);
+        }
+
+        Future<List<String>> filesOf(_RefusingDisk disk, String part) async => [
+          for (final root in ['/store', '/other'])
+            await for (final entry in disk.listFolder(root, recursive: true))
+              if (entry.isFile && entry.path.contains('/.cellar/$part/'))
+                entry.path,
+        ];
+
+        final probe = await arranged();
+        final before = probe.disk.portCalls;
+        await probe.from.moveTo('v', probe.to, 'v2');
+        final calls = probe.disk.portCalls - before;
+        expect(await probe.from.keys(''), isEmpty);
+        expect(await probe.to.keys(''), ['v2']);
+
+        final cleaning = <String>{};
+        for (var n = 1; n <= calls; n++) {
+          final (:disk, :from, :to) = await arranged();
+          disk.refuseCall(n, error);
+          Object? failure;
+          try {
+            await from.moveTo('v', to, 'v2');
+          } on Object catch (caught) {
+            failure = caught;
+          }
+          final at = 'call $n of $calls (${disk.refused})';
+          if (failure == null) {
+            cleaning.add(disk.refused!.split(' ').first);
+            expect(await from.keys(''), isEmpty, reason: at);
+            expect(await to.keys(''), ['v2'], reason: at);
+          } else {
+            expect(
+              failure,
+              error == _full
+                  ? isA<StorageError>()
+                  : anyOf(isA<WriteError>(), isA<ReadError>()),
+              reason: at,
+            );
+            expect(
+              (failure as StorageError).key,
+              anyOf('v', 'v2', ''),
+              reason: at,
+            );
+          }
+          for (final root in ['/store', '/other']) {
+            final next = fileSystemBackendWithSeams(root, os: disk);
+            await next.sweep();
+            await next.dispose();
+          }
+          expect(await filesOf(disk, 'trash'), isEmpty, reason: at);
+          final whole = await filesOf(disk, 'volumes');
+          expect(whole, isNotEmpty, reason: at);
+          for (final path in whole) {
+            expect(await disk.readFile(path), _body, reason: at);
+          }
+        }
+        expect(
+          cleaning,
+          contains('readFile'),
+          reason:
+              'the look at the mark before the trash is removed was refused',
+        );
+      });
+    }
 
     for (final (name, start) in [
       (
