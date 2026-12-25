@@ -1545,7 +1545,7 @@ void _encryptedClear() {
   );
 }
 
-/// A store whose next write of the encryption mark fails, after [arm], as a
+/// A store whose next write of the encryption mark fails once it is armed, as a
 /// store that loses its write does. It offers the capabilities of its inner
 /// backend, so a layer above it takes that backend's clearer.
 final class _FailsMarkWrite extends ForwardingBackend {

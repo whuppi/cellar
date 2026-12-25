@@ -140,8 +140,9 @@ final class EncryptedWrites {
     await _opening.refuseWrite();
     // A delete that covers the layer's mark is a clear of the store as far as
     // the mark goes: the mark is written back with the facts it read.
-    if (!encryptedStateKey.startsWith(prefix))
+    if (!encryptedStateKey.startsWith(prefix)) {
       return _inner.deletePrefix(prefix);
+    }
     final mark = await readEncryptedFormatMark(_inner);
     await _inner.deletePrefix(prefix);
     if (mark.present) {
