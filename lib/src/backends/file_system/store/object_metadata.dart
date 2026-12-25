@@ -49,12 +49,12 @@ final class ObjectMetadata {
       path,
       () => _opening.writing(
         key,
-        () => _gate.underStripes(
+        () => _gate.changing(
           [_gate.stripeOf(key)],
           ifAbsent: () => throw ifMatch == null
               ? ObjectNotFoundError(key)
               : PreconditionFailedError(key, expected: ifMatch),
-          (held) async {
+          (change) async {
             // Before anything else: a missing object under a condition is a
             // failed condition, never a missing file.
             await _pairs.checkCondition(
@@ -68,7 +68,7 @@ final class ObjectMetadata {
             );
             if (facts == null) throw ObjectNotFoundError(key);
             await _replaceMetadata(
-              held,
+              change,
               path,
               facts,
               contentType: contentType,
@@ -92,10 +92,10 @@ final class ObjectMetadata {
       path,
       () => _opening.writing(
         key,
-        () => _gate.underStripes(
+        () => _gate.changing(
           [_gate.stripeOf(key)],
           ifAbsent: () => throw PreconditionFailedError(key, expected: ifMatch),
-          (_) async {
+          (change) async {
             final facts = await _opening.reading(
               key,
               () => _context.os.statFile(path),
@@ -120,6 +120,7 @@ final class ObjectMetadata {
             final temps = <String>[];
             try {
               await _pairs.commitSidecar(
+                change,
                 sidecarPath,
                 Sidecar(
                   current: SidecarEntry(
@@ -135,7 +136,7 @@ final class ObjectMetadata {
                 folders: [parentOf(sidecarPath)],
               );
               if (entry.rev == null) {
-                await _context.os.setModified(
+                await change.os.setModified(
                   sidecarPath,
                   DateTime.fromMicrosecondsSinceEpoch(
                     seen.sidecarModified ?? 0,
@@ -144,7 +145,7 @@ final class ObjectMetadata {
                 );
               }
             } catch (error, stack) {
-              await _pairs.removeTemps(temps);
+              await _pairs.removeTemps(change, temps);
               Error.throwWithStackTrace(error, stack);
             }
           },
@@ -157,7 +158,7 @@ final class ObjectMetadata {
   /// [contentType] and [metadata]; the sidecar names no previous object. A
   /// call with neither still writes one, since the sidecar holds the rev.
   Future<void> _replaceMetadata(
-    HeldStripes held,
+    MayChange change,
     String path,
     FileFacts facts, {
     required String? contentType,
@@ -170,10 +171,14 @@ final class ObjectMetadata {
     // A metadata change is a commit: it counts, and it writes a sidecar with a
     // new rev. A sidecar is never removed here, even for an object with no
     // metadata left.
-    await _clock.count(held, counts: !keys.isStateKey(_paths.keyOfPath(path)));
+    await _clock.count(
+      change,
+      counts: !keys.isStateKey(_paths.keyOfPath(path)),
+    );
     final temps = <String>[];
     try {
       await _pairs.commitSidecar(
+        change,
         sidecarPath,
         Sidecar(
           current: SidecarEntry(
@@ -189,7 +194,7 @@ final class ObjectMetadata {
         folders: _flusher.chainOf(parentOf(path)),
       );
     } catch (error, stack) {
-      await _pairs.removeTemps(temps);
+      await _pairs.removeTemps(change, temps);
       Error.throwWithStackTrace(error, stack);
     }
   }

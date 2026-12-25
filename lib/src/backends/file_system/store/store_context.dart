@@ -18,6 +18,7 @@ final class StoreContext {
     required this.lockWait,
     required this.onNotice,
     required this.checkNotDisposed,
+    required this.checkNotStopped,
     required this._isDisposed,
   }) : kept = KeptNamesOs(port, durability: durability) {
     os = SpecCheckedFileSystemOs(kept, base: baseDir);
@@ -43,6 +44,10 @@ final class StoreContext {
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
+
+  /// Throws a [StateError] once dispose has returned, so a call that was in
+  /// flight when dispose began may still reach its commit point before that.
+  final void Function() checkNotStopped;
 
   final bool Function() _isDisposed;
 

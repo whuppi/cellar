@@ -17,6 +17,7 @@ import 'dart:io' show FileSystemException;
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart';
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show MayChange;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:meta/meta.dart';
 
@@ -57,6 +58,7 @@ typedef FileSystemSchemaRungs = ({
 /// takeover's side effects but writes no mark.
 Future<FileSystemSchemaRungs> runFileSystemSchemaRungs({
   required SpecCheckedFileSystemOs os,
+  required MayChange change,
   required String folder,
   required String reservedFolder,
   required Future<bool> Function() namesRung,
@@ -82,7 +84,7 @@ Future<FileSystemSchemaRungs> runFileSystemSchemaRungs({
     if (to == 2) {
       clean = await namesRung();
       try {
-        await os.takeOverBackupExclusion(folder);
+        await change.os.takeOverBackupExclusion(folder);
       } on FileSystemException catch (error) {
         takeoverError = error;
       }

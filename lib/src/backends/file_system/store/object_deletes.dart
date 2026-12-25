@@ -49,14 +49,14 @@ final class ObjectDeletes {
         file,
         // A bucket whose folder is missing holds no object: nothing to
         // delete, and an etag asked for is not there.
-        () => _gate.underStripes(
+        () => _gate.changing(
           [_gate.stripeOf(key)],
           ifAbsent: () {
             if (ifMatch != null) {
               throw PreconditionFailedError(key, expected: ifMatch);
             }
           },
-          (held) async {
+          (change) async {
             await _pairs.checkCondition(
               file,
               ifAbsent: false,
@@ -69,11 +69,11 @@ final class ObjectDeletes {
             // returned delete can come back after a power cut.
             final facts = await _context.os.statFile(file);
             if (facts != null) {
-              await _clock.count(held, counts: !keys.isStateKey(key));
+              await _clock.count(change, counts: !keys.isStateKey(key));
               _context.reports.changing(key, before: facts.size);
               var after = facts.size;
               try {
-                await _context.os.deleteFile(file);
+                await change.os.deleteFile(file);
                 after = 0;
                 await _flusher.folders({parentOf(file)});
               } finally {
@@ -81,7 +81,7 @@ final class ObjectDeletes {
               }
             }
             if (await _context.os.fileExists(sidecar)) {
-              await _context.os.deleteFile(sidecar);
+              await change.os.deleteFile(sidecar);
               await _flusher.folders({parentOf(sidecar)});
             }
           },
@@ -101,16 +101,16 @@ final class ObjectDeletes {
       prefix,
       () => _gate.queue.runPrefix(
         _gate.queuePrefixOf(prefix),
-        () => _gate.underStripes(
+        () => _gate.changing(
           [for (var i = 0; i < CommitGate.stripeCount; i++) i],
           ifAbsent: () {},
-          (held) async {
+          (change) async {
             // Before the work and after it: a count that began in between is
             // spoiled by the second, also when the work fails part way.
             _context.reports.unknown(prefix);
             try {
-              await _clock.count(held);
-              await underPrefix(prefix);
+              await _clock.count(change);
+              await underPrefix(change, prefix);
             } finally {
               _context.reports.unknown(prefix);
             }
@@ -121,7 +121,7 @@ final class ObjectDeletes {
   }
 
   /// Removes the objects under [prefix]. The caller holds every stripe.
-  Future<void> underPrefix(String prefix) async {
+  Future<void> underPrefix(MayChange change, String prefix) async {
     // Empty prefix = clear everything — but delete the CHILDREN, never
     // the base directory itself: the root carries OS attributes (the
     // backup exclusion) that a delete-and-recreate would silently lose.
@@ -142,12 +142,12 @@ final class ObjectDeletes {
             if (!_paths.isReservedName(entry.path) && _paths.isKeyName(entry))
               entry,
         ];
-        await removeFiles([
+        await removeFiles(change, [
           for (final entry in entries)
             if (entry.isFile) entry.path,
         ]);
         for (final entry in entries) {
-          if (!entry.isFile) await removeTree(entry.path, changed);
+          if (!entry.isFile) await removeTree(change, entry.path, changed);
         }
       }
       await _flusher.folders(changed);
@@ -157,6 +157,7 @@ final class ObjectDeletes {
     // recursive delete fast path.
     if (prefix.endsWith('/')) {
       await removeTree(
+        change,
         _paths.folderOfNames(
           fsnames.pathOf(prefix.substring(0, prefix.length - 1)),
         ),
@@ -186,13 +187,13 @@ final class ObjectDeletes {
       for (final entry in listed)
         if (_entryMatches(entry, startNames, prefix, partial)) entry,
     ];
-    await removeFiles([
+    await removeFiles(change, [
       for (final entry in entries)
         if (entry.isFile) entry.path,
       ...await _pieceFilesUnder(prefix, startNames, listed),
     ]);
     for (final entry in entries) {
-      if (!entry.isFile) await removeTree(entry.path, changed);
+      if (!entry.isFile) await removeTree(change, entry.path, changed);
     }
     await _flusher.folders(changed);
   }
@@ -253,7 +254,7 @@ final class ObjectDeletes {
   /// loses its body's, which would leave an object that lost its metadata,
   /// and the cost is two flushes per folder, however many files there are.
   /// A write temp that refuses to go stays, since it is not an object.
-  Future<void> removeFiles(List<String> files) async {
+  Future<void> removeFiles(MayChange change, List<String> files) async {
     final sidecars = {
       for (final file in files)
         if (file.endsWith(keys.sidecarSuffix)) file,
@@ -267,7 +268,7 @@ final class ObjectDeletes {
     ]) {
       for (final file in phase) {
         try {
-          await _context.os.deleteFile(file);
+          await change.os.deleteFile(file);
         } on FileSystemException catch (error, stack) {
           // A write temp is no object, and one that cannot be deleted is in
           // use (Windows refuses a file its writer has open): it is left to
@@ -287,24 +288,28 @@ final class ObjectDeletes {
   /// per-file safe deletes, and an rmdir whose failure is ignored. Adds [dir]'s
   /// parent to [changed]; the folders that lost a file in the fallback are
   /// flushed by [removeFiles].
-  Future<void> removeTree(String dir, Set<String> changed) async {
+  Future<void> removeTree(
+    MayChange change,
+    String dir,
+    Set<String> changed,
+  ) async {
     if (!await _context.os.folderExists(dir)) return;
     final parent = parentOf(
       dir.endsWith('/') ? dir.substring(0, dir.length - 1) : dir,
     );
     changed.add(parent);
     try {
-      await _context.os.deleteFolder(dir, recursive: true);
+      await change.os.deleteFolder(dir, recursive: true);
       return;
     } on FileSystemException {
       // Fall through to per-file deletion with tombstone fallback.
     }
-    await removeFiles([
+    await removeFiles(change, [
       await for (final entry in _context.os.listFolder(dir, recursive: true))
         if (entry.isFile) entry.path,
     ]);
     try {
-      await _context.os.deleteFolder(dir, recursive: true);
+      await change.os.deleteFolder(dir, recursive: true);
     } on FileSystemException {
       // Some files may have been tombstoned and still hold the dir open.
       // Sweep will pick them up later.

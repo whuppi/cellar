@@ -51,6 +51,7 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/format/names_tree.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart' show MayChange;
 import 'package:cellar/src/backends/file_system/format/plain_names.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FolderEntry, isGoneNow;
@@ -237,10 +238,10 @@ final class FileSystemNamesRung {
 
   /// Renames every plain name under the bucket, in the phases of the library
   /// comment, flushing at the end of each. Answers how many names it renamed.
-  Future<int> renameAll() async {
+  Future<int> renameAll(MayChange change) async {
     // Pairs are not plain names: they are renamed before the count, and are
     // not counted in the notices.
-    await _pairsPhase(folder);
+    await _pairsPhase(change, folder);
     final count = await countPlain();
     if (count == 0) {
       await _flushPhase();
@@ -253,14 +254,14 @@ final class FileSystemNamesRung {
     _renamed = 0;
     // A folder renamed late or never changes nothing for what lies in it, so
     // the folders are flushed with the next phase.
-    await _foldersPhase(folder, folder);
-    await _stalePhase(folder, folder);
+    await _foldersPhase(change, folder, folder);
+    await _stalePhase(change, folder, folder);
     await _flushPhase();
-    await _bodiesPhase(folder, folder);
+    await _bodiesPhase(change, folder, folder);
     await _flushPhase();
-    await _sidecarsPhase(folder, folder);
+    await _sidecarsPhase(change, folder, folder);
     await _flushPhase();
-    await _removeMergedPhase(folder, folder);
+    await _removeMergedPhase(change, folder, folder);
     await _flushPhase();
     return _renamed;
   }
@@ -294,7 +295,7 @@ final class FileSystemNamesRung {
   /// Runs one rename of a phase. A failure that says the volume as a whole
   /// cannot change (no room, a read-only volume) stops the phases. Any other
   /// failure leaves this name plain, counts it, and the walk goes on.
-  Future<bool> _attempt(
+  Future<bool> _attempt(MayChange change, 
     Future<void> Function() act, {
     bool gated = true,
   }) async {
@@ -316,15 +317,15 @@ final class FileSystemNamesRung {
   // Pairs: a sidecar of another spelling of its body's name takes the body's
   // spelling. Only a folding disk answers the body's exact sidecar name yes, so
   // the rename happens there alone; the folder is flushed with phase 1.
-  Future<void> _pairsPhase(String dir) async {
+  Future<void> _pairsPhase(MayChange change, String dir) async {
     final names = {
       for (final entry in await _tree.list(dir))
         if (entry.isFile) nameOf(entry.path),
     };
     final pairs = await _pairsIn(dir, names);
     for (final MapEntry(key: name, value: sidecar) in pairs.entries) {
-      final moved = await _attempt(() async {
-        await os.renameOverPlain('$dir/$sidecar', '$dir/$name$sidecarSuffix');
+      final moved = await _attempt(change, () async {
+        await change.os.renameOverPlain('$dir/$sidecar', '$dir/$name$sidecarSuffix');
         _touched.add(dir);
       });
       if (!moved) {
@@ -334,7 +335,7 @@ final class FileSystemNamesRung {
       }
     }
     for (final sub in await _tree.foldersOf(dir)) {
-      await _pairsPhase(sub.path);
+      await _pairsPhase(change, sub.path);
     }
   }
 
@@ -403,19 +404,20 @@ final class FileSystemNamesRung {
 
   // Phase 0: folders, top down. A folder whose target exists stays: the next
   // phases take its content over.
-  Future<void> _foldersPhase(String src, String dst) async {
+  Future<void> _foldersPhase(MayChange change, String src, String dst) async {
     for (final sub in await _tree.foldersOf(src)) {
       if (_stopped != null) return;
       if (src == dst && !sub.plain) {
-        await _foldersPhase(sub.path, sub.path);
+        await _foldersPhase(change, sub.path, sub.path);
         continue;
       }
       // A folder that holds a refused pair stays under its name for this run.
       if (_paired.any((path) => path.startsWith('${sub.path}/'))) continue;
       var target = '';
       var renamed = false;
-      final done = await _attempt(() async {
+      final done = await _attempt(change, () async {
         final parent = await _tree.folderFor(
+          change,
           dst,
           sub.pieces.sublist(0, sub.pieces.length - 1),
         );
@@ -425,7 +427,7 @@ final class FileSystemNamesRung {
         }
         if (await os.folderExists(target)) return;
         try {
-          await os.renameFolder(sub.path, target);
+          await change.os.renameFolder(sub.path, target);
         } on FileSystemException catch (error, stack) {
           // Gone since it was listed: nothing is left to rename.
           if (await isGoneNow(os, sub.path)) return;
@@ -438,12 +440,12 @@ final class FileSystemNamesRung {
         renamed = true;
       });
       if (!done) continue;
-      await _foldersPhase(renamed ? target : sub.path, target);
+      await _foldersPhase(change, renamed ? target : sub.path, target);
     }
   }
 
   // Phase 1: a body with no sidecar beside it takes its target's sidecar away.
-  Future<void> _stalePhase(String src, String dst) async {
+  Future<void> _stalePhase(MayChange change, String src, String dst) async {
     final entries = await _tree.list(src);
     final names = {for (final entry in entries) nameOf(entry.path)};
     final dotted = await _dottedIn(names, dst);
@@ -463,18 +465,18 @@ final class FileSystemNamesRung {
       if (!await os.fileExists(sidecar)) continue;
       // Not gated by a stop: a body that stays plain must not keep the sidecar
       // of the older object it replaces.
-      await _attempt(() async {
-        await os.deleteFile(sidecar);
+      await _attempt(change, () async {
+        await change.os.deleteFile(sidecar);
         _touched.add(dir);
       }, gated: false);
     }
     for (final child in await _tree.children(src, dst)) {
-      await _stalePhase(child.src, child.dst);
+      await _stalePhase(change, child.src, child.dst);
     }
   }
 
   // Phase 2: every body that moves is renamed over its target.
-  Future<void> _bodiesPhase(String src, String dst) async {
+  Future<void> _bodiesPhase(MayChange change, String src, String dst) async {
     final entries = await _tree.list(src);
     final dotted = await _dottedIn({
       for (final entry in entries)
@@ -489,8 +491,9 @@ final class FileSystemNamesRung {
       final pieces = segment == null
           ? _piecesOf(name)
           : fsnames.pathOf(segment);
-      final moved = await _attempt(() async {
+      final moved = await _attempt(change, () async {
         final dir = await _tree.folderFor(
+          change,
           dst,
           pieces.sublist(0, pieces.length - 1),
         );
@@ -498,7 +501,7 @@ final class FileSystemNamesRung {
         if (await os.folderExists(target)) {
           throw FileSystemException('a folder holds the name', target);
         }
-        await _moveFile(src, name, dir, pieces.last);
+        await _moveFile(change, src, name, dir, pieces.last);
       });
       // Its sidecar stays beside it: alone it would be evidence of nothing.
       if (!moved && segment != null) {
@@ -508,12 +511,12 @@ final class FileSystemNamesRung {
       }
     }
     for (final child in await _tree.children(src, dst)) {
-      await _bodiesPhase(child.src, child.dst);
+      await _bodiesPhase(change, child.src, child.dst);
     }
   }
 
   // Phase 3: every sidecar whose body has moved is renamed over its target.
-  Future<void> _sidecarsPhase(String src, String dst) async {
+  Future<void> _sidecarsPhase(MayChange change, String src, String dst) async {
     final entries = await _tree.list(src);
     final names = {for (final entry in entries) nameOf(entry.path)};
     for (final entry in entries) {
@@ -523,30 +526,31 @@ final class FileSystemNamesRung {
       if (names.contains(body) || !_bodyMoves(body, src, dst)) continue;
       if (_paired.contains('$src/$name')) continue;
       final pieces = _piecesOf(body);
-      await _attempt(() async {
+      await _attempt(change, () async {
         final dir = await _tree.folderFor(
+          change,
           dst,
           pieces.sublist(0, pieces.length - 1),
         );
-        await _moveFile(src, name, dir, '${pieces.last}$sidecarSuffix');
+        await _moveFile(change, src, name, dir, '${pieces.last}$sidecarSuffix');
       });
     }
     for (final child in await _tree.children(src, dst)) {
-      await _sidecarsPhase(child.src, child.dst);
+      await _sidecarsPhase(change, child.src, child.dst);
     }
   }
 
   // Phase 4: a merged folder is removed once it is empty. One that still holds
   // a file that is not the store's (a stranger, a write temp) stays: no key
   // names it, so no listing enters it.
-  Future<void> _removeMergedPhase(String src, String dst) async {
+  Future<void> _removeMergedPhase(MayChange change, String src, String dst) async {
     for (final child in await _tree.children(src, dst)) {
-      await _removeMergedPhase(child.src, child.dst);
+      await _removeMergedPhase(change, child.src, child.dst);
       if (child.src == child.dst || (await _tree.list(child.src)).isNotEmpty) {
         continue;
       }
-      await _attempt(() async {
-        await os.deleteFolder(child.src, recursive: false);
+      await _attempt(change, () async {
+        await change.os.deleteFolder(child.src, recursive: false);
         _touched.add(parentOf(child.src));
         _count();
       });
@@ -558,7 +562,7 @@ final class FileSystemNamesRung {
   /// A power cut can leave one file under both names when the rename crossed
   /// two folders, and a rename between two names of one file does nothing: the
   /// old name is then removed by itself.
-  Future<void> _moveFile(
+  Future<void> _moveFile(MayChange change, 
     String src,
     String name,
     String dir,
@@ -568,9 +572,9 @@ final class FileSystemNamesRung {
     final to = '$dir/$target';
     try {
       if (src != dir && await _isOneFile(from, to)) {
-        await os.deleteFile(from);
+        await change.os.deleteFile(from);
       } else {
-        await os.renameOver(from, to);
+        await change.os.renameOver(from, to);
       }
     } on FileSystemException catch (error, stack) {
       // Gone since it was listed, moved by another instance: nothing of this

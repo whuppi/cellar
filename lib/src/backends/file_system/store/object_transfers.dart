@@ -48,7 +48,12 @@ final class ObjectTransfers {
       await _commits.replace(
         dest,
         FilledBody((temp, {required wantCrc}) async {
-          await _pairs.copyBody(source, sourceKey, temp);
+          await _pairs.copyBody(
+            source,
+            sourceKey,
+            temp,
+            (await _gate.mayFill()).os.copyFile,
+          );
           // The operating system copied the bytes: only a bucket that keeps a
           // checksum takes one.
           if (!_context.checksum) return null;
@@ -78,10 +83,10 @@ final class ObjectTransfers {
       destKey,
       () => _gate.queue.runAll(
         [source, dest],
-        () => _gate.underStripes(
+        () => _gate.changing(
           {_gate.stripeOf(sourceKey), _gate.stripeOf(destKey)},
           ifAbsent: () => throw ObjectNotFoundError(sourceKey),
-          (held) async {
+          (change) async {
             final (facts, entry, sourceCarried) = await _opening.reading(
               sourceKey,
               () async {
@@ -98,7 +103,7 @@ final class ObjectTransfers {
               await _opening.ensureFormatMark();
             }
             await _commits.commitLocked(
-              held,
+              change,
               dest,
               bodyPath: source,
               movedFacts: facts,

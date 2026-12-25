@@ -60,16 +60,16 @@ final class NamesUpgrade {
     var inRung = false;
     var kept = const <String, String>{};
     try {
-      await _gate.underStripes(
+      await _gate.changing(
         [for (var i = 0; i <= CommitGate.stripeCount; i++) i],
-        (_) async {
+        (change) async {
           inRung = true;
           final mark = await readFileSystemFormatMark(
             _context.os,
             _paths.reservedFolder,
           );
           if (!marked && mark.version >= fileSystemFormatVersion) return;
-          renamed = await rung.renameAll() > 0;
+          renamed = await rung.renameAll(change) > 0;
           kept = await rung.keptNames();
         },
         wait: lockWait,
@@ -86,6 +86,9 @@ final class NamesUpgrade {
         'renames them. First error: ${rung.firstError}',
       );
     }
-    return renamed && kept.isEmpty && !rung.vanished;
+    return renamed &&
+        kept.isEmpty &&
+        !rung.vanished &&
+        rung.firstError == null;
   }
 }

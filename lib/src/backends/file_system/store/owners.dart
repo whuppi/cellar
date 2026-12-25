@@ -224,13 +224,16 @@ final class Owners {
   /// Gives the owner lock up and removes the owner file: no sweep can judge
   /// this owner alive after it. A failure to remove the file is left to the
   /// sweep.
-  Future<void> giveUp() async {
+  /// With [keepFile], the owner file stays for the sweep: a call in flight
+  /// still uses the owner's name.
+  Future<void> giveUp({bool keepFile = false}) async {
     final lock = _ownerLock;
     _ownerLock = null;
     if (lock != null) {
       // Windows cannot delete a file while its lock handle is open, and the
       // owner id is never reused, so releasing first is safe.
       await lock.release();
+      if (keepFile) return;
       try {
         await _context.os.deleteFile(_ownerPath);
       } on FileSystemException {

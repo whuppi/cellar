@@ -104,7 +104,7 @@ final class Handles {
     await _opening.ready();
     live++;
     final folder = '$_handleFolder/${_handleCounter++}';
-    final path = '$folder/${nameOf(key)}';
+    final path = '$folder/${nameOf(_paths.file(key))}';
     try {
       await _holdHandles();
       await _context.os.createFolder(folder);
@@ -160,7 +160,7 @@ final class Handles {
   ) async {
     await _opening.writing(key, () async {
       await _context.os.createFolder(folder);
-      await _pairs.copyBody(file, key, path);
+      await _pairs.copyBody(file, key, path, _context.os.copyFile);
     });
     return _handle(key, folder, path);
   }

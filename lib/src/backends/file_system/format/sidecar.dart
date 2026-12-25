@@ -6,6 +6,19 @@ import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemBody2_0, fileSystemPreviousEntry2_0, fileSystemSidecar2_0;
 import 'package:cellar/src/foundation/crc32.dart';
 
+/// Whether two modification times, in microseconds since the epoch, are one
+/// time: equal, or one the other cut to whole milliseconds or to whole seconds.
+/// A store restored from a backup, or carried to a disk that keeps seconds,
+/// keeps its etags this way.
+bool sameModifiedTime(int recorded, int actual) {
+  if (recorded == actual) return true;
+  for (final grain in const [1000, 1000000]) {
+    if (recorded ~/ grain * grain == actual) return true;
+    if (actual ~/ grain * grain == recorded) return true;
+  }
+  return false;
+}
+
 /// The etag of an object: an opaque token that a commit changes, and that
 /// `ifMatch` compares for equality only.
 ///
@@ -83,7 +96,7 @@ final class BodyIdentity {
 
   /// Whether a body of [size] bytes last modified at [modified] is this one.
   bool matches(int size, int modified) =>
-      this.size == size && this.modified == modified;
+      this.size == size && sameModifiedTime(this.modified, modified);
 
   /// The identity as a record checked against the body spec, for the sidecar
   /// that holds it.

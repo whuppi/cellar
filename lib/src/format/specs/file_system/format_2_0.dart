@@ -91,7 +91,8 @@ const _formatMark = RecordSpec(
   ],
 );
 
-// The commit counter `.cellar/clock`: sixteen bytes, the first eight unused.
+// The clock file `.cellar/clock`: sixteen bytes, the epoch and the commit
+// counter.
 /// The clock file `.cellar/clock`, as the commit counter reads and writes it.
 const fileSystemClockLayout2_0 = _clockFile;
 
@@ -99,7 +100,7 @@ const _clockFile = BinaryLayout(
   'clock file',
   length: 16,
   fields: [
-    BinaryField('unused', offset: 0, width: 8, constant: 0),
+    BinaryField('epoch', offset: 0, width: 8),
     BinaryField('commits', offset: 8, width: 8),
   ],
 );
@@ -165,6 +166,11 @@ const fileSystemFormat2_0 = StoreSpec(
     NameRule(
       'tombstone',
       pattern: _tombstoneName,
+      nameClass: NameClass.transient,
+    ),
+    NameRule(
+      'reservedTombstone',
+      pattern: r'^\.cellar/(?:.*/)?\.cellar_tombstone\.[0-9a-f]{16}$',
       nameClass: NameClass.transient,
     ),
     NameRule(
