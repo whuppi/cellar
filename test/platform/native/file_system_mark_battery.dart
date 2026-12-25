@@ -46,21 +46,26 @@ Future<Map<String, Object?>> _readMark(String bucket) async =>
 
 void registerFileSystemMarkTests() {
   group('the format mark a newer build leaves', () {
-    test('a writer gate refuses a change with the one shape, and reads on', () async {
-      final bucket = '${(await makeTempDir('fs_gate_w_')).path}/bucket';
-      final owner = FileSystemBackend(bucket);
-      await owner.write('a', _bytes('one'));
-      await owner.dispose();
-      await _addToMark(bucket, {'writer': 1});
+    test(
+      'a writer gate refuses a change with the one shape, and reads on',
+      () async {
+        final bucket = '${(await makeTempDir('fs_gate_w_')).path}/bucket';
+        final owner = FileSystemBackend(bucket);
+        await owner.write('a', _bytes('one'));
+        await owner.dispose();
+        await _addToMark(bucket, {'writer': 1});
 
-      final later = FileSystemBackend(bucket);
-      addTearDown(later.dispose);
-      expect(await later.read('a'), _bytes('one'));
-      await expectLater(
-        later.write('b', _bytes('two')),
-        throwsA(gateRefusal(owner: 'file_system', readable: true, requiredMinor: 1)),
-      );
-    });
+        final later = FileSystemBackend(bucket);
+        addTearDown(later.dispose);
+        expect(await later.read('a'), _bytes('one'));
+        await expectLater(
+          later.write('b', _bytes('two')),
+          throwsA(
+            gateRefusal(owner: 'file_system', readable: true, requiredMinor: 1),
+          ),
+        );
+      },
+    );
 
     test('a reader gate refuses every call with the one shape', () async {
       final bucket = '${(await makeTempDir('fs_gate_r_')).path}/bucket';
@@ -73,7 +78,9 @@ void registerFileSystemMarkTests() {
       addTearDown(later.dispose);
       await expectLater(
         later.read('a'),
-        throwsA(gateRefusal(owner: 'file_system', readable: false, requiredMinor: 1)),
+        throwsA(
+          gateRefusal(owner: 'file_system', readable: false, requiredMinor: 1),
+        ),
       );
     });
 
