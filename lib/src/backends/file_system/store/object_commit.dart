@@ -304,6 +304,7 @@ final class ObjectCommit {
     String? ifMatch,
     DateTime? agedFrom,
     Carried incomingCarried = Carried.none,
+    BodyIdentity? movedBody,
   }) async {
     final folder = parentOf(path);
     final sidecarPath = _paths.sidecarOf(path);
@@ -369,7 +370,7 @@ final class ObjectCommit {
         current: SidecarEntry(
           contentType: contentType,
           metadata: metadata,
-          body: _pairs.identityOf(bodyFacts, crc32: crc),
+          body: _pairs.identityOf(bodyFacts, crc32: crc, was: movedBody),
           rev: rev,
           agedFrom: agedFrom?.toUtc(),
           carried: incomingCarried,
@@ -382,6 +383,7 @@ final class ObjectCommit {
               : _pairs.identityOf(
                   oldFacts,
                   crc32: _pairs.crcIfSame(old, oldFacts),
+                  was: old.body,
                 ),
           rev: old.rev,
           agedFrom: old.agedFrom,
