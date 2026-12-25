@@ -10,6 +10,9 @@
 /// file locks, the leftovers of other instances wait for the next opening,
 /// whatever their age, except a folder that an engine made again at the old
 /// path of a volume: it goes here, by the 24 hours. It is safe at any moment.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class LeftoverSweeper {
   /// Removes what dead work left that this store can prove dead. Never throws
   /// for a leftover it cannot prove dead, and leaves what a live instance

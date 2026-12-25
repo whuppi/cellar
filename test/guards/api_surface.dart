@@ -271,3 +271,36 @@ List<String> _supertypeNames(ClassDeclaration decl) => [
   for (final i in decl.implementsClause?.interfaces ?? const <NamedType>[])
     i.name.lexeme,
 ];
+
+/// The libraries whose exports are the public surface.
+const libraryEntries = [
+  'lib/cellar.dart',
+  'lib/backend.dart',
+  'lib/testing.dart',
+];
+
+/// The public declarations of the library entries, by name.
+final Map<String, CompilationUnitMember> publicDeclarations = () {
+  final names = {
+    for (final entry in libraryEntries)
+      for (final name in exportedNames(entry)) name.full,
+  };
+  final found = <String, CompilationUnitMember>{};
+  for (final unit in parsedTree('lib').values) {
+    for (final declaration in unit.declarations) {
+      final name = switch (declaration) {
+        ClassDeclaration() => declaration.namePart.typeName.lexeme,
+        EnumDeclaration() => declaration.namePart.typeName.lexeme,
+        _ => null,
+      };
+      if (name != null && names.contains(name)) found[name] = declaration;
+    }
+  }
+  return found;
+}();
+
+/// The doc comment of [node] as one line of text.
+String docTextOf(AnnotatedNode node) => [
+  for (final token in node.documentationComment?.tokens ?? const [])
+    '$token'.replaceFirst(RegExp('^/// ?'), ''),
+].join(' ').replaceAll(RegExp(r'\s+'), ' ');

@@ -44,9 +44,10 @@ final class EncryptedReads {
     checkNotDisposed();
     await _opening.ready(key);
     for (var attempt = 1; ; attempt++) {
-      final info = await _inner.head(key);
+      var info = await _inner.head(key);
       if (info == null) throw ObjectNotFoundError(key);
       final raw = await _inner.read(key);
+      info = _seen.judgedBySizes(info) ?? _seen.judged(info, raw);
       final recorded = _recorded(info);
       // The record and the first bytes agree on a plain object without a
       // header and on an encrypted one with it: nothing more is read.
@@ -63,7 +64,7 @@ final class EncryptedReads {
         }
         continue;
       }
-      if (!recorded) return raw;
+      if (!recorded || _seen.claims(info)) return raw;
       throw CorruptedObjectError(
         key,
         cause: 'the record says encrypted, and the bytes have no header',
@@ -86,6 +87,9 @@ final class EncryptedReads {
     // here would hand a caller raw encrypted bytes as if they were plaintext —
     // a silent data-integrity hole. Fail loudly instead.
     if (encKey == null) throw EncryptionKeyMissingError(key);
+    if (raw.length < _encryptor.headerSize) {
+      throw CorruptedObjectError(key, cause: cutToHeader);
+    }
 
     // A streaming write leaves a provisional header (originalSize == 0); the
     // true size is not in the header. decryptBytes trusts only the header, so
@@ -122,9 +126,8 @@ final class EncryptedReads {
     checkNotDisposed();
     if (ready != null) await ready;
     for (var attempt = 1; ; attempt++) {
-      final info = await _inner.head(key);
+      var info = await _inner.head(key);
       if (info == null) throw ObjectNotFoundError(key);
-      final recorded = _recorded(info);
       // The first bytes are held until the record and they agree, so nothing
       // reaches the listener that a restart would take back.
       final pieces = StreamIterator<List<int>>(_inner.readStream(key));
@@ -144,13 +147,21 @@ final class EncryptedReads {
         }
       }
 
+      try {
+        info = _seen.judgedBySizes(info) ?? _seen.judged(info, first);
+      } on Object catch (error, stack) {
+        await pieces.cancel();
+        Error.throwWithStackTrace(error, stack);
+      }
+      final recorded = _recorded(info);
+      final namesEmpty = _seen.namesEmpty(info);
       if (recorded == _encryptor.isEncrypted(first)) {
         yield* recorded
             ? _cipher.decrypting(
                 key,
                 whole(),
                 recorded: true,
-                namesEmpty: _seen.namesEmpty(info),
+                namesEmpty: namesEmpty,
               )
             : whole();
         return;
@@ -163,7 +174,7 @@ final class EncryptedReads {
         }
         continue;
       }
-      if (!recorded) {
+      if (!recorded || _seen.claims(info)) {
         yield* whole();
         return;
       }
@@ -188,7 +199,7 @@ final class EncryptedReads {
     await _opening.ready(key);
     Object? earlier;
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
-      final before = await _inner.head(key);
+      final before = await _seen.head(key);
       if (before == null) throw ObjectNotFoundError(key);
       Uint8List? result;
       Object? failure;
@@ -243,12 +254,14 @@ final class EncryptedReads {
     int start,
     int length,
   ) async {
-    if (!_recorded(info)) {
+    Future<Uint8List> plainRange() async {
       final plain = await _inner.readRange(key, start: start, length: length);
       final expected = _rangeLength(info.size, start, length);
       if (plain.length < expected) throw const _ShortRange();
       return plain;
     }
+
+    if (!_recorded(info)) return plainRange();
 
     final encKey = await _keyResolver?.resolveKey(key);
     if (encKey == null) throw EncryptionKeyMissingError(key);
@@ -259,10 +272,15 @@ final class EncryptedReads {
       length: _encryptor.headerSize,
     );
     if (!_encryptor.isEncrypted(headerBytes)) {
+      if (_seen.claims(info)) return plainRange();
       throw CorruptedObjectError(
         key,
         cause: 'the record says encrypted, and the bytes have no header',
       );
+    }
+
+    if (headerBytes.length < _encryptor.headerSize) {
+      throw CorruptedObjectError(key, cause: cutToHeader);
     }
 
     final g = await _seen.geometry(key, info);
@@ -326,7 +344,7 @@ final class EncryptedReads {
     checkNotDisposed();
     await _opening.ready(key);
     for (var attempt = 0; attempt < _rangeAttempts; attempt++) {
-      final before = await _inner.head(key);
+      final before = await _seen.head(key);
       if (before == null) return null;
       if (!_seen.needsHeader(before)) return _seen.of(before);
       final seen = await _seen.seenInfoOf(before);
@@ -402,11 +420,18 @@ final class EncryptedReads {
     final listed = entry.info;
     if (listed == null) return entry;
     try {
-      if (!_seen.needsHeader(listed)) {
-        return _seen.entryWith(entry, await _seen.of(listed));
+      final settled = _seen.judgedBySizes(listed);
+      if (settled == null) {
+        final judged = await _seen.judgedByHeader(listed);
+        if (judged != null) {
+          return _seen.entryWith(entry, await _seen.of(judged));
+        }
+      } else if (!_seen.needsHeader(settled)) {
+        return _seen.entryWith(entry, await _seen.of(settled));
+      } else {
+        final seen = await _seen.seenInfoOf(listed);
+        if (seen != null) return _seen.entryWith(entry, seen);
       }
-      final seen = await _seen.seenInfoOf(listed);
-      if (seen != null) return _seen.entryWith(entry, seen);
     } on CorruptedObjectError {
       return _seen.entryWith(entry, null);
     } on ObjectNotFoundError {

@@ -100,9 +100,19 @@ final class FailingPartStore extends ForwardingPartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     touches++;
-    final bytes = await super.readPart(generation, index);
+    final bytes = await super.readPart(
+      generation,
+      index,
+      start: start,
+      length: length,
+    );
     if (!shortFirstPart || index != 0 || bytes == null) return bytes;
     return Uint8List.sublistView(bytes, 0, bytes.length - 1);
   }
@@ -121,8 +131,12 @@ final class HoledPartStore extends ForwardingPartStore {
   final int index;
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) =>
-      generation == this.generation && index == this.index
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) => generation == this.generation && index == this.index
       ? Future<Uint8List?>.value(null)
-      : super.readPart(generation, index);
+      : super.readPart(generation, index, start: start, length: length);
 }

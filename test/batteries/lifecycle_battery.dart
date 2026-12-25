@@ -578,7 +578,8 @@ void _walk() {
       expect(probe.calls.where((c) => c == 'listPage'), isEmpty);
       // The open pass (P1) walks the empty bucket once; this run walks once.
       expect(probe.calls.where((c) => c == 'walk'), hasLength(2));
-      expect(probe.calls.where((c) => c.startsWith('head:')), hasLength(20));
+      // The heads of objects: the open also looks for the encryption mark.
+      expect(probe.calls.where((c) => c.startsWith('head:k')), hasLength(20));
       expect(probe.calls.where((c) => c.startsWith('delete:')), hasLength(20));
       var present = 0;
       for (var i = 0; i < 600; i++) {

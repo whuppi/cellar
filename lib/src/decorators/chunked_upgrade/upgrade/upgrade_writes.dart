@@ -520,8 +520,19 @@ final class UpgradeWrites {
         throw WriteError(key, cause: 'the object changed on every try');
       }
       // Beside a copy the old object is hidden, so the change goes to the copy,
-      // which the open write replaces when it commits.
+      // which the open write replaces when it commits. The change takes the mark
+      // of a copy away, and the open write may fail, so the copy is checked here.
+      // The mark cannot stay instead: the open write may commit just before the
+      // change, and the mark would then make its object look like a move's copy.
       final toCopy = unchecked && answer == Move.writing;
+      if (toCopy && !await _drain.copyMatches(key)) {
+        throw WriteError(
+          key,
+          cause:
+              'the object is being written, and what is stored now is not a '
+              'whole copy of the older object: try again after that write',
+        );
+      }
       if (!toCopy && (answer == Move.cannotMove || answer == Move.writing)) {
         // The object stays in the old layout, where it takes the new metadata
         // and stays readable.

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
@@ -237,12 +238,14 @@ final class OldSide {
   }
 
   /// Step 1 of a removal: the live manifest of [key], if there is one, becomes
-  /// a removal record. The caller sees a store error.
+  /// a removal record, once the current object that replaces it survives any
+  /// power cut that the record survives. The caller sees a store error.
   Future<void> markOld(String key) async {
     final manifestKey = _reader.manifestKey(key);
     final info = await _old.head(manifestKey);
     if (info == null || isRemovalRecord(info)) return;
     if (_reader.manifestOfEntry(manifestKey, info) == null) return;
+    await durablePointOf(_current)?.reach(source: durablePointOf(_old));
     await markRemoved(_old, manifestKey, info);
   }
 

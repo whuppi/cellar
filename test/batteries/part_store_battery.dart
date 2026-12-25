@@ -17,6 +17,7 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../harness/failing_part_store.dart';
+import '../harness/fake_encryptor.dart';
 import '../harness/hold.dart';
 import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
@@ -81,8 +82,12 @@ final class _CountingPartStore implements PartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) =>
-      _inner.readPart(generation, index);
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) => _inner.readPart(generation, index, start: start, length: length);
 
   @override
   Future<void> deleteParts(String generation) {
@@ -174,12 +179,17 @@ final class _ReadHoldStore extends ForwardingPartStore {
   PartHolds? get holds => withHolds ? memory : null;
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     if (hold != null && index == 1 && !held) {
       held = true;
       await hold!.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 
@@ -229,13 +239,18 @@ final class _SelfCleanupProbe extends ForwardingPartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     _note('readPart $index');
     if (gateRead && index == 0) {
       gateRead = false;
       await readGate.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 
   @override
@@ -429,11 +444,16 @@ final class _FaultingCallStore extends ForwardingPartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) {
     if (failOn == 'readPart') {
       throw const ReadError(_row, cause: 'injected');
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 
@@ -708,8 +728,68 @@ void runPartStoreBattery() {
       expect(after.agedFrom, stamp);
     });
 
+    group('what a store of a given limit takes', () {
+      PartStoreBackend over(int limit) {
+        final small = PartStoreBackend(
+          store: ForwardingPartStore.memory(maxValueBytes: limit),
+        );
+        addTearDown(small.dispose);
+        return small;
+      }
+
+      for (final (limit, most) in [(1024, 473), (4096, 3545), (65536, 64985)]) {
+        test('$limit bytes take one metadata entry of $most characters and no '
+            'more', () async {
+          final small = over(limit);
+          WriteOptions entry(int length) =>
+              WriteOptions(metadata: {'k': 'x' * length});
+          await small.write('a', seq(10), entry(most));
+          await expectLater(
+            small.write('a', seq(10), entry(most + 1)),
+            throwsA(isA<WriteError>()),
+          );
+        });
+      }
+
+      test('545 bytes are the least that take an object with no '
+          'metadata', () async {
+        await over(545).write('a', seq(10));
+        for (final limit in [420, 544]) {
+          await expectLater(
+            over(limit).write('a', seq(10)),
+            throwsA(isA<WriteError>()),
+            reason: '$limit bytes',
+          );
+        }
+      });
+
+      test('598 bytes are the least that take an encrypted object of 100 '
+          'bytes, and each digit of the size needs one more', () async {
+        for (final (size, least) in [(10, 597), (100, 598), (1000, 599)]) {
+          for (final limit in [least, least - 1]) {
+            final layer = EncryptedBackend(
+              inner: over(limit),
+              encryptor: FakeEncryptor(),
+              keyResolver: const FixedKeyResolver('limit-key'),
+            );
+            addTearDown(layer.dispose);
+            final write = layer.write('a', seq(size));
+            if (limit == least) {
+              await write;
+            } else {
+              await expectLater(
+                write,
+                throwsA(isA<WriteError>()),
+                reason: '$size bytes at $limit',
+              );
+            }
+          }
+        }
+      });
+    });
+
     group('a record keeps room for an age stamp', () {
-      const limit = 420;
+      const limit = 612;
       final stamp = DateTime.utc(2024, 5, 6);
       late ForwardingPartStore small;
       late PartStoreBackend tight;
@@ -837,7 +917,7 @@ void runPartStoreBattery() {
         },
       );
 
-      test('the room kept for a later version is 64 bytes beyond every field '
+      test('the room kept for a later version is 256 bytes beyond every field '
           'this one writes', () async {
         final most = await longest((length) => writes['write']!('a', length));
         await expectStamped('a');
@@ -846,7 +926,7 @@ void runPartStoreBattery() {
         final record = (await small.readRecord('b'))!;
         // The room of a checksum, which this instance does not write, is there
         // besides.
-        expect(record.value.length + 64 + 19, lessThanOrEqualTo(limit));
+        expect(record.value.length + 256 + 19, lessThanOrEqualTo(limit));
         printOnFailure('$most characters of metadata at $limit bytes');
       });
 
@@ -1032,9 +1112,8 @@ void runPartStoreBattery() {
 
         await backend.capabilities.clearer!.clear();
         // The mark is the one record a clear leaves: it keeps the store's minor.
-        expect(store.recordCount, 1);
+        expect(store.recordKeys, [partStoreFormatMarkKey]);
         expect(store.partCount, 0);
-        expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
         await backend.write('b', seq(4));
         expect(await backend.read('b'), seq(4));
       });
@@ -1043,7 +1122,7 @@ void runPartStoreBattery() {
     test(
       'law 2: metadata that cannot fit is refused before any part is put',
       () async {
-        final small = ForwardingPartStore.memory(maxValueBytes: 400);
+        final small = ForwardingPartStore.memory(maxValueBytes: 592);
         final tight = PartStoreBackend(store: small, partSize: 64);
         addTearDown(tight.dispose);
         final puts = small.partPuts;
@@ -1051,7 +1130,7 @@ void runPartStoreBattery() {
           isA<WriteError>().having(
             (e) => e.toString(),
             'message',
-            allOf(contains('limit'), contains('400')),
+            allOf(contains('limit'), contains('592')),
           ),
         );
         await expectLater(

@@ -26,6 +26,7 @@ import '../batteries/chunk_pin_battery.dart';
 import '../batteries/chunk_random_battery.dart';
 import '../batteries/chunk_removal_battery.dart';
 import '../batteries/chunk_rung_battery.dart';
+import '../batteries/chunk_short_body_battery.dart';
 import '../batteries/chunk_two_instance_battery.dart';
 import '../batteries/chunk_unchecked_copy_battery.dart';
 import '../batteries/chunk_window_battery.dart';
@@ -38,6 +39,8 @@ import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_types_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
+import '../batteries/header_read_battery.dart';
+import '../batteries/locked_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
@@ -61,8 +64,11 @@ import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/same_key_battery.dart';
+import '../batteries/own_records_battery.dart';
 import '../batteries/part_store_battery.dart';
+import '../batteries/part_store_faults_battery.dart';
 import '../batteries/part_store_moves_battery.dart';
+import '../batteries/part_store_ranges_battery.dart';
 import '../batteries/persistence_battery.dart';
 import '../batteries/rethrow_battery.dart';
 import '../batteries/rev_law_battery.dart';
@@ -181,6 +187,7 @@ void registerNativeBatteries() {
   runWholeNumberBattery();
   runChunkRungBattery();
   runChunkUncheckedCopyBattery();
+  registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();
   runChunkRemovalBattery();
   runChunkMemoryLockBatteries();
@@ -213,6 +220,8 @@ void registerNativeBatteries() {
   runPartStoreBattery();
   registerPartStoreSpecTests();
   registerPartStoreMovesBattery();
+  registerPartStoreFaultsBattery();
+  registerPartStoreRangesBattery();
   registerLaterMinorEncryptionTests();
   registerLaterMinorPartStoreTests();
   registerLaterMinorCellarStateTests();
@@ -245,6 +254,12 @@ void registerNativeBatteries() {
   );
   runCellarBattery();
   runEncryptionMarkClearBattery();
+  registerLockedTests();
+  runHeaderReadBattery('InMemoryBackend', InMemoryBackend.new);
+  runHeaderReadBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 1024),
+  );
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();
   runChangesBattery();
@@ -302,6 +317,19 @@ void registerNativeBatteries() {
   runStackBattery();
   runPersistenceBattery();
   runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
+  for (final encrypted in [false, true]) {
+    final layer = encrypted ? 'EncryptedBackend over ' : '';
+    runOwnRecordsBattery(
+      '${layer}FileSystemBackend',
+      () => fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+      encrypted: encrypted,
+    );
+    runOwnRecordsBattery(
+      '${layer}PartStoreBackend',
+      partStoreBackend,
+      encrypted: encrypted,
+    );
+  }
   runMoveTimeBattery('PartStoreBackend over MemoryPartStore', () {
     final store = ForwardingPartStore.memory(maxValueBytes: 256 * 1024);
     return (

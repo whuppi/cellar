@@ -132,15 +132,34 @@ final class ChunkedFrom1Reader implements OldChunkReader {
     try {
       return await store.read(chunkKey(object.key, object.generation, index));
     } on ObjectNotFoundError {
-      if (await manifestOf(store, object.key) == null) {
-        throw ObjectNotFoundError(object.key);
-      }
-      throw CorruptedObjectError(
-        object.key,
-        cause: 'Missing chunk $index referenced by manifest',
-      );
+      throw await _missing(store, object, index);
     }
   }
+
+  /// The length of chunk [index], without its body.
+  Future<int> _chunkLength(
+    StorageBackend store,
+    OldChunkObject object,
+    int index,
+  ) async {
+    final info = await store.head(
+      chunkKey(object.key, object.generation, index),
+    );
+    if (info == null) throw await _missing(store, object, index);
+    return info.size;
+  }
+
+  /// The error of a chunk that is not there: the object is gone, or damaged.
+  Future<StorageError> _missing(
+    StorageBackend store,
+    OldChunkObject object,
+    int index,
+  ) async => await manifestOf(store, object.key) == null
+      ? ObjectNotFoundError(object.key)
+      : CorruptedObjectError(
+          object.key,
+          cause: 'Missing chunk $index referenced by manifest',
+        );
 
   @override
   Future<Uint8List> read(StorageBackend store, OldChunkObject object) async {
@@ -149,39 +168,54 @@ final class ChunkedFrom1Reader implements OldChunkReader {
       builder.add(await _chunk(store, object, i));
     }
     final bytes = builder.takeBytes();
-    if (bytes.length != object.size) {
-      throw CorruptedObjectError(
-        object.key,
-        cause:
-            'the chunks hold ${bytes.length} bytes, the manifest says '
-            '${object.size}',
-      );
-    }
+    _checkSize(object, bytes.length);
     return bytes;
   }
 
+  /// Refuses chunk [index], which holds [length] bytes, unless [right].
+  void _checkChunk(OldChunkObject object, int index, bool right, int length) {
+    if (right) return;
+    throw CorruptedObjectError(
+      object.key,
+      cause: 'chunk $index holds $length bytes, which its place does not allow',
+    );
+  }
+
+  /// Refuses a body of [length] bytes when the manifest names another size.
+  void _checkSize(OldChunkObject object, int length) {
+    if (length == object.size) return;
+    throw CorruptedObjectError(
+      object.key,
+      cause: 'the chunks hold $length bytes, the manifest says ${object.size}',
+    );
+  }
+
   /// The chunks of [object]'s body, each read as a stream, so a chunk is never
-  /// read whole through the store's whole-body call.
+  /// read whole through the store's whole-body call. A body that is not as long
+  /// as the manifest says ends in the error [read] throws.
   @override
   Stream<Uint8List> body(StorageBackend store, OldChunkObject object) async* {
+    var length = 0;
     for (var i = 0; i < object.chunkCount; i++) {
       final key = chunkKey(object.key, object.generation, i);
       try {
         await for (final piece in store.readStream(key)) {
+          length += piece.length;
           yield piece is Uint8List ? piece : Uint8List.fromList(piece);
         }
       } on ObjectNotFoundError {
-        if (await manifestOf(store, object.key) == null) {
-          throw ObjectNotFoundError(object.key);
-        }
-        throw CorruptedObjectError(
-          object.key,
-          cause: 'Missing chunk $i referenced by manifest',
-        );
+        throw await _missing(store, object, i);
       }
     }
+    _checkSize(object, length);
   }
 
+  /// The range is found by the length of chunk 0, which every chunk but the last
+  /// has. So the lengths of the first and the last chunk, asked without their
+  /// bodies, tell whether the object adds up to its manifest; when it does not,
+  /// every range of it is refused, as [read] refuses it. A chunk between them
+  /// is checked when a range reads it: asking for the length of each one would
+  /// cost a call per chunk of the object for every range.
   @override
   Future<Uint8List> readRange(
     StorageBackend store,
@@ -189,16 +223,26 @@ final class ChunkedFrom1Reader implements OldChunkReader {
     int start,
     int length,
   ) async {
+    if (object.chunkCount == 0) {
+      _checkSize(object, 0);
+      return Uint8List(0);
+    }
+    final lastIndex = object.chunkCount - 1;
+    final chunkSize = await _chunkLength(store, object, 0);
+    final lastLength = lastIndex == 0
+        ? chunkSize
+        : await _chunkLength(store, object, lastIndex);
+    _checkSize(object, lastIndex * chunkSize + lastLength);
+    _checkChunk(object, lastIndex, lastLength <= chunkSize, lastLength);
     final end = (start + length).clamp(0, object.size);
-    if (end <= start || object.chunkCount == 0) return Uint8List(0);
-    final chunkZero = await _chunk(store, object, 0);
-    final chunkSize = chunkZero.length;
-    if (chunkSize == 0) return Uint8List(0);
+    if (end <= start) return Uint8List(0);
     final first = start ~/ chunkSize;
     final last = (end - 1) ~/ chunkSize;
     final builder = BytesBuilder(copy: false);
     for (var i = first; i <= last; i++) {
-      final chunk = i == 0 ? chunkZero : await _chunk(store, object, i);
+      final chunk = await _chunk(store, object, i);
+      final whole = i == lastIndex ? lastLength : chunkSize;
+      _checkChunk(object, i, chunk.length == whole, chunk.length);
       final chunkStart = i * chunkSize;
       final lo = (start > chunkStart ? start : chunkStart) - chunkStart;
       final hi =

@@ -23,12 +23,17 @@ typedef NameChangeStates = ({int states, int bodies, int metadata});
 /// disk that every allowed subset of its name changes leaves. [lost] opens one
 /// such disk and answers what is lost there, or null.
 ///
-/// One pass over the finished act covers every kill point: a kill leaves a
-/// prefix of the same changes, and each subset of a prefix is a subset of the
-/// whole. A part written body is named by nothing, so it is not a state of its
-/// own. The changes in folders [relevant] refuses are kept in every state and
-/// are not counted: by default those inside `.cellar` (locks, owners, the
+/// The states are opened after the act, and before each full flush inside it: a
+/// full flush puts on the disk what a cut just before it could still lose. The
+/// two together cover every kill point: a kill leaves a prefix of the changes
+/// made since the last full flush, and each subset of a prefix is a subset of
+/// the whole. A part written body is named by nothing, so it is not a state of
+/// its own. The changes in folders [relevant] refuses are kept in every state
+/// and are not counted: by default those inside `.cellar` (locks, owners, the
 /// clock).
+///
+/// Without the look before a full flush, a source that goes before its copy is
+/// flushed is not seen: at the end the copy is on the disk.
 Future<NameChangeStates> enumerateNameChanges(
   VolatileFileSystem disk, {
   required Future<void> Function() act,
@@ -36,26 +41,36 @@ Future<NameChangeStates> enumerateNameChanges(
   bool Function(String folder)? relevant,
 }) async {
   disk.settle();
-  await act();
-  final changes = disk.nameChanges(
-    relevant: relevant ?? (folder) => !folder.contains('/.cellar'),
-  );
-  expect(changes.count, inInclusiveRange(1, 16), reason: 'the name changes');
+  var changed = 0;
   var states = 0;
   var bodies = 0;
   var metadata = 0;
-  for (var mask = 0; mask < 1 << changes.count; mask++) {
-    final state = changes.cut(mask);
-    if (state == null) continue;
-    states++;
-    switch (await lost(state)) {
-      case Loss.body:
-        bodies++;
-      case Loss.metadata:
-        metadata++;
-      case null:
-        break;
+  Future<void> openAll() async {
+    final changes = disk.nameChanges(
+      relevant: relevant ?? (folder) => !folder.contains('/.cellar'),
+    );
+    changed += changes.count;
+    for (final state in changes.states) {
+      states++;
+      expect(states, lessThan(20000), reason: 'an act too large to enumerate');
+      switch (await lost(state)) {
+        case Loss.body:
+          bodies++;
+        case Loss.metadata:
+          metadata++;
+        case null:
+          break;
+      }
     }
   }
+
+  disk.beforeFullFlush = (_) => openAll();
+  try {
+    await act();
+  } finally {
+    disk.beforeFullFlush = null;
+  }
+  await openAll();
+  expect(changed, greaterThan(0), reason: 'the act changed no name');
   return (states: states, bodies: bodies, metadata: metadata);
 }
