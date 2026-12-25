@@ -23,7 +23,6 @@ void _writeOptions() {
       final stamp = DateTime.utc(2026, 3, 1);
       final base = WriteOptions(
         encrypt: true,
-        encryptionKey: 'key',
         contentType: 'image/png',
         metadata: const {'a': 'b'},
         onProgress: progress,
@@ -33,7 +32,6 @@ void _writeOptions() {
       final copy = base.copyWith(agedFrom: stamp);
 
       expect(copy.encrypt, isTrue, reason: 'encrypt');
-      expect(copy.encryptionKey, 'key', reason: 'encryptionKey');
       expect(copy.contentType, 'image/png', reason: 'contentType');
       expect(copy.metadata, const {'a': 'b'}, reason: 'metadata');
       expect(
@@ -97,6 +95,7 @@ void _metadataValidation() {
         'cellar.encrypted',
         'cellar.originalSize',
         'cellar.encryptionChunkSize',
+        'cellar.enc.seal',
       });
     });
 

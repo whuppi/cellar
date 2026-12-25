@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart' show EncryptedBackend, WriteOptions;
+import 'package:cellar/backend.dart' show WriteOptions;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart' as kit;
@@ -9,10 +9,10 @@ import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 
 /// The library behind `package:cellar/testing.dart`: its matchers agree with
@@ -1677,11 +1677,7 @@ void _kitRules() {
       'applies the move check',
       () async {
         final suite = IdentityConformance(
-          create: () => EncryptedBackend(
-            inner: InMemoryBackend(),
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('key'),
-          ),
+          create: () => encryptedOver(InMemoryBackend()),
         );
         final check = suite.checks.singleWhere(
           (check) => check.name.startsWith('a move gives'),
