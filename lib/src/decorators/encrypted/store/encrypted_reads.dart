@@ -386,7 +386,8 @@ final class EncryptedReads {
   /// whose metadata names none comes from a header read pinned to the listed
   /// etag ([SeenInfo.seenInfoOf]). When the key holds another version by then,
   /// the whole entry is rebuilt from [head], and dropped when the key is gone.
-  /// A corrupt object is listed with a null info, and `head` names the error.
+  /// A corrupt object, or one whose header the encryptor refuses, is listed
+  /// with a null info, and `head` names the error.
   Future<ObjectEntry?> _listedEntry(ObjectEntry entry) async {
     final listed = entry.info;
     if (listed == null) return entry;
@@ -401,6 +402,9 @@ final class EncryptedReads {
     } on ObjectNotFoundError {
       // The object went between the listing and its header read: judged below
       // as a replacement, which head then answers.
+    } on InvalidHeaderError {
+      // The header is damaged, or a plain object replaced this one before its
+      // header was read: head below tells which.
     }
     try {
       final now = await head(entry.key);
@@ -412,6 +416,8 @@ final class EncryptedReads {
         info: now,
       );
     } on CorruptedObjectError {
+      return _seen.entryWith(entry, null);
+    } on InvalidHeaderError {
       return _seen.entryWith(entry, null);
     }
   }

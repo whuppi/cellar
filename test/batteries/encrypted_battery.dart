@@ -1032,6 +1032,28 @@ void runEncryptedBattery() {
       );
     });
 
+    for (final length in [0, 10, 64]) {
+      test('a listing keeps an object whose header cannot be read ($length '
+          'bytes), with a null info, and the others whole', () async {
+        await enc.write('a', Uint8List(7));
+        // No size among its names, so the size comes from the header.
+        await inner.write(
+          'b',
+          Uint8List(length),
+          const WriteOptions(metadata: {metaEncrypted: 'true'}),
+        );
+        await enc.write('c', Uint8List(9));
+        Map<String, int?> sizes(List<ObjectEntry> entries) => {
+          for (final entry in entries) entry.key: entry.info?.size,
+        };
+        final page = await enc.listPage('', limit: 10, withInfo: true);
+        expect(sizes(page.entries), {'a': 7, 'b': null, 'c': 9});
+        final walked = await enc.walk('', withInfo: true).toList();
+        expect(sizes(walked), {'a': 7, 'b': null, 'c': 9});
+        await expectLater(enc.head('b'), throwsA(isA<InvalidHeaderError>()));
+      });
+    }
+
     test('a direct materialize over a backend that hands out no handle is a '
         'CapabilityMissingError for the materializer', () async {
       await enc.write('a', Uint8List.fromList([1, 2, 3]));
