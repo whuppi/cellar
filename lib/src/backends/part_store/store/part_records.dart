@@ -176,6 +176,12 @@ final class PartRecords {
 
   /// [stored] checked; a record that breaks its shape is an error of [key].
   StoredPartRecord parse(String key, PartRecord stored) {
+    if (_conditional && stored.etag == null) {
+      throw StateError(
+        'the PartStore says it checks conditions, and answered a record with '
+        'no etag: PartStore.readRecord must give one with every record',
+      );
+    }
     final Map<String, Object?> raw;
     try {
       final decoded = jsonDecode(utf8.decode(stored.value));

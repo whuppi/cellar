@@ -128,6 +128,17 @@ final class _ListingStore extends ForwardingPartStore {
   }
 }
 
+/// A store that says it checks conditions, and answers records with no etag.
+final class _NoEtagStore extends ForwardingPartStore {
+  _NoEtagStore() : super.memory();
+
+  @override
+  Future<PartRecord?> readRecord(String key) async {
+    final record = await super.readRecord(key);
+    return record == null ? null : PartRecord(value: record.value);
+  }
+}
+
 PartStoreBackend _engine(ForwardingPartStore store) {
   final backend = PartStoreBackend(store: store, partSize: _partSize);
   addTearDown(backend.dispose);
@@ -446,4 +457,21 @@ void registerPartStoreFaultsBattery() {
       expect(store.partCount, 0);
     }, timeout: t(10));
   });
+  test('part store: a record without an etag, from a store that says it checks '
+      'conditions, is refused, and no write lands without its '
+      'condition', () async {
+    final store = _NoEtagStore();
+    final backend = _engine(store);
+    await backend.write('k', _bytes(100, 1));
+    final named = throwsA(
+      isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        contains('PartStore.readRecord must give one'),
+      ),
+    );
+    await expectLater(backend.write('k', _bytes(100, 2)), named);
+    await expectLater(backend.read('k'), named);
+    expect(store.recordWrites, 2, reason: 'the mark and the first k');
+  }, timeout: t(10));
 }

@@ -37,6 +37,10 @@ final class PartKeyPage {
 /// left to the sweep. Without a [PartHolds] an engine sees no other instance:
 /// its own readers are still protected inside the instance, and another
 /// instance's read ends with a clean error or starts again, never wrong bytes.
+///
+/// A hold ends when its holder's process ends, however it ends. One that
+/// outlives it keeps the parts of its generation for good: the sweep leaves a
+/// held generation alone.
 abstract interface class PartHolds {
   /// Holds [generation] shared until the returned function is called. Waits
   /// only while an exclusive hold of that generation is in progress. The
@@ -61,9 +65,22 @@ abstract interface class PartHolds {
 /// generation and index, and the parts of a generation are deleted together,
 /// all unconditionally. The only atomicity asked of the store is that one
 /// conditional write or delete of one record takes effect whole.
+///
+/// [readRecord], [readPart], [listRecords] and [listGenerations] see every write
+/// and delete that has returned, from any instance. The sweep deletes the parts
+/// of each generation that no listed record names, so a listing that misses a
+/// record loses that object's bytes.
+///
+/// A record key is any string cellar accepts as a key, or a name of cellar's own
+/// that begins with `.cellar/`. Keys are compared exactly: letter case counts,
+/// and a key that begins with another key is a record of its own.
 abstract interface class PartStore {
   /// The largest value, in bytes, this store accepts for one record or one
   /// part. The engine never exceeds it.
+  ///
+  /// It is the room for the value's bytes alone. Take off what your store counts
+  /// beside them: the key, the names of attributes, and what an encoding such as
+  /// base64 adds. By default the engine fills a part to exactly this number.
   int get maxValueBytes;
 
   /// Whether the store checks the revision of a record in its own write and
@@ -72,6 +89,10 @@ abstract interface class PartStore {
   bool get conditions;
 
   /// The record at [key], or null when the key holds none.
+  ///
+  /// With [conditions] true its etag is never null, and every write of the key
+  /// changes it. A null etag there is a [StateError] of the engine: without one a
+  /// conditional write would have no condition.
   Future<PartRecord?> readRecord(String key);
 
   /// Writes [value] as the record at [key] and answers its new etag.
@@ -135,5 +156,10 @@ abstract interface class PartStore {
   /// record then names parts that are missing, and a read of the object throws
   /// `CorruptedObjectError`. For an object of one part, that time runs from the
   /// put of the part.
+  ///
+  /// A sweep without holds removes parts that no record names once their write
+  /// began more than a day ago, by the clock of the device that began it. So keep
+  /// the clocks of two devices on one store within a day of each other, and let
+  /// no write last a day.
   PartHolds? get holds;
 }
