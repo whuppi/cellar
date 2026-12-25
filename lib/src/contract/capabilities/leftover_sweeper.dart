@@ -8,7 +8,8 @@
 /// leftover that no lock can judge goes only when the deletion time says that
 /// it is more than 24 hours old; with no time it stays. On a filesystem with no
 /// file locks, the leftovers of other instances wait for the next opening,
-/// whatever their age. It is safe at any moment.
+/// whatever their age, except a folder that an engine made again at the old
+/// path of a volume: it goes here, by the 24 hours. It is safe at any moment.
 abstract interface class LeftoverSweeper {
   /// Removes what dead work left that this store can prove dead. Never throws
   /// for a leftover it cannot prove dead, and leaves what a live instance

@@ -764,8 +764,23 @@ void registerFileSystemEveryCallTests() {
           }
           expect(await filesOf(disk, 'trash'), isEmpty, reason: at);
           final whole = await filesOf(disk, 'volumes');
-          expect(whole, isNotEmpty, reason: at);
-          for (final path in whole) {
+          final kept = [
+            for (final path in whole)
+              if (path.endsWith('/data/data')) path,
+          ];
+          expect(kept, isNotEmpty, reason: at);
+          // Each volume is the engine's file and the marker beside its folder.
+          expect(
+            whole,
+            unorderedEquals([
+              for (final path in kept) ...[
+                path,
+                path.replaceFirst(RegExp(r'data/data$'), 'made'),
+              ],
+            ]),
+            reason: at,
+          );
+          for (final path in kept) {
             expect(await disk.readFile(path), _body, reason: at);
           }
         }
