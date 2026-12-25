@@ -286,6 +286,64 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
       }
     }, timeout: t(40));
 
+    for (final mover in [if (hasMover) true, false]) {
+      final store = mover ? 'with a mover' : 'without a mover';
+      for (final (name, call, isMove) in [
+        ('move', (Cellar c) => c.move('in/a', 'out/a'), true),
+        (
+          'move with ifAbsent',
+          (Cellar c) => c.move('in/a', 'out/a', ifAbsent: true),
+          true,
+        ),
+        (
+          'move into another bucket',
+          (Cellar c) => c.move('in/a', 'out/a', toBucket: 'two'),
+          true,
+        ),
+        ('movePrefix', (Cellar c) => c.movePrefix('in/', 'out/'), true),
+        (
+          'movePrefix into another bucket',
+          (Cellar c) => c.movePrefix('in/', 'out/', toBucket: 'two'),
+          true,
+        ),
+        ('copy', (Cellar c) => c.copy('in/a', 'out/a'), false),
+        ('copyPrefix', (Cellar c) => c.copyPrefix('in/', 'out/'), false),
+        (
+          'copyPrefix into another bucket',
+          (Cellar c) => c.copyPrefix('in/', 'out/', toBucket: 'two'),
+          false,
+        ),
+      ]) {
+        test('$name on a store $store '
+            '${isMove ? 'keeps the age' : 'starts a new age'}', () async {
+          StorageBackend stack() =>
+              mover ? build() : _StampsWithoutMover(build());
+          final cellar = Cellar.withBackends({
+            'one': stack(),
+            'two': stack(),
+          }, defaultBucket: 'one');
+          await cellar.open();
+          try {
+            await cellar.write('in/a', Uint8List.fromList([1]));
+            final before = (await cellar.head('in/a'))!.agedFrom!;
+
+            await call(cellar);
+
+            final after =
+                (await cellar.head('out/a') ??
+                        await cellar.head('out/a', bucket: 'two'))!
+                    .agedFrom!;
+            expect(
+              after,
+              isMove ? before : predicate<DateTime>((t) => t.isAfter(before)),
+            );
+          } finally {
+            await cellar.dispose();
+          }
+        }, timeout: t(40));
+      }
+    }
+
     if (hasMover) {
       test('movePrefix inside one bucket uses the mover, not a copy', () async {
         final spy = _MoverSpyBackend(build());
@@ -307,6 +365,30 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
       }, timeout: t(40));
     }
   });
+}
+
+/// A backend without a mover that keeps age stamps.
+class _StampsWithoutMover extends ForwardingBackend {
+  _StampsWithoutMover(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    leftovers: null,
+    ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
 }
 
 /// A backend without a mover that simulates a write to the key landing just

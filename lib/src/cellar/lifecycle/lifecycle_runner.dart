@@ -200,7 +200,9 @@ class LifecycleRunner {
       (report) => _onReport(bucket, report),
     );
     bucket.writers = scope.otherWriters;
-    scope.writeStamp = () => _time.stampForWrite(bucket);
+    scope
+      ..writeStamp = (() => _time.stampForWrite(bucket))
+      ..agesByStoreDate = _trustedSource == null;
     _buckets[name] = bucket;
     _restartTimer();
   }

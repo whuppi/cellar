@@ -134,6 +134,31 @@ final class _RacingBackend extends ForwardingBackend {
   }
 }
 
+/// A backend that keeps age stamps and has no mover, so a move of its objects
+/// is a copy and a delete.
+final class _StampsWithoutMover extends ForwardingBackend {
+  _StampsWithoutMover(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    leftovers: null,
+    ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
+}
+
 void runAgeStampBattery() {
   group('the age stamp: the age-stamp laws', () {
     test('law 1: source at today and device at 2020 at the write: the object is kept and goes maxAge of trusted time later', () async {
@@ -533,6 +558,49 @@ void runAgeStampBattery() {
         reason: 'a copy takes a new stamp, as a write does',
       );
     }, timeout: t(10));
+
+    // An object with no stamp ages from its store date when no trusted source
+    // is given, and a move that copies the object gives it a new store date.
+    for (final trusted in [false, true]) {
+      for (final (name, call) in [
+        ('in one bucket', (Cellar c) => c.move('a', 'b')),
+        (
+          'in one bucket with ifAbsent',
+          (Cellar c) => c.move('a', 'b', ifAbsent: true),
+        ),
+        ('by movePrefix', (Cellar c) => c.movePrefix('a', 'b')),
+        (
+          'into another bucket',
+          (Cellar c) => c.move('a', 'b', toBucket: 'two'),
+        ),
+        (
+          'by moveBucket',
+          (Cellar c) => c.moveBucket(fromBucket: 'one', toBucket: 'two'),
+        ),
+      ]) {
+        test('law 8: a copying move $name of an object with no stamp '
+            '${trusted ? 'never stamps it with its store date when a trusted '
+                      'source is given' : 'keeps its age'}', () async {
+          final written = DateTime.utc(2020, 1, 1);
+          final now = DateTime.utc(2030, 1, 1);
+          final one = InMemoryBackend()..plant('a', _bytes(10));
+          one.setStoreDate('a', written);
+          final two = InMemoryBackend();
+          final cellar = Cellar.withBackends(
+            {'one': _StampsWithoutMover(one), 'two': _StampsWithoutMover(two)},
+            defaultBucket: 'one',
+            trustedNow: trusted ? () async => now : null,
+          );
+          await cellar.open();
+          await call(cellar);
+          final moved = one.objectCount == 1 ? one : two;
+          final key = await moved.exists('b') ? 'b' : 'a';
+          expect((await moved.head(key))!.lastModified, isNot(written));
+          expect(moved.agedFromOf(key), trusted ? isNot(written) : written);
+          await cellar.dispose();
+        }, timeout: t(10));
+      }
+    }
 
     test('law 9: without a source, histories X and Y give the same answer: the same numbers are treated alike', () async {
       final d = DateTime.utc(2026, 1, 1);

@@ -1,3 +1,4 @@
+import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/errors.dart';
 
 /// A change a cellar made to its store, announced on `Cellar.changes`.
@@ -52,34 +53,90 @@ final class PrefixChanged extends CellarChange {
 
 /// Runs [change], one call of the facade that changes the store, and hands
 /// [events] to [announce]: when the call returns, and when it fails after it
-/// may have begun to change the store. A failure that comes before the store
-/// is touched announces nothing: a bad argument, an invalid or too long key, a
-/// key conflict, a missing capability, a store that a newer build holds, a
-/// closed cellar, and a failed condition of a call that names one key
-/// ([singleKey]), whose condition is checked before its change.
+/// may have changed an object. The call makes each of its changes as a step of
+/// the [ChangeSteps] it is given, and those say whether it did: an error that
+/// comes before the first change announces nothing, and the same error after
+/// one announces.
 Future<void> announcingChange(
-  Future<void> Function() change,
+  Future<void> Function(ChangeSteps steps) change,
   List<CellarChange> events,
-  void Function(CellarChange change) announce, {
-  bool singleKey = false,
-}) async {
+  void Function(CellarChange change) announce,
+) async {
+  final steps = ChangeSteps();
   try {
-    await change();
+    await change(steps);
   } catch (error, stack) {
-    if (_mayHaveChanged(error, singleKey: singleKey)) {
-      events.forEach(announce);
-    }
+    if (steps.mayHaveChanged) events.forEach(announce);
     Error.throwWithStackTrace(error, stack);
   }
   events.forEach(announce);
 }
 
-bool _mayHaveChanged(Object error, {required bool singleKey}) {
-  if (error is PreconditionFailedError) return !singleKey;
-  return error is! ArgumentError &&
-      error is! InvalidKeyError &&
-      error is! KeyConflictError &&
-      error is! CapabilityMissingError &&
-      error is! IncompatibleStoreError &&
-      error is! StateError;
+/// The changes one call of the facade makes to objects, each a call of the
+/// store, and whether one of them may have changed an object.
+final class ChangeSteps {
+  /// Whether a step ended well, or failed in a way that does not say that it
+  /// changed nothing.
+  bool get mayHaveChanged => _mayHaveChanged;
+  bool _mayHaveChanged = false;
+
+  /// Runs [call], which makes one commit. A refusal comes before the commit,
+  /// so it changed nothing; any other failure can come after it. [unchanged]
+  /// names an error of the caller's own that ends the call before the commit.
+  Future<T> step<T>(
+    Future<T> Function() call, {
+    bool Function(Object error)? unchanged,
+  }) async {
+    try {
+      final result = await call();
+      _mayHaveChanged = true;
+      return result;
+    } catch (error, stack) {
+      if (!_refusesCommit(error) && !(unchanged?.call(error) ?? false)) {
+        _mayHaveChanged = true;
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// Runs [call], which can make several commits inside the store (a prefix
+  /// delete, a clear, a move), so a refusal can come after one of them. What
+  /// the store reports to [reporter] meanwhile then says whether it changed
+  /// anything; with no reporter it may have.
+  Future<void> manyCommits(
+    Future<void> Function() call,
+    StoredBytesReporter? reporter,
+  ) async {
+    var reported = false;
+    final stopListening = reporter?.listen((_) => reported = true);
+    try {
+      await call();
+      _mayHaveChanged = true;
+    } catch (error, stack) {
+      if (!_refusesCall(error) &&
+          (reporter == null || reported || !_refusesCommit(error))) {
+        _mayHaveChanged = true;
+      }
+      Error.throwWithStackTrace(error, stack);
+    } finally {
+      stopListening?.call();
+    }
+  }
+
+  /// Whether [error] is found before any commit of a call, however many
+  /// commits the call makes.
+  static bool _refusesCall(Object error) =>
+      error is ArgumentError ||
+      error is InvalidKeyError ||
+      error is KeyConflictError ||
+      error is ObjectNotFoundError ||
+      error is EncryptionKeyMissingError;
+
+  /// Whether [error] says that the commit it ended was not made.
+  static bool _refusesCommit(Object error) =>
+      _refusesCall(error) ||
+      error is PreconditionFailedError ||
+      error is CapabilityMissingError ||
+      error is IncompatibleStoreError ||
+      error is StateError;
 }

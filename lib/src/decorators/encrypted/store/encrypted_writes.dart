@@ -159,8 +159,14 @@ final class EncryptedWrites {
   }
 
   /// [copy], for a caller that holds [destKey]. Answers the etag of the source
-  /// it copied, or null when the copy was the inner backend's own.
-  Future<String?> _copy(String sourceKey, String destKey) async {
+  /// it copied, or null when the copy was the inner backend's own. With
+  /// [keepAge] a re-encrypted destination keeps the source's age stamp, as a
+  /// move does; a copy is a new object and carries none.
+  Future<String?> _copy(
+    String sourceKey,
+    String destKey, {
+    bool keepAge = false,
+  }) async {
     final info = await _inner.head(sourceKey);
     if (info == null) throw ObjectNotFoundError(sourceKey);
 
@@ -197,7 +203,13 @@ final class EncryptedWrites {
     var current = info;
     for (var attempt = 1; ; attempt++) {
       try {
-        await _reencrypt(sourceKey, destKey, current, destEncKey);
+        await _reencrypt(
+          sourceKey,
+          destKey,
+          current,
+          destEncKey,
+          agedFrom: keepAge ? current.agedFrom : null,
+        );
         return current.etag;
       } on _SourceMoved {
         if (attempt >= _copyAttempts) {
@@ -223,8 +235,9 @@ final class EncryptedWrites {
     String sourceKey,
     String destKey,
     ObjectInfo info,
-    Object destEncKey,
-  ) {
+    Object destEncKey, {
+    required DateTime? agedFrom,
+  }) {
     Stream<List<int>> unchanged() async* {
       yield* _reads.readStream(sourceKey);
       final etag = info.etag;
@@ -241,6 +254,7 @@ final class EncryptedWrites {
         encryptionKey: destEncKey,
         contentType: info.contentType,
         metadata: _seen.withoutOwnNames(info.metadata),
+        agedFrom: agedFrom,
       ),
     );
   }
@@ -253,7 +267,7 @@ final class EncryptedWrites {
   /// keys re-encrypt the object into the destination, then delete the source.
   /// The inner moves keep the time the object was written; the re-encrypting
   /// move writes new bytes, so the destination takes a new time. It is the one
-  /// move that does not keep it.
+  /// move that does not keep it. Every move keeps the object's age stamp.
   Future<void> moveObject(
     String sourceKey,
     String destKey,
@@ -295,7 +309,7 @@ final class EncryptedWrites {
     // The source goes only if it is still the version that was copied: a
     // write that landed on it meanwhile is kept, and the move ends with the
     // conflict.
-    final copied = await _copy(sourceKey, destKey);
+    final copied = await _copy(sourceKey, destKey, keepAge: true);
     await _inner.delete(
       sourceKey,
       ifMatch: _inner.capabilities.conditions ? copied : null,

@@ -1576,6 +1576,24 @@ void runEncryptedBattery() {
         expect(await counting.exists('src'), isFalse);
       });
 
+      test('the sides resolve different keys: the move keeps the age stamp, '
+          'and a copy carries none', () async {
+        final backend = await seeded(
+          const MapKeyResolver({
+            'src': 'test-key',
+            'copied': 'other-key',
+            'dst': 'other-key',
+          }),
+        );
+        final stamp = DateTime.utc(2026, 1, 2, 3, 4, 5, 6, 7);
+        counting.setAgedFrom('src', stamp);
+        await backend.copy('src', 'copied');
+        expect((await backend.head('copied'))!.agedFrom, isNull);
+        await backend.capabilities.mover!.move('src', 'dst');
+        expect(counting.calls, isNot(contains('move')));
+        expect((await backend.head('dst'))!.agedFrom, stamp);
+      });
+
       test('only the source resolves: throws for the destination, nothing '
           'moved', () async {
         final backend = await seeded(const MapKeyResolver({'src': 'test-key'}));
