@@ -3,7 +3,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'reserved_key_names.dart';
 
 export 'reserved_key_names.dart'
-    show sidecarSuffix, writeTempSuffix, tombstoneSuffix;
+    show isTempName, sidecarSuffix, writeTempSuffix, tombstoneSuffix;
 
 /// The most characters a key may have, counted as Dart counts a string's
 /// length, of the key a backend is given (a scope's prefix included). It is the
@@ -52,45 +52,13 @@ final _validSegment = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]*$');
 ///
 /// Throws [InvalidKeyError] with a clear message on invalid keys.
 ///
-/// Every operation that takes a key calls this: a write, a read, a head, an
-/// existence check, a delete, a copy or a move on either side, a metadata
-/// change, a materialize, and a volume. A key with a segment that ends in
-/// [sidecarSuffix] or contains [writeTempSuffix] or [tombstoneSuffix] is
-/// refused by all of them, the same way on every platform, because the
-/// filesystem keeps its own files under those names: a key with such a segment
-/// is not a key at all. Those names are stored only by earlier builds; an
-/// object stored under one is unreachable from this build.
+/// Every operation that takes a key calls this. An operation that would create
+/// the key also refuses, on every platform, a segment that ends in
+/// [sidecarSuffix] or contains [writeTempSuffix] or [tombstoneSuffix], because
+/// the filesystem keeps its own files under those names. An earlier build
+/// stored objects under such keys: they can still be read, listed, deleted and copied or
+/// moved away.
 void validateKey(String key) {
-  _validateKeyShape(key);
-  for (final segment in key.split('/')) {
-    refuseFileSystemOwnedSegment(key, segment);
-  }
-}
-
-/// The check a backend makes of each key it is given: the reserved-segment rule
-/// of [validateKey], without its grammar, since a backend stores the names it
-/// is given. A key starting with `.` is one of the bucket's own records, the
-/// state records and the chunk layer's names beside them; no caller can name
-/// one, and the scope and the layers above the backend read and write them.
-void validateBackendKey(String key) {
-  if (key.startsWith('.')) return;
-  for (final segment in key.split('/')) {
-    refuseFileSystemOwnedSegment(key, segment);
-  }
-}
-
-/// The check a backend makes of each prefix it is given: the reserved-segment
-/// rule of [validateBackendKey] over the prefix's segments, where a trailing
-/// `/` is allowed, and the empty prefix and a prefix of the bucket's own
-/// records (starting with `.`) pass.
-void validateBackendPrefix(String prefix) {
-  if (prefix.startsWith('.')) return;
-  for (final segment in prefix.split('/')) {
-    refuseFileSystemOwnedSegment(prefix, segment);
-  }
-}
-
-void _validateKeyShape(String key) {
   if (key.isEmpty) {
     throw InvalidKeyError(key, 'Key cannot be empty');
   }
@@ -119,6 +87,32 @@ void _validateKeyShape(String key) {
       throw InvalidKeyError(key, 'Invalid characters in segment: $segment');
     }
   }
+}
+
+/// [validateKey] for a call that would create [key]: a reserved segment is
+/// refused too.
+void validateNewKey(String key) {
+  validateKey(key);
+  refuseReservedSegments(key);
+}
+
+/// Throws [InvalidKeyError] when a segment of [key] has a name the filesystem
+/// keeps for cellar's own files.
+void refuseReservedSegments(String key) {
+  for (final segment in key.split('/')) {
+    refuseFileSystemOwnedSegment(key, segment);
+  }
+}
+
+/// The check a backend makes of each key it would create: the reserved-segment
+/// rule of [validateNewKey], without the grammar, since a backend stores the
+/// names it is given. A key starting with `.` is one of the bucket's own
+/// records, the state records and the chunk layer's names beside them; no
+/// caller can name one, and the scope and the layers above the backend read and
+/// write them.
+void validateNewBackendKey(String key) {
+  if (key.startsWith('.')) return;
+  refuseReservedSegments(key);
 }
 
 /// The folder at the root of a filesystem bucket that holds cellar's own

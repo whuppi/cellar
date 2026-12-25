@@ -26,13 +26,22 @@
   "reservedNames": {
     "files": {
       "U/Big.meta.json": "hello Big",
+      "U/Meta.meta.json": "hello Meta",
+      "U/Meta.meta.json.meta.json": "{\"contentType\":null,\"metadata\":{\"k\":\"v\"}}",
+      "V/Up.cellar_write.Y": "hello Up",
+      "c": "hello c",
+      "c.meta.json/x": "hello cx",
       "d.meta.json/x": "hello d",
+      "f.meta.json": "hello f",
+      "f/y": "hello fy",
       "m/a.meta.json": "hello a",
       "m/b": "body b",
       "m/b.meta.json": "{\"mine\":1}",
       "m/m.meta.json": "hello m",
       "m/m.meta.json.meta.json": "{\"contentType\":\"text/m\",\"metadata\":{\"k\":\"v\"}}",
       "m/o.meta.json": "{\"contentType\":null,\"metadata\":{\"a\":\"b\"}}",
+      "m/p.meta.json": "{\"contentType\":null,\"metadata\":{}}",
+      "m/p.meta.json.meta.json": "{\"contentType\":null,\"metadata\":{\"k\":\"v\"}}",
       "w/x.cellar_write.y": "hello w",
       "w/z.cellar_tombstone.1": "hello t"
     },
@@ -73,8 +82,39 @@
         "read": "hello t",
         "size": 7
       },
+      "V/Up.cellar_write.Y": {
+        "read": "hello Up",
+        "size": 8
+      },
+      "U/Meta.meta.json": {
+        "read": "hello Meta",
+        "size": 10
+      },
+      "m/p.meta.json": {
+        "read": "{\"contentType\":null,\"metadata\":{}}",
+        "size": 34
+      },
+      "c.meta.json/x": {
+        "read": "hello cx",
+        "size": 8
+      },
+      "c": {
+        "read": "hello c",
+        "size": 7
+      },
+      "f/y": {
+        "read": "hello fy",
+        "size": 8
+      },
+      "f.meta.json": {
+        "read": "hello f",
+        "size": 7
+      },
       "list": [
+        "c",
+        "c.meta.json/x",
         "d.meta.json/x",
+        "f/y",
         "m/b"
       ]
     }
@@ -101,6 +141,11 @@
       "generationText__g0__c2": "89",
       "generationText__manifest": "",
       "generationText__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"v2\",\"chunkCount\":\"3\",\"totalSize\":\"10\"}}",
+      "k.meta.json__g0__c0": "0123",
+      "k.meta.json__g0__c1": "4567",
+      "k.meta.json__g0__c2": "89",
+      "k.meta.json__manifest": "",
+      "k.meta.json__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"10\",\"owner\":\"ada\"}}",
       "plain__g0__c0": "0123",
       "plain__g0__c1": "4567",
       "plain__g0__c2": "89",
@@ -155,11 +200,16 @@
         "read": "0123",
         "size": 10
       },
+      "k.meta.json": {
+        "read": "0123456789",
+        "size": 10
+      },
       "list": [
         "countLess",
         "countText",
         "generationNumber",
         "generationText",
+        "k.meta.json",
         "plain",
         "sizeEqual",
         "sizeNumber",
@@ -170,7 +220,7 @@
   "decryptedTemp": {
     "files": {
       "d/secret": "FAKE\u000e\u0000\u0000\u0000\u0000\u0000\u0000\u0000@\u0000\u0000\u0000\u0003\u0014%6GXiz­¾Ïàñ\u0002\u0017\u0007\bP\u0011\u0018L\u0002\u000bY\u0017\n\u0015\u0004\u0000\u0000\b³",
-      "d/secret.__decrypted.1798221736755527-0": "the plain text",
+      "d/secret.__decrypted.1798222199767373-0": "the plain text",
       "d/secret.meta.json": "{\"contentType\":null,\"metadata\":{\"encrypted\":\"true\",\"originalSize\":\"14\"}}"
     },
     "answers": {
@@ -185,9 +235,9 @@
   },
   "writeTemp": {
     "files": {
-      "d/fresh.cellar_write.663791fd97dfc": "half of d/fresh",
+      "d/fresh.cellar_write.663793b722b99": "half of d/fresh",
       "d/kept": "whole",
-      "d/kept.cellar_write.663791fd97a99": "half of d/kept"
+      "d/kept.cellar_write.663793b722afb": "half of d/kept"
     },
     "answers": {
       "d/kept": {

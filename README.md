@@ -171,8 +171,8 @@ A second `open()` returns at once. You cannot open a cellar again after `dispose
 | has a character other than letters, digits, `.`, `_` and `-`, or a segment that starts with `.`, `_` or `-` | `InvalidKeyError` |
 | is longer than 320 characters with the `keyPrefix`, in a call that creates it | `KeyTooLongError` |
 | is already a folder of objects, or is under a key that is an object | `KeyConflictError` |
-| has a segment that ends in `.meta.json` | `InvalidKeyError` |
-| has a segment with `.cellar_write.` or `.cellar_tombstone.` in it | `InvalidKeyError` |
+| has a segment that ends in `.meta.json`, in a call that creates it | `InvalidKeyError` |
+| has a segment with `.cellar_write.` or `.cellar_tombstone.` in it, in a call that creates it | `InvalidKeyError` |
 
 Check a key from user input with `validateKey` or `validatePrefix`.
 
@@ -671,7 +671,7 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
 - A volume without a journal or a write barrier (FAT, exFAT, a network share) does not hold the power failure promise, at either level.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once.
-- An upgrade from 1.0.0 has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object with the key `data.meta.json` cannot be read after the upgrade.
+- An upgrade from 1.0.0 has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, you can read an object with the key `data.meta.json`, but you cannot write one.
 - The last row is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
 
 ---

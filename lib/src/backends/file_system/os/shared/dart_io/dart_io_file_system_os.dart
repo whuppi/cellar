@@ -12,7 +12,8 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show baseForm, nameOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/foundation/clock.dart';
-import 'package:cellar/src/rules/reserved_key_names.dart' show tombstoneSuffix;
+import 'package:cellar/src/rules/reserved_key_names.dart'
+    show isTempName, tombstoneSuffix;
 import 'package:meta/meta.dart';
 
 /// The behavior every file system class shares: the file operations that use
@@ -121,12 +122,16 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 
   /// Removes the tombstones a delete left under [baseDir] on any system: a file
   /// held open at its delete is renamed to a tombstone, and removed here once
-  /// the holder lets go.
+  /// the holder lets go. A name that only holds the marker is an object's that
+  /// an earlier build stored, and stays.
   @override
   Future<void> sweepTombstones(String baseDir) async {
     if (!await folderExists(baseDir)) return;
     await for (final entry in listFolder(baseDir, recursive: true)) {
-      if (!entry.isFile || !nameOf(entry.path).contains(tombstoneSuffix)) {
+      final name = nameOf(entry.path);
+      if (!entry.isFile ||
+          !name.contains(tombstoneSuffix) ||
+          !isTempName(name)) {
         continue;
       }
       try {

@@ -2,7 +2,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:cellar/src/rules/reserved_key_names.dart'
-    show sidecarSuffix, tombstoneSuffix, writeTempSuffix;
+    show isTempName, sidecarSuffix;
 
 /// Tells a name an earlier build gave from one of this build, by the name
 /// alone.
@@ -23,10 +23,7 @@ abstract final class PlainNames {
   static bool isPiece(String name) => name.endsWith('!-');
 
   /// A write temp, a tombstone or a stranger: never renamed.
-  static bool isLeftAlone(String name) =>
-      isStranger(name) ||
-      name.contains(writeTempSuffix) ||
-      name.contains(tombstoneSuffix);
+  static bool isLeftAlone(String name) => isStranger(name) || isTempName(name);
 
   /// Whether the format gives [name] to a segment, or it is one of the bucket's
   /// records. A segment is asked and not a whole key: a record under a folder

@@ -37,18 +37,18 @@ final class StorePaths {
   /// The name of the commit counter's file in the reserved folder.
   static const String clockName = 'clock';
 
-  /// The path of [key]. Every operation that takes a key reaches its file here,
-  /// so the key check runs once for all of them.
-  String file(String key) {
-    keys.validateBackendKey(key);
-    return pathOfNames(fsnames.pathOf(key));
+  /// The path of [key].
+  String file(String key) => pathOfNames(fsnames.pathOf(key));
+
+  /// The path of [key] for a call that would create it: a key with a name of
+  /// cellar's own files is refused.
+  String newFile(String key) {
+    keys.validateNewBackendKey(key);
+    return file(key);
   }
 
   /// The name of a handle's own file for [key], see [fsnames.handleNameOf].
-  String handleNameOf(String key) {
-    keys.validateBackendKey(key);
-    return fsnames.handleNameOf(key);
-  }
+  String handleNameOf(String key) => fsnames.handleNameOf(key);
 
   /// The path under the bucket of the names [names] (a folder chain, then the
   /// object's own file).
@@ -100,14 +100,15 @@ final class StorePaths {
   /// The key a file of the folder [dirNames] belongs to, from its own name. A
   /// sidecar, a write temp and a tombstone belong to the key of their body, so
   /// their marker comes off the name before it is decoded. Null when no key
-  /// owns the file.
+  /// owns the file. An object an earlier build stored under a sidecar's name is
+  /// taken for the sidecar: `OwnFiles` tells the two apart.
   String? keyOfFileName(String name, List<String> dirNames) {
     var body = name;
     if (body.endsWith(keys.sidecarSuffix)) {
       body = body.substring(0, body.length - keys.sidecarSuffix.length);
-    } else {
+    } else if (keys.isTempName(name)) {
       for (final marker in [keys.writeTempSuffix, keys.tombstoneSuffix]) {
-        final at = body.indexOf(marker);
+        final at = body.lastIndexOf(marker);
         if (at >= 0) {
           body = body.substring(0, at);
           break;
@@ -118,17 +119,14 @@ final class StorePaths {
     return fsnames.keyOf([...dirNames, body]);
   }
 
+  /// The key of the object whose body is the file [name] of the folder
+  /// [dirNames], or null when no key gives those names.
+  String? keyOfBody(String name, List<String> dirNames) =>
+      fsnames.keyOf([...dirNames, name]);
+
   /// Whether [path], an entry of the bucket's root folder, is the folder of
   /// cellar's own files.
   bool isReservedName(String path) => nameOf(path) == keys.reservedFolderName;
-
-  /// Whether [path] is an object's body: no sidecar, tombstone or write temp.
-  bool isUserFile(String path) {
-    if (path.endsWith(keys.sidecarSuffix)) return false;
-    if (path.contains(keys.tombstoneSuffix)) return false;
-    if (path.contains(keys.writeTempSuffix)) return false;
-    return true;
-  }
 
   /// The name of the owners folder in the reserved folder.
   static const String ownersFolderName = 'owners';

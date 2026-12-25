@@ -326,7 +326,7 @@ final class VolumeHostStore {
 
   Future<Volume> _volumeCreate(String key, VolumeForm? requested) async {
     checkNotDisposed();
-    validateKey(key);
+    validateNewKey(key);
     final form = requested ?? VolumeForm.indexedDb;
     if (form == VolumeForm.directory && !(await _forms()).contains(form)) {
       throw CapabilityMissingError(
@@ -402,7 +402,7 @@ final class VolumeHostStore {
     checkNotDisposed();
     dest.checkNotDisposed();
     validateKey(key);
-    validateKey(destKey);
+    validateNewKey(destKey);
     final source = await _raw.volumeName(key);
     if (source == null) throw ObjectNotFoundError(key);
     if (await dest._raw.volumeName(destKey) != null) {
@@ -460,7 +460,7 @@ final class VolumeHostStore {
     checkNotDisposed();
     dest.checkNotDisposed();
     validateKey(key);
-    validateKey(destKey);
+    validateNewKey(destKey);
     if (dest._raw.databaseName == _raw.databaseName) {
       await _raw.moveVolume(key, destKey);
       return;

@@ -311,4 +311,75 @@ void registerOldPageTests() {
       timeout: t(60),
     );
   });
+
+  test('objects the 1.0.0 page stored under the names of cellar\'s own '
+      'filesystem files are listed, read, moved and deleted by today, and none '
+      'is created', () async {
+    final page = await _builtPage();
+    if (page.isEmpty) {
+      markTestSkipped(_notBuilt);
+      return;
+    }
+    final name = _nameFor('reserved');
+    final old = OldPageWorker.start(page);
+    addTearDown(old.terminate);
+    await old.open(name);
+    const keys = [
+      'd.meta.json/x',
+      'm/a.meta.json',
+      'm/b.meta.json',
+      'w/x.cellar_write.0123456789abc',
+      'w/z.cellar_tombstone.1',
+    ];
+    await old.write('m/b', 'text of m/b');
+    for (final key in keys) {
+      await old.write(key, 'text of $key', metadata: {'k': 'v'});
+    }
+    await old.close();
+    old.terminate();
+
+    final cellar = _today(name, heldStoreWait: null);
+    addTearDown(cellar.dispose);
+    await cellar.open();
+    expect(await cellar.listKeys(''), unorderedEquals(['m/b', ...keys]));
+    for (final key in keys) {
+      expect(utf8.decode(await cellar.read(key)), 'text of $key');
+      expect((await cellar.head(key))!.metadata, {'k': 'v'}, reason: key);
+      await cellar.copy(key, 'copy');
+      expect(utf8.decode(await cellar.read('copy')), 'text of $key');
+      await expectLater(
+        () => cellar.write(key, Uint8List(1)),
+        throwsA(isA<InvalidKeyError>()),
+        reason: key,
+      );
+      await expectLater(
+        cellar.move('copy', key),
+        throwsA(isA<InvalidKeyError>()),
+        reason: key,
+      );
+      await cellar.move(key, 'moved');
+      expect(utf8.decode(await cellar.read('moved')), 'text of $key');
+      expect(await cellar.exists(key), isFalse, reason: key);
+    }
+    await cellar.write('m/a', Uint8List(1));
+
+    // A delete, over the rows of the older layout moved at the open.
+    final second = OldPageWorker.start(page);
+    addTearDown(second.terminate);
+    final other = _nameFor('reserved');
+    await second.open(other);
+    for (final key in keys) {
+      await second.write(key, 'text of $key');
+    }
+    await second.close();
+    second.terminate();
+    final deleting = _today(other, heldStoreWait: null);
+    addTearDown(deleting.dispose);
+    await deleting.open();
+    for (final key in keys) {
+      await deleting.delete(key);
+      expect(await deleting.exists(key), isFalse, reason: key);
+    }
+    expect(await deleting.listKeys(''), isEmpty);
+  }, timeout: t(60));
 }

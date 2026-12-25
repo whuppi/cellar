@@ -65,4 +65,243 @@ void registerOldStatesTests() {
       expect(await _text(whole.read('user/a/doc')), 'of a');
     });
   });
+
+  group('a store 1.0.0 left with objects under the names of cellar\'s own '
+      'files', () {
+    // Each key, and the text 1.0.0 wrote.
+    const readable = {
+      'U/Big.meta.json': 'hello Big',
+      'U/Meta.meta.json': 'hello Meta',
+      'V/Up.cellar_write.Y': 'hello Up',
+      'c': 'hello c',
+      'c.meta.json/x': 'hello cx',
+      'd.meta.json/x': 'hello d',
+      'f.meta.json': 'hello f',
+      'f/y': 'hello fy',
+      'm/a.meta.json': 'hello a',
+      'm/b': 'body b',
+      'm/m.meta.json': 'hello m',
+      'm/p.meta.json': '{"contentType":null,"metadata":{}}',
+      'w/x.cellar_write.y': 'hello w',
+      'w/z.cellar_tombstone.1': 'hello t',
+    };
+
+    test('every one is listed, counted and read by its key, at the first open '
+        'and at the next', () async {
+      final folder = await planted('reservedNames');
+      for (var opened = 0; opened < 2; opened++) {
+        final cellar = await _open(folder);
+        expect(
+          await cellar.listKeys(''),
+          unorderedEquals(readable.keys),
+          reason: 'open $opened',
+        );
+        expect(
+          await cellar.storedBytes(),
+          readable.values.fold(0, (sum, text) => sum + text.length),
+        );
+        for (final MapEntry(:key, value: text) in readable.entries) {
+          expect(await _text(cellar.read(key)), text, reason: key);
+          expect(await cellar.exists(key), isTrue, reason: key);
+          expect((await cellar.head(key))!.size, text.length, reason: key);
+          expect(
+            await _text(cellar.readRange(key, start: 1, length: 3)),
+            text.substring(1, 4),
+            reason: key,
+          );
+          expect(
+            utf8.decode([
+              await for (final piece in cellar.readStream(key)) ...piece,
+            ]),
+            text,
+            reason: key,
+          );
+        }
+        expect((await cellar.head('m/m.meta.json'))!.contentType, 'text/m');
+        for (final key in [
+          'm/m.meta.json',
+          'm/p.meta.json',
+          'U/Meta.meta.json',
+        ]) {
+          expect((await cellar.head(key))!.metadata, {'k': 'v'}, reason: key);
+        }
+        expect(await cellar.listKeys('m/a.meta'), ['m/a.meta.json']);
+        final handle = await cellar.materialize('m/a.meta.json');
+        expect(
+          File((handle as MaterializedFile).path).readAsStringSync(),
+          'hello a',
+        );
+        await handle.dispose();
+      }
+    });
+
+    test(
+      'each one is copied, moved and deleted, and none is created',
+      () async {
+        final folder = await planted('reservedNames');
+        final cellar = await _open(folder);
+        var left = readable.length;
+        for (final MapEntry(:key, value: text) in readable.entries) {
+          if (key == 'c' || key == 'f/y' || key == 'm/b') continue;
+          await cellar.copy(key, 'copies/one');
+          expect(await _text(cellar.read('copies/one')), text, reason: key);
+          await cellar.delete('copies/one');
+          final info = await cellar.head(key);
+          await cellar.move(key, 'moved/one');
+          expect(await _text(cellar.read('moved/one')), text, reason: key);
+          expect((await cellar.head('moved/one'))!.metadata, info!.metadata);
+          expect(await cellar.exists(key), isFalse, reason: key);
+          await expectLater(
+            cellar.move('moved/one', key),
+            throwsA(isA<InvalidKeyError>()),
+            reason: key,
+          );
+          await expectLater(
+            () => cellar.write(key, Uint8List(1)),
+            throwsA(isA<InvalidKeyError>()),
+            reason: key,
+          );
+          await cellar.delete('moved/one');
+          left--;
+          expect(await cellar.listKeys(''), hasLength(left), reason: key);
+        }
+
+        final again = await _open(await planted('reservedNames'));
+        for (final key in readable.keys) {
+          await again.delete(key);
+          expect(await again.exists(key), isFalse, reason: key);
+        }
+        expect(await again.listKeys(''), isEmpty);
+      },
+    );
+
+    test('a prefix delete reaches them by their keys', () async {
+      final cellar = await _open(await planted('reservedNames'));
+      await cellar.deletePrefix('m/a.meta');
+      await cellar.deletePrefix('w/x.cellar');
+      await cellar.deletePrefix('d.meta.json/');
+      expect(
+        await cellar.listKeys(''),
+        unorderedEquals(
+          readable.keys.toSet().difference({
+            'm/a.meta.json',
+            'w/x.cellar_write.y',
+            'd.meta.json/x',
+          }),
+        ),
+      );
+    });
+
+    test('the name beside an object is that object\'s metadata, refused on '
+        'every call', () async {
+      final cellar = await _open(await planted('reservedNames'));
+      final refused = throwsA(
+        isA<InvalidKeyError>()
+            .having((e) => e.key, 'key', 'm/b.meta.json')
+            .having((e) => e.message, 'message', contains('object "m/b"')),
+      );
+      const key = 'm/b.meta.json';
+      await expectLater(() => cellar.read(key), refused);
+      await expectLater(cellar.readStream(key).drain<void>(), refused);
+      await expectLater(
+        () => cellar.readRange(key, start: 0, length: 1),
+        refused,
+      );
+      await expectLater(() => cellar.head(key), refused);
+      await expectLater(() => cellar.exists(key), refused);
+      await expectLater(() => cellar.delete(key), refused);
+      await expectLater(() => cellar.copy(key, 'x'), refused);
+      await expectLater(() => cellar.move(key, 'x'), refused);
+      await expectLater(() => cellar.materialize(key), refused);
+      await expectLater(() => cellar.replaceMetadata(key), refused);
+      expect(await _text(cellar.read('m/b')), 'body b');
+    });
+
+    test('a write that needs the name for its metadata is a key conflict, and '
+        'the older object stays until it is deleted', () async {
+      final cellar = await _open(await planted('reservedNames'));
+      for (final (key, older) in [
+        ('m/a', 'm/a.meta.json'),
+        ('U/Big', 'U/Big.meta.json'),
+        ('d', 'd.meta.json/x'),
+      ]) {
+        final conflict = throwsA(
+          isA<KeyConflictError>()
+              .having((e) => e.key, 'key', key)
+              .having((e) => e.conflictsWith, 'conflictsWith', older),
+        );
+        await expectLater(
+          cellar.write(key, Uint8List(1), metadata: {'k': 'v'}),
+          conflict,
+        );
+        await expectLater(cellar.writeStream(key, Stream.value([1])), conflict);
+        await expectLater(cellar.copy('m/b', key), conflict);
+        await expectLater(cellar.move('m/b', key), conflict);
+        await expectLater(cellar.move(older, key), conflict);
+        expect(await cellar.exists(key), isFalse);
+        expect(await _text(cellar.read(older)), readable[older]);
+
+        await cellar.delete(older);
+        await cellar.write(key, Uint8List(1), metadata: {'k': 'v'});
+        expect((await cellar.head(key))!.metadata, {'k': 'v'});
+      }
+    });
+
+    test(
+      'one whose name no key gives does not block a write for good',
+      () async {
+        final folder = await planted('reservedNames');
+        File('$folder/v1..meta.json').writeAsStringSync('hello v1');
+        final cellar = await _open(folder);
+        expect(await cellar.exists('v1..meta.json'), isFalse);
+        await cellar.write('v1.', Uint8List(1), metadata: {'k': 'v'});
+        expect((await cellar.head('v1.'))!.metadata, {'k': 'v'});
+      },
+    );
+
+    test('the one whose content is what cellar writes in its own file is '
+        'removed at the first open, which says so once', () async {
+      final folder = await planted('reservedNames');
+      final notices = <String>[];
+      for (var opened = 0; opened < 2; opened++) {
+        final cellar = await _open(folder, onNotice: notices.add);
+        expect(await cellar.exists('m/o.meta.json'), isFalse);
+        expect(File('$folder/m/o.meta.json').existsSync(), isFalse);
+      }
+      const said =
+          'cellar: removed 1 metadata files that an earlier build left with no '
+          'object beside them';
+      expect(notices.where((notice) => notice.contains('metadata')), [said]);
+    });
+  });
+
+  group('a chunk store 1.0.0 left', () {
+    /// The upgrade of the state's chunk store into a store of its own, after
+    /// its drain.
+    Future<(ChunkedBackendUpgrade, FileSystemBackend)> drained() async {
+      final folder = await planted('chunkNames');
+      final old = FileSystemBackend(folder);
+      final current = FileSystemBackend('${folder}_new');
+      addTearDown(() => Directory('${folder}_new').deleteSync(recursive: true));
+      final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+      addTearDown(() async {
+        await upgrade.dispose();
+        await old.dispose();
+        await current.dispose();
+      });
+      await upgrade.capabilities.leftovers!.sweep();
+      return (upgrade, current);
+    }
+
+    test('an object whose key the current store may not create stays readable '
+        'in the old layout, and the drain goes on past it', () async {
+      final (upgrade, current) = await drained();
+      expect(await _text(upgrade.read('k.meta.json')), '0123456789');
+      expect(await current.exists('k.meta.json'), isFalse);
+      expect(await _text(current.read('plain')), '0123456789');
+      expect(await _text(current.read('sizeEqual')), '0123456789');
+      await upgrade.delete('k.meta.json');
+      expect(await upgrade.exists('k.meta.json'), isFalse);
+    });
+  });
 }

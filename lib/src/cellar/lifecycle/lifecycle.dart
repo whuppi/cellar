@@ -283,7 +283,7 @@ final class Lifecycle {
   /// scratch / temp buckets that should never survive an app restart.
   ///
   /// A cellar with no `keyPrefix` clears the whole bucket, as
-  /// `Cellar.clearBucket` does. A cellar with a `keyPrefix` removes the objects
+  /// `Cellar.clearBucket` does. A cellar with a `keyPrefix` clears the objects
   /// and the volumes under its prefix, and leaves those of every other cellar
   /// on the bucket.
   final bool clearOnOpen;

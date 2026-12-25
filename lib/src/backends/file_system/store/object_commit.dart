@@ -10,7 +10,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/backup_setting.dart';
 import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
-import 'package:cellar/src/backends/file_system/store/leftover_sweep.dart';
+import 'package:cellar/src/backends/file_system/store/name_conflicts.dart';
 import 'package:cellar/src/backends/file_system/store/object_listing.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
@@ -51,10 +51,10 @@ final class ObjectCommit {
   ObjectCommit({
     required this._backup,
     required this._clock,
+    required this._conflicts,
     required this._context,
     required this._flusher,
     required this._gate,
-    required this._leftovers,
     required this._listing,
     required this._opening,
     required this._owners,
@@ -63,10 +63,10 @@ final class ObjectCommit {
   });
   final BackupSetting _backup;
   final CommitClock _clock;
+  final NameConflicts _conflicts;
   final StoreContext _context;
   final StoreFlush _flusher;
   final CommitGate _gate;
-  final LeftoverSweep _leftovers;
   final ObjectListing _listing;
   final StoreOpening _opening;
   final Owners _owners;
@@ -330,6 +330,7 @@ final class ObjectCommit {
       // file's stat and, when a sidecar exists, the entry it gives.
       final hadSidecar = await _context.os.fileExists(sidecarPath);
       final oldFacts = await _context.os.statFile(path);
+      if (oldFacts == null && hadSidecar) await _conflicts.refuseOlder(path);
       final oldRead = oldFacts != null && hadSidecar
           ? await _pairs.readEntry(path, oldFacts)
           : null;
@@ -391,7 +392,7 @@ final class ObjectCommit {
           carried: old.carried,
         ),
       );
-      await _pairs.commitSidecar(
+      Future<void> commitSidecar() => _pairs.commitSidecar(
         change,
         sidecarPath,
         sidecar,
@@ -399,6 +400,26 @@ final class ObjectCommit {
         bodyTemp: moved ? null : bodyPath,
         folders: [folder],
       );
+      try {
+        await commitSidecar();
+      } on FileSystemException catch (error, stack) {
+        // The metadata file's name can be a folder of an earlier build's
+        // objects.
+        if (!await _context.os.folderExists(sidecarPath)) {
+          Error.throwWithStackTrace(error, stack);
+        }
+        final key = _paths.keyOfPath(path);
+        final stopped = await _conflicts.clearFolder(
+          change,
+          sidecarPath,
+          folderKey: '$key${keys.sidecarSuffix}',
+          key: key,
+        );
+        if (stopped != null) {
+          Error.throwWithStackTrace(error, stack);
+        }
+        await commitSidecar();
+      }
       committedSidecar = !hadSidecar;
 
       try {
@@ -410,28 +431,23 @@ final class ObjectCommit {
         if (!await _context.os.folderExists(path)) {
           Error.throwWithStackTrace(error, stack);
         }
-        final key = _paths.keyOfPath(path);
-        final below = await _listing.objectBelow(key);
-        if (below != null) {
-          if (committedSidecar) {
-            try {
-              await change.os.deleteFile(sidecarPath);
-            } on FileSystemException {
-              // The conflict is what is reported; a metadata file with no
-              // object is ignored and replaced by the next write of the key.
-            }
+        try {
+          final key = _paths.keyOfPath(path);
+          final stopped = await _conflicts.clearFolder(
+            change,
+            path,
+            folderKey: key,
+            key: key,
+          );
+          if (stopped != null) {
+            throw FileSystemException(
+              'A file that is not an object stands in the way of the key',
+              stopped,
+            );
           }
-          throw KeyConflictError(key, conflictsWith: below);
-        }
-        final stopped = await _leftovers.removeEmptyFolders(
-          change,
-          null,
-          path,
-          lockedStripe: _gate.stripeOf(_paths.keyOfPath(path)),
-        );
-        if (stopped != null) {
-          // The body is not in place, so the sidecar this commit wrote for it
-          // is removed, as the conflict above removes it.
+        } catch (error, stack) {
+          // The body is not in place, so the sidecar this commit wrote for it is
+          // removed.
           if (committedSidecar) {
             try {
               await change.os.deleteFile(sidecarPath);
@@ -440,10 +456,7 @@ final class ObjectCommit {
               // object is ignored and replaced by the next write of the key.
             }
           }
-          throw FileSystemException(
-            'A file that is not an object stands in the way of the key',
-            stopped,
-          );
+          Error.throwWithStackTrace(error, stack);
         }
         await change.os.renameOver(bodyPath, path);
       }
@@ -586,7 +599,7 @@ final class ObjectCommit {
     _context.checkNotDisposed();
     checkConditionsExclusive(options);
     refuseEncryptionAsked(key, options, 'FileSystemBackend');
-    final file = _paths.file(key);
+    final file = _paths.newFile(key);
 
     await _opening.writingFrom(key, byteStream, (source) async {
       // Fails fast when the condition already does not hold, before any
@@ -648,7 +661,7 @@ final class ObjectCommit {
     _context.checkNotDisposed();
     checkConditionsExclusive(options);
     refuseEncryptionAsked(key, options, 'FileSystemBackend');
-    final file = _paths.file(key);
+    final file = _paths.newFile(key);
     await _opening.writing(key, () async {
       await _gate.readingPair(
         key,

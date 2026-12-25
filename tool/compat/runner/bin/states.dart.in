@@ -107,6 +107,22 @@ Future<Object?> _reservedNames(String folder) async {
   await cellar.write('d.meta.json/x', _bytes('hello d'));
   await cellar.write('w/x.cellar_write.y', _bytes('hello w'));
   await cellar.write('w/z.cellar_tombstone.1', _bytes('hello t'));
+  await cellar.write('V/Up.cellar_write.Y', _bytes('hello Up'));
+  await cellar.write(
+    'U/Meta.meta.json',
+    _bytes('hello Meta'),
+    metadata: {'k': 'v'},
+  );
+  // Content of the shape of cellar's own file, with metadata of its own.
+  await cellar.write(
+    'm/p.meta.json',
+    _bytes('{"contentType":null,"metadata":{}}'),
+    metadata: {'k': 'v'},
+  );
+  await cellar.write('c.meta.json/x', _bytes('hello cx'));
+  await cellar.write('c', _bytes('hello c'));
+  await cellar.write('f/y', _bytes('hello fy'));
+  await cellar.write('f.meta.json', _bytes('hello f'));
   return _answers(cellar, [
     'm/a.meta.json',
     'm/m.meta.json',
@@ -117,6 +133,13 @@ Future<Object?> _reservedNames(String folder) async {
     'd.meta.json/x',
     'w/x.cellar_write.y',
     'w/z.cellar_tombstone.1',
+    'V/Up.cellar_write.Y',
+    'U/Meta.meta.json',
+    'm/p.meta.json',
+    'c.meta.json/x',
+    'c',
+    'f/y',
+    'f.meta.json',
   ]);
 }
 
@@ -142,6 +165,7 @@ Future<Object?> _chunkNames(String folder) async {
     'generationNumber': {'generation': '3'},
     'countText': {'chunkCount': 'x'},
     'countLess': {'chunkCount': '1'},
+    'k.meta.json': {'owner': 'ada'},
   };
   for (final entry in metadata.entries) {
     await cellar.write(entry.key, _bytes('0123456789'), metadata: entry.value);

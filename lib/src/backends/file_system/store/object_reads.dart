@@ -6,6 +6,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
@@ -21,6 +22,7 @@ final class ObjectReads {
     required this._context,
     required this._gate,
     required this._opening,
+    required this._ownFiles,
     required this._pairs,
     required this._paths,
     required this._failures,
@@ -28,6 +30,7 @@ final class ObjectReads {
   final StoreContext _context;
   final CommitGate _gate;
   final StoreOpening _opening;
+  final OwnFiles _ownFiles;
   final ObjectPairs _pairs;
   final StorePaths _paths;
   final FailureMapping _failures;
@@ -42,6 +45,7 @@ final class ObjectReads {
     if (ready != null) await ready;
     final file = _paths.file(key);
     await _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       if (await _context.os.fileExists(file)) return;
       await _gate.checkEpoch();
       throw ObjectNotFoundError(key);
@@ -74,6 +78,7 @@ final class ObjectReads {
         ? await _opening.reading(key, () => _keptCrc(path))
         : null;
     final bytes = await _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       try {
         return await _context.os.readFile(path);
       } on FileSystemException catch (error, stack) {
@@ -156,6 +161,7 @@ final class ObjectReads {
     _context.checkNotDisposed();
     final path = _paths.file(key);
     return _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       try {
         return await _gate.readingPair(
           key,
@@ -219,6 +225,7 @@ final class ObjectReads {
   }) async {
     _context.checkNotDisposed();
     return _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       try {
         return await _context.os.readFileRange(
           _paths.file(key),
@@ -240,6 +247,7 @@ final class ObjectReads {
   Future<ObjectInfo?> head(String key) async {
     _context.checkNotDisposed();
     return _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       final info = await _gate.readingPair(
         key,
         () => _headRounds(key),
@@ -280,6 +288,7 @@ final class ObjectReads {
   Future<bool> exists(String key) async {
     _context.checkNotDisposed();
     return _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       final present = await _context.os.fileExists(_paths.file(key));
       if (!present) await _gate.checkEpoch();
       return present;

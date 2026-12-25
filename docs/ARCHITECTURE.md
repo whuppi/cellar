@@ -73,10 +73,10 @@ Each names the test, or says that none exists.
    Routing is by bucket and encryption is per-write via `WriteOptions`,
    never by what a key looks like. Two rules go beyond the grammar, and both
    are the same on every platform (see [The key rule](#the-key-rule)):
-   every operation that takes a key refuses a key with a segment that names
-   one of cellar's own filesystem files (`validateKey`, `InvalidKeyError`),
-   reads and listings included, and a write refuses a key that would be both
-   an object and a folder of objects (`KeyConflictError`). Held by
+   an operation that would create a key refuses a segment that names one of
+   cellar's own filesystem files (`InvalidKeyError`), and a write refuses a key
+   that would be both an object and a folder of objects (`KeyConflictError`).
+   Held by
    `test/batteries/core_battery.dart`, by
    `test/batteries/key_namespace_battery.dart` (the first rule and the
    conflict through the facade, over every stack, the filesystem and the
@@ -1299,23 +1299,40 @@ platform, because an app built in a browser must not fail on a phone.
 `x.meta.json` beside it, a write fills `.cellar_write.<hex>` in the same folder
 and renames it over `x`, and a Windows delete renames `x` to
 `.cellar_tombstone.<hex>`; 1.0.0 put the name of `x` in front of the last two. A
-key `x.meta.json` would be overwritten by the metadata file of `x`, a key that is
-a write temp's name would be renamed away, and a listing hides all three. `validateKey` (in
-`lib/src/rules/key_validation.dart`) throws `InvalidKeyError` naming the segment
-when any segment ends in `.meta.json` or contains `.cellar_write.` or
-`.cellar_tombstone.`, and every operation that takes a key runs it: the
-facade's calls (`StorageScope` and `Cellar`, including the destinations of
-`copy`, `move`, `copyToScope`, `copyVolumeToScope`, `moveVolumeToScope` and the
-`toBucket` calls), and on each backend every key-taking method, whose file is
-reached through `StorePaths.file` on the filesystem and through a check on each facade
-method on web. A prefix is checked the same way by `validatePrefix`, which runs
-`validateKey` on the prefix. The three strings are declared there and the
-filesystem backend takes them from there; the "frozen strings" test pins their
-text. An object that an earlier version stored under such a key is unreachable
-from this version on every platform. The bucket's own two records (`.cellar-state`
-and `.cellar-state-encrypted`) pass the backend check through
-`validateBackendKey`, which exempts exactly those. Held by
+key `x.meta.json` would be overwritten by the metadata file of `x`, and a key that
+is a write temp's name would be renamed away. Every call that would create a key
+throws `InvalidKeyError` naming the segment when any segment ends in `.meta.json`
+or contains `.cellar_write.` or `.cellar_tombstone.`: a write, the destination of
+a copy or a move, the prefix operations and `volumes.create`.
+`StorageScope.checkCreatable` makes the check for the facade, and each backend
+makes it again (`validateNewBackendKey` in `lib/src/rules/key_validation.dart`,
+reached through `StorePaths.newFile` on the filesystem), which lets the bucket's
+own two records pass (`.cellar-state` and `.cellar-state-encrypted`). The three
+strings are declared in `lib/src/rules/reserved_key_names.dart`; the "frozen
+strings" test pins their text. Held by
 `test/batteries/key_namespace_battery.dart`.
+
+**Objects 1.0.0 stored under such names.** 1.0.0 refused none of these keys, so an
+object can stand under one. It is read, listed, deleted, and copied or moved away
+like any other, on every backend. On the filesystem `OwnFiles` tells it from
+cellar's own file:
+
+- a write temp or a tombstone has the marker and then a stamp of 13, 16 or 32 hex
+  digits at the end of its name (`isTempName`); any other name with a marker is an
+  object's. 1.0.0 wrote tombstones on Windows only;
+- `x.meta.json` is the metadata of `x` while an object `x` is beside it, and every
+  call refuses that key with `InvalidKeyError`. With no `x`, it is an object,
+  unless its content is what cellar writes in such a file and it has no metadata
+  file of its own. Then it cannot be told from the metadata file a cut delete of
+  1.0.0 left: every call refuses the key, and the open sweep removes the file. The
+  sweep tells `onNotice` how many files of 1.0.0's shape it removed;
+- a write of `x` while the object `x.meta.json`, or an object below a folder of
+  that name, stands throws `KeyConflictError`: the metadata of `x` needs the name.
+
+A last segment with a dot before `.meta.json`, or one whose encoded name has 246 to
+255 characters, gets another name from the names rung than its own key gives, and
+is not found. Held by
+`test/platform/native/old_states_battery.dart`, whose stores real 1.0.0 wrote.
 
 A fourth name belongs to cellar: `.cellar-state`, the record a bucket's runner
 keeps (see the lifecycle section). No segment may start with a dot, so every
