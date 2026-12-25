@@ -27,7 +27,7 @@ VERBOSE := $(if $(CI),--verbose,)
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
-        ask-mutation migration-before migration-after clean
+        ask-mutation migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -375,6 +375,7 @@ test-cross-version:
 	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome test/runners/cross_version_web_runner_test.dart -t cross-version
 	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome -c dart2wasm test/runners/cross_version_web_runner_test.dart -t cross-version
 	@$(MAKE) --no-print-directory migration-before DART="$(DART)" FLUTTER="$(FLUTTER)"
+	@$(MAKE) --no-print-directory migration-cases DART="$(DART)" FLUTTER="$(FLUTTER)"
 
 # make migration-before  The Before samples of docs/MIGRATION.md compile against
 #                  the 1.0.0 tag: tag_worktree.sh checks the tag out under the
@@ -407,6 +408,38 @@ migration-after:
 	if grep -q '^ERROR|' $(TEST_RESULTS_DIR)/migration/after.log; then \
 	  grep '^ERROR|' $(TEST_RESULTS_DIR)/migration/after.log; exit 1; fi; \
 	echo "migration-after: every After sample compiles against lib/"
+
+# make migration-cases  The store samples of docs/MIGRATION.md (tool/compat/
+#                  migration_cases.yaml) run twice over one seeded folder: the
+#                  Before on the 1.0.0 tag, the After on HEAD. Both print every
+#                  key with its length, hash and metadata; the outputs must match.
+#                  Not part of test-guards. A case not run says why on its line.
+migration-cases:
+	@set -e; \
+	out=$(TEST_RESULTS_DIR)/migration/cases; \
+	rm -rf $$out; mkdir -p $$out; \
+	tag=$$out/tag; \
+	info=$$(bash tool/compat/tag_worktree.sh v1.0.0 $$tag); \
+	dir=$$(printf '%s\n' "$$info" | sed -n 1p); sdk=$$(printf '%s\n' "$$info" | sed -n 2p); \
+	pkg=$$out/before_pkg; mkdir -p $$pkg/bin; \
+	sdkc=$$(sed -n 's/^ *sdk: *\(.*\)$$/\1/p' $$dir/pubspec.yaml | sed -n 1p); \
+	printf 'name: migration_before\npublish_to: none\nenvironment:\n  sdk: %s\ndependencies:\n  cellar:\n    path: %s\n' "$$sdkc" "$$dir" > $$pkg/pubspec.yaml; \
+	(cd $$pkg && { $$sdk pub get --offline >/dev/null 2>&1 || $$sdk pub get >/dev/null; }); \
+	ids=$$($(DART) run tool/compat/migration_samples.dart cases before $$pkg/bin); \
+	$(DART) run tool/compat/migration_samples.dart cases after .dart_tool/migration_samples/cases >/dev/null; \
+	fail=0; \
+	for id in $$(printf '%s\n' "$$ids" | grep -v '^skip'); do \
+	  folder=$(CURDIR)/$$out/$$id/store; mkdir -p $$out/$$id; \
+	  if ! (cd $$pkg && CASE_FOLDER=$$folder $$sdk run bin/$$id.dart > $(CURDIR)/$$out/$$id.before.txt 2> $(CURDIR)/$$out/$$id.before.err); then \
+	    echo "$$id: the Before did not run: $$(tail -2 $(CURDIR)/$$out/$$id.before.err)"; fail=1; continue; fi; \
+	  if ! CASE_FOLDER=$$folder $(DART) run .dart_tool/migration_samples/cases/$${id}_after.dart > $$out/$$id.after.txt 2> $$out/$$id.after.err; then \
+	    echo "$$id: the After did not run: $$(tail -2 $$out/$$id.after.err)"; fail=1; continue; fi; \
+	  if cmp -s $$out/$$id.before.txt $$out/$$id.after.txt; then echo "$$id: same keys on both sides"; \
+	  else echo "$$id: the keys differ"; diff $$out/$$id.before.txt $$out/$$id.after.txt | head -20; fail=1; fi; \
+	done; \
+	printf '%s\n' "$$ids" | grep '^skip' || true; \
+	git worktree remove --force $$tag >/dev/null 2>&1 || true; git worktree prune; \
+	exit $$fail
 
 # Writes the committed compat fixtures from the release tags' real code, by hand.
 # TAG=<tag> names one tag of tool/compat/core/fixture_stacks.dart; without it every
