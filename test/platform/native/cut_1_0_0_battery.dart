@@ -54,7 +54,7 @@ void registerShortened100Tests() {
       final bytes = File('$state/$key').readAsBytesSync();
       File('${at.path}/$key').writeAsBytesSync(bytes.sublist(0, length));
       File('$state/$key.meta.json').copySync('${at.path}/$key.meta.json');
-      return FileSystemBackend(at.path);
+      return _storeAt(at);
     },
     'a store that keeps bytes and metadata in one record': (key, length) async {
       final inner = InMemoryBackend();
@@ -148,7 +148,7 @@ void registerShortened100Tests() {
     ).listSync().cast<File>()) {
       file.copySync('${at.path}/${file.uri.pathSegments.last}');
     }
-    final inner = FileSystemBackend(at.path);
+    final inner = _storeAt(at);
     bool isCopy(String key) => key.contains('.__decrypted.');
     expect(
       [
@@ -212,7 +212,7 @@ void registerShortened100Tests() {
         inner: inner,
         encryptor: const TestObjectEncryptorV2(),
         keyResolver: const _KeyPerName(),
-        plaintextMaterializer: FileSystemBackend(plain.path),
+        plaintextMaterializer: _storeAt(plain),
       );
       for (final private in [false, true]) {
         await expectLater(
@@ -222,10 +222,18 @@ void registerShortened100Tests() {
       }
       expect([
         for (final file in plain.listSync(recursive: true).whereType<File>())
-          if (file.path.contains('/handles/')) file.path,
+          if (file.uri.path.contains('/handles/')) file.path,
       ], isEmpty);
     });
   }
+}
+
+/// A store on [folder], closed before the folder is deleted: Windows deletes no
+/// folder with an open file in it, and a store keeps its owner file open.
+FileSystemBackend _storeAt(Directory folder) {
+  final store = FileSystemBackend(folder.path);
+  addTearDown(store.dispose);
+  return store;
 }
 
 /// Gives the name `kept` and the name `free` a key of their own.
