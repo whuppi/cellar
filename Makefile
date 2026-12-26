@@ -387,6 +387,9 @@ test-guards: words-guard doc-samples doc-samples-web
 	  echo "a type test, cast or pattern naming a capability interface —"; \
 	  echo "read the backend's capabilities value instead:"; \
 	  echo "$$bad"; exit 1; fi
+# The worker of the README is a program: this build starts at its `main` and
+# generates its code, where doc-samples-web imports the file and calls nothing.
+	@cd test/doc_samples && $(DART) compile js -O1 -o .dart_tool/volume_worker.dart.js web/opfs_worker.dart > /dev/null
 	@echo "✓ test guards clean"
 
 # ═══════════════════════════════════════════════════════════════════
