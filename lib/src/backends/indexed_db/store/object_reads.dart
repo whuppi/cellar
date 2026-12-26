@@ -25,7 +25,13 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
+
+/// Test hook: awaited after a verify has found an object with a checksum and
+/// before it pins the version it reads. Null outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeVerifyPin;
 
 /// One pinned version of an object: its record, its parts and the shared
 /// lease on its generation, which [release] lets go of.
@@ -41,6 +47,27 @@ final class ObjectVersion {
 
   /// Lets the generation go.
   final Future<void> Function() release;
+
+  /// The bytes from [start] to [end], which is not past the object's end: one
+  /// piece from each part that holds some of them. The part size is the row's
+  /// own, since another build may have cut the body.
+  Future<List<Uint8List>> pieces(int start, int end) async {
+    final out = <Uint8List>[];
+    final partSize = record.partSize;
+    for (var n = start ~/ partSize; n * partSize < end; n++) {
+      if (n >= parts.length) {
+        throw CorruptedObjectError(
+          record.key,
+          cause: 'missing part $n of generation ${record.generation}',
+        );
+      }
+      final partStart = n * partSize;
+      final lo = max(start, partStart) - partStart;
+      final hi = min(end, partStart + partSize) - partStart;
+      out.add(await parts[n].read(lo, hi));
+    }
+    return out;
+  }
 }
 
 /// Reads an object under the hold of its generation.
@@ -330,19 +357,8 @@ final class ObjectReads {
           final end = min(start + length, size);
           if (start >= size || end <= start) return Uint8List(0);
           final builder = BytesBuilder(copy: false);
-          final partSize = v.record.partSize;
-          for (var n = start ~/ partSize; n * partSize < end; n++) {
-            final partStart = n * partSize;
-            final partEnd = min(partStart + partSize, size);
-            final lo = max(start, partStart) - partStart;
-            final hi = min(end, partEnd) - partStart;
-            if (n >= v.parts.length) {
-              throw CorruptedObjectError(
-                key,
-                cause: 'missing part $n of generation ${v.record.generation}',
-              );
-            }
-            builder.add(await v.parts[n].read(lo, hi));
+          for (final piece in await v.pieces(start, end)) {
+            builder.add(piece);
           }
           return builder.takeBytes();
         } finally {
@@ -399,13 +415,18 @@ final class ObjectReads {
         throw ObjectNotFoundError(key);
       }
       if (rec.crc32 == null) return VerifyOutcome.noChecksum;
+      await debugBeforeVerifyPin?.call();
       final v = await pin(key);
       try {
+        // The checksum of the version the parts are of: a write may have landed
+        // since the lookup.
+        final kept = v.record.crc32;
+        if (kept == null) return VerifyOutcome.noChecksum;
         final crc = Crc32();
         for (final part in v.parts) {
           crc.add(await part.read());
         }
-        _expectChecksum(key, rec.crc32!, crc.value);
+        _expectChecksum(key, kept, crc.value);
         return VerifyOutcome.verified;
       } finally {
         await v.release();
