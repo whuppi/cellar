@@ -709,6 +709,7 @@ void runEncryptedBattery() {
         final enc = layer(counting);
         await enc.write('p', oldPlain, const WriteOptions(encrypt: false));
         await enc.write('e', secret);
+        await enc.write('long', Uint8List(3 * 4096));
 
         // A plain body is known to be the one its record describes by a head on
         // each side of it. A sealed one says it itself.
@@ -721,9 +722,13 @@ void runEncryptedBattery() {
           ('p', 'read', ['head', 'read', 'head']),
           ('p', 'readStream', ['head', 'readStream', 'head']),
           ('p', 'readRange', ['head', 'readRange', 'head']),
-          ('e', 'read', ['head', 'readStream']),
-          ('e', 'readStream', ['head', 'readStream']),
+          // One chunk is asked for as the range it is.
+          ('e', 'read', ['head', 'readRange']),
+          ('e', 'readStream', ['head', 'readRange']),
           ('e', 'readRange', ['head', 'readRange']),
+          ('long', 'read', ['head', 'readStream']),
+          ('long', 'readStream', ['head', 'readStream']),
+          ('long', 'readRange', ['head', 'readRange']),
         ]) {
           counting.reads.clear();
           await calls[call]!(key);
