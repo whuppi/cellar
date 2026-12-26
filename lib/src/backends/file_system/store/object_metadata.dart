@@ -91,6 +91,7 @@ final class ObjectMetadata {
     key,
     ifMatch: ifMatch,
     durable: false,
+    onDamaged: null,
     change: (entry) => (metadata: entry.metadata, agedFrom: agedFrom.toUtc()),
   );
 
@@ -104,6 +105,12 @@ final class ObjectMetadata {
     key,
     ifMatch: ifMatch,
     durable: durable,
+    // A caller that rewrites a name must not take a lost record for a rewritten
+    // one.
+    onDamaged: () => throw CorruptedObjectError(
+      key,
+      cause: 'the metadata file cannot be read',
+    ),
     change: (entry) {
       final kept = withoutCellarNames(entry.metadata);
       final metadata = rewrite(entry.metadata);
@@ -122,12 +129,16 @@ final class ObjectMetadata {
   /// for it, and keeps its rev, its body's identity and with them its etag.
   /// What [change] throws leaves the record as it was.
   ///
+  /// A damaged record is never written: [onDamaged] throws for it before any
+  /// condition is judged, and with none the call ends with nothing changed.
+  ///
   /// With [durable] the record is on the media when this returns, whatever the
   /// bucket's level, except on a volume that has no full flush.
   Future<void> _restate(
     String key, {
     required String? ifMatch,
     required bool durable,
+    required Never Function()? onDamaged,
     required ({Map<String, String> metadata, DateTime? agedFrom}) Function(
       SidecarEntry entry,
     )
@@ -154,6 +165,7 @@ final class ObjectMetadata {
             key,
             () => _pairs.readEntry(path, facts),
           );
+          if (seen.damaged) onDamaged?.call();
           final entry = seen.entry;
           final etag = _pairs.etagOf(facts, entry, seen.sidecarModified);
           if (ifMatch != null && etag != ifMatch) {
