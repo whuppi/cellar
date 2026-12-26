@@ -85,16 +85,50 @@ final class NoEtagsBackend extends ForwardingBackend implements ObjectMover {
   Future<ObjectInfo?> head(String key) async {
     final info = await super.head(key);
     await afterHead?.call();
-    if (info == null) return null;
-    return ObjectInfo(
-      key: info.key,
-      size: info.size,
-      storedBytes: info.storedBytes,
-      lastModified: info.lastModified,
-      encrypted: info.encrypted,
-      contentType: info.contentType,
-      metadata: info.metadata,
-      agedFrom: info.agedFrom,
+    return info == null ? null : _bare(info);
+  }
+
+  static ObjectInfo _bare(ObjectInfo info) => ObjectInfo(
+    key: info.key,
+    size: info.size,
+    storedBytes: info.storedBytes,
+    lastModified: info.lastModified,
+    encrypted: info.encrypted,
+    contentType: info.contentType,
+    metadata: info.metadata,
+    agedFrom: info.agedFrom,
+  );
+
+  static ObjectEntry _bareEntry(ObjectEntry entry) => ObjectEntry(
+    key: entry.key,
+    storedBytes: entry.storedBytes,
+    lastModified: entry.lastModified,
+    info: switch (entry.info) {
+      final info? => _bare(info),
+      null => null,
+    },
+  );
+
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
+      super.walk(prefix, withInfo: withInfo).map(_bareEntry);
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    bool withInfo = false,
+  }) async {
+    final page = await super.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
+    return ListPage(
+      entries: page.entries.map(_bareEntry).toList(),
+      cursor: page.cursor,
     );
   }
 
