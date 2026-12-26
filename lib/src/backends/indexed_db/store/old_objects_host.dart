@@ -16,6 +16,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:web/web.dart' as web;
@@ -229,5 +230,5 @@ final class StoreHost implements OldObjectsHost {
 
   @override
   void notice(String message) =>
-      tell(() => _connection.onNotice?.call(message));
+      tell(() => _connection.onNotice?.call(StorageNotice(message)));
 }

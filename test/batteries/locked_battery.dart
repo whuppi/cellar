@@ -64,7 +64,7 @@ void registerLockedTests() {
         defaultBucket: 'main',
         encryption: encryption,
         encryptionModes: encryptionModes,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open();
       addTearDown(cellar.dispose);

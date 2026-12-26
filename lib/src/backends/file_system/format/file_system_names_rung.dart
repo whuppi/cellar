@@ -58,6 +58,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show FolderEntry, isGoneNow;
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/reserved_key_names.dart' show sidecarSuffix;
 
@@ -87,7 +88,7 @@ final class FileSystemNamesRung {
   final Durability durability;
 
   /// Where progress is reported, or null.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
 
   /// How many renames pass between two progress notices.
   final int noticeEvery;
@@ -251,8 +252,10 @@ final class FileSystemNamesRung {
     }
     tell(
       () => onNotice?.call(
-        'cellar: renaming the names an earlier build wrote plain: $count '
-        'objects and folders',
+        StorageNotice(
+          'cellar: renaming the names an earlier build wrote plain: $count '
+          'objects and folders',
+        ),
       ),
     );
     _renamed = 0;
@@ -268,7 +271,9 @@ final class FileSystemNamesRung {
     await _removeMergedPhase(change, folder, folder);
     await _flushPhase();
     if (_renamed > 0) {
-      tell(() => onNotice?.call('cellar: renamed $_renamed names'));
+      tell(
+        () => onNotice?.call(StorageNotice('cellar: renamed $_renamed names')),
+      );
     }
     return _renamed;
   }
@@ -665,7 +670,11 @@ final class FileSystemNamesRung {
   void _count() {
     _renamed++;
     if (_renamed % noticeEvery == 0) {
-      tell(() => onNotice?.call('cellar: renamed $_renamed names so far'));
+      tell(
+        () => onNotice?.call(
+          StorageNotice('cellar: renamed $_renamed names so far'),
+        ),
+      );
     }
   }
 

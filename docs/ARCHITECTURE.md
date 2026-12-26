@@ -1203,7 +1203,7 @@ locks, but instances there are not coordinated with each other. An instance that
 opens the store removes every write temp it finds, since it cannot tell a live
 one, so a write of another instance that is under way can fail with a
 `WriteError`. It stores nothing, and no stored object is touched. `Cellar(name:)` passes its own `onNotice` to every backend it
-builds; a backend given to `Cellar.withBackends` keeps the one it was built
+builds, and adds the bucket's name to each notice; a backend given to `Cellar.withBackends` keeps the one it was built
 with. A network filesystem may also give locks of another
 kind than `flock`'s. Linux emulates it over CIFS with byte-range locks on the
 whole file, and there "any IO on a locked file will always fail with EACCES when

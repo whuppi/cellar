@@ -4,6 +4,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 
 /// The write temps an earlier build left, which name no owner whose lock could
@@ -51,9 +52,11 @@ final class OlderTemps {
     final more = stayed.length > 1 ? ' (one of ${stayed.length})' : '';
     tell(
       () => _context.onNotice?.call(
-        'cellar: a file an earlier build left that may be the only copy of an '
-        'object stays: ${_context.os.systemPath(path)}$more'
-        '${key == null ? '' : ', written for the key "$key"'}',
+        StorageNotice(
+          'cellar: a file an earlier build left that may be the only copy of an '
+          'object stays: ${_context.os.systemPath(path)}$more'
+          '${key == null ? '' : ', written for the key "$key"'}',
+        ),
       ),
     );
   }

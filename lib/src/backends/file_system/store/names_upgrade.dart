@@ -7,6 +7,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_names_rung.da
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Brings the file names an earlier build gave to the names of this one.
@@ -83,9 +84,11 @@ final class NamesUpgrade {
     if (kept.isNotEmpty) {
       tell(
         () => _context.onNotice?.call(
-          'cellar: ${kept.length} names stay under the names an earlier build gave '
-          'them; they are read and deleted under those names, and a later open '
-          'renames them. First error: ${rung.firstError}',
+          StorageNotice(
+            'cellar: ${kept.length} names stay under the names an earlier build gave '
+            'them; they are read and deleted under those names, and a later open '
+            'renames them. First error: ${rung.firstError}',
+          ),
         ),
       );
     }

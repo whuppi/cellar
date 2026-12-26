@@ -319,7 +319,7 @@ void runIndexedDbBlobBattery() {
         final notices = <String>[];
         final backend = IndexedDbBackend(
           databaseName: databaseName,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(backend.dispose);
         final data = Uint8List.fromList(
@@ -361,7 +361,7 @@ void runIndexedDbBlobBattery() {
       final heard = await heardByZone(() async {
         final backend = IndexedDbBackend(
           databaseName: 'cellar_blob_notice_throws',
-          onNotice: (message) => throw StateError(message),
+          onNotice: (notice) => throw StateError(notice.message),
         );
         addTearDown(backend.dispose);
         final handle = await backend.capabilities.materializer!

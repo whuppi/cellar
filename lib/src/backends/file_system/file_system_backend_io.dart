@@ -49,6 +49,7 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
@@ -192,7 +193,7 @@ final class FileSystemBackend
     bool checksum = false,
     bool verifyReads = false,
     bool purgeable = false,
-    void Function(String message)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
   }) : this._seamed(
          baseDir,
          port: currentFileSystemOs(),
@@ -219,7 +220,7 @@ final class FileSystemBackend
     String? ownerId,
     Duration lockWait = storeLockWait,
     Duration disposeWait = const Duration(seconds: 5),
-    void Function(String message)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
   }) {
     _disposeWait = disposeWait;
     final context = _context = StoreContext(
@@ -834,7 +835,7 @@ FileSystemBackend fileSystemBackendWithSeams(
   Duration? lockWait,
   String Function()? tempName,
   String? ownerId,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
   Duration disposeWait = const Duration(seconds: 5),
 }) => FileSystemBackend._seamed(
   baseDir,

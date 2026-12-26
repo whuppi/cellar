@@ -6,6 +6,7 @@ import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/bucket_transfers.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
@@ -242,7 +243,7 @@ final class Cellar {
   /// asking (see [requestPersistence]). A telling callback: its answer is not
   /// used, and a throw goes once to the zone's uncaught-error handler and fails
   /// nothing.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
 
   /// The current time from a source the application trusts more than the
   /// device's clock, or null when it has none right now; null here leaves age

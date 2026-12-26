@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
@@ -56,7 +57,7 @@ final class CellarStores {
   final Completer<void> _disposeSignal;
 
   /// Hears what the app should know and no operation fails for.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
   final String _defaultBucket;
 
   /// Bucket scopes built by [open]. Null before open and after dispose.
@@ -278,9 +279,12 @@ final class CellarStores {
       if (scope.ageStamps != null) continue;
       tell(
         () => notice(
-          'The maxAge of bucket "$bucket" cannot delete every object: with a '
-          'trustedNow it needs age stamps, and the backend of this bucket '
-          'keeps none (BackendCapabilities.ageStamps).',
+          StorageNotice(
+            'The maxAge of bucket "$bucket" cannot delete every object: with a '
+            'trustedNow it needs age stamps, and the backend of this bucket '
+            'keeps none (BackendCapabilities.ageStamps).',
+            bucket: bucket,
+          ),
         ),
       );
     }
@@ -304,10 +308,12 @@ final class CellarStores {
     if (!await lastingStorageIsBestEffort(buckets) || _scopes == null) return;
     tell(
       () => notice(
-        'The system may delete the storage of this cellar without asking, '
-        'to free space: nothing marks it persistent yet. Call '
-        'Cellar.requestPersistence from a user action, at the moment the '
-        'user saves something they would not want to lose.',
+        StorageNotice(
+          'The system may delete the storage of this cellar without asking, '
+          'to free space: nothing marks it persistent yet. Call '
+          'Cellar.requestPersistence from a user action, at the moment the '
+          'user saves something they would not want to lose.',
+        ),
       ),
     );
   }

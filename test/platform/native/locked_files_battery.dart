@@ -41,7 +41,7 @@ void registerLockedFilesTests() {
                 legacy: testLegacy(encryptor: FakeEncryptor(), key: 'key'),
               )
             : null,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open();
       addTearDown(cellar.dispose);

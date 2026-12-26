@@ -18,6 +18,7 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/foundation/callbacks.dart';
@@ -148,7 +149,7 @@ final class StoreOpening {
       // opens.
       tell(
         () => _context.onNotice?.call(
-          'cellar: could not write the format mark: $error',
+          StorageNotice('cellar: could not write the format mark: $error'),
         ),
       );
     }

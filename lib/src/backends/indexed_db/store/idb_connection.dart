@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show gateRefusal, mayRead, mayWrite;
 import 'package:cellar/src/format/record_check.dart';
@@ -117,7 +118,7 @@ final class IdbConnection with DisposeGuard {
   final Clock clock;
 
   /// Hears what the app should know and no operation fails for.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
 
   /// The longest a call waits for a store an older build holds, counted from
   /// the moment the hold was proven, or null for no limit.
@@ -224,13 +225,15 @@ final class IdbConnection with DisposeGuard {
       notice: Zone.current.bindCallback(
         () => tell(
           () => onNotice?.call(
-            _repairing
-                ? 'another tab of this application holds the store '
-                      '"$databaseName" open, so its repair waits; this open '
-                      'continues when that tab closes or reloads.'
-                : 'another tab of this application runs an older build and '
-                      'holds the store "$databaseName"; this open continues '
-                      'when that tab closes or reloads.',
+            StorageNotice(
+              _repairing
+                  ? 'another tab of this application holds the store '
+                        '"$databaseName" open, so its repair waits; this open '
+                        'continues when that tab closes or reloads.'
+                  : 'another tab of this application runs an older build and '
+                        'holds the store "$databaseName"; this open continues '
+                        'when that tab closes or reloads.',
+            ),
           ),
         ),
       ),

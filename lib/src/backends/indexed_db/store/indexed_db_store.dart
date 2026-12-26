@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_transfers.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_writes.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:web/web.dart' as web;
 import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
@@ -55,7 +56,7 @@ class IndexedDbStore
     required bool checksum,
     required bool verifyReads,
     required Duration? heldStoreWait,
-    void Function(String message)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
   }) {
     final connection = _connection = IdbConnection(
       databaseName: databaseName,

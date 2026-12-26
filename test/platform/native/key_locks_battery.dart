@@ -156,7 +156,7 @@ void registerKeyLocksTests() {
       final backend = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notes.add,
+        onNotice: (notice) => notes.add(notice.message),
       );
       final first = await backend.capabilities.keyLocks!.take(
         'k',

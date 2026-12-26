@@ -85,7 +85,7 @@ void registerFileSystemOwnFoldersTests() {
               final backend = fileSystemBackendWithSeams(
                 _root,
                 os: disk,
-                onNotice: notices.add,
+                onNotice: (notice) => notices.add(notice.message),
               );
               await backend.write('a/b', _bytes('object'));
               clock = clock.add(_day * 3);

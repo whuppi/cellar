@@ -686,7 +686,7 @@ void _registerNotice() {
         final backend = fileSystemBackendWithSeams(
           _rootArg,
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(backend.dispose);
         await listAll(backend, '');
@@ -1788,7 +1788,7 @@ void _namesRungTests() {
             fileSystemBackendWithSeams(
               _rootArg,
               os: disk,
-              onNotice: notices.add,
+              onNotice: (notice) => notices.add(notice.message),
             ),
         ];
         for (final backend in both) {
@@ -1822,7 +1822,7 @@ void _namesRungTests() {
           os: SpecCheckedFileSystemOs(disk, base: _root),
           folder: _root,
           durability: Durability.relaxed,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
           noticeEvery: 3,
         );
         expect(
@@ -1858,7 +1858,7 @@ void _namesRungTests() {
           os: SpecCheckedFileSystemOs(disk, base: _root),
           folder: _root,
           durability: Durability.relaxed,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
           noticeEvery: 2,
         ).renameAll(
           mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
@@ -1880,7 +1880,7 @@ void _namesRungTests() {
         final first = fileSystemBackendWithSeams(
           _rootArg,
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await listAll(first, '');
         await first.dispose();
@@ -1893,7 +1893,7 @@ void _namesRungTests() {
         final second = fileSystemBackendWithSeams(
           _rootArg,
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(second.dispose);
         await listAll(second, '');

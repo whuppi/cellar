@@ -9,6 +9,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/caller_stream.dart';
 import 'package:web/web.dart' as web;
@@ -26,7 +27,7 @@ final class Handles {
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
   final IndexedDbStore _raw;
-  final void Function(String message)? _onNotice;
+  final void Function(StorageNotice notice)? _onNotice;
 
   /// What `IndexedDbBackend.materializeStream` does.
   Future<MaterializedUri> materializeStream(
@@ -201,10 +202,12 @@ final class Handles {
     _handlesAreFiles = false;
     tell(
       () => _onNotice?.call(
-        'The origin private file system or Web Locks are not available '
-        'here: a materialized object of the database "${_raw.databaseName}" is a '
-        'Blob in memory, which may not be readable above a few hundred '
-        'megabytes.',
+        StorageNotice(
+          'The origin private file system or Web Locks are not available '
+          'here: a materialized object of the database "${_raw.databaseName}" is a '
+          'Blob in memory, which may not be readable above a few hundred '
+          'megabytes.',
+        ),
       ),
     );
   }

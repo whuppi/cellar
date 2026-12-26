@@ -114,10 +114,13 @@ void registerRecordOfBodyTests() {
   }
 
   Future<({Cellar cellar, HeaderReads reads, List<String> notices})> opened(
-    StorageBackend Function(void Function(String) onNotice) make,
+    StorageBackend Function(void Function(StorageNotice notice) onNotice) make,
   ) async {
     final notices = <String>[];
-    final reads = HeaderReads(make(notices.add), _encryptor.headerSize);
+    final reads = HeaderReads(
+      make((notice) => notices.add(notice.message)),
+      _encryptor.headerSize,
+    );
     final layer = _over(reads);
     final cellar = Cellar.withBackends({'main': layer}, defaultBucket: 'main');
     await cellar.open();

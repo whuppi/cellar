@@ -362,7 +362,11 @@ void registerFileSystemNeighbourTests() {
         'the next one is stored', () async {
       final os = _reachedOs();
       final notices = <String>[];
-      final a = fileSystemBackendWithSeams(root, os: os, onNotice: notices.add);
+      final a = fileSystemBackendWithSeams(
+        root,
+        os: os,
+        onNotice: (notice) => notices.add(notice.message),
+      );
       await a.write('k', _bytes('one'));
       os.noLockRecords = 1;
       await expectLater(
@@ -409,7 +413,7 @@ void registerFileSystemNeighbourTests() {
         root,
         os: os,
         ownerId: _ownerB,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       expect(await b.read('k'), _bytes('one'));
       expect(File(handle.path).existsSync(), kept);

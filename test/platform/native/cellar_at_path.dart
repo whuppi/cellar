@@ -32,7 +32,7 @@ Cellar cellarAtPath(
   String? keyPrefix,
   CellarEncryption? encryption,
   EvictionErrorCallback? onEvictionError,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
   FileSystemOs? os,
 }) {
   final configs = buckets ?? {defaultBucket: const BucketConfig()};

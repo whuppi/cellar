@@ -50,6 +50,7 @@ export 'src/contract/materialized_object.dart'
 export 'src/contract/dispose_guard.dart' show DisposeGuard;
 export 'src/contract/durability.dart' show Durability;
 export 'src/contract/store_access.dart' show StoreAccess, StoreAccessReporter;
+export 'src/contract/storage_notice.dart' show StorageNotice;
 
 // What a backend can do beyond the contract, as a value read from
 // `StorageBackend.capabilities`: fourteen fields. The volume host is the first.

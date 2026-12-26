@@ -510,7 +510,7 @@ void registerFileSystemHandleTests() {
       final plain = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       addTearDown(plain.dispose);
       await plain.write('doc/a.bin', bytes('object'));
@@ -690,7 +690,7 @@ void registerFileSystemHandleTests() {
       backend = fileSystemBackendWithSeams(
         dir.path,
         os: _noLinksOs(),
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       addTearDown(backend.dispose);
     });

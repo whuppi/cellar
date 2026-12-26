@@ -99,6 +99,7 @@ export 'src/contract/durability.dart' show Durability;
 export 'src/contract/capabilities/storage_persistence.dart'
     show StoragePersistence;
 export 'src/contract/store_access.dart' show StoreAccess;
+export 'src/contract/storage_notice.dart' show StorageNotice;
 
 // ── Bring-your-own interfaces (encryption is optional) ──────────────
 export 'src/decorators/encrypted/object_encryptor.dart'

@@ -10,6 +10,7 @@ import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/object_seal.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
     show readEncryptedFormatMark;
@@ -77,7 +78,7 @@ final class LockedBackend extends ForwardingBackend
   static Future<StorageBackend> over(
     StorageBackend raw, {
     required String bucket,
-    required void Function(String message)? onNotice,
+    required void Function(StorageNotice notice)? onNotice,
     bool sealsOthers = false,
   }) async {
     if (raw.capabilities.encryption || _decrypts(raw)) return raw;
@@ -101,7 +102,9 @@ final class LockedBackend extends ForwardingBackend
           'and this cellar has no encryption: a read of an object that is '
           'stored encrypted throws EncryptionKeyMissingError. The mark: $error';
     }
-    if (onNotice != null) tell(() => onNotice(notice));
+    if (onNotice != null) {
+      tell(() => onNotice(StorageNotice(notice, bucket: bucket)));
+    }
     return LockedBackend(raw, storeBorn: born);
   }
 

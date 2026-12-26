@@ -355,7 +355,7 @@ void runPersistenceBattery() {
       final cellar = Cellar.withBackends(
         {'one': _PlacedBackend(permission)},
         defaultBucket: 'one',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open().boundedStep(
         const Duration(seconds: 2),
@@ -377,7 +377,7 @@ void runPersistenceBattery() {
       final cellar = Cellar.withBackends(
         {'one': _PlacedBackend(_FakePermission(StoragePersistence.bestEffort))},
         defaultBucket: 'one',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open();
       expect(notices, hasLength(1));
@@ -392,7 +392,7 @@ void runPersistenceBattery() {
       final cellar = Cellar.withBackends(
         {'one': _PlacedBackend(permission)},
         defaultBucket: 'one',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       addTearDown(cellar.dispose);
       final opening = cellar.open();
@@ -409,7 +409,7 @@ void runPersistenceBattery() {
       final cellar = Cellar.withBackends(
         {'one': _PlacedBackend(permission)},
         defaultBucket: 'one',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       final opening = cellar.open();
       while (permission.states == 0) {
@@ -427,7 +427,7 @@ void runPersistenceBattery() {
 
     test('one that answers later still tells it, once', () async {
       final permission = _SlowPermission();
-      final told = Completer<String>();
+      final told = Completer<StorageNotice>();
       final cellar = Cellar.withBackends(
         {'one': _PlacedBackend(permission)},
         defaultBucket: 'one',
@@ -444,7 +444,9 @@ void runPersistenceBattery() {
           const Duration(seconds: 2),
           'the notice arrives',
         ),
-        contains('requestPersistence'),
+        isA<StorageNotice>()
+            .having((n) => n.message, 'message', contains('requestPersistence'))
+            .having((n) => n.bucket, 'bucket', isNull),
       );
     });
   });
@@ -458,7 +460,7 @@ void runPersistenceBattery() {
       StorageBackend backend, {
       Lifecycle lifecycle = aging,
       bool trusted = true,
-      void Function(String message)? onNotice,
+      void Function(StorageNotice notice)? onNotice,
     }) async {
       final notices = <String>[];
       final cellar = Cellar.withBackends(
@@ -466,7 +468,7 @@ void runPersistenceBattery() {
         defaultBucket: 'other',
         lifecycles: {'cache': lifecycle},
         trustedNow: trusted ? () async => DateTime.utc(2026) : null,
-        onNotice: onNotice ?? notices.add,
+        onNotice: onNotice ?? (notice) => notices.add(notice.message),
       );
       await cellar.open();
       await cellar.write('k', Uint8List.fromList([1]), bucket: 'cache');
@@ -520,6 +522,19 @@ void runPersistenceBattery() {
         );
       }
     });
+
+    test(
+      'it carries the name of the bucket, and prints as its message',
+      () async {
+        final notices = <StorageNotice>[];
+        await noticesOf(
+          ForwardingBackend(InMemoryBackend()),
+          onNotice: notices.add,
+        );
+        expect(notices.single.bucket, 'cache');
+        expect('${notices.single}', notices.single.message);
+      },
+    );
 
     test('one that throws fails no open', () async {
       final heard = <Object>[];

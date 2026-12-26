@@ -55,7 +55,7 @@ Future<AskSeen> _excludeSeen(BackupSystem system, Object? value) async {
         roots: roots,
         buckets: {'main': BucketConfig(excludeFromBackup: value! as bool)},
         defaultBucket: 'main',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open();
       await cellar.write('k', Uint8List.fromList([1]));
@@ -217,7 +217,7 @@ Future<Cellar> _openDefault(
   CellarEncryption? encryption,
   StorageRoots? roots,
   EvictionErrorCallback? onEvictionError,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) async {
   final cellar = Cellar(
     name: name,
@@ -384,7 +384,7 @@ void _registerDefaultConstructorAsks() {
 
   _askNative(
     'ask: Cellar.onNotice',
-    <Object?>[null, (String m) {}],
+    <Object?>[null, (StorageNotice notice) {}],
     (value) => withFileSystemOs(VolatileFileSystem(), () async {
       final notices = <String>[];
       final cellar = Cellar(
@@ -392,7 +392,9 @@ void _registerDefaultConstructorAsks() {
         roots: StorageRoots(persistent: '/p', purgeable: '/c'),
         buckets: {'main': const BucketConfig(excludeFromBackup: true)},
         defaultBucket: 'main',
-        onNotice: value == null ? null : notices.add,
+        onNotice: value == null
+            ? null
+            : (notice) => notices.add(notice.message),
       );
       await cellar.open();
       await cellar.write('k', Uint8List(1));
@@ -1116,17 +1118,17 @@ void _registerWithBackendsNoticeAsk() {
   test('ask: Cellar.withBackends.onNotice', () async {
     final outcome = await askLaw(
       'Cellar.withBackends.onNotice',
-      values: <Object?>[null, (String message) {}],
+      values: <Object?>[null, (StorageNotice notice) {}],
       observe: (value) async {
         final notices = <String>[];
-        final callback = value as void Function(String)?;
+        final callback = value as void Function(StorageNotice)?;
         final cellar = Cellar.withBackends(
           {'main': _BestEffortWrapper(InMemoryBackend())},
           defaultBucket: 'main',
           onNotice: callback == null
               ? null
-              : (String message) {
-                  notices.add(message);
+              : (notice) {
+                  notices.add(notice.message);
                 },
         );
         await cellar.open();

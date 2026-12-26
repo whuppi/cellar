@@ -10,6 +10,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/store_access.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
@@ -85,7 +86,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   ChunkedBackendUpgrade({
     required StorageBackend oldStore,
     required StorageBackend current,
-    void Function(String)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
   }) : _old = oldStore {
     _current = current;
     _onNotice = onNotice;
@@ -141,7 +142,7 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   final StorageBackend _old;
   late final OldChunkReader _reader = openChunkedReader();
   late final StorageBackend _current;
-  late final void Function(String)? _onNotice;
+  late final void Function(StorageNotice notice)? _onNotice;
 
   /// One door per key: every change of a key, and the drain's move of it, runs
   /// inside it, so a user's change and a move of the same key never interleave

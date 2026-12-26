@@ -139,7 +139,7 @@ void registerFileSystemMigrationsTests() {
       final backend = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       fileSystemSchemaRungLog.clear();
       await backend.head('aA');
@@ -596,7 +596,7 @@ void registerFileSystemMigrationsTests() {
       final first = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await first.exists('probe');
       expect(notices, hasLength(1));
@@ -616,7 +616,7 @@ void registerFileSystemMigrationsTests() {
       final second = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await second.exists('k');
       expect(disk.backupRemovals, 3);
@@ -636,7 +636,7 @@ void registerFileSystemMigrationsTests() {
         final first = fileSystemBackendWithSeams(
           '/store',
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         expect(await first.exists('Ab'), isTrue);
         await first.dispose();
@@ -651,7 +651,7 @@ void registerFileSystemMigrationsTests() {
         final second = fileSystemBackendWithSeams(
           '/store',
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await second.write('new', _bytes(3));
         expect(await disk.fileExists(_mark), isTrue);

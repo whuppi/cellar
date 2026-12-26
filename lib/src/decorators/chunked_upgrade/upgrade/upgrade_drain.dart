@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
@@ -122,7 +123,7 @@ final class UpgradeDrain {
   final Set<Future<void>> _finishing;
   final ChunkedKeyHolds _holds;
   final KeyQueue _doors;
-  final void Function(String)? _onNotice;
+  final void Function(StorageNotice notice)? _onNotice;
 
   /// The drain that runs, or the last one.
   Future<void> running = Future<void>.value();
@@ -544,7 +545,7 @@ final class UpgradeDrain {
                   'is not kept out while old objects remain, so keep one '
                   'instance open until the store has no old objects'
             : '';
-        tell(() => _onNotice?.call('$text$lockNote'));
+        tell(() => _onNotice?.call(StorageNotice('$text$lockNote')));
       }
     }
   }

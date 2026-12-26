@@ -3,6 +3,7 @@ import 'package:cellar/src/backends/file_system/os/kept_names_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 
 /// What every part of one store reads: where the store is, how it was asked to
 /// behave, and the disk it lies on. Nothing here changes after the backend is
@@ -40,7 +41,7 @@ final class StoreContext {
   final Duration lockWait;
 
   /// Hears what the app should know and no operation fails for.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;

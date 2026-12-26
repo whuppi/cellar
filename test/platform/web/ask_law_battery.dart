@@ -25,7 +25,7 @@ Future<AskSeen> _excludeSeen(bool value) async {
     name: 'cellar_ask_law_${_databases++}',
     buckets: {'main': BucketConfig(excludeFromBackup: value)},
     defaultBucket: 'main',
-    onNotice: notices.add,
+    onNotice: (notice) => notices.add(notice.message),
   );
   await cellar.open();
   await cellar.dispose();

@@ -16,6 +16,7 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/key_locks.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/format/binary_layout.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show gateRefusal, mayRead, mayWrite;
@@ -449,8 +450,10 @@ final class CommitGate {
     _noticed = true;
     tell(
       () => _context.onNotice?.call(
-        'The filesystem of ${_context.os.systemPath(_context.baseDir)} has no file locks: other processes or '
-        'isolates that write to it are not coordinated with this one.',
+        StorageNotice(
+          'The filesystem of ${_context.os.systemPath(_context.baseDir)} has no file locks: other processes or '
+          'isolates that write to it are not coordinated with this one.',
+        ),
       ),
     );
   }
