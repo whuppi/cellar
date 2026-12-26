@@ -138,9 +138,6 @@ unread:
 checks:
   analyze:        { group: pkg, title: Analyze, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: build, subject: source, timeout_minutes: 15 }
   analyze-floor:  { group: pkg, title: Analyze floor, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: build, subject: source, timeout_minutes: 15 }
-  # The example's two packages use cellar_ciphers, so this check fails, and says
-  # why, wherever that package cannot be had.
-  analyze-example: { group: int, title: Analyze the example, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: build, subject: source, timeout_minutes: 15 }
   # pana, at its pin, infers the platforms from the code. It reads a copy of the
   # tree, never the archive, and its score decides nothing here.
   platforms:      { group: pkg, title: Platforms, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: outside, subject: source, data: [pubspec.yaml, lib], timeout_minutes: 15 }
@@ -184,11 +181,18 @@ checks:
     proves:
       - { name: unit, kind: test, subject: product }
       - { name: stores-of-releases, kind: outside, subject: product, data: [test/fixtures/compat, test/fixtures/cut_1_0_0, test/fixtures/old_states] }
+      # Written by a Python program that the build has no part of, and that is held
+      # to the published answers of each cipher.
       - { name: seal-vectors, kind: outside, subject: product, data: [test/vectors, lib/src/testing/cipher_suite/seal_vectors.dart, lib/src/testing/cipher_suite/cipher_suite_known_answers.dart] }
   # The released 1.0.0, from pub.dev, opens what this build wrote.
   test-downgrade: { group: pkg, title: Downgrade law, world: native, at: { system: linux, cpu: x64, sdk: pinned }, keys: { chrome: true }, kind: outside, subject: product, data: [test/downgrade_100], timeout_minutes: 20 }
-  test-example:   { group: int, title: CLI example, world: native, kind: test, subject: product, data: [test/example/expected_output.txt], timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung }
-  verify-example: { group: verify, title: Build and run the example, world: native, kind: test, subject: product, data: [test/example/expected_output.txt], timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it builds a release program; the Checks run runs it" }
+  # The example's checks have no row until cellar_ciphers is on pub.dev.
+  # docs/UPDATING.md, "After the first release of cellar_ciphers", has their rows.
+  analyze-example: { local: "it needs cellar_ciphers, which is published after this package; a developer's machine runs it with a checkout of that package", kind: build, subject: source }
+  test-example:   { local: "it needs cellar_ciphers, which is published after this package; a developer's machine runs it with a checkout of that package", kind: test, subject: product, data: [test/example/expected_output.txt] }
+  verify-example: { local: "it needs cellar_ciphers, which is published after this package; a developer's machine runs it with a checkout of that package", kind: test, subject: product, data: [test/example/expected_output.txt] }
+  # A backend of its own, written outside cellar, against the kit.
+  test-byob:      { group: pkg, title: Bring your own backend, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: test, subject: product, data: [test/byob_example], timeout_minutes: 15 }
   test-web:
     group: pkg
     title: Web
@@ -220,8 +224,6 @@ worlds:
           pinned: {}
           floor:  { title: Dart floor, keys: { fvm-floor: true } }
     never:
-      - { at: { check: [test-example, verify-example], system: [android, ios] }, why: "the example is a command-line program, and a phone installs none" }
-      - { at: { check: [test-example, verify-example], sdk: floor }, why: "the example uses cellar_ciphers, which needs Dart 3.13.3, a newer Dart than cellar's own lower bound" }
       - { at: { cpu: arm32, system: [linux, macos, windows, ios] }, why: "Flutter builds for 32-bit arm on Android only" }
       - { at: { cpu: x64, system: ios }, why: "an iPhone or an iPad is arm64" }
       - { at: { check: [test-unit], system: [android, ios] }, why: "a phone has no Dart VM command line; its cells are test-device's" }
@@ -390,7 +392,7 @@ worlds:
 rows:
   - { cell: native/analyze/linux/x64/pinned,       runner: ubuntu-24.04 }
   - { cell: native/analyze-floor/linux/x64/pinned, runner: ubuntu-24.04 }
-  - { cell: native/analyze-example/linux/x64/pinned, runner: ubuntu-24.04 }
+  - { cell: native/test-byob/linux/x64/pinned, runner: ubuntu-24.04 }
   - { cell: native/platforms/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-guards/linux/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: native/support/linux/x64/pinned,       runner: ubuntu-24.04 }
@@ -426,19 +428,9 @@ rows:
   - { cell: web/test-web/safari/macos/newest/normal/js/floor,   runner: macos-15 }
   - { cell: web/test-web/iphone-safari/macos/newest/normal/js/floor, runner: macos-15, timeout_minutes: 45 }
   - { cell: web/test-web/chrome/linux/floor/normal/js/floor,    runner: ubuntu-24.04 }
-  - { cell: native/test-example/linux/x64/pinned,   runner: ubuntu-24.04 }
-  - { cell: native/test-example/macos/arm64/pinned, runner: macos-15 }
-  - { cell: native/test-example/windows/x64/pinned, runner: windows-2025-vs2026, timeout_minutes: 20 }
-  - { cell: native/verify-example/linux/x64/pinned, runner: ubuntu-24.04 }
-  - { cell: native/verify-example/macos/arm64/pinned, runner: macos-15 }
-  - { cell: native/verify-example/windows/x64/pinned, runner: windows-2025-vs2026, timeout_minutes: 20 }
   - { cell: phones/test-device/linux/android/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: phones/test-device/macos/iphone/arm64/pinned,  runner: macos-15 }
   - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel, timeout_minutes: 65 }
   - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel, timeout_minutes: 65 }
   - { cell: native/test-unit/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 35 }
   - { cell: native/test-unit/windows/arm64/floor,  runner: windows-11-arm, timeout_minutes: 35 }
-  - { cell: native/test-example/macos/x64/pinned,   runner: macos-15-intel }
-  - { cell: native/test-example/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 20 }
-  - { cell: native/verify-example/macos/x64/pinned, runner: macos-15-intel }
-  - { cell: native/verify-example/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 20 }

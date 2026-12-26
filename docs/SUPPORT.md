@@ -238,7 +238,6 @@ The model states the name, kind and subject of each proof. What `make check` che
 |---|---|---|---|---|---|---|---|
 | `analyze` | build | source |  |  | `analyze` | pkg: Analyze (ubuntu-x64) |  |
 | `analyze-floor` | build | source |  |  | `analyze-floor` | pkg: Analyze floor (ubuntu-x64) |  |
-| `analyze-example` | build | source |  |  | `analyze-example` | int: Analyze the example (ubuntu-x64) |  |
 | `platforms` | outside | source | `pubspec.yaml` `lib` |  | `platforms` | pkg: Platforms (ubuntu-x64) |  |
 | `code-rules` | lint | source | `lib` `test` `tool/timer_sites.tsv` `tool/real_time_sites.tsv` `tool/old_format_allowed.tsv` `tool/old_objects_seam.txt` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `public-api` | lint | source | `lib` `tool/api_words.tsv` `tool/api_words_allowed.tsv` `tool/doc_words.tsv` `test/guards/api_modifiers.txt` `test/guards/kit_check_names.txt` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
@@ -258,8 +257,10 @@ The model states the name, kind and subject of each proof. What `make check` che
 | `stores-of-releases` | outside | product | `test/fixtures/compat` `test/fixtures/cut_1_0_0` `test/fixtures/old_states` |  | `test-unit` | pkg: Unit (ubuntu-x64); pkg: Unit (macos-arm64) [portability]; pkg: Unit (windows-x64) [portability]; pkg: Unit (ubuntu-arm64) [portability]; pkg: Unit Dart floor (ubuntu-x64); pkg: Unit Dart floor (macos-arm64) [portability]; pkg: Unit Dart floor (windows-x64) [portability]; pkg: Unit (macos-x64) [sample]; pkg: Unit Dart floor (macos-x64) [sample]; pkg: Unit (windows-arm64) [sample]; pkg: Unit Dart floor (windows-arm64) [sample] |  |
 | `seal-vectors` | outside | product | `test/vectors` `lib/src/testing/cipher_suite/seal_vectors.dart` `lib/src/testing/cipher_suite/cipher_suite_known_answers.dart` |  | `test-unit` | pkg: Unit (ubuntu-x64); pkg: Unit (macos-arm64) [portability]; pkg: Unit (windows-x64) [portability]; pkg: Unit (ubuntu-arm64) [portability]; pkg: Unit Dart floor (ubuntu-x64); pkg: Unit Dart floor (macos-arm64) [portability]; pkg: Unit Dart floor (windows-x64) [portability]; pkg: Unit (macos-x64) [sample]; pkg: Unit Dart floor (macos-x64) [sample]; pkg: Unit (windows-arm64) [sample]; pkg: Unit Dart floor (windows-arm64) [sample] |  |
 | `test-downgrade` | outside | product | `test/downgrade_100` |  | `test-downgrade` | pkg: Downgrade law (ubuntu-x64) |  |
-| `test-example` | test | product | `test/example/expected_output.txt` |  | `test-example` | int: CLI example (ubuntu-x64); int: CLI example (macos-arm64) [portability]; int: CLI example (windows-x64) [portability]; int: CLI example (macos-x64) [sample]; int: CLI example (windows-arm64) [sample] |  |
-| `verify-example` | test | product | `test/example/expected_output.txt` |  | `verify-example` | verify: Build and run the example (ubuntu-x64); verify: Build and run the example (macos-arm64) [portability]; verify: Build and run the example (windows-x64) [portability]; verify: Build and run the example (macos-x64) [sample]; verify: Build and run the example (windows-arm64) [sample] |  |
+| `analyze-example` | build | source |  |  | `analyze-example` | a developer's machine only |  |
+| `test-example` | test | product | `test/example/expected_output.txt` |  | `test-example` | a developer's machine only |  |
+| `verify-example` | test | product | `test/example/expected_output.txt` |  | `verify-example` | a developer's machine only |  |
+| `test-byob` | test | product | `test/byob_example` |  | `test-byob` | pkg: Bring your own backend (ubuntu-x64) |  |
 | `web` | test | product |  |  | `test-web` | pkg: Web (ubuntu-x64); pkg: Web (macos-arm64) [portability]; pkg: Web (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |  |
 | `stores-of-releases-web` | outside | product | `test/fixtures/compat` |  | `test-web` | pkg: Web (ubuntu-x64); pkg: Web (macos-arm64) [portability]; pkg: Web (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |  |
 | `seal-vectors-web` | outside | product | `test/vectors/seal_1.dart` `lib/src/testing/cipher_suite/seal_vectors.dart` `lib/src/testing/cipher_suite/cipher_suite_known_answers.dart` |  | `test-web` | pkg: Web (ubuntu-x64); pkg: Web (macos-arm64) [portability]; pkg: Web (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |  |
@@ -268,7 +269,7 @@ The model states the name, kind and subject of each proof. What `make check` che
 
 ## World: native
 
-300 combinations, 31 exist: tested 28, covered 3.
+240 combinations, 19 exist: tested 18, covered 1.
 
 ### `make analyze`: each place, normal and with one thing changed
 
@@ -277,12 +278,6 @@ The model states the name, kind and subject of each proof. What `make check` che
 | linux / x64 | 🟩 tested |  |
 
 ### `make analyze-floor`: each place, normal and with one thing changed
-
-| system / cpu | normal | Dart floor |
-|---|---|---|
-| linux / x64 | 🟩 tested |  |
-
-### `make analyze-example`: each place, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
@@ -323,27 +318,11 @@ The model states the name, kind and subject of each proof. What `make check` che
 |---|---|---|
 | linux / x64 | 🟩 tested |  |
 
-### `make test-example`: each place, normal and with one thing changed
+### `make test-byob`: each place, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
 | linux / x64 | 🟩 tested |  |
-| linux / arm64 | 🟦 covered |  |
-| macos / x64 | 🟩 tested |  |
-| macos / arm64 | 🟩 tested |  |
-| windows / x64 | 🟩 tested |  |
-| windows / arm64 | 🟩 tested |  |
-
-### `make verify-example`: each place, normal and with one thing changed
-
-| system / cpu | normal | Dart floor |
-|---|---|---|
-| linux / x64 | 🟩 tested |  |
-| linux / arm64 | 🟦 covered |  |
-| macos / x64 | 🟩 tested |  |
-| macos / arm64 | 🟩 tested |  |
-| windows / x64 | 🟩 tested |  |
-| windows / arm64 | 🟩 tested |  |
 
 ### Rows that run
 
@@ -351,7 +330,7 @@ The model states the name, kind and subject of each proof. What `make check` che
 |---|---|
 | pkg: Analyze (ubuntu-x64) | `make analyze` |
 | pkg: Analyze floor (ubuntu-x64) | `make analyze-floor` |
-| int: Analyze the example (ubuntu-x64) | `make analyze-example` |
+| pkg: Bring your own backend (ubuntu-x64) | `make test-byob` |
 | pkg: Platforms (ubuntu-x64) | `make platforms` |
 | pkg: Guards (ubuntu-x64) | `make test-guards` with unread: keep |
 | pkg: Support file (ubuntu-x64) | `make support` with unread: keep |
@@ -363,20 +342,10 @@ The model states the name, kind and subject of each proof. What `make check` che
 | pkg: Unit Dart floor (ubuntu-x64) | `make test-unit SDK=floor SLOWDOWN=6` |
 | pkg: Unit Dart floor (macos-arm64) [portability] | `make test-unit SDK=floor SLOWDOWN=6` |
 | pkg: Unit Dart floor (windows-x64) [portability] | `make test-unit SDK=floor SLOWDOWN=6` |
-| int: CLI example (ubuntu-x64) | `make test-example SLOWDOWN=6` |
-| int: CLI example (macos-arm64) [portability] | `make test-example SLOWDOWN=6` |
-| int: CLI example (windows-x64) [portability] | `make test-example SLOWDOWN=6` |
-| verify: Build and run the example (ubuntu-x64) | `make verify-example SLOWDOWN=6` |
-| verify: Build and run the example (macos-arm64) [portability] | `make verify-example SLOWDOWN=6` |
-| verify: Build and run the example (windows-x64) [portability] | `make verify-example SLOWDOWN=6` |
 | pkg: Unit (macos-x64) [sample] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit Dart floor (macos-x64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
 | pkg: Unit (windows-arm64) [sample] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit Dart floor (windows-arm64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
-| int: CLI example (macos-x64) [sample] | `make test-example SLOWDOWN=6` |
-| int: CLI example (windows-arm64) [sample] | `make test-example SLOWDOWN=6` |
-| verify: Build and run the example (macos-x64) [sample] | `make verify-example SLOWDOWN=6` |
-| verify: Build and run the example (windows-arm64) [sample] | `make verify-example SLOWDOWN=6` |
 
 ### Rules for what does not run
 
@@ -393,20 +362,17 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a t
 
 | Where | Why |
 |---|---|
-| `check=test-example\|verify-example, system=android\|ios` | the example is a command-line program, and a phone installs none |
-| `check=test-example\|verify-example, sdk=floor` | the example uses cellar_ciphers, which needs Dart 3.13.3, a newer Dart than cellar's own lower bound |
 | `cpu=arm32, system=linux\|macos\|windows\|ios` | Flutter builds for 32-bit arm on Android only |
 | `cpu=x64, system=ios` | an iPhone or an iPad is arm64 |
 | `check=test-unit, system=android\|ios` | a phone has no Dart VM command line; its cells are test-device's |
 
 <details>
-<summary>All 31 cells of native</summary>
+<summary>All 19 cells of native</summary>
 
 | Cell | Verdict | From |
 |---|---|---|
 | `native/analyze/linux/x64/pinned` | 🟩 tested | pkg: Analyze (ubuntu-x64) |
 | `native/analyze-floor/linux/x64/pinned` | 🟩 tested | pkg: Analyze floor (ubuntu-x64) |
-| `native/analyze-example/linux/x64/pinned` | 🟩 tested | int: Analyze the example (ubuntu-x64) |
 | `native/platforms/linux/x64/pinned` | 🟩 tested | pkg: Platforms (ubuntu-x64) |
 | `native/test-guards/linux/x64/pinned` | 🟩 tested | pkg: Guards (ubuntu-x64) |
 | `native/support/linux/x64/pinned` | 🟩 tested | pkg: Support file (ubuntu-x64) |
@@ -423,18 +389,7 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a t
 | `native/test-unit/windows/arm64/pinned` | 🟩 tested | argued, sampled by pkg: Unit (windows-arm64) [sample] |
 | `native/test-unit/windows/arm64/floor` | 🟩 tested | argued, sampled by pkg: Unit Dart floor (windows-arm64) [sample] |
 | `native/test-downgrade/linux/x64/pinned` | 🟩 tested | pkg: Downgrade law (ubuntu-x64) |
-| `native/test-example/linux/x64/pinned` | 🟩 tested | int: CLI example (ubuntu-x64) |
-| `native/test-example/linux/arm64/pinned` | 🟦 covered | every pair of its values meets in a tested row |
-| `native/test-example/macos/x64/pinned` | 🟩 tested | argued, sampled by int: CLI example (macos-x64) [sample] |
-| `native/test-example/macos/arm64/pinned` | 🟩 tested | int: CLI example (macos-arm64) [portability] |
-| `native/test-example/windows/x64/pinned` | 🟩 tested | int: CLI example (windows-x64) [portability] |
-| `native/test-example/windows/arm64/pinned` | 🟩 tested | argued, sampled by int: CLI example (windows-arm64) [sample] |
-| `native/verify-example/linux/x64/pinned` | 🟩 tested | verify: Build and run the example (ubuntu-x64) |
-| `native/verify-example/linux/arm64/pinned` | 🟦 covered | every pair of its values meets in a tested row |
-| `native/verify-example/macos/x64/pinned` | 🟩 tested | argued, sampled by verify: Build and run the example (macos-x64) [sample] |
-| `native/verify-example/macos/arm64/pinned` | 🟩 tested | verify: Build and run the example (macos-arm64) [portability] |
-| `native/verify-example/windows/x64/pinned` | 🟩 tested | verify: Build and run the example (windows-x64) [portability] |
-| `native/verify-example/windows/arm64/pinned` | 🟩 tested | argued, sampled by verify: Build and run the example (windows-arm64) [sample] |
+| `native/test-byob/linux/x64/pinned` | 🟩 tested | pkg: Bring your own backend (ubuntu-x64) |
 
 </details>
 

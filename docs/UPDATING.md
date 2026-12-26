@@ -23,6 +23,7 @@ Maintenance recipes. For architecture see
 | A new `Cellar` method or `StorageBackend` member | [S4 — Add a facade method](#s4--add-a-facade-method) |
 | An OS behaves differently for a file operation | [S5 — Add an OS quirk](#s5--add-an-os-quirk) |
 | Before cutting a release | [S6 — Release](#s6--release) |
+| `cellar_ciphers` is on pub.dev for the first time | [After the first release of cellar_ciphers](#after-the-first-release-of-cellar_ciphers) |
 | A change reaches what `cellar_flutter` re-exports or forwards | [S7 — Keep the satellite `cellar_flutter` in step](#s7--keep-the-satellite-cellar_flutter-in-step) |
 | A browser, or a version of one, is to be run by CI | [S8 — Add a browser to the web rows](#s8--add-a-browser-to-the-web-rows) |
 | A release run does not start, or fails | [Release mechanics](#release-mechanics), Failure recovery |
@@ -316,6 +317,25 @@ minor (additive) or a new major spec file, and the freeze guard in
 `test/guards/spec_freeze_guard_test.dart` fails on any other change.
 
 ---
+
+## After the first release of cellar_ciphers
+
+The example uses `cellar_ciphers`, which is published after `cellar`. Until then
+its three checks are `local` in `tool/support.yaml`: they have no row, and only a
+machine with a checkout of that package runs them. Once it is on pub.dev:
+
+1. In `test/example/pubspec.yaml` and `example_flutter/pubspec.yaml`, replace
+   `any` with the published version, and delete each `pubspec_overrides.yaml` on
+   your machine. Commit `example_flutter/pubspec.lock`.
+2. In `tool/support.yaml`, replace each `local:` with the keys of a check that has
+   rows, as `test-byob` has them. `analyze-example` runs at one cell. `test-example`
+   and `verify-example` take `inner_limit_seconds: 60` and `hung: test-hung`, and
+   run on Linux, macOS and Windows; `verify-example` also takes `not_in_check`.
+3. Under `never`, say that neither runs on a phone, nor on the Dart floor, which is
+   older than the Dart that `cellar_ciphers` needs. Add their `rows`.
+4. Put `test-example` and `verify-example` back into the list in
+   `test/guards/test_bounds_test.dart`.
+5. Run `make support-write`, then `make check`, which must name nothing as not run.
 
 ## After a release tag
 
