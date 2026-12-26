@@ -2,10 +2,13 @@
 // and the store of sealed objects that tool/compat/sealed/ dumps.
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:js_interop';
 
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
+import 'package:web/web.dart' as web;
 
 import '../../../tool/compat/core/idb_dump.dart';
 import '../../../tool/compat/sealed/sealed_plan.dart';
@@ -22,12 +25,38 @@ const String _row =
     '"agedFrom":null,"generation":"<token 16>","lease":"<token 16>",'
     '"partCount":1,"crc32":null}';
 
-/// The `objects` row at [key] of the database [name], as its text.
+@JS('JSON.stringify')
+external JSString _stringify(JSAny? value);
+
+/// The `objects` row at [key] of the database [name], as the browser itself
+/// writes it: a number has one text there, which Dart compiled to WebAssembly
+/// would read as a double.
 Future<String> _rowOf(String name, String key) async {
-  final dump = utf8.decode(await dumpDatabases([name]));
-  final objects = decodeIdbDump(dump).single.stores
-      .singleWhere((store) => store.name == 'objects');
-  return jsonEncode(objects.rows.singleWhere((row) => row.key == key).value);
+  final opened = Completer<web.IDBDatabase>();
+  final request = web.window.indexedDB.open(name);
+  request.onsuccess = ((web.Event _) {
+    opened.complete(request.result! as web.IDBDatabase);
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    opened.completeError(StateError('open $name failed'));
+  }).toJS;
+  final database = await opened.future;
+  try {
+    final row = Completer<String>();
+    final get = database
+        .transaction('objects'.toJS, 'readonly')
+        .objectStore('objects')
+        .get(key.toJS);
+    get.onsuccess = ((web.Event _) {
+      row.complete(_stringify(get.result).toDart);
+    }).toJS;
+    get.onerror = ((web.Event _) {
+      row.completeError(StateError('get $key failed'));
+    }).toJS;
+    return await row.future;
+  } finally {
+    database.close();
+  }
 }
 
 void registerSealedFormatWebTests() {
