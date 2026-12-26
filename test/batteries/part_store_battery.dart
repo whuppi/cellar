@@ -12,7 +12,7 @@ import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
         encodePartStoreFormatMark,
         partStoreFormatMarkKey;
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
-    show partStoreFormatMarkKey, partStoreSettled;
+    show partStoreDrawFrom, partStoreFormatMarkKey, partStoreSettled;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
@@ -1733,20 +1733,20 @@ void runPartStoreBattery() {
       final drawStore = _HookStore();
       final b = PartStoreBackend(store: drawStore, partSize: _partSize);
       addTearDown(b.dispose);
-      final saved = PartStoreBackend.random;
-      addTearDown(() => PartStoreBackend.random = saved);
+      addTearDown(partStoreDrawFrom);
       const fixedMs = 0x0123456789ab;
-      final savedTime = PartStoreBackend.generationTime;
-      addTearDown(() => PartStoreBackend.generationTime = savedTime);
-      PartStoreBackend.generationTime = () =>
-          DateTime.fromMillisecondsSinceEpoch(fixedMs, isUtc: true);
+      void script(List<int> values) => partStoreDrawFrom(
+        random: _ScriptedRandom(values),
+        generationTime: () =>
+            DateTime.fromMillisecondsSinceEpoch(fixedMs, isUtc: true),
+      );
       String token(int first) =>
           '${fixedMs.toRadixString(16).padLeft(12, '0')}'
           '${first.toRadixString(16).padLeft(2, '0')}${'0' * 18}';
       List<int> draw(int first) => [first, for (var i = 1; i < 10; i++) 0];
       final letGo = await drawStore.tryHoldExclusive(token(0));
       expect(letGo, isNotNull);
-      PartStoreBackend.random = _ScriptedRandom([
+      script([
         ...draw(0), // the held generation
         ...draw(1), // the free one it draws next
         0, 0, 0, // the new record's revision
@@ -1765,9 +1765,7 @@ void runPartStoreBattery() {
         expect(hold, isNotNull);
         holds.add(hold!);
       }
-      PartStoreBackend.random = _ScriptedRandom([
-        for (var i = 0; i < 8; i++) ...draw(i),
-      ]);
+      script([for (var i = 0; i < 8; i++) ...draw(i)]);
       await expectLater(
         b.writeStream('j', Stream.value(seq(10, 2))),
         throwsA(

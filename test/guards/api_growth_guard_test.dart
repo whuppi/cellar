@@ -35,6 +35,31 @@ Set<String> _classesWhere(bool Function(ClassDeclaration declaration) test) => {
     if (declaration is ClassDeclaration && test(declaration)) name,
 };
 
+/// The public static members of [type] that exist for tests: marked
+/// `@visibleForTesting`, named so by their doc, or open to be set, since an
+/// application has no reason to set a value that every instance shares.
+List<String> _staticsForTests(ClassDeclaration type) {
+  final body = type.body;
+  if (body is! BlockClassBody) return const [];
+  bool isForTests(ClassMember member) =>
+      member.metadata.any((a) => a.name.name == 'visibleForTesting') ||
+      RegExp(r'\btests?\b').hasMatch(docTextOf(member));
+  final names = <String>[
+    for (final member in body.members)
+      if (member is MethodDeclaration && member.isStatic) ...[
+        if (member.isSetter || isForTests(member)) member.name.lexeme,
+      ] else if (member is FieldDeclaration && member.isStatic) ...[
+        if (!(member.fields.isConst || member.fields.isFinal) ||
+            isForTests(member))
+          for (final field in member.fields.variables) field.name.lexeme,
+      ],
+  ];
+  return [
+    for (final name in names)
+      if (!name.startsWith('_')) '${type.namePart.typeName.lexeme}.$name',
+  ];
+}
+
 void main() {
   test('every public enum says that a minor version may add a value', () {
     final silent = [
@@ -64,6 +89,31 @@ void main() {
     expect(
       _classesWhere((d) => docTextOf(d).contains(_closedSentence)),
       sealed,
+    );
+  });
+
+  test('no public class has a static member that exists for tests', () {
+    final exported = {
+      for (final entry in ['lib/cellar.dart', 'lib/backend.dart'])
+        for (final name in exportedNames(entry)) name.full,
+    };
+    // Each file is read, so both twins of a class with a stub are.
+    final types = [
+      for (final unit in parsedTree('lib').values)
+        for (final type in unit.declarations.whereType<ClassDeclaration>())
+          if (exported.contains(type.namePart.typeName.lexeme)) type,
+    ];
+    expect(types.map((type) => type.namePart.typeName.lexeme).toSet(), {
+      for (final MapEntry(key: name, value: declaration)
+          in publicDeclarations.entries)
+        if (declaration is ClassDeclaration && exported.contains(name)) name,
+    });
+    expect(
+      {for (final type in types) ..._staticsForTests(type)},
+      isEmpty,
+      reason:
+          'a static of a public class is public until the next major: make it '
+          'a function beside the class, which no public library exports',
     );
   });
 
