@@ -4,6 +4,7 @@ library;
 
 import 'package:test/test.dart';
 
+import '../harness/real_folder_model.dart';
 import '../platform/native/ask_law_battery.dart';
 import '../platform/native/cellar_at_path_battery.dart';
 import '../platform/native/encryption_refusal_battery.dart';
@@ -24,6 +25,19 @@ import '../platform/native/plaintext_handles_battery.dart';
 /// The batteries that the sweep of the encryption's old names changes on the
 /// file system, alone, each in a group named by its file.
 void main() {
+  group('[real_folder_model]', () {
+    for (final maxTouched in [4, 1024]) {
+      for (final enforce in [false, true]) {
+        group('touched $maxTouched, enforced $enforce', () {
+          runRealFolderModel(
+            encrypted: true,
+            maxTouched: maxTouched,
+            enforceOnWrite: enforce,
+          );
+        });
+      }
+    }
+  });
   group('[ask_law]', registerAskLawNativeTests);
   group('[cellar_at_path]', registerCellarAtPathTests);
   group('[encryption_refusal]', registerEncryptionRefusalTests);

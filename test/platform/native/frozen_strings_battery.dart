@@ -10,9 +10,20 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey;
+import 'package:cellar/src/decorators/chunked_upgrade/from_1/chunked_from_1_reader.dart'
+    show chunkedMetaChunkCount, chunkedMetaGeneration, chunkedMetaTotalSize;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker;
+import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
+    show encryptedName1_0, originalSizeName1_0;
 import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show
+        metaCarriedEtag,
+        metaEncrypted,
+        metaEncryptionChunkSize,
+        metaOriginalSize,
+        metaRemoved;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
@@ -209,16 +220,45 @@ void registerFrozenStringsTests() {
       expect(store.partIndices(record['generation']! as String), [0, 1, 2]);
     });
 
-    test('the encrypted sidecar carries encrypted and originalSize', () async {
+    test('the metadata names cellar puts on an object of today', () async {
       final inner = InMemoryBackend();
       final encrypted = encryptedOver(inner);
       addTearDown(encrypted.dispose);
+      final body = Uint8List.fromList([9, 9, 9, 9]);
 
-      await encrypted.write('secret', Uint8List.fromList([9, 9, 9, 9]));
+      await encrypted.write('secret', body);
+      expect((await inner.head('secret'))!.metadata.keys, ['cellar.enc.seal']);
 
-      final stored = await inner.head('secret');
-      expect(stored!.metadata['cellar.encrypted'], 'true');
-      expect(stored.metadata['cellar.originalSize'], '4');
+      // A plain object whose caller uses the bare name of 1.0.0.
+      await encrypted.write(
+        'plain',
+        body,
+        const WriteOptions.plaintext(metadata: {'encrypted': 'true'}),
+      );
+      expect((await inner.head('plain'))!.metadata, {
+        'encrypted': 'true',
+        'cellar.encrypted': 'false',
+      });
+
+      // The upgrade of the chunk layout: the etag a copied object had there,
+      // and the record that says an old object is removed.
+      expect(metaCarriedEtag, 'cellar.carriedEtag');
+      expect(metaRemoved, 'cellar.removed');
+    });
+
+    test('the metadata names cellar only reads, on an object that an earlier '
+        'version stored', () {
+      // No new object gets one, but for the 'false' of `cellar.encrypted`
+      // above: its 'true' is only read. A metadata change of an old object
+      // writes back the ones it needs, so it stays the object it was.
+      expect(encryptedName1_0, 'encrypted');
+      expect(originalSizeName1_0, 'originalSize');
+      expect(metaEncrypted, 'cellar.encrypted');
+      expect(metaOriginalSize, 'cellar.originalSize');
+      expect(metaEncryptionChunkSize, 'cellar.encryptionChunkSize');
+      expect(chunkedMetaGeneration, 'generation');
+      expect(chunkedMetaChunkCount, 'chunkCount');
+      expect(chunkedMetaTotalSize, 'totalSize');
     });
 
     test('a native bucket lives at "<root>/<name>/<bucket>"', () async {

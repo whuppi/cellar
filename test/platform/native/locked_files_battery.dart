@@ -127,13 +127,45 @@ void registerLockedFilesTests() {
           expect(info.size, plain.length);
           expect(info.metadata, isEmpty);
 
-          expect(await cellar.read('open'), _bytes('the open'));
-          expect((await cellar.head('open'))!.encrypted, isFalse);
-          final listed = {
-            for (final info in await cellar.list(''))
-              info.key: (info.encrypted, info.size),
-          };
-          expect(listed, {'secret': (true, plain.length), 'open': (false, 8)});
+          // No header says what these bytes are, and the record that could is
+          // damaged: they may be ciphertext, so no read hands them out.
+          final damaged = throwsA(isA<CorruptedMetadataError>());
+          await expectLater(cellar.read('open'), damaged);
+          await expectLater(cellar.readStream('open').drain<void>(), damaged);
+          await expectLater(
+            cellar.readRange('open', start: 0, length: 2),
+            damaged,
+          );
+          await expectLater(cellar.materialize('open'), damaged);
+          await expectLater(cellar.head('open'), damaged);
+          expect(
+            await bytesOf(await cellar.materialize('open', decrypt: false)),
+            _bytes('the open'),
+          );
+
+          // It is listed, with a null info; `list`, which has no null, gives
+          // the stored size and calls it encrypted.
+          expect(
+            {
+              await for (final entry in cellar.walk('', withInfo: true))
+                entry.key: entry.info?.size,
+            },
+            {'secret': plain.length, 'open': null},
+          );
+          expect(
+            {
+              for (final info in await cellar.list(''))
+                info.key: (info.encrypted, info.size),
+            },
+            {'secret': (true, plain.length), 'open': (true, 8)},
+          );
+
+          // A write with no condition replaces it, and a delete removes it.
+          await cellar.write('open', _bytes('new'));
+          expect(await cellar.read('open'), _bytes('new'));
+          await layCut(left, plain);
+          await cellar.delete('open');
+          expect(await cellar.exists('open'), isFalse);
         });
 
         test('a copy, a move and a metadata change keep the object '
@@ -148,13 +180,18 @@ void registerLockedFilesTests() {
           // The change sealed the object: the cut one of 1.0.0 is laid again.
           await layCut(left, plain);
           await cellar.move('secret', 'moved');
-          await cellar.move('open', 'open2');
+          await expectLater(
+            cellar.move('open', 'open2'),
+            throwsA(isA<CorruptedMetadataError>()),
+          );
 
           for (final key in ['copied', 'moved']) {
             expect(await cellar.read(key), plain, reason: key);
             expect((await cellar.head(key))!.encrypted, isTrue, reason: key);
           }
-          expect(await cellar.read('open2'), _bytes('the open'));
+          // The object with no header is where it was, whole.
+          expect(await cellar.exists('open2'), isFalse);
+          expect(File(body('open')).readAsBytesSync(), _bytes('the open'));
         });
 
         test('without encryption, over a store with a mark, each read throws '

@@ -48,6 +48,11 @@ final class _RefusingDisk extends VolatileFileSystem {
   /// The name of the call that was refused, or null when none was.
   String? refused;
 
+  final Completer<void> _refusal = Completer();
+
+  /// Completes when a call was refused.
+  Future<void> get refusal => _refusal.future;
+
   /// The folder that lies on a disk of its own, so no rename crosses its edge;
   /// null when there is one disk.
   String? secondDevice;
@@ -62,6 +67,7 @@ final class _RefusingDisk extends VolatileFileSystem {
     portCalls++;
     if (portCalls != _at) return;
     refused = name;
+    if (!_refusal.isCompleted) _refusal.complete();
     throw _error;
   }
 
@@ -831,9 +837,7 @@ void registerFileSystemEveryCallTests() {
           final stream = start(fileSystemBackendWithSeams('/store', os: disk));
           // The refusal is for this opening: the encryption layer tests its
           // cipher suite before it calls the disk.
-          while (disk.refused == null) {
-            await Future<void>.delayed(Duration.zero);
-          }
+          await disk.refusal;
           // Another instance's work, long enough for the opening to have failed
           // before anything listens to the stream.
           final other = fileSystemBackendWithSeams('/store', os: disk);
