@@ -153,7 +153,7 @@ void registerFileSystemMoveCrashTests() {
               fileSystemBackendWithSeams('/store', os: disk, durability: level);
           await put(open(disk), srcKey, held);
           disk.settle();
-          await open(disk).move(srcKey, dstKey);
+          await open(disk).capabilities.mover!.move(srcKey, dstKey);
 
           final left = '/store/$srcKey.meta.json';
           var cameBack = 0;

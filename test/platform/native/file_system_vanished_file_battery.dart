@@ -126,7 +126,7 @@ void registerFileSystemVanishedFileTests() {
     for (final MapEntry(key: how, value: leave)
         in <String, Future<void> Function()>{
           'delete': () => one.delete('a/c'),
-          'move': () => one.move('a/c', 'z'),
+          'move': () => one.capabilities.mover!.move('a/c', 'z'),
         }.entries) {
       for (final shared in [true, false]) {
         test('a $how of a/c ends while a write of a looks at its metadata '
@@ -226,8 +226,9 @@ void registerFileSystemVanishedFileTests() {
   group('a power cut after a strict call has returned leaves no damaged '
       'metadata alone:', () {
     final calls = <String, Future<void> Function(FileSystemBackend store)>{
-      'move': (store) => store.move('d/src', 'dst'),
-      'move in one folder': (store) => store.move('d/src', 'd/dst'),
+      'move': (store) => store.capabilities.mover!.move('d/src', 'dst'),
+      'move in one folder': (store) =>
+          store.capabilities.mover!.move('d/src', 'd/dst'),
       'delete': (store) => store.delete('d/src'),
       'copy, then delete': (store) async {
         await store.copy('d/src', 'dst');
@@ -237,7 +238,7 @@ void registerFileSystemVanishedFileTests() {
       'deletePrefix of a part of the name': (store) =>
           store.deletePrefix('d/sr'),
       'deletePrefix of the folder': (store) => store.deletePrefix('d/'),
-      'clear': (store) => store.clear(),
+      'clear': (store) => store.capabilities.clearer!.clear(),
     };
     for (final MapEntry(key: how, value: call) in calls.entries) {
       for (final model in FlushModel.values) {
@@ -300,11 +301,11 @@ void registerFileSystemVanishedFileTests() {
       'read': () => store.read(key),
       'readRange': () => store.readRange(key, start: 0, length: 1),
       'readStream': () => store.readStream(key).drain<void>(),
-      'verify': () => store.verify(key),
-      'materialize': () => store.materialize(key),
+      'verify': () => store.capabilities.verifier!.verify(key),
+      'materialize': () => store.capabilities.materializer!.materialize(key),
       'copy': () => store.copy(key, 'to'),
-      'move': () => store.move(key, 'to'),
-      'move to itself': () => store.move(key, key),
+      'move': () => store.capabilities.mover!.move(key, 'to'),
+      'move to itself': () => store.capabilities.mover!.move(key, key),
       'replaceMetadata': () => store.replaceMetadata(key),
     };
 

@@ -214,9 +214,13 @@ void registerFileSystemFlushCallsTests() {
           return disk.events.where((e) => e.startsWith('flush')).length;
         }
 
-        final whole = await flushesOf(backend.move('d/src', 'e/dst'));
+        final whole = await flushesOf(
+          backend.capabilities.mover!.move('d/src', 'e/dst'),
+        );
         await disk.writeFile('/store/e/dst$sidecarSuffix', bytes('{"conte'));
-        final damaged = await flushesOf(backend.move('e/dst', 'd/src'));
+        final damaged = await flushesOf(
+          backend.capabilities.mover!.move('e/dst', 'd/src'),
+        );
         expect(whole, 4);
         expect(damaged, level == Durability.strict ? 5 : 4);
         if (level == Durability.strict) {

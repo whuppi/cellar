@@ -135,7 +135,7 @@ void registerWindowsPendingFolderTests() {
       'write': ('a/c', (s) => s.write('a/c', _one)),
       'writeStream': ('a/c', (s) => s.writeStream('a/c', Stream.value(_one))),
       'copy': ('a/c', (s) => s.copy('src', 'a/c')),
-      'move': ('a/c', (s) => s.move('src', 'a/c')),
+      'move': ('a/c', (s) => s.capabilities.mover!.move('src', 'a/c')),
       'write below it': ('a/b/c', (s) => s.write('a/b/c', _one)),
       'write of its own name': ('a', (s) => s.write('a', _one)),
     };
@@ -193,7 +193,7 @@ void registerWindowsPendingFolderTests() {
       for (final (how, call) in <(String, Future<void> Function())>[
         ('write', () => store.write('ro/c', _one)),
         ('copy', () => store.copy('src', 'ro/c')),
-        ('move', () => store.move('src', 'ro/c')),
+        ('move', () => store.capabilities.mover!.move('src', 'ro/c')),
         ('write below it', () => store.write('ro/x/c', _one)),
       ]) {
         final started = DateTime.now();
