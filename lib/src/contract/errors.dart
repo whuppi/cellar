@@ -45,15 +45,15 @@ final class ObjectNotFoundError extends StorageError {
   String toString() => 'ObjectNotFoundError($key)';
 }
 
-/// The application gave no key for an object that must be encrypted or
-/// decrypted.
+/// The application gave no encryption key for an object that must be encrypted
+/// or decrypted.
 ///
 /// Thrown by a write that encrypts, by a read of an encrypted object, and by a
 /// copy or a move of one, when the application answers no wrapping key for a
 /// place. A cellar with no encryption throws it for a read, a copy
 /// or a move of an object that a cellar with encryption stored encrypted.
 final class EncryptionKeyMissingError extends StorageError {
-  /// [key] is the object that has no key now.
+  /// [key] is the storage key of the object, never an encryption key.
   const EncryptionKeyMissingError(String key)
     : super('Encryption requested but no key available', key: key);
 
@@ -131,10 +131,10 @@ final class InvalidHeaderError extends StorageError {
 /// The wrapping key the application answered does not open this object's
 /// wrapped data key.
 ///
-/// The key is another one, the object's record was changed, or the object was
-/// put at this place from another one. Unlocking does not help.
+/// It is another wrapping key, the object's record was changed, or the object
+/// was put at this place from another one. Unlocking does not help.
 final class EncryptionKeyRejectedError extends StorageError {
-  /// [key] is the object whose wrapped data key did not open.
+  /// [key] is the storage key of the object whose wrapped data key did not open.
   const EncryptionKeyRejectedError(String key)
     : super('The wrapping key does not open this object', key: key);
 
@@ -142,7 +142,7 @@ final class EncryptionKeyRejectedError extends StorageError {
   String toString() => 'EncryptionKeyRejectedError($key)';
 }
 
-/// The object is encrypted in a form this cellar was not set up to open.
+/// The object is encrypted in a form this cellar was not set up to decrypt.
 final class UnsupportedEncryptionError extends StorageError {
   /// [key] is the object; [reason] says what is missing; [found] is the suite
   /// or version number met, when there is one.
@@ -167,7 +167,7 @@ final class UnsupportedEncryptionError extends StorageError {
       '${found != null ? ', found: $found' : ''})';
 }
 
-/// Why an encrypted object cannot be opened by this cellar. A minor version
+/// Why this cellar cannot decrypt an encrypted object. A minor version
 /// may add a value; switch with a default.
 enum UnsupportedEncryptionReason {
   /// The object's suite is not one the cellar was given.

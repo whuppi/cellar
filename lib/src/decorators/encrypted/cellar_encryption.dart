@@ -63,8 +63,8 @@ final class CellarEncryption {
   final int chunkSize;
 
   /// Reads the objects that the application's own encryptor wrote; while it is
-  /// given, a person who can change the store can put such an object at any key,
-  /// and a read hands out whatever that encryptor accepts, in a `required`
+  /// given, a person who can change the store can put such an object at any
+  /// storage key, and a read hands out whatever that encryptor accepts, in a `required`
   /// bucket too.
   ///
   /// Take it away when no such object is left. Without it, a read of one throws
@@ -96,7 +96,7 @@ final class CellarEncryption {
 /// It holds the two classes the application encrypted with. cellar reads the
 /// format with them and never writes it.
 final class EncryptorFormat {
-  /// Reads objects with [encryptor] under the keys of [keyResolver].
+  /// Reads objects with [encryptor] and the encryption keys of [keyResolver].
   ///
   /// Throws [ArgumentError] for an encryptor whose `headerSize` or
   /// `chunkMacSize` is not above 0.

@@ -1,7 +1,11 @@
-/// What the record of a sealed object says about its encryption.
+/// The seal of an object: what the record that cellar stores beside an encrypted
+/// object says about its encryption.
+///
+/// That record holds the header, the wrapped data key, and which cipher and
+/// wrapping key were used. It has nothing to do with Dart's `sealed` classes.
 ///
 /// Nothing has proven it: `head` and a listing read the record alone, with no
-/// key, and a person who can change the store can change it. Remember a
+/// key, and a person who can change the store can change it. Remember the
 /// [id], and trust it only for an object that was then read: a read fails
 /// when the record is not the one the object was sealed with.
 final class ObjectSeal {
@@ -20,7 +24,7 @@ final class ObjectSeal {
   /// change of the metadata and a change of the wrapping key keep it.
   final String id;
 
-  /// The id of the wrapping key that opens this object.
+  /// The id of the wrapping key that this object's data key is wrapped under.
   final String wrappingKeyId;
 
   /// The number of the suite the object's content is sealed in.

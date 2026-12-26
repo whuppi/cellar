@@ -269,7 +269,7 @@ await for (final object in cellar.walk('', withInfo: true)) {
 - The loop writes the bytes of each of these objects again. So a large store takes time, and the disk needs room for a second copy of the largest object.
 - Each object that is written again starts a new age. In a bucket with `maxAge` it lives longer than it would without the loop.
 - `blocked` holds the keys that cannot be converted where they are. Only a store that 1.0.0 kept in chunks can have them: the store of a browser, or one under a `ChunkedBackend`. It could hold both `a` and `a/c`, and 2.0.0 writes neither while the other is there. Move or delete one of the two, and run the loop again.
-- For a store of your own without conditions, read what the [README](../README.md#use-more-than-one-key) says about other writers.
+- For a store of your own without conditions, read what the [README](../README.md#use-more-than-one-wrapping-key) says about other writers.
 
 Then look for what is left. An object that only your old encryptor can read is encrypted and has no `seal`:
 

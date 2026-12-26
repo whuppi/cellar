@@ -2493,9 +2493,10 @@ version (`indexedDbSchemaVersion`).
 | suite | one AEAD with a 256-bit key and a 16-byte tag, a `CipherSuite` |
 | data key `D` | exactly 32 random bytes drawn by cellar for one write of one object |
 | wrapping key `W` | 32 uniformly random bytes that the application supplies, by id: never a password or a hash of one, and used for nothing but cellar's grants |
-| grant | `D` sealed for one place under a key derived from `W` |
+| grant | a wrapped data key: `D` sealed for one place under a key derived from `W`. It grants nothing in the sense of a permission. The word is this page's alone; public names and docs say "wrapped data key" |
 | place | a bucket name and a storage key, each as the exact UTF-8 bytes of the string the encryption layer was given, with no normalisation; the storage key includes any scope prefix |
 | run | the chunks of one object sealed under one chunk key; a write that is never resumed has one run |
+| end mark | a last sealed piece with no plaintext, which proves that nothing was cut off the end |
 | `L`, `N`, `C`, `n` | the body's stored length; the plaintext length; the chunk size; the number of data chunks |
 
 `‖` joins bytes. `beK(x)` is `x` in `K` bits, big-endian. `HMAC(k, m)` is HMAC-SHA-256 and `SHA-256` is SHA-256, both from `package:crypto`. Text constants are ASCII with no terminator. `b64(x)` is base64url without padding; a text whose unused last bits are not zero is refused, so that one value has one text. Each random byte is `Random.secure().nextInt(256)`; the error of a missing secure source is not caught, and there is no fallback. No length or counter is computed with a shift, `&` or `|`: compiled to JavaScript those work on 32 bits. That covers `be88`, `be64`, `be40` and the frame.

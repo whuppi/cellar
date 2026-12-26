@@ -3,7 +3,7 @@
 ///
 /// cellar asks it when it reads such an object, with the whole storage key (for
 /// example "user/u1/photos/sunset"). An object that cellar encrypts now has its
-/// key from `WrappingKeys`.
+/// wrapping key from `WrappingKeys`.
 ///
 /// ## Example implementation
 ///
@@ -15,7 +15,7 @@
 ///
 ///   @override
 ///   Future<Object?> resolveKey(String storageKey) async {
-///     // Parse the entity ID from the key
+///     // Parse the entity ID from the storage key
 ///     final parts = storageKey.split('/');
 ///     if (parts.length < 4) return null;
 ///     final entityId = parts[3];
@@ -26,7 +26,7 @@
 ///   }
 ///
 ///   @override
-///   void clearCache() {} // This resolver keeps no key.
+///   void clearCache() {} // This resolver caches nothing.
 /// }
 /// ```
 ///
@@ -47,12 +47,13 @@ abstract interface class EncryptionKeyResolver {
   /// (e.g. `"user/u1/photos/sunset"`).
   ///
   /// Returns the encryption key, or null if encryption is not available
-  /// for this key. The return type is `Object?` on purpose — cellar
-  /// doesn't care what kind of key your `ObjectEncryptor` expects.
+  /// for this storage key. The return type is `Object?` on purpose — cellar
+  /// doesn't care what kind of encryption key your `ObjectEncryptor`
+  /// expects.
   Future<Object?> resolveKey(String storageKey);
 
-  /// Forgets the cached keys. cellar never calls it: call it yourself when a user
-  /// locks the app or another user signs in. A resolver that keeps no key returns
-  /// at once.
+  /// Forgets the cached encryption keys. cellar never calls it: call it yourself
+  /// when a user locks the app or another user signs in. A resolver that caches
+  /// nothing returns at once.
   void clearCache();
 }

@@ -37,8 +37,9 @@ import 'package:meta/meta.dart';
 /// - `encrypt: false` → plain, or an [ArgumentError] in a `required` bucket
 /// - `encrypt: null` → plain in an `onRequest` bucket, else sealed
 ///
-/// The name of the bucket and the object's key are bound into every wrapped
-/// data key. A store that is opened under another name reads none of its sealed objects.
+/// The name of the bucket and the object's storage key are bound into every
+/// wrapped data key. A store that is opened under another name reads none of its
+/// sealed objects.
 ///
 /// ## Read behavior
 ///
@@ -51,11 +52,11 @@ import 'package:meta/meta.dart';
 /// `writeStream` and `readStream` hold about one chunk in memory at a time,
 /// whatever the size of the object. `write` and `read` hold the whole object.
 ///
-/// ## Operations on one key at the same time
+/// ## Operations on one storage key at the same time
 ///
-/// Every change of one key runs inside a queue for the key: `write`,
+/// Every change of one storage key runs inside a queue for it: `write`,
 /// `replaceMetadata`, `delete`, `copy` and `move`. A streamed write holds no
-/// key while its stream runs: it commits once, when the stream ends, and the
+/// queue while its stream runs: it commits once, when the stream ends, and the
 /// last commit wins. `deletePrefix` takes no queue: a write that it crosses
 /// ends as the inner backend's own write does.
 ///
@@ -64,8 +65,8 @@ import 'package:meta/meta.dart';
 /// the mark again before it returns, and throws when it cannot; the layer then
 /// writes it before its next change.
 ///
-/// A read sees one object. A sealed one is opened with the one wrapped data key
-/// its record holds, and a chunk of another version does not open; a
+/// A read sees one object. A sealed one is decrypted with the one wrapped data
+/// key its record holds, and a chunk of another version fails its check; a
 /// plain one is read between two equal heads. A read whose object changed under
 /// it starts over while no byte was handed out, a bounded number of times, and
 /// fails with a [ReadError] after that.
@@ -290,7 +291,7 @@ final class EncryptedBackend
 
   /// The bytes come from one read of the inner object, from its first byte to
   /// its last: the object stays the one it started on, whatever happens to the
-  /// key meanwhile. When the first bytes and the object's record disagree on
+  /// storage key meanwhile. When the first bytes and the object's record disagree on
   /// whether it is encrypted, the read may start over, always before the
   /// listener gets a byte.
   @override
