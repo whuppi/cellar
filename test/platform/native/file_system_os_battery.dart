@@ -29,6 +29,7 @@ import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
+import 'win32_ffi/windows_privilege.dart';
 
 // The seam's payoff: any OS's code paths run on any machine by
 // injection. (POSIX can't simulate Windows' sharing violations, so
@@ -208,6 +209,43 @@ class _RenamesThenFails extends DartIoWin32Calls {
   }
 }
 
+/// The Win32 calls of [_real], which note each delete in place that was made.
+class _CountedDeletes implements Win32Calls {
+  _CountedDeletes(this._real);
+
+  final Win32Calls _real;
+
+  /// The paths the system deleted in place.
+  final List<String> deleted = [];
+
+  @override
+  Future<void> deleteWithPosixSemantics(String path) async {
+    await _real.deleteWithPosixSemantics(path);
+    deleted.add(path);
+  }
+
+  @override
+  Future<void> flushNoSync(String path) => _real.flushNoSync(path);
+
+  @override
+  Future<void> flushSync(String path) => _real.flushSync(path);
+
+  @override
+  Future<Uint8List> readBytes(String path, {int start = 0, int? length}) =>
+      _real.readBytes(path, start: start, length: length);
+
+  @override
+  Stream<List<int>> openRead(String path) => _real.openRead(path);
+
+  @override
+  Future<void> replaceWithPosixSemantics(String fromPath, String toPath) =>
+      _real.replaceWithPosixSemantics(fromPath, toPath);
+
+  @override
+  Future<void> createHardLink(String existingPath, String linkPath) =>
+      _real.createHardLink(existingPath, linkPath);
+}
+
 void registerAppleBackupEncodingTest() {
   final apple = Platform.isMacOS || Platform.isIOS;
   test(
@@ -364,12 +402,18 @@ void registerFileSystemOsTests() {
 
     tearDown(() => dir.delete(recursive: true));
 
+    // The refusals are injected into `File.rename` and `File.delete`. The
+    // delete in place is a call of ntdll that no override reaches, so the tests
+    // that count refusals of both use calls that take no POSIX delete, on every
+    // host; the real call has its own tests below.
     test('an access denial refused three times is tried again, and the file '
         'is gone with nothing thrown', () async {
       final refusals = _Refusals(windowsAccessDenied, times: 3);
       await _underRefusals(
         refusals,
-        () => WindowsFileSystemOs(calls: hostWin32Calls()).deleteFile(path),
+        () =>
+            WindowsFileSystemOs(calls: const DartIoWin32Calls())
+                .deleteFile(path),
       );
       expect(refusals.refused, 3);
       expect(File(path).existsSync(), isFalse);
@@ -439,31 +483,46 @@ void registerFileSystemOsTests() {
       });
     }
 
-    test('on Windows, a folder that takes no new name lets the delete in place '
-        'remove the name at once, and an open reader goes on', () async {
-      final all = r'*S-1-1-0:(WD)';
-      Future<void> icacls(List<String> change) async {
-        final done = await Process.run('icacls', [dir.path, ...change]);
-        expect(done.exitCode, 0, reason: '${done.stdout}${done.stderr}');
-      }
-
-      final os = WindowsFileSystemOs(calls: hostWin32Calls());
+    test('on Windows, with the rename aside refused by the test, the real '
+        'delete in place removes the name at once, and an open reader goes '
+        'on', () async {
+      final calls = _CountedDeletes(hostWin32Calls());
+      final os = WindowsFileSystemOs(calls: calls);
       final reader = StreamIterator(os.openRead(path));
       expect(await reader.moveNext(), isTrue);
-      await icacls(['/deny', all]);
+      final refusals = _Refusals(windowsAccessDenied);
+      await _underRefusals(refusals, () => os.deleteFile(path));
+      expect(refusals.refused, 1, reason: 'no plain delete was asked for');
+      expect(calls.deleted, [path]);
+      expect(File(path).existsSync(), isFalse);
+      expect(dir.listSync(), isEmpty, reason: 'nothing was renamed aside');
+      expect(String.fromCharCodes(reader.current), 'held');
+      await reader.cancel();
+    }, testOn: 'windows');
+
+    test('on Windows, a folder whose access list takes no new name gets the '
+        'delete in place', () async {
+      final calls = _CountedDeletes(hostWin32Calls());
+      final closed = await ClosedFolder.close(dir.path);
       try {
         await expectLater(
           File(path).rename('${dir.path}/aside'),
-          throwsA(isA<FileSystemException>()),
+          throwsA(
+            isA<FileSystemException>().having(
+              (e) => e.osError?.errorCode,
+              'code',
+              windowsAccessDenied,
+            ),
+          ),
           reason: 'the folder takes a new name',
         );
-        await os.deleteFile(path);
+        await WindowsFileSystemOs(calls: calls).deleteFile(path);
+        expect(calls.deleted, [path]);
         expect(File(path).existsSync(), isFalse);
+        expect(dir.listSync(), isEmpty);
       } finally {
-        await icacls(['/remove:d', '*S-1-1-0']);
+        await closed.open();
       }
-      expect(String.fromCharCodes(reader.current), 'held');
-      await reader.cancel();
     }, testOn: 'windows');
 
     test('an access denial refused for the whole wait is thrown with its code, '
@@ -472,7 +531,9 @@ void registerFileSystemOsTests() {
       await expectLater(
         _underRefusals(
           refusals,
-          () => WindowsFileSystemOs(calls: hostWin32Calls()).deleteFile(path),
+          () =>
+              WindowsFileSystemOs(calls: const DartIoWin32Calls())
+                  .deleteFile(path),
         ),
         throwsA(
           isA<FileSystemException>().having(
@@ -492,7 +553,9 @@ void registerFileSystemOsTests() {
       await expectLater(
         _underRefusals(
           refusals,
-          () => WindowsFileSystemOs(calls: hostWin32Calls()).deleteFile(path),
+          () =>
+              WindowsFileSystemOs(calls: const DartIoWin32Calls())
+                  .deleteFile(path),
         ),
         throwsA(
           isA<FileSystemException>().having(
@@ -540,6 +603,10 @@ void registerFileSystemOsTests() {
       await attempt(
         'replaceWithPosixSemantics',
         () => calls.replaceWithPosixSemantics(path, '${dir.path}/moved'),
+      );
+      await attempt(
+        'deleteWithPosixSemantics',
+        () => calls.deleteWithPosixSemantics(path),
       );
       await attempt(
         'createHardLink',
