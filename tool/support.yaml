@@ -444,7 +444,9 @@ rows:
   - { cell: web/test-web/chrome/linux/newest/normal/js/floor,   runner: ubuntu-24.04 }
   - { cell: web/test-web/firefox/linux/newest/normal/js/floor,  runner: ubuntu-24.04 }
   - { cell: web/test-web/safari/macos/newest/normal/js/floor,   runner: macos-15 }
-  - { cell: web/test-web/iphone-safari/macos/newest/normal/js/floor, runner: macos-15, timeout_minutes: 45 }
+  # The suite takes 43 minutes in Safari on the newest iPhone simulator, times 1.3
+  # for a slow machine, and 9 to boot it and prove its page.
+  - { cell: web/test-web/iphone-safari/macos/newest/normal/js/floor, runner: macos-15, timeout_minutes: 60 }
   - { cell: web/test-web/chrome/linux/floor/normal/js/floor,    runner: ubuntu-24.04 }
   - { cell: phones/test-device/linux/android/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: phones/test-device/macos/iphone/arm64/pinned,  runner: macos-15 }
