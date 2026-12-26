@@ -579,7 +579,7 @@ final class UpgradeWrites {
         answer = await _drain.moveNow(key);
       }
       if (answer == Move.stale) {
-        throw WriteError(key, cause: 'the object changed on every try');
+        throw WriteBusyError(key, cause: 'the object changed on every try');
       }
       // Beside a copy the old object is hidden, so the change goes to the copy,
       // which the open write replaces when it commits. The change takes the mark
@@ -588,7 +588,7 @@ final class UpgradeWrites {
       // change, and the mark would then make its object look like a move's copy.
       final toCopy = unchecked && answer == Move.writing;
       if (toCopy && !await _drain.copyMatches(key)) {
-        throw WriteError(
+        throw WriteBusyError(
           key,
           cause:
               'the object is being written, and what is stored now is not a '

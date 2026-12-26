@@ -183,6 +183,16 @@ void _errors() {
       expect(e.toString(), 'StorageFullError(photos/x, cause: quota)');
     });
 
+    test('WriteBusyError is a WriteError carrying key + cause', () {
+      const e = WriteBusyError('photos/x', cause: 'another write');
+      expect(e, isA<WriteError>());
+      expect(e, isNot(isA<StorageFullError>()));
+      expect(e.key, 'photos/x');
+      expect(e.cause, 'another write');
+      expect(e.toString(), 'WriteBusyError(photos/x, cause: another write)');
+      expect(const WriteBusyError('k').toString(), 'WriteBusyError(k)');
+    });
+
     test('ReadError is a StorageError carrying key + cause', () {
       const e = ReadError('photos/x', cause: 'device error');
       expect(e, isA<StorageError>());
@@ -211,6 +221,7 @@ void _errors() {
         InvalidKeyError('a', 'reason'),
         WriteError('a'),
         StorageFullError('a'),
+        WriteBusyError('a'),
         ReadError('a'),
       ];
       for (final e in errs) {

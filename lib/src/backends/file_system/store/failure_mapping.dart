@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
+import 'package:cellar/src/backends/file_system/os/store_lock.dart'
+    show WriterAtWork;
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/contract/errors.dart';
 
@@ -52,7 +54,8 @@ final class FailureMapping {
 
   /// Runs [body], a write of the object (or prefix) [key], with its failures
   /// typed: a [StorageFullError] when the system says the disk is full or over
-  /// quota, a [KeyTooLongError] for a path it refuses, else a [WriteError].
+  /// quota, a [KeyTooLongError] for a path it refuses, a [WriteBusyError] when
+  /// another writer was in the way, else a [WriteError].
   Future<T> write<T>(String key, Future<T> Function() body) async {
     try {
       return await body();
@@ -65,6 +68,8 @@ final class FailureMapping {
             ? StorageFullError(key, cause: error)
             : _context.os.isPathTooLong(error)
             ? KeyTooLongError(key, length: key.length)
+            : error is WriterAtWork
+            ? WriteBusyError(key, cause: error)
             : WriteError(key, cause: error),
         stack,
       );

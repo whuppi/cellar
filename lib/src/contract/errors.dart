@@ -238,6 +238,29 @@ final class StorageFullError extends WriteError {
       'StorageFullError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
+/// A write gave up because another writer was at work on the key.
+///
+/// Nothing was stored and the store is whole: the object holds what it held
+/// before, or does not exist. Try again later; the same call can succeed. A
+/// call ends so when the lock of the key stays held by another for the store's
+/// whole wait, when another write is still filling the file of a key under this
+/// one (a write of `a` while `a/b` is being written), or when others changed the
+/// object, or the one it is copied or moved from, on every try.
+///
+/// It does not say that the store is damaged or full. It is not a
+/// [KeyConflictError] either, which stands until one of the two objects is
+/// deleted, nor a store or a volume that something holds open
+/// ([StoreHeldError], [VolumeInUseError]).
+final class WriteBusyError extends WriteError {
+  /// [key] is the key the call gave up at, the one it writes or the one it
+  /// copies or moves from; [cause] says what was in its way.
+  const WriteBusyError(super.key, {super.cause});
+
+  @override
+  String toString() =>
+      'WriteBusyError($key${cause != null ? ', cause: $cause' : ''})';
+}
+
 /// A read operation failed: the store could not be read.
 ///
 /// Thrown when the store itself refuses or fails the read: permission denied, a

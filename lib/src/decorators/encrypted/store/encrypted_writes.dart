@@ -213,7 +213,7 @@ final class EncryptedWrites {
         return current.etag;
       } on _SourceMoved {
         if (attempt >= _copyAttempts) {
-          throw WriteError(
+          throw WriteBusyError(
             destKey,
             cause: 'the source kept changing while it was copied',
           );

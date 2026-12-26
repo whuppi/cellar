@@ -152,7 +152,7 @@ final class ScopeMetadata {
         // Another change landed after the read: read the object again.
       }
     }
-    throw WriteError(
+    throw WriteBusyError(
       key,
       cause: 'the object kept changing while its metadata was patched',
     );

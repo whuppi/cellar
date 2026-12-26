@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
+    show StoreLock;
+import 'package:cellar/src/backends/file_system/os/store_lock.dart'
+    show LockBusy;
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
@@ -39,10 +43,7 @@ final class CommitClock {
   /// The epoch the file holds is written back as it was read.
   Future<void> count(MayChange change, {bool counts = true}) =>
       _clockQueue.run(_paths.clockPath, () async {
-        final lock = await _context.os.lockFile(
-          _paths.clockPath,
-          wait: _context.lockWait,
-        );
+        final lock = await _counterLock();
         try {
           final clock = await _readClockFile();
           final raised = counts ? clock.commits + 1 : clock.commits;
@@ -66,6 +67,25 @@ final class CommitClock {
           await lock.release();
         }
       });
+
+  /// The counter's lock, for a count. Each holder has it for one read and one
+  /// write, so one that keeps it for the whole wait is stuck, not at work, and
+  /// another try would meet it again: the failure is a plain one, with the words
+  /// of the [LockBusy]. A change of a volume also counts after its work is done,
+  /// so it could not say that nothing was stored.
+  Future<StoreLock> _counterLock() async {
+    try {
+      return await _context.os.lockFile(
+        _paths.clockPath,
+        wait: _context.lockWait,
+      );
+    } on LockBusy catch (busy, stack) {
+      Error.throwWithStackTrace(
+        FileSystemException(busy.message, busy.path),
+        stack,
+      );
+    }
+  }
 
   /// The commits this instance has counted in the clock's file.
   int _own = 0;

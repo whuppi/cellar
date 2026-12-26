@@ -562,6 +562,6 @@ final class ObjectTransfers {
         await v.release();
       }
     }
-    throw WriteError(sourceKey, cause: 'the object kept changing');
+    throw WriteBusyError(sourceKey, cause: 'the object kept changing');
   }
 }
