@@ -382,7 +382,7 @@ rows:
   - row: E1
     need: encrypt at rest with a cipher and a key of my own
     members: [CellarEncryption, CellarEncryption.withKey, CellarEncryption.withKey(suite), CellarEncryption.withKey(wrappingKeyBytes), CellarEncryption.withKey(wrappingKeyId), CellarEncryption.suite, CellarEncryption.wrappingKeys, CellarEncryption.alsoReads, CellarEncryption.chunkSize, BucketConfig.encryptionMode, CipherSuite, CipherSuite.id, CipherSuite.nonceLength, CipherSuite.importKey, CipherSuite.seal, CipherSuite.open, SuiteKey, SuiteKey.dispose, SealAuthenticationError, ObjectPlace, ObjectPlace.bucket, ObjectPlace.key, WrappingKey, WrappingKey.id, WrappingKey.keyBytes, WrappingKey.toString, WrappingKeys, WrappingKeys.single, WrappingKeys.ring, WrappingKeys.current, WrappingKeys.withId, EncryptionMode, EncryptionMode.required, EncryptionMode.byDefault, EncryptionMode.onRequest, EncryptionMode.none]
-    call: "CellarEncryption.withKey(suite, wrappingKeyBytes); BucketConfig(encryptionMode:); encrypt: on a write"
+    call: "CellarEncryption.withKey(suite, wrappingKeyBytes); BucketConfig(encryptionMode:); Cellar.withBackends(encryptionModes:); encrypt: on a write"
     promise: cellar makes the encrypted format; a read gives the bytes that were written at that place, or fails
 
   - row: E2

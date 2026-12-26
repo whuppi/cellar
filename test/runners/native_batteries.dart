@@ -89,6 +89,9 @@ import '../batteries/stored_total_model_battery.dart';
 import '../batteries/testing_library_battery.dart';
 import '../batteries/gate_refusal_battery.dart';
 import '../batteries/move_rewriting_battery.dart';
+import '../batteries/readme_encryption_claims_battery.dart';
+import '../batteries/sealed_layer_battery.dart';
+import '../batteries/sealed_transfers_battery.dart';
 import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
@@ -117,15 +120,16 @@ void registerNativeBatteries() {
   runPureKeyLengthBatteries();
   runKeyLengthBattery(
     'FileSystemBackend on the volatile disk',
-    () async => keyLengthStackOf(
+    (_) async => keyLengthStackOf(
       fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
     ),
   );
   runKeyLengthBattery(
     'EncryptedBackend over FileSystemBackend',
-    () async => keyLengthStackOf(
+    (bucket) async => keyLengthStackOf(
       encryptedOver(
         fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+        bucket: bucket,
       ),
     ),
   );
@@ -251,14 +255,19 @@ void registerNativeBatteries() {
   runEncryptionTypesBattery();
   runCipherSuiteBattery();
   runSealFormatBattery();
-  runSealedObjectsBattery(
-    'InMemoryBackend',
-    () => (store: InMemoryBackend(), close: () async {}),
-  );
-  runSealedObjectsBattery(
-    'PartStoreBackend over MemoryPartStore',
-    () => (store: partStoreBackend(partSize: 1024), close: () async {}),
-  );
+  for (final (name, create) in <(String, SealedStore Function())>[
+    ('InMemoryBackend', () => (store: InMemoryBackend(), close: () async {})),
+    (
+      'PartStoreBackend over MemoryPartStore',
+      () => (store: partStoreBackend(partSize: 1024), close: () async {}),
+    ),
+  ]) {
+    runSealedObjectsBattery(name, create);
+    runSealedLayerBattery(name, create);
+    runSealedTransfersBattery(name, create);
+  }
+  runSealedRecordRoomBattery();
+  runReadmeEncryptionLayerClaims();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
     () => (store: InMemoryBackend(), close: () async {}),
@@ -325,7 +334,7 @@ void registerNativeBatteries() {
   }, fakeTime: true);
   runStackBattery();
   runPersistenceBattery();
-  runKeyNamespaceBattery('InMemoryBackend', InMemoryBackend.new);
+  runKeyNamespaceBattery('InMemoryBackend', (_) => InMemoryBackend());
   for (final encrypted in [false, true]) {
     final layer = encrypted ? 'EncryptedBackend over ' : '';
     runOwnRecordsBattery(
@@ -358,12 +367,13 @@ void registerNativeBatteries() {
   });
   runConditionsBattery(
     'InMemoryBackend',
-    () => ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
+    (_) =>
+        ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'InMemoryBackend without conditions',
-    () => ConditionsStack(
+    (_) => ConditionsStack(
       stack: InMemoryBackend(conditions: false),
       files: null,
       dispose: null,
@@ -372,13 +382,13 @@ void registerNativeBatteries() {
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore',
-    () =>
+    (_) =>
         ConditionsStack(stack: partStoreBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore without conditions',
-    () => ConditionsStack(
+    (_) => ConditionsStack(
       stack: partStoreBackend(conditions: false),
       files: null,
       dispose: null,
@@ -387,8 +397,8 @@ void registerNativeBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory',
-    () => ConditionsStack(
-      stack: encryptedOver(InMemoryBackend()),
+    (bucket) => ConditionsStack(
+      stack: encryptedOver(InMemoryBackend(), bucket: bucket),
       files: null,
       dispose: null,
     ),
@@ -396,8 +406,8 @@ void registerNativeBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory without conditions',
-    () => ConditionsStack(
-      stack: encryptedOver(InMemoryBackend(conditions: false)),
+    (bucket) => ConditionsStack(
+      stack: encryptedOver(InMemoryBackend(conditions: false), bucket: bucket),
       files: null,
       dispose: null,
     ),
@@ -430,28 +440,28 @@ void registerNativeBatteries() {
       () => damageablePartStore(conditions: conditions),
     );
   }
-  runMoveBucketBattery('InMemoryBackend', InMemoryBackend.new);
+  runMoveBucketBattery('InMemoryBackend', (_) => InMemoryBackend());
   runMoveBucketBattery(
     'PartStoreBackend over MemoryPartStore',
-    partStoreBackend,
+    (_) => partStoreBackend(),
   );
-  runMovePrefixBattery('InMemoryBackend', InMemoryBackend.new);
-  runBulkOverlapBattery('InMemoryBackend', InMemoryBackend.new);
+  runMovePrefixBattery('InMemoryBackend', (_) => InMemoryBackend());
+  runBulkOverlapBattery('InMemoryBackend', (_) => InMemoryBackend());
   runBulkOverlapBattery(
     'a backend without a mover',
-    () => withoutMover(InMemoryBackend()),
+    (_) => withoutMover(InMemoryBackend()),
   );
   runBulkOverlapBattery(
     'PartStoreBackend over MemoryPartStore',
-    partStoreBackend,
+    (_) => partStoreBackend(),
   );
   runBulkOverlapBattery(
     'EncryptedBackend over InMemoryBackend',
-    () => encryptedOver(InMemoryBackend()),
+    (bucket) => encryptedOver(InMemoryBackend(), bucket: bucket),
   );
   runMovePrefixBattery(
     'PartStoreBackend over MemoryPartStore',
-    partStoreBackend,
+    (_) => partStoreBackend(),
   );
   runLegacyPairBattery('InMemoryBackend (runner)', () {
     final memory = InMemoryBackend();
