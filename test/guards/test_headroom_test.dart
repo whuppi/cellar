@@ -14,13 +14,13 @@ void main() {
       '0:00:02.499000: Test timed out after 2.4 seconds. See the docs."}';
   const failure = '{"type":"error","testID":2,"error":"Expected: 1"}';
   const after = '{"type":"error","testID":1,"error":"Bad state: too late"}';
-  const done = '{"type":"done","success":false}';
+  const done = '{"type":"done","success":false,"time":7400}';
 
   test('a test the runner ended is over half, with the half it had', () {
     final said = headroomOf([start, late, after, done]);
     expect(said.over, ['slow: more than 2.4 seconds']);
     expect(said.failed, isEmpty);
-    expect((said.ran, said.ended), (1, true));
+    expect((said.ran, said.seconds, said.ended), (1, 7, true));
   });
 
   test('a failure is no finding about time, and is named', () {

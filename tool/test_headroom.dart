@@ -14,20 +14,22 @@
 import 'dart:convert';
 import 'dart:io';
 
-/// What one run's json report says of its tests: how many ran, which went over
+/// What one run's json report says of its tests: how many ran and in how many
+/// seconds, which went over
 /// half of their bound, with the words of the runner's timeout, and which failed
 /// for another reason. The field `ended` is false for a report cut off before its end.
-({int ran, List<String> over, List<String> failed, bool ended}) headroomOf(
-  Iterable<String> report,
-) {
+({int ran, int seconds, List<String> over, List<String> failed, bool ended})
+headroomOf(Iterable<String> report) {
   final names = <int, String>{};
   final over = <int, String>{};
   final failed = <int>{};
   final hidden = <int>{};
   var ended = false;
+  var seconds = 0;
   for (final line in report) {
     if (!line.startsWith('{')) continue;
     final event = jsonDecode(line) as Map<String, Object?>;
+    if (event['time'] case final int time) seconds = time ~/ 1000;
     switch (event['type']) {
       case 'testStart':
         final test = event['test']! as Map<String, Object?>;
@@ -52,6 +54,7 @@ import 'dart:io';
   failed.removeWhere(over.containsKey);
   return (
     ran: names.length - hidden.length,
+    seconds: seconds,
     over: [
       for (final MapEntry(:key, :value) in over.entries)
         '${names[key]}: more than $value',
@@ -92,7 +95,6 @@ Future<void> main(List<String> args) async {
       continue;
     }
     final before = _load();
-    final watch = Stopwatch()..start();
     final process = await Process.start(Platform.resolvedExecutable, [
       'test',
       file,
@@ -108,9 +110,9 @@ Future<void> main(List<String> args) async {
         .transform(const LineSplitter())
         .toList();
     await process.exitCode;
-    final (:ran, :over, :failed, :ended) = headroomOf(report);
+    final (:ran, :seconds, :over, :failed, :ended) = headroomOf(report);
     stdout.writeln(
-      '$file: $ran tests in ${watch.elapsed.inSeconds} s, '
+      '$file: $ran tests in $seconds s, '
       'load $before to ${_load()} on ${Platform.numberOfProcessors} cores, '
       '${over.length} over half of their bound',
     );
