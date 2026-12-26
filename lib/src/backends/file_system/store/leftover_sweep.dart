@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/names_upgrade.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/older_temps.dart';
 import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
@@ -47,6 +48,12 @@ final class LeftoverSweep {
   final Owners _owners;
   final ObjectPairs _pairs;
   final StorePaths _paths;
+
+  late final OlderTemps _olderTemps = OlderTemps(
+    context: _context,
+    gate: _gate,
+    paths: _paths,
+  );
 
   /// How many metadata files of an earlier build with no object beside them
   /// the running sweep removed.
@@ -109,7 +116,7 @@ final class LeftoverSweep {
     int? lockedStripe,
   }) async {
     if (_context.os.isOlderWriteTemp(path)) {
-      return _removeOlderTemp(change, path, lockedStripe: lockedStripe);
+      return _olderTemps.remove(change, path, lockedStripe: lockedStripe);
     }
     final isTemp = _paths.isWriteTemp(path);
     final isOrphanMetadata =
@@ -189,49 +196,6 @@ final class LeftoverSweep {
     } finally {
       await release();
     }
-  }
-
-  /// Removes the write temp at [path] of an earlier build: the object of its key
-  /// is whole or absent beside it, so it is a write that never ended. Where that
-  /// build deleted the object first ([FileSystemOs.olderWriteDeletedFirst]), a
-  /// temp with no object beside it may be the only copy: it stays, and the
-  /// answer is false.
-  Future<bool> _removeOlderTemp(
-    MayChange change,
-    String path, {
-    int? lockedStripe,
-  }) async {
-    final key = _paths.keyOfOlderTemp(path);
-    if (key == null && _context.os.olderWriteDeletedFirst) return false;
-    final release = _context.os.lockSupported
-        ? await _gate.holdStripeIfFree(key ?? '', alreadyHeld: lockedStripe)
-        : () async {};
-    if (release == null) return false;
-    try {
-      if (_context.os.olderWriteDeletedFirst &&
-          !await _context.os.fileExists(_paths.file(key!))) {
-        return false;
-      }
-      await change.os.deleteFile(path);
-      return true;
-    } finally {
-      await release();
-    }
-  }
-
-  /// Tells of the temps of [_removeOlderTemp] that stay, once for each opening.
-  void _tellOfOnlyCopies(List<String> stayed) {
-    if (stayed.isEmpty) return;
-    final path = stayed.first;
-    final key = _paths.keyOfOlderTemp(path);
-    final more = stayed.length > 1 ? ' (one of ${stayed.length})' : '';
-    tell(
-      () => _context.onNotice?.call(
-        'cellar: a file an earlier build left that may be the only copy of an '
-        'object stays: ${_context.os.systemPath(path)}$more'
-        '${key == null ? '' : ', written for the key "$key"'}',
-      ),
-    );
   }
 
   /// Removes a temp whose [owner] is gone: its lock is free, and the file is
@@ -423,7 +387,7 @@ final class LeftoverSweep {
       }
       try {
         if (isOlder) {
-          if (!await _removeOlderTemp(change, path) &&
+          if (!await _olderTemps.remove(change, path) &&
               _context.os.olderWriteDeletedFirst) {
             onlyCopies.add(path);
           }
@@ -445,7 +409,7 @@ final class LeftoverSweep {
         if (owner != null) _owners.sweeping?.kept.add(owner);
       }
     }
-    if (atOpen) _tellOfOnlyCopies(onlyCopies);
+    if (atOpen) _olderTemps.tellOfOnlyCopies(onlyCopies);
   }
 
   /// Every file outside the reserved folder, and whether any name is plain.
