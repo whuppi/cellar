@@ -463,7 +463,6 @@ final class VolumeFolders {
   /// on every other failure for [_discardStaging] by the caller.
   Future<String> _stage(String key, String source, VolumeFolders dest) async {
     final before = await volumeTreeFacts(_context, source);
-    refuseLinks(_context, source, before);
     await dest._owners.take();
     final staging = '${dest._paths.stagingFolder}/${dest._owners.tempName()}';
     final fill = await dest._gate.mayFill();
@@ -501,7 +500,6 @@ final class VolumeFolders {
         }
       }
       final after = await volumeTreeFacts(_context, source);
-      refuseLinks(_context, source, after);
       if (!sameVolumeTreeFacts(before, after)) {
         // A folder that is gone was deleted meanwhile, which is no engine's
         // write.

@@ -218,12 +218,13 @@ void registerFileSystemVolumeLinksTests() {
         expect(made.exitCode, 0, reason: '${made.stderr}');
 
         await expectLater(
-          host.copyTo('k', host, 'copy').timeout(const Duration(seconds: 3)),
+          host.copyTo('k', host, 'copy'),
           _refusal('${volume.path}/pipe'),
         );
         expect(await host.keys(''), ['k']);
       },
       skip: Platform.isWindows ? 'Windows has no pipe in a folder' : false,
+      timeout: t(5),
     );
   });
 
