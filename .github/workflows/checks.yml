@@ -145,9 +145,9 @@ jobs:
           - { name: "pkg: Platforms (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: platforms, timeout_minutes: 15, class: base }
           - { name: "pkg: Guards (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-guards, unread: "keep", timeout_minutes: 15, class: base }
           - { name: "pkg: Support file (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: support, unread: "keep", timeout_minutes: 10, class: base }
-          - { name: "pkg: Unit (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: base }
+          - { name: "pkg: Unit (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 36, hung: test-hung, class: base }
           - { name: "pkg: Downgrade law (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-downgrade, chrome: true, timeout_minutes: 20, class: base }
-          - { name: "pkg: Unit Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 26, hung: test-hung, class: base }
+          - { name: "pkg: Unit Dart floor (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: base }
           - { name: "pkg: Web (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, headless-display: true, timeout_minutes: 36, hung: test-hung, class: base }
           - { name: "pkg: Web Firefox (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-web, args: "BROWSER=firefox SLOWDOWN=6", firefox: true, headless-display: true, timeout_minutes: 36, hung: test-hung, class: base }
           - { name: "pkg: Web Safari (macos-arm64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=safari SLOWDOWN=6", safari: true, timeout_minutes: 36, hung: test-hung, class: base }
@@ -218,10 +218,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "pkg: Unit (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: portability }
+          - { name: "pkg: Unit (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 36, hung: test-hung, class: portability }
           - { name: "pkg: Unit (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 41, hung: test-hung, class: portability }
-          - { name: "pkg: Unit (ubuntu-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04-arm'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 26, hung: test-hung, class: portability }
-          - { name: "pkg: Unit Dart floor (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 26, hung: test-hung, class: portability }
+          - { name: "pkg: Unit (ubuntu-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04-arm'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 36, hung: test-hung, class: portability }
+          - { name: "pkg: Unit Dart floor (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: portability }
           - { name: "pkg: Unit Dart floor (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 41, hung: test-hung, class: portability }
           - { name: "pkg: Web (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, timeout_minutes: 36, hung: test-hung, class: portability }
           - { name: "pkg: Web (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, timeout_minutes: 46, hung: test-hung, class: portability }
@@ -258,9 +258,9 @@ jobs:
           - { name: "pkg: Web Safari, no-writable-files (macos-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=safari VARIANT=no-writable-files SLOWDOWN=6", safari: true, timeout_minutes: 36, hung: test-hung, class: sample }
           - { name: "pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "BROWSER=iphone-safari VARIANT=no-writable-files SLOWDOWN=12", ios-simulator: true, ios-simulator-runtime: "26.2", ios-simulator-model: "iPhone 16", timeout_minutes: 57, hung: test-hung, class: sample }
           - { name: "pkg: Unit (macos-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15-intel'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 71, hung: test-hung, class: sample }
-          - { name: "pkg: Unit Dart floor (macos-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15-intel'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 71, hung: test-hung, class: sample }
-          - { name: "pkg: Unit (windows-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-11-arm'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 41, hung: test-hung, class: sample }
-          - { name: "pkg: Unit Dart floor (windows-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-11-arm'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 41, hung: test-hung, class: sample }
+          - { name: "pkg: Unit Dart floor (macos-x64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15-intel'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 81, hung: test-hung, class: sample }
+          - { name: "pkg: Unit (windows-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-11-arm'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 46, hung: test-hung, class: sample }
+          - { name: "pkg: Unit Dart floor (windows-arm64) [sample]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-11-arm'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 51, hung: test-hung, class: sample }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
     steps:

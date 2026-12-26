@@ -175,7 +175,9 @@ checks:
     group: pkg
     title: Unit
     world: native
-    timeout_minutes: 20
+    # The slowest row that takes this limit is the Dart floor on ubuntu-x64: up to
+    # 29 minutes, setup and the row's reserve counted.
+    timeout_minutes: 30
     inner_limit_seconds: 60
     hung: test-hung
     proves:
@@ -442,6 +444,6 @@ rows:
   - { cell: phones/test-device/linux/android/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: phones/test-device/macos/iphone/arm64/pinned,  runner: macos-15 }
   - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel, timeout_minutes: 65 }
-  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel, timeout_minutes: 65 }
-  - { cell: native/test-unit/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 35 }
-  - { cell: native/test-unit/windows/arm64/floor,  runner: windows-11-arm, timeout_minutes: 35 }
+  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel, timeout_minutes: 75 }
+  - { cell: native/test-unit/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 40 }
+  - { cell: native/test-unit/windows/arm64/floor,  runner: windows-11-arm, timeout_minutes: 45 }
