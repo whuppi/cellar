@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
@@ -53,7 +54,11 @@ final class KeyLocksConformance {
   });
 
   /// A fresh stack for each check.
-  final FutureOr<KeyLocksStack> Function() create;
+  ///
+  /// Its argument is the name of the bucket the stack is built for: give it to
+  /// an encryption layer, which binds every object to it. A stack with no
+  /// encryption may ignore it.
+  final FutureOr<KeyLocksStack> Function(String bucket) create;
 
   /// How long one check may run before it fails, at a desk.
   final Duration checkBound;
@@ -72,7 +77,10 @@ final class KeyLocksConformance {
 }
 
 /// Declares every check of the key locks on [s].
-void keyLocksChecks(Suite s, FutureOr<KeyLocksStack> Function() create) {
+void keyLocksChecks(
+  Suite s,
+  FutureOr<KeyLocksStack> Function(String bucket) create,
+) {
   final expect = s.expect;
   StorageBackend? backend;
   StorageBackend? other;
@@ -83,7 +91,7 @@ void keyLocksChecks(Suite s, FutureOr<KeyLocksStack> Function() create) {
   });
 
   s.setUp(() async {
-    final stack = await create();
+    final stack = await create(conformanceBucket);
     backend = stack.backend;
     other = await stack.openSecond();
     if (backend!.capabilities.keyLocks == null) {

@@ -79,7 +79,7 @@ void runSameKeyBattery(
 
     final suite = SameKeyConformance(
       timeFactor: kitTimeFactor,
-      create: () async {
+      create: (_) async {
         final built = await create();
         return SameKeyStack(
           stack: built.backend,

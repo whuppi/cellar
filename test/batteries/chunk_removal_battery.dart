@@ -655,7 +655,7 @@ void runChunkRemovalBattery() {
     'the same-key conformance passes on a chunk stack whose object is old',
     () async {
       final report = await SameKeyConformance(
-        create: () async {
+        create: (_) async {
           final held = Completer<void>();
           final old = WalkingStore(WalkCount());
           await writeOldTwoChunks(old, 'photos/one', 0);

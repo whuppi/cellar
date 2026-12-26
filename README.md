@@ -763,16 +763,30 @@ You can store objects in a place that cellar does not know, such as a cloud stor
 import 'package:cellar/testing.dart';
 
 Future<void> main() async {
-  final report = await StorageBackendConformance(create: MyBackend.new).run();
+  final report = await StorageBackendConformance(
+    create: (_) => MyBackend(),
+  ).run();
   if (!report.passed) throw StateError(report.toString());
 }
 ```
 
 `StorageBackendConformance` takes these arguments:
 
-- `create` makes a new, empty backend for each check.
+- `create` makes a new, empty backend for each check. It receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
 - `damageObject` makes one object of your store impossible to read, for example with random bytes in place of its record. The tests then check that a damaged object stays in the listing, and that you can delete it and write it again. Without this argument, cellar does not run these checks and reports them as not applicable.
 - `checkBound` and `timeFactor` set how long one check can take.
+
+If you put cellar's encryption over your backend, give the name to the encryption layer. The layer binds each object to the name of its bucket:
+
+```dart
+create: (bucket) => EncryptedBackend(
+  inner: MyBackend(),
+  bucket: bucket,
+  encryption: encryption,
+),
+```
+
+The other test suites for a backend in `package:cellar/testing.dart` also give `create` the name of the bucket. Some of them take an object that holds your backend, such as `ConditionsStack`, in place of the backend itself.
 
 Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/).
 
