@@ -17,17 +17,6 @@ import 'pack_manifest.dart';
 /// row fails. It reads the files, not git history, so it holds on any branch.
 const _root = 'test/fixtures/compat';
 
-/// The git tree of `lib/` at [ref], or null when there is no such ref.
-String? _libTreeAt(String ref) {
-  final result = Process.runSync('git', [
-    'rev-parse',
-    '--verify',
-    '--quiet',
-    '$ref:lib',
-  ]);
-  return result.exitCode == 0 ? (result.stdout as String).trim() : null;
-}
-
 void main() {
   test('every tag folder holds a manifest whose hashes match its packs', () {
     final tags = [
@@ -63,8 +52,8 @@ void main() {
         tag: tag,
         manifest: jsonDecode(file.readAsStringSync()) as Map<String, Object?>,
         mustName: sealedFixtureTags.contains(tag),
-        tagTree: _libTreeAt('refs/tags/$tag'),
-        headTree: _libTreeAt('HEAD')!,
+        tagTree: libTreeAt('refs/tags/$tag'),
+        headTree: libTreeAt('HEAD')!,
       );
       if (problem != null) problems.add(problem);
     }

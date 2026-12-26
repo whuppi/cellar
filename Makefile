@@ -477,8 +477,9 @@ compat-web-fixtures:
 
 # Writes the committed stores of sealed objects from the code in this tree, by hand,
 # with the frozen code before the first tag that has the format. TAG names the
-# folder. A store that is there is never written again. The MANIFEST.json names the
-# git tree of lib/ that wrote them. The folders' rows in tool/formats.yaml and the
+# folder. A store that is there is skipped: until the tag exists, remove the folder
+# to write it again, after a change under lib/. The MANIFEST.json names the git tree
+# of lib/ that wrote them. The folders' rows in tool/formats.yaml and the
 # tag's name in sealedFixtureTags (tool/compat/sealed/sealed_plan.dart) are added
 # with it.
 compat-sealed-fixtures:

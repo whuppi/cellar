@@ -164,6 +164,17 @@ List<String> manifestProblems({
 /// the git tree of `lib/` whose code wrote them.
 const libTreeField = 'libTree';
 
+/// The git tree of `lib/` at [ref], or null when there is no such ref.
+String? libTreeAt(String ref) {
+  final result = Process.runSync('git', [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    '$ref:lib',
+  ]);
+  return result.exitCode == 0 ? (result.stdout as String).trim() : null;
+}
+
 /// What is wrong with the code that wrote the stores of [tag], or null.
 ///
 /// A release tag's own code writes its folder, and nothing is to be checked. The
@@ -191,8 +202,8 @@ String? libTreeProblem({
         'tree $wrote: they are not the stores of that code';
   }
   return 'lib/ is tree $headTree, and the stores of $tag were written by tree '
-      '$wrote: before the tag is made, write them again '
-      '(make compat-sealed-fixtures TAG=$tag) or put lib/ back';
+      '$wrote: before the tag is made, remove its folder and write them again '
+      '(make compat-sealed-fixtures TAG=$tag), or put lib/ back';
 }
 
 /// The manifest text of [tag], as written into its folder: the release's
