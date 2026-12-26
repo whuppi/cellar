@@ -66,8 +66,9 @@ const int _infoBatch = 32;
 /// whose information cannot be read stays with a null info, and the walk goes
 /// on. That is an error about the object and what is stored for it: a
 /// [CorruptedObjectError], [CorruptedRecordError], [InvalidHeaderError],
-/// [ChunkVerificationError], [IncompatibleStoreError] or [ReadError]. Any other
-/// error of [head] ends the call.
+/// [ChunkVerificationError], [IncompatibleStoreError],
+/// [UnsupportedEncryptionError] or [ReadError]. Any other error of [head] ends
+/// the call.
 Future<ListPage> fillInfo(
   ListPage page,
   Future<ObjectInfo?> Function(String key) head,

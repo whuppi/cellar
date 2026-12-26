@@ -17,7 +17,7 @@
 /// // Encrypt explicitly (fails if encryption not configured):
 /// backend.write(key, bytes, WriteOptions(encrypt: true));
 ///
-/// // Plain, in a bucket that takes plain objects:
+/// // Plain, in a bucket that takes unencrypted objects:
 /// backend.write(key, bytes, const WriteOptions.plaintext());
 ///
 /// // What the bucket's mode says:

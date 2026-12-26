@@ -47,8 +47,9 @@ import 'package:cellar/src/contract/write_options.dart';
 /// time inside one backend instance: each mutation lands whole and the last
 /// to commit wins, and a read that has started finishes on the object it
 /// started on, even when the key is overwritten or deleted meanwhile. The one
-/// exception is [readRange] of an encrypted object, which starts again on the
-/// new object, and throws `ReadError` when the object keeps changing. Several
+/// exception is a read in a bucket with encryption: before it hands out a byte
+/// it can start again on the new object, and it throws `ReadError` when the
+/// object keeps changing. Several
 /// instances on one store are covered where the backend says so: the
 /// filesystem backend across isolates and processes, and `IndexedDbBackend`
 /// across the tabs and workers of an origin in a secure context. A backend

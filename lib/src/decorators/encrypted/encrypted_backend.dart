@@ -31,8 +31,8 @@ import 'package:meta/meta.dart';
 /// Wraps a [StorageBackend] so that objects are sealed and opened by a
 /// [CellarEncryption], as the bucket of a name.
 ///
-/// What a write does without being told, and whether a plain object is read, is
-/// the bucket's [EncryptionMode]:
+/// What a write does without being told, and whether an unencrypted object is
+/// read, is the bucket's [EncryptionMode]:
 /// - `encrypt: true` → sealed (fails when the application has no wrapping key)
 /// - `encrypt: false` → plain, or an [ArgumentError] in a `required` bucket
 /// - `encrypt: null` → plain in an `onRequest` bucket, else sealed
@@ -180,7 +180,7 @@ final class EncryptedBackend
     plaintextMaterializer: _plaintextMaterializer,
   );
 
-  /// The name of the bucket every grant of this layer is bound to.
+  /// The name of the bucket every wrapped data key of this layer is bound to.
   @internal
   String get bucket => _bucket;
 
@@ -299,13 +299,16 @@ final class EncryptedBackend
   @override
   Stream<List<int>> readStream(String key) => _reads.readStream(key);
 
-  /// A read of a range takes several calls of the inner backend, so it is
-  /// checked: the inner head before and after must have the same etag (the same
-  /// size and modification time on a backend with no etags), or the whole read
-  /// starts over. After four attempts the read fails with a
-  /// [ReadError]. A failure that comes with equal heads (a damaged chunk, a
-  /// header that does not parse) is rethrown when a second attempt fails the
-  /// same way; with different heads it is the object changing, and is retried.
+  /// A read of a range takes several calls of the inner backend, so the object
+  /// can change between them. The read then starts over on the new object, and
+  /// fails with a [ReadError] when the object keeps changing.
+  ///
+  /// In a sealed object every chunk proves that it belongs to the record that
+  /// was read, so the record is read again only when a chunk or the end does not
+  /// open. Any other object is read between two inner heads, which must have the
+  /// same etag (the same size and modification time on a backend with no etags).
+  /// A failure that comes with equal heads (a damaged chunk, a header that does
+  /// not parse) is rethrown when a second attempt fails the same way.
   @override
   Future<Uint8List> readRange(
     String key, {

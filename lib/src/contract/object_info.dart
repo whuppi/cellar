@@ -129,7 +129,7 @@ final class ObjectInfo {
   final bool encrypted;
 
   /// What the record says about the encryption of a sealed object, or null: for
-  /// a plain object, and for an encrypted one that `EncryptorFormat` reads.
+  /// an unencrypted object, and for an encrypted one that `EncryptorFormat` reads.
   ///
   /// So in a bucket with encryption, an object with [encrypted] true and no seal
   /// still needs that setting. A bucket without encryption also shows no seal for

@@ -28,8 +28,8 @@ sealed class MaterializedObject {
   });
 
   /// Where the bytes are, on every platform: a `file:` URI for a file of this
-  /// device, or a `blob:` URL. What a player or a fetch takes. Valid until
-  /// [dispose] is called.
+  /// device, or a `blob:` URL. It is for an API that takes a URL, such as a
+  /// fetch or an image element. Valid until [dispose] is called.
   Uri get uri;
 
   /// Whether this names the object as it was when it was made, which a later
@@ -57,9 +57,6 @@ sealed class MaterializedObject {
   ///   instance gave out for one version of the object.
   /// - A URI: revokes the URL; a decrypted object's private file is deleted,
   ///   and a stored object's bytes stay.
-  ///
-  /// Not for: a player, or anything that reads ranges from a URL.
-  /// Not for: anything that can call Dart.
   Future<void> dispose() => _disposed ??= _dispose();
 }
 

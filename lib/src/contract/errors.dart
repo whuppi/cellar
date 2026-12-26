@@ -80,10 +80,12 @@ final class CorruptedObjectError extends StorageError {
 ///
 /// The bytes of the objects may still be intact. On the filesystem, an object
 /// whose metadata file cannot be parsed is answered with no content type and no
-/// metadata, and `onNotice` hears of it. The metadata of one object throws this
-/// error in one case: a cellar with no encryption reads, copies or moves it in
-/// a bucket that a cellar with encryption opened, where the object may be
-/// encrypted and nothing can say so. [cause] then says what to do.
+/// metadata, and `onNotice` hears of it. Such an object throws this error where
+/// it may be encrypted and nothing can say so: in a bucket with encryption, from
+/// a head, a read, a copy and a move; and in a bucket that this cellar does not
+/// encrypt and that a cellar with encryption opened, from a read, a copy, a
+/// move and a metadata change. An object that an `EncryptorFormat` reads is known
+/// by its header, and is read. [cause] then says what to do.
 final class CorruptedRecordError extends StorageError {
   /// [key] names the record that failed to parse: the format mark, the volume,
   /// or the object.
@@ -182,12 +184,12 @@ enum UnsupportedEncryptionReason {
   encryptorNotGiven,
 }
 
-/// A plain object stands where the bucket holds only encrypted ones.
+/// An unencrypted object stands where the bucket holds only encrypted ones.
 ///
 /// The object was put there from outside cellar, or was written before the
 /// bucket required encryption. Nothing of it is handed out.
 final class UnencryptedObjectError extends StorageError {
-  /// [key] is the plain object.
+  /// [key] is the unencrypted object.
   const UnencryptedObjectError(String key)
     : super(
         'A plain object in a bucket that holds only encrypted ones',
