@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
 import 'package:cellar/src/contract/capabilities/durable_point.dart';
+import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/store_clearer.dart';
@@ -99,8 +100,9 @@ final class EncryptedBackend
   /// `capabilities.materializer` decrypts an object into a file that
   /// [plaintextStore] makes. Give one that no backup takes: a
   /// `FileSystemBackend` in a cache folder, with `excludeFromBackup: true`.
-  /// Without one, `inner` makes the file, in the bucket's own folder. After a
-  /// crash the file stays until the store it is in is opened again.
+  /// Without one, `inner` makes the file, in the bucket's own folder. A file
+  /// that a crash left goes at the first operation of the next backend over the
+  /// same stores, or at a sweep of `capabilities.leftovers`.
   ///
   /// Throws [ArgumentError] for a `mode` of [EncryptionMode.none], and for a
   /// [plaintextStore] whose `capabilities.materializer` is null: a decrypted
@@ -243,8 +245,16 @@ final class EncryptedBackend
         : _EncryptedMaterializer(this),
     // The bytes live where the inner backend puts them.
     persistence: _inner.capabilities.persistence,
-    // The leftovers are the inner backend's.
-    leftovers: _inner.capabilities.leftovers,
+    // The leftovers are the inner backend's, and the decrypted files a crash
+    // left in the plaintext store.
+    leftovers: switch ((
+      _inner.capabilities.leftovers,
+      _plaintextStore?.capabilities.leftovers,
+    )) {
+      (final inner, null) => inner,
+      (null, final plaintext) => plaintext,
+      (final inner?, final plaintext?) => _BothSweepers(inner, plaintext),
+    },
     // The age stamp is the inner record's: this layer changes neither the
     // key nor the etag of the object it describes.
     ageStamps: _inner.capabilities.ageStamps,
@@ -394,6 +404,25 @@ final class EncryptedBackend
     markDisposed();
     _files.shared.clear();
     _sealed.dispose();
+  }
+}
+
+/// Sweeps the inner store and the plaintext store.
+final class _BothSweepers implements LeftoverSweeper {
+  _BothSweepers(this._inner, this._plaintext);
+
+  final LeftoverSweeper _inner;
+  final LeftoverSweeper _plaintext;
+
+  /// A failure of the inner store does not keep the decrypted files: they are
+  /// swept too before it is thrown.
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async {
+    try {
+      await _inner.sweep(deletionNow: deletionNow);
+    } finally {
+      await _plaintext.sweep(deletionNow: deletionNow);
+    }
   }
 }
 

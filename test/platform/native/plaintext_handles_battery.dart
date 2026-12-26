@@ -110,6 +110,33 @@ final class _RefusesDeleteOnce extends ForwardingBackend {
   }
 }
 
+/// A plaintext store whose sweep fails.
+final class _RefusesSweep extends ForwardingBackend implements LeftoverSweeper {
+  _RefusesSweep(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
+    otherWriters: null,
+    verifier: null,
+    materializer: inner.capabilities.materializer,
+    persistence: null,
+    leftovers: this,
+    ageStamps: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
+
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async =>
+      throw const WriteError('', cause: 'injected');
+}
+
 /// A plaintext store whose first fill of a handle fails, and counts fills.
 final class _FailOnceStore extends ForwardingBackend
     implements ObjectMaterializer {
@@ -247,6 +274,97 @@ void registerPlaintextHandlesTests() {
           await killed.fileExists(shared.path),
           isFalse,
           reason: 'the owner is dead, so its shared handle goes',
+        );
+      });
+
+      test(
+        "a dead instance's plaintext is gone once the first call of the next "
+        'one has returned, with no materialize',
+        () async {
+          final disk = VolatileFileSystem()..refuseHardLinks = true;
+          final a = _Instance(disk);
+          await a.layer.write('k', _text('plain bytes'));
+          final left = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
+          final killed = disk.afterKill();
+          expect(await killed.fileExists(left.path), isTrue);
+
+          final b = _Instance(killed);
+          await b.layer.head('k');
+
+          expect(await _handleFiles(killed), isEmpty);
+          expect(await _ownerFiles(killed), isEmpty);
+        },
+      );
+
+      test(
+        "the layer's own sweep removes the plaintext of an instance that "
+        'died after this one opened, and leaves that of a live one',
+        () async {
+          final disk = VolatileFileSystem()..refuseHardLinks = true;
+          final live = _Instance(disk);
+          await live.layer.write('k', _text('plain bytes'));
+          final held = fileOf(
+            await live.layer.capabilities.materializer!.materialize('k'),
+          );
+          final b = _Instance(disk);
+          await b.layer.head('k');
+          expect(
+            await disk.fileExists(held.path),
+            isTrue,
+            reason: 'the opening of another instance leaves a held file',
+          );
+
+          // What a process that died meanwhile leaves: its owner file with no
+          // lock on it, and its handle.
+          const dead = '00112233445566ff';
+          const root = '/plain/${keys.reservedFolderName}';
+          await disk.writeFile('$root/owners/$dead', Uint8List(0));
+          await disk.createFolder('$root/handles/$dead');
+          await disk.createFolder('$root/handles/$dead/0');
+          await disk.writeFile('$root/handles/$dead/0/k', _text('plain bytes'));
+
+          await b.layer.capabilities.leftovers!.sweep();
+
+          expect(await _handleFiles(disk), [held.path]);
+          expect(await disk.fileExists('$root/owners/$dead'), isFalse);
+          await held.dispose();
+        },
+      );
+
+      test('an opening and a sweep make no plaintext store', () async {
+        final disk = VolatileFileSystem();
+        final a = _Instance(disk);
+        await a.layer.write('k', _text('plain bytes'));
+        final before = disk.mutations;
+
+        final b = _Instance(disk);
+        await b.layer.head('k');
+        await b.layer.capabilities.leftovers!.sweep();
+
+        expect(disk.mutations, before);
+        expect(await disk.folderExists('/plain'), isFalse);
+      });
+
+      test('a plaintext store that cannot be swept fails no read, and the '
+          "layer's sweep names its error", () async {
+        final disk = VolatileFileSystem();
+        final a = _Instance(disk);
+        await a.layer.write('k', _text('plain bytes'));
+        final b = _Instance(disk);
+        final layer = encryptedOver(
+          b.inner,
+          encryption: testEncryption(),
+          plaintextStore: _RefusesSweep(b.plain),
+        );
+
+        expect(await layer.read('k'), _text('plain bytes'));
+        await expectLater(
+          layer.capabilities.leftovers!.sweep(),
+          throwsA(
+            isA<WriteError>().having((e) => e.cause, 'cause', 'injected'),
+          ),
         );
       });
 
