@@ -28,13 +28,13 @@
 /// - [VolumeOpfsDirectory] — a folder of the origin private file system,
 ///   by path. An engine running in a worker opens files in it.
 ///
-/// A consumer switches on the sealed type exactly once, at the place that
+/// A consumer switches on the type exactly once, at the place that
 /// opens the engine. Application code above that point holds a [Volume] and
 /// names no platform.
 ///
-/// A minor version may add a subtype for a new kind of store. Name the forms
-/// your engine can open, and refuse any other one.
-sealed class Volume {
+/// A minor version may add a subtype for a new kind of store, so a `switch` has
+/// a last branch: name the forms your engine can open, and refuse any other one.
+abstract final class Volume {
   const Volume({required this.key});
 
   /// The key this volume lives under, scope-relative: the string the caller

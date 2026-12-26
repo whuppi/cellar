@@ -8,13 +8,14 @@ import 'package:cellar/src/contract/errors.dart';
 /// backend call returned, so a listener that re-reads the key sees the new
 /// bytes.
 ///
-/// A minor version may add a subtype: let a switch take one it does not name. A
+/// A minor version may add a subtype: a `switch` has a last branch for one it
+/// does not name. A
 /// listener that asks only whether a key changed uses [touches].
 ///
 /// Keys and prefixes are spelled the way the caller spelled them, before
 /// `Cellar.keyPrefix` is applied. [bucket] is the resolved bucket name —
 /// the `bucket:` argument, or `Cellar.defaultBucket` when it was omitted.
-sealed class CellarChange {
+abstract final class CellarChange {
   /// Announce a change in [bucket], the resolved bucket name.
   const CellarChange(this.bucket);
 

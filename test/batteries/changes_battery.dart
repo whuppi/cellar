@@ -72,6 +72,7 @@ class _Recorder {
       out.add(switch (e) {
         KeyChanged(:final bucket, :final key) => '$bucket $key',
         PrefixChanged(:final bucket, :final prefix) => '$bucket $prefix*',
+        _ => fail('an event of no known kind: $e'),
       });
     }
     return out;
@@ -134,6 +135,7 @@ void _emissions() {
         heard.add(switch (change) {
           KeyChanged(:final key) => 'key:$key',
           PrefixChanged(:final prefix) => 'prefix:$prefix',
+          _ => fail('an event of no known kind: $change'),
         });
       });
       await cellar.write('a', Uint8List.fromList([1]));

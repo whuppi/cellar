@@ -339,7 +339,7 @@ never used for another.
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/contract/object_info.dart`). |
 | filesystem | The files and folders the operating system keeps, and one of them where its rules matter: whether it has file locks, whether a rename stays inside it, what a flush asks of it. A network share is a filesystem. One word, never "file system". |
 | disk | The hardware under a filesystem: where a flush makes data arrive, the cache it keeps, the room it has. Never "drive", except in a vendor's own words. |
-| volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Sealed type `Volume` (`lib/src/contract/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
+| volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Type `Volume` (`lib/src/contract/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
 | incarnation | The identity a volume gets when it is made: a random id in the folder name on native and in the database name on web. A delete removes it, and a later `create` makes a new one. |
 | capability | Something a backend may lack, offered as a field of `BackendCapabilities` (`lib/src/contract/backend_capabilities.dart`): the object to call, or null (`volumes`, `mover`, `storedBytes`, `otherWriters`, `verifier`, `materializer`, `persistence`, `leftovers`, `ageStamps`, `clearer`, `keyLocks`, `storeAccess`; `conditions` and `encryption` are bools). Read from `StorageBackend.capabilities`, never found by a type test. A call that needs a missing one throws `CapabilityMissingError`. |
 | persistence | Whether the system may delete a bucket's bytes on its own, as the enum `StoragePersistence` (`lib/src/contract/capabilities/storage_persistence.dart`): `persistent` (only the user or the application deletes them), `bestEffort` (the system may delete them to free space) or `unknown` (cellar cannot tell). Asked with `Cellar.persistence`, requested with `Cellar.requestPersistence`. |
@@ -3391,7 +3391,8 @@ No object operation, listing, count, lifecycle pass, stored-bytes report or
 commit count reaches a volume, and a volume and an object may have the same
 key: they are two spaces.
 
-`Volume` is sealed and has three forms. `VolumeDirectory`
+`Volume` has three forms today, and is not sealed, so that a minor can add
+one. `VolumeDirectory`
 carries the absolute path of a folder the engine names its own files in.
 `VolumeIndexedDb` carries the name of an IndexedDB database cellar owns for
 the key, which an engine with an IndexedDB-backed virtual filesystem opens.

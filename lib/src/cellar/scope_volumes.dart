@@ -60,6 +60,9 @@ extension ScopeVolumes on StorageScope {
         key: key,
         path: path,
       ),
+      _ => throw StateError(
+        'a ${volume.runtimeType} cannot be given the key of its scope',
+      ),
     };
   }
 
