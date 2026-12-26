@@ -27,7 +27,7 @@ VERBOSE := $(if $(CI),--verbose,)
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-sealed-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
-        ask-mutation migration-before migration-after migration-cases clean
+        ask-mutation bench-seal migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -613,6 +613,23 @@ test-hung:
 #                     commit; it runs before a release.
 ask-mutation:
 	@$(DART) run tool/ask_mutation.dart
+
+# make bench-seal     Prints how fast the seal format's streams run, in MB/s, on
+#                     the VM and in Chrome from JavaScript and from WebAssembly,
+#                     each a release build. It asserts nothing. CIPHERS is the
+#                     folder of the cellar_ciphers package, which has the cipher
+#                     and the program that runs a build in headless Chrome;
+#                     CHROME_EXECUTABLE is the browser.
+CIPHERS ?= ../cellar_ciphers
+bench-seal:
+	@test -f "$(CIPHERS)/pubspec.yaml" || { echo "bench-seal: no cellar_ciphers in $(CIPHERS); pass CIPHERS=<its folder>"; exit 1; }
+	@CIPHERS_AT="$$(cd "$(CIPHERS)" && pwd)"; cd tool/bench/seal_stream && \
+	printf 'dependency_overrides:\n  cellar:\n    path: ../../..\n  cellar_ciphers:\n    path: %s\n' "$$CIPHERS_AT" > pubspec_overrides.yaml && \
+	$(DART) pub get > /dev/null && \
+	$(DART) build cli -t bin/seal_stream.dart -o .dart_tool/bench > /dev/null && \
+	echo "=== the VM, ahead of time ===" && .dart_tool/bench/bundle/bin/seal_stream && \
+	echo "=== Chrome, JavaScript ===" && $(DART) run "$$CIPHERS_AT/benchmark/run_in_chrome.dart" bin/seal_stream.dart js -O4 && \
+	echo "=== Chrome, WebAssembly ===" && $(DART) run "$$CIPHERS_AT/benchmark/run_in_chrome.dart" bin/seal_stream.dart wasm -O2
 
 # ═══════════════════════════════════════════════════════════════════
 # § 4 — Clean

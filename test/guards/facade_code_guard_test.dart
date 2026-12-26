@@ -62,8 +62,10 @@ const _notFunction = [
 ];
 
 /// The switches of the foundation, each a seam of its own with one file per
-/// platform: the turn of the event loop, and the elapsed-time reading.
+/// platform: the buffer a chunk is gathered in, the turn of the event loop, and
+/// the elapsed-time reading.
 const _foundationSeams = [
+  'lib/src/foundation/chunk_buffer/',
   'lib/src/foundation/event_loop/',
   'lib/src/foundation/monotonic/',
 ];

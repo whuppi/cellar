@@ -48,6 +48,7 @@ import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/header_read_battery.dart';
 import '../batteries/locked_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
+import '../batteries/chunk_buffer_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
@@ -190,6 +191,7 @@ void registerNativeBatteries() {
   runFakeTimeBattery();
   runCoreBattery();
   runCallbacksBattery();
+  runChunkBufferBattery();
   runEventLoopBattery();
   runRethrowBattery();
   runWholeNumberBattery();
