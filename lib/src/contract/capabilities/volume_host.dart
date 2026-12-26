@@ -65,8 +65,8 @@ abstract interface class VolumeHost {
   /// prefix), sorted.
   Future<List<String>> keys(String prefix);
 
-  /// The bytes the volume at [key] holds now; 0 for a key with none.
-  Future<int> size(String key);
+  /// The bytes the volume at [key] holds now; null for a key with none.
+  Future<int?> size(String key);
 
   /// Deletes the volume at [key]; a key with none is not an error. Throws
   /// `VolumeInUseError` when the substrate cannot remove it from under an open

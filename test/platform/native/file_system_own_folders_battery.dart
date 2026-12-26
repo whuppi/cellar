@@ -259,7 +259,7 @@ void _registerOddThings() {
           await call('write', () => cellar.write('a/b', Uint8List(3)));
           await call('a second write', () => cellar.write('c', Uint8List(3)));
           await call('create', () => cellar.volumes.create('k'));
-          await call('list', () => cellar.volumes.list());
+          await call('list', () => cellar.volumes.listKeys(''));
           await call('delete', () => cellar.volumes.delete('k'));
           await call('runLifecycle', cellar.runLifecycle);
           await call('deletePrefix', () => cellar.deletePrefix('a/'));

@@ -875,20 +875,26 @@ void runVolumesBattery() {
             cellar.moveBucket(fromBucket: 'main', toBucket: 'other'),
             throwsA(isA<CapabilityMissingError>()),
           );
-          expect(await cellar.volumes.list(), ['p/a', 'p/b']);
-          expect(await cellar.volumes.list(bucket: 'other'), isEmpty);
+          expect(await cellar.volumes.listKeys(''), ['p/a', 'p/b']);
+          expect(await cellar.volumes.listKeys('', bucket: 'other'), isEmpty);
           return;
         }
 
         await cellar.moveBucket(fromBucket: 'main', toBucket: 'other');
-        expect(await cellar.volumes.list(bucket: 'other'), ['p/a', 'p/b']);
-        expect(await cellar.volumes.list(), isEmpty);
+        expect(await cellar.volumes.listKeys('', bucket: 'other'), [
+          'p/a',
+          'p/b',
+        ]);
+        expect(await cellar.volumes.listKeys(''), isEmpty);
 
         await cellar.deletePrefix('p/', bucket: 'other');
-        expect(await cellar.volumes.list(bucket: 'other'), ['p/a', 'p/b']);
+        expect(await cellar.volumes.listKeys('', bucket: 'other'), [
+          'p/a',
+          'p/b',
+        ]);
 
         await cellar.clearBucket('other');
-        expect(await cellar.volumes.list(bucket: 'other'), isEmpty);
+        expect(await cellar.volumes.listKeys('', bucket: 'other'), isEmpty);
       }, timeout: t(20));
 
       test('law 9: with getDirectory hidden a folder create throws '
@@ -1006,14 +1012,17 @@ void runVolumesBattery() {
         final volume = await cellar.volumes.create('db/a', bucket: 'thumbs');
 
         expect(volume, isA<VolumeIndexedDb>());
-        expect(await cellar.volumes.list(bucket: 'thumbs'), ['db/a']);
+        expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), ['db/a']);
         await cellar.volumes.copy(
           'db/a',
           'db/b',
           bucket: 'thumbs',
           toBucket: 'thumbs',
         );
-        expect(await cellar.volumes.list(bucket: 'thumbs'), ['db/a', 'db/b']);
+        expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), [
+          'db/a',
+          'db/b',
+        ]);
       });
     });
 
@@ -1054,9 +1063,9 @@ void runVolumesBattery() {
         expect(await volumes.keys('zz'), isEmpty);
       });
 
-      test('size is 0 for a key with none and for a database the engine has '
-          'not created, and counts what the engine wrote', () async {
-        expect(await volumes.size('none'), 0);
+      test('size is null for a key with none and 0 for a database the engine '
+          'has not created, and counts what the engine wrote', () async {
+        expect(await volumes.size('none'), isNull);
         final volume = await volumes.create('db/a') as VolumeIndexedDb;
         expect(await volumes.size('db/a'), 0);
         await engineOpens(volume.databaseName, bytes: 25);
@@ -1249,7 +1258,7 @@ void runVolumesBattery() {
           await volumes
               .size('db/blocked')
               .boundedStep(_bound, 'the deleted key answers'),
-          0,
+          isNull,
         );
         expect(
           await volumes
@@ -1779,7 +1788,7 @@ final class _OtherHost implements VolumeHost {
   Future<List<String>> keys(String prefix) async => const [];
 
   @override
-  Future<int> size(String key) async => 0;
+  Future<int?> size(String key) async => null;
 
   @override
   Future<void> delete(String key) async {}

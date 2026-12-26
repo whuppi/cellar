@@ -94,7 +94,7 @@ void registerFileSystemVolumeBulkTests() {
           await cellar.deletePrefix('p/');
 
           expect(await cellar.listKeys(''), ['q/o2']);
-          expect(await cellar.volumes.list(), _volumeKeys);
+          expect(await cellar.volumes.listKeys(''), _volumeKeys);
         });
 
         test('deletePrefix(\'\') deletes every object and leaves every volume '
@@ -104,7 +104,7 @@ void registerFileSystemVolumeBulkTests() {
           await cellar.deletePrefix('');
 
           expect(await cellar.listKeys(''), isEmpty);
-          expect(await cellar.volumes.list(), _volumeKeys);
+          expect(await cellar.volumes.listKeys(''), _volumeKeys);
           final volume = await cellar.volumes.create('p/a') as VolumeDirectory;
           expect(await disk.readFile('${volume.path}/f'), _bytes(3));
         });
@@ -120,7 +120,7 @@ void registerFileSystemVolumeBulkTests() {
 
             expect(error.keys, ['${scoped}p/b']);
             expect(await cellar.listKeys(''), isEmpty);
-            expect(await cellar.volumes.list(), ['p/b']);
+            expect(await cellar.volumes.listKeys(''), ['p/b']);
           },
         );
 
@@ -142,12 +142,12 @@ void registerFileSystemVolumeBulkTests() {
             );
 
             expect(await reopened.listKeys(''), isEmpty);
-            expect(await reopened.volumes.list(), isEmpty);
+            expect(await reopened.volumes.listKeys(''), isEmpty);
             expect(await other.listKeys(''), ['p/o1', 'q/o2']);
-            expect(await other.volumes.list(), _volumeKeys);
+            expect(await other.volumes.listKeys(''), _volumeKeys);
             expect(await other.read('p/o1'), _bytes(4));
             expect(await whole.read('top'), _bytes(4));
-            expect(await whole.volumes.list(), contains('users'));
+            expect(await whole.volumes.listKeys(''), contains('users'));
             expect(await disk.fileExists('/one/.cellar/stranger'), isTrue);
           });
         }
@@ -194,8 +194,14 @@ void registerFileSystemVolumeBulkTests() {
           expect(seen, containsAll(['p/o1', 'q/o2', ..._volumeKeys]));
           expect(await cellar.listKeys('', bucket: 'one'), ['q/o2']);
           expect(await cellar.listKeys('', bucket: 'two'), ['p/o1']);
-          expect(await cellar.volumes.list(bucket: 'one'), ['p/b', 'q/v']);
-          expect(await cellar.volumes.list(bucket: 'two'), ['p/a', 'p/c']);
+          expect(await cellar.volumes.listKeys('', bucket: 'one'), [
+            'p/b',
+            'q/v',
+          ]);
+          expect(await cellar.volumes.listKeys('', bucket: 'two'), [
+            'p/a',
+            'p/c',
+          ]);
           final moved = await cellar.volumes.create('p/a', bucket: 'two');
           expect(
             await disk.readFile('${(moved as VolumeDirectory).path}/f'),
@@ -220,12 +226,12 @@ void registerFileSystemVolumeBulkTests() {
 
           expect(error.keys, ['p/b']);
           expect(await cellar.listKeys('', bucket: 'two'), ['copy/o1']);
-          expect(await cellar.volumes.list(bucket: 'two'), [
+          expect(await cellar.volumes.listKeys('', bucket: 'two'), [
             'copy/a',
             'copy/c',
           ]);
           expect(
-            await cellar.volumes.list(bucket: 'one'),
+            await cellar.volumes.listKeys('', bucket: 'one'),
             _volumeKeys,
             reason: 'the source keeps every volume',
           );

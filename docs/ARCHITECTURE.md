@@ -3406,8 +3406,8 @@ A consumer switches on the type exactly once, where it opens the engine;
 everything above that holds a `Volume` and names no platform.
 
 `VolumeHost` is the capability: `create` (makes the volume at a key when there
-is none, does nothing when it exists), `keys` (by raw prefix, sorted), `size`,
-`delete`, `copyTo` and `moveTo`. It is deliberately NOT part of `StorageBackend`
+is none, does nothing when it exists), `keys` (by raw prefix, sorted), `size`
+(null for a key with none), `delete`, `copyTo` and `moveTo`. It is deliberately NOT part of `StorageBackend`
 — a remote object store cannot host a space an engine holds open, and the
 `StorageBackend` contract is what every backend can honor. A caller finds the
 host by reading `backend.capabilities.volumes`: the host, or null.
@@ -3450,8 +3450,8 @@ etags do not. An app that needs the contents encrypted asks the engine to
 encrypt them.
 
 **The doors and the bulk operations.** `Cellar.volumes` and
-`StorageScope.volumes` answer one small object, `Volumes`, with `create`, `list`,
-`size`, `delete`, `copy` and `move`; on a `Cellar` each takes `bucket:` (and
+`StorageScope.volumes` answer one small object, `Volumes`, with `create`,
+`listKeys`, `size`, `delete`, `copy` and `move`; on a `Cellar` each takes `bucket:` (and
 `copy` and `move` `toBucket:`), and on a scope those are null. `copy` and
 `move` of one key are volume operations and do not look at objects, and the
 object `copy` and `move` do not look at volumes. `deletePrefix`, the empty

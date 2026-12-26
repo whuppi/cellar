@@ -357,7 +357,7 @@ rows:
   - row: V1
     need: a place an engine opens and rewrites
     shapes: [S7]
-    members: [Cellar.volumes, Volumes, Volumes.create, Volumes.forms, Volumes.list, Volumes.size, Volumes.delete, Volumes.copy, Volumes.move, Volume, Volume.key, VolumeDirectory, VolumeDirectory.path, VolumeIndexedDb, VolumeIndexedDb.databaseName, VolumeOpfsDirectory, VolumeOpfsDirectory.path, VolumeOpfsDirectory.segments, VolumeForm, VolumeForm.directory, VolumeForm.indexedDb]
+    members: [Cellar.volumes, Volumes, Volumes.create, Volumes.forms, Volumes.listKeys, Volumes.size, Volumes.delete, Volumes.copy, Volumes.move, Volume, Volume.key, VolumeDirectory, VolumeDirectory.path, VolumeIndexedDb, VolumeIndexedDb.databaseName, VolumeOpfsDirectory, VolumeOpfsDirectory.path, VolumeOpfsDirectory.segments, VolumeForm, VolumeForm.directory, VolumeForm.indexedDb]
     call: "volumes.create(key, {bucket, form}), forms, list, size, delete, copy, move -> Volume"
     promise: a space with a key and a lifetime, in the form the store can host; cellar never reads what the engine keeps in it
 

@@ -70,7 +70,7 @@ SuiteKey	void dispose();
 VolumeHost	Future<List<String>> keys(String prefix);
 VolumeHost	Future<Set<VolumeForm>> forms();
 VolumeHost	Future<Volume> create(String key, {VolumeForm? form});
-VolumeHost	Future<int> size(String key);
+VolumeHost	Future<int?> size(String key);
 VolumeHost	Future<void> copyTo(String key, VolumeHost dest, String destKey);
 VolumeHost	Future<void> delete(String key);
 VolumeHost	Future<void> moveTo(String key, VolumeHost dest, String destKey);

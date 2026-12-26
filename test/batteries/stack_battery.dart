@@ -238,7 +238,7 @@ void _volumeClaims() {
           final scope = StorageScope(entry.value());
           final calls = <String, Future<Object?> Function()>{
             'create': () => scope.volumes.create('db'),
-            'list': () => scope.volumes.list(),
+            'list': () => scope.volumes.listKeys(''),
             'size': () => scope.volumes.size('db'),
             'delete': () => scope.volumes.delete('db'),
             'copy': () => scope.volumes.copy('db', 'db2'),

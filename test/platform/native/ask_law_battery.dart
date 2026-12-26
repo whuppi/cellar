@@ -732,34 +732,24 @@ void _registerVolumeParameterAsks() {
     (value) => _inBase((base) async {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('v', bucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
   );
 
   _askNative(
-    'ask: Volumes.list.bucket',
+    'ask: Volumes.listKeys.bucket',
     <Object?>['a', 'b'],
     (value) => _inBase((base) async {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('x', bucket: 'a');
       await volumes.create('y', bucket: 'b');
-      final listed = (await volumes.list(bucket: value! as String)).join(',');
-      await cellar.dispose();
-      return AskSeen(listed);
-    }),
-  );
-
-  _askNative(
-    'ask: Volumes.list.prefix',
-    <Object?>['x', ''],
-    (value) => _inBase((base) async {
-      final (cellar, volumes) = await volumeCellar(base);
-      await volumes.create('x/1', bucket: 'a');
-      await volumes.create('y/2', bucket: 'a');
-      final listed = (await volumes.list(prefix: value! as String)).join(',');
+      final listed = (await volumes.listKeys(
+        '',
+        bucket: value! as String,
+      )).join(',');
       await cellar.dispose();
       return AskSeen(listed);
     }),
@@ -790,8 +780,8 @@ void _registerVolumeParameterAsks() {
       await volumes.create('v', bucket: 'a');
       await volumes.create('v', bucket: 'b');
       await volumes.delete('v', bucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
@@ -823,8 +813,8 @@ void _registerVolumeParameterAsks() {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('src', bucket: 'a');
       await volumes.copy('src', 'dst', bucket: 'a', toBucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
@@ -843,7 +833,7 @@ void _registerVolumeParameterAsks() {
       } on ObjectNotFoundError {
         outcome = 'missing';
       }
-      final a = (await volumes.list(bucket: 'a')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
       await cellar.dispose();
       return AskSeen('$a:$outcome');
     }),
@@ -856,8 +846,8 @@ void _registerVolumeParameterAsks() {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('src', bucket: 'a');
       await volumes.move('src', 'dst', bucket: 'a', toBucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),

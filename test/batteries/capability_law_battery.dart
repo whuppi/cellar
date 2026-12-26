@@ -100,9 +100,9 @@ void runCapabilityLaw(
       if (offers.contains('volumes')) {
         final volume = await scope.volumes.create('v');
         expect(volume.key, 'v');
-        expect(await scope.volumes.list(), ['v']);
+        expect(await scope.volumes.listKeys(''), ['v']);
         await scope.volumes.delete('v');
-        expect(await scope.volumes.list(), isEmpty);
+        expect(await scope.volumes.listKeys(''), isEmpty);
         return;
       }
       final before = await seen();
