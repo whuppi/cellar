@@ -65,7 +65,8 @@ final class NameConflicts {
   ///
   /// An answer that has other meanings too counts only with the folder missing.
   /// One that says a name was absent counts with the folder there as well:
-  /// another call can have made it again since.
+  /// another call can have made it again since, and Linux refuses names in a
+  /// removed folder a moment before it drops the folder's own (`vfs_rmdir`).
   Future<void> refuseTaken(
     String path,
     FileSystemException error,

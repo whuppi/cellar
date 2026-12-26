@@ -1138,12 +1138,17 @@ moment earlier or later.
   |---|---|---|---|
   | macOS | `ENOENT` | macOS 27.3, APFS | [open(2)](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/open.2): "A component of the path name that must exist does not exist" |
   | macOS | `EINVAL` | macOS 27.3, APFS | nowhere: `open(2)`, `mkdir(2)` and `rename(2)` give it other causes or none |
-  | iOS | both | no, inferred from macOS | as macOS |
-  | Linux | `ENOENT` | 6.8 in a container, overlay; not on ext4 | [open(2)](https://man7.org/linux/man-pages/man2/open.2.html): "A directory component in path does not exist" |
-  | Android | `ENOENT` | no, inferred from Linux | as Linux |
+  | iOS | both | iOS 27.2 on the simulator, whose file calls the Mac's kernel serves; not on a device | as macOS |
+  | Linux | `ENOENT` | 6.8 in a container, overlay | [open(2)](https://man7.org/linux/man-pages/man2/open.2.html): "A directory component in path does not exist" |
+  | Android | `ENOENT` | API 35 on the emulator (kernel 6.6), ext4; not on f2fs, not on a device | as Linux |
   | Windows | 3 | Windows 11, NTFS | no page for this case |
   | Windows | 2 | no, taken with 3 as the other "not found" | [DeleteFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew): a file that does not exist |
   | Windows | 5 | Windows 11, NTFS | [CreateFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew), of a file that is pending deletion |
+
+  "Not found" also counts with the folder there: another call can have made it
+  again, and Linux marks a folder dead before it drops its name
+  ([vfs_rmdir](https://github.com/torvalds/linux/blob/v6.6/fs/namei.c#L4181-L4219)),
+  so a look in between still sees it.
 
   Windows has a third state between there and gone. A folder deleted without
   POSIX semantics keeps its name until the last handle of another program is
