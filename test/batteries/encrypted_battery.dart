@@ -330,9 +330,16 @@ final class _ReplacesOnFirstRange extends ForwardingBackend {
   }
 }
 
-/// A store whose streamed reads fail.
-final class _FailsReadStream extends ForwardingBackend {
-  _FailsReadStream(super.inner);
+/// A store whose ranged and streamed reads of a body fail.
+final class _FailsBodyReads extends ForwardingBackend {
+  _FailsBodyReads(super.inner);
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async => throw ReadError(key, cause: 'injected');
 
   @override
   Stream<List<int>> readStream(String key) =>
@@ -721,8 +728,8 @@ void runEncryptedBattery() {
           ('p', 'read', ['head', 'read', 'head']),
           ('p', 'readStream', ['head', 'readStream', 'head']),
           ('p', 'readRange', ['head', 'readRange', 'head']),
-          ('e', 'read', ['head', 'readStream']),
-          ('e', 'readStream', ['head', 'readStream']),
+          ('e', 'read', ['head', 'readRange']),
+          ('e', 'readStream', ['head', 'readRange']),
           ('e', 'readRange', ['head', 'readRange']),
         ]) {
           counting.reads.clear();
@@ -2006,8 +2013,9 @@ void runEncryptedBattery() {
     for (final kind in ['an encrypted object', 'an object of 1.0.0']) {
       test('a streamed read of $kind over a store that fills one buffer again '
           'returns the bytes', () async {
+        // More than one chunk, so that the store's stream is what is read.
         final data = Uint8List.fromList([
-          for (var i = 0; i < 1000; i++) (i * 7 + i ~/ 256) & 0xFF,
+          for (var i = 0; i < 9000; i++) (i * 7 + i ~/ 256) & 0xFF,
         ]);
         final inner = InMemoryBackend();
         if (kind == 'an object of 1.0.0') await _plant(inner, 'k', data);
@@ -2130,11 +2138,12 @@ void runEncryptedBattery() {
         final failed = throwsA(
           isA<ReadError>().having((e) => e.key, 'key', 'dir/a'),
         );
-        // An encrypted object is read as a stream, a plain one whole.
-        await expectLater(
-          encryptedOver(_FailsReadStream(faulty)).read('dir/a'),
-          failed,
-        );
+        // An encrypted object of one chunk is read as a range, a longer one as
+        // a stream, and a plain one whole.
+        final failing = encryptedOver(_FailsBodyReads(faulty));
+        await expectLater(failing.read('dir/a'), failed);
+        await over.write('dir/a', seqBytes(9000));
+        await expectLater(failing.read('dir/a'), failed);
         await over.write(
           'dir/a',
           Uint8List.fromList([1, 2, 3]),
@@ -2968,6 +2977,12 @@ void runEncryptedBattery() {
         await small.writeStream('k', Stream<List<int>>.value(plain));
         counting.reads.clear();
         expect(await small.read('k'), plain);
+        expect(counting.reads, ['head', 'readRange']);
+        // More than one chunk is read as a stream.
+        final long = seqBytes(3 * 4096);
+        await small.writeStream('k', Stream<List<int>>.value(long));
+        counting.reads.clear();
+        expect(await small.read('k'), long);
         expect(counting.reads, ['head', 'readStream']);
       });
 
