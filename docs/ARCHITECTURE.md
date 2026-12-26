@@ -2303,6 +2303,13 @@ The fixtures are under `test/fixtures/compat/<tag>/<stack>/`, one folder for eac
 stack a release tag's own code wrote, and the tag's code writes them, with the one
 exception of F10.
 
+`test/fixtures/cut_1_0_0/` lies outside that folder. It holds stores that real
+1.0.0 left cut, moved or half written, and one, `later`, that today's code made and
+1.0.0 then wrote an encrypted object into. They show how what 1.0.0 leaves is read
+and stand for no release, so no guard freezes them: `later` may be made again when
+today's code writes another record. The object that 1.0.0 wrote there stays as
+1.0.0's.
+
 `IncompatibleStoreError` is only for a store **newer** than this build: a
 format number above the one this code knows (a format mark, the IndexedDB
 database version or a reserved format row, or a record whose `v` is above it).
@@ -2430,7 +2437,7 @@ law for every converter.
 | F7 | A store carries a version number, its minor and `writer`, the lowest minor that may write, in one map. A build never lowers a mark's `minor`, a clear included; `writer` and `reader` may go down. | each mark is a JSON map: this build writes `v`, `born` and `minor`, and reads, obeys and carries `writer` and `reader`, which it never writes (`lib/src/format/mark_law.dart`), each stack's mark named by its spec file under `lib/src/format/specs/`: the filesystem format mark, the IndexedDB reserved `format` row, the encryption state mark, the part-store mark; the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
 | F8 | Derived data is dropped, never migrated. A hint of a newer version is left alone and not used. | the G8 state-record law; a hint or leftover of another version is discarded |
 | F9 | A new layout needs a written reason why F1 to F4 cannot carry the change, in the same change as its reader and fixture; the list of truths is four. | `tool/formats.yaml`: every format row states its reason, every `from_N/` folder is a row's reader, and a new one fails wall 1 until added with its reason |
-| F10 | A format that a release tag's code writes has committed stores written by that code, one folder per stack; the set only grows. One exception: the stores of a format that is new in a release are written at the frozen commit just before the release's first tag, in that tag's folder and with that commit in its manifest, because a format must be protected by committed stores before its first tag exists, and no tag's own code can write them earlier. The code of each later tag writes that tag's folder. | `test/guards/format_rules_guard_test.dart`, `test/guards/compat_fixtures_guard_test.dart` |
+| F10 | A format that a release tag's code writes has committed stores written by that code, one folder per stack; the set only grows. One exception: the stores of a format that is new in a release are written by the frozen code just before the release's first tag, in that tag's folder and with the git tree of `lib/` that wrote them in its manifest, because a format must be protected by committed stores before its first tag exists, and no tag's own code can write them earlier. A guard refuses the tag when its `lib/` is another tree. The code of each later tag writes that tag's folder. | `test/guards/format_rules_guard_test.dart`, `test/guards/compat_fixtures_guard_test.dart`, `test/guards/compat_manifest_guard_test.dart` |
 | F11 | Read before write: the release before a layout's writer reads it fully and never creates or converts one. In a store of the new layout it reads, writes and deletes. | the downgrade law (`make test-downgrade`), S6 |
 | F12 | A converter deletes or hides a record only when it can prove the record is the old format's: the old format's own index names it, or the converter keeps the old format's key shapes reserved in that store, so that no current writer can make one. It deletes only under the guard the old writer held while it wrote, rechecked in the same atomic step as the delete, or, where the old store has no such guard, only by the old format's own reclaim rule. A record it cannot prove is the old format's is left where it is and shown as what it is. A leftover is a cost; lost or hidden data is a failure. | `test/batteries/chunk_rung_battery.dart`, wall 14 in `test/platform/native/chunk_upgrade_battery.dart` and `test/platform/web/indexed_db_migrations_battery.dart` |
 

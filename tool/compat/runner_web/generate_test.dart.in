@@ -60,11 +60,11 @@ final class _Run {
 }
 
 /// One web stack over the seed's ops, with the cut-off uploads after them.
-Future<_Run> _cellarRun(String stack, int seed, String name) async {
+Future<_Run> _cellarRun(int api, String stack, int seed, String name) async {
   final problems = <String>[];
   final ops = stack == 'webEncrypted'
       ? webEncryptedPlan(seed)
-      : generateOps(seed, fixtureReleaseOps, mix: opMixOfSeed(seed));
+      : generateOps(seed, fixtureReleaseOps, mix: opMixOf(api, stack, seed));
   final model = ModelStore(
     defects: knownDefectsOfStack(stack),
     existingKeyOverwrites: stack.startsWith('web'),
@@ -198,7 +198,7 @@ void main() {
         await deleteDatabases(await databasesNamed(name));
         final run = stack == 'webRaw'
             ? await _rawRun(name)
-            : await _cellarRun(stack, seed, name);
+            : await _cellarRun(compatTags[tag]!.api, stack, seed, name);
         if (run.problems.isNotEmpty) {
           failures.addAll(run.problems.map((p) => '$label: $p'));
           continue;

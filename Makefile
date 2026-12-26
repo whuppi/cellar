@@ -26,7 +26,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
-        test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-sealed-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
+        test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-web-fixtures compat-sealed-fixtures compat-manifest test-device test-tools test-downgrade test-example test-byob verify-example \
         ask-mutation interface-members bench-seal migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -380,6 +380,8 @@ test-guards: words-guard
 #                  objects into test/fixtures/compat/<tag>/, from the code in
 #                  this tree: a folder and a part store on the VM, IndexedDB in
 #                  Chrome. Run by hand, once for each format; never in check.
+# make compat-manifest TAG=<tag>  Writes test/fixtures/compat/<tag>/MANIFEST.json,
+#                  or adds a row for each pack that has none.
 # ═══════════════════════════════════════════════════════════════════
 
 test: test-unit test-web
@@ -476,14 +478,22 @@ compat-web-fixtures:
 	done
 
 # Writes the committed stores of sealed objects from the code in this tree, by hand,
-# at the frozen commit before the first tag that has the format. TAG names the
-# folder. A store that is there is never written again. Its MANIFEST.json, its row
-# in tool/formats.yaml and its name in sealedFixtureTags
-# (tool/compat/sealed/sealed_plan.dart) are added with it.
+# with the frozen code before the first tag that has the format. TAG names the
+# folder. A store that is there is skipped: until the tag exists, remove the folder
+# to write it again, after a change under lib/. The MANIFEST.json names the git tree
+# of lib/ that wrote them. The folders' rows in tool/formats.yaml and the
+# tag's name in sealedFixtureTags (tool/compat/sealed/sealed_plan.dart) are added
+# with it.
 compat-sealed-fixtures:
 	@test -n "$(TAG)" || { echo "usage: make compat-sealed-fixtures TAG=<tag>" >&2; exit 2; }
 	$(DART) run tool/compat/make_sealed_fixtures.dart test/fixtures/compat/$(TAG)
 	CELLAR_SEALED_OUT=$(CURDIR)/test/fixtures/compat/$(TAG) $(DART) test $(TIMEOUT) -p $(BROWSER) tool/compat/sealed/web_generate_test.dart
+	$(DART) run tool/compat/make_manifest.dart $(TAG)
+
+# The manifest of a tag's committed stores. One that is there only gains rows.
+compat-manifest:
+	@test -n "$(TAG)" || { echo "usage: make compat-manifest TAG=<tag>" >&2; exit 2; }
+	$(DART) run tool/compat/make_manifest.dart $(TAG)
 
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat

@@ -160,22 +160,126 @@ List<String> manifestProblems({
   return problems;
 }
 
+/// The field of a manifest whose stores were written before their tag existed:
+/// the git tree of `lib/` whose code wrote them.
+const libTreeField = 'libTree';
+
+/// The git tree of `lib/` at [ref], or null when there is no such ref.
+String? libTreeAt(String ref) {
+  final result = Process.runSync('git', [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    '$ref:lib',
+  ]);
+  return result.exitCode == 0 ? (result.stdout as String).trim() : null;
+}
+
+/// What is wrong with the code that wrote the stores of [tag], or null.
+///
+/// A release tag's own code writes its folder, and nothing is to be checked. The
+/// stores of a new format are written before the tag, so their [manifest] names
+/// the git tree of `lib/` that wrote them ([libTreeField]; [mustName] says that
+/// the folder holds such stores). It is the tree of the tag, [tagTree], or, while
+/// the tag does not exist, the one the tag would be made from, [headTree]. A tree
+/// is the same after a merge and after a squash, which a commit is not.
+String? libTreeProblem({
+  required String tag,
+  required Map<String, Object?> manifest,
+  required bool mustName,
+  required String? tagTree,
+  required String headTree,
+}) {
+  final wrote = manifest[libTreeField];
+  if (wrote == null) {
+    if (!mustName) return null;
+    return '$tag/$manifestName has no $libTreeField: name the git tree of lib/ '
+        'whose code wrote its stores of sealed objects';
+  }
+  if (wrote == (tagTree ?? headTree)) return null;
+  if (tagTree != null) {
+    return 'the lib/ of $tag is tree $tagTree, and its stores were written by '
+        'tree $wrote: they are not the stores of that code';
+  }
+  return 'lib/ is tree $headTree, and the stores of $tag were written by tree '
+      '$wrote: before the tag is made, remove its folder and write them again '
+      '(make compat-sealed-fixtures TAG=$tag), or put lib/ back';
+}
+
+String _textOf(Map<String, Object?> manifest) =>
+    '${const JsonEncoder.withIndent('  ').convert(manifest)}\n';
+
+Map<String, Object?> _rowsOf(Map<String, Object?> manifest) =>
+    manifest['packs']! as Map<String, Object?>;
+
+/// The manifest text [before] with a row for each pack of [hashes] that has none,
+/// and nothing else changed. The rows stand in order of their paths, as a new
+/// manifest has them.
+///
+/// Throws a [StateError] for a row whose pack is gone or has another hash.
+String withNewRows(String before, Map<String, String> hashes) {
+  final manifest = jsonDecode(before) as Map<String, Object?>;
+  final rows = _rowsOf(manifest);
+  for (final MapEntry(key: pack, value: hash) in rows.entries) {
+    if (hashes[pack] != hash) {
+      throw StateError('$pack is ${hashes[pack]}, its row says $hash');
+    }
+  }
+  final paths = {...rows.keys, ...hashes.keys}.toList()..sort();
+  return _textOf({
+    ...manifest,
+    'packs': {for (final pack in paths) pack: rows[pack] ?? hashes[pack]},
+  });
+}
+
+/// Why [after] is not the manifest [before] with rows added, or null when it is.
+///
+/// Every row and every field of [before] stands in [after] byte for byte and in
+/// its order: with the new rows taken out, [after] is [before] again. That a new
+/// row has its pack, with the hash it names, and a pack its row, is for
+/// [manifestProblems].
+String? manifestGrowthProblem(String before, String after) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(after);
+  } on FormatException {
+    return 'it is not JSON';
+  }
+  if (decoded is! Map<String, Object?> ||
+      decoded['packs'] is! Map<String, Object?>) {
+    return 'it has no packs object';
+  }
+  // A name written twice, or other spacing, decodes and would be lost here.
+  if (_textOf(decoded) != after) return 'it is not written as a manifest is';
+  final old = _rowsOf(jsonDecode(before) as Map<String, Object?>);
+  final kept = _textOf({
+    ...decoded,
+    'packs': {
+      for (final MapEntry(key: pack, value: hash) in _rowsOf(decoded).entries)
+        if (old.containsKey(pack)) pack: hash,
+    },
+  });
+  return kept == before
+      ? null
+      : 'a row or a field that was there is changed, moved or gone';
+}
+
 /// The manifest text of [tag], as written into its folder: the release's
 /// commit, the Dart SDK that wrote the packs, the host that wrote them, and
-/// one row per pack.
+/// one row per pack. [libTree] is for stores that were written before the tag:
+/// see [libTreeProblem].
 String manifestText({
   required String tag,
   required String commit,
   required String dartSdk,
   required String host,
   required Map<String, String> hashes,
-}) {
-  final json = const JsonEncoder.withIndent('  ').convert({
-    'tag': tag,
-    'commit': commit,
-    'dartSdk': dartSdk,
-    'host': host,
-    'packs': hashes,
-  });
-  return '$json\n';
-}
+  String? libTree,
+}) => _textOf({
+  'tag': tag,
+  'commit': commit,
+  libTreeField: ?libTree,
+  'dartSdk': dartSdk,
+  'host': host,
+  'packs': hashes,
+});

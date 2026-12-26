@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import '../../tool/compat/sealed/sealed_plan.dart' show sealedFixtureTags;
 import 'pack_manifest.dart';
 
 /// Each tag folder under test/fixtures/compat/ carries a MANIFEST.json: the
@@ -37,6 +38,25 @@ void main() {
       );
     }
     print('compat manifests: ${tags.length} tag folders, $packs packs hashed');
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  });
+
+  test('stores written before their tag were written by the code of the '
+      'tag', () {
+    final problems = <String>[];
+    for (final entity in Directory(_root).listSync()) {
+      final file = File('${entity.path}/$manifestName');
+      if (!file.existsSync()) continue;
+      final tag = entity.path.split('/').last;
+      final problem = libTreeProblem(
+        tag: tag,
+        manifest: jsonDecode(file.readAsStringSync()) as Map<String, Object?>,
+        mustName: sealedFixtureTags.contains(tag),
+        tagTree: libTreeAt('refs/tags/$tag'),
+        headTree: libTreeAt('HEAD')!,
+      );
+      if (problem != null) problems.add(problem);
+    }
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
 
@@ -109,6 +129,54 @@ void main() {
       );
       expect(problems, hasLength(1));
       expect(problems.single, contains('has a row in'));
+    });
+
+    String? treeProblem({
+      Object? wrote = 'aaa',
+      bool mustName = true,
+      String? tagTree,
+      String headTree = 'aaa',
+    }) => libTreeProblem(
+      tag: 'v9.9.9',
+      manifest: {...manifest, libTreeField: ?wrote},
+      mustName: mustName,
+      tagTree: tagTree,
+      headTree: headTree,
+    );
+
+    test('stores written by the lib/ of the tag, or of HEAD while there is no '
+        'tag, have no problem', () {
+      expect(treeProblem(), isNull);
+      expect(treeProblem(tagTree: 'aaa', headTree: 'later'), isNull);
+      expect(treeProblem(wrote: null, mustName: false), isNull);
+    });
+
+    test('stores that another lib/ wrote fail', () {
+      expect(
+        treeProblem(tagTree: 'bbb'),
+        allOf(contains('v9.9.9 is tree bbb'), contains('tree aaa')),
+      );
+      expect(
+        treeProblem(headTree: 'ccc'),
+        allOf(contains('lib/ is tree ccc'), contains('TAG=v9.9.9')),
+      );
+    });
+
+    test('stores of sealed objects whose manifest names no tree fail', () {
+      expect(treeProblem(wrote: null), contains('has no $libTreeField'));
+    });
+
+    test('the manifest text names the tree only where one is given', () {
+      String text(String? tree) => manifestText(
+        tag: 'v9.9.9',
+        commit: 'a' * 40,
+        dartSdk: '3.12.2',
+        host: 'unknown',
+        hashes: {'plain/seed_1.cellarpack.gz': good},
+        libTree: tree,
+      );
+      expect(jsonDecode(text(null)), manifest);
+      expect(jsonDecode(text('aaa')), {...manifest, libTreeField: 'aaa'});
     });
 
     test('a tag folder with no manifest fails', () {

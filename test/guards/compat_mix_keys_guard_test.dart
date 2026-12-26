@@ -27,8 +27,10 @@ void main() {
     expect(compatMixes.keys.toSet(), {
       'fixture',
       'edge',
+      'edgeSealed',
       'chunk64',
       'chunkEnc',
+      'oneChunk',
     });
     for (final entry in compatMixes.entries) {
       final keys = entry.value.keys ?? keyPool;

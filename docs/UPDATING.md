@@ -320,24 +320,36 @@ minor (additive) or a new major spec file, and the freeze guard in
 ## After a release tag
 
 The tag's own code writes its committed stores, so after the tag exists a
-person only adds data. Run these in order, from the repository root.
+person only adds data. The folder `test/fixtures/compat/<tag>/` may be there
+already: the first tag of a new format brings the stores of that format, written
+just before the tag. Nothing in it changes any more; new stacks go beside them.
+Run these in order, from the repository root, with the tag fetched.
 
 1. Add the tag's row to `compatTags` in `tool/compat/core/fixture_stacks.dart`:
    `api` (1 or 2), the native `stacks`, and the web `webStacks`. An api 2 tag
    writes `plain`, `encrypted` and `partStore` natively, and `webPlain` and
-   `webEncrypted` in the browser.
+   `webEncrypted` in the browser. Ciphertext does not compress, so the two
+   encrypted stacks write smaller bodies: the web one by `webEncryptedPlan`, and
+   the native edge seeds (101 to 104) by `sealedEdgeOpMix`. That mix draws the
+   ops of the plain stack's edge seeds with their long lengths at a quarter, one
+   byte either side of whole 4096-byte chunks, the size these stores seal in.
+   Both also hold seed 403, drawn by `oneChunkOpMix`: an empty body, one chunk,
+   and one byte either side of it.
 2. Fill `tool/formats.yaml`. For each row whose spec file the tag is the first to
-   hold, set `tags: {<minor>: <tag>}` and list its `fixtures:` folders under
-   `test/fixtures/compat/<tag>/`. `make test-guards` prints each row it wants and
-   the exact line to write.
+   hold, set `tags: {<minor>: <tag>}` and add its `fixtures:` folders under
+   `test/fixtures/compat/<tag>/` to those listed. `make test-guards` prints each
+   row it wants and the exact line to write.
 3. `make compat-fixtures TAG=<tag>` and `make compat-web-fixtures TAG=<tag>`.
    Each writes only the runs whose files are missing and prints a line for each
    run it skips. A run with only one of its two files fails.
-4. `make test-guards` must be green.
-5. `dart test test/runners/native_file_system_runner_test.dart -n <tag>` and
+4. `make compat-manifest TAG=<tag>` adds a row to the folder's `MANIFEST.json` for
+   each new pack, or writes the file when there is none. Never edit it by hand:
+   once the tag exists, new rows are the only change the guard allows.
+5. Commit, then `make test-guards` must be green: the guards read the commit.
+6. `dart test test/runners/native_file_system_runner_test.dart -n <tag>` and
    `dart test -p chrome test/runners/web_runner_test.dart -n <tag>`: the
    committed-stores batteries for the tag.
-6. To check the committed files without writing them, run the two make targets
+7. To check the committed files without writing them, run the two make targets
    again with `VERIFY=1`. The web run compares each record's answers and dump; a
    native run compares the same and writes nothing.
 

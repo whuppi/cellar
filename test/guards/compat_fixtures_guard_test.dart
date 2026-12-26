@@ -2,23 +2,30 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
 import '../../tool/compat/core/fixture_stacks.dart';
+import 'fixture_freeze.dart';
 import 'formats_table.dart';
+import 'pack_manifest.dart';
+import 'spec_freeze_guard_test.dart' show releasedVersions;
 
 /// The committed compat fixtures under test/fixtures/compat/, guarded three ways:
 /// - append-only: a file the merge base with origin/dev holds is byte-identical
 ///   at HEAD and never deleted, so a missed case adds a seed and never rewrites a
-///   store a release wrote;
+///   store a release wrote. A folder whose tag does not exist yet may be written
+///   again, by the code the tag will have, and a manifest may always gain the
+///   rows of new packs (`fixture_freeze.dart`);
 /// - size: each pack is at most 512 KiB and the whole folder at most 8 MiB;
 /// - coverage: each tag the format table names has a pack and a record for every
 ///   stack and every seed the battery knows.
-/// Git is read from the local clone only; the append-only check fails loudly when
-/// there is no merge base with origin/dev.
+/// Git is read from the local clone, but for one question that only a changed
+/// fixture raises: whether its tag exists is asked of origin. The append-only
+/// check fails loudly when there is no merge base with origin/dev.
 
 const _root = 'test/fixtures/compat';
 const _maxPack = 512 * 1024;
@@ -57,6 +64,21 @@ String _mergeBase() {
   return (result.stdout as String).trim();
 }
 
+/// The `libTree` of the manifest of [tag] at HEAD, or null.
+String? _treeInManifest(String tag) {
+  final bytes = _gitBytes('HEAD', '$_root/$tag/$manifestName');
+  if (bytes == null) return null;
+  final tree = (jsonDecode(utf8.decode(bytes)) as Map)[libTreeField];
+  return tree is String ? tree : null;
+}
+
+/// Every version a changelog file calls released.
+Set<String> _releasedTags() => {
+  for (final path in ['CHANGELOG.md', 'CHANGELOG.pre.md'])
+    for (final version in releasedVersions(File(path).readAsStringSync()))
+      'v$version',
+};
+
 void main() {
   test('a fixture the merge base holds is byte-identical at HEAD and never '
       'deleted', () {
@@ -76,16 +98,30 @@ void main() {
       for (final line in (listed.stdout as String).split('\n'))
         if (line.trim().isNotEmpty) line.trim(),
     ];
-    final problems = <String>[];
+    final deleted = <String>[];
+    final changed = <String>[];
     for (final path in paths) {
       final atHead = _gitBytes('HEAD', path);
       final atBase = _gitBytes(base, path)!;
       if (atHead == null) {
-        problems.add('$path is deleted');
+        deleted.add(path);
       } else if (!_same(atHead, atBase)) {
-        problems.add('$path changed');
+        changed.add(path);
       }
     }
+    final released = _releasedTags();
+    final problems = appendOnlyProblems(
+      root: _root,
+      deleted: deleted,
+      changed: changed,
+      tagStateOf: (tag) => tagStateOf(tag, released: released),
+      manifestGrowth: (path) => manifestGrowthProblem(
+        utf8.decode(_gitBytes(base, path)!),
+        utf8.decode(_gitBytes('HEAD', path)!),
+      ),
+      treeInManifest: _treeInManifest,
+      headTree: libTreeAt('HEAD')!,
+    );
     print('compat fixtures: ${paths.length} held at the merge base, checked');
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
