@@ -34,7 +34,8 @@ void registerEncryptedMetadataSpecTests() {
   group('the encryption layer metadata and the clock file meet their specs', () {
     test(
       'the three names of a buffered and of a streamed encrypted object of an '
-      'older format pass the spec, a change of the object leaves none of them, '
+      'older format pass the spec, a change of the metadata keeps them, a move '
+      'leaves none of them, '
       'and the clock file passes its layout',
       () async {
         final temp = await makeTempDir('cellar_spec_meta_');
@@ -83,11 +84,17 @@ void registerEncryptedMetadataSpecTests() {
           expect(await layer.read(name), content, reason: name);
           expect((await layer.head(name))!.size, content.length);
 
-          // A change of the object seals it: none of the three is written.
+          // A change of the metadata leaves the object in the format it has.
           await layer.replaceMetadata(name);
-          final after = (await inner.head(name))!.metadata;
-          expect(after.keys, [metaSeal], reason: name);
+          final changed = (await inner.head(name))!.metadata;
+          expect(changed, own, reason: name);
           expect(await layer.read(name), content, reason: name);
+
+          // A move seals it: none of the three is written.
+          await layer.capabilities.mover!.move(name, 'moved');
+          final after = (await inner.head('moved'))!.metadata;
+          expect(after.keys, [metaSeal], reason: name);
+          expect(await layer.read('moved'), content, reason: name);
         }
 
         final clock = File('${temp.path}/.cellar/clock').readAsBytesSync();

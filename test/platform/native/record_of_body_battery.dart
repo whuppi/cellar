@@ -203,6 +203,7 @@ void registerRecordOfBodyTests() {
 
       test('a metadata change settles the object ($state)', () async {
         final folder = laid(state);
+        final stored = File('$folder/secret').readAsBytesSync();
         final at = await openedAt(folder);
         await at.cellar.replaceMetadata('secret', metadata: {'m': '1'});
 
@@ -218,10 +219,12 @@ void registerRecordOfBodyTests() {
           File('$folder/secret.meta.json').readAsStringSync(),
         ) as Map<String, Object?>;
         expect(record['v'], 1);
-        expect(
-          (record['metadata']! as Map).keys,
-          unorderedEquals(['m', metaSeal]),
-        );
+        expect(record['metadata'], {
+          'm': '1',
+          'cellar.encrypted': 'true',
+          'cellar.originalSize': '15',
+        });
+        expect(File('$folder/secret').readAsBytesSync(), stored);
       });
     }
 
@@ -375,8 +378,6 @@ void registerRecordOfBodyTests() {
       expect((await at.cellar.head('empty'))!.size, 0);
       expect((await at.cellar.head('empty'))!.encrypted, isTrue);
 
-      // The change sealed it, so the object 1.0.0 stored is laid once more.
-      _copyFolder('test/fixtures/cut_1_0_0/headerAlone', folder);
       File('$folder/empty.meta.json').deleteSync();
       File('$folder/empty_stream.meta.json').writeAsStringSync('{"conte');
       final corrupt = throwsA(isA<CorruptedObjectError>());
