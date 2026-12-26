@@ -46,7 +46,7 @@ void runCallbacksBattery() {
           () => 4,
           bound: const Duration(milliseconds: 20),
           safe: 7,
-          report: reported.add,
+          report: (error, stack) => reported.add(error),
         );
         expect(answer, 4);
         expect(reported, isEmpty);
@@ -60,7 +60,7 @@ void runCallbacksBattery() {
         () => Completer<int>().future,
         bound: const Duration(milliseconds: 20),
         safe: 7,
-        report: reported.add,
+        report: (error, stack) => reported.add(error),
       );
       expect(answer, 7);
       expect(reported.single, isA<TimeoutException>());
@@ -74,7 +74,7 @@ void runCallbacksBattery() {
           () => throw StateError('boom'),
           bound: const Duration(milliseconds: 20),
           safe: 7,
-          report: reported.add,
+          report: (error, stack) => reported.add(error),
         );
         expect(answer, 7);
         expect(reported.single, isA<StateError>());

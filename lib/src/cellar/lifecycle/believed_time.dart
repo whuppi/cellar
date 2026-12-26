@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 
@@ -16,7 +16,7 @@ final class BelievedTime {
     required this._clock,
     required this._now,
     required this._stopped,
-    required this.onEvictionError,
+    required this.onLifecycleError,
   });
   final Future<DateTime?> Function()? _trustedSource;
   final Clock _clock;
@@ -24,7 +24,7 @@ final class BelievedTime {
   final Completer<void> _stopped;
 
   /// Hears what a pass or a save could not do.
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
 
   /// The latest answer [_trustedSource] gave in this run, with the readings of
   /// the device's two clocks when it came; null until the first answer.
@@ -70,7 +70,7 @@ final class BelievedTime {
   /// null when nothing may be deleted by age. With no trusted source it is
   /// the device clock; with one it is [deletionNow]'s answer and never the
   /// device's clock. It also says whether the source gave the time in this
-  /// call. A source failure goes to [onEvictionError] with no key.
+  /// call. A source failure goes to [onLifecycleError] with no key.
   Future<BelievedNow> of(BucketLedger bucket) async {
     final source = _trustedSource;
     if (source == null) {
@@ -94,8 +94,15 @@ final class BelievedTime {
       saved: bucket.witnessed ? bucket.lastPassAt : null,
       stop: _stopped.future,
       onAnswer: (answer) => heard = answer,
-      onError: (error) =>
-          tell(() => onEvictionError?.call(bucket.name, null, error)),
+      onError: (error, stack) => tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      ),
     );
     return (time: believed.time?.toUtc(), heard: believed.heard);
   }

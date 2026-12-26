@@ -286,8 +286,9 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
               ),
             },
             defaultBucket: 'cache',
-            onEvictionError: (bucket, key, error) =>
-                evictionErrors.add('$bucket/$key: $error'),
+            onLifecycleError: (failure) => evictionErrors.add(
+              '${failure.bucket}/${failure.key}: ${failure.error}',
+            ),
           );
           await cellar.open();
           addTearDown(cellar.disposeWithBackends);

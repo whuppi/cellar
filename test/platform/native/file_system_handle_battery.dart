@@ -357,18 +357,22 @@ void registerFileSystemHandleTests() {
             lifecycle: Lifecycle(
               maxBytes: 12,
               runInterval: const Duration(days: 30),
-              onEvicted: (bucket, entry, reason) => lines.add(
-                'evicted ${entry.key} reason=${reason.name} '
-                'modified=${entry.lastModified.microsecondsSinceEpoch} '
-                'bytes=${entry.storedBytes}',
+              onEvicted: (eviction) => lines.add(
+                'evicted ${eviction.entry.key} reason=${eviction.reason.name} '
+                'modified=${eviction.entry.lastModified.microsecondsSinceEpoch} '
+                'bytes=${eviction.entry.storedBytes}',
               ),
             ),
           ),
         },
         defaultBucket: 'cache',
-        onEvictionError: (bucket, key, error) {
-          evictionErrors.add('$bucket/$key: $error');
-          lines.add('error $bucket/$key: ${_errorLine(error)}');
+        onLifecycleError: (failure) {
+          evictionErrors.add(
+            '${failure.bucket}/${failure.key}: ${failure.error}',
+          );
+          lines.add(
+            'error ${failure.bucket}/${failure.key}: ${_errorLine(failure.error)}',
+          );
         },
         os: _tracedOs(lines),
       );

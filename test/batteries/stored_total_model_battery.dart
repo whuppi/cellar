@@ -143,7 +143,7 @@ Future<void> _run(
   final errors = <String?>[];
   final runner = LifecycleRunner(
     maxTouched: maxTouched,
-    onEvictionError: (bucket, key, error) => errors.add(key),
+    onLifecycleError: (failure) => errors.add(failure.key),
   );
   runner.register(
     'm',

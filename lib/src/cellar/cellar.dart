@@ -11,8 +11,8 @@ import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/cellar_stores.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
@@ -107,7 +107,7 @@ final class Cellar {
     String defaultBucket = defaultBucketName,
     this.keyPrefix,
     this._encryption,
-    this.onEvictionError,
+    this.onLifecycleError,
     this.onNotice,
     this.trustedNow,
     this._roots,
@@ -159,7 +159,7 @@ final class Cellar {
     CellarEncryption? encryption,
     Map<String, Lifecycle>? lifecycles,
     Map<String, EncryptionMode>? encryptionModes,
-    this.onEvictionError,
+    this.onLifecycleError,
     this.onNotice,
     this.trustedNow,
   }) : name = null,
@@ -182,7 +182,7 @@ final class Cellar {
   late final CellarStores _stores = CellarStores(
     buckets: _buckets,
     trustedNow: trustedNow,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     origin: _origin,
     roots: _roots,
     assembly: _assembly,
@@ -231,9 +231,12 @@ final class Cellar {
   /// Encryption config, or null for plaintext.
   final CellarEncryption? _encryption;
 
-  /// Observer for lifecycle-eviction failures. Null = silent (failed
-  /// victims still retry on the next tick). See [EvictionErrorCallback].
-  final EvictionErrorCallback? onEvictionError;
+  /// Hears each thing the lifecycle of a bucket could not do: an object that
+  /// could not be deleted, a pass, a sweep or a saved record that failed, a
+  /// [Lifecycle.canEvict] or a [trustedNow] that threw. Null = silent; what
+  /// failed is tried again by a later pass. A throw from this callback goes
+  /// once to the zone's uncaught-error handler and fails nothing.
+  final void Function(LifecycleFailure failure)? onLifecycleError;
 
   /// Hears, once for each bucket, that the store cannot coordinate with other
   /// instances on it: it has no file locks, or its page has no lock manager.

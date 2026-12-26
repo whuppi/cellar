@@ -437,14 +437,14 @@ final buckets = {
 | delete objects after some time | `maxAge` |
 | check the size limit after every write, not only on the timer | `enforceOnWrite: true` |
 | keep the objects that your app read recently | `order: EvictionOrder.unreadFirst` |
-| never evict some objects | `canEvict`, your function |
+| never evict some objects | `canEvict`, your function. It gets the bucket, the object and the reason |
 | know which objects were evicted | `onEvicted`, your function |
 | check more often, or less often | `runInterval` |
 | leave free room after a check | `evictTo` |
 | start with an empty bucket at every `open()`, also when another tab or process has it open | `Lifecycle.scratch()` |
 | put the bucket in the cache folder, which the system may delete | `purgeable: true`. `Lifecycle.cache` sets it |
 
-If an eviction fails, cellar calls the `onEvictionError` function that you gave to `Cellar`, and continues.
+If an eviction fails, cellar calls the `onLifecycleError` function that you gave to `Cellar`, with the bucket, the key and the error, and continues.
 
 </details>
 

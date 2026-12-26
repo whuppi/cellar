@@ -3,16 +3,16 @@ import 'dart:async';
 import 'package:cellar/src/cellar/lifecycle/believed_time.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_records.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_pass.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
@@ -59,7 +59,7 @@ import 'package:meta/meta.dart';
 /// inside its own commit.
 ///
 /// Eviction goes on past a victim that fails to delete: it is reported
-/// via [onEvictionError] and SKIPPED for the rest of the pass —
+/// via [onLifecycleError] and SKIPPED for the rest of the pass —
 /// one stuck object must not shield everything newer from the size cap.
 /// After eight failures of the store in a row the pass stops, and the next one
 /// passes over those objects (see `RefusalRun`).
@@ -81,7 +81,7 @@ class LifecycleRunner {
     Clock? clock,
     DateTime Function()? now,
     Future<DateTime?> Function()? trustedNow,
-    this.onEvictionError,
+    this.onLifecycleError,
     this.onEvicted,
     this.maxCandidates = 8192,
     this.maxTouched = 1024,
@@ -101,13 +101,13 @@ class LifecycleRunner {
     clock: _clock,
     now: _now,
     stopped: _stopped,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
   );
   late final BucketRecords _records = BucketRecords(
     stopped: _stopped,
     stateInterval: stateInterval,
     timerStep: timerStep,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     exclusive: _exclusive,
   );
   late final EvictionPass _passes = EvictionPass(
@@ -119,7 +119,7 @@ class LifecycleRunner {
     stopped: _stopped,
     maxCandidates: maxCandidates,
     maxTouched: maxTouched,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     onEvicted: onEvicted,
   );
 
@@ -156,13 +156,12 @@ class LifecycleRunner {
 
   /// Invoked once per failure of an eviction, a pass, a sweep or a saved
   /// record. Null = failures are silent (still retried next tick).
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
 
   /// Invoked once per object this runner deleted, before the bucket's own
   /// `Lifecycle.onEvicted`. The key is unprefixed, as the caller that wrote
   /// it spelled it.
-  final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
-  onEvicted;
+  final void Function(Eviction eviction)? onEvicted;
 
   /// The most objects a walk keeps as eviction candidates. A walk that knew
   /// the bucket's size before it began keeps no more than the pass needs.
@@ -293,7 +292,7 @@ class LifecycleRunner {
   /// bytes evicted since their last turn as they were, and the size and the
   /// object count as the runner's estimate only, never as the known total.
   /// A record that does not parse is treated as absent: the bucket starts as if
-  /// it had none. A read that fails goes to [onEvictionError], and the next
+  /// it had none. A read that fails goes to [onLifecycleError], and the next
   /// pass reads the record again; only a store that another instance holds
   /// ends the open with its error. Then it starts one pass for each bucket with
   /// a rule, which the open does not wait for. Called by `Cellar.open` after
@@ -328,8 +327,16 @@ class LifecycleRunner {
         bucket,
         () => _passes.run(bucket, _passes.rulesOf(bucket)),
       );
-    } catch (error) {
-      tell(() => onEvictionError?.call(bucket.name, null, error));
+    } catch (error, stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
     }
   }
 
@@ -346,10 +353,18 @@ class LifecycleRunner {
 
   /// Asks for a pass that no caller waits for. A pass asked for while one
   /// runs becomes the bucket's one extra pass, whoever else asked for it. A
-  /// failure goes to [onEvictionError] with no key, once per pass.
+  /// failure goes to [onLifecycleError] with no key, once per pass.
   void _ask(BucketLedger bucket) {
-    void failed(Object error) {
-      tell(() => onEvictionError?.call(bucket.name, null, error));
+    void failed(Object error, StackTrace stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
     }
 
     if (bucket.active != null) {
@@ -558,8 +573,12 @@ class LifecycleRunner {
       // A dispose that began while the time was asked ends the sweep here.
       if (_disposing) return;
       await leftovers.sweep(deletionNow: deletionNow);
-    } catch (e) {
-      tell(() => onEvictionError?.call(bucket.name, null, e));
+    } catch (e, stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(bucket: bucket.name, error: e, stackTrace: stack),
+        ),
+      );
     }
   }
 
@@ -608,11 +627,17 @@ class LifecycleRunner {
       if (lifecycle.maxBytes == null && lifecycle.maxAge == null) continue;
       try {
         await evaluate(name, fromTimer: true);
-      } catch (e) {
+      } catch (e, stack) {
         // The pass itself failed (listing errored, backend down). Report
         // and move to the next bucket; this one retries next tick. A dispose
         // that began meanwhile is not a failure.
-        if (!_disposing) tell(() => onEvictionError?.call(name, null, e));
+        if (!_disposing) {
+          tell(
+            () => onLifecycleError?.call(
+              LifecycleFailure(bucket: name, error: e, stackTrace: stack),
+            ),
+          );
+        }
       }
     }
   }

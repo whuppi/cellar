@@ -2329,7 +2329,7 @@ to 1.0.0 from pub.dev) asserts what 1.0.0 is, measured:
   replaces and deletes work.
 - A lifecycle limit above the store's total evicts nothing. With a tight
   limit, every delete of a `.cellar/` entry is refused with `InvalidKeyError`
-  through `onEvictionError`; `.cellar/` is unchanged (hashed), its volume files
+  through `onLifecycleError`; `.cellar/` is unchanged (hashed), its volume files
   are byte for byte, and the objects it evicts are only the app's own objects.
   The `.cellar/` entries do enter 1.0.0's total, volumes included, so a size
   rule evicts more objects than it would on its own store.
@@ -3870,7 +3870,7 @@ and the estimate is known and at or under `maxBytes`, it ends with no listing.
 A pass a caller asked for (`runLifecycle`, the timer, `shrinkTo`,
 `storedBytes`) always runs whole, and so does the one extra pass when a caller
 is among those who want it. A
-pass that fails goes to `onEvictionError` with a null key, once, and the next
+pass that fails goes to `onLifecycleError` with a null key, once, and the next
 growing write asks again. The target of such a pass is `evictTo`, or nine
 tenths of `maxBytes` when unset: a bucket evicted exactly to its limit would
 walk for every write after that, while the gap lets one walk buy room for a
@@ -3916,14 +3916,14 @@ one the walk saw was rewritten, and it is kept and still counted. The
 pass deletes an object on the etag of the head it judged, then announces it to `Cellar.changes` and
 to `Lifecycle.onEvicted` with its reason (`maxAge`, `maxBytes` or
 `shrinkTo`) and the key the caller wrote. A delete that fails is reported
-through `onEvictionError` once for the pass, the key is skipped for the rest of
+through `onLifecycleError` once for the pass, the key is skipped for the rest of
 it, and its bytes stay counted, so newer objects are evicted in its place; a
 pass in which every candidate fails ends after one walk. `canEvict` is asked
 before an object becomes a candidate or is evicted for age; a kept object
 still counts toward the limit, so a bucket whose objects all stay ends over
 the limit without an error. A `canEvict` that throws, or gives no answer within
-three seconds, keeps its object, and the error goes to `onEvictionError` with
-the object's key. An `onEvicted` or an `onEvictionError` that throws fails
+three seconds, keeps its object, and the error goes to `onLifecycleError` with
+the object's key. An `onEvicted` or an `onLifecycleError` that throws fails
 nothing: the error goes once to the zone's uncaught-error handler, and the pass
 goes on. Held by the "the walk", "bounded memory and order" and "Lifecycle
 callbacks" groups of the lifecycle battery, which run over the in-memory
@@ -4019,12 +4019,12 @@ Held by the "a field a later build adds to the bucket's record" group of
 estimate only, never as the known total, since nothing proves they equal a
 walk. After a restart `enforceOnWrite` therefore needs no counting walk,
 `Cellar.storedBytes` still counts once, and every walk corrects the estimate.
-A load that fails is reported through `onEvictionError` and is not an error of
+A load that fails is reported through `onLifecycleError` and is not an error of
 `open`. The runner saves as the bucket's own exclusive job, like a pass: at
 `Cellar.dispose` before any backend is disposed, when something changed, and
 while the cellar is open `stateInterval` (five minutes) after the first change
 since the last save, by a one-shot timer armed only when there is something to
-save, in steps of `timerStep`. A failed save goes to `onEvictionError` with a
+save, in steps of `timerStep`. A failed save goes to `onLifecycleError` with a
 null key and is tried again after the next change. A process that dies
 without closing leaves the last saved record: marks a few minutes old and an
 estimate that misses what was written since. That is what a hint is.
@@ -4046,7 +4046,7 @@ those callers completes when that extra pass has ended. `Cellar.dispose` stops
 the timer, then waits for every running pass to stop before any backend is
 disposed; a pass looks at the closing flag before each page and each eviction,
 so no call reaches a backend once `dispose` has returned. A pass that fails as
-a whole is reported through `onEvictionError` with a null key on the timer and
+a whole is reported through `onLifecycleError` with a null key on the timer and
 retried at the next tick, and is thrown to the caller of `runLifecycle` or
 `shrinkTo`. Held by the "one at a time, and close" and "one more pass, never
 two" groups of the lifecycle battery.

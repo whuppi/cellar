@@ -148,8 +148,9 @@ void _registerTrustedNowAsk() {
         },
         defaultBucket: 'main',
         trustedNow: source,
-        onEvictionError: (bucket, key, error) =>
-            evictionErrors.add('$bucket/$key: $error'),
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.open();
       try {
@@ -216,7 +217,7 @@ Future<Cellar> _openDefault(
   String? keyPrefix,
   CellarEncryption? encryption,
   StorageRoots? roots,
-  EvictionErrorCallback? onEvictionError,
+  void Function(LifecycleFailure failure)? onLifecycleError,
   void Function(StorageNotice notice)? onNotice,
 }) async {
   final cellar = Cellar(
@@ -231,7 +232,7 @@ Future<Cellar> _openDefault(
           persistent: '${base.path}/support',
           purgeable: '${base.path}/cache',
         ),
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     onNotice: onNotice,
   );
   await cellar.open();
@@ -343,8 +344,8 @@ void _registerDefaultConstructorAsks() {
   );
 
   _askNative(
-    'ask: Cellar.onEvictionError',
-    <Object?>[null, (String bucket, String? key, Object error) {}],
+    'ask: Cellar.onLifecycleError',
+    <Object?>[null, (LifecycleFailure failure) {}],
     (value) => withFileSystemOs(VolatileFileSystem(), () async {
       final errors = <String>[];
       final heard = Completer<void>();
@@ -356,15 +357,18 @@ void _registerDefaultConstructorAsks() {
             lifecycle: Lifecycle(
               maxBytes: 10,
               runInterval: const Duration(milliseconds: 20),
-              canEvict: (entry) => throw StateError('refused'),
+              canEvict: (_) => throw StateError('refused'),
             ),
           ),
         },
         defaultBucket: 'main',
-        onEvictionError: value == null
+        onLifecycleError: value == null
             ? null
-            : (bucket, key, error) {
-                errors.add('$bucket/${key ?? 'null'}/${error.runtimeType}');
+            : (failure) {
+                errors.add(
+                  '${failure.bucket}/${failure.key ?? 'null'}/'
+                  '${failure.error.runtimeType}',
+                );
                 if (!heard.isCompleted) heard.complete();
               },
       );
@@ -473,8 +477,9 @@ void _registerBucketConfigAsks() {
       final cellar = await _openDefault(
         base,
         buckets: {'main': BucketConfig(lifecycle: value as Lifecycle?)},
-        onEvictionError: (bucket, key, error) =>
-            evictionErrors.add('$bucket/$key: $error'),
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.runLifecycle();
       await cellar.write('k1', Uint8List(10));

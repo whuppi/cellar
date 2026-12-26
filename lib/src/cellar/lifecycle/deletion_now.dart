@@ -75,7 +75,7 @@ FutureOr<BelievedNow> deletionNow({
   required DateTime? saved,
   required Future<void> stop,
   required void Function(TrustedAnswer answer) onAnswer,
-  void Function(Object error)? onError,
+  void Function(Object error, StackTrace stack)? onError,
   Duration wait = trustedNowWait,
 }) {
   if (trustedNow == null) return (time: deviceNow(), heard: true);
@@ -100,10 +100,10 @@ Future<BelievedNow> _trustedDeletionNow({
   required DateTime? saved,
   required Future<void> stop,
   required void Function(TrustedAnswer answer) onAnswer,
-  void Function(Object error)? onError,
+  void Function(Object error, StackTrace stack)? onError,
   required Duration wait,
 }) async {
-  Object? failure;
+  (Object, StackTrace)? failure;
   var stopped = false;
   var timedOut = false;
   var settled = false;
@@ -111,8 +111,8 @@ Future<BelievedNow> _trustedDeletionNow({
     try {
       final time = await trustedNow();
       return settled || time == null ? null : time;
-    } catch (error) {
-      if (!settled && !stopped) failure = error;
+    } catch (error, stack) {
+      if (!settled && !stopped) failure = (error, stack);
       return null;
     }
   }
@@ -133,8 +133,8 @@ Future<BelievedNow> _trustedDeletionNow({
     ]);
     settled = true;
     if (!stopped && !timedOut) {
-      if (failure != null) {
-        onError?.call(failure!);
+      if (failure case (final error, final stack)) {
+        onError?.call(error, stack);
       } else if (answer != null) {
         onAnswer((time: answer, at: clock.monotonic(), wall: deviceNow()));
         return (time: answer, heard: true);

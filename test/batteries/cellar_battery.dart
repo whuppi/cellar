@@ -1492,8 +1492,8 @@ void _lifecycleEviction() {
         lifecycles: {
           'cache': const Lifecycle(maxBytes: 5, runInterval: Duration(days: 1)),
         },
-        onEvictionError: (bucket, key, error) =>
-            errors.add((bucket, key, error)),
+        onLifecycleError: (failure) =>
+            errors.add((failure.bucket, failure.key, failure.error)),
       );
       await cellar.open();
 

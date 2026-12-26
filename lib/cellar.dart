@@ -76,7 +76,8 @@ export 'src/decorators/encrypted/cellar_encryption.dart'
     show CellarEncryption, LegacyEncryption;
 export 'src/cellar/lifecycle/lifecycle.dart'
     show EvictionOrder, EvictionReason, Lifecycle;
-export 'src/cellar/lifecycle/eviction_callback.dart' show EvictionErrorCallback;
+export 'src/cellar/lifecycle/eviction.dart' show Eviction;
+export 'src/cellar/lifecycle/lifecycle_failure.dart' show LifecycleFailure;
 export 'src/cellar/storage_roots.dart';
 export 'src/cellar/bucket_config.dart' show BucketConfig, defaultBucketName;
 

@@ -82,7 +82,7 @@ Each section covers one release that broke something, newest first; a release th
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write whose metadata name begins `cellar.` throws.
 6. [Keys](#keys): a write refuses a key that names one of cellar's own files, and a key that would be both an object and a folder of objects.
 7. [Custom backends](#custom-backends): `StorageBackend` has the new members `capabilities`, `listPage` and `walk`, no longer has `list` and `materialize`, and its `delete` and `replaceMetadata` take `ifMatch`.
-8. [Lifecycle](#lifecycle): `runLifecycleNow` is `runLifecycle`.
+8. [Lifecycle](#lifecycle): `runLifecycleNow` is `runLifecycle`, and `onEvictionError` is `onLifecycleError`, which gets one value.
 9. [Materialized files](#materialized-files): `MaterializedFile.localPath` is `path` of a `MaterializedFile` on native and `uri` on every platform.
 10. [Other renames](#other-renames): the stored thing is an object (`FileNotFoundError`, `CorruptedFileError`, `FileEncryptor`), and `updateMetadata`, `totalSize`, `StorageScope.key` and `prefix`, `IndexedDbBackend(dbName:)`, `Cellar.close` and `MaterializedFile.release` have new names.
 11. [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors): the chunk layer is gone in favour of the part-store kit, and `StoreOpenError`, `IncompatibleStoreError`, `ChunkedBackendUpgrade` and the format marks arrive.
@@ -91,7 +91,7 @@ Each section covers one release that broke something, newest first; a release th
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed in 2.0.0](#renamed-in-200) or has an entry of its own.
 
-The snippets assume a `bytes`, a `photoBytes` and a `coverBytes` (each a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar`, a `myEncryptor` and a `mySuite` (a `CipherSuite`) of the types in the cellar API, and a `nativeLib` of your own that opens a file by its path. They also assume `wrappingKeyBytes` (a `Uint8List` of 32 random bytes), a `key` (a `String`), a `limit` (an `int`), a `modified` (a `DateTime`), a `myDecrypt` function that decrypts one chunk, a `myResolver` (an `EncryptionKeyResolver`) and a `myNotice` function that takes a message.
+The snippets assume a `bytes`, a `photoBytes` and a `coverBytes` (each a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar`, a `myEncryptor` and a `mySuite` (a `CipherSuite`) of the types in the cellar API, and a `nativeLib` of your own that opens a file by its path. They also assume `wrappingKeyBytes` (a `Uint8List` of 32 random bytes), a `key` (a `String`), a `limit` (an `int`), a `modified` (a `DateTime`), a `myDecrypt` function that decrypts one chunk, a `myResolver` (an `EncryptionKeyResolver`) and a `myNotice` function that takes a `StorageNotice`.
 
 ### Buckets
 
@@ -860,6 +860,27 @@ await cellar.runLifecycle();
 await cellar.runLifecycle(bucket: 'image_cache');
 ```
 
+**`Cellar(onEvictionError:)`** — The callback is `onLifecycleError`, on `Cellar` and on `Cellar.withBackends`. It gets one `LifecycleFailure` where it got a bucket, a key and an error, and the value also holds the `stackTrace`. The callback hears of every failure of a lifecycle pass, not only of an eviction. The typedef `EvictionErrorCallback` is gone: write `void Function(LifecycleFailure failure)`. `Cellar` has no getter for the callback any more.
+
+Before:
+```dart before:onEvictionError
+final cellar = Cellar(
+  name: 'my_app',
+  roots: roots,
+  onEvictionError: (partition, key, e) => print('$partition/$key: $e'),
+);
+```
+After:
+```dart after:onEvictionError
+final cellar = Cellar(
+  name: 'my_app',
+  roots: roots,
+  onLifecycleError: (failure) => print(
+    '${failure.bucket}/${failure.key}: ${failure.error}',
+  ),
+);
+```
+
 **Keeping a limit as you write** — If you listed a bucket after every write to keep it under a size, set `enforceOnWrite` on its `Lifecycle` instead. A write that takes the bucket over `maxBytes` starts a pass at once and does not wait for it; a write under the limit makes no listing while cellar knows the bucket's size, and after a `deletePrefix` it counts the bucket again. With `enforceOnWrite`, a pass evicts down to `evictTo`, which is nine tenths of `maxBytes` unless you set it, so one walk makes room for many writes. Set `evictTo` equal to `maxBytes` to evict only down to the limit. `enforceOnWrite` or `evictTo` without `maxBytes` fails an assert of the `Lifecycle` constructor where asserts are on, and throws `ArgumentError` from `Cellar.open` where they are off. `Cellar.open` also throws `CapabilityMissingError` for `storedBytes` when the bucket's backend reports none (a backend of your own without `capabilities.storedBytes`).
 
 Before:
@@ -945,7 +966,7 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 
 **An event means "may have changed".** An event from `changes` means the key or prefix may have changed. A call that fails after it began to change the store announces too, so read the key again.
 
-**Callbacks that only hear cannot fail cellar's work.** A callback that only hears (`onNotice`, `onProgress`, `onEvicted` and `onEvictionError`) cannot fail cellar's work: what it throws goes to the zone's uncaught-error handler, and the call that ran it carries on. A `canEvict` that throws, or does not answer within three seconds, keeps that object, and the error goes to `onEvictionError`. Do not await a call of the same cellar inside `canEvict`: the answer waits at most three seconds, and then the object is kept. A `trustedNow` that throws or does not answer within three seconds is ignored for that pass.
+**Callbacks that only hear cannot fail cellar's work.** A callback that only hears (`onNotice`, `onProgress`, `onEvicted` and `onLifecycleError`) cannot fail cellar's work: what it throws goes to the zone's uncaught-error handler, and the call that ran it carries on. A `canEvict` that throws, or does not answer within three seconds, keeps that object, and the error goes to `onLifecycleError`. Do not await a call of the same cellar inside `canEvict`: the answer waits at most three seconds, and then the object is kept. A `trustedNow` that throws or does not answer within three seconds is ignored for that pass.
 
 **`EncryptionKeyMissingError` where 1.0.0 gave the stored bytes.** Once a 2.0.0 cellar with encryption has opened a bucket, a cellar without `encryption:` cannot read the encrypted objects of that bucket by mistake: `read`, `readStream`, `readRange`, `materialize`, `copy` and `move` of such an object throw `EncryptionKeyMissingError`, and `onNotice` says so once at each open. `head` and the listings answer with `encrypted: true`. The plain objects of the bucket work as before, and `materialize(decrypt: false)` gives the stored bytes. In a cellar with encryption, `copy` and `move` of an encrypted object throw the same error when your app gives no wrapping key for one of the two places. 1.0.0 copied the stored bytes, which could leave a copy that its own key cannot decrypt.
 
@@ -1291,4 +1312,5 @@ To go back, keep a copy of each store folder, or of the browser's database, take
 | `MaterializedFile.release` · `release:` of its constructors | `dispose` · `dispose:` | The same verb as the rest of the package. |
 | `Lifecycle.wipeOnOpen` | `Lifecycle.clearOnOpen` | One verb per concept: `clear` removes every object and keeps the container, as `Map.clear` does. |
 | `materialize(exclusive:)` | `materialize(privateCopy:)` | "exclusive" reads as a lock; the need is a private copy of the object. |
+| `Cellar(onEvictionError:)` · `EvictionErrorCallback` | `onLifecycleError:` · `void Function(LifecycleFailure)` | It hears of every failure of a lifecycle pass, not only of an eviction. |
 | `package:cellar/cellar_lowlevel.dart` | `package:cellar/backend.dart` | "lowlevel" names a level and is not a word; the library is named for its need. |

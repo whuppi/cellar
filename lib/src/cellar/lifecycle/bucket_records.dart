@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_state.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 
@@ -14,7 +14,7 @@ final class BucketRecords {
     required this._stopped,
     required this.stateInterval,
     required this.timerStep,
-    required this.onEvictionError,
+    required this.onLifecycleError,
     required this._exclusive,
   });
   final Completer<void> _stopped;
@@ -26,7 +26,7 @@ final class BucketRecords {
   final Duration timerStep;
 
   /// Hears what a pass or a save could not do.
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
   final Future<T> Function<T>(BucketLedger bucket, Future<T> Function() job)
   _exclusive;
 
@@ -89,12 +89,20 @@ final class BucketRecords {
       // A held store is the open's to end, not a failed read to report.
       if (error is StoreHeldError) Error.throwWithStackTrace(error, stack);
       bucket.recordLoaded = error is CorruptedObjectError;
-      tell(() => onEvictionError?.call(bucket.name, null, error));
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
     }
   }
 
   /// Saves the bucket's record as the bucket's own exclusive job, when it
-  /// changed. A failure goes to [onEvictionError] and leaves the record
+  /// changed. A failure goes to [onLifecycleError] and leaves the record
   /// changed: the next change asks again. A record of a higher version is
   /// never written.
   Future<void> save(BucketLedger bucket) async {
@@ -118,8 +126,16 @@ final class BucketRecords {
           bucket.saving = false;
         }
       });
-    } catch (error) {
-      tell(() => onEvictionError?.call(bucket.name, null, error));
+    } catch (error, stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
       return;
     }
     if (bucket.dirty) changed(bucket);

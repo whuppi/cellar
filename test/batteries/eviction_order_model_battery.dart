@@ -141,7 +141,7 @@ Future<int> _run(_Stack stack, int seed, int steps) async {
   final turnover = evictTo ?? _limit;
   final evicted = <String>[];
   final runner = LifecycleRunner(
-    onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+    onEvicted: (eviction) => evicted.add(eviction.entry.key),
   );
   runner.register(
     'm',

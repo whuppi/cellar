@@ -59,8 +59,9 @@ LifecycleRunner _runner(
     clock: clock,
     now: () => clock.wall,
     trustedNow: trustedNow,
-    onEvicted: (bucket, entry, reason) => evicted?.add(entry.key),
-    onEvictionError: (bucket, key, error) => errors?.add((bucket, key, error)),
+    onEvicted: (eviction) => evicted?.add(eviction.entry.key),
+    onLifecycleError: (failure) =>
+        errors?.add((failure.bucket, failure.key, failure.error)),
   );
   runner.register('b', scope, lifecycle);
   return runner;

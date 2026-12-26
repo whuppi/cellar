@@ -7,8 +7,8 @@ import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/persistence_notice.dart';
@@ -28,7 +28,7 @@ final class CellarStores {
   CellarStores({
     required this._buckets,
     required this.trustedNow,
-    required this.onEvictionError,
+    required this.onLifecycleError,
     required this._origin,
     required this._roots,
     required this._assembly,
@@ -45,7 +45,7 @@ final class CellarStores {
   final Future<DateTime?> Function()? trustedNow;
 
   /// Hears what a pass or a save could not do.
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
   final CellarOrigin _origin;
   final StorageRoots? _roots;
   final CellarAssembly _assembly;
@@ -130,9 +130,9 @@ final class CellarStores {
     final scopes = <String, StorageScope>{};
     final runner = LifecycleRunner(
       trustedNow: trustedNow,
-      onEvictionError: onEvictionError,
-      onEvicted: (bucket, entry, reason) =>
-          announce(KeyChanged(bucket, entry.key)),
+      onLifecycleError: onLifecycleError,
+      onEvicted: (eviction) =>
+          announce(KeyChanged(eviction.bucket, eviction.entry.key)),
     );
 
     try {

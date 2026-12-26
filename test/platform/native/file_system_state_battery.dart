@@ -61,8 +61,9 @@ void registerFileSystemStateTests() {
           ),
         },
         defaultBucket: 'cache',
-        onEvictionError: (bucket, key, error) =>
-            evictionErrors.add('$bucket/$key: $error'),
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.open();
       addTearDown(cellar.disposeWithBackends);
@@ -90,8 +91,9 @@ void registerFileSystemStateTests() {
         name: 'state',
         buckets: {'cache': BucketConfig(lifecycle: lifecycle)},
         defaultBucket: 'cache',
-        onEvictionError: (bucket, key, error) =>
-            evictionErrors.add('$bucket/$key: $error'),
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       const read = Lifecycle(
         maxBytes: 100,

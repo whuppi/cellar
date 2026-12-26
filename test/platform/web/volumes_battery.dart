@@ -1605,7 +1605,7 @@ void runVolumesBattery() {
             'main': Lifecycle(
               maxBytes: 10,
               runInterval: const Duration(milliseconds: 20),
-              onEvicted: (bucket, entry, reason) {
+              onEvicted: (_) {
                 if (!evicted.isCompleted) {
                   evicted.complete();
                 } else if (!nextEviction.isCompleted) {

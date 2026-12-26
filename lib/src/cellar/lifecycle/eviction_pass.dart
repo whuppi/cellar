@@ -5,12 +5,13 @@ import 'package:cellar/src/cellar/lifecycle/believed_time.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_records.dart';
 import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_judge.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
 import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
 import 'package:cellar/src/cellar/lifecycle/unanswered_run.dart';
 import 'package:cellar/src/cellar/lifecycle/walk_tracker.dart';
@@ -42,7 +43,7 @@ final class EvictionPass {
     required this._stopped,
     required this.maxCandidates,
     required this.maxTouched,
-    required this.onEvictionError,
+    required this.onLifecycleError,
     required this.onEvicted,
   });
   final BucketRecords _records;
@@ -59,13 +60,12 @@ final class EvictionPass {
   final int maxTouched;
 
   /// Hears what a pass or a save could not do.
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
 
-  late final EvictionJudge _judge = EvictionJudge(onEvictionError);
+  late final EvictionJudge _judge = EvictionJudge(onLifecycleError);
 
   /// Hears each eviction.
-  final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
-  onEvicted;
+  final void Function(Eviction eviction)? onEvicted;
 
   /// The most entries any pass of this run held as candidates at once.
   int largest = 0;
@@ -406,6 +406,7 @@ final class EvictionPass {
               heads,
               failed,
               questions,
+              reason: EvictionReason.maxAge,
               cutoff: cutoff,
               trusted: trusted,
             )) {
@@ -442,6 +443,7 @@ final class EvictionPass {
                   heads,
                   failed,
                   questions,
+                  reason: rules.byteReason,
                   trusted: trusted,
                 )) {
               candidates.add(judged);
@@ -585,8 +587,17 @@ final class EvictionPass {
       );
     } on PreconditionFailedError {
       return null;
-    } catch (error) {
-      tell(() => onEvictionError?.call(bucket.name, entry.key, error));
+    } catch (error, stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            key: entry.key,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
       return null;
     }
     return ObjectEntry(
@@ -639,14 +650,19 @@ final class EvictionPass {
       }
     } on IncompatibleStoreError catch (error, stack) {
       Error.throwWithStackTrace(error, stack);
-    } catch (e) {
-      _judge.keepFailed(bucket, entry, e, failed);
+    } catch (error, stack) {
+      _judge.keepFailed(bucket, entry, error, stack, failed);
       return _Outcome.kept;
     } finally {
       walk?.releaseOwn();
     }
-    tell(() => onEvicted?.call(bucket.name, deleted, reason));
-    tell(() => bucket.lifecycle?.onEvicted?.call(bucket.name, deleted, reason));
+    final eviction = Eviction(
+      bucket: bucket.name,
+      entry: deleted,
+      reason: reason,
+    );
+    tell(() => onEvicted?.call(eviction));
+    tell(() => bucket.lifecycle?.onEvicted?.call(eviction));
     return _Outcome.deleted;
   }
 }

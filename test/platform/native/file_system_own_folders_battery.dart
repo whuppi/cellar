@@ -240,8 +240,8 @@ void _registerOddThings() {
               ),
             },
             defaultBucket: 'main',
-            onEvictionError: (_, _, error) =>
-                expect(error, isA<StorageError>(), reason: 'a pass'),
+            onLifecycleError: (failure) =>
+                expect(failure.error, isA<StorageError>(), reason: 'a pass'),
           );
           Future<void> call(String what, Future<Object?> Function() act) async {
             try {

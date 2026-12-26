@@ -565,17 +565,17 @@ void registerRecordOfBodyTests() {
             'main': Lifecycle(
               maxBytes: maxBytes,
               canEvict: asks
-                  ? (entry) {
-                      asked[entry.key] = (
-                        entry.info!.encrypted,
-                        entry.info!.size,
+                  ? (eviction) {
+                      asked[eviction.entry.key] = (
+                        eviction.entry.info!.encrypted,
+                        eviction.entry.info!.size,
                       );
                       return evict;
                     }
                   : null,
-              onEvicted: (_, entry, _) => evicted[entry.key] = (
-                entry.info!.encrypted,
-                entry.info!.size,
+              onEvicted: (eviction) => evicted[eviction.entry.key] = (
+                eviction.entry.info!.encrypted,
+                eviction.entry.info!.size,
               ),
             ),
           },
@@ -620,7 +620,7 @@ void registerRecordOfBodyTests() {
         lifecycles: {
           'main': Lifecycle(
             maxBytes: 1,
-            onEvicted: (_, entry, _) => evicted.add(entry.key),
+            onEvicted: (eviction) => evicted.add(eviction.entry.key),
           ),
         },
       );
