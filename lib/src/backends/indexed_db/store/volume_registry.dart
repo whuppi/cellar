@@ -13,6 +13,7 @@ import 'package:cellar/src/contract/volume.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
     show indexedDbTombstoneRow2_0, indexedDbVolumeRow2_0;
+import 'package:cellar/src/foundation/instants.dart';
 import 'package:web/web.dart' as web;
 
 /// The row of a volume: its database or folder, its form, and the fields a
@@ -251,12 +252,9 @@ final class VolumeRegistry {
     return (
       name: name,
       copy: kind.isA<JSString>() && (kind! as JSString).toDart == _copyKind,
-      putAt: putAt.isA<JSNumber>()
-          ? DateTime.fromMillisecondsSinceEpoch(
-              wholeNumberOf(putAt.dartify()) ?? (putAt! as JSNumber).toDartInt,
-              isUtc: true,
-            )
-          : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      putAt:
+          instantOfMillis(wholeNumberOf(putAt.dartify()) ?? 0) ??
+          DateTime.utc(1970),
       form: _formOf(name, entry.form),
     );
   }

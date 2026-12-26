@@ -20,6 +20,7 @@ import 'package:cellar/src/contract/errors.dart'
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemFormatMark2_0;
+import 'package:cellar/src/foundation/stored_json.dart';
 
 /// The format version this code writes.
 const int fileSystemFormatVersion = 2;
@@ -99,7 +100,7 @@ Future<FileSystemFormatMark> readFileSystemFormatMark(
   if (!await os.fileExists(path)) return _absent;
   final Object? json;
   try {
-    json = jsonDecode(utf8.decode(await os.readFile(path)));
+    json = decodeStoredJson(await os.readFile(path));
   } on FormatException catch (error) {
     throw CorruptedRecordError(path, cause: error);
   }

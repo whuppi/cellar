@@ -48,6 +48,20 @@ final Map<String, _Plant> _shapes = {
       }.jsify()!,
     ),
   ),
+  'a plain record with a time that no DateTime holds': (
+    rows: ['bad'],
+    plant: (db, key) => rawPut(
+      db,
+      'files',
+      key.toJS,
+      <String, Object?>{
+        'body': _bytes('old'),
+        'contentType': null,
+        'metadata': <String, Object?>{},
+        'writtenAt': 8640000000000001,
+      }.jsify()!,
+    ),
+  ),
   'a manifest with no time': (
     rows: ['bad__g0__c0', 'bad__manifest'],
     plant: (db, key) async {

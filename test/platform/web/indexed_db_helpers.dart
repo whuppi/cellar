@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../../tool/compat/web/idb_io.dart';
+import '../../batteries/hostile_record_battery.dart';
 import '../../harness/damageable_store.dart';
 
 /// Opens [databaseName] through the browser, runs [body] and closes it.
@@ -159,6 +160,34 @@ DamageableStore damageableIndexedDb(String databaseName) => (
     );
   },
   partsHeld: () async => (await rawPartRows(databaseName)).length,
+);
+
+/// [value] with the two marks of the hostile table as values of a row.
+Object? _hostileValue(Object? value) {
+  if (identical(value, hostileInfinity)) return double.infinity;
+  if (identical(value, hostileDeepList)) {
+    return [
+      [<Object?>[]],
+    ];
+  }
+  if (value is! Map) return value;
+  return {
+    for (final entry in value.entries) entry.key: _hostileValue(entry.value),
+  };
+}
+
+/// An IndexedDB store whose object rows a test can rewrite field by field.
+HostileStore hostileIndexedDb(String databaseName) => (
+  backend: IndexedDbBackend(databaseName: databaseName),
+  change: (key, change) async {
+    final row = change((await rawObjectRecord(databaseName, key))!);
+    await rawPut(
+      databaseName,
+      'objects',
+      key.toJS,
+      _hostileValue(row).jsify()!,
+    );
+  },
 );
 
 /// Every part row key of [databaseName] as `[key, generation, index]`, in key

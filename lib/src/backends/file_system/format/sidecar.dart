@@ -5,6 +5,8 @@ import 'package:cellar/src/format/spec_types.dart' show RecordSpec;
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemBody2_0, fileSystemPreviousEntry2_0, fileSystemSidecar2_0;
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/instants.dart';
+import 'package:cellar/src/foundation/stored_json.dart';
 
 /// The etag of an object: an opaque token that a commit changes, and that
 /// `ifMatch` compares for equality only.
@@ -239,9 +241,7 @@ final class SidecarEntry {
           : const {},
       body: BodyIdentity._parse(decoded.nested('body')),
       rev: rev is String ? rev : null,
-      agedFrom: agedFrom is int
-          ? DateTime.fromMicrosecondsSinceEpoch(agedFrom, isUtc: true)
-          : null,
+      agedFrom: agedFrom is int ? instantOfMicros(agedFrom) : null,
       carried: decoded.carried,
     );
   }
@@ -267,7 +267,7 @@ final class Sidecar {
   static Sidecar? parse(List<int> bytes) {
     final Object? decoded;
     try {
-      decoded = jsonDecode(utf8.decode(bytes));
+      decoded = decodeStoredJson(bytes);
     } on FormatException {
       return null;
     }
@@ -306,7 +306,7 @@ final class Sidecar {
   static bool isWrittenByCellar(List<int> bytes) {
     final Object? decoded;
     try {
-      decoded = jsonDecode(utf8.decode(bytes));
+      decoded = decodeStoredJson(bytes);
     } on FormatException {
       return false;
     }
@@ -322,7 +322,7 @@ final class Sidecar {
   /// Whether [bytes], which [isWrittenByCellar] accepts, carry no mark, as the
   /// sidecars of version 1.0.0.
   static bool isUnmarked(List<int> bytes) =>
-      !(jsonDecode(utf8.decode(bytes)) as Map).containsKey(sidecarMarkField);
+      !(decodeStoredJson(bytes) as Map).containsKey(sidecarMarkField);
 
   /// The sidecar as the bytes of its file.
   List<int> encode() {

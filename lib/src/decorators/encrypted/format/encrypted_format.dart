@@ -27,6 +27,7 @@ import 'package:cellar/src/format/mark_law.dart'
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/encryption/format_2_0.dart'
     show encryptionStateMark2_0;
+import 'package:cellar/src/foundation/stored_json.dart';
 import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 
 /// The version of the encryption layer's leftovers this code handles.
@@ -98,7 +99,7 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
   final bytes = await inner.read(encryptedStateKey);
   final Object? json;
   try {
-    json = jsonDecode(utf8.decode(bytes));
+    json = decodeStoredJson(bytes);
   } on FormatException catch (error) {
     throw CorruptedRecordError(encryptedStateKey, cause: error);
   }

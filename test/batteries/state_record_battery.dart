@@ -386,8 +386,28 @@ void runStateRecordBattery(
         turnBytes: 9000,
         estimate: 9000,
         objects: 9000,
+        lastPassAt: DateTime.utc(2020),
+        believed: DateTime.utc(2020),
       );
+      Uint8List withTime(String name, int was, String now) {
+        final text = String.fromCharCodes(good.toBytes());
+        expect(text, contains('"$name":$was'));
+        return Uint8List.fromList(
+          text.replaceFirst('"$name":$was', '"$name":$now').codeUnits,
+        );
+      }
+
       final records = <String, Uint8List>{
+        'a last pass that no DateTime holds': withTime(
+          'lastPassAt',
+          1577836800000,
+          '8640000000000001',
+        ),
+        'a clock that no DateTime holds': withTime(
+          'believed',
+          1577836800000000,
+          '9000000000000000000',
+        ),
         'another version': Uint8List.fromList(
           String.fromCharCodes(good.toBytes())
               .replaceFirst('"v":1', '"v":2')

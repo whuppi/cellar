@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
+import '../batteries/hostile_record_battery.dart';
 import './forwarding_part_store.dart';
 import './in_memory_backend.dart';
 import './part_stacks.dart';
@@ -92,6 +93,26 @@ DamageableStore damageablePartStore({
     partsHeld: () async => parts.memory.partCount,
   );
 }
+
+/// A part store whose records a test can rewrite field by field.
+HostileStore hostilePartStore() {
+  final parts = ForwardingPartStore.memory(maxValueBytes: 1024 * 1024);
+  return (
+    backend: partStoreBackend(store: parts, partSize: 64),
+    change: (key, change) =>
+        changePartRecord(parts, key, (record) => hostileJson(change(record))),
+  );
+}
+
+/// [record] as JSON text. [hostileInfinity] is a number that is too large for a
+/// double, and [hostileDeepList] its brackets.
+String hostileJson(Map<String, Object?> record) =>
+    jsonEncode(record, toEncodable: (value) => '<$value>')
+        .replaceAll('"<$hostileInfinity>"', '1e999')
+        .replaceAll(
+          '"<$hostileDeepList>"',
+          '[' * hostileDepth + ']' * hostileDepth,
+        );
 
 /// Replaces the record of [key] in [store] with the text [change] makes of it.
 Future<void> changePartRecord(

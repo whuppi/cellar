@@ -99,13 +99,15 @@ Future<void> plantPartObject(
   Uint8List bytes, {
   int partSize = 64,
 }) async {
-  final generation = 'planted-${store.recordCount}-${key.length}';
+  String hex(int value, int width) =>
+      value.toRadixString(16).padLeft(width, '0');
+  final generation = hex(store.recordCount, 16) + hex(key.length, 16);
   if (bytes.isNotEmpty) {
     await store.putPart(generation, 0, bytes);
   }
   final record = <String, Object?>{
     'v': 1,
-    'rev': 'rplanted${key.hashCode}',
+    'rev': 'r${hex(key.hashCode, 24)}',
     'generation': generation,
     'partCount': bytes.isEmpty ? 0 : 1,
     'partSize': partSize,

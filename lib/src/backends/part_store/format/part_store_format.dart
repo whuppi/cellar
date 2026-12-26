@@ -16,6 +16,7 @@ import 'package:cellar/src/format/mark_law.dart' show buildMinorOf, gateRefusal;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreFormatMark1_0;
+import 'package:cellar/src/foundation/stored_json.dart';
 
 /// The format version this engine writes in its store's format mark and in
 /// each record.
@@ -71,7 +72,7 @@ PartStoreFormatMark decodePartStoreFormatMark(
 }) {
   final Map<String, Object?> raw;
   try {
-    final decoded = jsonDecode(utf8.decode(bytes));
+    final decoded = decodeStoredJson(bytes);
     if (decoded is! Map) throw const FormatException('not a map');
     raw = decoded.cast<String, Object?>();
   } on FormatException catch (error) {

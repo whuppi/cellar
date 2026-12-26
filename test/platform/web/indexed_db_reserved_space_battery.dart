@@ -344,7 +344,8 @@ void runIndexedDbReservedSpaceBattery() {
         await _putReserved(name, 'volumes/.tombstone/odd', {
           'name': '${name}__volume__0000000000000001',
           'kind': 'delete',
-          'putAt': 1,
+          // No DateTime holds it: the removal is due, as one of long ago.
+          'putAt': 8640000000000001,
           'form': 'zzz',
         });
 

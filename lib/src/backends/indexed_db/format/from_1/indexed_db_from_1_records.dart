@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
+import 'package:cellar/src/foundation/instants.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaRemoved;
 
 import 'indexed_db_from_1_names.dart';
@@ -140,13 +141,7 @@ JSObject removalRecordOf(From1Record manifest) => _V1Record(
 /// removed (see [removalRecordOf]).
 From1Record parseOld(String key, JSAny raw) {
   final rec = raw as _V1Record;
-  final written = rec.writtenAt;
-  if (!written.isA<JSNumber>()) {
-    throw CorruptedObjectError(
-      key,
-      cause: 'IndexedDB record missing writtenAt — clear and rewrite.',
-    );
-  }
+  final writtenAt = _writtenAtOf(key, rec);
   final metadata = _textOf(key, rec);
   final generation =
       int.tryParse(metadata[indexedDbFrom1GenerationField] ?? '') ?? 0;
@@ -167,8 +162,7 @@ From1Record parseOld(String key, JSAny raw) {
       for (final entry in metadata.entries)
         if (!_layerNames.contains(entry.key)) entry.key: entry.value,
   };
-  final writtenMs =
-      wholeNumberOf(written.dartify()) ?? (written! as JSNumber).toDartInt;
+  final writtenMs = writtenAt.millisecondsSinceEpoch;
   final metaKey = [
     for (final entry in userMetadata.entries)
       '${entry.key}\u0001${entry.value}',
@@ -183,7 +177,7 @@ From1Record parseOld(String key, JSAny raw) {
     size: size,
     contentType: contentType,
     metadata: userMetadata,
-    writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
+    writtenAt: writtenAt,
     signature: signature,
     removed: removed,
   );
@@ -198,16 +192,22 @@ OldObject damagedObject(String key, JSAny raw, CorruptedObjectError damage) {
   return OldObject.damaged(
     key: key,
     size: size is String ? max(int.tryParse(size) ?? 0, 0) : 0,
-    writtenAt: DateTime.fromMillisecondsSinceEpoch(
-      writtenMs == null || writtenMs.abs() > _latestMillis ? 0 : writtenMs,
-      isUtc: true,
-    ),
+    writtenAt: instantOfMillis(writtenMs ?? 0) ?? DateTime.utc(1970),
     damage: damage,
   );
 }
 
-/// The furthest instant a [DateTime] can hold, in milliseconds.
-const int _latestMillis = 8640000000000000;
+/// When the body of [rec] was written. A time that is no whole number of
+/// milliseconds, or that no [DateTime] holds, is damage: 1.0.0 wrote none.
+DateTime _writtenAtOf(String key, _V1Record rec) {
+  final milliseconds = wholeNumberOf(rec.writtenAt?.dartify());
+  final instant = milliseconds == null ? null : instantOfMillis(milliseconds);
+  if (instant != null) return instant;
+  throw CorruptedObjectError(
+    key,
+    cause: 'IndexedDB record missing writtenAt — clear and rewrite.',
+  );
+}
 
 /// The key of the manifest of [key].
 String manifestKey(String key) => '$key$indexedDbFrom1ManifestSuffix';
@@ -258,9 +258,8 @@ From1Record parsePlain(String key, JSAny raw) {
   String? contentType;
   final ct = rec.contentType;
   if (ct.isA<JSString>()) contentType = (ct! as JSString).toDart;
-  final writtenMs =
-      wholeNumberOf(rec.writtenAt.dartify()) ??
-      (rec.writtenAt! as JSNumber).toDartInt;
+  final writtenAt = _writtenAtOf(key, rec);
+  final writtenMs = writtenAt.millisecondsSinceEpoch;
   final metaKey = [
     for (final entry in metadata.entries) '${entry.key}\u0001${entry.value}',
   ]..sort();
@@ -271,7 +270,7 @@ From1Record parsePlain(String key, JSAny raw) {
     size: bytes.length,
     contentType: contentType,
     metadata: metadata,
-    writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
+    writtenAt: writtenAt,
     signature:
         'p|$writtenMs|${bytes.length}|'
         '${contentType ?? '\u0000'}|${metaKey.join('\u0002')}',

@@ -7,6 +7,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show BucketConfig, Cellar;
+import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
+    show indexedDbObjectsRow2_0;
+import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
+    show partStoreObjectRecord1_0;
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
 
@@ -52,6 +56,7 @@ import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
 import '../batteries/fake_time_battery.dart';
+import '../batteries/hostile_record_battery.dart';
 import '../batteries/idb_dump_codec_battery.dart';
 import '../batteries/jump_battery.dart';
 import '../batteries/key_hash_battery.dart';
@@ -700,6 +705,11 @@ void runWebBatteries() {
   runEncryptionAskedUpgradeBattery();
   runDamagedUpgradeBattery();
   runNewerPartRecordBattery();
+  runHostileRecordBattery(
+    'PartStoreBackend over MemoryPartStore',
+    partStoreObjectRecord1_0,
+    hostilePartStore,
+  );
   for (final conditions in [true, false]) {
     runDamagedRecordBattery(
       'PartStoreBackend over MemoryPartStore, conditions $conditions',
@@ -710,6 +720,11 @@ void runWebBatteries() {
     final name = 'cellar_damaged_${dbCounter++}';
     return damageableIndexedDb(name);
   });
+  runHostileRecordBattery(
+    'IndexedDbBackend',
+    indexedDbObjectsRow2_0,
+    () => hostileIndexedDb('cellar_hostile_${dbCounter++}'),
+  );
   runMoveBucketBattery(
     'IndexedDbBackend',
     (_) => IndexedDbBackend(databaseName: 'cellar_move_bucket_${dbCounter++}'),

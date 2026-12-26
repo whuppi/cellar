@@ -18,6 +18,8 @@ import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreObjectRecord1_0;
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/instants.dart';
+import 'package:cellar/src/foundation/stored_json.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/key_validation.dart';
@@ -280,7 +282,7 @@ final class PartRecords {
   ) {
     Object? raw;
     try {
-      raw = jsonDecode(utf8.decode(stored.value));
+      raw = decodeStoredJson(stored.value);
     } on FormatException {
       raw = null;
     }
@@ -294,15 +296,12 @@ final class PartRecords {
       rev: 'unreadable ${Crc32.of(stored.value)}',
       storeRev: stored.etag,
       size: size is int && size > 0 ? size : 0,
-      writtenAt: writtenAt is int && writtenAt.abs() <= _latestMillis
-          ? DateTime.fromMillisecondsSinceEpoch(writtenAt, isUtc: true)
-          : unknownLastModified,
+      writtenAt:
+          (writtenAt is int ? instantOfMillis(writtenAt) : null) ??
+          unknownLastModified,
       generation: generation is String ? generation : null,
     );
   }
-
-  /// The furthest instant a [DateTime] can hold, in milliseconds.
-  static const int _latestMillis = 8640000000000000;
 
   /// [stored] checked; a record that breaks its shape is an error of [key].
   StoredPartRecord parse(String key, PartRecord stored) {
@@ -314,7 +313,7 @@ final class PartRecords {
     }
     final Map<String, Object?> raw;
     try {
-      final decoded = jsonDecode(utf8.decode(stored.value));
+      final decoded = decodeStoredJson(stored.value);
       if (decoded is! Map) throw const FormatException('not a map');
       raw = decoded.cast<String, Object?>();
     } on FormatException catch (error) {
@@ -322,17 +321,27 @@ final class PartRecords {
     }
     refuseNewerPartStoreRecord(key, raw[_fVersion]);
     final decodedRecord = decodeRecord(partStoreObjectRecord1_0, raw);
+    // No build writes a record that breaks its spec, and a rewrite of one would
+    // end as a fault of cellar's own: the object is damaged.
+    final problems = recordProblems(
+      partStoreObjectRecord1_0,
+      decodedRecord.known,
+    );
+    if (problems.isNotEmpty) {
+      throw CorruptedObjectError(key, cause: problems.first);
+    }
     final generation = raw[_fGeneration];
     final partCount = raw[_fPartCount];
     final recordPartSize = raw[_fPartSize];
     final size = raw[_fSize];
-    final writtenAt = raw[_fWrittenAt];
+    final writtenMs = raw[_fWrittenAt];
+    final writtenAt = writtenMs is int ? instantOfMillis(writtenMs) : null;
     final rev = raw[fRev];
     if (generation is! String ||
         partCount is! int ||
         recordPartSize is! int ||
         size is! int ||
-        writtenAt is! int ||
+        writtenAt == null ||
         rev is! String) {
       throw CorruptedObjectError(
         key,
@@ -355,15 +364,20 @@ final class PartRecords {
     final contentTypeRaw = raw[fContentType];
     final contentType = contentTypeRaw is String ? contentTypeRaw : null;
     final metadataRaw = raw[fMetadata];
-    final metadata = <String, String>{
-      if (metadataRaw is Map)
-        for (final entry in metadataRaw.entries)
-          '${entry.key}': '${entry.value}',
-    };
+    final metadata = <String, String>{};
+    if (metadataRaw is Map) {
+      for (final MapEntry(key: name, :value) in metadataRaw.entries) {
+        if (name is! String || value is! String) {
+          throw CorruptedObjectError(
+            key,
+            cause: 'the record has metadata that is not text',
+          );
+        }
+        metadata[name] = value;
+      }
+    }
     final agedRaw = raw[fAgedFrom];
-    final agedFrom = agedRaw is int
-        ? DateTime.fromMicrosecondsSinceEpoch(agedRaw, isUtc: true)
-        : null;
+    final agedFrom = agedRaw is int ? instantOfMicros(agedRaw) : null;
     final crcRaw = raw[_fCrc32];
     final crc32 = crcRaw is String && _crcText.hasMatch(crcRaw)
         ? int.parse(crcRaw, radix: 16)
@@ -381,7 +395,7 @@ final class PartRecords {
       size: size,
       contentType: contentType,
       metadata: metadata,
-      writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenAt, isUtc: true),
+      writtenAt: writtenAt,
       agedFrom: agedFrom,
       crc32: crc32,
       shared: raw[fShared] == true,

@@ -10,6 +10,7 @@ import 'package:cellar/src/contract/list_page.dart' show unknownLastModified;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
     show indexedDbObjectsRow2_0;
+import 'package:cellar/src/foundation/instants.dart';
 
 /// One `objects` row as the current store reads it.
 final class IndexedDbObjectRecord {
@@ -106,7 +107,8 @@ IndexedDbObjectRecord parseIndexedDbObjectRecord(String key, Object? raw) {
     throw CorruptedObjectError(key, cause: 'IndexedDB record missing size');
   }
   final writtenMs = _whole(raw['writtenAt']);
-  if (writtenMs == null) {
+  final writtenAt = writtenMs == null ? null : instantOfMillis(writtenMs);
+  if (writtenAt == null) {
     throw CorruptedObjectError(
       key,
       cause: 'IndexedDB record missing writtenAt — clear and rewrite.',
@@ -146,13 +148,21 @@ IndexedDbObjectRecord parseIndexedDbObjectRecord(String key, Object? raw) {
   }
   final ct = raw['contentType'];
   final contentType = ct is String ? ct : null;
-  var metadata = const <String, String>{};
+  final metadata = <String, String>{};
   final meta = raw['metadata'];
-  if (meta is Map) metadata = meta.cast<String, String>();
+  if (meta is Map) {
+    for (final MapEntry(key: name, :value) in meta.entries) {
+      if (name is! String || value is! String) {
+        throw CorruptedObjectError(
+          key,
+          cause: 'IndexedDB record has metadata that is not text',
+        );
+      }
+      metadata[name] = value;
+    }
+  }
   final agedFromRaw = _whole(raw['agedFrom']);
-  final agedFrom = agedFromRaw == null
-      ? null
-      : DateTime.fromMicrosecondsSinceEpoch(agedFromRaw, isUtc: true);
+  final agedFrom = agedFromRaw == null ? null : instantOfMicros(agedFromRaw);
   final crcRaw = raw['crc32'];
   final crc32 = crcRaw is String && _crcText.hasMatch(crcRaw) ? crcRaw : null;
   final revRaw = raw['rev'];
@@ -164,7 +174,7 @@ IndexedDbObjectRecord parseIndexedDbObjectRecord(String key, Object? raw) {
     rev: revRaw is String ? revRaw : null,
     contentType: contentType,
     metadata: metadata,
-    writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
+    writtenAt: writtenAt,
     agedFrom: agedFrom,
     generation: generationRaw,
     lease: lease,
@@ -240,9 +250,9 @@ final class StandingObjectRow {
         null,
         error,
         size: size > 0 ? size : 0,
-        writtenAt: writtenMs == null || writtenMs.abs() > _latestMillis
+        writtenAt: writtenMs == null
             ? unknownLastModified
-            : DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
+            : instantOfMillis(writtenMs) ?? unknownLastModified,
         generation: indexedDbObjectRecordGeneration(raw),
       );
     }
@@ -275,9 +285,6 @@ final class StandingObjectRow {
   /// The record, or the error that says why it cannot be read.
   IndexedDbObjectRecord get whole => _record ?? (throw _damage!);
 }
-
-/// The furthest instant a [DateTime] can hold, in milliseconds.
-const int _latestMillis = 8640000000000000;
 
 /// The generation string of a raw objects row, or null when it has none.
 String? indexedDbObjectRecordGeneration(Object? raw) {

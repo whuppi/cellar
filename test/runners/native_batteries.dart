@@ -9,6 +9,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
+    show partStoreObjectRecord1_0;
 
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
@@ -54,6 +56,7 @@ import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
 import '../batteries/fake_time_battery.dart';
+import '../batteries/hostile_record_battery.dart';
 import '../batteries/idb_dump_codec_battery.dart';
 import '../batteries/jump_battery.dart';
 import '../batteries/key_hash_battery.dart';
@@ -470,6 +473,11 @@ void registerNativeBatteries() {
   runEncryptionAskedUpgradeBattery();
   runDamagedUpgradeBattery();
   runNewerPartRecordBattery();
+  runHostileRecordBattery(
+    'PartStoreBackend over MemoryPartStore',
+    partStoreObjectRecord1_0,
+    hostilePartStore,
+  );
   for (final conditions in [true, false]) {
     runDamagedRecordBattery(
       'PartStoreBackend over MemoryPartStore, conditions $conditions',
