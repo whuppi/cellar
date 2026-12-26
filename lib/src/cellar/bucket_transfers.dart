@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
@@ -146,7 +147,7 @@ final class BucketTransfers {
     final src = _scopeFor(fromBucket);
     final dst = _scopeFor(toBucket);
     if (ifAbsent && !dst.backend.capabilities.conditions) {
-      throw conditionsMissing(toKey, dst.backend.runtimeType.toString());
+      throw conditionsMissing(toKey, LockedBackend.nameOf(dst.backend));
     }
     String? expected;
     String? actual;
@@ -157,7 +158,7 @@ final class BucketTransfers {
       if (head.encrypted && !dst.backend.capabilities.encryption) {
         throw encryptionMissing(
           toKey,
-          dst.backend.runtimeType.toString(),
+          LockedBackend.nameOf(dst.backend),
           needed:
               'the source object is encrypted, and a copy or a move keeps '
               'it encrypted',

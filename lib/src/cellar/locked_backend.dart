@@ -1,12 +1,14 @@
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/object_seal.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
@@ -19,6 +21,10 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
         encryptedLayerNames,
         isEncryptedRecord,
         namedOriginalSize;
+import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
+import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart'
+    show sealOf;
 import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
@@ -41,12 +47,18 @@ import 'package:cellar/src/rules/reserved_metadata.dart'
 ///
 /// Each read costs one `head` more than a read of [inner]. The record is the
 /// one the head found, so an object that another instance replaces between the
-/// head and the read is judged by the version before.
+/// head and the read is judged by the version before. A move is not where the
+/// store can judge the record it moves.
 final class LockedBackend extends ForwardingBackend
     implements ObjectMaterializer {
   /// Guards [inner], a store whose encryption mark says it was born at the
   /// format [_storeBorn].
-  LockedBackend(super.inner, {required this._storeBorn});
+  LockedBackend(super.inner, {required this._storeBorn}) {
+    // The guard keeps the keys and the commits of [inner], so its point holds
+    // for both, and a move to another device has it reached.
+    final point = durablePointOf(inner);
+    if (point != null) offerDurablePoint(this, point);
+  }
 
   /// The birth the store's encryption mark states: it says whether the bare
   /// name of the older layout marks an encrypted object.
@@ -93,6 +105,12 @@ final class LockedBackend extends ForwardingBackend
     return LockedBackend(raw, storeBorn: born);
   }
 
+  /// The type of the backend the application gave or chose, for an error that
+  /// says what [backend] cannot do: a guard is no name it knows.
+  static String nameOf(StorageBackend backend) =>
+      (backend is LockedBackend ? backend.inner : backend).runtimeType
+          .toString();
+
   static bool _decrypts(StorageBackend backend) => switch (backend) {
     EncryptedBackend() => true,
     ForwardingBackend(:final inner) => _decrypts(inner),
@@ -110,6 +128,10 @@ final class LockedBackend extends ForwardingBackend
     return BackendCapabilities(
       volumes: of.volumes,
       mover: switch (of.mover) {
+        final MetadataRewritingMover mover => _LockedRewritingMover(
+          this,
+          mover,
+        ),
         final mover? => _LockedMover(this, mover),
         null => null,
       },
@@ -135,7 +157,9 @@ final class LockedBackend extends ForwardingBackend
 
   /// Whether [info] has a name that the encryption layer alone writes, a later
   /// build's too. A hint alone does not make an object a sealed one.
-  static bool _isSealed(ObjectInfo info) => info.metadata.keys.any(
+  static bool _isSealed(ObjectInfo info) => _namesSeal(info.metadata);
+
+  static bool _namesSeal(Map<String, String> metadata) => metadata.keys.any(
     (name) => isEncryptionFamilyName(name) && !isEncryptionHintName(name),
   );
 
@@ -198,8 +222,19 @@ final class LockedBackend extends ForwardingBackend
     return inner.readRange(key, start: start, length: length);
   }
 
+  /// The seal the record of [info] describes, or null when it has none that
+  /// this build can read.
+  static ObjectSeal? _sealOf(ObjectInfo info) {
+    try {
+      final entry = SealEntry.of(info.metadata);
+      return entry == null ? null : sealOf(entry);
+    } on SealProblem {
+      return null;
+    }
+  }
+
   ObjectInfo _seen(ObjectInfo info) => _isEncrypted(info)
-      ? info.copyWith(encrypted: true)
+      ? info.copyWith(encrypted: true, seal: _sealOf(info))
       : _isStoredPlain(info)
       ? info.copyWith(
           metadata: callerMetadata(
@@ -296,8 +331,15 @@ final class LockedBackend extends ForwardingBackend
               ifMatch ?? (inner.capabilities.conditions ? info?.etag : null),
         );
       } on PreconditionFailedError catch (error, stack) {
-        if (ifMatch != null || attempt >= _replaceAttempts) {
-          Error.throwWithStackTrace(error, stack);
+        if (ifMatch != null) Error.throwWithStackTrace(error, stack);
+        // Never written without a condition in the end: the record of another
+        // version could take the seal entry of a sealed object away, and with
+        // it the object's content.
+        if (attempt >= _replaceAttempts) {
+          Error.throwWithStackTrace(
+            WriteError(key, cause: 'the object kept being replaced'),
+            stack,
+          );
         }
       }
     }
@@ -339,5 +381,35 @@ final class _LockedMover implements ObjectMover {
     _backend.checkNotDisposed();
     await _backend._refuseEncrypted(sourceKey);
     return _inner.move(sourceKey, destKey);
+  }
+}
+
+/// The mover over a store that shows the record inside its move: an object that
+/// another writer sealed after the guard's look is not moved, since its seal
+/// opens at its own place alone.
+final class _LockedRewritingMover implements MetadataRewritingMover {
+  _LockedRewritingMover(this._backend, this._inner);
+
+  final LockedBackend _backend;
+  final MetadataRewritingMover _inner;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
+    _backend.checkNotDisposed();
+    await _backend._refuseEncrypted(sourceKey);
+    return _inner.moveRewritingMetadata(sourceKey, destKey, (metadata) {
+      if (LockedBackend._namesSeal(metadata)) {
+        throw EncryptionKeyMissingError(sourceKey);
+      }
+      return rewrite(metadata);
+    });
   }
 }

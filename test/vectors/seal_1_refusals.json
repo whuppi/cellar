@@ -298,6 +298,42 @@
    }
   },
   {
+   "name": "header: suite 9 and e to 99",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": "1.Y2xyUwEJYwCgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "unknownSuite",
+    "found": 9
+   },
+   "rangeRead": {
+    "outcome": "unknownSuite",
+    "found": 9
+   }
+  },
+  {
+   "name": "header: suite 130 and e to 99",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": "1.Y2xyUwGCYwCgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "badChunkExponent"
+   },
+   "rangeRead": {
+    "outcome": "badChunkExponent"
+   }
+  },
+  {
    "name": "header: one bit of the salt changed",
    "base": "N 4097",
    "metadata": {
@@ -472,6 +508,23 @@
    "base": "runs A",
    "metadata": {
     "cellar.enc.seal": "1.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zutY_IQTWzF0azWX0_M2Ykig.AAIAAAAAAbCxsrO0tba3uLm6u7y9vr8AAAAAAuDh4uPk5ebn6Onq6-zt7u8"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 8257,
+   "body": null,
+   "wholeRead": {
+    "outcome": "badEntry"
+   },
+   "rangeRead": {
+    "outcome": "badEntry"
+   }
+  },
+  {
+   "name": "runs: a table without bit 1, and suite 130",
+   "base": "runs A",
+   "metadata": {
+    "cellar.enc.seal": "1.Y2xyUwGCDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zutY_IQTWzF0azWX0_M2Ykig.AAIAAAAAAbCxsrO0tba3uLm6u7y9vr8AAAAAAuDh4uPk5ebn6Onq6-zt7u8"
    },
    "bucket": "photos",
    "key": "user/u1/a.jpg",
@@ -731,6 +784,91 @@
    "base": "N 4097",
    "metadata": {
     "cellar.enc.seal": "1.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR1.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "badEntry"
+   },
+   "rangeRead": {
+    "outcome": "badEntry"
+   }
+  },
+  {
+   "name": "the first field \"2\"",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": "2.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "laterEntry"
+   },
+   "rangeRead": {
+    "outcome": "laterEntry"
+   }
+  },
+  {
+   "name": "the first field \"10\"",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": "10.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "laterEntry"
+   },
+   "rangeRead": {
+    "outcome": "laterEntry"
+   }
+  },
+  {
+   "name": "the first field \"02\"",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": "02.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "badEntry"
+   },
+   "rangeRead": {
+    "outcome": "badEntry"
+   }
+  },
+  {
+   "name": "the first field \"0\"",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": "0.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "badEntry"
+   },
+   "rangeRead": {
+    "outcome": "badEntry"
+   }
+  },
+  {
+   "name": "the first field \"\"",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": ".Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
    },
    "bucket": "photos",
    "key": "user/u1/a.jpg",

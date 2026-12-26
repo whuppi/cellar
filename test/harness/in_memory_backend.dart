@@ -1,9 +1,14 @@
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show MetadataRewritingMover;
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show withoutCellarNames;
 import 'package:cellar/src/rules/write_conditions.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
@@ -19,7 +24,11 @@ import 'package:cellar/src/rules/write_conditions.dart';
 /// does.
 class InMemoryBackend
     with DisposeGuard
-    implements StorageBackend, ObjectMover, AgeStamper {
+    implements
+        StorageBackend,
+        MetadataRewritingMover,
+        AgeStamper,
+        CellarNamesStamper {
   /// A store that answers [conditions] in its capabilities, and offers
   /// [keyLocks] when given. Two instances of one store share the table of
   /// [keyLocks] by sharing this object.
@@ -361,18 +370,29 @@ class InMemoryBackend
   /// Renames the object: its bytes, content type, metadata, age stamp and
   /// last-modified time go to [destKey].
   @override
-  Future<void> move(String sourceKey, String destKey) async {
+  Future<void> move(String sourceKey, String destKey) =>
+      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
     checkNotDisposed();
     if (!_data.containsKey(sourceKey)) throw ObjectNotFoundError(sourceKey);
     _refuseDamaged(sourceKey);
     requireFreeKey(destKey);
+    // Asked first: what it throws leaves both keys as they are.
+    final metadata = Map.of(rewrite(Map.of(_metadata[sourceKey] ?? const {})));
     final before = _data[destKey]?.length ?? 0;
     _reports.changing(sourceKey, before: _data[sourceKey]!.length);
     _reports.changing(destKey, before: before);
     final moved = _data.remove(sourceKey)!;
     _data[destKey] = moved;
     _contentType[destKey] = _contentType.remove(sourceKey);
-    _metadata[destKey] = _metadata.remove(sourceKey) ?? {};
+    _metadata.remove(sourceKey);
+    _metadata[destKey] = metadata;
     _lastModified[destKey] = _lastModified.remove(sourceKey)!;
     final agedFrom = _agedFrom.remove(sourceKey);
     if (agedFrom == null) {
@@ -443,6 +463,32 @@ class InMemoryBackend
       throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
     }
     _agedFrom[key] = agedFrom.toUtc();
+  }
+
+  @override
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) async {
+    checkNotDisposed();
+    if (conditions) {
+      _check(key, ifAbsent: false, ifMatch: ifMatch);
+    } else {
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
+    }
+    if (!_data.containsKey(key)) throw ObjectNotFoundError(key);
+    _refuseDamaged(key);
+    final held = _metadata[key] ?? const <String, String>{};
+    final metadata = Map.of(rewrite(Map.of(held)));
+    final kept = withoutCellarNames(held);
+    final answered = withoutCellarNames(metadata);
+    if (kept.length != answered.length ||
+        kept.entries.any((entry) => answered[entry.key] != entry.value)) {
+      throw StateError('A stamp of "$key" changed a name of the caller.');
+    }
+    _metadata[key] = metadata;
   }
 
   @override

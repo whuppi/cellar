@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/cellar.dart' show Cellar, CellarEncryption;
+import 'package:cellar/cellar.dart' show Cellar;
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show MetadataRewritingMover;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
@@ -24,9 +26,66 @@ import '../harness/heard_by_zone.dart';
 import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 
-/// EncryptedBackend with the fake encryptor — pure, runs on every platform.
+// EncryptedBackend: objects this build seals, and objects of 1.0.0, planted in
+// the store before the layer opens it and read through the encryptor the
+// application kept. Pure, runs on every platform.
+
+/// The layer over [inner] with [encryptor], a [FakeEncryptor] unless told, as
+/// the reader of 1.0.0's objects.
+EncryptedBackend _reading(
+  StorageBackend inner, {
+  String bucket = 'test',
+  ObjectEncryptor? encryptor,
+  EncryptionKeyResolver keyResolver = const FixedKeyResolver('k'),
+}) => encryptedOver(
+  inner,
+  bucket: bucket,
+  encryption: testEncryption(
+    legacy: LegacyEncryption(
+      encryptor: encryptor ?? FakeEncryptor(),
+      keyResolver: keyResolver,
+    ),
+  ),
+);
+
+/// The record 1.0.0 left on an encrypted object of [size] bytes.
+Map<String, String> _bareRecord(int size) => {
+  'encrypted': 'true',
+  'originalSize': '$size',
+};
+
+/// Stores [plain] at [key] of [store] as an earlier build stored an encrypted
+/// object: what [encryptor] makes of it, as one buffer or [streamed], under
+/// [record], 1.0.0's own unless told.
+Future<void> _plant(
+  StorageBackend store,
+  String key,
+  Uint8List plain, {
+  ObjectEncryptor? encryptor,
+  Object encryptionKey = 'k',
+  bool streamed = false,
+  Map<String, String>? record,
+}) async {
+  final by = encryptor ?? FakeEncryptor();
+  final cipher = streamed
+      ? Uint8List.fromList([
+          await for (final piece in by.encryptStream(
+            Stream.value(plain),
+            encryptionKey,
+          ))
+            ...piece,
+        ])
+      : await by.encryptBytes(plain, encryptionKey);
+  await store.write(
+    key,
+    cipher,
+    WriteOptions(metadata: record ?? _bareRecord(plain.length)),
+  );
+}
+
 /// A store whose every `head` reports the same size and time, with a new etag
 /// each call: the replacement of an object with another of its size, in the
 /// same instant.
@@ -89,38 +148,6 @@ Future<void> _cutToHeader(InMemoryBackend inner) async {
     Uint8List.sublistView(await inner.read('k'), 0, FakeEncryptor().headerSize),
     WriteOptions(metadata: stored.metadata),
   );
-}
-
-/// A resolver that makes a new key object for each call.
-final class _NewKeys implements EncryptionKeyResolver {
-  const _NewKeys(this._make);
-
-  final Object Function(String storageKey) _make;
-
-  @override
-  Future<Object?> resolveKey(String storageKey) async => _make(storageKey);
-
-  @override
-  void clearCache() {}
-}
-
-/// An encryption key that is equal to another with the same [text].
-final class _EqualKey {
-  const _EqualKey(this.text, this.askedFor);
-
-  final String text;
-
-  /// The storage key it was made for, which its equality leaves out.
-  final String askedFor;
-
-  @override
-  bool operator ==(Object other) => other is _EqualKey && other.text == text;
-
-  @override
-  int get hashCode => text.hashCode;
-
-  @override
-  String toString() => text;
 }
 
 /// A store whose copies wait at [hold] before they copy anything.
@@ -190,13 +217,6 @@ final class _CountsStreamed extends ForwardingBackend {
   }
 }
 
-/// A [FakeEncryptor] that cannot read the headers it writes.
-final class _RefusesItsHeaders extends FakeEncryptor {
-  @override
-  EncryptionHeader parseHeader(Uint8List headerBytes) =>
-      throw const InvalidHeaderError('(unknown)', cause: 'not mine');
-}
-
 /// A [FakeEncryptor] whose headers are 8 bytes longer than its [headerSize]
 /// says, which [parseHeader] reports. 1.0.0 could read what it wrote.
 final class _LongHeaders extends FakeEncryptor {
@@ -249,17 +269,6 @@ final class _LongHeaders extends FakeEncryptor {
       chunkCount: header.chunkCount,
     );
   }
-}
-
-/// A [FakeEncryptor] that gives other sizes than its own.
-final class _Sizes extends FakeEncryptor {
-  _Sizes({this.headerSize = 32, this.chunkMacSize = 4});
-
-  @override
-  final int headerSize;
-
-  @override
-  final int chunkMacSize;
 }
 
 /// A [FakeEncryptor] of 4-byte chunks that writes an empty object as one empty
@@ -321,23 +330,13 @@ final class _ReplacesOnFirstRange extends ForwardingBackend {
   }
 }
 
-/// A store that runs [_once] between the head it answers and the caller's
-/// next call: the object is changed in that gap.
-final class _RunsAfterHead extends ForwardingBackend {
-  _RunsAfterHead(super.inner, this._once);
-
-  final Future<void> Function() _once;
-  bool _ran = false;
+/// A store whose streamed reads fail.
+final class _FailsReadStream extends ForwardingBackend {
+  _FailsReadStream(super.inner);
 
   @override
-  Future<ObjectInfo?> head(String key) async {
-    final info = await inner.head(key);
-    if (!_ran) {
-      _ran = true;
-      await _once();
-    }
-    return info;
-  }
+  Stream<List<int>> readStream(String key) =>
+      Stream.error(ReadError(key, cause: 'injected'));
 }
 
 /// A store whose streamed write fails on the first chunk it receives, as a
@@ -457,23 +456,18 @@ void runEncryptedBattery() {
     test('a metadata change made on an object that another writer replaces '
         'keeps the names of the object it changed', () async {
       final raw = InMemoryBackend();
-      final writer = EncryptedBackend(
-        inner: raw,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final writer = encryptedOver(raw);
       await writer.write(
         'k',
         Uint8List.fromList([1, 2, 3]),
         const WriteOptions(encrypt: false),
       );
-      final enc = EncryptedBackend(
-        inner: _RunsAfterHead(
+      final enc = encryptedOver(
+        _ReplacesAfterHead(
           raw,
+          'k',
           () => writer.write('k', Uint8List.fromList([9, 9, 9])),
         ),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
       );
 
       await enc.replaceMetadata('k', metadata: {'x': '1'});
@@ -485,23 +479,15 @@ void runEncryptedBattery() {
       await enc.dispose();
     });
 
-    test('a move between two keys keeps a write that lands on the source '
-        'meanwhile', () async {
+    test('a move that writes the destination and then deletes the source keeps '
+        'a write that lands on the source meanwhile', () async {
       late final EncryptedBackend writer;
       final raw = _RunsBeforeDelete(
         () => writer.write('a', Uint8List.fromList([7, 7, 7])),
       );
-      const resolver = MapKeyResolver({'a': 'ka', 'b': 'kb'});
-      writer = EncryptedBackend(
-        inner: raw,
-        encryptor: FakeEncryptor(),
-        keyResolver: resolver,
-      );
-      final enc = EncryptedBackend(
-        inner: raw,
-        encryptor: FakeEncryptor(),
-        keyResolver: resolver,
-      );
+      final store = _Moves(raw, rewrites: false);
+      writer = encryptedOver(store);
+      final enc = encryptedOver(store);
       await enc.write('a', Uint8List.fromList([1, 2, 3]));
 
       await expectLater(
@@ -523,22 +509,9 @@ void runEncryptedBattery() {
       ),
     );
 
-    EncryptedBackend layer(StorageBackend inner) => EncryptedBackend(
-      inner: inner,
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('k'),
-    );
+    EncryptedBackend layer(StorageBackend inner) => _reading(inner);
 
     final plain = Uint8List.fromList(utf8.encode('plain text here'));
-
-    test('a new encrypted object is named cellar.encrypted, with no bare '
-        'encrypted', () async {
-      final inner = InMemoryBackend();
-      await layer(inner).write('a', plain);
-      final stored = await inner.head('a');
-      expect(stored!.metadata['cellar.encrypted'], 'true');
-      expect(stored.metadata.containsKey('encrypted'), isFalse);
-    });
 
     test('a caller may use the bare names encrypted and originalSize on a new '
         'store, plain and encrypted', () async {
@@ -618,7 +591,7 @@ void runEncryptedBattery() {
     });
 
     test('replacing the metadata of an object of a store born at 1 keeps it '
-        'encrypted, and names it cellar.encrypted', () async {
+        'encrypted: it is sealed, and none of its old names stays', () async {
       final inner = InMemoryBackend();
       await bornAt(inner, 1);
       final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
@@ -632,9 +605,9 @@ void runEncryptedBattery() {
       final enc = layer(inner);
       await enc.replaceMetadata('a', metadata: {'x': '1'});
       final stored = await inner.head('a');
-      expect(stored!.metadata['cellar.encrypted'], 'true');
-      expect(stored.metadata.containsKey('encrypted'), isFalse);
+      expect(stored!.metadata.keys, unorderedEquals(['x', metaSeal]));
       expect(await enc.read('a'), plain);
+      expect((await enc.head('a'))!.encrypted, isTrue);
       expect((await enc.head('a'))!.metadata, {'x': '1'});
     });
   });
@@ -650,11 +623,7 @@ void runEncryptedBattery() {
       List<int>.generate(300, (i) => (i * 3 + 1) & 0xFF),
     );
 
-    EncryptedBackend layer(StorageBackend inner) => EncryptedBackend(
-      inner: inner,
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('k'),
-    );
+    EncryptedBackend layer(StorageBackend inner) => encryptedOver(inner);
 
     test('a plain object replaced by an encrypted one: read, readStream and '
         'readRange answer the new plaintext', () async {
@@ -716,7 +685,7 @@ void runEncryptedBattery() {
     test('a plain object that begins with the header is answered as stored, '
         'with exactly one extra head', () async {
       final counting = CountingMemory();
-      final enc = layer(counting);
+      final enc = _reading(counting);
       final magic = Uint8List.fromList(utf8.encode('FAKE plain bytes'));
       await enc.write('p', magic, const WriteOptions(encrypt: false));
 
@@ -732,26 +701,37 @@ void runEncryptedBattery() {
       await enc.dispose();
     });
 
-    test('ordinary plain and encrypted objects, read without a race, make one '
-        'head each', () async {
-      final counting = CountingMemory();
-      final enc = layer(counting);
-      await enc.write('p', oldPlain, const WriteOptions(encrypt: false));
-      await enc.write('e', secret);
+    test(
+      'read without a race, a plain object makes two heads, and a sealed one '
+      'makes one head and one read of its bytes',
+      () async {
+        final counting = CountingMemory();
+        final enc = layer(counting);
+        await enc.write('p', oldPlain, const WriteOptions(encrypt: false));
+        await enc.write('e', secret);
 
-      for (final key in ['p', 'e']) {
-        counting.reads.clear();
-        await enc.read(key);
-        expect(counting.reads, ['head', 'read'], reason: 'read of $key');
-        counting.reads.clear();
-        await enc.readStream(key).toList();
-        expect(counting.reads, [
-          'head',
-          'readStream',
-        ], reason: 'readStream of $key');
-      }
-      await enc.dispose();
-    });
+        // A plain body is known to be the one its record describes by a head on
+        // each side of it. A sealed one says it itself.
+        final calls = <String, Future<Object?> Function(String key)>{
+          'read': enc.read,
+          'readStream': (key) => enc.readStream(key).toList(),
+          'readRange': (key) => enc.readRange(key, start: 10, length: 20),
+        };
+        for (final (key, call, reads) in [
+          ('p', 'read', ['head', 'read', 'head']),
+          ('p', 'readStream', ['head', 'readStream', 'head']),
+          ('p', 'readRange', ['head', 'readRange', 'head']),
+          ('e', 'read', ['head', 'readStream']),
+          ('e', 'readStream', ['head', 'readStream']),
+          ('e', 'readRange', ['head', 'readRange']),
+        ]) {
+          counting.reads.clear();
+          await calls[call]!(key);
+          expect(counting.reads, reads, reason: '$call of $key');
+        }
+        await enc.dispose();
+      },
+    );
 
     test('a replacement at every one of four attempts is a ReadError, and the '
         'stream has given its listener no byte', () async {
@@ -793,11 +773,7 @@ void runEncryptedBattery() {
     });
 
     test('EncryptedBackend', () {
-      final decorator = EncryptedBackend(
-        inner: InMemoryBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final decorator = encryptedOver(InMemoryBackend());
       expect(identical(decorator.capabilities, decorator.capabilities), isTrue);
     });
 
@@ -813,18 +789,30 @@ void runEncryptedBattery() {
   group('a range at the end of an object', () {
     final body = Uint8List.fromList(List<int>.generate(300, (i) => i & 0xFF));
 
-    EncryptedBackend layer(StorageBackend inner) => EncryptedBackend(
-      inner: inner,
-      encryptor: FakeEncryptor(streamChunkSize: 64),
-      keyResolver: const FixedKeyResolver('k'),
-    );
+    final small = FakeEncryptor(streamChunkSize: 64);
 
-    for (final encrypted in [true, false]) {
-      final kind = encrypted ? 'an encrypted object' : 'a plain object';
+    /// The layer over a store that holds [body] at `a` as [kind] says.
+    Future<EncryptedBackend> holding(String kind, [Uint8List? content]) async {
+      final inner = InMemoryBackend();
+      if (kind == 'an object of 1.0.0') {
+        await _plant(inner, 'a', content ?? body, encryptor: small);
+      }
+      final enc = _reading(inner, encryptor: small);
+      if (kind != 'an object of 1.0.0') {
+        final sealed = kind == 'an encrypted object';
+        await enc.write('a', content ?? body, WriteOptions(encrypt: sealed));
+      }
+      return enc;
+    }
 
+    const kinds = [
+      'an encrypted object',
+      'a plain object',
+      'an object of 1.0.0',
+    ];
+    for (final kind in kinds) {
       test('$kind: a start at the end, or past it, answers no bytes', () async {
-        final enc = layer(InMemoryBackend());
-        await enc.write('a', body, WriteOptions(encrypt: encrypted));
+        final enc = await holding(kind);
         expect(
           await enc.readRange('a', start: body.length, length: 5),
           isEmpty,
@@ -839,8 +827,7 @@ void runEncryptedBattery() {
       test(
         '$kind: a range that begins inside and runs past the end is clipped',
         () async {
-          final enc = layer(InMemoryBackend());
-          await enc.write('a', body, WriteOptions(encrypt: encrypted));
+          final enc = await holding(kind);
           expect(
             await enc.readRange('a', start: body.length - 5, length: 1000),
             body.sublist(body.length - 5),
@@ -854,13 +841,14 @@ void runEncryptedBattery() {
       );
     }
 
-    test('the empty encrypted object answers no bytes for any range', () async {
-      final enc = layer(InMemoryBackend());
-      await enc.write('e', Uint8List(0));
-      expect(await enc.readRange('e', start: 0, length: 5), isEmpty);
-      expect(await enc.readRange('e', start: 7, length: 5), isEmpty);
-      await enc.dispose();
-    });
+    for (final kind in ['an encrypted object', 'an object of 1.0.0']) {
+      test('$kind that is empty answers no bytes for any range', () async {
+        final enc = await holding(kind, Uint8List(0));
+        expect(await enc.readRange('a', start: 0, length: 5), isEmpty);
+        expect(await enc.readRange('a', start: 7, length: 5), isEmpty);
+        await enc.dispose();
+      });
+    }
   });
 
   group('the record says whether an object is encrypted', () {
@@ -868,11 +856,7 @@ void runEncryptedBattery() {
 
     test('a plain object whose bytes begin with the header reads back as '
         'stored, by read, readStream and readRange', () async {
-      final enc = EncryptedBackend(
-        inner: InMemoryBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final enc = _reading(InMemoryBackend());
       await enc.write('p', magicPlain, const WriteOptions(encrypt: false));
       expect(await enc.read('p'), magicPlain);
       final got = BytesBuilder();
@@ -893,11 +877,7 @@ void runEncryptedBattery() {
         Uint8List.fromList(utf8.encode('no header here, 1234567890')),
         const WriteOptions(metadata: {metaEncrypted: 'true'}),
       );
-      final enc = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final enc = _reading(inner);
       await expectLater(enc.read('k'), throwsA(isA<CorruptedObjectError>()));
       await expectLater(
         enc.readStream('k').toList(),
@@ -927,11 +907,8 @@ void runEncryptedBattery() {
       return inner;
     }
 
-    EncryptedBackend over(InMemoryBackend inner) => EncryptedBackend(
-      inner: inner,
-      encryptor: FakeEncryptor(streamChunkSize: 4),
-      keyResolver: const FixedKeyResolver('k'),
-    );
+    EncryptedBackend over(InMemoryBackend inner) =>
+        _reading(inner, encryptor: FakeEncryptor(streamChunkSize: 4));
 
     test('a whole object of three chunks reads back', () async {
       final got = BytesBuilder();
@@ -960,11 +937,8 @@ void runEncryptedBattery() {
 
     setUp(() => inner = InMemoryBackend());
 
-    EncryptedBackend over({required bool framesEmpty}) => EncryptedBackend(
-      inner: inner,
-      encryptor: _EmptyFraming(framesEmpty: framesEmpty),
-      keyResolver: const FixedKeyResolver('k'),
-    );
+    final small = FakeEncryptor(streamChunkSize: 4);
+    EncryptedBackend old() => _reading(inner, encryptor: small);
 
     Map<String, Future<Object?> Function()> readsOf(EncryptedBackend enc) => {
       'read': () => enc.read('k'),
@@ -980,22 +954,37 @@ void runEncryptedBattery() {
           enc.writeStream('k', Stream.value(const [])),
     };
 
-    test('a streamed object cut to its header is corrupt for every read, as '
-        'for head', () async {
-      final enc = over(framesEmpty: true);
-      await enc.writeStream('k', Stream.value(seqBytes(12)));
-      await _cutToHeader(inner);
-      final corrupt = throwsA(isA<CorruptedObjectError>());
-      await expectLater(enc.head('k'), corrupt);
-      for (final MapEntry(key: name, value: read) in readsOf(enc).entries) {
-        await expectLater(read(), corrupt, reason: name);
-      }
-    });
+    for (final (whose, record) in [
+      ('1.0.0', _bareRecord(12)),
+      (
+        'a build before the first 2.0.0',
+        {metaEncrypted: 'true', metaEncryptionChunkSize: '4'},
+      ),
+    ]) {
+      test('a streamed object cut to its header is corrupt for every read, as '
+          'for head, under the record of $whose', () async {
+        await _plant(
+          inner,
+          'k',
+          seqBytes(12),
+          encryptor: small,
+          streamed: true,
+          record: record,
+        );
+        await _cutToHeader(inner);
+        final enc = old();
+        final corrupt = throwsA(isA<CorruptedObjectError>());
+        await expectLater(enc.head('k'), corrupt);
+        for (final MapEntry(key: name, value: read) in readsOf(enc).entries) {
+          await expectLater(read(), corrupt, reason: name);
+        }
+      });
+    }
 
     test('a buffered object cut to its header fails every read', () async {
-      final enc = over(framesEmpty: true);
-      await enc.write('k', seqBytes(12));
+      await _plant(inner, 'k', seqBytes(12), encryptor: small);
       await _cutToHeader(inner);
+      final enc = old();
       for (final MapEntry(key: name, value: read) in readsOf(enc).entries) {
         await expectLater(read(), throwsA(isA<StorageError>()), reason: name);
       }
@@ -1003,39 +992,13 @@ void runEncryptedBattery() {
 
     for (final MapEntry(key: name, value: write) in emptyWrites.entries) {
       test('$name of no bytes reads as empty', () async {
-        final enc = over(framesEmpty: true);
+        final enc = encryptedOver(inner);
         await write(enc);
         expect((await enc.head('k'))!.size, 0);
         for (final MapEntry(key: name, value: read) in readsOf(enc).entries) {
           expect(await read(), isEmpty, reason: name);
         }
       });
-
-      test(
-        '$name of no bytes with an encryptor that writes a header alone is a '
-        'WriteError that names the contract, and stores nothing',
-        () async {
-          final enc = over(framesEmpty: false);
-          final refused = throwsA(
-            isA<WriteError>()
-                .having((e) => e.key, 'key', 'k')
-                .having(
-                  (e) => '${e.cause}',
-                  'cause',
-                  contains(
-                    'an empty plaintext is encrypted to a header and one final '
-                    'chunk that holds only its MAC',
-                  ),
-                ),
-          );
-          await expectLater(write(enc), refused);
-          expect(await inner.exists('k'), isFalse);
-          // An object already there stays, and the encryptor writes others.
-          await enc.write('k', seqBytes(5));
-          await expectLater(write(enc), refused);
-          expect(await enc.read('k'), seqBytes(5));
-        },
-      );
     }
 
     test('an empty object with a final chunk that 1.0.0 stored, and could not '
@@ -1053,8 +1016,8 @@ void runEncryptedBattery() {
           metadata: {'encrypted': 'true', 'originalSize': '0'},
         ),
       );
-      final enc = EncryptedBackend(
-        inner: inner,
+      final enc = _reading(
+        inner,
         encryptor: const TestObjectEncryptorV2(),
         keyResolver: const FixedKeyResolver('key'),
       );
@@ -1067,90 +1030,13 @@ void runEncryptedBattery() {
       expect(await enc.read('copy'), isEmpty);
     });
 
-    test('a header of another size than the encryptor names fails every write, '
-        'and stores nothing', () async {
-      final enc = EncryptedBackend(
-        inner: inner,
-        encryptor: _LongHeaders(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
-      final refused = throwsA(
-        isA<WriteError>().having(
-          (e) => '${e.cause}',
-          'cause',
-          allOf(contains('40'), contains('32'), contains('headerSize')),
-        ),
-      );
-      await expectLater(enc.write('k', seqBytes(10)), refused);
-      await expectLater(
-        enc.writeStream('k', Stream.value(seqBytes(10))),
-        refused,
-      );
-      expect(await inner.exists('k'), isFalse);
-    });
-
-    test('a buffered write whose header the encryptor refuses is a WriteError, '
-        'as a streamed one, and stores nothing', () async {
-      final enc = EncryptedBackend(
-        inner: inner,
-        encryptor: _RefusesItsHeaders(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
-      for (final write in [
-        () => enc.write('k', seqBytes(10)),
-        () => enc.writeStream('k', Stream.value(seqBytes(10))),
-      ]) {
-        await expectLater(
-          write(),
-          throwsA(
-            isA<WriteError>().having(
-              (e) => e.cause,
-              'cause',
-              isA<InvalidHeaderError>(),
-            ),
-          ),
-        );
-      }
-      expect(await inner.exists('k'), isFalse);
-    });
-
-    test('a header with a chunk size above the largest one fails every write, '
-        'and stores nothing', () async {
-      EncryptedBackend naming(int chunkSize) => EncryptedBackend(
-        inner: inner,
-        encryptor: _NamesChunkSize(chunkSize),
-        keyResolver: const FixedKeyResolver('k'),
-      );
-      final over = naming(ObjectEncryptor.maxChunkSize + 1);
-      final refused = throwsA(
-        isA<WriteError>().having(
-          (e) => '${e.cause}',
-          'cause',
-          contains('maxChunkSize'),
-        ),
-      );
-      await expectLater(over.write('k', seqBytes(10)), refused);
-      await expectLater(
-        over.writeStream('k', Stream.value(seqBytes(10))),
-        refused,
-      );
-      expect(await inner.exists('k'), isFalse);
-      await naming(ObjectEncryptor.maxChunkSize).write('k', seqBytes(10));
-      expect(await inner.exists('k'), isTrue);
-    });
-
     test('a streamed read of a header with a chunk size above the largest one '
         'is corrupt, and reads no body', () async {
       final counting = _CountsStreamed(inner);
-      await EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      ).writeStream('k', Stream.value(Uint8List(200000)));
-      final enc = EncryptedBackend(
-        inner: counting,
+      await _plant(inner, 'k', Uint8List(200000), streamed: true);
+      final enc = _reading(
+        counting,
         encryptor: _NamesChunkSize(ObjectEncryptor.maxChunkSize + 1),
-        keyResolver: const FixedKeyResolver('k'),
       );
       await expectLater(
         enc.readStream('k').toList(),
@@ -1166,13 +1052,21 @@ void runEncryptedBattery() {
     });
 
     test('a record that names a size below 0 names no size', () async {
-      final enc = over(framesEmpty: true);
-      await enc.write('k', seqBytes(10));
-      await inner.replaceMetadata(
-        'k',
-        metadata: {metaEncrypted: 'true', metaOriginalSize: '-5'},
-      );
-      expect((await enc.head('k'))!.size, 10);
+      for (final record in [
+        _bareRecord(-5),
+        {metaEncrypted: 'true', metaOriginalSize: '-5'},
+      ]) {
+        await _plant(
+          inner,
+          'k',
+          seqBytes(10),
+          encryptor: small,
+          record: record,
+        );
+        final enc = old();
+        expect((await enc.head('k'))!.size, 10);
+        expect(await enc.read('k'), seqBytes(10));
+      }
     });
 
     test('an object already stored with a header of another size reads whole '
@@ -1193,11 +1087,7 @@ void runEncryptedBattery() {
           cipher,
           const WriteOptions(metadata: {metaEncrypted: 'true'}),
         );
-        final enc = EncryptedBackend(
-          inner: inner,
-          encryptor: encryptor,
-          keyResolver: const FixedKeyResolver('k'),
-        );
+        final enc = _reading(inner, encryptor: encryptor);
         expect((await enc.head('k'))!.size, 10);
         expect(await enc.read('k'), seqBytes(10));
         expect(
@@ -1208,22 +1098,6 @@ void runEncryptedBattery() {
           for (final piece in await enc.readStream('k').toList()) ...piece,
         ], seqBytes(10));
       }
-    });
-
-    test('an encryptor with a headerSize or a chunkMacSize of 0 is an '
-        'ArgumentError when the layer is built', () {
-      for (final (name, encryptor) in [
-        ('headerSize', _Sizes(headerSize: 0)),
-        ('chunkMacSize', _Sizes(chunkMacSize: 0)),
-      ]) {
-        expect(
-          () => EncryptedBackend(inner: inner, encryptor: encryptor),
-          throwsA(
-            isA<ArgumentError>().having((e) => e.name, 'name', contains(name)),
-          ),
-        );
-      }
-      EncryptedBackend(inner: inner, encryptor: _Sizes());
     });
   });
 
@@ -1245,11 +1119,7 @@ void runEncryptedBattery() {
           sealed.takeBytes(),
           const WriteOptions(metadata: {'encrypted': 'true'}),
         );
-        final enc = EncryptedBackend(
-          inner: inner,
-          encryptor: encryptor,
-          keyResolver: const FixedKeyResolver('k'),
-        );
+        final enc = _reading(inner, encryptor: encryptor);
         expect(await enc.read('k'), isEmpty);
         expect(await enc.readStream('k').toList(), isEmpty);
         expect((await enc.head('k'))!.size, 0);
@@ -1283,18 +1153,13 @@ void runEncryptedBattery() {
           enc.readRange('k', start: 9, length: 4),
     };
 
-    EncryptedBackend over(
-      StorageBackend inner, {
-      Map<String, Object> encryptionKeys = const {
-        'k': 'one',
-        'same': 'one',
-        'other': 'two',
-      },
-    }) => EncryptedBackend(
-      inner: inner,
-      encryptor: FakeEncryptor(streamChunkSize: 4),
-      keyResolver: MapKeyResolver(encryptionKeys),
-    );
+    EncryptedBackend over(StorageBackend inner, {String bucket = 'test'}) =>
+        _reading(
+          inner,
+          bucket: bucket,
+          encryptor: FakeEncryptor(streamChunkSize: 4),
+          keyResolver: const FixedKeyResolver('one'),
+        );
 
     /// A store born at [born] that holds the header alone under [metadata].
     Future<InMemoryBackend> storeOf(
@@ -1347,57 +1212,69 @@ void runEncryptedBattery() {
         await expectEmpty(over(await storeOf(1, names)), 'k');
       });
 
-      test('stay an empty object in a store born at 1 after each change, under '
-          '$what', () async {
-        final inner = await storeOf(1, names);
-        final enc = over(inner);
-        await enc.replaceMetadata('k', metadata: {'m': '1'});
-        await expectEmpty(enc, 'k');
-        await enc.replaceMetadata('k', contentType: 'a/b');
-        await expectEmpty(enc, 'k');
-        await enc.capabilities.ageStamps!.stamp(
-          'k',
-          agedFrom: DateTime.utc(2020),
-          ifMatch: (await enc.head('k'))!.etag!,
-        );
-        await expectEmpty(enc, 'k');
-        await enc.copy('k', 'other');
-        await expectEmpty(enc, 'other');
-        await enc.capabilities.mover!.move('k', 'same');
-        await expectEmpty(enc, 'same');
-        await enc.capabilities.mover!.move('same', 'other');
-        await expectEmpty(enc, 'other');
-      });
+      final changes =
+          <String, (String, Future<void> Function(EncryptedBackend enc))>{
+            'a change of the metadata': (
+              'k',
+              (enc) => enc.replaceMetadata('k', metadata: {'m': '1'}),
+            ),
+            'a change of the content type': (
+              'k',
+              (enc) => enc.replaceMetadata('k', contentType: 'a/b'),
+            ),
+            'an age stamp': (
+              'k',
+              (enc) async => enc.capabilities.ageStamps!.stamp(
+                'k',
+                agedFrom: DateTime.utc(2020),
+                ifMatch: (await enc.head('k'))!.etag!,
+              ),
+            ),
+            'a copy': ('other', (enc) => enc.copy('k', 'other')),
+            'a move': (
+              'other',
+              (enc) => enc.capabilities.mover!.move('k', 'other'),
+            ),
+          };
+      for (final MapEntry(key: change, value: (at, make)) in changes.entries) {
+        // Each on a store of its own: all but the stamp write the object anew.
+        test('stay an empty object in a store born at 1 after $change, under '
+            '$what', () async {
+          final enc = over(await storeOf(1, names));
+          await make(enc);
+          await expectEmpty(enc, at);
+        });
+      }
 
       test('move to another bucket as an empty object, and stay where they are '
-          'when that bucket cannot store one, under $what', () async {
+          'when that bucket has no key for them, under $what', () async {
         final inner = await storeOf(1, names);
-        Future<Cellar> withTarget(ObjectEncryptor encryptor) async {
+        Future<Cellar> withTarget(TestWrappingKeys keys) async {
           final cellar = Cellar.withBackends({
-            'a': over(inner),
-            'b': EncryptedBackend(
-              inner: InMemoryBackend(),
-              encryptor: encryptor,
-              keyResolver: const FixedKeyResolver('three'),
+            'a': over(inner, bucket: 'a'),
+            'b': encryptedOver(
+              InMemoryBackend(),
+              bucket: 'b',
+              encryption: testEncryption(wrappingKeys: keys),
             ),
           }, defaultBucket: 'a');
           await cellar.open();
           return cellar;
         }
 
-        final refusing = await withTarget(_EmptyFraming(framesEmpty: false));
+        final refusing = await withTarget(TestWrappingKeys()..locked = true);
         await expectLater(
           refusing.move('k', 'k', toBucket: 'b'),
-          throwsA(isA<WriteError>()),
+          throwsA(isA<EncryptionKeyMissingError>()),
         );
         expect(await refusing.exists('k', bucket: 'b'), isFalse);
         expect(await refusing.read('k'), isEmpty);
 
-        final framing = await withTarget(FakeEncryptor());
-        await framing.move('k', 'k', toBucket: 'b');
-        expect(await framing.read('k', bucket: 'b'), isEmpty);
-        expect((await framing.head('k', bucket: 'b'))!.size, 0);
-        expect(await framing.exists('k'), isFalse);
+        final open = await withTarget(TestWrappingKeys());
+        await open.move('k', 'k', toBucket: 'b');
+        expect(await open.read('k', bucket: 'b'), isEmpty);
+        expect((await open.head('k', bucket: 'b'))!.size, 0);
+        expect(await open.exists('k'), isFalse);
       });
 
       test('stay an empty object when the chunk layer of 1.0.0 is moved out, '
@@ -1507,33 +1384,45 @@ void runEncryptedBattery() {
     late InMemoryBackend inner;
     final content = seqBytes(200);
 
-    EncryptedBackend over(FakeEncryptor encryptor) => EncryptedBackend(
-      inner: inner,
-      encryptor: encryptor,
-      keyResolver: const FixedKeyResolver('k'),
-    );
+    EncryptedBackend over(FakeEncryptor encryptor) =>
+        _reading(inner, encryptor: encryptor);
+
+    /// The records an earlier build left on [content]: 1.0.0's own, the one of
+    /// a build before the first 2.0.0, and one that names no size.
+    Map<String, String> recordOf(String build, {required bool streamed}) =>
+        switch (build) {
+          '1.0.0' => _bareRecord(content.length),
+          'a record with no size' => {metaEncrypted: 'true'},
+          _ => {
+            metaEncrypted: 'true',
+            if (streamed)
+              metaEncryptionChunkSize: '64'
+            else
+              metaOriginalSize: '${content.length}',
+          },
+        };
 
     setUp(() => inner = InMemoryBackend());
 
-    /// Writes `k` whole, by [streamed] or not, then puts [chunkSize] into its
-    /// header; without [names], its record names neither size nor chunk size.
+    /// Plants `k`, by [streamed] or not, under the record of [build], then puts
+    /// [chunkSize] into its header.
     Future<void> damaged(
       int chunkSize, {
       required bool streamed,
-      required bool names,
+      required String build,
     }) async {
-      final writer = over(FakeEncryptor(streamChunkSize: 64));
-      streamed
-          ? await writer.writeStream('k', Stream.value(content))
-          : await writer.write('k', content);
+      final record = recordOf(build, streamed: streamed);
+      await _plant(
+        inner,
+        'k',
+        content,
+        encryptor: FakeEncryptor(streamChunkSize: 64),
+        streamed: streamed,
+        record: record,
+      );
       final cipher = Uint8List.fromList(await inner.read('k'));
       cipher.buffer.asByteData().setUint32(12, chunkSize, Endian.little);
-      final stored = (await inner.head('k'))!.metadata;
-      await inner.write(
-        'k',
-        cipher,
-        WriteOptions(metadata: names ? stored : {metaEncrypted: 'true'}),
-      );
+      await inner.write('k', cipher, WriteOptions(metadata: record));
     }
 
     final reads = <String, Future<Object?> Function(EncryptedBackend enc)>{
@@ -1547,8 +1436,14 @@ void runEncryptedBattery() {
 
     for (final streamed in [false, true]) {
       final how = streamed ? 'streamed' : 'written';
-      for (final names in [true, false]) {
-        final under = names ? 'its record' : 'a record with no size';
+      for (final build in [
+        'a build before the first 2.0.0',
+        'a record with no size',
+        '1.0.0',
+      ]) {
+        final under = build.startsWith('a record')
+            ? build
+            : 'the record of $build';
         for (final (what, chunkSize, error) in [
           ('no chunk size', 0, isA<InvalidHeaderError>()),
           (
@@ -1559,12 +1454,14 @@ void runEncryptedBattery() {
         ]) {
           test('$what, $how, under $under: every read throws, and nothing is '
               'copied', () async {
-            await damaged(chunkSize, streamed: streamed, names: names);
+            await damaged(chunkSize, streamed: streamed, build: build);
             final enc = over(FakeEncryptor());
             for (final MapEntry(key: name, value: read) in reads.entries) {
               await expectLater(read(enc), throwsA(error), reason: name);
             }
-            if (!names) await expectLater(enc.head('k'), throwsA(error));
+            if (build == 'a record with no size') {
+              await expectLater(enc.head('k'), throwsA(error));
+            }
             expect(await inner.exists('copied'), isFalse);
           });
         }
@@ -1572,7 +1469,7 @@ void runEncryptedBattery() {
     }
 
     test('ends no listing: the object is in it with no information', () async {
-      await damaged(0, streamed: false, names: false);
+      await damaged(0, streamed: false, build: 'a record with no size');
       final enc = over(FakeEncryptor(streamChunkSize: 64));
       await enc.write('a', content);
       await enc.write('z', content);
@@ -1585,7 +1482,7 @@ void runEncryptedBattery() {
 
     test('another one than its record names: every read throws an '
         'InvalidHeaderError that names both', () async {
-      await damaged(65, streamed: true, names: true);
+      await damaged(65, streamed: true, build: 'a build before the first');
       final enc = over(FakeEncryptor());
       for (final MapEntry(key: name, value: read) in reads.entries) {
         await expectLater(
@@ -1605,26 +1502,23 @@ void runEncryptedBattery() {
 
     test('of an object replaced between the head and the bytes is read as the '
         'new one', () async {
-      final writer = over(FakeEncryptor(streamChunkSize: 64));
-      await writer.writeStream('k', Stream.value(content));
+      Future<void> plant(int chunkSize, Uint8List plain) => _plant(
+        inner,
+        'k',
+        plain,
+        encryptor: FakeEncryptor(streamChunkSize: chunkSize),
+        streamed: true,
+        record: {metaEncrypted: 'true', metaEncryptionChunkSize: '$chunkSize'},
+      );
       for (final read in [
         (EncryptedBackend enc) => enc.read('k'),
         (EncryptedBackend enc) async => Uint8List.fromList([
           for (final piece in await enc.readStream('k').toList()) ...piece,
         ]),
       ]) {
-        await writer.writeStream('k', Stream.value(content));
-        final racing = _ReplacesOnceArmed(
-          inner,
-          () =>
-              over(FakeEncryptor(streamChunkSize: 16))
-                  .writeStream('k', Stream.value(seqBytes(90))),
-        );
-        final enc = EncryptedBackend(
-          inner: racing,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('k'),
-        );
+        await plant(64, content);
+        final racing = _ReplacesOnceArmed(inner, () => plant(16, seqBytes(90)));
+        final enc = _reading(racing);
         await enc.exists('k');
         racing.armed = true;
         expect(await read(enc), seqBytes(90));
@@ -1633,22 +1527,40 @@ void runEncryptedBattery() {
   });
 
   group('an object cut at a chunk edge or with a changed header', () {
-    // An encryptor that marks the last chunk and authenticates its header.
+    // An encryptor that marks the last chunk and authenticates its header, as
+    // an application may have had with 1.0.0.
     late InMemoryBackend inner;
     late EncryptedBackend enc;
     final content = seqBytes(200);
+    final small = FakeEncryptor(streamChunkSize: 64);
     final writes = <String, Future<void> Function()>{
-      'written': () => enc.write('k', content),
-      'streamed': () => enc.writeStream('k', Stream.value(content)),
+      for (final streamed in [false, true])
+        for (final (build, record) in [
+          ('1.0.0', _bareRecord(200)),
+          (
+            'a build before the first 2.0.0',
+            {
+              metaEncrypted: 'true',
+              if (streamed)
+                metaEncryptionChunkSize: '64'
+              else
+                metaOriginalSize: '200',
+            },
+          ),
+        ])
+          '${streamed ? 'streamed' : 'written'} by $build': () => _plant(
+            inner,
+            'k',
+            content,
+            encryptor: small,
+            streamed: streamed,
+            record: record,
+          ),
     };
 
     setUp(() {
       inner = InMemoryBackend();
-      enc = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(streamChunkSize: 64),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      enc = _reading(inner, encryptor: small);
     });
 
     /// Stores [change] of the stored bytes of `k`, its record as it is.
@@ -1715,14 +1627,22 @@ void runEncryptedBattery() {
       }
 
       test(
-        '$how, cut after its second chunk: the move with one key renames it, '
-        'cut as it is, and it still does not read',
+        '$how, cut after its second chunk: no copy and no move of it lands, no '
+        'change of its metadata does, and it stays',
         () async {
           await write();
           await changed((cipher) => cipher.sublist(0, 32 + 136));
-          await enc.capabilities.mover!.move('k', 'moved');
-          expect((await inner.head('moved'))!.size, 32 + 136);
-          await expectLater(enc.read('moved'), damaged);
+          final before = (await inner.head('k'))!;
+          final mover = enc.capabilities.mover!;
+          await expectLater(mover.move('k', 'moved'), damaged);
+          await expectLater(enc.copy('k', 'moved'), damaged);
+          await expectLater(
+            enc.replaceMetadata('k', metadata: {'m': '1'}),
+            damaged,
+          );
+          expect(await inner.exists('moved'), isFalse);
+          expect((await inner.head('k'))!.etag, before.etag);
+          await expectLater(enc.read('k'), damaged);
         },
       );
 
@@ -1735,103 +1655,167 @@ void runEncryptedBattery() {
     }
   });
 
-  group(
-    'a cellar. name of a later version in an encrypted object\'s record',
-    () {
-      const later = 'cellar.later';
+  group('an object of 1.0.0 whose encryptor cannot tell that it was cut', () {
+    // No encryptor of 1.0.0 was told which chunk is the last, so only the sizes
+    // show a cut between two chunks. A record or a header names them.
+    const encryptor = TestObjectEncryptorV2();
+    final content = seqBytes(200);
+    late InMemoryBackend inner;
 
-      /// An encrypted object at `src` whose record holds [later].
-      Future<(CountingMemory, EncryptedBackend)> seeded(
-        Map<String, Object> encryptionKeys,
-      ) async {
-        final inner = CountingMemory();
-        final enc = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: MapKeyResolver(encryptionKeys),
-        );
-        await enc.write(
-          'src',
-          seqBytes(20),
-          const WriteOptions(metadata: {'m': '1'}),
-        );
-        await inner.replaceMetadata(
-          'src',
-          metadata: {...(await inner.head('src'))!.metadata, later: 'x'},
-        );
-        inner.calls.clear();
-        return (inner, enc);
+    /// The first [length] of the 248 bytes that 200 bytes are stored in, in
+    /// chunks of 64. The header of a [streamed] one names no size.
+    Future<EncryptedBackend> cutTo(int length, {required bool streamed}) async {
+      inner = InMemoryBackend();
+      final cipher = await encryptor.encryptBytes(content, 'k');
+      if (streamed) cipher.fillRange(4, 12, 0);
+      await inner.write(
+        'k',
+        cipher.sublist(0, length),
+        WriteOptions(metadata: _bareRecord(200)),
+      );
+      return _reading(inner, encryptor: encryptor);
+    }
+
+    Future<void> expectRefused(EncryptedBackend enc) async {
+      final corrupt = throwsA(isA<CorruptedObjectError>());
+      final before = (await inner.head('k'))!;
+      final calls = <String, Future<Object?> Function()>{
+        'read': () => enc.read('k'),
+        'readStream': () => enc.readStream('k').toList(),
+        for (final start in [0, 59, 64, 130, 190, 200, 900])
+          'readRange from $start': () =>
+              enc.readRange('k', start: start, length: 10),
+        'copy': () => enc.copy('k', 'other'),
+        'move': () => enc.capabilities.mover!.move('k', 'other'),
+        'replaceMetadata': () => enc.replaceMetadata('k', metadata: {'m': '1'}),
+      };
+      for (final MapEntry(key: name, value: call) in calls.entries) {
+        await expectLater(call(), corrupt, reason: name);
       }
+      expect(await inner.exists('other'), isFalse);
+      expect((await inner.head('k'))!.etag, before.etag);
+    }
 
-      test('stays when the metadata is replaced', () async {
-        final (inner, enc) = await seeded({'src': 'one'});
-        await enc.replaceMetadata('src', metadata: {'m': '2'});
-        expect((await inner.head('src'))!.metadata, containsPair(later, 'x'));
-        expect((await enc.head('src'))!.metadata, {'m': '2'});
+    for (final streamed in [false, true]) {
+      final how = streamed ? 'streamed' : 'written';
+
+      test('$how, whole, reads as it was', () async {
+        final enc = await cutTo(248, streamed: streamed);
+        expect(await enc.read('k'), content);
+        expect((await enc.head('k'))!.size, 200);
+        expect(
+          await enc.readRange('k', start: 190, length: 50),
+          content.sublist(190),
+        );
+        await enc.copy('k', 'other');
+        expect(await enc.read('other'), content);
       });
 
-      test('stays in a move that keeps the encrypted bytes', () async {
-        final (inner, enc) = await seeded({'src': 'one', 'dst': 'one'});
+      for (final chunks in [1, 2, 3]) {
+        test(
+          '$how, cut to $chunks chunks: every read, copy, move and change of '
+          'its metadata is refused, and it stays',
+          () async {
+            await expectRefused(
+              await cutTo(32 + 68 * chunks, streamed: streamed),
+            );
+          },
+        );
+      }
+    }
+
+    test('cut to exactly the length of its plaintext, which its header names, '
+        'is no plain object: every one of them is refused', () async {
+      // 1.0.0 also stored plain objects of just the size their record names.
+      await expectRefused(await cutTo(200, streamed: false));
+    });
+  });
+
+  group('a cellar. name of a later version in an encrypted object\'s record', () {
+    const later = 'cellar.later';
+
+    /// A layer over [raw] with an encrypted object at `src` whose record holds
+    /// [later].
+    Future<EncryptedBackend> seeded(
+      StorageBackend raw, {
+      String bucket = 'test',
+    }) async {
+      final enc = encryptedOver(raw, bucket: bucket);
+      await enc.write(
+        'src',
+        seqBytes(20),
+        const WriteOptions(metadata: {'m': '1'}),
+      );
+      await raw.replaceMetadata(
+        'src',
+        metadata: {...(await raw.head('src'))!.metadata, later: 'x'},
+      );
+      return enc;
+    }
+
+    test('stays when the metadata is replaced', () async {
+      final inner = InMemoryBackend();
+      final enc = await seeded(inner);
+      await enc.replaceMetadata('src', metadata: {'m': '2'});
+      expect((await inner.head('src'))!.metadata, containsPair(later, 'x'));
+      expect((await enc.head('src'))!.metadata, {'m': '2'});
+    });
+
+    for (final (name, create) in <(String, StorageBackend Function())>[
+      ('InMemoryBackend', InMemoryBackend.new),
+      (
+        'a store that can only move',
+        () => _Moves(InMemoryBackend(), rewrites: false),
+      ),
+      ('PartStoreBackend', () => PartStoreBackend(store: MemoryPartStore())),
+    ]) {
+      test('stays in a move that keeps the encrypted bytes: $name', () async {
+        final inner = create();
+        final enc = await seeded(inner);
+        final body = await inner.read('src');
         await enc.capabilities.mover!.move('src', 'dst');
-        expect(inner.calls, ['move']);
+        expect(await inner.read('dst'), body);
         expect((await inner.head('dst'))!.metadata, containsPair(later, 'x'));
         expect((await enc.head('dst'))!.metadata, {'m': '1'});
+        expect(await enc.read('dst'), seqBytes(20));
       });
+    }
 
-      test('goes in a copy and a move that encrypt again', () async {
-        final (inner, enc) = await seeded({
-          'src': 'one',
-          'copied': 'two',
-          'moved': 'three',
-        });
-        await enc.copy('src', 'copied');
-        await enc.capabilities.mover!.move('src', 'moved');
-        for (final key in ['copied', 'moved']) {
-          final stored = (await inner.head(key))!.metadata;
-          expect(stored, isNot(contains(later)), reason: key);
-          expect((await enc.head(key))!.metadata, {'m': '1'}, reason: key);
-          expect(await enc.read(key), seqBytes(20), reason: key);
-        }
-      });
+    test('goes in a copy', () async {
+      final inner = InMemoryBackend();
+      final enc = await seeded(inner);
+      await enc.copy('src', 'copied');
+      final stored = (await inner.head('copied'))!.metadata;
+      expect(stored, isNot(contains(later)));
+      expect((await enc.head('copied'))!.metadata, {'m': '1'});
+      expect(await enc.read('copied'), seqBytes(20));
+    });
 
-      test('goes in a copy and a move to another bucket', () async {
-        final (_, enc) = await seeded({'src': 'one'});
-        final target = InMemoryBackend();
-        final cellar = Cellar.withBackends({
-          'a': enc,
-          'b': EncryptedBackend(
-            inner: target,
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('two'),
-          ),
-        }, defaultBucket: 'a');
-        await cellar.open();
-        addTearDown(cellar.dispose);
-        await cellar.copy('src', 'copied', toBucket: 'b');
-        await cellar.move('src', 'moved', toBucket: 'b');
-        for (final key in ['copied', 'moved']) {
-          final stored = (await target.head(key))!.metadata;
-          expect(stored, isNot(contains(later)), reason: key);
-          expect(
-            await cellar.read(key, bucket: 'b'),
-            seqBytes(20),
-            reason: key,
-          );
-        }
-      });
-    },
-  );
+    test('goes in a copy and a move to another bucket', () async {
+      final enc = await seeded(InMemoryBackend(), bucket: 'a');
+      final target = InMemoryBackend();
+      final cellar = Cellar.withBackends({
+        'a': enc,
+        'b': encryptedOver(target, bucket: 'b'),
+      }, defaultBucket: 'a');
+      await cellar.open();
+      addTearDown(cellar.dispose);
+      await cellar.copy('src', 'copied', toBucket: 'b');
+      await cellar.move('src', 'moved', toBucket: 'b');
+      for (final key in ['copied', 'moved']) {
+        final stored = (await target.head(key))!.metadata;
+        expect(stored, isNot(contains(later)), reason: key);
+        expect(await cellar.read(key, bucket: 'b'), seqBytes(20), reason: key);
+      }
+    });
+  });
 
   group('the names of cellar that a layer above keeps', () {
     for (final name in [metaCrc32, metaRemoved]) {
       test(
         '$name is seen in a head and a listing, and can be changed',
         () async {
-          final backend = EncryptedBackend(
-            inner: InMemoryBackend(),
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('names-key'),
-          );
+          final backend = encryptedOver(InMemoryBackend());
           await backend.write(
             'k',
             Uint8List(3),
@@ -1859,21 +1843,13 @@ void runEncryptedBattery() {
     test('a mark whose writer is above this build reads and refuses every '
         'change, and changes nothing', () async {
       final inner = InMemoryBackend();
-      final first = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final first = encryptedOver(inner);
       await first.write('a', Uint8List.fromList([1, 2, 3]));
       await first.dispose();
       await setMark(inner, {'v': 2, 'born': 2, 'minor': 0, 'writer': 1});
       final before = await inner.read(encryptedStateKey);
 
-      final ahead = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final ahead = encryptedOver(inner);
       expect(await ahead.read('a'), [1, 2, 3]);
       await expectLater(
         ahead.write('b', Uint8List.fromList([4])),
@@ -1893,20 +1869,12 @@ void runEncryptedBattery() {
     test('a mark whose reader is above this build refuses every call, '
         'reads included', () async {
       final inner = InMemoryBackend();
-      final first = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final first = encryptedOver(inner);
       await first.write('a', Uint8List.fromList([1, 2, 3]));
       await first.dispose();
       await setMark(inner, {'v': 2, 'born': 2, 'minor': 0, 'reader': 1});
 
-      final behind = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final behind = encryptedOver(inner);
       await expectLater(
         behind.read('a'),
         throwsA(
@@ -1926,11 +1894,7 @@ void runEncryptedBattery() {
 
     test('a streamed write that has not ended holds no key: a delete and a '
         'write of the key complete', () async {
-      final enc = EncryptedBackend(
-        inner: InMemoryBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final enc = encryptedOver(InMemoryBackend());
       final controller = StreamController<List<int>>();
       controller.add([1, 2, 3]);
       final pending = enc.writeStream('k', controller.stream);
@@ -1947,13 +1911,10 @@ void runEncryptedBattery() {
 
     test('a full disk on the first chunk of a streamed write fails it within a '
         'second, while the source stalls', () async {
-      final enc = EncryptedBackend(
-        inner: _FailsOnFirstChunk(InMemoryBackend()),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final enc = encryptedOver(_FailsOnFirstChunk(InMemoryBackend()));
       final source = StreamController<List<int>>();
-      source.add(List<int>.filled(100, 7));
+      // The store gets the first bytes when a chunk is full.
+      source.add(List<int>.filled(4096, 7));
       await expectLater(
         enc.writeStream('k', source.stream).timeout(const Duration(seconds: 1)),
         throwsA(isA<StateError>()),
@@ -1965,8 +1926,8 @@ void runEncryptedBattery() {
     test('a mark that another writer creates after this one looked is not '
         'overwritten', () async {
       final raw = InMemoryBackend();
-      final enc = EncryptedBackend(
-        inner: _MarkAppearsAfterLook(
+      final enc = encryptedOver(
+        _MarkAppearsAfterLook(
           raw,
           () => raw.write(
             encryptedStateKey,
@@ -1977,8 +1938,6 @@ void runEncryptedBattery() {
             ),
           ),
         ),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
       );
       await enc.write('a', Uint8List.fromList([1, 2, 3]));
       expect(jsonDecode(utf8.decode(await raw.read(encryptedStateKey))), {
@@ -1993,19 +1952,13 @@ void runEncryptedBattery() {
     test('a source changed during an encrypted copy gives the destination the '
         'version the copy then reads, whole', () async {
       final raw = InMemoryBackend();
-      final writer = EncryptedBackend(
-        inner: raw,
-        encryptor: FakeEncryptor(),
-        keyResolver: const MapKeyResolver({'a': 'ka', 'b': 'kb'}),
-      );
+      final writer = encryptedOver(raw);
       await writer.write('a', Uint8List.fromList([1, 2, 3]));
-      final enc = EncryptedBackend(
-        inner: _ChangesAfterFirstPiece(
+      final enc = encryptedOver(
+        _ChangesAfterFirstPiece(
           raw,
           () => writer.write('a', Uint8List.fromList([7, 7, 7])),
         ),
-        encryptor: FakeEncryptor(),
-        keyResolver: const MapKeyResolver({'a': 'ka', 'b': 'kb'}),
       );
       await enc.copy('a', 'b');
       expect(await enc.read('b'), [7, 7, 7]);
@@ -2015,11 +1968,7 @@ void runEncryptedBattery() {
 
     test('a clear keeps the mark, with the facts it read', () async {
       final inner = PartStoreBackend(store: MemoryPartStore());
-      final enc = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
+      final enc = encryptedOver(inner);
       await enc.write('a', Uint8List.fromList([1, 2, 3]));
       await setMark(inner, {'v': 2, 'born': 2, 'minor': 1, 'future': 'keep'});
 
@@ -2032,46 +1981,46 @@ void runEncryptedBattery() {
   });
 
   group('EncryptedBackend', () {
-    test('a range read straddling a same-size replacement that keeps its time '
-        'is not called unchanged', () async {
-      final inner = InMemoryBackend();
-      final enc = EncryptedBackend(
-        inner: _SameTimeReplacements(inner),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-        encryptByDefault: true,
-      );
-      await enc.write('a', Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+    for (final (kind, plain) in [
+      ('a plain object', true),
+      ('an object of 1.0.0', false),
+    ]) {
+      // A sealed object needs no such look: another version does not open.
+      test(
+        'a range read of $kind straddling a same-size replacement that keeps '
+        'its time is not called unchanged',
+        () async {
+          final inner = InMemoryBackend();
+          final body = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
+          plain ? await inner.write('a', body) : await _plant(inner, 'a', body);
+          final enc = _reading(_SameTimeReplacements(inner));
 
-      await expectLater(
-        enc.readRange('a', start: 0, length: 4),
-        throwsA(isA<ReadError>()),
+          await expectLater(
+            enc.readRange('a', start: 0, length: 4),
+            throwsA(isA<ReadError>()),
+          );
+        },
       );
-    });
+    }
 
-    test('a streamed read over a store that fills one buffer again returns the '
-        'bytes', () async {
-      final backend = EncryptedBackend(
-        inner: _RefillsItsBuffer(InMemoryBackend()),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      );
-      final data = Uint8List.fromList([
-        for (var i = 0; i < 1000; i++) (i * 7 + i ~/ 256) & 0xFF,
-      ]);
-      await backend.write('k', data);
-      final got = BytesBuilder();
-      await backend.readStream('k').forEach(got.add);
-      expect(got.takeBytes(), data);
-    });
+    for (final kind in ['an encrypted object', 'an object of 1.0.0']) {
+      test('a streamed read of $kind over a store that fills one buffer again '
+          'returns the bytes', () async {
+        final data = Uint8List.fromList([
+          for (var i = 0; i < 1000; i++) (i * 7 + i ~/ 256) & 0xFF,
+        ]);
+        final inner = InMemoryBackend();
+        if (kind == 'an object of 1.0.0') await _plant(inner, 'k', data);
+        final backend = _reading(_RefillsItsBuffer(inner));
+        if (kind == 'an encrypted object') await backend.write('k', data);
+        final got = BytesBuilder();
+        await backend.readStream('k').forEach(got.add);
+        expect(got.takeBytes(), data);
+      });
+    }
 
     test('a range read of an unchanged object returns its bytes', () async {
-      final enc = EncryptedBackend(
-        inner: InMemoryBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-        encryptByDefault: true,
-      );
+      final enc = encryptedOver(InMemoryBackend());
       await enc.write('a', Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
 
       expect(await enc.readRange('a', start: 0, length: 4), [1, 2, 3, 4]);
@@ -2080,31 +2029,24 @@ void runEncryptedBattery() {
     test('a listing entry and its info describe one version when the object is '
         'replaced while its size is read from the header', () async {
       final raw = InMemoryBackend();
-      final writer = EncryptedBackend(
-        inner: raw,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-        encryptByDefault: true,
+      final writer = encryptedOver(raw);
+      // An object of 1.0.0 whose record names no size, so it comes from the
+      // header.
+      await _plant(
+        raw,
+        'a',
+        Uint8List.fromList(List.filled(8, 1)),
+        record: {'encrypted': 'true'},
       );
-      await writer.write('a', Uint8List.fromList(List.filled(8, 1)));
-      // The size metadata is stripped, so the size comes from the header.
-      final sealed = await raw.read('a');
-      final stored = (await raw.head('a'))!;
-      final bare = Map<String, String>.of(stored.metadata)
-        ..remove(metaOriginalSize)
-        ..remove(metaEncryptionChunkSize);
-      await raw.write('a', sealed, WriteOptions(metadata: bare));
-      final aStored = stored.storedBytes;
+      final aStored = (await raw.head('a'))!.storedBytes;
 
-      final listing = EncryptedBackend(
-        inner: _ReplacesOnFirstRange(
+      final listing = _reading(
+        _ReplacesOnFirstRange(
           raw,
           () => writer.write('a', Uint8List.fromList(List.filled(20, 2))),
         ),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-        encryptByDefault: true,
       );
+
       final page = await listing.listPage('', limit: 10, withInfo: true);
       final bStored = (await raw.head('a'))!.storedBytes;
 
@@ -2125,17 +2067,13 @@ void runEncryptedBattery() {
 
     setUp(() {
       inner = InMemoryBackend();
-      enc = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-        encryptByDefault: true,
-      );
+      enc = encryptedOver(inner);
     });
 
     for (final length in [0, 10, 64]) {
       test('a listing keeps an object whose header cannot be read ($length '
           'bytes), with a null info, and the others whole', () async {
+        final enc = _reading(inner);
         await enc.write('a', Uint8List(7));
         // No size among its names, so the size comes from the header.
         await inner.write(
@@ -2178,12 +2116,7 @@ void runEncryptedBattery() {
 
       setUp(() {
         faulty = FaultyBackend(InMemoryBackend());
-        over = EncryptedBackend(
-          inner: faulty,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-          encryptByDefault: true,
-        );
+        over = encryptedOver(faulty);
       });
 
       test('a failed write and a failed read', () async {
@@ -2194,11 +2127,21 @@ void runEncryptedBattery() {
         );
         faulty.heal();
         await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
-        faulty.failReadAt(1);
-        await expectLater(
-          over.read('dir/a'),
-          throwsA(isA<ReadError>().having((e) => e.key, 'key', 'dir/a')),
+        final failed = throwsA(
+          isA<ReadError>().having((e) => e.key, 'key', 'dir/a'),
         );
+        // An encrypted object is read as a stream, a plain one whole.
+        await expectLater(
+          encryptedOver(_FailsReadStream(faulty)).read('dir/a'),
+          failed,
+        );
+        await over.write(
+          'dir/a',
+          Uint8List.fromList([1, 2, 3]),
+          const WriteOptions(encrypt: false),
+        );
+        faulty.failReadAt(1);
+        await expectLater(over.read('dir/a'), failed);
       });
 
       test('a failed plaintext copy of materialize', () async {
@@ -2216,9 +2159,10 @@ void runEncryptedBattery() {
         final plain = Uint8List.fromList(List.generate(100, (i) => i));
         await enc.write('a', plain);
 
-        // Inner backend has ciphertext (different bytes, magic header).
+        // The inner backend has the ciphertext, and a record that says so.
         final raw = await inner.read('a');
         expect(raw, isNot(equals(plain)));
+        expect((await inner.head('a'))!.metadata.keys, [metaSeal]);
 
         // Read through the decorator returns plaintext.
         expect(await enc.read('a'), plain);
@@ -2235,25 +2179,19 @@ void runEncryptedBattery() {
       });
 
       test(
-        'encryptByDefault honored when WriteOptions.encrypt is null',
+        'a byDefault bucket encrypts when WriteOptions.encrypt is null',
         () async {
           await enc.write('a', Uint8List.fromList([1, 2, 3]));
-          // Default is true → ciphertext on disk.
-          final raw = await inner.read('a');
-          expect(raw[0], 0x46); // 'F' from FAKE magic
+          expect(await inner.read('a'), isNot([1, 2, 3]));
+          expect((await inner.head('a'))!.metadata, contains(metaSeal));
         },
       );
 
-      test('encryptByDefault: false leaves writes plaintext', () async {
-        final encOff = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('k'),
-          encryptByDefault: false,
-        );
-        await encOff.write('a', Uint8List.fromList([1, 2, 3]));
-        // No magic — bytes are plaintext.
+      test('an onRequest bucket leaves writes plaintext', () async {
+        final onRequest = encryptedOver(inner, mode: EncryptionMode.onRequest);
+        await onRequest.write('a', Uint8List.fromList([1, 2, 3]));
         expect(await inner.read('a'), Uint8List.fromList([1, 2, 3]));
+        expect((await inner.head('a'))!.metadata, isEmpty);
       });
 
       test('mixing encrypted and plaintext objects works', () async {
@@ -2278,9 +2216,7 @@ void runEncryptedBattery() {
       });
 
       test('zero-byte streamed write reads back empty everywhere', () async {
-        // An empty file's ciphertext is header + one empty final chunk
-        // (MAC only) — geometry must accept a final unit of exactly one
-        // MAC instead of rejecting it as short framing.
+        // The body of an empty object is its end mark alone.
         await enc.writeStream('empty', const Stream<List<int>>.empty());
 
         final raw = await inner.read('empty');
@@ -2357,15 +2293,17 @@ void runEncryptedBattery() {
       });
 
       test(
-        'encrypt:true with no key resolver throws EncryptionKeyMissingError',
+        'encrypt:true with no wrapping key throws EncryptionKeyMissingError',
         () async {
-          final encNoResolver = EncryptedBackend(
-            inner: InMemoryBackend(),
-            encryptor: FakeEncryptor(),
-            encryptByDefault: false,
+          final keyless = encryptedOver(
+            InMemoryBackend(),
+            mode: EncryptionMode.onRequest,
+            encryption: testEncryption(
+              wrappingKeys: TestWrappingKeys()..locked = true,
+            ),
           );
           expect(
-            () => encNoResolver.write(
+            () => keyless.write(
               'a',
               Uint8List.fromList([1]),
               const WriteOptions(encrypt: true),
@@ -2376,92 +2314,104 @@ void runEncryptedBattery() {
       );
     });
 
-    group('encrypted object with no resolvable key', () {
-      // Write an encrypted object, then read it through a decorator whose
-      // resolver can't produce a key. The bytes on disk are ciphertext;
-      // handing them back as plaintext would be a silent data-integrity hole,
-      // so every read path must throw EncryptionKeyMissingError instead.
-      late EncryptedBackend locked;
-      setUp(() async {
-        await enc.write(
-          'secret',
-          Uint8List.fromList(List<int>.generate(300, (i) => i & 0xFF)),
-        );
-        locked = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const _NullKeyResolver(),
-        );
-      });
-
-      test('read throws EncryptionKeyMissingError', () {
-        expect(
-          locked.read('secret'),
-          throwsA(isA<EncryptionKeyMissingError>()),
-        );
-      });
-      test('readStream throws EncryptionKeyMissingError', () {
-        expect(
-          locked.readStream('secret').toList(),
-          throwsA(isA<EncryptionKeyMissingError>()),
-        );
-      });
-      test('readRange throws EncryptionKeyMissingError', () {
-        expect(
-          locked.readRange('secret', start: 0, length: 10),
-          throwsA(isA<EncryptionKeyMissingError>()),
-        );
-      });
-    });
-
-    group('tamper detection', () {
-      test('a flipped ciphertext byte fails MAC verification', () async {
-        final plain = Uint8List.fromList(
+    for (final kind in ['an encrypted object', 'an object of 1.0.0']) {
+      group('$kind with no key', () {
+        // The bytes in the store are ciphertext; handing them back as plaintext
+        // would be a silent hole, so every read must throw
+        // EncryptionKeyMissingError instead.
+        late EncryptedBackend locked;
+        final secret = Uint8List.fromList(
           List<int>.generate(300, (i) => i & 0xFF),
         );
-        await enc.write('t', plain);
+        setUp(() async {
+          if (kind == 'an encrypted object') {
+            await enc.write('secret', secret);
+            locked = encryptedOver(
+              inner,
+              encryption: testEncryption(
+                wrappingKeys: TestWrappingKeys()..locked = true,
+              ),
+            );
+          } else {
+            await _plant(inner, 'secret', secret);
+            locked = _reading(inner, keyResolver: const MapKeyResolver({}));
+          }
+        });
 
-        // Corrupt one byte INSIDE a chunk body (past the header).
-        final cipher = await inner.read('t');
-        cipher[FakeEncryptor().headerSize + 5] ^= 0xFF;
-        await inner.write(
-          't',
-          cipher,
-          WriteOptions(metadata: (await inner.head('t'))!.metadata),
-        );
-
-        expect(enc.read('t'), throwsA(isA<ChunkVerificationError>()));
-        expect(
-          enc.readStream('t').toList(),
-          throwsA(isA<ChunkVerificationError>()),
-        );
+        test('read throws EncryptionKeyMissingError', () {
+          expect(
+            locked.read('secret'),
+            throwsA(isA<EncryptionKeyMissingError>()),
+          );
+        });
+        test('readStream throws EncryptionKeyMissingError', () {
+          expect(
+            locked.readStream('secret').toList(),
+            throwsA(isA<EncryptionKeyMissingError>()),
+          );
+        });
+        test('readRange throws EncryptionKeyMissingError', () {
+          expect(
+            locked.readRange('secret', start: 0, length: 10),
+            throwsA(isA<EncryptionKeyMissingError>()),
+          );
+        });
       });
+    }
+
+    group('tamper detection', () {
+      for (final kind in ['an encrypted object', 'an object of 1.0.0']) {
+        test('a flipped ciphertext byte of $kind fails verification', () async {
+          final plain = Uint8List.fromList(
+            List<int>.generate(300, (i) => i & 0xFF),
+          );
+          final old = kind == 'an object of 1.0.0';
+          if (old) await _plant(inner, 't', plain);
+          final enc = _reading(inner);
+          if (!old) await enc.write('t', plain);
+
+          // One byte inside the body of a chunk.
+          final cipher = Uint8List.fromList(await inner.read('t'));
+          cipher[(old ? FakeEncryptor().headerSize : 0) + 5] ^= 0xFF;
+          await inner.write(
+            't',
+            cipher,
+            WriteOptions(metadata: (await inner.head('t'))!.metadata),
+          );
+
+          await expectLater(
+            enc.read('t'),
+            throwsA(isA<ChunkVerificationError>()),
+          );
+          await expectLater(
+            enc.readStream('t').toList(),
+            throwsA(isA<ChunkVerificationError>()),
+          );
+        });
+      }
     });
 
     group('crash-window geometry (streamed write, sidecar patch lost)', () {
-      // A streamed write leaves a provisional header (originalSize=0);
-      // the true size normally lands in the sidecar patch that ends
-      // writeStream. If a crash strips that patch, the geometry must be
-      // reconstructed from the ciphertext length alone — the object is
-      // fully readable, not silently empty.
+      // A streamed write of 1.0.0 left a header with no size; the size came
+      // with a second commit of the metadata. If a crash took that one, the
+      // size must follow from the ciphertext's length alone: the object is
+      // readable whole, not silently empty.
       late EncryptedBackend small;
       final plain = Uint8List.fromList(
         List<int>.generate(200, (i) => i & 0xFF),
       );
 
       setUp(() async {
-        small = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(streamChunkSize: 64),
-          keyResolver: const FixedKeyResolver('test-key'),
-        );
-        await small.writeStream('s', Stream<List<int>>.value(plain));
-        // Simulate the crash: keep only the flag — the exact state after
-        // writeStream's byte write, before its metadata patch.
-        await inner.replaceMetadata(
+        final encryptor = FakeEncryptor(streamChunkSize: 64);
+        await _plant(
+          inner,
           's',
-          metadata: {'cellar.encrypted': 'true'},
+          plain,
+          encryptor: encryptor,
+          streamed: true,
+          record: {'encrypted': 'true'},
         );
+        small = _reading(inner, encryptor: encryptor);
       });
 
       test('readStream yields the full plaintext', () async {
@@ -2533,36 +2483,25 @@ void runEncryptedBattery() {
     });
 
     group('copy key-resolution matrix', () {
-      // copy() of an encrypted object behaves per how the resolver covers
-      // the two sides: both → re-encrypt; one or neither → throw (a byte
-      // copy could leave a destination its own key cannot decrypt).
+      // A copy of an encrypted object needs the key of both places: the
+      // source's to open its grant, the destination's to seal the new one.
       final plain = Uint8List.fromList(
         List<int>.generate(300, (i) => i & 0xFF),
       );
 
-      Future<EncryptedBackend> seeded(EncryptionKeyResolver resolver) async {
-        final backend = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: resolver,
+      /// The layer over the store of `src`, with no key at [missing].
+      Future<EncryptedBackend> seeded(Set<String> missing) async {
+        await enc.write('src', plain);
+        return encryptedOver(
+          inner,
+          encryption: testEncryption(
+            wrappingKeys: TestWrappingKeys()..missing.addAll(missing),
+          ),
         );
-        await enc.write('src', plain); // written with enc's 'test-key'
-        return backend;
       }
 
-      test('both sides resolve: re-encrypted, dest readable', () async {
-        final backend = await seeded(
-          const MapKeyResolver({'src': 'test-key', 'dst': 'other-key'}),
-        );
-        await backend.copy('src', 'dst');
-        expect(await backend.read('dst'), plain);
-        // Ciphertexts differ — dest was re-encrypted under its own key,
-        // not byte-copied.
-        expect(await inner.read('dst'), isNot(equals(await inner.read('src'))));
-      });
-
       test('neither side resolves: throws, and nothing is copied', () async {
-        final backend = await seeded(const MapKeyResolver({}));
+        final backend = await seeded({'src', 'dst'});
         final cipher = await inner.read('src');
         await expectLater(
           backend.copy('src', 'dst'),
@@ -2575,8 +2514,8 @@ void runEncryptedBattery() {
       });
 
       test('only source resolves: throws for the destination', () async {
-        final backend = await seeded(const MapKeyResolver({'src': 'test-key'}));
-        expect(
+        final backend = await seeded({'dst'});
+        await expectLater(
           backend.copy('src', 'dst'),
           throwsA(
             isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'dst'),
@@ -2586,10 +2525,8 @@ void runEncryptedBattery() {
       });
 
       test('only destination resolves: throws for the source', () async {
-        final backend = await seeded(
-          const MapKeyResolver({'dst': 'other-key'}),
-        );
-        expect(
+        final backend = await seeded({'src'});
+        await expectLater(
           backend.copy('src', 'dst'),
           throwsA(
             isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'src'),
@@ -2599,30 +2536,29 @@ void runEncryptedBattery() {
       });
     });
 
-    test('an encrypted write of the source asked for during a copy waits for '
-        'it, so its bytes never land under a name with another key', () async {
-      final holding = _HoldsCopy();
-      final backend = EncryptedBackend(
-        inner: holding,
-        encryptor: FakeEncryptor(),
-        keyResolver: const MapKeyResolver({'src': 'one', 'dst': 'two'}),
-      );
-      final before = seqBytes(20);
-      final after = seqBytes(30);
-      await backend.write('src', before, const WriteOptions(encrypt: false));
-      final copying = backend.copy('src', 'dst');
-      await holding.hold.reached;
-      final writing = backend.write('src', after);
-      // Every step the write can take while the copy is held.
-      for (var turn = 0; turn < 50; turn++) {
-        await eventLoopTurn();
-      }
-      holding.hold.release();
-      await Future.wait([copying, writing]);
-      expect(await backend.read('dst'), before);
-      expect((await backend.head('dst'))!.encrypted, isFalse);
-      expect(await backend.read('src'), after);
-    });
+    test(
+      'an encrypted write of the source asked for during a copy waits for '
+      'it, so its bytes never land at a place whose key does not open them',
+      () async {
+        final holding = _HoldsCopy();
+        final backend = encryptedOver(holding);
+        final before = seqBytes(20);
+        final after = seqBytes(30);
+        await backend.write('src', before, const WriteOptions(encrypt: false));
+        final copying = backend.copy('src', 'dst');
+        await holding.hold.reached;
+        final writing = backend.write('src', after);
+        // Every step the write can take while the copy is held.
+        for (var turn = 0; turn < 50; turn++) {
+          await eventLoopTurn();
+        }
+        holding.hold.release();
+        await Future.wait([copying, writing]);
+        expect(await backend.read('dst'), before);
+        expect((await backend.head('dst'))!.encrypted, isFalse);
+        expect(await backend.read('src'), after);
+      },
+    );
 
     test('a copy of a key onto itself ends', () async {
       await enc.write('src', seqBytes(20));
@@ -2631,26 +2567,28 @@ void runEncryptedBattery() {
     }, timeout: t(5));
 
     group('move key-resolution matrix', () {
-      // A move renames the inner object when the object is not encrypted,
-      // or when both sides resolve the same key; it re-encrypts and deletes
-      // when the keys differ, and refuses when a side does not resolve.
+      // A plain object is the inner store's own move. An encrypted one gets a
+      // grant for its new place, so it needs the key of both. A store whose move
+      // can write another record moves it so. For any other, the layer writes
+      // the destination and then deletes the source.
+      const stores = {
+        'a store whose move can write another record': true,
+        'a store that can only move': false,
+      };
       final plain = Uint8List.fromList(
         List<int>.generate(300, (i) => i & 0xFF),
       );
       late CountingMemory counting;
 
-      /// An encrypted backend over [counting] that resolves keys by
-      /// [resolver]; the object `src` was written under key `test-key`.
-      Future<EncryptedBackend> seeded(
-        EncryptionKeyResolver resolver, {
+      /// The layer over [counting], which holds `src`, with no key at
+      /// [missing]. [rewrites] says what the store's mover can.
+      Future<EncryptedBackend> seeded({
+        Set<String> missing = const {},
         bool encrypt = true,
+        bool rewrites = true,
       }) async {
         counting = CountingMemory();
-        await EncryptedBackend(
-          inner: counting,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-        ).write(
+        await encryptedOver(counting).write(
           'src',
           plain,
           WriteOptions(
@@ -2660,38 +2598,60 @@ void runEncryptedBattery() {
           ),
         );
         counting.calls.clear();
-        return EncryptedBackend(
-          inner: counting,
-          encryptor: FakeEncryptor(),
-          keyResolver: resolver,
+        return encryptedOver(
+          _Moves(counting, rewrites: rewrites),
+          encryption: testEncryption(
+            wrappingKeys: TestWrappingKeys()..missing.addAll(missing),
+          ),
         );
       }
 
       test('is offered only when the inner backend offers one', () {
         expect(enc.capabilities.mover, isNotNull);
-        final over = EncryptedBackend(
-          inner: ForwardingBackend(InMemoryBackend()),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('k'),
-        );
+        final over = encryptedOver(ForwardingBackend(InMemoryBackend()));
         expect(over.capabilities.mover, isNull);
       });
 
-      test('an object that is not encrypted is renamed in the inner '
-          'backend', () async {
-        final backend = await seeded(const MapKeyResolver({}), encrypt: false);
-        await backend.capabilities.mover!.move('src', 'dst');
-        expect(counting.calls, ['move']);
-        expect(await backend.read('dst'), plain);
-        final info = (await backend.head('dst'))!;
-        expect(info.encrypted, isFalse);
-        expect(info.contentType, 'c/t');
-        expect(info.metadata, {'m': '1'});
-        expect(await backend.exists('src'), isFalse);
-      });
+      for (final MapEntry(key: store, value: rewrites) in stores.entries) {
+        test('an object that is not encrypted is renamed in the inner backend: '
+            '$store', () async {
+          final backend = await seeded(
+            missing: {'src', 'dst'},
+            encrypt: false,
+            rewrites: rewrites,
+          );
+          await backend.capabilities.mover!.move('src', 'dst');
+          expect(counting.calls, ['move']);
+          expect(await backend.read('dst'), plain);
+          final info = (await backend.head('dst'))!;
+          expect(info.encrypted, isFalse);
+          expect(info.contentType, 'c/t');
+          expect(info.metadata, {'m': '1'});
+          expect(await backend.exists('src'), isFalse);
+        });
+
+        test(
+          'an encrypted object moves with its stored bytes, and reads at its '
+          'new place: $store',
+          () async {
+            final backend = await seeded(rewrites: rewrites);
+            final cipher = await counting.read('src');
+            await backend.capabilities.mover!.move('src', 'dst');
+            expect(counting.calls, rewrites ? ['move'] : ['delete']);
+            expect(await counting.read('dst'), cipher);
+            expect(await backend.read('dst'), plain);
+            final info = (await backend.head('dst'))!;
+            expect(info.encrypted, isTrue);
+            expect(info.size, plain.length);
+            expect(info.contentType, 'c/t');
+            expect(info.metadata, {'m': '1'});
+            expect(await backend.exists('src'), isFalse);
+          },
+        );
+      }
 
       test('neither side resolves: throws, and nothing is moved', () async {
-        final backend = await seeded(const MapKeyResolver({}));
+        final backend = await seeded(missing: {'src', 'dst'});
         final cipher = await counting.read('src');
         await expectLater(
           backend.capabilities.mover!.move('src', 'dst'),
@@ -2704,132 +2664,76 @@ void runEncryptedBattery() {
         expect(await counting.read('src'), cipher);
       });
 
-      test(
-        'both sides resolve keys that are equal and not the same object: the '
-        'inner rename, and no chunk is decrypted',
-        () async {
-          final backend = await seeded(
-            _NewKeys((storageKey) => _EqualKey('test-key', storageKey)),
-          );
+      for (final MapEntry(key: store, value: rewrites) in stores.entries) {
+        test('an encrypted object: the move keeps the age stamp, and a copy '
+            'carries none: $store', () async {
+          final backend = await seeded(rewrites: rewrites);
+          final stamp = DateTime.utc(2026, 1, 2, 3, 4, 5, 6, 7);
+          counting.setAgedFrom('src', stamp);
+          await backend.copy('src', 'copied');
+          expect((await backend.head('copied'))!.agedFrom, isNull);
+          expect(counting.calls, isEmpty);
           await backend.capabilities.mover!.move('src', 'dst');
-          expect(counting.calls, ['move']);
-          expect(counting.bodiesRead, isNot(contains('src')));
-          expect(await backend.read('dst'), plain);
-        },
-      );
-
-      test(
-        'both sides resolve equal bytes in two lists, which are not equal by '
-        '==: the object is encrypted again',
-        () async {
-          final backend = await seeded(
-            _NewKeys((_) => Uint8List.fromList(utf8.encode('test-key'))),
-          );
-          final cipher = await counting.read('src');
-          await backend.capabilities.mover!.move('src', 'dst');
-          expect(counting.calls, isNot(contains('move')));
-          expect(await counting.read('dst'), isNot(cipher));
-          expect(await backend.read('dst'), plain);
-          expect(await backend.exists('src'), isFalse);
-        },
-      );
-
-      test('both sides resolve the same key: the inner rename, dest '
-          'readable', () async {
-        final backend = await seeded(
-          const MapKeyResolver({'src': 'test-key', 'dst': 'test-key'}),
-        );
-        final cipher = await counting.read('src');
-        await backend.capabilities.mover!.move('src', 'dst');
-        expect(counting.calls, ['move']);
-        expect(await counting.read('dst'), cipher);
-        expect(await backend.read('dst'), plain);
-        final info = (await backend.head('dst'))!;
-        expect(info.encrypted, isTrue);
-        expect(info.size, plain.length);
-        expect(info.contentType, 'c/t');
-        expect(info.metadata, {'m': '1'});
-        expect(await backend.exists('src'), isFalse);
-      });
-
-      test('the sides resolve different keys: re-encrypted, then the source '
-          'is deleted', () async {
-        final backend = await seeded(
-          const MapKeyResolver({'src': 'test-key', 'dst': 'other-key'}),
-        );
-        final cipher = await counting.read('src');
-        await backend.capabilities.mover!.move('src', 'dst');
-        expect(counting.calls, isNot(contains('move')));
-        expect(counting.calls, contains('delete'));
-        expect(await counting.read('dst'), isNot(equals(cipher)));
-        expect(await backend.read('dst'), plain);
-        final info = (await backend.head('dst'))!;
-        expect(info.encrypted, isTrue);
-        expect(info.contentType, 'c/t');
-        expect(info.metadata, {'m': '1'});
-        expect(await counting.exists('src'), isFalse);
-      });
-
-      test('the sides resolve different keys: the move keeps the age stamp, '
-          'and a copy carries none', () async {
-        final backend = await seeded(
-          const MapKeyResolver({
-            'src': 'test-key',
-            'copied': 'other-key',
-            'dst': 'other-key',
-          }),
-        );
-        final stamp = DateTime.utc(2026, 1, 2, 3, 4, 5, 6, 7);
-        counting.setAgedFrom('src', stamp);
-        await backend.copy('src', 'copied');
-        expect((await backend.head('copied'))!.agedFrom, isNull);
-        await backend.capabilities.mover!.move('src', 'dst');
-        expect(counting.calls, isNot(contains('move')));
-        expect((await backend.head('dst'))!.agedFrom, stamp);
-      });
+          expect(counting.calls, rewrites ? ['move'] : ['delete']);
+          expect((await backend.head('dst'))!.agedFrom, stamp);
+        });
+      }
 
       // Every move keeps the age, and none reads a head more than the layer
-      // needs to pick how it moves: one, and for a re-encrypting move the
-      // ones its copy takes, whether the object has a stamp or not.
+      // needs, whether the object has a stamp or not: one to pick how it moves,
+      // and for one that is written at the destination another before that
+      // commit, which shows that the source is still the one it read. An object
+      // of 1.0.0 has three more: one after the look at its header, and the two
+      // that `readStream` makes around the first bytes.
       group('through a cellar', () {
         final written = DateTime.utc(2020, 1, 1);
-        for (final (name, encrypt, dest, heads) in [
-          ('a plain object', false, 'other', 1),
-          ('one encryption key', true, 'same', 1),
-          ('two encryption keys', true, 'other', 4),
+        for (final (name, rewrites, heads) in [
+          ('a plain object', true, 1),
+          ('a plain object', false, 1),
+          ('an encrypted object', true, 1),
+          ('an encrypted object', false, 2),
+          ('an object of 1.0.0', true, 5),
+          ('an object of 1.0.0', false, 5),
         ]) {
           for (final stamped in [true, false]) {
             for (final trusted in [false, true]) {
               test('$name, ${stamped ? 'a stamp' : 'no stamp'}, '
-                  '${trusted ? 'a trustedNow' : 'no trustedNow'}', () async {
+                  '${trusted ? 'a trustedNow' : 'no trustedNow'}, a store that '
+                  '${rewrites ? 'can write another record' : 'can only '
+                            'move'}', () async {
                 final store = CountingMemory();
+                if (name == 'an object of 1.0.0') {
+                  await _plant(store, 'src', plain);
+                }
                 final cellar = Cellar.withBackends(
-                  {'main': store},
+                  {
+                    'main': _reading(
+                      _Moves(store, rewrites: rewrites),
+                      bucket: 'main',
+                    ),
+                  },
                   defaultBucket: 'main',
-                  encryption: CellarEncryption(
-                    encryptor: FakeEncryptor(),
-                    keyResolver: const MapKeyResolver({
-                      'src': 'test-key',
-                      'same': 'test-key',
-                      'other': 'other-key',
-                    }),
-                  ),
                   trustedNow: trusted
                       ? () async => DateTime.utc(2030, 1, 1)
                       : null,
                 );
                 await cellar.open();
-                await cellar.write('src', plain, encrypt: encrypt);
+                // The first change of a layer looks at its mark, once.
+                await cellar.write('first', plain);
+                if (name != 'an object of 1.0.0') {
+                  final encrypt = name == 'an encrypted object';
+                  await cellar.write('src', plain, encrypt: encrypt);
+                }
                 store
                   ..setAgedFrom('src', stamped ? written : null)
                   ..setStoreDate('src', written)
                   ..reads.clear();
 
-                await cellar.move('src', dest);
+                await cellar.move('src', 'dst');
 
                 expect(store.reads.where((r) => r == 'head'), hasLength(heads));
-                expect(await cellar.read(dest), plain);
-                final after = (await cellar.head(dest))!;
+                expect(await cellar.read('dst'), plain);
+                final after = (await cellar.head('dst'))!;
                 if (stamped) {
                   expect(after.agedFrom, written);
                 } else if (trusted) {
@@ -2846,7 +2750,7 @@ void runEncryptedBattery() {
 
       test('only the source resolves: throws for the destination, nothing '
           'moved', () async {
-        final backend = await seeded(const MapKeyResolver({'src': 'test-key'}));
+        final backend = await seeded(missing: {'dst'});
         await expectLater(
           backend.capabilities.mover!.move('src', 'dst'),
           throwsA(
@@ -2860,9 +2764,7 @@ void runEncryptedBattery() {
 
       test('only the destination resolves: throws for the source, nothing '
           'moved', () async {
-        final backend = await seeded(
-          const MapKeyResolver({'dst': 'other-key'}),
-        );
+        final backend = await seeded(missing: {'src'});
         await expectLater(
           backend.capabilities.mover!.move('src', 'dst'),
           throwsA(
@@ -2875,7 +2777,7 @@ void runEncryptedBattery() {
       });
 
       test('a missing source throws ObjectNotFoundError naming it', () async {
-        final backend = await seeded(const FixedKeyResolver('test-key'));
+        final backend = await seeded();
         await expectLater(
           backend.capabilities.mover!.move('nope', 'dst'),
           throwsA(
@@ -2885,34 +2787,38 @@ void runEncryptedBattery() {
         expect(await counting.exists('dst'), isFalse);
       });
 
-      test('a write that another writer makes on the source, replaced by a '
-          'plain object as the move starts, is never deleted', () async {
-        final replaced = Uint8List.fromList([1, 2, 3]);
-        final newer = Uint8List.fromList([4, 5, 6]);
-        await seeded(const FixedKeyResolver('test-key'));
-        // The store as another process changes it, outside this layer: a plain
-        // object lands after the move read the source's record, and a newer one
-        // right after the copy.
-        final store = _CopyThen(counting, () => counting.write('src', newer));
-        final backend = EncryptedBackend(
-          inner: store,
-          encryptor: FakeEncryptor(),
-          keyResolver: _ResolveThen(const {
-            'src': 'test-key',
-            'dst': 'other-key',
-          }, () => counting.write('src', replaced)),
-        );
+      for (final MapEntry(key: store, value: rewrites) in stores.entries) {
+        test('a write that another writer makes on the source, replaced by a '
+            'plain object as the move starts, is never deleted: '
+            '$store', () async {
+          final replaced = Uint8List.fromList([1, 2, 3]);
+          final newer = Uint8List.fromList([4, 5, 6]);
+          await seeded();
+          counting.calls.clear();
+          // The store as another process changes it, outside this layer: a
+          // plain object lands after the move read the source's record, and a
+          // newer one right after the inner move took that. The inner move is
+          // one step, so the move ends well, and what lands after it stays.
+          final backend = encryptedOver(
+            _Moves(
+              counting,
+              rewrites: rewrites,
+              after: () => counting.write('src', newer),
+            ),
+            encryption: testEncryption(
+              wrappingKeys: _AskedThen(() => counting.write('src', replaced)),
+            ),
+          );
 
-        await expectLater(
-          backend.capabilities.mover!.move('src', 'dst'),
-          throwsA(
-            isA<PreconditionFailedError>().having((e) => e.key, 'key', 'src'),
-          ),
-        );
+          await backend.capabilities.mover!.move('src', 'dst');
 
-        expect(await counting.read('src'), newer);
-        expect(await counting.read('dst'), replaced);
-      });
+          // The move that meets the plain object inside the store starts over.
+          expect(counting.calls, rewrites ? ['move', 'move'] : ['move']);
+          expect(await counting.read('src'), newer);
+          expect(await counting.read('dst'), replaced);
+          expect((await backend.head('dst'))!.encrypted, isFalse);
+        });
+      }
 
       // A write of the source asked for while the move runs waits for it:
       // the destination holds the object the move started on, and the source
@@ -2946,10 +2852,7 @@ void runEncryptedBattery() {
         }
 
         test('an object that is not encrypted', () async {
-          final backend = await seeded(
-            const MapKeyResolver({}),
-            encrypt: false,
-          );
+          final backend = await seeded(encrypt: false);
           await writeDuringMove(
             backend,
             counting.holdNextMove(),
@@ -2959,39 +2862,35 @@ void runEncryptedBattery() {
           expect(await backend.read('src'), newer);
         });
 
-        test('neither side resolves a key', () async {
-          final backend = await seeded(const MapKeyResolver({}));
+        test('an encrypted object, with no key for the destination', () async {
+          final backend = await seeded(missing: {'dst'});
           final move = expectLater(
             backend.capabilities.mover!.move('src', 'dst'),
             throwsA(isA<EncryptionKeyMissingError>()),
           );
-          await backend.write(
-            'src',
-            newer,
-            const WriteOptions(encryptionKey: 'test-key'),
-          );
+          await backend.write('src', newer);
           await move;
           expect(await counting.exists('dst'), isFalse);
-          expect((await backend.head('src'))!.size, newer.length);
-        });
-
-        test('both sides resolve the same key', () async {
-          final backend = await seeded(
-            const MapKeyResolver({'src': 'test-key', 'dst': 'test-key'}),
-          );
-          await writeDuringMove(
-            backend,
-            counting.holdNextMove(),
-            options: const WriteOptions(),
-          );
-          expect(await backend.read('dst'), plain);
           expect(await backend.read('src'), newer);
         });
 
-        test('the sides resolve different keys', () async {
-          final backend = await seeded(
-            const MapKeyResolver({'src': 'test-key', 'dst': 'other-key'}),
-          );
+        for (final MapEntry(key: store, value: rewrites) in stores.entries) {
+          test('an encrypted object: $store', () async {
+            final backend = await seeded(rewrites: rewrites);
+            await writeDuringMove(
+              backend,
+              rewrites ? counting.holdNextMove() : counting.holdNextDelete(),
+              options: const WriteOptions(),
+            );
+            expect(await backend.read('dst'), plain);
+            expect(await backend.read('src'), newer);
+          });
+        }
+
+        test('an object of 1.0.0', () async {
+          counting = CountingMemory();
+          await _plant(counting, 'src', plain);
+          final backend = _reading(counting);
           await writeDuringMove(
             backend,
             counting.holdNextDelete(),
@@ -3009,40 +2908,68 @@ void runEncryptedBattery() {
       );
       late CountingMemory counting;
       late EncryptedBackend small;
+      final encryptor = FakeEncryptor(streamChunkSize: 64);
 
       setUp(() {
         counting = CountingMemory();
-        small = EncryptedBackend(
-          inner: counting,
-          encryptor: FakeEncryptor(streamChunkSize: 64),
-          keyResolver: const FixedKeyResolver('test-key'),
-        );
+        small = _reading(counting, encryptor: encryptor);
       });
 
-      test('readStream of a five-chunk object makes one inner readStream and '
-          'no other read', () async {
-        await small.write('k', plain);
+      // Five chunks: of 4,096 bytes in an encrypted object, of 64 in one of
+      // 1.0.0, whose body is known to be its record's by a second head.
+      for (final (kind, body, heads) in [
+        (
+          'an encrypted object',
+          Uint8List.fromList([
+            for (var i = 0; i < 5 * 4096; i++) (i * 7 + i ~/ 256) & 0xFF,
+          ]),
+          ['head', 'readStream'],
+        ),
+        ('an object of 1.0.0', plain, ['head', 'readStream', 'head']),
+      ]) {
+        test(
+          'readStream of $kind of five chunks makes one inner readStream and '
+          'no other read of its bytes',
+          () async {
+            final old = kind == 'an object of 1.0.0';
+            if (old) await _plant(counting, 'k', body, encryptor: encryptor);
+            await small.exists('k');
+            if (!old) await small.write('k', body);
+            counting.reads.clear();
+            final out = BytesBuilder();
+            var pieces = 0;
+            await for (final piece in small.readStream('k')) {
+              out.add(piece);
+              pieces++;
+            }
+            expect(out.takeBytes(), body);
+            expect(pieces, 5);
+            expect(counting.reads, heads);
+          },
+        );
+      }
+
+      test('read of a streamed object of 1.0.0 makes one inner read', () async {
+        await _plant(
+          counting,
+          'k',
+          plain,
+          encryptor: encryptor,
+          streamed: true,
+        );
+        await small.exists('k');
         counting.reads.clear();
-        final out = BytesBuilder();
-        var pieces = 0;
-        await for (final piece in small.readStream('k')) {
-          out.add(piece);
-          pieces++;
-        }
-        expect(out.takeBytes(), plain);
-        expect(pieces, 5);
+        expect(await small.read('k'), plain);
+        expect(counting.reads, ['head', 'read', 'head']);
+      });
+
+      test('read of a streamed encrypted object makes one head and one inner '
+          'read', () async {
+        await small.writeStream('k', Stream<List<int>>.value(plain));
+        counting.reads.clear();
+        expect(await small.read('k'), plain);
         expect(counting.reads, ['head', 'readStream']);
       });
-
-      test(
-        'read of a streamed object makes one head and one inner read',
-        () async {
-          await small.writeStream('k', Stream<List<int>>.value(plain));
-          counting.reads.clear();
-          expect(await small.read('k'), plain);
-          expect(counting.reads, ['head', 'read']);
-        },
-      );
 
       test('an empty object reads as no bytes', () async {
         await small.write('k', Uint8List(0));
@@ -3067,7 +2994,7 @@ void runEncryptedBattery() {
             out.add(piece);
           }
           expect(out.takeBytes(), plain);
-          expect(counting.reads, ['head', 'readStream']);
+          expect(counting.reads, ['head', 'readStream', 'head']);
           // An object stored encrypted whose record lost its flag is plain
           // by its record: its stored bytes are returned as they are.
           await small.write('e', plain);
@@ -3105,11 +3032,7 @@ void runEncryptedBattery() {
     group('F12: the 1.0.0 decrypted temp shape is reserved', () {
       test('write, writeStream, copy and move to it are refused', () async {
         final inner = InMemoryBackend();
-        final enc = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('k'),
-        );
+        final enc = encryptedOver(inner);
         addTearDown(() async {
           await enc.dispose();
           await inner.dispose();
@@ -3260,15 +3183,20 @@ class CountingMemory extends InMemoryBackend {
     return super.head(key);
   }
 
+  // Every move comes through here, `move` too.
   @override
-  Future<void> move(String sourceKey, String destKey) async {
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
     calls.add('move');
     final hold = _moveHold;
     if (hold != null) {
       _moveHold = null;
       await hold.arrive();
     }
-    return super.move(sourceKey, destKey);
+    return super.moveRewritingMetadata(sourceKey, destKey, rewrite);
   }
 
   @override
@@ -3289,52 +3217,95 @@ class CountingMemory extends InMemoryBackend {
   }
 }
 
-/// A store that runs [_after] once, right after its first copy.
-final class _CopyThen extends ForwardingBackend {
-  _CopyThen(super.inner, this._after);
+/// A store that offers the mover of [inner], or without [rewrites] only its
+/// `move`, as an application's own backend may: the encryption layer then
+/// writes the destination and deletes the source. It runs [after] once, right
+/// after its first move.
+final class _Moves extends ForwardingBackend {
+  _Moves(super.inner, {required this.rewrites, this.after});
 
-  Future<void> Function()? _after;
+  final bool rewrites;
+  Future<void> Function()? after;
 
   @override
-  BackendCapabilities get capabilities => inner.capabilities;
+  BackendCapabilities get capabilities => _capabilities;
 
-  @override
-  Future<void> copy(String sourceKey, String destKey) async {
-    await super.copy(sourceKey, destKey);
-    final after = _after;
-    _after = null;
+  late final BackendCapabilities _capabilities = () {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: of.volumes,
+      mover: rewrites ? _RewritingMover(this) : _OnlyMover(this),
+      storedBytes: of.storedBytes,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: of.otherWriters,
+      verifier: of.verifier,
+      materializer: of.materializer,
+      persistence: of.persistence,
+      clearer: of.clearer,
+      keyLocks: of.keyLocks,
+      storeAccess: of.storeAccess,
+      leftovers: of.leftovers,
+      ageStamps: of.ageStamps,
+    );
+  }();
+
+  Future<void> _then(Future<void> moved) async {
+    await moved;
+    final after = this.after;
+    this.after = null;
     await after?.call();
   }
 }
 
-/// A resolver over a map that runs [_before] once, before its first answer.
-class _ResolveThen implements EncryptionKeyResolver {
-  _ResolveThen(this._keys, this._before);
+base class _OnlyMover implements ObjectMover {
+  _OnlyMover(this._of);
 
-  final Map<String, Object> _keys;
-  Future<void> Function()? _before;
+  final _Moves _of;
 
   @override
-  Future<Object?> resolveKey(String storageKey) async {
+  Future<void> move(String sourceKey, String destKey) =>
+      _of._then(_of.inner.capabilities.mover!.move(sourceKey, destKey));
+}
+
+final class _RewritingMover extends _OnlyMover
+    implements MetadataRewritingMover {
+  _RewritingMover(super._of);
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => _of._then(
+    (_of.inner.capabilities.mover! as MetadataRewritingMover)
+        .moveRewritingMetadata(sourceKey, destKey, rewrite),
+  );
+}
+
+/// The wrapping keys of a test that run [_before] once, before their first
+/// answer.
+final class _AskedThen implements WrappingKeys {
+  _AskedThen(this._before);
+
+  final TestWrappingKeys _keys = TestWrappingKeys();
+  Future<void> Function()? _before;
+
+  Future<void> _asked() async {
     final before = _before;
     _before = null;
     await before?.call();
-    return _keys[storageKey];
   }
 
   @override
-  void clearCache() {}
-}
-
-/// A resolver that never produces a key — models a locked profile or a mapping
-/// that doesn't cover this key. Reads of encrypted objects through it must fail
-/// rather than leak ciphertext.
-class _NullKeyResolver implements EncryptionKeyResolver {
-  const _NullKeyResolver();
+  Future<WrappingKey?> current(ObjectPlace place) async {
+    await _asked();
+    return _keys.current(place);
+  }
 
   @override
-  Future<Object?> resolveKey(String storageKey) async => null;
-
-  @override
-  void clearCache() {}
+  Future<WrappingKey?> withId(String id, ObjectPlace place) async {
+    await _asked();
+    return _keys.withId(id, place);
+  }
 }
