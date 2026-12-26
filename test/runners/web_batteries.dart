@@ -97,6 +97,7 @@ import '../platform/web/chunk_buffer_web_battery.dart';
 import '../platform/web/later_minor_indexed_db_battery.dart';
 import '../platform/web/indexed_db_mark_writer_battery.dart';
 import '../platform/web/indexed_db_mark_born_battery.dart';
+import '../platform/web/indexed_db_repointed_blobs_battery.dart';
 import '../platform/web/indexed_db_row_clear_tombstone_battery.dart';
 import '../platform/web/indexed_db_row_copy_battery.dart';
 import '../platform/web/indexed_db_row_etag_battery.dart';
@@ -832,6 +833,7 @@ void runWebBatteries() {
   runIndexedDbConditionsBattery();
   runIndexedDbMetadataRewriteBattery();
   runIndexedDbTwoInstancesBattery();
+  runIndexedDbRepointedBlobsBattery();
   runIndexedDbOtherWritersBattery();
   runIndexedDbStorageBattery();
   runIndexedDbMigrationsBattery();

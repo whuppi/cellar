@@ -44,7 +44,9 @@ import 'package:meta/meta.dart';
 /// opened with. Every window and worker of the origin that opens the same
 /// database is coordinated through Web Locks. A page that is not a secure
 /// context has no Web Locks: `onNotice` hears, once, that two tabs on the store
-/// are not coordinated. A page that cannot keep a materialized stream as a file
+/// are not coordinated. There a read may end with `ReadError` when another tab
+/// replaced or deleted its object meanwhile, and a materialized handle is good
+/// only until then. A page that cannot keep a materialized stream as a file
 /// of the origin private file system makes it a Blob in memory instead:
 /// `onNotice` hears that, once, too. A throw of `onNotice` goes once to the
 /// zone's uncaught-error handler and fails nothing.
@@ -116,7 +118,10 @@ final class IndexedDbBackend with DisposeGuard implements StorageBackend {
             'database "$databaseName" are not coordinated with this one, and '
             'storage that a tab left behind is not freed here when it closed in '
             'the middle of a write, or while it still read an object that it '
-            'removed.',
+            'removed. When another tab replaces or deletes an object, a read '
+            'of it here may end with ReadError, and a materialized handle of '
+            'it must not be used any more: it may fail, or give the bytes of '
+            'another object.',
           ),
         ),
       );

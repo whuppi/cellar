@@ -4,6 +4,7 @@ import 'dart:js_interop_unsafe';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_object_reads.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
@@ -36,8 +37,10 @@ Future<void> Function()? debugBeforeVerifyPin;
 /// One pinned version of an object: its record, its parts and the shared
 /// lease on its generation, which [release] lets go of.
 final class ObjectVersion {
-  /// A version that [release] lets go of.
-  ObjectVersion(this.record, this.parts, this.release);
+  /// A version that [release] lets go of. On a page with no Web Locks the last
+  /// argument says whether the row of a part is still there; it is null where
+  /// the version's lease keeps the rows.
+  ObjectVersion(this.record, this.parts, this.release, {this._stillStored});
 
   /// The row the parts were read under.
   final ParsedRecord record;
@@ -47,6 +50,38 @@ final class ObjectVersion {
 
   /// Lets the generation go.
   final Future<void> Function() release;
+
+  final Future<bool> Function(int index)? _stillStored;
+
+  /// Whether the Blob of a part may be read at any time: the version's lease
+  /// keeps its row. Without that, only [part] reads it.
+  bool get blobsAreKept => _stillStored == null;
+
+  /// The bytes of the part [index] from [start] to [end], or to its last one.
+  ///
+  /// A browser may keep a stored Blob as a file and read it by name, and give
+  /// that name to the next Blob once the row is deleted. On a page with no Web
+  /// Locks another instance deletes the row under this read, so the row is
+  /// looked at after the bytes are here. One that is gone is a [ReadError], also
+  /// when the read itself failed. A row's key is never used again, so one that
+  /// is there is the part's own.
+  Future<Uint8List> part(int index, [int start = 0, int? end]) async {
+    final part = parts[index];
+    final stillStored = _stillStored;
+    if (stillStored == null || part.blob == null) return part.read(start, end);
+    final Uint8List bytes;
+    try {
+      bytes = await part.read(start, end);
+    } catch (error, stack) {
+      if (!await stillStored(index)) throw _changed;
+      Error.throwWithStackTrace(error, stack);
+    }
+    if (!await stillStored(index)) throw _changed;
+    return bytes;
+  }
+
+  ReadError get _changed =>
+      ReadError(record.key, cause: 'the object changed while it was read');
 
   /// The bytes from [start] to [end], which is not past the object's end: one
   /// piece from each part that holds some of them. The part size is the row's
@@ -64,7 +99,7 @@ final class ObjectVersion {
       final partStart = n * partSize;
       final lo = max(start, partStart) - partStart;
       final hi = min(end, partStart + partSize) - partStart;
-      out.add(await parts[n].read(lo, hi));
+      out.add(await part(n, lo, hi));
     }
     return out;
   }
@@ -114,25 +149,45 @@ final class ObjectReads {
             );
           }
           keep = true;
-          return ObjectVersion(
-            still,
-            snapshot.parts,
-            () => _leases.release(lease),
-          );
+          return _version(still, snapshot.parts, lease);
         }
         if (snapshot.complete) {
           keep = true;
-          return ObjectVersion(
-            first,
-            snapshot.parts,
-            () => _leases.release(lease),
-          );
+          return _version(first, snapshot.parts, lease);
         }
       } finally {
         if (!keep) await _leases.release(lease);
       }
     }
   });
+
+  ObjectVersion _version(
+    ParsedRecord record,
+    List<PartBody> parts,
+    LeaseHandle lease,
+  ) => ObjectVersion(
+    record,
+    parts,
+    () => _leases.release(lease),
+    stillStored: globalLockManager() != null
+        ? null
+        : (index) => _partIsStored(record, index),
+  );
+
+  Future<bool> _partIsStored(ParsedRecord record, int index) async {
+    final store = transactionOn(
+      await _connection.open(record.key),
+      indexedDbPartsStore.toJS,
+      'readonly',
+    ).objectStore(indexedDbPartsStore);
+    final id = <JSAny>[
+      record.key.toJS,
+      record.generation.toJS,
+      index.toJS,
+    ].toJS;
+    final count = await readRequest(store.count(id), record.key);
+    return (count! as JSNumber).toDartInt > 0;
+  }
 
   Future<({ParsedRecord? record, List<PartBody> parts, bool complete})>
   _readUnderLease(String key, ParsedRecord first) =>
@@ -243,8 +298,8 @@ final class ObjectReads {
         final v = await pin(key);
         try {
           final builder = BytesBuilder(copy: false);
-          for (final part in v.parts) {
-            builder.add(await part.read());
+          for (var i = 0; i < v.parts.length; i++) {
+            builder.add(await v.part(i));
           }
           final bytes = builder.takeBytes();
           if (_verifyReads && v.record.crc32 != null) {
@@ -293,10 +348,10 @@ final class ObjectReads {
       final v = await pin(key);
       try {
         final crc = _verifyReads && v.record.crc32 != null ? Crc32() : null;
-        for (final part in v.parts) {
-          final blob = part.blob;
-          if (blob == null) {
-            final bytes = await part.read();
+        for (var i = 0; i < v.parts.length; i++) {
+          final blob = v.parts[i].blob;
+          if (blob == null || !v.blobsAreKept) {
+            final bytes = await _transactions.read(key, () => v.part(i));
             crc?.add(bytes);
             yield bytes;
             continue;
@@ -423,8 +478,8 @@ final class ObjectReads {
         final kept = v.record.crc32;
         if (kept == null) return VerifyOutcome.noChecksum;
         final crc = Crc32();
-        for (final part in v.parts) {
-          crc.add(await part.read());
+        for (var i = 0; i < v.parts.length; i++) {
+          crc.add(await v.part(i));
         }
         _expectChecksum(key, kept, crc.value);
         return VerifyOutcome.verified;

@@ -354,7 +354,7 @@ final class ReadError extends StorageError {
   /// `FileSystemException` whose `path` is the file, and whose
   /// `osError.errorCode` is the system's code when the system refused the
   /// read. When cellar itself gave the read up, because the object kept
-  /// changing, it is a text that says so.
+  /// changing, or changed under it, it is a text that says so.
   final Object? cause;
 
   @override

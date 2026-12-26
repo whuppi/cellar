@@ -163,7 +163,7 @@ final class ObjectTransfers {
   /// bytes cut again when another build cut them into parts of another size.
   static Future<PartBody> _partOfCopy(ObjectVersion source, int index) async {
     if (source.record.partSize == bodyPartSize) {
-      return source.parts[index].owned();
+      return source.parts[index].owned(() => source.part(index));
     }
     final start = index * bodyPartSize;
     final end = min(start + bodyPartSize, source.record.size);

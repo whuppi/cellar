@@ -1479,6 +1479,26 @@ be another tab's unfinished write, and stays. A
 copy's tombstone is left alone until it is a day old, and a second tab's
 writer or reader is not seen.
 
+A second tab can therefore delete the parts that a read here still needs.
+Safari keeps a stored Blob as a file and finds it by name, a delete removes the
+file, and the next Blob that is stored can take the name: the reader's Blob
+then gives the bytes of another object, with no error. So on such a page the
+bytes wanted from a part are read first, all of them, and then its row is
+looked for. Only when the row is still there are they handed out, or stored by
+a `copy` (`ObjectVersion.part`); a stream gives whole parts there. A row's key
+holds the generation, which is never used twice. A `readStream`, `read`,
+`readRange`, `copy` or `verify` that finds the row gone ends with `ReadError`.
+That is one small database read for each part. With Web Locks there is none,
+since the shared generation lock keeps the rows. Held by
+`test/platform/web/indexed_db_repointed_blobs_battery.dart`.
+
+`materialize` has no such guard there. Its `blob:` URL is read by the browser,
+later and as often as the page likes, so cellar cannot look after each read. On
+a page with no Web Locks a handle of an object that is not encrypted is good
+until another tab replaces or deletes the object. After that a read of it may
+fail and, in Safari, may give the bytes of another object. A handle of an
+encrypted object is a Blob of its own in memory and is not affected.
+
 **The limit.** A generation held by another tab's reader or handle stays until
 that tab lets go and a later sweep runs. A tab that is discarded without
 unloading keeps its locks until the browser drops it.
