@@ -33,6 +33,24 @@ import '../harness/timeouts.dart';
 // the store before the layer opens it and read through the encryptor the
 // application kept. Pure, runs on every platform.
 
+/// A store whose streamed reads of an object end after [_most] bytes, once
+/// [_then] has run.
+final class _TornStream extends ForwardingBackend {
+  _TornStream(super.inner, this._most, this._then);
+
+  final int _most;
+  final Future<void> Function() _then;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    yield (await super.read(key)).sublist(0, _most);
+    await _then();
+  }
+}
+
 /// The layer over [inner] with [encryptor], a [FakeEncryptor] unless told, as
 /// the reader of 1.0.0's objects.
 EncryptedBackend _reading(
@@ -1748,6 +1766,23 @@ void runEncryptedBattery() {
         );
       }
     }
+
+    test('cut under a streamed read, its record changed after the cut: the '
+        'stream ends with an error', () async {
+      await cutTo(248, streamed: false);
+      final torn = _TornStream(
+        inner,
+        100,
+        () => inner.replaceMetadata('k', metadata: _bareRecord(200)),
+      );
+      final enc = _reading(torn, encryptor: encryptor);
+      final got = <int>[];
+      await expectLater(
+        enc.readStream('k').forEach(got.addAll),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'k')),
+      );
+      expect(got, content.sublist(0, 64));
+    });
 
     test('cut to exactly the length of its plaintext, which its header names, '
         'is no plain object: every one of them is refused', () async {

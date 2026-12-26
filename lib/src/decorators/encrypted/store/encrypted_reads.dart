@@ -223,14 +223,13 @@ final class EncryptedReads {
           length += chunk.length;
           yield chunk;
         }
-        // Another length than the sizes give is damage, unless the key holds
-        // another version by now.
-        if (size == null ||
-            length == size ||
-            !_isSame(info, await _inner.head(key))) {
-          return;
+        if (size == null || length == size) return;
+        // The first bytes were this version's, so another length is never the
+        // end of the object, whatever the key holds by now.
+        if (_isSame(info, await _inner.head(key))) {
+          throw _otherLength(key, size, length);
         }
-        throw _otherLength(key, size, length);
+        throw ReadError(key, cause: 'the object changed while it was read');
       } finally {
         await pieces.cancel();
       }
