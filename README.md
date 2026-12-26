@@ -620,7 +620,9 @@ await for (final object in cellar.walk('', withInfo: true)) {
 }
 ```
 
-- A copy writes the stored bytes again and does not decrypt them. The object starts a new age. Use `copy` here: a move onto the same key leaves the object with its old key.
+- On the stores that cellar brings, this copy changes only the record of the object, however large the object is. Its bytes are not read or written, and it keeps its times and its age. A store of your own that cannot change a record alone writes the stored bytes again, still encrypted, and the object starts a new age.
+- Use `copy` here: a move onto the same key leaves the object with its old key.
+- If something else writes the object during the copy, the newer version stays. A store of your own whose `capabilities.conditions` is false cannot promise that. Let nothing else write to such a store while the loop runs.
 - Run it for each bucket, with a cellar that has no `keyPrefix`. When it finds nothing more, and no other device or tab writes with the old key, you can delete that key. A backup from before the change still needs it.
 - A person who has the old key and an old copy of your files can still read that copy.
 

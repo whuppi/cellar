@@ -204,7 +204,7 @@ final cellar = Cellar(
 What then happens to your stored objects:
 
 - **An object that 1.0.0 encrypted is read as before**, by your old encryptor. Without `legacy:` a read of it throws `UnsupportedEncryptionError` with the reason `legacyNotGiven`.
-- **Any change of such an object encrypts it again in the new format:** a write, a copy, a move or a change of its metadata. A read does not change it.
+- **A write, a copy or a move of such an object encrypts it in the new format.** A read does not change it, and neither does a change of its metadata.
 - **A bucket now refuses plain objects** unless you say otherwise. The next entry is about that.
 
 **`encryptByDefault`** — It is gone from `CellarEncryption`. Each bucket says it itself, in `BucketConfig(encryptionMode:)`: `encryptByDefault: true` is `EncryptionMode.byDefault`, and `false` is `EncryptionMode.onRequest`. The default is new and stricter than both. It is `EncryptionMode.required`: every write is encrypted, `encrypt: false` throws `ArgumentError`, and a read of a plain object throws `PlainObjectError`. The code compiles unchanged if you never passed `encryptByDefault`, so check this: did your app store a plain object in an encrypted cellar, with `encrypt: false`, or before it had `encryption:`? Then set the mode of that bucket.
@@ -242,28 +242,34 @@ final cellar = Cellar(
 **Move everything to the new format.** While a cellar has `legacy:`, a person who can change your stored files can put an object of the old format under any key, and the read gives back what your old encryptor accepts. So the promise of a `required` bucket holds only after `legacy:` is gone. This loop encrypts every old object again, and every plain one. Run it while the bucket is `byDefault`:
 
 ```dart after:sealEverything
+final blocked = <String>[];
 await for (final object in cellar.walk('', withInfo: true)) {
   final info = object.info;
   if (info == null) continue; // damaged: head(object.key) says how
-  if (info.encrypted) {
-    // Any change encrypts an old object again. This one changes nothing else.
-    await cellar.replaceMetadata(
-      info.key,
-      contentType: info.contentType,
-      metadata: info.metadata,
-      ifMatch: info.etag,
-    );
-  } else {
-    await cellar.writeStream(
-      info.key,
-      cellar.readStream(info.key),
-      contentType: info.contentType,
-      metadata: info.metadata,
-      ifMatch: info.etag,
-    );
+  if (info.seal != null) continue; // in the new format already
+  try {
+    if (info.encrypted) {
+      // A copy onto itself encrypts an old object in the new format.
+      await cellar.copy(info.key, info.key);
+    } else {
+      await cellar.writeStream(
+        info.key,
+        cellar.readStream(info.key),
+        contentType: info.contentType,
+        metadata: info.metadata,
+        ifMatch: info.etag,
+      );
+    }
+  } on KeyConflictError {
+    blocked.add(info.key);
   }
 }
 ```
+
+- The loop writes the bytes of each of these objects again. So a large store takes time, and the disk needs room for a second copy of the largest object.
+- Each object that is written again starts a new age. In a bucket with `maxAge` it lives longer than it would without the loop.
+- `blocked` holds the keys that cannot be converted where they are. Only a store that 1.0.0 kept in chunks can have them: the store of a browser, or one under a `ChunkedBackend`. It could hold both `a` and `a/c`, and 2.0.0 writes neither while the other is there. Move or delete one of the two, and run the loop again.
+- For a store of your own without conditions, read what the [README](../README.md#use-more-than-one-key) says about other writers.
 
 Then look for what is left. An object that only your old encryptor can read is encrypted and has no `seal`:
 
@@ -276,7 +282,7 @@ await for (final object in cellar.walk('', withInfo: true)) {
 }
 ```
 
-Run both loops for each bucket, with a cellar that has no `keyPrefix`, since a cellar with one sees only its own objects. When `left` is 0 for every bucket, take `legacy:` and the `encryptionMode` away. If a bucket must keep plain objects, count only those with `encrypted` true and no `seal`, and take only `legacy:` away. A `PreconditionFailedError` means that your app changed the object during the loop: run the loop again. An old encrypted object keeps its age; a plain one that is written again starts a new age.
+Run both loops for each bucket, with a cellar that has no `keyPrefix`, since a cellar with one sees only its own objects. When `left` is 0 for every bucket, take `legacy:` and the `encryptionMode` away. If a bucket must keep plain objects, count only those with `encrypted` true and no `seal`, and take only `legacy:` away. A `PreconditionFailedError`, or a `WriteError` that says that the source kept changing, means that your app changed the object during the loop: run the loop again.
 
 **`EncryptionKeyResolver`** — A new object gets its key from a `WrappingKeys`, which is asked with the bucket and the key name. `WrappingKeys.single` has one key for everything and `WrappingKeys.ring` has a current key and older ones. If your resolver chose a key by the key name, implement the interface:
 
