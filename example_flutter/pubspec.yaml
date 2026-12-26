@@ -11,6 +11,10 @@ dependencies:
     sdk: flutter
   cellar:
     path: ..
+
+  # The cipher of lib/tour.dart. It depends on cellar, so until both are
+  # published it comes from a checkout, through pubspec_overrides.yaml
+  cellar_ciphers: any
   material_ui: ^1.11.1
   path_provider: ^2.1.7
 
