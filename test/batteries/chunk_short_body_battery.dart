@@ -1,6 +1,8 @@
-/// An old object whose chunks do not add up to the size its manifest names is
-/// refused by every read, and stays where it is: the sign of the damage
-/// is the manifest, and a copy of what is left would lose it.
+/// An old object whose chunks cannot be the ones its layer wrote is refused by
+/// every read, and stays where it is: a copy of what is left would hide the
+/// damage. The layer filled every chunk but the last, and wrote no empty one.
+/// A size that disagrees with whole chunks is no damage: a caller's metadata
+/// could replace it, and the older build read by the chunks.
 library;
 
 import 'dart:typed_data';
@@ -161,7 +163,23 @@ void registerChunkShortBodyBattery() {
         isA<CorruptedObjectError>().having((e) => e.key, 'key', 'k'),
       );
 
-      for (final length in [0, 9, 11, 41]) {
+      for (final length in [9, 11]) {
+        test('a last chunk $length bytes long, where the size asks for 10, is '
+            'read as it is, as the older build read it', () async {
+          await writeK(damaged: 2, length: length);
+          final bytes = [..._whole.sublist(0, 80), ...Uint8List(length)];
+          expect(await upgrade.read('k'), bytes);
+          expect([
+            await for (final piece in upgrade.readStream('k')) ...piece,
+          ], bytes);
+          expect(await range(2, 5), bytes.sublist(2, 7));
+          expect(await range(85, 100), bytes.sublist(85));
+          // Before a move the size is the one the manifest states.
+          expect((await upgrade.head('k'))!.size, 90);
+        }, timeout: t(10));
+      }
+
+      for (final length in [0, 41]) {
         test('every range of it is refused, the last chunk $length bytes '
             'long', () async {
           await writeK(damaged: 2, length: length);

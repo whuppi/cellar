@@ -61,8 +61,8 @@ bool _hasNameConflict(String name, Set<String> visible) => visible.any(
 
 /// Checks the committed fixture of [tag] under [stack] for [seed]: the release's
 /// own answers and dump agree with the table the release follows; today's code
-/// opens the unpacked store with the same dump; its temp entries are refused and
-/// stay on disk; and the ops that follow agree with the model.
+/// opens the unpacked store with the same dump; its temp entries are refused as
+/// keys and removed by the sweep; and the ops that follow agree with the model.
 Future<void> _checkFixture(String tag, String stack, int seed) async {
   final dir = '$_fixtureRoot/$tag/$stack';
   final record = jsonDecode(
@@ -131,18 +131,25 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
       reason: '$tag $stack seed $seed: today opens a different dump',
     );
 
-    // A temp entry the release left is no key: today refuses it, and leaves it.
+    // A temp entry the release left is no object: today refuses its name, or,
+    // where the key's own file would have another name, finds nothing.
     for (final name in temps) {
-      await expectLater(
-        () async => today.head(name),
-        throwsA(isA<InvalidKeyError>()),
-        reason: '$tag $stack seed $seed: head of the temp entry $name',
-      );
-      await expectLater(
-        () async => today.read(name),
-        throwsA(isA<InvalidKeyError>()),
-        reason: '$tag $stack seed $seed: read of the temp entry $name',
-      );
+      for (final (what, call) in [
+        ('head', () => today.head(name)),
+        ('read', () => today.read(name)),
+      ]) {
+        Object? answer;
+        try {
+          answer = await call();
+        } on InvalidKeyError {
+          answer = null;
+        }
+        expect(
+          answer,
+          isNull,
+          reason: '$tag $stack seed $seed: $what of the temp entry $name',
+        );
+      }
     }
 
     for (var i = fixtureReleaseOps; i < fixtureTotalOps; i++) {
@@ -204,10 +211,11 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
 
     await dispose?.call();
     for (final name in temps) {
+      if (_mayStay(bucket, name)) continue;
       expect(
         File('$bucket/$name').existsSync(),
-        isTrue,
-        reason: '$tag $stack seed $seed: today removed the temp entry $name',
+        isFalse,
+        reason: '$tag $stack seed $seed: today kept the temp entry $name',
       );
     }
   } finally {
@@ -215,6 +223,13 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
     root.deleteSync(recursive: true);
   }
 }
+
+/// Whether the sweep may leave the write temp [name] of 1.0.0 in [bucket]. On
+/// Windows 1.0.0 deleted the object before the rename, so a temp with no object
+/// at its key can be the only copy of the bytes.
+bool _mayStay(String bucket, String name) =>
+    Platform.isWindows &&
+    !File('$bucket/${name.split(_tempMarker).first}').existsSync();
 
 /// The stacks whose committed fixtures the battery checks.
 const Set<String> _checkedStacks = {
@@ -242,7 +257,8 @@ Future<Map<String, List<int>>> _filesUnder(String folder) async {
 }
 
 /// The encrypted 1.0.0 fixture: opened, every object read and disposed, every
-/// object's record stays byte for byte as the release wrote it. The chunked
+/// object's record stays byte for byte as the release wrote it, and only the
+/// temps of writes the release never finished are gone. The chunked
 /// encrypted fixture is not here: its old chunk layout is drained on open, and
 /// that drain (the chunk layer's) rewrites the records.
 void _registerEncryptedFixtureRecordsTests() {
@@ -270,6 +286,9 @@ void _registerEncryptedFixtureRecordsTests() {
       }
 
       final after = await _filesUnder(folder);
+      before.removeWhere(
+        (path, _) => path.contains(_tempMarker) && !_mayStay(folder, path),
+      );
       expect(
         after.keys.toSet(),
         before.keys.toSet(),

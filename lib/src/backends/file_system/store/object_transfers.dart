@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/object_commit.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
@@ -17,6 +18,7 @@ final class ObjectTransfers {
     required this._context,
     required this._gate,
     required this._opening,
+    required this._ownFiles,
     required this._owners,
     required this._pairs,
     required this._paths,
@@ -25,6 +27,7 @@ final class ObjectTransfers {
   final StoreContext _context;
   final CommitGate _gate;
   final StoreOpening _opening;
+  final OwnFiles _ownFiles;
   final Owners _owners;
   final ObjectPairs _pairs;
   final StorePaths _paths;
@@ -35,12 +38,13 @@ final class ObjectTransfers {
   /// copy is made again from a new read, at most [_copyAttempts] times.
   Future<void> copy(String sourceKey, String destKey) async {
     _context.checkNotDisposed();
-    final dest = _paths.file(destKey);
+    final dest = _paths.newFile(destKey);
     final source = _paths.file(sourceKey);
     for (var attempt = 1; ; attempt++) {
       final (sourceFacts, entry) = await _opening.reading(
         sourceKey,
         () => _gate.readingPair(sourceKey, () async {
+          if (OwnFiles.mayBe(sourceKey)) await _ownFiles.refuse(sourceKey);
           final sourceFacts = await _context.os.statFile(source);
           if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
           final read = await _pairs.readEntry(source, sourceFacts);
@@ -87,13 +91,14 @@ final class ObjectTransfers {
     final source = _paths.file(sourceKey);
     if (sourceKey == destKey) {
       await _opening.reading(sourceKey, () async {
+        if (OwnFiles.mayBe(sourceKey)) await _ownFiles.refuse(sourceKey);
         if (await _context.os.fileExists(source)) return;
         await _gate.checkEpoch();
         throw ObjectNotFoundError(sourceKey);
       });
       return;
     }
-    final dest = _paths.file(destKey);
+    final dest = _paths.newFile(destKey);
     await _opening.writing(
       destKey,
       () => _gate.queue.runAll([source, dest], () async {
@@ -113,7 +118,7 @@ final class ObjectTransfers {
     String destKey,
   ) => _gate.changing(
     {
-      _gate.stripeOf(sourceKey),
+      ..._ownFiles.stripesOf(sourceKey),
       _gate.stripeOf(destKey),
       if (!_opening.formatMarked) CommitGate.volumeStripe,
     },
@@ -122,6 +127,7 @@ final class ObjectTransfers {
       final (facts, entry, sourceCarried) = await _opening.reading(
         sourceKey,
         () async {
+          if (OwnFiles.mayBe(sourceKey)) await _ownFiles.refuse(sourceKey);
           final sourceFacts = await _context.os.statFile(source);
           if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
           final read = await _pairs.readEntry(source, sourceFacts);

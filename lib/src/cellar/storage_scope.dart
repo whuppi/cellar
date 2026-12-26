@@ -27,9 +27,9 @@ import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:meta/meta.dart';
 
 /// Clears the whole store of [backend] for `Cellar.clearBucket` and
-/// `Lifecycle.clearOnOpen`: every object and the whole reserved space,
-/// strangers included, when the backend offers `capabilities.clearer`; else
-/// the objects and the known volumes.
+/// `Lifecycle.clearOnOpen` of a cellar with no `keyPrefix`: every object and
+/// the whole reserved space, strangers included, when the backend offers
+/// `capabilities.clearer`; else the objects and the known volumes.
 @internal
 Future<void> clearStore(StorageBackend backend) async {
   final clearer = backend.capabilities.clearer;
@@ -261,13 +261,15 @@ final class StorageScope {
   // ══════════════════════════════════════════════════════════════════════════
 
   /// The one check every call that would CREATE [key] makes before the backend
-  /// is called, the prefix operations and volumes included. Null when there is
-  /// nothing to wait for: the key is within `maxKeyLength`, so the call goes to
+  /// is called, the prefix operations and volumes included. A segment with a
+  /// name the filesystem keeps for cellar's own files is refused at once. Null
+  /// when there is nothing to wait for: the key is within `maxKeyLength`, so the call goes to
   /// the backend at once, in the order it was made. A longer key is refused
   /// with `KeyTooLongError`, unless an object already stands under it, found by
   /// one lookup, so an older build's keys can be overwritten.
   @internal
   Future<void>? checkCreatable(String key) {
+    refuseReservedSegments(key);
     final full = backendKey(key);
     if (full.length <= maxKeyLength) return null;
     return _refuseIfNew(full);

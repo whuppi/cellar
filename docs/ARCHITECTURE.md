@@ -73,10 +73,10 @@ Each names the test, or says that none exists.
    Routing is by bucket and encryption is per-write via `WriteOptions`,
    never by what a key looks like. Two rules go beyond the grammar, and both
    are the same on every platform (see [The key rule](#the-key-rule)):
-   every operation that takes a key refuses a key with a segment that names
-   one of cellar's own filesystem files (`validateKey`, `InvalidKeyError`),
-   reads and listings included, and a write refuses a key that would be both
-   an object and a folder of objects (`KeyConflictError`). Held by
+   an operation that would create a key refuses a segment that names one of
+   cellar's own filesystem files (`InvalidKeyError`), and a write refuses a key
+   that would be both an object and a folder of objects (`KeyConflictError`).
+   Held by
    `test/batteries/core_battery.dart`, by
    `test/batteries/key_namespace_battery.dart` (the first rule and the
    conflict through the facade, over every stack, the filesystem and the
@@ -1441,23 +1441,45 @@ platform, because an app built in a browser must not fail on a phone.
 `x.meta.json` beside it, a write fills `.cellar_write.<hex>` in the same folder
 and renames it over `x`, and a Windows delete renames `x` to
 `.cellar_tombstone.<hex>`; 1.0.0 put the name of `x` in front of the last two. A
-key `x.meta.json` would be overwritten by the metadata file of `x`, a key that is
-a write temp's name would be renamed away, and a listing hides all three. `validateKey` (in
-`lib/src/rules/key_validation.dart`) throws `InvalidKeyError` naming the segment
-when any segment ends in `.meta.json` or contains `.cellar_write.` or
-`.cellar_tombstone.`, and every operation that takes a key runs it: the
-facade's calls (`StorageScope` and `Cellar`, including the destinations of
-`copy`, `move`, `copyToScope`, `copyVolumeToScope`, `moveVolumeToScope` and the
-`toBucket` calls), and on each backend every key-taking method, whose file is
-reached through `StorePaths.file` on the filesystem and through a check on each facade
-method on web. A prefix is checked the same way by `validatePrefix`, which runs
-`validateKey` on the prefix. The three strings are declared there and the
-filesystem backend takes them from there; the "frozen strings" test pins their
-text. An object that an earlier version stored under such a key is unreachable
-from this version on every platform. A key that starts with a dot passes the
-backend check through `validateBackendKey`, since the layers above a backend
-read and write the bucket's own records there. Held by
+key `x.meta.json` would be overwritten by the metadata file of `x`, and a key that
+is a write temp's name would be renamed away. Every call that would create a key
+throws `InvalidKeyError` naming the segment when any segment ends in `.meta.json`
+or contains `.cellar_write.` or `.cellar_tombstone.`: a write, the destination of
+a copy or a move, the prefix operations and `volumes.create`.
+`StorageScope.checkCreatable` makes the check for the facade, and each backend
+makes it again (`validateNewBackendKey` in `lib/src/rules/key_validation.dart`,
+reached through `StorePaths.newFile` on the filesystem), which lets a key that
+starts with a dot pass, since the layers above a backend read and write the
+bucket's own records there. The three
+strings are declared in `lib/src/rules/reserved_key_names.dart`; the "frozen
+strings" test pins their text. Held by
 `test/batteries/key_namespace_battery.dart`.
+
+**Objects 1.0.0 stored under such names.** 1.0.0 refused none of these keys, so an
+object can stand under one. It is read, listed, deleted, and copied or moved away
+like any other, on every backend. On the filesystem `OwnFiles` tells it from
+cellar's own file:
+
+- a write temp or a tombstone has the marker and then a stamp of 13, 16 or 32 hex
+  digits at the end of its name (`isTempName`); any other name with a marker is an
+  object's. 1.0.0 wrote tombstones on Windows only, and its write temps carry the
+  key in their name. The sweep removes such a temp, since its object is whole or
+  absent; on Windows only when an object is at the key, because 1.0.0 deleted it
+  there before the rename (`olderWriteDeletedFirst`). A temp that stays is told of
+  at each open;
+- `x.meta.json` is the metadata of `x` while an object `x` is beside it, and every
+  call refuses that key with `InvalidKeyError`. With no `x`, it is an object,
+  unless its content is what cellar writes in such a file and it has no metadata
+  file of its own. Then it cannot be told from the metadata file a cut delete of
+  1.0.0 left: every call refuses the key, and the open sweep removes the file. The
+  sweep tells `onNotice` how many files of 1.0.0's shape it removed;
+- a write of `x` while the object `x.meta.json`, or an object below a folder of
+  that name, stands throws `KeyConflictError`: the metadata of `x` needs the name.
+
+A last segment with a dot before `.meta.json`, or one whose encoded name has 246 to
+255 characters, gets another name from the names rung than its own key gives, and
+is not found. Held by
+`test/platform/native/old_states_battery.dart`, whose stores real 1.0.0 wrote.
 
 A family of names belongs to cellar's layers: a backend key whose last segment
 begins with `.cellar-` (`isStateKey`), under any prefix. This build writes two:
@@ -1799,12 +1821,22 @@ engine, the capped fake that refuses a value above N bytes, and F3/F4) and
 `test/platform/native/chunk_upgrade_battery.dart` (the 1.0.0 fixtures, the
 reader, a fault at every write, a fresh store runs no reader).
 
-An old object whose chunks do not add up to the size its manifest names is
-refused by every whole read, and the drain leaves it where it is and counts it
-among those that could not be moved. A range read asks for the lengths of the
-first and the last chunk and refuses every range when they do not fit the
-manifest's size; a chunk between them is checked when a range reads it. Held by
-`test/batteries/chunk_short_body_battery.dart`.
+A caller's metadata could replace the names of the 1.0.0 layer in the manifest, so
+an old object is judged by its chunks. It is damaged when a counted chunk is
+missing, when one before the last is not as long as the first, or when the last is
+empty or longer than the first, unless the chunks add up to the stated size. Every
+read refuses such an object, and the drain leaves it where it is and counts it
+among those that could not be moved. A stated size that disagrees with whole
+chunks is taken for the caller's: whole reads and ranges go by the bytes the chunks
+hold, `head` and listings give the stated size until the move, and the moved
+object has its true one. So bytes lost from the last chunk are not seen, as 1.0.0
+did not see them. A chunk after the counted ones, where the counted ones do not add
+up to the stated size, says that the count is the caller's: a whole read goes by
+the count and a range by the size, as 1.0.0's did, and the object is neither moved
+nor reaped. A range asks for the lengths of the first and the last chunk, and of
+the ones between only where the size disagrees. Held by
+`test/batteries/chunk_short_body_battery.dart` and
+`test/platform/native/old_states_battery.dart`.
 
 A move writes the copy, reads it back against the old object's bytes, and only
 then removes the old object. A crash in between leaves both. The next move of
@@ -2216,8 +2248,9 @@ is asked. That set is closed: the S3 guard in
 member until its table says why.
 S4. **A build changes inside the reserved space only what it knows by name.**
 Anything else there stays byte for byte. The one exception is an explicit
-whole-bucket clear (`clearBucket`, `clearOnOpen`), which removes every object
-and the whole reserved space, strangers included.
+whole-bucket clear (`clearBucket`, and `clearOnOpen` of a cellar with no
+`keyPrefix`), which removes every object and the whole reserved space,
+strangers included.
 S5. **No caller key can enter it.** The key grammar refuses a segment that
 begins with a dot (`.cellar`, `.cellar-state`, every reserved kind).
 S6. **Refusal has one trigger, the format number.** It rises only in the
@@ -3035,8 +3068,11 @@ encrypt them.
 `move` of one key are volume operations and do not look at objects, and the
 object `copy` and `move` do not look at volumes. `deletePrefix`, the empty
 prefix included, deletes objects only and leaves volumes and the reserved
-space alone, at the `Cellar` and scope level and in a backend. `clearBucket`
-and `clearOnOpen` clear the whole store through `capabilities.clearer` when
+space alone, at the `Cellar` and scope level and in a backend. `clearOnOpen` of
+a cellar with a `keyPrefix` removes the objects and the volumes under the
+prefix, and nothing else: other cellars may keep theirs in the same bucket.
+`clearBucket`, and `clearOnOpen` with no `keyPrefix`, clear the whole store
+through `capabilities.clearer` when
 the backend offers one: every object, every volume and the whole reserved
 space, strangers included; a stack without one deletes its objects and the
 volumes it knows. `moveBucket` (its `filter` sees volume keys too) and

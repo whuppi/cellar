@@ -319,6 +319,11 @@ final class Sidecar {
         SidecarEntry._isWritten(previous);
   }
 
+  /// Whether [bytes], which [isWrittenByCellar] accepts, carry no mark, as the
+  /// sidecars of version 1.0.0.
+  static bool isUnmarked(List<int> bytes) =>
+      !(jsonDecode(utf8.decode(bytes)) as Map).containsKey(sidecarMarkField);
+
   /// The sidecar as the bytes of its file.
   List<int> encode() {
     final built = buildRecord(fileSystemSidecar2_0, {

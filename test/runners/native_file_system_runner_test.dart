@@ -114,6 +114,7 @@ import '../platform/native/list_not_found_battery.dart';
 import '../platform/native/locked_files_battery.dart';
 import '../platform/native/materialize_behavior_battery.dart';
 import '../platform/native/names_rung_battery.dart';
+import '../platform/native/old_states_battery.dart';
 import '../platform/native/native_io_battery.dart';
 import '../platform/native/one_off_states_battery.dart';
 import '../platform/native/owner_temps_battery.dart';
@@ -175,6 +176,7 @@ void main() {
   registerKeyNamesTests();
   registerNamesRungTests();
   registerNamesRungTests(windowsStyle: true);
+  registerOldStatesTests();
   registerOneOffStatesTests();
   registerFoldingDiskTests();
   registerFileSystemKillTests();

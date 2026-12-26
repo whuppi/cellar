@@ -22,6 +22,10 @@ export 'file_system_format.dart';
 /// The shapes live in the sidecar codec.
 bool isCellarOwnedSidecar(List<int> bytes) => Sidecar.isWrittenByCellar(bytes);
 
+/// Whether [bytes], which [isCellarOwnedSidecar] accepts, are a sidecar of an
+/// earlier build: it carries no mark.
+bool isOlderSidecar(List<int> bytes) => Sidecar.isUnmarked(bytes);
+
 /// The version each schema rung brings the store to, in order.
 const List<int> fileSystemSchemaRungVersions = [1, 2];
 

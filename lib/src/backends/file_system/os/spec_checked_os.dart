@@ -102,6 +102,14 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   static const String _tombstone = 'tombstone';
 
+  /// Whether the file at [path], outside the reserved folder, is a write temp
+  /// of the first format's.
+  bool isOlderWriteTemp(String path) {
+    final relative = path.substring(_base.length + 1);
+    return !relative.startsWith('$reservedFolderName/') &&
+        ruleFor(_oldest, relative)?.id == 'writeTemp';
+  }
+
   /// The name of a tombstone of this format, in any folder.
   static final RegExp _tombstoneName = RegExp(
     '(?:^|/)${RegExp.escape(tombstoneSuffix)}[0-9a-f]{16}\$',
@@ -152,6 +160,9 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   @override
   bool get dropsTrailingDots => _inner.dropsTrailingDots;
+
+  @override
+  bool get olderWriteDeletedFirst => _inner.olderWriteDeletedFirst;
 
   @override
   String baseOf(String given) => _inner.baseOf(given);

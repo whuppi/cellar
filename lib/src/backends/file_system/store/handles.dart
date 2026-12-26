@@ -5,6 +5,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
@@ -28,6 +29,7 @@ final class Handles {
     required this._failures,
     required this._gate,
     required this._opening,
+    required this._ownFiles,
     required this._owners,
     required this._pairs,
     required this._paths,
@@ -36,6 +38,7 @@ final class Handles {
   final FailureMapping _failures;
   final CommitGate _gate;
   final StoreOpening _opening;
+  final OwnFiles _ownFiles;
   final Owners _owners;
   final ObjectPairs _pairs;
   final StorePaths _paths;
@@ -49,6 +52,7 @@ final class Handles {
     _context.checkNotDisposed();
     final file = _paths.file(key);
     await _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       if (await _context.os.fileExists(file)) return;
       await _gate.checkEpoch();
       throw ObjectNotFoundError(key);

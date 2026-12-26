@@ -371,8 +371,10 @@ final class OldObjectsEngine {
   /// this store writes an object into an old space, so an old object can only
   /// stay or go. A drain passes the key by while the lease is held. A change of
   /// the key does not wait: it leaves the object's rows to the readers that hold
-  /// them (see [reapRemoved]). The read begins at [start].
-  Future<OldRead> openRead(String key, {int start = 0}) async {
+  /// them (see [reapRemoved]). The read is of every byte the object's rows hold.
+  /// With [from] it begins there, and ends at the size a range goes by
+  /// ([OldObjectReader.rangeSizeOf]).
+  Future<OldRead> openRead(String key, {int? from}) async {
     final found = await _find(key);
     if (found == null) throw ObjectNotFoundError(key);
     final first = found.object;
@@ -381,19 +383,36 @@ final class OldObjectsEngine {
     await debugBeforeOldLease?.call(key);
     final release = await _host.holdShared(first.lease);
     await debugOldLeaseHeld?.call(key);
+    final OldObject ranged;
+    try {
+      ranged = from == null
+          ? first
+          : await _checkedAgainst(
+              reader,
+              key,
+              first,
+              () async => first.sized(await reader.rangeSizeOf(db, first)),
+            );
+    } catch (error, stack) {
+      await release();
+      Error.throwWithStackTrace(error, stack);
+    }
     final read = OldRead(
       first,
-      (from) => reader.body(db, first, start: from, end: first.size),
+      (start) => from == null
+          ? OldRead.without(reader.body(db, first), start)
+          : reader.body(db, ranged, start: start, end: ranged.size),
       (body) => _checkedAgainst(reader, key, first, body),
       () async {
         await release();
         // A change under this read left the object's rows to it.
         await reapRemoved(key);
       },
+      from == null ? null : ranged.size,
     );
     try {
       await _sameRecord(reader, key, first);
-      await read.begin(start);
+      await read.begin(from ?? 0);
     } catch (error, stack) {
       await read.close();
       Error.throwWithStackTrace(error, stack);
@@ -434,20 +453,6 @@ final class OldObjectsEngine {
         throw ObjectNotFoundError(key);
       }
       Error.throwWithStackTrace(error, stack);
-    }
-  }
-
-  /// The bytes `[start, start+length)` of the object held at [key].
-  Future<Uint8List> readRange(
-    String key, {
-    required int start,
-    required int length,
-  }) async {
-    final read = await openRead(key, start: start);
-    try {
-      return await read.part(start, length);
-    } finally {
-      await read.close();
     }
   }
 
@@ -520,10 +525,10 @@ final class OldObjectsEngine {
         return OldMove.changed;
       }
       if (fill > 0) await flush();
-      if (size != first.size) {
+      if (size != first.size && await reader.holdsUncounted(db, first)) {
         throw CorruptedObjectError(
           key,
-          cause: 'the chunks hold $size bytes, the manifest says ${first.size}',
+          cause: 'its own metadata counts fewer chunks than the store holds',
         );
       }
       final readBack = await _host.readParts(
@@ -553,7 +558,7 @@ final class OldObjectsEngine {
               tx.put(
                 indexedDbObjectsStore,
                 _host.currentRecord(
-                  size: first.size,
+                  size: size,
                   contentType: first.contentType,
                   metadata: first.metadata,
                   writtenAt: first.writtenAt,

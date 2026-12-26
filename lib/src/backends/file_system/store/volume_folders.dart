@@ -206,7 +206,7 @@ final class VolumeFolders {
 
   Future<Volume> _volumeCreate(String key) async {
     _context.checkNotDisposed();
-    keys.validateKey(key);
+    keys.validateNewKey(key);
     final path = await _opening.writing(key, () async {
       await _backup.ensure();
       return _underVolumeLock((change) async {
@@ -432,7 +432,7 @@ final class VolumeFolders {
     _context.checkNotDisposed();
     dest._context.checkNotDisposed();
     keys.validateKey(key);
-    keys.validateKey(destKey);
+    keys.validateNewKey(destKey);
     await _opening.writing(key, () async {
       final source = await _incarnationOf(key);
       if (source == null) throw ObjectNotFoundError(key);
@@ -584,7 +584,7 @@ final class VolumeFolders {
     _context.checkNotDisposed();
     dest._context.checkNotDisposed();
     keys.validateKey(key);
-    keys.validateKey(destKey);
+    keys.validateNewKey(destKey);
     // Folders that a lock was let go of before their removal.
     final trashed = <(VolumeFolders, String)>[];
     String? staged;

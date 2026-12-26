@@ -9,6 +9,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
@@ -28,6 +29,7 @@ final class ObjectListing {
     required this._context,
     required this._gate,
     required this._opening,
+    required this._ownFiles,
     required this._pairs,
     required this._paths,
     required this._failures,
@@ -35,6 +37,7 @@ final class ObjectListing {
   final StoreContext _context;
   final CommitGate _gate;
   final StoreOpening _opening;
+  final OwnFiles _ownFiles;
   final ObjectPairs _pairs;
   final StorePaths _paths;
   final FailureMapping _failures;
@@ -117,7 +120,6 @@ final class ObjectListing {
     bool withInfo = false,
   }) async {
     _context.checkNotDisposed();
-    keys.validateBackendPrefix(prefix);
     validatePageLimit(limit);
     final after = _cursorKey(cursor, prefix);
     return _opening.reading(prefix, () async {
@@ -141,7 +143,6 @@ final class ObjectListing {
 
   /// What `FileSystemBackend.walk` does.
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
-    keys.validateBackendPrefix(prefix);
     return _walkEntries(
       prefix,
       withInfo: withInfo,
@@ -334,6 +335,10 @@ final class ObjectListing {
     // The sidecar of a body is in the same folder listing: its name is known
     // here, so a listing never stats a sidecar to learn whether it exists.
     final siblings = {for (final (name, _) in entries) name};
+    final files = {
+      for (final (name, entry) in entries)
+        if (entry.isFile) name,
+    };
     // The cursor's sort key at this level: its name, or its name and `/` when
     // the cursor lies below this name.
     String? cursorKey;
@@ -356,7 +361,13 @@ final class ObjectListing {
       }
       final ended = pending.isEmpty ? [name] : [...pending, name];
       if (entry.isFile) {
-        if (!_paths.isUserFile(entry.path)) continue;
+        // A metadata file beside its object, the common case, costs no look.
+        if (name.endsWith(keys.sidecarSuffix) &&
+            files.contains(
+              name.substring(0, name.length - keys.sidecarSuffix.length),
+            )) {
+          continue;
+        }
         final String? key;
         if (pending.isEmpty && level == 0) {
           key = fsnames.keyOf([name]);
@@ -369,6 +380,7 @@ final class ObjectListing {
               : '$keyHead/$segment';
         }
         if (key == null || !key.startsWith(prefix)) continue;
+        if (OwnFiles.mayBe(key) && await _ownFiles.isOwn(entry.path)) continue;
         yield (
           key: key,
           sidecar: siblings.contains('$name${keys.sidecarSuffix}'),
