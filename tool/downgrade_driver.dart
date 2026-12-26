@@ -630,6 +630,7 @@ Future<void> _bornShape({
   Cellar encrypted() => Cellar.withBackends({
     'default': encryptedOver(
       FileSystemBackend(storeDir.path),
+      bucket: 'default',
       encryption: testEncryption(
         legacy: testLegacy(
           encryptor: const TestObjectEncryptorV2(),

@@ -35,6 +35,7 @@ final _secret = _bytes('the secret text');
 /// through its own encryptor, and the plain objects 1.0.0 kept beside them.
 EncryptedBackend _over(StorageBackend store) => encryptedOver(
   store,
+  bucket: 'main',
   encryption: testEncryption(
     legacy: testLegacy(encryptor: _encryptor, key: 'key'),
   ),

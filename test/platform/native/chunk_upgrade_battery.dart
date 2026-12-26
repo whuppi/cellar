@@ -1432,7 +1432,7 @@ void runChunkUpgradeTests() {
         final current = InMemoryBackend();
         final up = ChunkedBackendUpgrade(oldStore: old, current: current);
         final cellar = Cellar.withBackends({
-          'default': encrypted ? encryptedOver(up) : up,
+          'default': encrypted ? encryptedOver(up, bucket: 'default') : up,
         }, defaultBucket: 'default');
         await cellar.open();
         return (cellar: cellar, up: up, current: current, old: old);
@@ -1659,7 +1659,9 @@ void runChunkUpgradeTests() {
       final stack = encrypted ? 'encrypted' : 'plain';
 
       Cellar scopeOver(StorageBackend backend) => Cellar.withBackends({
-        'default': encrypted ? encryptedOver(backend) : backend,
+        'default': encrypted
+            ? encryptedOver(backend, bucket: 'default')
+            : backend,
       }, defaultBucket: 'default');
 
       test('$stack: opened without the layer, a conditional write on the etag '
