@@ -49,7 +49,9 @@ void registerFileSystemMarkTests() {
     test(
       'a writer gate refuses a change with the one shape, and reads on',
       () async {
-        final bucket = '${(await makeTempDir('fs_gate_w_')).path}/bucket';
+        final folder = await makeTempDir('fs_gate_w_');
+        addTearDown(() => folder.delete(recursive: true));
+        final bucket = '${folder.path}/bucket';
         final owner = FileSystemBackend(bucket);
         await owner.write('a', _bytes('one'));
         await owner.dispose();
@@ -68,7 +70,9 @@ void registerFileSystemMarkTests() {
     );
 
     test('a reader gate refuses every call with the one shape', () async {
-      final bucket = '${(await makeTempDir('fs_gate_r_')).path}/bucket';
+      final folder = await makeTempDir('fs_gate_r_');
+      addTearDown(() => folder.delete(recursive: true));
+      final bucket = '${folder.path}/bucket';
       final owner = FileSystemBackend(bucket);
       await owner.write('a', _bytes('one'));
       await owner.dispose();
