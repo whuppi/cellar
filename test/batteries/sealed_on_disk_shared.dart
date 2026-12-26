@@ -22,7 +22,7 @@ import 'package:test/test.dart';
 
 import '../harness/forwarding_part_store.dart';
 import '../harness/sha256.dart';
-import '../harness/test_cipher_suites.dart';
+import '../harness/test_seal_ciphers.dart';
 import '../harness/timeouts.dart';
 
 /// A store under test: its backend, its raw record of a key as text, and what
@@ -42,8 +42,8 @@ const String _pinnedEntry =
     'AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_'
     'xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA';
 
-/// The header in that entry: the mark, version 1, suite 1, exponent 12, no flag,
-/// the salt, the commitment.
+/// The header in that entry: the mark, version 1, cipher 1, exponent 12, no
+/// flag, the salt, the commitment.
 const String _pinnedHeader =
     '636c7253'
     '01'
@@ -102,7 +102,7 @@ Future<Uint8List> _bodyFor(Uint8List dataKey, SealHeader header) async {
   final out = BytesBuilder(copy: false);
   await sealStream(
     Stream.value(_plaintext),
-    suite: testAes256Gcm,
+    cipher: testAes256Gcm,
     chunkKey: chunkKey,
     chunkExponent: header.chunkExponent,
   ).forEach(out.add);
@@ -113,15 +113,15 @@ Future<Uint8List> _bodyFor(Uint8List dataKey, SealHeader header) async {
 Future<({String entry, Uint8List body})> _vectorObject() async {
   final dataKey = _run(0, 32);
   final salt = _run(0xa0, 16);
-  final head8 = sealHead8(suiteId: 1, chunkExponent: 12);
+  final head8 = sealHead8(cipherId: 1, chunkExponent: 12);
   final header = SealHeader(
-    suiteId: 1,
+    cipherId: 1,
     chunkExponent: 12,
     salt: salt,
     commitment: sealCommitment(sealPrk(dataKey, salt), head8),
   );
   final grant = await sealDataKey(
-    suite: testAes256Gcm,
+    cipher: testAes256Gcm,
     wrappingKeyBytes: _wrappingKey,
     wrappingKeyId: 'k1',
     dataKey: dataKey,
@@ -199,7 +199,7 @@ void runSealedOnDiskBattery(
         inner: disk.store,
         bucket: _bucket,
         encryption: CellarEncryption(
-          suite: testAes256Gcm,
+          cipher: testAes256Gcm,
           wrappingKeys: wrappingKeys,
           chunkSize: 4096,
         ),
@@ -227,7 +227,7 @@ void runSealedOnDiskBattery(
       expect(entry.encode(), text);
       expect(_hex(entry.header.bytes).substring(0, 16), '636c725301010c00');
       final dataKey = await openDataKey(
-        suite: testAes256Gcm,
+        cipher: testAes256Gcm,
         wrappingKeyBytes: _wrappingKey,
         grant: entry.grant,
         header: entry.header,
@@ -258,7 +258,7 @@ void runSealedOnDiskBattery(
         inner: disk.store,
         bucket: _bucket,
         encryption: CellarEncryption(
-          suite: testAes256Gcm,
+          cipher: testAes256Gcm,
           wrappingKeys: WrappingKeys.ring(
             current: WrappingKey('k2', newKey),
             retired: [WrappingKey('k1', _wrappingKey)],
@@ -291,12 +291,12 @@ void runSealedOnDiskBattery(
         sealIdOf(was.header.commitment, was.runsBytes),
       );
       expect(now.grant.wrappingKeyId, 'k2');
-      expect(now.grant.suiteId, was.grant.suiteId);
+      expect(now.grant.cipherId, was.grant.cipherId);
       expect(now.grant.hasRuns, isFalse);
       expect(now.grant.salt, isNot(was.grant.salt));
 
       Future<Uint8List> opened(Uint8List key, ObjectPlace place) => openDataKey(
-        suite: testAes256Gcm,
+        cipher: testAes256Gcm,
         wrappingKeyBytes: key,
         grant: now.grant,
         header: now.header,

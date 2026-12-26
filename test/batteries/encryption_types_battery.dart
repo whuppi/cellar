@@ -121,10 +121,10 @@ void runEncryptionTypesBattery() {
       expect(
         const UnsupportedEncryptionError(
           'a/b',
-          reason: UnsupportedEncryptionReason.suiteNotGiven,
+          reason: UnsupportedEncryptionReason.cipherNotGiven,
           found: 9,
         ).toString(),
-        'UnsupportedEncryptionError(a/b, suiteNotGiven, found: 9)',
+        'UnsupportedEncryptionError(a/b, cipherNotGiven, found: 9)',
       );
       expect(
         const UnsupportedEncryptionError(

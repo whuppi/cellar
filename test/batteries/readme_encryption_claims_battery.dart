@@ -9,7 +9,7 @@ import 'package:cellar/src/rules/key_validation.dart' show stateKey;
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
-import '../harness/test_cipher_suites.dart';
+import '../harness/test_seal_ciphers.dart';
 import '../harness/test_encryption.dart';
 
 /// Opens a cellar over one store that stays between two calls, with these
@@ -35,7 +35,7 @@ WrappingKey _key(String id, int seed) =>
     WrappingKey(id, Uint8List.fromList(List.filled(32, seed)));
 
 CellarEncryption _under(WrappingKeys keys) =>
-    CellarEncryption(suite: testAes256Gcm, wrappingKeys: keys);
+    CellarEncryption(cipher: testAes256Gcm, wrappingKeys: keys);
 
 /// One wrapping key, and a call that runs one time when the layer asks for it to
 /// seal: after a copy has read its source, and before it commits.

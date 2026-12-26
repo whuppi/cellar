@@ -23,7 +23,7 @@ import 'package:test/test.dart';
 
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
-import '../harness/test_cipher_suites.dart';
+import '../harness/test_seal_ciphers.dart';
 import 'sealed_objects_battery.dart' show SealedStore;
 
 Uint8List _bytes(int length, [int seed = 3]) =>
@@ -154,14 +154,14 @@ void runSealedLayerBattery(
       EncryptionMode mode, {
       EncryptorFormat? encryptorFormat,
       StorageBackend? over,
-      CipherSuite? suite,
+      SealCipher? cipher,
     }) {
       final backend = EncryptedBackend(
         inner: over ?? store,
         bucket: 'photos',
         mode: mode,
         encryption: CellarEncryption(
-          suite: suite ?? testAes256Gcm,
+          cipher: cipher ?? testAes256Gcm,
           wrappingKeys: keys,
           chunkSize: 4096,
           encryptorFormat: encryptorFormat,
@@ -602,10 +602,10 @@ void runSealedLayerBattery(
       }
     });
 
-    test('a suite that fails its self-test opens nothing', () async {
+    test('a cipher that fails its self-test opens nothing', () async {
       final box = layer(
         EncryptionMode.required,
-        suite: brokenSuites['ignores the nonce'],
+        cipher: brokenCiphers['ignores the nonce'],
       );
       for (final call in [
         () => box.write('a', _bytes(1)),
@@ -700,7 +700,7 @@ void runSealedLayerBattery(
       final seal = listed['sealed']!.seal!;
       expect(seal.id, matches(RegExp(r'^[0-9a-f]{64}$')));
       expect(seal.wrappingKeyId, 'k1');
-      expect((seal.suiteId, seal.wrappingSuiteId), (1, 1));
+      expect((seal.cipherId, seal.wrappingCipherId), (1, 1));
       expect(seal.chunkSize, 4096);
       keys.locked = false;
 
@@ -732,7 +732,7 @@ void runSealedLayerBattery(
         inner: store,
         bucket: 'photos',
         encryption: CellarEncryption(
-          suite: testChaCha20Poly1305,
+          cipher: testChaCha20Poly1305,
           alsoReads: [testAes256Gcm],
           wrappingKeys: WrappingKeys.ring(
             current: WrappingKey('k2', _bytes(32, 5)),
@@ -748,7 +748,7 @@ void runSealedLayerBattery(
       }
       final after = (await other.head('b'))!.seal!;
       expect(after.wrappingKeyId, 'k2');
-      expect((after.suiteId, after.wrappingSuiteId), (1, 2));
+      expect((after.cipherId, after.wrappingCipherId), (1, 2));
       expect(after.id, before.id);
       expect(after.chunkSize, 4096);
       expect(await other.read('b'), _bytes(5000));
@@ -776,7 +776,7 @@ void runSealedLayerBattery(
         'bucket', () async {
       final other = InMemoryBackend();
       final settings = CellarEncryption(
-        suite: testAes256Gcm,
+        cipher: testAes256Gcm,
         wrappingKeys: keys,
       );
       final cellar = Cellar.withBackends(
@@ -1164,7 +1164,7 @@ void runSealedLayerBattery(
         inner: watched,
         bucket: 'photos',
         encryption: CellarEncryption(
-          suite: testAes256Gcm,
+          cipher: testAes256Gcm,
           wrappingKeys: WrappingKeys.ring(
             current: WrappingKey('k2', _bytes(32, 5)),
             retired: [WrappingKey('k1', _bytes(32))],
@@ -1284,7 +1284,7 @@ void runSealedLayerBattery(
   test('a cellar refuses an encryption layer bound to another bucket, a second '
       'layer, and a mode for no bucket', () {
     final settings = CellarEncryption(
-      suite: testAes256Gcm,
+      cipher: testAes256Gcm,
       wrappingKeys: _Keys(),
     );
     EncryptedBackend named(String bucket) => EncryptedBackend(
@@ -1330,7 +1330,7 @@ void runSealedLayerBattery(
   test('a metadata change with no condition of the caller never fails as a '
       'condition, and never writes over a record it did not see', () async {
     final settings = CellarEncryption(
-      suite: testAes256Gcm,
+      cipher: testAes256Gcm,
       wrappingKeys: _Keys(),
     );
     final store = InMemoryBackend();
@@ -1362,7 +1362,10 @@ void runSealedLayerBattery(
     final box = EncryptedBackend(
       inner: racing,
       bucket: 'photos',
-      encryption: CellarEncryption(suite: testAes256Gcm, wrappingKeys: _Keys()),
+      encryption: CellarEncryption(
+        cipher: testAes256Gcm,
+        wrappingKeys: _Keys(),
+      ),
     );
     await expectLater(
       box.write('a', _bytes(10)),
@@ -1375,20 +1378,20 @@ void runSealedLayerBattery(
     expect(await box.read('a'), _bytes(10));
   });
 
-  test('a suite that answers another length after its self-test is a broken '
-      'suite: nothing is stored, and nothing is served', () async {
-    final suite = _BentSuite();
+  test('a cipher that answers another length after its self-test is a broken '
+      'cipher: nothing is stored, and nothing is served', () async {
+    final cipher = _BentCipher();
     final store = InMemoryBackend();
     EncryptedBackend open() => EncryptedBackend(
       inner: store,
       bucket: 'photos',
-      encryption: CellarEncryption(suite: suite, wrappingKeys: _Keys()),
+      encryption: CellarEncryption(cipher: cipher, wrappingKeys: _Keys()),
     );
     final broken = throwsA(
       isA<StateError>().having(
         (e) => e.message,
         'message',
-        contains('cipher suite ${suite.id} '),
+        contains('cipher ${cipher.id} '),
       ),
     );
     await open().write('a', _bytes(10));
@@ -1398,11 +1401,11 @@ void runSealedLayerBattery(
         if (plain + by < 0) continue;
         final box = open();
         expect(await box.read('a'), _bytes(10));
-        suite.bend = (sealing: false, plain: plain, by: by);
+        cipher.bend = (sealing: false, plain: plain, by: by);
         await expectLater(box.readStream('a').drain<void>(), broken);
-        suite.bend = (sealing: true, plain: plain, by: by);
+        cipher.bend = (sealing: true, plain: plain, by: by);
         await expectLater(box.write('b', _bytes(10)), broken);
-        suite.bend = null;
+        cipher.bend = null;
         expect(await store.exists('b'), isFalse);
         await box.dispose();
       }
@@ -1436,7 +1439,7 @@ void runSealedLayerBattery(
       inner: ChunkedBackendUpgrade(oldStore: store, current: store),
       bucket: 'photos',
       encryption: CellarEncryption(
-        suite: testAes256Gcm,
+        cipher: testAes256Gcm,
         wrappingKeys: _Keys(),
         encryptorFormat: _encryptorFormat,
       ),
@@ -1460,7 +1463,10 @@ void runSealedLayerBattery(
     final cellar = Cellar.withBackends(
       {'one': store, 'two': InMemoryBackend()},
       defaultBucket: 'one',
-      encryption: CellarEncryption(suite: testAes256Gcm, wrappingKeys: _Keys()),
+      encryption: CellarEncryption(
+        cipher: testAes256Gcm,
+        wrappingKeys: _Keys(),
+      ),
       encryptionModes: {'one': EncryptionMode.none},
     );
     await cellar.open();
@@ -1504,9 +1510,9 @@ void runSealedLayerBattery(
 
   test('the settings refuse what they cannot use', () {
     final keys = _Keys();
-    CellarEncryption make({int chunkSize = 65536, List<CipherSuite>? also}) =>
+    CellarEncryption make({int chunkSize = 65536, List<SealCipher>? also}) =>
         CellarEncryption(
-          suite: testAes256Gcm,
+          cipher: testAes256Gcm,
           wrappingKeys: keys,
           chunkSize: chunkSize,
           alsoReads: also ?? const [],
@@ -1530,7 +1536,7 @@ void runSealedLayerBattery(
 }
 
 /// AES-256-GCM that adds bytes to one kind of answer, or cuts it, when told to.
-final class _BentSuite implements CipherSuite {
+final class _BentCipher implements SealCipher {
   /// Bends each answer for a plaintext of `plain` bytes by `by` bytes.
   ({bool sealing, int plain, int by})? bend;
 
@@ -1556,28 +1562,28 @@ final class _BentSuite implements CipherSuite {
   int get nonceLength => testAes256Gcm.nonceLength;
 
   @override
-  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) =>
       testAes256Gcm.importKey(keyBytes);
 
   @override
   Future<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) => _bent(
-    testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData),
+    testAes256Gcm.seal(cipherKey, nonce, plaintext, associatedData),
     sealing: true,
   );
 
   @override
   Future<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) => _bent(
-    testAes256Gcm.open(suiteKey, nonce, sealed, associatedData),
+    testAes256Gcm.open(cipherKey, nonce, sealed, associatedData),
     sealing: false,
   );
 }

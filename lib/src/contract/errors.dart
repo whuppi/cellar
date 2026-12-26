@@ -144,7 +144,7 @@ final class EncryptionKeyRejectedError extends StorageError {
 
 /// The object is encrypted in a form this cellar was not set up to decrypt.
 final class UnsupportedEncryptionError extends StorageError {
-  /// [key] is the object; [reason] says what is missing; [found] is the suite
+  /// [key] is the object; [reason] says what is missing; [found] is the cipher
   /// or version number met, when there is one.
   const UnsupportedEncryptionError(
     String key, {
@@ -158,7 +158,7 @@ final class UnsupportedEncryptionError extends StorageError {
   /// What is missing.
   final UnsupportedEncryptionReason reason;
 
-  /// The suite or version number met, or null.
+  /// The cipher or version number met, or null.
   final int? found;
 
   @override
@@ -170,8 +170,8 @@ final class UnsupportedEncryptionError extends StorageError {
 /// Why this cellar cannot decrypt an encrypted object. A minor version
 /// may add a value; switch with a default.
 enum UnsupportedEncryptionReason {
-  /// The object's suite is not one the cellar was given.
-  suiteNotGiven,
+  /// The object's cipher is not one the cellar was given.
+  cipherNotGiven,
 
   /// A later version of cellar wrote the object in a form this one does not
   /// read.

@@ -8,7 +8,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:test/test.dart';
 
-import '../../harness/test_cipher_suites.dart';
+import '../../harness/test_seal_ciphers.dart';
 import '../../harness/timeouts.dart';
 
 /// Whether JavaScript reads [bytes] where they are. A copy does not see a byte
@@ -24,7 +24,7 @@ bool _needsNoCopy(Uint8List bytes) {
 }
 
 /// Notes, for each text and each chunk it is given, whether it needs a copy.
-final class _WatchingSuite implements CipherSuite {
+final class _WatchingCipher implements SealCipher {
   final List<bool> sealed = [];
   final List<bool> opened = [];
 
@@ -35,33 +35,33 @@ final class _WatchingSuite implements CipherSuite {
   int get nonceLength => testAes256Gcm.nonceLength;
 
   @override
-  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) =>
       testAes256Gcm.importKey(keyBytes);
 
   @override
   FutureOr<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) {
     if (plaintext.isNotEmpty) sealed.add(_needsNoCopy(plaintext));
-    return testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData);
+    return testAes256Gcm.seal(cipherKey, nonce, plaintext, associatedData);
   }
 
   @override
   FutureOr<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) {
     opened.add(_needsNoCopy(sealed));
-    return testAes256Gcm.open(suiteKey, nonce, sealed, associatedData);
+    return testAes256Gcm.open(cipherKey, nonce, sealed, associatedData);
   }
 }
 
-/// In a browser the codec hands a cipher suite lists that the browser made, so
+/// In a browser the codec hands a cipher lists that the browser made, so
 /// WebCrypto reads them without the copy that WebAssembly makes of any other.
 void registerChunkBufferWebBattery() {
   group('the chunk buffer in a browser', () {
@@ -71,15 +71,15 @@ void registerChunkBufferWebBattery() {
       expect(_needsNoCopy(Uint8List.sublistView(buffer, 16, 32)), isTrue);
     }, timeout: t(10));
 
-    test('sealStream and openBody hand the suite no list that needs a '
+    test('sealStream and openBody hand the cipher no list that needs a '
         'copy', () async {
-      final suite = _WatchingSuite();
-      final key = await suite.importKey(Uint8List(32));
+      final cipher = _WatchingCipher();
+      final key = await cipher.importKey(Uint8List(32));
       final text = Uint8List.fromList([for (var i = 0; i < 9000; i++) i % 251]);
       final body = BytesBuilder();
       await sealStream(
         Stream.value(text),
-        suite: suite,
+        cipher: cipher,
         chunkKey: key,
         chunkExponent: 12,
       ).forEach(body.add);
@@ -87,14 +87,14 @@ void registerChunkBufferWebBattery() {
       final plain = BytesBuilder();
       await openBody(
         Stream.value(sealed),
-        suite: suite,
+        cipher: cipher,
         keyOf: (_) => key,
         lastKey: key,
         frame: sealFrame(storedLength: sealed.length, chunkExponent: 12)!,
       ).forEach(plain.add);
       expect(plain.takeBytes(), text);
-      expect(suite.sealed, [true, true, true]);
-      expect(suite.opened, [true, true, true, true]);
+      expect(cipher.sealed, [true, true, true]);
+      expect(cipher.opened, [true, true, true, true]);
     }, timeout: t(10));
   });
 }

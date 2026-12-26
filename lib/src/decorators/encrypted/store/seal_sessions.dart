@@ -7,7 +7,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_keys.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
-import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/encryption/seal_cipher.dart';
 
 /// Stored bytes of one version of one object.
 typedef StoredBytes = Future<Uint8List> Function(int offset, int length);
@@ -21,7 +21,7 @@ final class OpenSeal {
     required this.entry,
     required this.frame,
     required this.etag,
-    required this._suite,
+    required this._cipher,
     required this._chunkKeys,
     required this._stored,
   });
@@ -39,8 +39,8 @@ final class OpenSeal {
   /// The etag of the record the entry was read from, or null.
   final String? etag;
 
-  final CipherSuite _suite;
-  final List<SuiteKey> _chunkKeys;
+  final SealCipher _cipher;
+  final List<CipherKey> _chunkKeys;
   final StoredBytes _stored;
 
   bool _lengthProven = false;
@@ -55,15 +55,15 @@ final class OpenSeal {
   Uint8List get sealId => sealIdOf(commitment, entry.runsBytes);
 
   /// The key of chunk [index].
-  SuiteKey keyOf(int index) => _chunkKeys[entry.runOf(index)];
+  CipherKey keyOf(int index) => _chunkKeys[entry.runOf(index)];
 
   /// The key of the end mark.
-  SuiteKey get lastKey => _chunkKeys.last;
+  CipherKey get lastKey => _chunkKeys.last;
 
   /// The plaintext of [body], the whole stored body of this version.
   Stream<Uint8List> openWhole(Stream<List<int>> body) => openBody(
     body,
-    suite: _suite,
+    cipher: _cipher,
     keyOf: keyOf,
     lastKey: lastKey,
     frame: frame,
@@ -139,7 +139,7 @@ final class OpenSeal {
       final span = frame.chunkSpan(i);
       chunks.add(
         await openChunk(
-          suite: _suite,
+          cipher: _cipher,
           chunkKey: keyOf(i),
           index: i,
           sealed: Uint8List.sublistView(
@@ -152,7 +152,7 @@ final class OpenSeal {
     }
     if (withEnd) {
       await openEndMark(
-        suite: _suite,
+        cipher: _cipher,
         chunkKey: lastKey,
         chunkCount: frame.chunkCount,
         sealed: Uint8List.sublistView(bytes, bytes.length - sealTagLength),

@@ -16,7 +16,7 @@ import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
-import '../../harness/test_cipher_suites.dart';
+import '../../harness/test_seal_ciphers.dart';
 import '../../harness/test_encryption.dart';
 import '../../harness/file_of.dart';
 import '../../harness/volatile_file_system.dart';
@@ -24,11 +24,11 @@ import '../../harness/whole_second_disk.dart';
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
-/// Suite 1, counting the decrypts that give one of [_bodies], the plaintexts of
-/// a test: each is one chunk. The layer opens grants and end marks with the same
-/// suite, and tests the suite itself before the first use.
-final class _CountingSuite implements CipherSuite {
-  _CountingSuite(this._bodies);
+/// Cipher 1, counting the decrypts that give one of [_bodies], the plaintexts
+/// of a test: each is one chunk. The layer opens grants and end marks with the
+/// same cipher, and tests the cipher itself before the first use.
+final class _CountingCipher implements SealCipher {
+  _CountingCipher(this._bodies);
 
   final Set<String> _bodies;
   int decrypts = 0;
@@ -40,26 +40,26 @@ final class _CountingSuite implements CipherSuite {
   int get nonceLength => testAes256Gcm.nonceLength;
 
   @override
-  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) =>
       testAes256Gcm.importKey(keyBytes);
 
   @override
   FutureOr<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
-  ) => testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData);
+  ) => testAes256Gcm.seal(cipherKey, nonce, plaintext, associatedData);
 
   @override
   Future<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) async {
     final opened = await testAes256Gcm.open(
-      suiteKey,
+      cipherKey,
       nonce,
       sealed,
       associatedData,
@@ -72,10 +72,10 @@ final class _CountingSuite implements CipherSuite {
 /// One process's instance of the layer over [disk]: its own backends, which
 /// [die] lets go of as a killed process does, leaving its handles behind.
 final class _Instance {
-  _Instance(this.disk, {CipherSuite? suite, WrappingKeys? wrappingKeys})
+  _Instance(this.disk, {SealCipher? cipher, WrappingKeys? wrappingKeys})
     : inner = fileSystemBackendWithSeams('/data', os: disk),
       plain = fileSystemBackendWithSeams('/plain', os: disk),
-      _encryption = testEncryption(suite: suite, wrappingKeys: wrappingKeys);
+      _encryption = testEncryption(cipher: cipher, wrappingKeys: wrappingKeys);
 
   final VolatileFileSystem disk;
   final FileSystemBackend inner;
@@ -336,8 +336,8 @@ void registerPlaintextHandlesTests() {
         'materialize decrypts again and the old handle keeps the old bytes',
         () async {
           final disk = VolatileFileSystem();
-          final counting = _CountingSuite({'first', 'second!'});
-          final a = _Instance(disk, suite: counting);
+          final counting = _CountingCipher({'first', 'second!'});
+          final a = _Instance(disk, cipher: counting);
           await a.layer.write('k', _text('first'));
           final h1 = fileOf(
             await a.layer.capabilities.materializer!.materialize('k'),
@@ -468,8 +468,8 @@ void registerPlaintextHandlesTests() {
 
       test('concurrent materializes of one etag share one decrypt', () async {
         final disk = VolatileFileSystem();
-        final counting = _CountingSuite({'shared'});
-        final a = _Instance(disk, suite: counting);
+        final counting = _CountingCipher({'shared'});
+        final a = _Instance(disk, cipher: counting);
         await a.layer.write('k', _text('shared'));
 
         final handles = await Future.wait([
@@ -621,8 +621,8 @@ void registerPlaintextHandlesTests() {
 
       test('a materialize after the last release decrypts again', () async {
         final disk = VolatileFileSystem();
-        final counting = _CountingSuite({'again'});
-        final a = _Instance(disk, suite: counting);
+        final counting = _CountingCipher({'again'});
+        final a = _Instance(disk, cipher: counting);
         await a.layer.write('k', _text('again'));
         await (await a.layer.capabilities.materializer!.materialize('k'))
             .dispose();

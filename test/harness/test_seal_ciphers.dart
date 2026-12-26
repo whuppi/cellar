@@ -1,5 +1,5 @@
-/// Cipher suites for tests, over a pure-Dart library that cellar does not
-/// ship, and suites that each break one promise of [CipherSuite].
+/// Ciphers for tests, over a pure-Dart library that cellar does not
+/// ship, and ciphers that each break one promise of [SealCipher].
 library;
 
 import 'dart:math';
@@ -9,8 +9,8 @@ import 'package:cellar/cellar.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
 
-/// Suite 1.
-final CipherSuite testAes256Gcm = _LibrarySuite(
+/// Cipher 1.
+final SealCipher testAes256Gcm = _LibraryCipher(
   1,
   12,
   (key, nonce, plaintext, data) => DartAesGcm.with256bits().encryptSync(
@@ -23,14 +23,14 @@ final CipherSuite testAes256Gcm = _LibrarySuite(
       DartAesGcm.with256bits().decryptSync(box, secretKeyData: key, aad: data),
 );
 
-/// Suite 2.
-final CipherSuite testChaCha20Poly1305 = _chaCha20(2);
+/// Cipher 2.
+final SealCipher testChaCha20Poly1305 = _chaCha20(2);
 
-/// The cipher of suite 2 under a number of an application's own.
-final CipherSuite testOwnSuite = _chaCha20(200);
+/// ChaCha20-Poly1305 under a number of an application's own.
+final SealCipher testOwnCipher = _chaCha20(200);
 
-/// Suite 3.
-final CipherSuite testXChaCha20Poly1305 = _LibrarySuite(
+/// Cipher 3.
+final SealCipher testXChaCha20Poly1305 = _LibraryCipher(
   3,
   24,
   (key, nonce, plaintext, data) => const DartXchacha20.poly1305Aead()
@@ -42,16 +42,16 @@ final CipherSuite testXChaCha20Poly1305 = _LibrarySuite(
   ),
 );
 
-/// The suites that keep every promise.
-final List<CipherSuite> goodSuites = [
+/// The ciphers that keep every promise.
+final List<SealCipher> goodCiphers = [
   testAes256Gcm,
   testChaCha20Poly1305,
   testXChaCha20Poly1305,
-  testOwnSuite,
+  testOwnCipher,
 ];
 
-/// One suite for each broken promise, by what it does.
-final Map<String, CipherSuite> brokenSuites = {
+/// One cipher for each broken promise, by what it does.
+final Map<String, SealCipher> brokenCiphers = {
   'ignores the associated data': _Changed(data: (data) => Uint8List(0)),
   'ignores the nonce': _Changed(nonce: (nonce) => Uint8List(12)),
   // Its open expects the tag first too, so it agrees with itself: only the
@@ -101,7 +101,7 @@ final Map<String, CipherSuite> brokenSuites = {
   ),
 };
 
-CipherSuite _chaCha20(int id) => _LibrarySuite(
+SealCipher _chaCha20(int id) => _LibraryCipher(
   id,
   12,
   (key, nonce, plaintext, data) => const DartChacha20.poly1305Aead()
@@ -113,7 +113,7 @@ CipherSuite _chaCha20(int id) => _LibrarySuite(
   ),
 );
 
-final class _LibraryKey implements SuiteKey {
+final class _LibraryKey implements CipherKey {
   _LibraryKey(this.data);
 
   final SecretKeyData data;
@@ -122,8 +122,8 @@ final class _LibraryKey implements SuiteKey {
   void dispose() {}
 }
 
-final class _LibrarySuite implements CipherSuite {
-  const _LibrarySuite(this.id, this.nonceLength, this._seal, this._open);
+final class _LibraryCipher implements SealCipher {
+  const _LibraryCipher(this.id, this.nonceLength, this._seal, this._open);
 
   @override
   final int id;
@@ -136,7 +136,7 @@ final class _LibrarySuite implements CipherSuite {
   final List<int> Function(SecretKeyData, SecretBox, Uint8List) _open;
 
   @override
-  SuiteKey importKey(Uint8List keyBytes) {
+  CipherKey importKey(Uint8List keyBytes) {
     if (keyBytes.length != 32) {
       throw ArgumentError.value(keyBytes.length, 'keyBytes', 'is 32 bytes');
     }
@@ -145,14 +145,14 @@ final class _LibrarySuite implements CipherSuite {
 
   @override
   Uint8List seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) {
     _checkNonce(nonce);
     final box = _seal(
-      (suiteKey as _LibraryKey).data,
+      (cipherKey as _LibraryKey).data,
       nonce,
       plaintext,
       associatedData,
@@ -162,7 +162,7 @@ final class _LibrarySuite implements CipherSuite {
 
   @override
   Uint8List open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
@@ -177,7 +177,7 @@ final class _LibrarySuite implements CipherSuite {
     );
     try {
       return Uint8List.fromList(
-        _open((suiteKey as _LibraryKey).data, box, associatedData),
+        _open((cipherKey as _LibraryKey).data, box, associatedData),
       );
     } on SecretBoxAuthenticationError {
       throw const SealAuthenticationError();
@@ -193,9 +193,9 @@ final class _LibrarySuite implements CipherSuite {
 
 Uint8List _asItIs(Uint8List bytes) => bytes;
 
-/// The cipher of suite 2, under the number 201 unless told, with one input or
-/// the result changed on the way.
-base class _Changed implements CipherSuite {
+/// ChaCha20-Poly1305, under the number 201 unless told, with one input or the
+/// result changed on the way.
+base class _Changed implements SealCipher {
   _Changed({
     int id = 201,
     this._key = _asItIs,
@@ -206,7 +206,7 @@ base class _Changed implements CipherSuite {
   }) : _real = _chaCha20(id);
 
   final Uint8List Function(Uint8List) _key, _nonce, _data, _sealed, _toOpen;
-  final CipherSuite _real;
+  final SealCipher _real;
 
   @override
   int get id => _real.id;
@@ -215,34 +215,39 @@ base class _Changed implements CipherSuite {
   int get nonceLength => _real.nonceLength;
 
   @override
-  Future<SuiteKey> importKey(Uint8List keyBytes) async =>
+  Future<CipherKey> importKey(Uint8List keyBytes) async =>
       _real.importKey(_key(keyBytes));
 
   @override
   Future<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) async => _sealed(
-    await _real.seal(suiteKey, _nonce(nonce), plaintext, _data(associatedData)),
+    await _real.seal(
+      cipherKey,
+      _nonce(nonce),
+      plaintext,
+      _data(associatedData),
+    ),
   );
 
   @override
   Future<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) async => _real.open(
-    suiteKey,
+    cipherKey,
     _nonce(nonce),
     _toOpen(sealed),
     _data(associatedData),
   );
 }
 
-final class _KeptList implements SuiteKey {
+final class _KeptList implements CipherKey {
   _KeptList(this.bytes);
 
   final Uint8List bytes;
@@ -254,16 +259,16 @@ final class _KeptList implements SuiteKey {
 /// Uses the caller's own list at each call.
 final class _KeepsTheList extends _Changed {
   @override
-  Future<SuiteKey> importKey(Uint8List keyBytes) async => _KeptList(keyBytes);
+  Future<CipherKey> importKey(Uint8List keyBytes) async => _KeptList(keyBytes);
 
   @override
   Future<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) async => _real.seal(
-    await _real.importKey((suiteKey as _KeptList).bytes),
+    await _real.importKey((cipherKey as _KeptList).bytes),
     nonce,
     plaintext,
     associatedData,
@@ -271,12 +276,12 @@ final class _KeepsTheList extends _Changed {
 
   @override
   Future<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) async => _real.open(
-    await _real.importKey((suiteKey as _KeptList).bytes),
+    await _real.importKey((cipherKey as _KeptList).bytes),
     nonce,
     sealed,
     associatedData,
@@ -287,12 +292,17 @@ final class _KeepsTheList extends _Changed {
 final class _OpensInPlace extends _Changed {
   @override
   Future<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) async {
-    final plaintext = await _real.open(suiteKey, nonce, sealed, associatedData);
+    final plaintext = await _real.open(
+      cipherKey,
+      nonce,
+      sealed,
+      associatedData,
+    );
     sealed.setAll(0, plaintext);
     return Uint8List.sublistView(sealed, 0, plaintext.length);
   }
@@ -302,7 +312,7 @@ final class _OpensInPlace extends _Changed {
 final class _ShortCheck extends _Changed {
   @override
   Future<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
@@ -312,13 +322,13 @@ final class _ShortCheck extends _Changed {
     // The cipher is a stream of bytes to XOR, so sealing twice opens.
     final plaintext = Uint8List.fromList(
       (await _real.seal(
-        suiteKey,
+        cipherKey,
         nonce,
         Uint8List.sublistView(sealed, 0, end),
         associatedData,
       )).sublist(0, end),
     );
-    final again = await _real.seal(suiteKey, nonce, plaintext, associatedData);
+    final again = await _real.seal(cipherKey, nonce, plaintext, associatedData);
     for (var i = end; i < end + 8; i++) {
       if (again[i] != sealed[i]) throw const SealAuthenticationError();
     }

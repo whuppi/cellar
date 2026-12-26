@@ -29,8 +29,8 @@ List<String> kitCheckNames() {
   );
   add('IdentityConformance', IdentityConformance(create: _noStack).checks);
   add(
-    'CipherSuiteConformance',
-    const CipherSuiteConformance(create: _noBackend).checks,
+    'SealCipherConformance',
+    const SealCipherConformance(create: _noBackend).checks,
   );
   return lines;
 }

@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 
 import 'fake_encryptor.dart';
-import 'test_cipher_suites.dart';
+import 'test_seal_ciphers.dart';
 
 /// The wrapping key of [testEncryption], under the id `test`.
 final WrappingKey testWrappingKey = WrappingKey(
@@ -38,12 +38,12 @@ final class TestWrappingKeys implements WrappingKeys {
 /// The encryption settings of a cellar under test: AES-256-GCM, one wrapping
 /// key, and the least chunk size, so a small body has several chunks.
 CellarEncryption testEncryption({
-  CipherSuite? suite,
+  SealCipher? cipher,
   WrappingKeys? wrappingKeys,
   int chunkSize = 4096,
   EncryptorFormat? encryptorFormat,
 }) => CellarEncryption(
-  suite: suite ?? testAes256Gcm,
+  cipher: cipher ?? testAes256Gcm,
   wrappingKeys: wrappingKeys ?? WrappingKeys.single(testWrappingKey),
   chunkSize: chunkSize,
   encryptorFormat: encryptorFormat,

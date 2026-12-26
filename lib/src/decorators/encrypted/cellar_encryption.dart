@@ -3,61 +3,61 @@ import 'dart:typed_data';
 import 'package:cellar/src/decorators/encrypted/encryption_key_resolver.dart';
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
-import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/encryption/wrapping_keys.dart';
 import 'package:meta/meta.dart';
 
 /// The encryption settings of a `Cellar`.
 final class CellarEncryption {
-  /// Seals objects in [suite] under the keys of [wrappingKeys].
+  /// Seals objects in [cipher] under the keys of [wrappingKeys].
   ///
   /// Throws [ArgumentError] for a [chunkSize] that is not a power of two
-  /// from 4 KiB to 16 MiB, and for two suites with one id.
+  /// from 4 KiB to 16 MiB, and for two ciphers with one id.
   CellarEncryption({
-    required this.suite,
+    required this.cipher,
     required this.wrappingKeys,
-    List<CipherSuite> alsoReads = const [],
+    List<SealCipher> alsoReads = const [],
     this.chunkSize = 65536,
     this.encryptorFormat,
   }) : alsoReads = List.unmodifiable(alsoReads),
        chunkExponent = _exponentOf(chunkSize) {
     final ids = <int>{};
-    for (final given in [suite, ...alsoReads]) {
-      if (!sealSuiteIsAssigned(given.id)) {
+    for (final given in [cipher, ...alsoReads]) {
+      if (!sealCipherIsAssigned(given.id)) {
         throw ArgumentError.value(
           given.id,
-          'suite.id',
+          'cipher.id',
           'is not 1 to 3 or 128 to 255',
         );
       }
       if (!ids.add(given.id)) {
-        throw ArgumentError.value(given.id, 'alsoReads', 'two suites have it');
+        throw ArgumentError.value(given.id, 'alsoReads', 'two ciphers have it');
       }
     }
   }
 
-  /// The simple case: one suite and one wrapping key of 32 bytes.
+  /// The simple case: one cipher and one wrapping key of 32 bytes.
   factory CellarEncryption.withKey(
-    CipherSuite suite,
+    SealCipher cipher,
     Uint8List wrappingKeyBytes, {
     String wrappingKeyId = 'default',
     EncryptorFormat? encryptorFormat,
   }) => CellarEncryption(
-    suite: suite,
+    cipher: cipher,
     wrappingKeys: WrappingKeys.single(
       WrappingKey(wrappingKeyId, wrappingKeyBytes),
     ),
     encryptorFormat: encryptorFormat,
   );
 
-  /// The suite that new objects and their wrapped data keys are sealed in.
-  final CipherSuite suite;
+  /// The cipher that new objects and their wrapped data keys are sealed in.
+  final SealCipher cipher;
 
   /// Where the wrapping key of each object comes from.
   final WrappingKeys wrappingKeys;
 
-  /// Other suites this cellar opens: the suites of objects written earlier.
-  final List<CipherSuite> alsoReads;
+  /// Other ciphers this cellar opens: the ciphers of objects written earlier.
+  final List<SealCipher> alsoReads;
 
   /// The plaintext bytes in one chunk of a new object.
   final int chunkSize;

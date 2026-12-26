@@ -163,7 +163,7 @@ void main() {
     // would be a second spelling of a stored name; a frozen old layout under
     // a from_N/ folder keeps its own copy. The test vectors hold stored names
     // on purpose: a second program wrote them, so they prove the constants.
-    const vectorText = 'lib/src/testing/cipher_suite/seal_vectors.dart';
+    const vectorText = 'lib/src/testing/seal_cipher/seal_vectors.dart';
     final spellings = <String>[];
     final cellarName = RegExp(
       '[\'"](${RegExp.escape(reservedMetadataPrefix)}[A-Za-z0-9]+)[\'"]',

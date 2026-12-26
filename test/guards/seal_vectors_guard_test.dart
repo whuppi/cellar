@@ -4,7 +4,7 @@ library;
 
 import 'dart:io';
 
-import 'package:cellar/src/testing/cipher_suite/seal_vectors.dart';
+import 'package:cellar/src/testing/seal_cipher/seal_vectors.dart';
 import 'package:test/test.dart';
 
 import '../vectors/seal_1.dart';

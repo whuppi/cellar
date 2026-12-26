@@ -5,14 +5,14 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 
 import 'seal_constants.dart';
 import 'seal_frame.dart';
 import 'seal_nonce.dart';
 import 'seal_problem.dart';
-import 'suite_answer.dart';
+import 'cipher_answer.dart';
 
 final Uint8List _nothing = Uint8List(0);
 
@@ -23,8 +23,8 @@ final Uint8List _nothing = Uint8List(0);
 /// bytes.
 Stream<Uint8List> sealStream(
   Stream<List<int>> plaintext, {
-  required CipherSuite suite,
-  required SuiteKey chunkKey,
+  required SealCipher cipher,
+  required CipherKey chunkKey,
   required int chunkExponent,
 }) {
   // The empty body's length checks the exponent; the chunk of exponent e has
@@ -39,10 +39,10 @@ Stream<Uint8List> sealStream(
   var count = 0;
 
   Future<Uint8List> seal(Uint8List bytes, {required bool last}) async {
-    final nonce = sealNonce(suite.nonceLength, count, last: last);
-    final answer = suite.seal(chunkKey, nonce, bytes, _nothing);
-    return checkSuiteAnswer(
-      suite,
+    final nonce = sealNonce(cipher.nonceLength, count, last: last);
+    final answer = cipher.seal(chunkKey, nonce, bytes, _nothing);
+    return checkCipherAnswer(
+      cipher,
       answer is Future<Uint8List> ? await answer : answer,
       bytes.length + sealTagLength,
     );
@@ -83,18 +83,18 @@ Stream<Uint8List> sealStream(
 }
 
 /// The plaintext of the chunk [sealed] at [index]. Throws [SealChunkFailure]
-/// when it does not open there; any other failure of the suite is passed on.
+/// when it does not open there; any other failure of the cipher is passed on.
 Future<Uint8List> openChunk({
-  required CipherSuite suite,
-  required SuiteKey chunkKey,
+  required SealCipher cipher,
+  required CipherKey chunkKey,
   required int index,
   required Uint8List sealed,
 }) async {
-  final nonce = sealNonce(suite.nonceLength, index, last: false);
+  final nonce = sealNonce(cipher.nonceLength, index, last: false);
   try {
-    final answer = suite.open(chunkKey, nonce, sealed, _nothing);
-    return checkSuiteAnswer(
-      suite,
+    final answer = cipher.open(chunkKey, nonce, sealed, _nothing);
+    return checkCipherAnswer(
+      cipher,
       answer is Future<Uint8List> ? await answer : answer,
       sealed.length - sealTagLength,
     );
@@ -104,19 +104,19 @@ Future<Uint8List> openChunk({
 }
 
 /// Checks that [sealed] is the end mark after [chunkCount] chunks. Throws
-/// [SealEndFailure] when it is not; any other failure of the suite is passed
+/// [SealEndFailure] when it is not; any other failure of the cipher is passed
 /// on.
 Future<void> openEndMark({
-  required CipherSuite suite,
-  required SuiteKey chunkKey,
+  required SealCipher cipher,
+  required CipherKey chunkKey,
   required int chunkCount,
   required Uint8List sealed,
 }) async {
-  final nonce = sealNonce(suite.nonceLength, chunkCount, last: true);
+  final nonce = sealNonce(cipher.nonceLength, chunkCount, last: true);
   try {
-    final answer = suite.open(chunkKey, nonce, sealed, _nothing);
-    checkSuiteAnswer(
-      suite,
+    final answer = cipher.open(chunkKey, nonce, sealed, _nothing);
+    checkCipherAnswer(
+      cipher,
       answer is Future<Uint8List> ? await answer : answer,
       0,
     );
@@ -133,9 +133,9 @@ Future<void> openEndMark({
 /// [SealEndFailure].
 Stream<Uint8List> openBody(
   Stream<List<int>> body, {
-  required CipherSuite suite,
-  required SuiteKey Function(int chunkIndex) keyOf,
-  required SuiteKey lastKey,
+  required SealCipher cipher,
+  required CipherKey Function(int chunkIndex) keyOf,
+  required CipherKey lastKey,
   required SealFrame frame,
 }) {
   final count = frame.chunkCount;
@@ -159,7 +159,7 @@ Stream<Uint8List> openBody(
         if (filled < part.length) continue;
         if (index == count) {
           await openEndMark(
-            suite: suite,
+            cipher: cipher,
             chunkKey: lastKey,
             chunkCount: count,
             sealed: part,
@@ -168,7 +168,7 @@ Stream<Uint8List> openBody(
           continue;
         }
         final plaintext = await openChunk(
-          suite: suite,
+          cipher: cipher,
           chunkKey: keyOf(index),
           index: index,
           sealed: part,

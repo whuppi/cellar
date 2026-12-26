@@ -1,4 +1,4 @@
-/// The conformance suite for a cipher suite: the suites of this tree that keep
+/// The conformance suite for a cipher: the ciphers of this tree that keep
 /// every promise, and a broken one for each promise. Platform-blind.
 library;
 
@@ -9,11 +9,11 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 
-import '../harness/faulty_suites.dart';
-import '../harness/test_cipher_suites.dart';
+import '../harness/faulty_ciphers.dart';
+import '../harness/test_seal_ciphers.dart';
 import '../harness/timeouts.dart';
 
-/// The names of the checks, as the suite gives them.
+/// The names of the checks, as the cipher gives them.
 const _sizes = 'id and nonceLength are ones that cellar takes';
 const _roundTrip =
     'seal answers exactly 16 bytes more than the plaintext, and open gives the '
@@ -46,19 +46,19 @@ const _streams =
 const _dispose =
     'dispose of a key takes a second call, and another key of the same bytes '
     'goes on working';
-const _answers = 'a suite that cellar numbers gives the published answers';
+const _answers = 'a cipher that cellar numbers gives the published answers';
 const _bodies =
-    'a suite that cellar numbers seals the bodies of the test vectors to the '
+    'a cipher that cellar numbers seals the bodies of the test vectors to the '
     'published bytes, and opens them';
 const _endMarks =
-    'a suite that cellar numbers seals an end mark after more than 2^32 chunks '
+    'a cipher that cellar numbers seals an end mark after more than 2^32 chunks '
     'to the published bytes, and opens it';
 const _dataKeys =
-    'a suite that cellar numbers seals the data keys of the test vectors to '
+    'a cipher that cellar numbers seals the data keys of the test vectors to '
     'the published bytes, and opens them';
-const _selfTest = 'the suite passes the test that cellar runs when it opens';
+const _selfTest = 'the cipher passes the test that cellar runs when it opens';
 
-/// The checks that each of the [brokenSuites] fails.
+/// The checks that each of the [brokenCiphers] fails.
 const _failsOfBroken = {
   'ignores the associated data': {_data},
   'ignores the nonce': {_nonce, _empty},
@@ -75,14 +75,14 @@ const _failsOfBroken = {
   'changes the key it is given': {_keyCopy},
 };
 
-/// The checks that each [FaultySuite] fails.
+/// The checks that each [FaultyCipher] fails.
 const _failsOfFault = {
-  SuiteFault.hasAnUnassignedId: {_sizes, _selfTest},
-  SuiteFault.namesAnotherNonceLength: {_sizes},
-  SuiteFault.isAnotherCipher: {_answers, _bodies, _endMarks, _dataKeys},
-  SuiteFault.hidesNothing: {_roundTrip, _answers},
-  SuiteFault.checksNothing: {_ciphertext, _tag, _nonce, _data, _key},
-  SuiteFault.throwsAnotherError: {
+  CipherFault.hasAnUnassignedId: {_sizes, _selfTest},
+  CipherFault.namesAnotherNonceLength: {_sizes},
+  CipherFault.isAnotherCipher: {_answers, _bodies, _endMarks, _dataKeys},
+  CipherFault.hidesNothing: {_roundTrip, _answers},
+  CipherFault.checksNothing: {_ciphertext, _tag, _nonce, _data, _key},
+  CipherFault.throwsAnotherError: {
     _ciphertext,
     _tag,
     _nonce,
@@ -90,22 +90,22 @@ const _failsOfFault = {
     _key,
     _length,
   },
-  SuiteFault.failsOnShortInputs: {_length},
-  SuiteFault.clearsItsPlaintext: {_memory},
-  SuiteFault.sealsIntoOneBuffer: {_memory},
-  SuiteFault.opensInPlace: {_memory},
-  SuiteFault.keepsTheAssociatedData: {_memory},
-  SuiteFault.readsTheWholeBuffer: {_views},
-  SuiteFault.takesAnyKey: {_wrongLength},
-  SuiteFault.takesAnyNonce: {_wrongLength},
-  SuiteFault.keepsTheKeyBetweenCalls: {_streams},
-  SuiteFault.disposesOnce: {_dispose},
-  SuiteFault.sharesItsKeys: {_dispose},
-  SuiteFault.differsInLongTexts: {_answers},
+  CipherFault.failsOnShortInputs: {_length},
+  CipherFault.clearsItsPlaintext: {_memory},
+  CipherFault.sealsIntoOneBuffer: {_memory},
+  CipherFault.opensInPlace: {_memory},
+  CipherFault.keepsTheAssociatedData: {_memory},
+  CipherFault.readsTheWholeBuffer: {_views},
+  CipherFault.takesAnyKey: {_wrongLength},
+  CipherFault.takesAnyNonce: {_wrongLength},
+  CipherFault.keepsTheKeyBetweenCalls: {_streams},
+  CipherFault.disposesOnce: {_dispose},
+  CipherFault.sharesItsKeys: {_dispose},
+  CipherFault.differsInLongTexts: {_answers},
 };
 
-/// A suite of an application's own that puts its tag before the ciphertext.
-final class _TagFirst implements CipherSuite {
+/// A cipher of an application's own that puts its tag before the ciphertext.
+final class _TagFirst implements SealCipher {
   @override
   int get id => 200;
 
@@ -113,18 +113,18 @@ final class _TagFirst implements CipherSuite {
   int get nonceLength => 12;
 
   @override
-  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
-      testOwnSuite.importKey(keyBytes);
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) =>
+      testOwnCipher.importKey(keyBytes);
 
   @override
   Future<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) async {
-    final sealed = await testOwnSuite.seal(
-      suiteKey,
+    final sealed = await testOwnCipher.seal(
+      cipherKey,
       nonce,
       plaintext,
       associatedData,
@@ -135,21 +135,21 @@ final class _TagFirst implements CipherSuite {
 
   @override
   FutureOr<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
-  ) => testOwnSuite.open(
-    suiteKey,
+  ) => testOwnCipher.open(
+    cipherKey,
     nonce,
     Uint8List.fromList([...sealed.skip(16), ...sealed.take(16)]),
     associatedData,
   );
 }
 
-/// AES-256-GCM that gives other bytes than suite 1 for some inputs, and opens
+/// AES-256-GCM that gives other bytes than cipher 1 for some inputs, and opens
 /// what it sealed: only published bytes for such an input show it.
-final class _AgreesWithItself implements CipherSuite {
+final class _AgreesWithItself implements SealCipher {
   _AgreesWithItself({
     this._nonce = _asItIs,
     this._data = _asItIs,
@@ -169,18 +169,18 @@ final class _AgreesWithItself implements CipherSuite {
   int get nonceLength => 12;
 
   @override
-  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) =>
       testAes256Gcm.importKey(keyBytes);
 
   @override
   Future<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) async => _sealed(
     await testAes256Gcm.seal(
-      suiteKey,
+      cipherKey,
       _nonce(nonce),
       plaintext,
       _data(associatedData),
@@ -189,19 +189,19 @@ final class _AgreesWithItself implements CipherSuite {
 
   @override
   FutureOr<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) => testAes256Gcm.open(
-    suiteKey,
+    cipherKey,
     _nonce(nonce),
     _sealed(sealed),
     _data(associatedData),
   );
 }
 
-/// The one check that each suite which agrees with itself fails.
+/// The one check that each cipher which agrees with itself fails.
 final _onlyVectorsShow = {
   'differs in texts of more than 4,096 bytes': (
     _AgreesWithItself(
@@ -234,17 +234,17 @@ Set<String> _failedOf(ConformanceReport report) => {
   for (final result in report.failures) result.name,
 };
 
-void runCipherSuiteBattery() {
-  group('the cipher suite contract', () {
-    for (final suite in goodSuites) {
-      for (final check in CipherSuiteConformance(create: () => suite).checks) {
-        test('suite ${suite.id}: ${check.name}', check.run, timeout: t(30));
+void runSealCipherBattery() {
+  group('the cipher contract', () {
+    for (final cipher in goodCiphers) {
+      for (final check in SealCipherConformance(create: () => cipher).checks) {
+        test('cipher ${cipher.id}: ${check.name}', check.run, timeout: t(30));
       }
     }
 
-    test("an application's own suite may put its tag first, and the published "
+    test("an application's own cipher may put its tag first, and the published "
         'answers do not apply to it', () async {
-      final report = await CipherSuiteConformance(create: _TagFirst.new).run();
+      final report = await SealCipherConformance(create: _TagFirst.new).run();
       expect(report.passed, isTrue, reason: '$report');
       expect(
         [
@@ -256,32 +256,32 @@ void runCipherSuiteBattery() {
     }, timeout: t(30));
 
     final broken = {
-      for (final MapEntry(key: name, value: suite) in brokenSuites.entries)
-        name: (() => suite, _failsOfBroken[name] ?? const <String>{}),
-      for (final fault in SuiteFault.values)
-        fault.name: (() => FaultySuite(fault), _failsOfFault[fault]!),
+      for (final MapEntry(key: name, value: cipher) in brokenCiphers.entries)
+        name: (() => cipher, _failsOfBroken[name] ?? const <String>{}),
+      for (final fault in CipherFault.values)
+        fault.name: (() => FaultyCipher(fault), _failsOfFault[fault]!),
     };
     for (final MapEntry(key: name, value: (create, fails)) in broken.entries) {
-      test('a broken suite ($name) fails its checks by name', () async {
+      test('a broken cipher ($name) fails its checks by name', () async {
         expect(fails, isNotEmpty, reason: 'no check is named for it');
-        final report = await CipherSuiteConformance(create: create).run();
+        final report = await SealCipherConformance(create: create).run();
         expect(_failedOf(report), containsAll(fails), reason: '$report');
       }, timeout: t(30));
     }
 
-    for (final MapEntry(key: name, value: (suite, check))
+    for (final MapEntry(key: name, value: (cipher, check))
         in _onlyVectorsShow.entries) {
-      test('a suite that $name fails the one check that shows it', () async {
-        final report = await CipherSuiteConformance(create: () => suite).run();
+      test('a cipher that $name fails the one check that shows it', () async {
+        final report = await SealCipherConformance(create: () => cipher).run();
         expect(_failedOf(report), {check}, reason: '$report');
       }, timeout: t(30));
     }
 
-    test('every check has a broken suite that fails it', () {
+    test('every check has a broken cipher that fails it', () {
       expect(
         {for (final (_, fails) in broken.values) ...fails},
         {
-          for (final check in CipherSuiteConformance(
+          for (final check in SealCipherConformance(
             create: () => testAes256Gcm,
           ).checks)
             check.name,

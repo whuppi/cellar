@@ -53,14 +53,14 @@ Uint8List sealChunkKeyBytes(
 }
 
 /// The key that seals one grant: HMAC under the wrapping key of the wrap
-/// label, [suiteId], [grantSalt] and the byte 1.
+/// label, [cipherId], [grantSalt] and the byte 1.
 Uint8List sealGrantKeyBytes(
   Uint8List wrappingKeyBytes,
   Uint8List grantSalt,
-  int suiteId,
+  int cipherId,
 ) => _expand(wrappingKeyBytes, [
   ascii.encode(sealWrapLabel),
-  [suiteId],
+  [cipherId],
   grantSalt,
 ]);
 

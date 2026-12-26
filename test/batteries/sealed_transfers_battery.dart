@@ -16,7 +16,7 @@ import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 
 import '../harness/forwarding_part_store.dart';
-import '../harness/test_cipher_suites.dart';
+import '../harness/test_seal_ciphers.dart';
 import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'sealed_objects_battery.dart' show SealedStore;
@@ -37,7 +37,7 @@ EncryptedBackend sealedBox(
   bucket: 'box',
   mode: mode,
   encryption: CellarEncryption(
-    suite: testAes256Gcm,
+    cipher: testAes256Gcm,
     wrappingKeys: WrappingKeys.ring(
       current: WrappingKey(id, _key),
       retired: [if (id != 'k') WrappingKey('k', _key)],
@@ -354,7 +354,7 @@ void runSealedRecordRoomBattery() {
         metaSeal: SealEntry(
           header: entry.header,
           grant: SealGrant(
-            suiteId: entry.grant.suiteId,
+            cipherId: entry.grant.cipherId,
             wrappingKeyId: entry.grant.wrappingKeyId,
             salt: entry.grant.salt,
             sealedDataKey: entry.grant.sealedDataKey,

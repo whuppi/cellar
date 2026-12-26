@@ -5,7 +5,7 @@ library;
 /// One published answer of an AEAD.
 typedef SealKnownAnswer = ({
   String source,
-  int suiteId,
+  int cipherId,
   String key,
   String nonce,
   String plaintext,
@@ -23,11 +23,11 @@ const String _sunscreen =
 const String _sunscreenKey =
     '808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f';
 
-/// The published answers of suites 1 to 3.
+/// The published answers of ciphers 1 to 3.
 const List<SealKnownAnswer> sealKnownAnswers = [
   (
     source: 'McGrew and Viega, "The Galois/Counter Mode of Operation", test case 13',
-    suiteId: 1,
+    cipherId: 1,
     key: '0000000000000000000000000000000000000000000000000000000000000000',
     nonce: '000000000000000000000000',
     plaintext: '',
@@ -36,7 +36,7 @@ const List<SealKnownAnswer> sealKnownAnswers = [
   ),
   (
     source: 'McGrew and Viega, "The Galois/Counter Mode of Operation", test case 16',
-    suiteId: 1,
+    cipherId: 1,
     key: 'feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308',
     nonce: 'cafebabefacedbaddecaf888',
     plaintext:
@@ -50,7 +50,7 @@ const List<SealKnownAnswer> sealKnownAnswers = [
   ),
   (
     source: 'RFC 8439, section 2.8.2',
-    suiteId: 2,
+    cipherId: 2,
     key: _sunscreenKey,
     nonce: '070000004041424344454647',
     plaintext: _sunscreen,
@@ -64,7 +64,7 @@ const List<SealKnownAnswer> sealKnownAnswers = [
   ),
   (
     source: 'draft-irtf-cfrg-xchacha-03, appendix A.3.1',
-    suiteId: 3,
+    cipherId: 3,
     key: _sunscreenKey,
     nonce: '404142434445464748494a4b4c4d4e4f5051525354555657',
     plaintext: _sunscreen,
@@ -78,7 +78,7 @@ const List<SealKnownAnswer> sealKnownAnswers = [
   ),
 ];
 
-/// For suites 1 to 3, chunk 0 of the object of 4,096 bytes in the vectors of
+/// For ciphers 1 to 3, chunk 0 of the object of 4,096 bytes in the vectors of
 /// the seal format: its chunk key, and the SHA-256 of the sealed chunk.
 const Map<int, ({String key, String sha256})> sealChunkAnswers = {
   1: (

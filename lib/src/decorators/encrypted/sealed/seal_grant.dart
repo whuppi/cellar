@@ -120,19 +120,23 @@ bool _runsAgree(List<SealRun> runs) {
 final class SealGrant {
   /// A grant of these values.
   ///
-  /// Throws [ArgumentError] for a [suiteId] that is not assigned, a
+  /// Throws [ArgumentError] for a [cipherId] that is not assigned, a
   /// [wrappingKeyId] outside its rule, a [salt] that is not 32 bytes and a
   /// [sealedDataKey] that is not 48.
   SealGrant({
-    required this.suiteId,
+    required this.cipherId,
     required this.wrappingKeyId,
     required Uint8List salt,
     required Uint8List sealedDataKey,
     required this.hasRuns,
   }) : _salt = Uint8List.fromList(salt),
        _sealedDataKey = Uint8List.fromList(sealedDataKey) {
-    if (!sealSuiteIsAssigned(suiteId)) {
-      throw ArgumentError.value(suiteId, 'suiteId', 'is not an assigned suite');
+    if (!sealCipherIsAssigned(cipherId)) {
+      throw ArgumentError.value(
+        cipherId,
+        'cipherId',
+        'is not an assigned cipher',
+      );
     }
     if (!_isWrappingKeyId(wrappingKeyId)) {
       throw ArgumentError.value(wrappingKeyId, 'wrappingKeyId', 'is not an id');
@@ -149,7 +153,7 @@ final class SealGrant {
     }
   }
 
-  /// Reads a grant: its layout and flags, its suite, then its length and its
+  /// Reads a grant: its layout and flags, its cipher, then its length and its
   /// id are judged in this order, and the first that is wrong is the
   /// [SealProblem].
   factory SealGrant.parse(Uint8List bytes) {
@@ -159,9 +163,9 @@ final class SealGrant {
         (flags != _placeBound && flags != _placeBoundWithRuns)) {
       throw const SealProblem(SealProblemKind.laterGrant);
     }
-    final suite = bytes[2];
-    if (!sealSuiteIsAssigned(suite)) {
-      throw SealProblem(SealProblemKind.unknownSuite, found: suite);
+    final cipher = bytes[2];
+    if (!sealCipherIsAssigned(cipher)) {
+      throw SealProblem(SealProblemKind.unknownSuite, found: cipher);
     }
     final saltStart = 4 + bytes[3];
     final keyStart = saltStart + sealGrantSaltLength;
@@ -169,7 +173,7 @@ final class SealGrant {
     final id = String.fromCharCodes(bytes, 4, saltStart);
     if (!_isWrappingKeyId(id)) throw _badEntry;
     return SealGrant(
-      suiteId: suite,
+      cipherId: cipher,
       wrappingKeyId: id,
       salt: Uint8List.sublistView(bytes, saltStart, keyStart),
       sealedDataKey: Uint8List.sublistView(bytes, keyStart),
@@ -177,8 +181,8 @@ final class SealGrant {
     );
   }
 
-  /// The suite that sealed this grant.
-  final int suiteId;
+  /// The cipher that sealed this grant.
+  final int cipherId;
 
   /// The id of the wrapping key.
   final String wrappingKeyId;
@@ -199,7 +203,7 @@ final class SealGrant {
   Uint8List get clear => Uint8List.fromList([
     sealGrantLayout,
     hasRuns ? _placeBoundWithRuns : _placeBound,
-    suiteId,
+    cipherId,
     wrappingKeyId.length,
     ...ascii.encode(wrappingKeyId),
   ]);

@@ -76,7 +76,7 @@ Each section covers one release that broke something, newest first; a release th
 2.0.0 renames the vocabulary to the object store's own words, makes the format of an encrypted object cellar's own, and changes what a failed read or write throws. Your stored data stays readable, except an object whose key names one of cellar's own files ([Keys](#keys)). On the filesystem the first open renames the files whose names hold a capital letter or are special to a system ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. These ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
-2. [Encryptors](#encryptors): your app gives cellar a cipher suite and a wrapping key, and your old encryptor only reads what 1.0.0 stored. A bucket of an encrypted cellar refuses plain objects unless you say otherwise.
+2. [Encryptors](#encryptors): your app gives cellar a cipher and a wrapping key, and your old encryptor only reads what 1.0.0 stored. A bucket of an encrypted cellar refuses plain objects unless you say otherwise.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write whose metadata name begins `cellar.` throws.
@@ -91,7 +91,7 @@ Each section covers one release that broke something, newest first; a release th
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed in 2.0.0](#renamed-in-200) or has an entry of its own.
 
-The snippets assume a `bytes`, a `photoBytes` and a `coverBytes` (each a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar`, a `myEncryptor` and a `mySuite` (a `CipherSuite`) of the types in the cellar API, and a `nativeLib` of your own that opens a file by its path. They also assume `wrappingKeyBytes` (a `Uint8List` of 32 random bytes), a `key` (a `String`), a `limit` (an `int`), a `modified` (a `DateTime`), a `myDecrypt` function that decrypts one chunk, a `myResolver` (an `EncryptionKeyResolver`) and a `myNotice` function that takes a `StorageNotice`.
+The snippets assume a `bytes`, a `photoBytes` and a `coverBytes` (each a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar`, a `myEncryptor` and a `myCipher` (a `SealCipher`) of the types in the cellar API, and a `nativeLib` of your own that opens a file by its path. They also assume `wrappingKeyBytes` (a `Uint8List` of 32 random bytes), a `key` (a `String`), a `limit` (an `int`), a `modified` (a `DateTime`), a `myDecrypt` function that decrypts one chunk, a `myResolver` (an `EncryptionKeyResolver`) and a `myNotice` function that takes a `StorageNotice`.
 
 ### Buckets
 
@@ -176,9 +176,9 @@ final fallback = cellar.defaultBucket;
 
 ### Encryptors
 
-In 1.0.0 your `FileEncryptor` made the format of an encrypted object. In 2.0.0 cellar makes it. Your app gives cellar a cipher, the `CipherSuite`, and a key of 32 bytes, the `WrappingKey`. Your old encryptor and key resolver have one job left: they read the objects that 1.0.0 encrypted.
+In 1.0.0 your `FileEncryptor` made the format of an encrypted object. In 2.0.0 cellar makes it. Your app gives cellar a cipher, the `SealCipher`, and a key of 32 bytes, the `WrappingKey`. Your old encryptor and key resolver have one job left: they read the objects that 1.0.0 encrypted.
 
-**`CellarEncryption(encryptor:)`** — It is gone, and so is `keyResolver:`. Pass a suite and a wrapping key, and put your two old classes into `encryptorFormat:`. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the suite `aes256Gcm`, the `mySuite` of the samples here. The wrapping key is a new key: 32 random bytes that your app makes one time and keeps in the keystore of the system.
+**`CellarEncryption(encryptor:)`** — It is gone, and so is `keyResolver:`. Pass a cipher and a wrapping key, and put your two old classes into `encryptorFormat:`. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the cipher `aes256Gcm`, the `myCipher` of the samples here. The wrapping key is a new key: 32 random bytes that your app makes one time and keeps in the keystore of the system.
 
 Before:
 ```dart before:cellarEncryption
@@ -194,7 +194,7 @@ final cellar = Cellar(
   name: 'my_app',
   roots: roots,
   encryption: CellarEncryption.withKey(
-    mySuite,
+    myCipher,
     wrappingKeyBytes,
     encryptorFormat: EncryptorFormat(encryptor: myEncryptor, keyResolver: myResolver),
   ),
@@ -230,7 +230,7 @@ final cellar = Cellar(
     'default': BucketConfig(encryptionMode: EncryptionMode.onRequest),
   },
   encryption: CellarEncryption.withKey(
-    mySuite,
+    myCipher,
     wrappingKeyBytes,
     encryptorFormat: EncryptorFormat(encryptor: myEncryptor, keyResolver: myResolver),
   ),
@@ -407,7 +407,7 @@ An old object whose header names a chunk size above `ObjectEncryptor.maxChunkSiz
 
 - `EncryptionKeyRejectedError`: your app gave a wrapping key, and it does not open the object. It is another key, the record was changed, or the object was put there from another place.
 - `UnencryptedObjectError`: a plain object is in a `required` bucket.
-- `UnsupportedEncryptionError`: `reason` is `encryptorNotGiven` for an object of 1.0.0 without `encryptorFormat:`, `suiteNotGiven` for a suite that is not in `suite` or `alsoReads` (`found` is its number), and `laterFormat` for an object that a later cellar wrote.
+- `UnsupportedEncryptionError`: `reason` is `encryptorNotGiven` for an object of 1.0.0 without `encryptorFormat:`, `cipherNotGiven` for a cipher that is not in `cipher` or `alsoReads` (`found` is its number), and `laterFormat` for an object that a later cellar wrote.
 
 A write with no key throws `EncryptionKeyMissingError`, as before. A changed chunk throws `ChunkVerificationError`. For an object in the new format, the wrong key no longer does.
 

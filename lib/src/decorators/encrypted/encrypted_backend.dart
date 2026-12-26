@@ -105,7 +105,7 @@ final class EncryptedBackend
   /// Throws [ArgumentError] for a `mode` of [EncryptionMode.none], and for a
   /// [plaintextStore] whose `capabilities.materializer` is null: a decrypted
   /// handle is made by the store, so the store must be able to hand one out.
-  /// The first operation fails with a [StateError] when a suite does not pass
+  /// The first operation fails with a [StateError] when a cipher does not pass
   /// its self-test.
   EncryptedBackend({
     required this._inner,
@@ -130,13 +130,13 @@ final class EncryptedBackend
   late final EncryptedOpening _opening = EncryptedOpening(
     inner: _inner,
     plaintextStore: _plaintextStore,
-    suites: [_encryption.suite, ..._encryption.alsoReads],
+    ciphers: [_encryption.cipher, ..._encryption.alsoReads],
     checkNotDisposed: checkNotDisposed,
   );
   late final SealedObjects _sealed = SealedObjects(
     inner: _inner,
     bucket: _bucket,
-    suite: _encryption.suite,
+    cipher: _encryption.cipher,
     wrappingKeys: _encryption.wrappingKeys,
     chunkExponent: _encryption.chunkExponent,
     alsoReads: _encryption.alsoReads,

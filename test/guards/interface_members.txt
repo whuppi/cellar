@@ -4,11 +4,7 @@
 # `make interface-members`.
 
 AgeStamper	Future<void> stamp(String key, {required DateTime agedFrom, required String ifMatch});
-CipherSuite	FutureOr<SuiteKey> importKey(Uint8List keyBytes);
-CipherSuite	FutureOr<Uint8List> open(SuiteKey suiteKey, Uint8List nonce, Uint8List sealed, Uint8List associatedData);
-CipherSuite	FutureOr<Uint8List> seal(SuiteKey suiteKey, Uint8List nonce, Uint8List plaintext, Uint8List associatedData);
-CipherSuite	int get id;
-CipherSuite	int get nonceLength;
+CipherKey	void dispose();
 EncryptionKeyResolver	Future<Object?> resolveKey(String storageKey);
 EncryptionKeyResolver	void clearCache();
 KeyLock	Future<void> release();
@@ -47,6 +43,11 @@ PartStore	PartStoreCapabilities get capabilities;
 PartStore	int get maxValueBytes;
 PersistencePermission	Future<StoragePersistence> request();
 PersistencePermission	Future<StoragePersistence> state();
+SealCipher	FutureOr<CipherKey> importKey(Uint8List keyBytes);
+SealCipher	FutureOr<Uint8List> open(CipherKey cipherKey, Uint8List nonce, Uint8List sealed, Uint8List associatedData);
+SealCipher	FutureOr<Uint8List> seal(CipherKey cipherKey, Uint8List nonce, Uint8List plaintext, Uint8List associatedData);
+SealCipher	int get id;
+SealCipher	int get nonceLength;
 StorageBackend	BackendCapabilities get capabilities;
 StorageBackend	Future<ListPage> listPage(String prefix, {String? cursor, required int limit, bool withInfo = false});
 StorageBackend	Future<ObjectInfo?> head(String key);
@@ -67,7 +68,6 @@ StoreAccessReporter	StoreAccess get access;
 StoreAccessReporter	Stream<StoreAccess> get changes;
 StoreClearer	Future<void> clear();
 StoredBytesReporter	void Function() listen(void Function(StoredBytesReport report) onReport);
-SuiteKey	void dispose();
 VolumeHost	Future<List<String>> keys(String prefix);
 VolumeHost	Future<Set<VolumeForm>> forms();
 VolumeHost	Future<Volume> create(String key, {VolumeForm? form});

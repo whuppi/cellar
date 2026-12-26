@@ -14,8 +14,8 @@ environment of your own:
     <folder>/bin/python tool/seal_vectors.py --check  fails on a difference
 
 It writes the three JSON files of test/vectors/, and the same texts as Dart
-strings: seal_1.json's in lib/src/testing/cipher_suite/, where the testing
-library replays it for a cipher suite, and the other two beside the files.
+strings: seal_1.json's in lib/src/testing/seal_cipher/, where the testing
+library replays it for a cipher, and the other two beside the files.
 
 Before it writes a byte it checks the published answers of every primitive
 against its own libraries, and every refusal it states against its own reader.
@@ -39,7 +39,7 @@ from nacl.exceptions import CryptoError
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / 'test' / 'vectors'
-KIT = ROOT / 'lib' / 'src' / 'testing' / 'cipher_suite'
+KIT = ROOT / 'lib' / 'src' / 'testing' / 'seal_cipher'
 
 TAG = 16
 MAX_PLAINTEXT = 2**48

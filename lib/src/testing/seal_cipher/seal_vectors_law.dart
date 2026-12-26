@@ -6,19 +6,19 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_nonce.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
-import 'package:cellar/src/encryption/cipher_suite.dart';
-import 'package:cellar/src/testing/cipher_suite/cipher_suite_known_answers.dart';
-import 'package:cellar/src/testing/cipher_suite/seal_vectors.dart';
+import 'package:cellar/src/encryption/seal_cipher.dart';
+import 'package:cellar/src/testing/seal_cipher/seal_cipher_known_answers.dart';
+import 'package:cellar/src/testing/seal_cipher/seal_vectors.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:crypto/crypto.dart';
 
-/// The test vectors of the seal format, for the suites that have them: 1 to 3.
+/// The test vectors of the seal format, for the ciphers that have them: 1 to 3.
 ///
 /// The bodies go through the streams that cellar itself reads and writes an
-/// object with, so the suite meets the calls that cellar makes. The keys are
-/// the vectors' own: how cellar derives a key is not the suite's work.
-void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
+/// object with, so the cipher meets the calls that cellar makes. The keys are
+/// the vectors' own: how cellar derives a key is not the cipher's work.
+void sealVectorsLaw(Suite s, SealCipher Function() cipher) {
   final expect = s.expect;
   final nothing = Uint8List(0);
   late final vectors = jsonDecode(sealVectorsJson) as Map<String, Object?>;
@@ -26,15 +26,15 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
   List<Map<String, Object?>> rowsAt(Map<String, Object?> from, String name) =>
       (from[name]! as List<Object?>).cast<Map<String, Object?>>();
 
-  /// The rows of [list] for this suite; without one, the check is not
+  /// The rows of [list] for this cipher; without one, the check is not
   /// applicable.
-  List<Map<String, Object?>> rowsOfSuite(String list) {
+  List<Map<String, Object?>> rowsOfCipher(String list) {
     final rows = [
       for (final row in rowsAt(vectors, list))
-        if (row['suite'] == suite().id) row,
+        if (row['suite'] == cipher().id) row,
     ];
     if (rows.isEmpty) {
-      s.notApplicable('suite ${suite().id} is not one that cellar numbers');
+      s.notApplicable('cipher ${cipher().id} is not one that cellar numbers');
     }
     return rows;
   }
@@ -43,8 +43,8 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
       bytesOfHex(row[name]! as String);
 
   /// The key of [hex], disposed when the check ends.
-  Future<SuiteKey> imported(String hex) async {
-    final key = await suite().importKey(bytesOfHex(hex));
+  Future<CipherKey> imported(String hex) async {
+    final key = await cipher().importKey(bytesOfHex(hex));
     s.addCleanup(key.dispose);
     return key;
   }
@@ -54,13 +54,13 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
   Future<List<Uint8List>> sealedInTurn(
     Uint8List text,
     int chunkSize,
-    SuiteKey Function(int chunk) keyOf,
+    CipherKey Function(int chunk) keyOf,
   ) async {
     final count = (text.length + chunkSize - 1) ~/ chunkSize;
-    final nonceLength = suite().nonceLength;
+    final nonceLength = cipher().nonceLength;
     return [
       for (var chunk = 0; chunk < count; chunk++)
-        await suite().seal(
+        await cipher().seal(
           keyOf(chunk),
           sealNonce(nonceLength, chunk, last: false),
           Uint8List.sublistView(
@@ -70,7 +70,7 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
           ),
           nothing,
         ),
-      await suite().seal(
+      await cipher().seal(
         keyOf(count),
         sealNonce(nonceLength, count, last: true),
         nothing,
@@ -79,10 +79,10 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
     ];
   }
 
-  s.group('a suite that cellar numbers', () {
+  s.group('a cipher that cellar numbers', () {
     s.check('seals the bodies of the test vectors to the published bytes, and '
         'opens them', () async {
-      for (final row in rowsOfSuite('objects')) {
+      for (final row in rowsOfCipher('objects')) {
         final name = row['name'];
         final exponent = row['chunkExponent']! as int;
         final text = Uint8List.fromList([
@@ -96,14 +96,14 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
         final starts = [
           for (final run in rowsAt(row, 'runs')) run['start']! as int,
         ];
-        SuiteKey keyOf(int chunk) =>
+        CipherKey keyOf(int chunk) =>
             keys[starts.where((start) => start <= chunk).length];
 
         // cellar's stream seals a body under one key.
         final parts = keys.length == 1
             ? await sealStream(
                 Stream.value(text),
-                suite: suite(),
+                cipher: cipher(),
                 chunkKey: keys.single,
                 chunkExponent: exponent,
               ).toList()
@@ -137,7 +137,7 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
 
         final opened = await openBody(
           Stream.value(body),
-          suite: suite(),
+          cipher: cipher(),
           keyOf: keyOf,
           lastKey: keys.last,
           frame: sealFrame(storedLength: body.length, chunkExponent: exponent)!,
@@ -152,18 +152,18 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
 
     s.check('seals an end mark after more than 2^32 chunks to the published '
         'bytes, and opens it', () async {
-      for (final row in rowsOfSuite('endMarks')) {
+      for (final row in rowsOfCipher('endMarks')) {
         final key = await imported(row['chunkKey']! as String);
         final counter = row['counter']! as int;
-        final nonce = sealNonce(suite().nonceLength, counter, last: true);
+        final nonce = sealNonce(cipher().nonceLength, counter, last: true);
         final endMark = bytesAt(row, 'endMark');
         expect(
-          await suite().seal(key, nonce, nothing, nothing),
+          await cipher().seal(key, nonce, nothing, nothing),
           equals(endMark),
           reason: 'the end mark after $counter chunks',
         );
         expect(
-          await suite().open(key, nonce, endMark, nothing),
+          await cipher().open(key, nonce, endMark, nothing),
           hasLength(0),
           reason: 'open of the end mark after $counter chunks',
         );
@@ -173,8 +173,8 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
     s.check('seals the data keys of the test vectors to the published bytes, '
         'and opens them', () async {
       final dataKey = bytesAt(vectors, 'dataKey');
-      final nonce = Uint8List(suite().nonceLength);
-      for (final row in rowsOfSuite('objects')) {
+      final nonce = Uint8List(cipher().nonceLength);
+      for (final row in rowsOfCipher('objects')) {
         final key = await imported(row['grantKey']! as String);
         final associatedData = bytesAt(row, 'grantAssociatedData');
         // A grant ends with the sealed data key.
@@ -183,12 +183,12 @@ void sealVectorsLaw(Suite s, CipherSuite Function() suite) {
           grant.length - sealKeyLength - sealTagLength,
         );
         expect(
-          await suite().seal(key, nonce, dataKey, associatedData),
+          await cipher().seal(key, nonce, dataKey, associatedData),
           equals(sealed),
           reason: 'the sealed data key of "${row['name']}"',
         );
         expect(
-          await suite().open(key, nonce, sealed, associatedData),
+          await cipher().open(key, nonce, sealed, associatedData),
           equals(dataKey),
           reason: 'open of the data key of "${row['name']}"',
         );
