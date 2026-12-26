@@ -155,11 +155,13 @@ String maskedRecord(String record) => record
 
 /// The pins over the store [open] makes, whose record of the object has the text
 /// [pinned], with `<seal>` where the entry stands and `<crc>` where the store
-/// keeps the checksum of the body.
+/// keeps the checksum of the body. [stamped] is what a rewrite of cellar's own
+/// names makes of a record beside the names, where a store changes more.
 void runSealedOnDiskBattery(
   String label,
   Future<SealedDisk> Function() open, {
   required String pinned,
+  String Function(String record)? stamped,
 }) {
   group('frozen: what a sealed object is on disk — $label', () {
     late SealedDisk disk;
@@ -235,6 +237,84 @@ void runSealedOnDiskBattery(
         await disk.store.read(_key),
         await _bodyFor(dataKey, entry.header),
       );
+    }, timeout: t(20));
+
+    test('a copy onto its own key changes the grant in that record, and no '
+        'other character of it', () async {
+      final (:entry, :body) = await _vectorObject();
+      await disk.store.writeStream(
+        _key,
+        Stream.value(body),
+        WriteOptions(
+          contentType: _contentType,
+          metadata: {..._metadata, metaSeal: entry},
+        ),
+      );
+      final before = await disk.record(_key);
+      final etag = (await disk.store.head(_key))!.etag;
+
+      final newKey = _run(0x70, 32);
+      final layer = EncryptedBackend(
+        inner: disk.store,
+        bucket: _bucket,
+        encryption: CellarEncryption(
+          suite: testAes256Gcm,
+          wrappingKeys: WrappingKeys.ring(
+            current: WrappingKey('k2', newKey),
+            retired: [WrappingKey('k1', _wrappingKey)],
+          ),
+        ),
+      );
+      await layer.copy(_key, _key);
+
+      final stored = (await disk.store.head(_key))!;
+      final text = stored.metadata[metaSeal]!;
+      // Nothing is masked: the rev, the times and the generation stay too.
+      expect(
+        await disk.record(_key),
+        (stamped?.call(before) ?? before).replaceAll(entry, text),
+      );
+      expect(stored.etag, etag);
+      expect(sha256Hex(await disk.store.read(_key)), _pinnedBody);
+
+      final [layout, header, grant] = text.split('.');
+      final [layoutBefore, headerBefore, grantBefore] = entry.split('.');
+      expect(layout, layoutBefore);
+      expect(header, headerBefore);
+      expect(grant, hasLength(grantBefore.length));
+      expect(grant, isNot(grantBefore));
+
+      final was = SealEntry.of({metaSeal: entry})!;
+      final now = SealEntry.of(stored.metadata)!;
+      expect(
+        sealIdOf(now.header.commitment, now.runsBytes),
+        sealIdOf(was.header.commitment, was.runsBytes),
+      );
+      expect(now.grant.wrappingKeyId, 'k2');
+      expect(now.grant.suiteId, was.grant.suiteId);
+      expect(now.grant.hasRuns, isFalse);
+      expect(now.grant.salt, isNot(was.grant.salt));
+
+      Future<Uint8List> opened(Uint8List key, ObjectPlace place) => openDataKey(
+        suite: testAes256Gcm,
+        wrappingKeyBytes: key,
+        grant: now.grant,
+        header: now.header,
+        place: place,
+      );
+      const here = ObjectPlace(bucket: _bucket, key: _key);
+      expect(await opened(newKey, here), _run(0, 32));
+      for (final (key, place) in [
+        (_wrappingKey, here),
+        (newKey, const ObjectPlace(bucket: _bucket, key: 'user/u1/b.jpg')),
+        (newKey, const ObjectPlace(bucket: 'photo', key: _key)),
+      ]) {
+        await expectLater(
+          opened(key, place),
+          throwsA(isA<SealAuthenticationError>()),
+        );
+      }
+      expect(await layer.read(_key), _plaintext);
     }, timeout: t(20));
 
     test('the layer opens the object of the vectors', () async {

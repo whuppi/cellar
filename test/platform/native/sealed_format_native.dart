@@ -25,6 +25,13 @@ const String _sidecar =
     '"body":{"size":4145,"modified":<time>,"crc32":"<crc>"},"rev":"<rev 32>",'
     '"previous":{"v":1,"contentType":null,"metadata":{},"body":null}}';
 
+/// A stamp drops `previous`, the entry a sidecar keeps for a commit that is cut
+/// between its two files: that commit is complete.
+String _withoutPrevious(String sidecar) {
+  final at = sidecar.indexOf(',"previous":');
+  return '${sidecar.substring(0, at)}}';
+}
+
 void registerSealedFormatNativeTests() {
   runSealEntryPins();
   runSealedOnDiskBattery(
@@ -41,15 +48,20 @@ void registerSealedFormatNativeTests() {
 
     String fresh() => '${root.path}/${counter++}';
 
-    runSealedOnDiskBattery('a sidecar', () async {
-      final folder = fresh();
-      final files = FileSystemBackend(folder);
-      return (
-        store: files,
-        record: (String key) => File('$folder/$key.meta.json').readAsString(),
-        close: files.dispose,
-      );
-    }, pinned: _sidecar);
+    runSealedOnDiskBattery(
+      'a sidecar',
+      () async {
+        final folder = fresh();
+        final files = FileSystemBackend(folder);
+        return (
+          store: files,
+          record: (String key) => File('$folder/$key.meta.json').readAsString(),
+          close: files.dispose,
+        );
+      },
+      pinned: _sidecar,
+      stamped: _withoutPrevious,
+    );
 
     for (final stack in sealedNativeStacks) {
       runSealedFixtureBattery('$stack, as the generator writes it', () async {
