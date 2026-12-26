@@ -1132,10 +1132,28 @@ moment earlier or later.
   differs. "Not found" (`ENOENT`; 2 and 3 on Windows) says it by itself. Two
   other answers have other meanings too, so they count only once the folder is
   seen to be missing, and are told to the caller at once when it is there:
-  `EINVAL` on macOS and iOS, and access denied (5) on Windows. Seen in runs on
-  macOS 27.3 (APFS), Windows 11 (NTFS) and Linux 6.8 in a container (overlay),
-  which gave `ENOENT` alone. Not run: iOS, taken from macOS; Android, taken from
-  Linux; Linux on ext4.
+  `EINVAL` on macOS and iOS, and access denied (5) on Windows.
+
+  | System | Answer | Observed in a run | Documented |
+  |---|---|---|---|
+  | macOS | `ENOENT` | macOS 27.3, APFS | [open(2)](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/open.2): "A component of the path name that must exist does not exist" |
+  | macOS | `EINVAL` | macOS 27.3, APFS | nowhere: `open(2)`, `mkdir(2)` and `rename(2)` give it other causes or none |
+  | iOS | both | no, inferred from macOS | as macOS |
+  | Linux | `ENOENT` | 6.8 in a container, overlay; not on ext4 | [open(2)](https://man7.org/linux/man-pages/man2/open.2.html): "A directory component in path does not exist" |
+  | Android | `ENOENT` | no, inferred from Linux | as Linux |
+  | Windows | 3 | Windows 11, NTFS | no page for this case |
+  | Windows | 2 | no, taken with 3 as the other "not found" | [DeleteFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew): a file that does not exist |
+  | Windows | 5 | Windows 11, NTFS | [CreateFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew), of a file that is pending deletion |
+
+  Windows has a third state between there and gone. A folder deleted without
+  POSIX semantics keeps its name until the last handle of another program is
+  closed ([RemoveDirectory](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-removedirectoryw):
+  "the directory is not removed until the last handle to the directory is
+  closed"). Win32 answers 5 for it, as for a folder that denies access; the status
+  of an NT open tells the two apart. Cellar takes it for gone and waits for the
+  name, a second for each time it makes the folder or renames onto the name. A
+  folder that Dart deletes on NTFS of Windows 11 is gone at once.
+  Held by `test/platform/native/windows_pending_folder_battery.dart`.
 - With no file locks a metadata file or a temp of another instance cannot be
   told from a leftover, nor can a temp whose owner's file is gone, so the write of `a` stays a plain `WriteError`, which
   says so: it is not known that a writer is at work.

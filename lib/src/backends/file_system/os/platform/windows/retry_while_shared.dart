@@ -37,10 +37,10 @@ Future<T> retryWhileShared<T>(
   }
 }
 
-/// Runs [make], which puts a name into a folder, and runs it again while it
-/// fails with [code] and [isPending] answers that a folder on the way is marked
-/// for deletion: Windows keeps such a name, and refuses every use of it, until
-/// the last handle of another program is closed. The pauses are those of
+/// Runs [make], which makes a name, and runs it again while it fails with [code]
+/// and [isPending] answers that a folder in its place or on the way is marked for
+/// deletion: Windows keeps such a name, and refuses every use of it, until the
+/// last handle of another program is closed. The pauses are those of
 /// [retryWhileShared]; after [wait] the last refusal is rethrown.
 ///
 /// With no folder pending the refusal is a real one. It is believed at the

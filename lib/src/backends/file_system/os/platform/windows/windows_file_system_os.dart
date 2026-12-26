@@ -464,10 +464,17 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     await File(path).delete();
   }
 
+  /// A name that a deleted folder still keeps is waited for: Windows says of it
+  /// that it is a folder.
   @override
-  Future<void> renameOver(String fromPath, String toPath) => retryWhileShared(
-    () => _renameOverOnce(fromPath, toPath),
-    codes: win32ChangeRefusals,
+  Future<void> renameOver(String fromPath, String toPath) => retryWhilePending(
+    () => retryWhileShared(
+      () => _renameOverOnce(fromPath, toPath),
+      codes: win32ChangeRefusals,
+      wait: refusalWait,
+    ),
+    code: windowsDirectoryNotSupported,
+    isPending: () => _isDeletePending(toPath),
     wait: refusalWait,
   );
 
