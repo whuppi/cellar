@@ -53,6 +53,8 @@ StorageBackendConformance	move through a scope a missing source throws ObjectNot
 StorageBackendConformance	move through a scope a missing key onto itself throws ObjectNotFoundError
 StorageBackendConformance	the mover capability moves the bytes, the content type and the metadata
 StorageBackendConformance	the mover capability keeps the time the object was written
+StorageBackendConformance	the mover capability onto its own key leaves the object as it is
+StorageBackendConformance	the mover capability a missing key onto itself throws ObjectNotFoundError naming it, and stores nothing
 StorageBackendConformance	the mover capability leaves no object at the source
 StorageBackendConformance	the mover capability replaces a destination, and its content type and metadata with it
 StorageBackendConformance	the mover capability gives a destination with metadata the none of a source with none

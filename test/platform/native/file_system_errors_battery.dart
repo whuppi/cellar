@@ -390,6 +390,19 @@ void registerFileSystemErrorsTests() {
         );
       });
 
+      test('readStream of a key deleted between its look and its open throws '
+          'ObjectNotFoundError', () async {
+        final disk = VolatileFileSystem();
+        final gone = fileSystemBackendWithSeams('/store', os: disk);
+        final other = fileSystemBackendWithSeams('/store', os: disk);
+        await gone.write('k', bytes('body'));
+        disk.hook = () => other.delete('k');
+        await expectLater(
+          gone.readStream('k').toList(),
+          throwsA(isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'k')),
+        );
+      });
+
       test(
         'an error in the middle of readStream arrives as a ReadError',
         () async {

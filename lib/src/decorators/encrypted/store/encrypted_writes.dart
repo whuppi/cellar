@@ -261,9 +261,9 @@ final class EncryptedWrites {
 
   /// Moves the object the way [copy] decides to copy it, by the encryption
   /// keys the two keys resolve to: an object that is not encrypted and the
-  /// same key on both sides are the inner backend's move ([inner]), since the
-  /// ciphertext does not depend on the storage key; a key that does not resolve
-  /// on either side throws `EncryptionKeyMissingError`, and two different
+  /// same encryption key for both are the inner backend's move ([inner]), since
+  /// the ciphertext does not depend on the storage key; a key that does not
+  /// resolve on either side throws `EncryptionKeyMissingError`, and two different
   /// keys re-encrypt the object into the destination, then delete the source.
   /// The inner moves keep the time the object was written; the re-encrypting
   /// move writes new bytes, so the destination takes a new `lastModified`. It
@@ -279,6 +279,14 @@ final class EncryptedWrites {
   ) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
+    // By the name of the key, before any encryption key is asked for: a
+    // resolver may answer another object at each call, and two keys that
+    // differ encrypt the object again and then delete the source.
+    if (sourceKey == destKey) {
+      await _opening.ready(sourceKey);
+      if (await _inner.exists(sourceKey)) return;
+      throw ObjectNotFoundError(sourceKey);
+    }
     await _opening.refuseWrite(destKey);
     return _queue.runAll([
       sourceKey,

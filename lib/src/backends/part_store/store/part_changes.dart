@@ -252,12 +252,16 @@ final class PartChanges {
   /// What `PartStoreBackend.move` does.
   Future<void> move(String sourceKey, String destKey) async {
     checkNotDisposed();
+    if (sourceKey == destKey) {
+      // Nothing changes, so a record that cannot be read stays as it is too.
+      if (await _reader.exists(sourceKey)) return;
+      throw ObjectNotFoundError(sourceKey);
+    }
     final leave = await _mark.mayChange(create: true);
     await _queue.runAll([sourceKey, destKey], () async {
       for (var round = 0; round < 8; round++) {
         final source = await _records.read(sourceKey);
         if (source == null) throw ObjectNotFoundError(sourceKey);
-        if (sourceKey == destKey) return;
         await _records.requireFreeKey(destKey);
         if (!source.shared) {
           // The source's parts are about to be named by two records, so the

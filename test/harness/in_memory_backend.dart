@@ -364,6 +364,7 @@ class InMemoryBackend
   Future<void> move(String sourceKey, String destKey) async {
     checkNotDisposed();
     if (!_data.containsKey(sourceKey)) throw ObjectNotFoundError(sourceKey);
+    if (sourceKey == destKey) return;
     _refuseDamaged(sourceKey);
     requireFreeKey(destKey);
     final before = _data[destKey]?.length ?? 0;

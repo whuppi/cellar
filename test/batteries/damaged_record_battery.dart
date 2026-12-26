@@ -445,6 +445,17 @@ void runDamagedRecordBattery(String label, DamageableStore Function() create) {
           expect(await backend.read('b'), _bytes('old-c'));
         }, timeout: t(15));
 
+        test('a move onto its own key leaves it as it is, through the mover '
+            'as through a scope', () async {
+          await plant(how);
+          final held = await store.partsHeld();
+          await backend.capabilities.mover!.move('b', 'b');
+          await move('b', 'b');
+          expect(await backend.exists('b'), isTrue);
+          await expectLater(backend.head('b'), _damaged('b'));
+          expect(await store.partsHeld(), held);
+        }, timeout: t(15));
+
         test('it stands in the way of a key below it, as any object '
             'does', () async {
           await plant(how);

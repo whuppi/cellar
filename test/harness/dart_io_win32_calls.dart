@@ -38,6 +38,14 @@ class DartIoWin32Calls implements Win32Calls {
   );
 
   @override
+  Future<void> deleteWithPosixSemantics(String path) async =>
+      throw FileSystemException(
+        'delete failed',
+        path,
+        const OSError('not on this host', 50),
+      );
+
+  @override
   Future<void> createHardLink(String existingPath, String linkPath) async =>
       throw FileSystemException(
         'link failed',

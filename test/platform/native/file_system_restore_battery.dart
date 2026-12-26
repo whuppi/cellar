@@ -35,91 +35,133 @@ void registerFileSystemRestoreTests({bool windowsStyle = false}) {
 void _restoreTests() {
   group('R2: the clock never goes below what a key holds', () {});
 
-  group(
-    'R3: a remount changes times, and no etag of a key names two states',
-    () {
-      test(
-        'a writer that read its etag before a remount fails its ifMatch after '
-        'another writer',
-        () async {
-          final disk = VolatileFileSystem(
-            windowsStyle: _windows,
-            now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
-          );
-          final store = fileSystemBackendWithSeams(_storeArg, os: disk);
-          await store.write('k', _text('aaaaaaaa'));
-          final v1 = (await store.head('k'))!.etag;
-          disk.remount();
-          await store.write('k', _text('bbbbbbbb'));
-          await expectLater(
-            store.write('k', _text('cccccccc'), WriteOptions(ifMatch: v1)),
-            throwsA(isA<PreconditionFailedError>()),
-          );
-        },
-      );
-
-      test(
-        'no etag read after a remount equals an etag of another state of the '
-        'same key read before it',
-        () async {
-          final disk = VolatileFileSystem(
-            windowsStyle: _windows,
-            now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
-          );
-          final store = fileSystemBackendWithSeams(_storeArg, os: disk);
-          final seen = <String, String>{};
-          Future<void> read(String content) async {
-            final info = (await store.head('k'))!;
-            expect(
-              seen.putIfAbsent(info.etag!, () => content),
-              content,
-              reason: 'etag ${info.etag} names two states of k',
+  group('R3: a remount changes times, and no etag of a key names two states', () {
+    test(
+      'a limit: a volume that stores a coarser time than it answers can leave '
+      'the old object with the new metadata after a power cut during a '
+      'replace, and never without the remount',
+      () async {
+        for (final coarse in [false, true]) {
+          final mixed = <String>{};
+          final whole = <String>{};
+          for (var cut = 1; ; cut++) {
+            final disk = VolatileFileSystem(
+              windowsStyle: _windows,
+              now: () => DateTime.utc(2030, 1, 1, 0, 0, 1, 345, 678),
             );
-          }
-
-          for (var i = 0; i < 5; i++) {
-            final content = 'body-$i-x';
+            final store = fileSystemBackendWithSeams(_storeArg, os: disk);
             await store.write(
               'k',
-              _text(content),
-              WriteOptions(metadata: {'n': '$i'}),
+              _text('old'),
+              const WriteOptions(contentType: 'old/t'),
             );
-            await read(content);
+            disk.settle();
+            disk.failAt(cut);
+            var done = false;
+            try {
+              await store.write(
+                'k',
+                _text('newer'),
+                const WriteOptions(contentType: 'new/t'),
+              );
+              done = true;
+            } on Object {
+              // The cut.
+            }
+            for (final state in disk.crashStates()) {
+              if (coarse) state.remount();
+              final after = fileSystemBackendWithSeams(_storeArg, os: state);
+              final body = String.fromCharCodes(await after.read('k'));
+              final type = (await after.head('k'))!.contentType;
+              final pair = '$body under $type';
+              (pair == 'old under old/t' || pair == 'newer under new/t'
+                      ? whole
+                      : mixed)
+                  .add(pair);
+            }
+            if (done) break;
           }
-          disk.remount();
-          for (var i = 5; i < 10; i++) {
-            final content = 'body-$i-x';
-            await store.write(
-              'k',
-              _text(content),
-              WriteOptions(metadata: {'n': '$i'}),
-            );
-            await read(content);
-          }
-        },
-      );
+          expect(whole, {'old under old/t', 'newer under new/t'});
+          expect(mixed, coarse ? {'old under new/t'} : isEmpty);
+        }
+      },
+    );
 
-      test(
-        'after a remount metadata is kept, and a clear keeps the sidecar',
-        () async {
-          final disk = VolatileFileSystem(
-            windowsStyle: _windows,
-            now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
-          );
-          final store = fileSystemBackendWithSeams(_storeArg, os: disk);
-          await store.write(
-            'k',
-            _text('aaaaaaaa'),
-            WriteOptions(metadata: {'a': 'b'}),
-          );
-          disk.remount();
-          expect((await store.head('k'))!.metadata, {'a': 'b'});
-          await store.replaceMetadata('k', metadata: const {});
-          expect(await disk.fileExists('$_store/k.meta.json'), isTrue);
-        },
+    test('a writer that read its etag before a remount fails its ifMatch after '
+        'another writer', () async {
+      final disk = VolatileFileSystem(
+        windowsStyle: _windows,
+        now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
       );
-    },
-  );
+      final store = fileSystemBackendWithSeams(_storeArg, os: disk);
+      await store.write('k', _text('aaaaaaaa'));
+      final v1 = (await store.head('k'))!.etag;
+      disk.remount();
+      await store.write('k', _text('bbbbbbbb'));
+      await expectLater(
+        store.write('k', _text('cccccccc'), WriteOptions(ifMatch: v1)),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+    });
+
+    test('no etag read after a remount equals an etag of another state of the '
+        'same key read before it', () async {
+      final disk = VolatileFileSystem(
+        windowsStyle: _windows,
+        now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
+      );
+      final store = fileSystemBackendWithSeams(_storeArg, os: disk);
+      final seen = <String, String>{};
+      Future<void> read(String content) async {
+        final info = (await store.head('k'))!;
+        expect(
+          seen.putIfAbsent(info.etag!, () => content),
+          content,
+          reason: 'etag ${info.etag} names two states of k',
+        );
+      }
+
+      for (var i = 0; i < 5; i++) {
+        final content = 'body-$i-x';
+        await store.write(
+          'k',
+          _text(content),
+          WriteOptions(metadata: {'n': '$i'}),
+        );
+        await read(content);
+      }
+      disk.remount();
+      for (var i = 5; i < 10; i++) {
+        final content = 'body-$i-x';
+        await store.write(
+          'k',
+          _text(content),
+          WriteOptions(metadata: {'n': '$i'}),
+        );
+        await read(content);
+      }
+    });
+
+    test(
+      'after a remount metadata is kept, and a clear keeps the sidecar',
+      () async {
+        final disk = VolatileFileSystem(
+          windowsStyle: _windows,
+          now: () => DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456),
+        );
+        final store = fileSystemBackendWithSeams(_storeArg, os: disk);
+        await store.write(
+          'k',
+          _text('aaaaaaaa'),
+          WriteOptions(metadata: {'a': 'b'}),
+        );
+        disk.remount();
+        expect((await store.head('k'))!.metadata, {'a': 'b'});
+        await store.replaceMetadata('k', metadata: const {});
+        expect(await disk.fileExists('$_store/k.meta.json'), isTrue);
+      },
+    );
+  });
 
   group(
     'restore: a bucket restored with its times moved keeps its metadata',

@@ -88,6 +88,10 @@ import 'package:meta/meta.dart';
 /// On a filesystem with no file locks the instances are not coordinated, and
 /// `onNotice` hears of it once.
 ///
+/// A write takes its lock once its bytes are in a temp file. So a write of one
+/// instance that meets a [deletePrefix] of another over its key may fail with
+/// [WriteError], and then nothing of it is stored; write again.
+///
 /// A condition (`ifAbsent`, `ifMatch`) is checked inside that commit, under
 /// the same lock, so it is exact against every isolate and process on the
 /// machine: see [ObjectInfo.etag] for what an etag is made of.
@@ -113,7 +117,8 @@ import 'package:meta/meta.dart';
 /// On Linux and Android, where links are refused (Android refuses them to
 /// apps), the handle is the path of a descriptor the backend keeps open,
 /// `/proc/<pid>/fd/<n>`: a snapshot, with no file name of the key and one
-/// descriptor per live handle, which `dispose` closes.
+/// descriptor per live handle, which `dispose` closes. The path is for this
+/// process only.
 ///
 /// A filesystem that makes no links on any other system (FAT, exFAT) gets the
 /// object's own path with `isSnapshot` false, a dispose that does nothing, and

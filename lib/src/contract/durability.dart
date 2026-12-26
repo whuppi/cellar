@@ -24,8 +24,9 @@ enum Durability {
   /// not to be there when the call returns.
   ///
   /// For example, on Apple systems this level orders each step after the one
-  /// before it on the same disk and does not put it on the media. On Linux,
-  /// Android and Windows each step is on the disk before the next.
+  /// before it on the same disk and does not put it on the media. On Linux and
+  /// Android each step is on the disk before the next, and so it is on Windows on
+  /// a volume that takes written-through changes (NTFS, ReFS).
   relaxed,
 
   /// Also survives a power cut after the call returned: a write that has
