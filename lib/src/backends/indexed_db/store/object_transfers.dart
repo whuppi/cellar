@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:math';
 
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
     show globalLockManager;
@@ -150,6 +151,25 @@ final class ObjectTransfers {
     return (replaced: replaced, before: before);
   }
 
+  /// How many parts a copy of [source] has. The row of a copy names no part
+  /// size, since this build never writes one, so its parts must have the size
+  /// that such a row means.
+  static int _partCountOfCopy(ObjectVersion source) =>
+      source.record.partSize == bodyPartSize
+      ? source.parts.length
+      : (source.record.size / bodyPartSize).ceil();
+
+  /// The part [index] of a copy of [source]: the source's own part, or its
+  /// bytes cut again when another build cut them into parts of another size.
+  static Future<PartBody> _partOfCopy(ObjectVersion source, int index) async {
+    if (source.record.partSize == bodyPartSize) {
+      return source.parts[index].owned();
+    }
+    final start = index * bodyPartSize;
+    final end = min(start + bodyPartSize, source.record.size);
+    return PartBody.of(await source.pieces(start, end), end - start);
+  }
+
   /// What `IndexedDbStore.copy` does.
   Future<void> copy(String sourceKey, String destKey) async {
     _connection.checkNotDisposed();
@@ -262,13 +282,14 @@ final class ObjectTransfers {
     try {
       await _records.precheckDest(destKey);
       final noted = await _host.noteConnection(destKey);
-      for (var i = 0; i < v.parts.length; i++) {
+      final partCount = _partCountOfCopy(v);
+      for (var i = 0; i < partCount; i++) {
         put.add(i);
         await _leases.putPart(
           destKey,
           token,
           i,
-          await _transactions.read(sourceKey, () => v.parts[i].owned()),
+          await _transactions.read(sourceKey, () => _partOfCopy(v, i)),
         );
       }
       // Every part is copied: this call's own hold goes before the commit, which
@@ -288,7 +309,7 @@ final class ObjectTransfers {
             contentType: v.record.contentType,
             metadata: v.record.metadata,
             writtenAt: v.record.writtenAt,
-            partCount: v.record.partCount,
+            partCount: partCount,
             crc32: v.record.crc32,
             noted: noted,
           );

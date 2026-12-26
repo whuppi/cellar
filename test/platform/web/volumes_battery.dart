@@ -20,7 +20,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
         indexedDbBackendSettled,
         indexedDbBackendWithSeams;
 import 'package:cellar/src/backends/indexed_db/store/volume_host.dart'
-    show volumeCopyBeforeCommit;
+    show volumeCopyBeforeCommit, volumeSizeBeforeRead;
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -1071,6 +1071,89 @@ void runVolumesBattery() {
         await engineOpens(volume.databaseName, bytes: 25);
         expect(await volumes.size('db/a'), 25);
       });
+
+      for (final form in VolumeForm.values) {
+        // What the engine keeps in a new volume at [key]: [bytes] bytes.
+        Future<void> fill(String key, int bytes) async {
+          switch (await volumes.create(key, form: form)) {
+            case VolumeIndexedDb(:final databaseName):
+              (await _engineOpens(databaseName, bytes: bytes)).close();
+            case VolumeOpfsDirectory(:final path):
+              await _writeFile(path, 'data', Uint8List(bytes));
+            case final other:
+              fail('no form of this host: $other');
+          }
+        }
+
+        // Runs [act] between the two reads of the next size.
+        void between(Future<void> Function() act) {
+          volumeSizeBeforeRead = (_) async {
+            volumeSizeBeforeRead = null;
+            await act();
+          };
+          addTearDown(() => volumeSizeBeforeRead = null);
+        }
+
+        Future<void> gone() async {
+          await volumes.delete('v');
+          await indexedDbBackendSettled(backend);
+        }
+
+        bool cannotFill() {
+          if (form != VolumeForm.directory) return false;
+          if (indexedDbBackendCanCreateWritable()) return false;
+          markTestSkipped('this browser has no createWritable');
+          return true;
+        }
+
+        test('a delete that lands while the size of a volume is read makes it '
+            'null, never 0, ${form.name}', () async {
+          if (cannotFill()) return;
+          await fill('v', 25);
+          expect(await volumes.size('v'), 25);
+          between(gone);
+          expect(await volumes.size('v'), isNull);
+          expect(volumeSizeBeforeRead, isNull);
+        }, timeout: t(10));
+
+        test('a volume made again while the size is read has the size of the '
+            'new one, ${form.name}', () async {
+          if (cannotFill()) return;
+          await fill('v', 25);
+          between(() async {
+            await gone();
+            await fill('v', 7);
+          });
+          expect(await volumes.size('v'), 7);
+          expect(volumeSizeBeforeRead, isNull);
+        }, timeout: t(10));
+      }
+
+      test(
+        'a read of a folder that fails since the volume was deleted is null, '
+        'and one that fails for a volume that stands is its error',
+        () async {
+          await volumes.create('v', form: VolumeForm.directory);
+          final files = RefusingFiles();
+          addTearDown(files.restore);
+          volumeSizeBeforeRead = (_) async {
+            files.refuseCall(1, 'InvalidStateError');
+          };
+          addTearDown(() => volumeSizeBeforeRead = null);
+          await expectLater(volumes.size('v'), throwsA(isA<ReadError>()));
+          expect(files.refused, isNotNull);
+
+          volumeSizeBeforeRead = (_) async {
+            volumeSizeBeforeRead = null;
+            await volumes.delete('v');
+            await indexedDbBackendSettled(backend);
+            files.refuseCall(1, 'InvalidStateError');
+          };
+          expect(await volumes.size('v'), isNull);
+          expect(files.refused, isNotNull);
+        },
+        timeout: t(10),
+      );
 
       test('a volume and an object may have the same key', () async {
         await backend.write('k', Uint8List(4));

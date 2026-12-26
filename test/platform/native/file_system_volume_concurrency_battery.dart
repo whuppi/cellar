@@ -1,7 +1,7 @@
 /// A volume operation that runs long (a copy, a removal) holds no lock while it
 /// runs, a copy in flight survives another instance opening, a copy that
-/// ran past a day is swept, and a source that vanishes meanwhile is a missing
-/// key.
+/// ran past a day is swept, a source that vanishes meanwhile is a missing key,
+/// and a volume deleted while its size is read has none.
 library;
 
 import 'dart:io' show FileSystemException, OSError;
@@ -311,6 +311,69 @@ void registerFileSystemVolumeConcurrencyTests() {
       expect(await _entries(disk, '/store/.cellar/staging'), isEmpty);
       expect(await a.capabilities.volumes!.keys(''), isEmpty);
     });
+  });
+
+  group('a volume that is deleted while its size is read', () {
+    for (final (moment, listed) in [
+      ('before its folder is listed', false),
+      ('after its folder is listed', true),
+    ]) {
+      // Runs [act] at that moment of the next size.
+      void at(_Disk disk, Future<void> Function() act) {
+        Future<void> hook(String path) async {
+          if (!path.split('/').last.startsWith('.v')) return;
+          disk
+            ..beforeList = null
+            ..afterList = null;
+          await act();
+        }
+
+        if (listed) {
+          disk.afterList = hook;
+        } else {
+          disk.beforeList = hook;
+        }
+      }
+
+      test('$moment has no size, never 0', () async {
+        final disk = _Disk();
+        final volumes = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+        ).capabilities.volumes!;
+        final volume = await volumes.create('k') as VolumeDirectory;
+        await disk.writeFile('${volume.path}/data', _bytes(10));
+        expect(await volumes.size('k'), 10);
+
+        var deleted = false;
+        at(disk, () async {
+          await volumes.delete('k');
+          deleted = true;
+        });
+        expect(await volumes.size('k'), isNull);
+        expect(deleted, isTrue);
+      });
+
+      test('$moment and is made again has the size of the new one', () async {
+        final disk = _Disk();
+        final volumes = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+        ).capabilities.volumes!;
+        final volume = await volumes.create('k') as VolumeDirectory;
+        await disk.writeFile('${volume.path}/data', _bytes(10));
+
+        var made = false;
+        at(disk, () async {
+          await volumes.delete('k');
+          final next = await volumes.create('k') as VolumeDirectory;
+          await disk.writeFile('${next.path}/data', _bytes(7));
+          made = true;
+        });
+        expect(await volumes.size('k'), 7);
+        expect(made, isTrue);
+      });
+    }
   });
 }
 

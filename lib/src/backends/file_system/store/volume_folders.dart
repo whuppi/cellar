@@ -307,17 +307,18 @@ final class VolumeFolders {
     });
   }
 
+  /// The bytes of the volume at [key], or null when it has none. A volume that
+  /// goes while its files are counted has no size: the key is looked up again.
   Future<int?> _volumeSize(String key) async {
     _context.checkNotDisposed();
     keys.validateKey(key);
     return _opening.reading(key, () async {
-      final incarnation = await _incarnationOf(key);
-      if (incarnation == null) return null;
-      return volumeTreeSize(
-        _context,
-        incarnation,
-        without: StorePaths.volumeMarkerOf(incarnation),
-      );
+      while (true) {
+        final incarnation = await _incarnationOf(key);
+        if (incarnation == null) return null;
+        final bytes = await volumeTreeSize(_context, incarnation);
+        if (bytes != null) return bytes;
+      }
     });
   }
 
