@@ -231,7 +231,7 @@ Every call the code makes outside the package, and the first version that has it
 
 ## World: native
 
-270 combinations, 42 exist: tested 29, covered 13.
+270 combinations, 30 exist: tested 27, covered 3.
 
 ### `make analyze`: each target, normal and with one thing changed
 
@@ -284,23 +284,23 @@ Every call the code makes outside the package, and the first version that has it
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
-| linux / x64 | 🟩 run | 🟩 run |
-| linux / arm64 | 🟦 pairs | 🟦 pairs |
-| macos / x64 | 🟩 run | 🟦 pairs |
-| macos / arm64 | 🟩 run | 🟦 pairs |
-| windows / x64 | 🟩 run | 🟦 pairs |
-| windows / arm64 | 🟩 run | 🟦 pairs |
+| linux / x64 | 🟩 run |  |
+| linux / arm64 | 🟦 pairs |  |
+| macos / x64 | 🟩 run |  |
+| macos / arm64 | 🟩 run |  |
+| windows / x64 | 🟩 run |  |
+| windows / arm64 | 🟩 run |  |
 
 ### `make verify-example`: each target, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
-| linux / x64 | 🟩 run | 🟩 run |
-| linux / arm64 | 🟦 pairs | 🟦 pairs |
-| macos / x64 | 🟩 run | 🟦 pairs |
-| macos / arm64 | 🟩 run | 🟦 pairs |
-| windows / x64 | 🟩 run | 🟦 pairs |
-| windows / arm64 | 🟩 run | 🟦 pairs |
+| linux / x64 | 🟩 run |  |
+| linux / arm64 | 🟦 pairs |  |
+| macos / x64 | 🟩 run |  |
+| macos / arm64 | 🟩 run |  |
+| windows / x64 | 🟩 run |  |
+| windows / arm64 | 🟩 run |  |
 
 ### Rows that run
 
@@ -322,11 +322,9 @@ Every call the code makes outside the package, and the first version that has it
 | int: CLI example (ubuntu-x64) | `make test-example SLOWDOWN=6` |
 | int: CLI example (macos-arm64) [portability] | `make test-example SLOWDOWN=6` |
 | int: CLI example (windows-x64) [portability] | `make test-example SLOWDOWN=6` |
-| int: CLI example Dart floor (ubuntu-x64) | `make test-example SDK=floor SLOWDOWN=6` |
 | verify: Compile exe (ubuntu-x64) | `make verify-example SLOWDOWN=6` |
 | verify: Compile exe (macos-arm64) [portability] | `make verify-example SLOWDOWN=6` |
 | verify: Compile exe (windows-x64) [portability] | `make verify-example SLOWDOWN=6` |
-| verify: Compile exe Dart floor (ubuntu-x64) | `make verify-example SDK=floor SLOWDOWN=6` |
 | pkg: Unit (macos-x64) [sample] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit Dart floor (macos-x64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
 | pkg: Unit (windows-arm64) [sample] | `make test-unit SLOWDOWN=6` |
@@ -352,12 +350,13 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | Where | Why |
 |---|---|
 | `check=test-example\|verify-example, system=android\|ios` | the example is a command-line program, and a phone installs none |
+| `check=test-example\|verify-example, sdk=floor` | the example uses cellar_ciphers, which needs Dart 3.13.3, a newer Dart than cellar's own lower bound |
 | `cpu=arm32, system=linux\|macos\|windows\|ios` | Flutter builds for 32-bit arm on Android only |
 | `cpu=x64, system=ios` | an iPhone or an iPad is arm64 |
 | `check=test-unit, system=android\|ios` | a phone has no Dart VM command line; its cells are test-device's |
 
 <details>
-<summary>All 42 cells of native</summary>
+<summary>All 30 cells of native</summary>
 
 | Cell | CellVerdict | From |
 |---|---|---|
@@ -380,29 +379,17 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | `native/test-unit/windows/arm64/floor` | 🟩 run | argued, sampled by pkg: Unit Dart floor (windows-arm64) [sample] |
 | `native/test-downgrade/linux/x64/pinned` | 🟩 run | pkg: Downgrade law (ubuntu-x64) |
 | `native/test-example/linux/x64/pinned` | 🟩 run | int: CLI example (ubuntu-x64) |
-| `native/test-example/linux/x64/floor` | 🟩 run | int: CLI example Dart floor (ubuntu-x64) |
 | `native/test-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/macos/x64/pinned` | 🟩 run | argued, sampled by int: CLI example (macos-x64) [sample] |
-| `native/test-example/macos/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/macos/arm64/pinned` | 🟩 run | int: CLI example (macos-arm64) [portability] |
-| `native/test-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/windows/x64/pinned` | 🟩 run | int: CLI example (windows-x64) [portability] |
-| `native/test-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/test-example/windows/arm64/pinned` | 🟩 run | argued, sampled by int: CLI example (windows-arm64) [sample] |
-| `native/test-example/windows/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/linux/x64/pinned` | 🟩 run | verify: Compile exe (ubuntu-x64) |
-| `native/verify-example/linux/x64/floor` | 🟩 run | verify: Compile exe Dart floor (ubuntu-x64) |
 | `native/verify-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/macos/x64/pinned` | 🟩 run | argued, sampled by verify: Compile exe (macos-x64) [sample] |
-| `native/verify-example/macos/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Compile exe (macos-arm64) [portability] |
-| `native/verify-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Compile exe (windows-x64) [portability] |
-| `native/verify-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 | `native/verify-example/windows/arm64/pinned` | 🟩 run | argued, sampled by verify: Compile exe (windows-arm64) [sample] |
-| `native/verify-example/windows/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
 
 </details>
 

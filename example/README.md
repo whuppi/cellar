@@ -11,10 +11,19 @@ The same tour runs in a Flutter app on a phone: see `example_flutter/README.md`.
 
 ## Run
 
+The tour uses `cellar_ciphers`, which cellar does not depend on, so it runs from
+a small package of its own, `test/example`. `cellar_ciphers` needs Dart 3.13.3
+or newer (Flutter 3.47.3).
+
 ```bash
-# from the package root
-fvm dart run example/main.dart
+cd test/example
+fvm dart run bin/tour.dart
 ```
+
+In an app of your own, add both packages with `dart pub add cellar
+cellar_ciphers`, copy `main.dart` into `bin/` and run it. `dart build cli` makes
+a program of it. `dart compile exe` leaves out the native library of the cipher,
+and the program stops when it opens an encrypted bucket.
 
 ## Tests
 
@@ -23,12 +32,11 @@ fvm dart run example/main.dart
 make test-example
 
 # or directly
-fvm dart test test/runners/example_runner_test.dart
+cd test/example && fvm dart test
 ```
 
 The test runs this exact showcase and pins every output line, so every
-claim in the tour is proven on every run. It also runs as part of
-`make test-unit`, since it is a `*_test.dart` entry point.
+claim in the tour is proven on every run.
 
 ## What's inside
 

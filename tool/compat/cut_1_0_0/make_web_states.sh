@@ -26,7 +26,7 @@ cat > "$app/pubspec.yaml" <<'YAML'
 name: cut_1_0_0
 publish_to: none
 environment:
-  sdk: ">=3.13.3 <4.0.0"
+  sdk: ">=3.13.0 <4.0.0"
 dependencies:
   cellar: 1.0.0
   web: ^1.1.0

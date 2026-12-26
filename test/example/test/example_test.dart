@@ -6,9 +6,9 @@
 
 import 'package:test/test.dart';
 
-import '../../example/main.dart';
+import '../../../example/main.dart';
 
-void registerExampleTests() {
+void main() {
   late List<String> output;
   late Map<String, String> lines;
 

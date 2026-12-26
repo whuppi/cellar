@@ -257,7 +257,7 @@ interface, and its guard refuses a change of one.
    which runs on both worlds automatically.
 4. If the capability is user-visible, it earns a section in
    `example/main.dart` and its pinned lines in
-   `test/example/example_battery.dart`; the gate is `make check`.
+   `test/example/test/example_test.dart`; the gate is `make check`.
 
 ## S5 — Add an OS quirk
 

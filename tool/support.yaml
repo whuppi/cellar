@@ -139,7 +139,7 @@ checks:
   test-unit:      { group: pkg, title: Unit, world: native, timeout_minutes: 20, inner_limit_seconds: 60, hung: test-hung }
   test-downgrade: { group: pkg, title: Downgrade law, world: native, at: { system: linux, cpu: x64, sdk: pinned }, capabilities: { chrome: true }, timeout_minutes: 20 }
   test-example:   { group: int, title: CLI example, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung }
-  verify-example: { group: verify, title: Compile exe, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it compiles a release executable; the Checks run runs it" }
+  verify-example: { group: verify, title: Compile exe, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it builds a release program; the Checks run runs it" }
   test-web:       { group: pkg, title: Web, world: web, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung }
   test-device:    { group: pkg, title: Phone, world: phones, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator" }
 
@@ -160,6 +160,7 @@ worlds:
           floor:  { title: Dart floor, capabilities: { fvm-floor: true } }
     never:
       - { at: { check: [test-example, verify-example], system: [android, ios] }, why: "the example is a command-line program, and a phone installs none" }
+      - { at: { check: [test-example, verify-example], sdk: floor }, why: "the example uses cellar_ciphers, which needs Dart 3.13.3, a newer Dart than cellar's own lower bound" }
       - { at: { cpu: arm32, system: [linux, macos, windows, ios] }, why: "Flutter builds for 32-bit arm on Android only" }
       - { at: { cpu: x64, system: ios }, why: "an iPhone or an iPad is arm64" }
       - { at: { check: [test-unit], system: [android, ios] }, why: "a phone has no Dart VM command line; its cells are test-device's" }
@@ -366,11 +367,9 @@ rows:
   - { cell: native/test-example/linux/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: native/test-example/macos/arm64/pinned, runner: macos-15 }
   - { cell: native/test-example/windows/x64/pinned, runner: windows-2025-vs2026, timeout_minutes: 20 }
-  - { cell: native/test-example/linux/x64/floor,    runner: ubuntu-24.04 }
   - { cell: native/verify-example/linux/x64/pinned, runner: ubuntu-24.04 }
   - { cell: native/verify-example/macos/arm64/pinned, runner: macos-15 }
   - { cell: native/verify-example/windows/x64/pinned, runner: windows-2025-vs2026, timeout_minutes: 20 }
-  - { cell: native/verify-example/linux/x64/floor,  runner: ubuntu-24.04 }
   - { cell: phones/test-device/linux/android/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: phones/test-device/macos/iphone/arm64/pinned,  runner: macos-15 }
   - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel, timeout_minutes: 65 }

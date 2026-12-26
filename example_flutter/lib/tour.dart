@@ -16,10 +16,10 @@
 //   backend    a hand-built backend stack
 //   errors     typed errors
 //
-// `test/example/example_battery.dart` runs this exact showcase and pins
+// `test/example/test/example_test.dart` runs this exact showcase and pins
 // every line, so each one is proven, not aspirational.
 //
-// Run with: dart run example/main.dart
+// To run it, see example/README.md: it needs `cellar_ciphers` beside `cellar`.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
