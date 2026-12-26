@@ -38,7 +38,7 @@ WriteOptions	final
 BucketConfig	final
 Lifecycle	final
 CellarEncryption	final
-LegacyEncryption	final
+EncryptorFormat	final
 StorageRoots	final
 EncryptedBackend	final
 ObjectSeal	final

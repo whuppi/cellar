@@ -435,7 +435,7 @@ void runChunkRungBattery() {
       final encrypted = encryptedOver(
         upgrade,
         encryption: testEncryption(
-          legacy: testLegacy(
+          encryptorFormat: testEncryptorFormat(
             encryptor: const TestObjectEncryptorV2(),
             key: testEncryptionKey,
           ),

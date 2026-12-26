@@ -1,5 +1,5 @@
 /// Encryption for tests: the settings of a cellar, the layer over a store, and
-/// objects of the older format as the release before this one stored them.
+/// objects of the encryptor format as cellar 1.0.0 stored them.
 library;
 
 import 'dart:typed_data';
@@ -41,12 +41,12 @@ CellarEncryption testEncryption({
   CipherSuite? suite,
   WrappingKeys? wrappingKeys,
   int chunkSize = 4096,
-  LegacyEncryption? legacy,
+  EncryptorFormat? encryptorFormat,
 }) => CellarEncryption(
   suite: suite ?? testAes256Gcm,
   wrappingKeys: wrappingKeys ?? WrappingKeys.single(testWrappingKey),
   chunkSize: chunkSize,
-  legacy: legacy,
+  encryptorFormat: encryptorFormat,
 );
 
 /// The encryption layer over [inner], as the bucket [bucket]: in a cellar the
@@ -66,29 +66,29 @@ EncryptedBackend encryptedOver(
   plaintextStore: plaintextStore,
 );
 
-/// The reader of the older format: [encryptor] (a [FakeEncryptor] unless told)
+/// The encryptor format of a test: [encryptor] (a [FakeEncryptor] unless told)
 /// under the encryption key [key].
-LegacyEncryption testLegacy({
+EncryptorFormat testEncryptorFormat({
   ObjectEncryptor? encryptor,
-  Object key = 'legacy',
-}) => LegacyEncryption(
+  Object key = 'encryptorFormat',
+}) => EncryptorFormat(
   encryptor: encryptor ?? FakeEncryptor(streamChunkSize: 64),
   keyResolver: FixedKeyResolver(key),
 );
 
-/// Stores [plain] at [key] of [store] as the older release stored an encrypted
-/// object: the ciphertext of [legacy] and the bare names. Plant it before the
-/// layer opens the store: only a store that held it first is born at the older
-/// format, where the bare names count.
-Future<void> plantLegacy(
+/// Stores [plain] at [key] of [store] as cellar 1.0.0 stored an encrypted
+/// object: the ciphertext of [encryptorFormat] and the bare names. Plant it
+/// before the layer opens the store: only a store that held it first is born at
+/// format 1, where the bare names count.
+Future<void> plantEncryptorFormat(
   StorageBackend store,
   String key,
   Uint8List plain, {
-  LegacyEncryption? legacy,
+  EncryptorFormat? encryptorFormat,
   Map<String, String> metadata = const {},
   String? contentType,
 }) async {
-  final reader = legacy ?? testLegacy();
+  final reader = encryptorFormat ?? testEncryptorFormat();
   final encryptionKey = await reader.keyResolver.resolveKey(key);
   await store.write(
     key,

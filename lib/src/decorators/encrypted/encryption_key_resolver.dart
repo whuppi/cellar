@@ -1,5 +1,5 @@
 /// Gives the encryption keys of objects that an earlier release of your app
-/// encrypted: the key resolver of a `LegacyEncryption`.
+/// encrypted: the key resolver of an `EncryptorFormat`.
 ///
 /// cellar asks it when it reads such an object, with the whole storage key (for
 /// example "user/u1/photos/sunset"). An object that cellar encrypts now has its

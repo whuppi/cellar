@@ -1077,10 +1077,10 @@ Future<InMemoryBackend> _sealedBy(CellarEncryption encryption) async {
 }
 
 /// A store that holds `k` as the release before the format encrypted it, for
-/// the reader [testLegacy].
+/// the reader [testEncryptorFormat].
 Future<InMemoryBackend> _writtenBefore() async {
   final store = InMemoryBackend();
-  await plantLegacy(store, 'k', _b('abc'));
+  await plantEncryptorFormat(store, 'k', _b('abc'));
   return store;
 }
 
@@ -1178,11 +1178,11 @@ void _registerEncryptionAsks() {
   });
 
   _ask(
-    'ask: CellarEncryption.legacy',
-    <Object?>[null, testLegacy()],
+    'ask: CellarEncryption.encryptorFormat',
+    <Object?>[null, testEncryptorFormat()],
     (value) async => _readsWith(
       await _writtenBefore(),
-      testEncryption(legacy: value as LegacyEncryption?),
+      testEncryption(encryptorFormat: value as EncryptorFormat?),
     ),
   );
 
@@ -1220,39 +1220,39 @@ void _registerEncryptionAsks() {
   );
 
   _ask(
-    'ask: CellarEncryption.withKey.legacy',
-    <Object?>[null, testLegacy()],
+    'ask: CellarEncryption.withKey.encryptorFormat',
+    <Object?>[null, testEncryptorFormat()],
     (value) async => _readsWith(
       await _writtenBefore(),
       CellarEncryption.withKey(
         testAes256Gcm,
         _testKeyBytes,
-        legacy: value as LegacyEncryption?,
+        encryptorFormat: value as EncryptorFormat?,
       ),
     ),
   );
 
   _ask(
-    'ask: LegacyEncryption.encryptor',
+    'ask: EncryptorFormat.encryptor',
     <Object?>[FakeEncryptor(), const TestObjectEncryptorV2()],
     (value) async => _readsWith(
       await _writtenBefore(),
       testEncryption(
-        legacy: LegacyEncryption(
+        encryptorFormat: EncryptorFormat(
           encryptor: value! as ObjectEncryptor,
-          keyResolver: const FixedKeyResolver('legacy'),
+          keyResolver: const FixedKeyResolver('encryptorFormat'),
         ),
       ),
     ),
   );
 
   _ask(
-    'ask: LegacyEncryption.keyResolver',
-    <Object?>[const FixedKeyResolver('legacy'), const _NoOldKey()],
+    'ask: EncryptorFormat.keyResolver',
+    <Object?>[const FixedKeyResolver('encryptorFormat'), const _NoOldKey()],
     (value) async => _readsWith(
       await _writtenBefore(),
       testEncryption(
-        legacy: LegacyEncryption(
+        encryptorFormat: EncryptorFormat(
           encryptor: FakeEncryptor(),
           keyResolver: value! as EncryptionKeyResolver,
         ),
@@ -1329,7 +1329,7 @@ void _registerEncryptionAsks() {
   );
 }
 
-/// A key resolver of the older format that has no key.
+/// A key resolver of the encryptor format that has no key.
 final class _NoOldKey implements EncryptionKeyResolver {
   const _NoOldKey();
 

@@ -71,8 +71,10 @@ final class _MarkWrites extends ForwardingBackend {
 
 /// The layer over [inner], which also reads the objects of 1.0.0: a store born
 /// at 1 may hold them.
-EncryptedBackend _layer(StorageBackend inner) =>
-    encryptedOver(inner, encryption: testEncryption(legacy: testLegacy()));
+EncryptedBackend _layer(StorageBackend inner) => encryptedOver(
+  inner,
+  encryption: testEncryption(encryptorFormat: testEncryptorFormat()),
+);
 
 /// A clear of the whole store, as `Cellar.clearBucket` makes it on [shape].
 Future<void> _clearAll(EncryptedBackend layer, String shape) =>

@@ -19,7 +19,7 @@ final class _ShortRange implements Exception {
 }
 
 /// Reads and lists objects in plaintext: a sealed one through [SealedObjects],
-/// one of the older format through the reader the application kept, a plain
+/// one of the encryptor format through the application's encryptor, a plain
 /// one as it is where the bucket's mode allows it.
 ///
 /// Cellar's own records are read as they are stored, in every mode: they are
@@ -28,14 +28,16 @@ final class EncryptedReads {
   /// Made once by the backend, after the parts it works with.
   EncryptedReads({
     required this._sealed,
-    required this._oldReader,
+    required this._encryptorFormat,
     required this._opening,
     required this._seen,
     required this.checkNotDisposed,
     required this._inner,
-  }) : _oldStreams = _oldReader == null ? null : StreamCipher(_oldReader);
+  }) : _oldStreams = _encryptorFormat == null
+           ? null
+           : StreamCipher(_encryptorFormat);
   final SealedObjects _sealed;
-  final LegacyEncryption? _oldReader;
+  final EncryptorFormat? _encryptorFormat;
   final StreamCipher? _oldStreams;
   final EncryptedOpening _opening;
   final SeenInfo _seen;
@@ -100,7 +102,7 @@ final class EncryptedReads {
   /// Throws when any other record says encrypted over such bytes.
   bool _isPlain(ObjectInfo judged, Uint8List first) {
     if (!_seen.isOldEncrypted(judged)) return true;
-    final reader = _oldReader;
+    final reader = _encryptorFormat;
     if (reader == null || reader.encryptor.isEncrypted(first)) return false;
     if (_seen.claims(judged)) return true;
     throw CorruptedObjectError(
@@ -113,15 +115,15 @@ final class EncryptedReads {
   void _refusePlain(ObjectInfo info) =>
       _seen.refuseUnreadable(_seen.asPlain(info));
 
-  /// The plaintext of [raw], the whole body of [info], an object of the older
-  /// format.
+  /// The plaintext of [raw], the whole body of [info], an object of the
+  /// encryptor format.
   Future<Uint8List> _decryptWhole(
     String key,
     ObjectInfo info,
     Uint8List raw,
   ) async {
-    final encryptor = _oldReader!.encryptor;
-    final encKey = await _oldReader.keyResolver.resolveKey(key);
+    final encryptor = _encryptorFormat!.encryptor;
+    final encKey = await _encryptorFormat.keyResolver.resolveKey(key);
     if (encKey == null) throw EncryptionKeyMissingError(key);
     if (raw.length < encryptor.headerSize) {
       throw CorruptedObjectError(key, cause: cutToHeader);
@@ -143,7 +145,7 @@ final class EncryptedReads {
     return plaintext;
   }
 
-  /// [body] of [info], an object of the older format, decrypted.
+  /// [body] of [info], an object of the encryptor format, decrypted.
   Stream<List<int>> _oldStream(
     String key,
     ObjectInfo info,
@@ -156,7 +158,7 @@ final class EncryptedReads {
   );
 
   Uint8List _headerOf(Uint8List first) =>
-      Uint8List.sublistView(first, 0, _oldReader!.encryptor.headerSize);
+      Uint8List.sublistView(first, 0, _encryptorFormat!.encryptor.headerSize);
 
   CorruptedObjectError _otherLength(String key, int size, int read) =>
       CorruptedObjectError(
@@ -198,7 +200,7 @@ final class EncryptedReads {
       try {
         // The first bytes are held until the record is known to be theirs, so
         // nothing reaches the listener that a restart would take back.
-        final wanted = _oldReader?.encryptor.headerSize ?? 1;
+        final wanted = _encryptorFormat?.encryptor.headerSize ?? 1;
         final held = BytesBuilder(copy: false);
         while (held.length < wanted && await pieces.moveNext()) {
           held.add(pieces.current);
@@ -326,8 +328,8 @@ final class EncryptedReads {
 
     if (!_seen.isOldEncrypted(info)) return plainRange();
 
-    final encryptor = _oldReader!.encryptor;
-    final encKey = await _oldReader.keyResolver.resolveKey(key);
+    final encryptor = _encryptorFormat!.encryptor;
+    final encKey = await _encryptorFormat.keyResolver.resolveKey(key);
     if (encKey == null) throw EncryptionKeyMissingError(key);
     final header = await _inner.readRange(
       key,
@@ -403,7 +405,7 @@ final class EncryptedReads {
     if (_seen.isSealed(info)) return _sealed.askForKey(info);
     _seen.refuseUnreadable(info);
     if (!_seen.isOldEncrypted(info)) return;
-    if (await _oldReader!.keyResolver.resolveKey(info.key) == null) {
+    if (await _encryptorFormat!.keyResolver.resolveKey(info.key) == null) {
       throw EncryptionKeyMissingError(info.key);
     }
   }
@@ -480,10 +482,11 @@ final class EncryptedReads {
   }
 
   /// [entry] with its information, as a listing gives it. The entry describes
-  /// the version its information describes: the plaintext size of an old object
-  /// whose metadata names none comes from a header read pinned to the listed
-  /// etag ([SeenInfo.seenInfoOf]). When the key holds another version by then,
-  /// the whole entry is rebuilt from [head], and dropped when the key is gone.
+  /// the version its information describes: the plaintext size of an object of
+  /// the encryptor format whose metadata names none comes from a header read
+  /// pinned to the listed etag ([SeenInfo.seenInfoOf]). When the key holds
+  /// another version by then, the whole entry is rebuilt from [head], and
+  /// dropped when the key is gone.
   /// An object that [head] refuses is listed with a null info.
   Future<ObjectEntry?> _listedEntry(ObjectEntry entry) async {
     final listed = entry.info;

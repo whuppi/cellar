@@ -33,7 +33,7 @@ final class EncryptionHeader {
 }
 
 /// Reads objects that an earlier release of your app encrypted: the encryptor of
-/// a `LegacyEncryption`.
+/// an `EncryptorFormat`.
 ///
 /// Do not write a new one. cellar has its own format for the objects it
 /// encrypts, in the cipher of a `CipherSuite`, and it never calls [encryptStream],

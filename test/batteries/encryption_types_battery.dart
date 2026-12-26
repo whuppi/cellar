@@ -126,9 +126,9 @@ void runEncryptionTypesBattery() {
       expect(
         const UnsupportedEncryptionError(
           'a/b',
-          reason: UnsupportedEncryptionReason.legacyNotGiven,
+          reason: UnsupportedEncryptionReason.encryptorNotGiven,
         ).toString(),
-        'UnsupportedEncryptionError(a/b, legacyNotGiven)',
+        'UnsupportedEncryptionError(a/b, encryptorNotGiven)',
       );
     });
   });

@@ -37,7 +37,7 @@ EncryptedBackend _over(StorageBackend store) => encryptedOver(
   store,
   bucket: 'main',
   encryption: testEncryption(
-    legacy: testLegacy(encryptor: _encryptor, key: 'key'),
+    encryptorFormat: testEncryptorFormat(encryptor: _encryptor, key: 'key'),
   ),
 );
 
@@ -555,7 +555,10 @@ void registerRecordOfBodyTests() {
           {'main': reads},
           defaultBucket: 'main',
           encryption: testEncryption(
-            legacy: testLegacy(encryptor: _encryptor, key: 'key'),
+            encryptorFormat: testEncryptorFormat(
+              encryptor: _encryptor,
+              key: 'key',
+            ),
           ),
           encryptionModes: const {'main': EncryptionMode.byDefault},
           lifecycles: {
@@ -611,7 +614,10 @@ void registerRecordOfBodyTests() {
         {'main': reads},
         defaultBucket: 'main',
         encryption: testEncryption(
-          legacy: testLegacy(encryptor: _encryptor, key: 'key'),
+          encryptorFormat: testEncryptorFormat(
+            encryptor: _encryptor,
+            key: 'key',
+          ),
         ),
         encryptionModes: const {'main': EncryptionMode.byDefault},
         lifecycles: {

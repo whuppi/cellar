@@ -18,7 +18,7 @@ final class CellarEncryption {
     required this.wrappingKeys,
     List<CipherSuite> alsoReads = const [],
     this.chunkSize = 65536,
-    this.legacy,
+    this.encryptorFormat,
   }) : alsoReads = List.unmodifiable(alsoReads),
        chunkExponent = _exponentOf(chunkSize) {
     final ids = <int>{};
@@ -41,13 +41,13 @@ final class CellarEncryption {
     CipherSuite suite,
     Uint8List wrappingKeyBytes, {
     String wrappingKeyId = 'default',
-    LegacyEncryption? legacy,
+    EncryptorFormat? encryptorFormat,
   }) => CellarEncryption(
     suite: suite,
     wrappingKeys: WrappingKeys.single(
       WrappingKey(wrappingKeyId, wrappingKeyBytes),
     ),
-    legacy: legacy,
+    encryptorFormat: encryptorFormat,
   );
 
   /// The suite new objects and grants are sealed in.
@@ -62,9 +62,14 @@ final class CellarEncryption {
   /// The plaintext bytes in one chunk of a new object.
   final int chunkSize;
 
-  /// The reader of objects that the release before this format encrypted, or
-  /// null.
-  final LegacyEncryption? legacy;
+  /// Reads the objects that the application's own encryptor wrote; while it is
+  /// given, a person who can change the store can put such an object at any key,
+  /// and a read hands out whatever that encryptor accepts, in a `required`
+  /// bucket too.
+  ///
+  /// Take it away when no such object is left. Without it, a read of one throws
+  /// `UnsupportedEncryptionError`.
+  final EncryptorFormat? encryptorFormat;
 
   /// The exponent of [chunkSize].
   @internal
@@ -86,14 +91,16 @@ final class CellarEncryption {
   }
 }
 
-/// The two classes an application encrypted with before this format, kept to
-/// read what they wrote.
-final class LegacyEncryption {
-  /// Reads old objects with [encryptor] under the keys of [keyResolver].
+/// The encryptor format: the bytes an application's [ObjectEncryptor] wrote.
+///
+/// It holds the two classes the application encrypted with. cellar reads the
+/// format with them and never writes it.
+final class EncryptorFormat {
+  /// Reads objects with [encryptor] under the keys of [keyResolver].
   ///
   /// Throws [ArgumentError] for an encryptor whose `headerSize` or
   /// `chunkMacSize` is not above 0.
-  LegacyEncryption({required this.encryptor, required this.keyResolver}) {
+  EncryptorFormat({required this.encryptor, required this.keyResolver}) {
     for (final (name, size) in [
       ('headerSize', encryptor.headerSize),
       ('chunkMacSize', encryptor.chunkMacSize),
@@ -104,9 +111,9 @@ final class LegacyEncryption {
     }
   }
 
-  /// The application's old encryptor; only its decrypting members are called.
+  /// The application's encryptor; only its decrypting members are called.
   final ObjectEncryptor encryptor;
 
-  /// The application's old key resolver.
+  /// The application's key resolver.
   final EncryptionKeyResolver keyResolver;
 }

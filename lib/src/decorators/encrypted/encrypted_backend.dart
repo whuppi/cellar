@@ -143,13 +143,13 @@ final class EncryptedBackend
   late final SeenInfo _seen = SeenInfo(
     inner: _inner,
     sealed: _sealed,
-    oldReader: _encryption.legacy,
+    encryptorFormat: _encryption.encryptorFormat,
     mode: _mode,
     storeBorn: () => _opening.storeBorn,
   );
   late final EncryptedReads _reads = EncryptedReads(
     sealed: _sealed,
-    oldReader: _encryption.legacy,
+    encryptorFormat: _encryption.encryptorFormat,
     opening: _opening,
     seen: _seen,
     checkNotDisposed: checkNotDisposed,

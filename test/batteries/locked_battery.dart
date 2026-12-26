@@ -71,8 +71,8 @@ void registerLockedTests() {
       return cellar;
     }
 
-    final legacy = testLegacy();
-    final encryption = testEncryption(legacy: legacy);
+    final encryptorFormat = testEncryptorFormat();
+    final encryption = testEncryption(encryptorFormat: encryptorFormat);
 
     /// `secret` stored encrypted and `open` stored plain, by a cellar with
     /// encryption.
@@ -186,11 +186,11 @@ void registerLockedTests() {
 
     test('an object 1.0.0 encrypted, known by its bare name, is refused, and '
         'keeps being one after a metadata change', () async {
-      await plantLegacy(
+      await plantEncryptorFormat(
         raw(),
         'old',
         _secret,
-        legacy: legacy,
+        encryptorFormat: encryptorFormat,
         metadata: {'m': '1'},
       );
       // The open with encryption writes the mark, with the birth 1.

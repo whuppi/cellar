@@ -65,7 +65,7 @@ void runTransferredObjects(
     EncryptedBackend over(StorageBackend inner) => encryptedOver(
       inner,
       encryption: testEncryption(
-        legacy: testLegacy(encryptor: encryptor, key: 'key'),
+        encryptorFormat: testEncryptorFormat(encryptor: encryptor, key: 'key'),
       ),
     );
 

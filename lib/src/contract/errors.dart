@@ -99,7 +99,7 @@ final class CorruptedMetadataError extends StorageError {
 }
 
 /// A chunk of an encrypted object does not open: it was changed, moved or
-/// damaged. For an object that the application's old encryptor reads, it can also
+/// damaged. For an object that the application's own encryptor wrote, it can also
 /// mean another encryption key.
 final class ChunkVerificationError extends StorageError {
   /// [key] is the object; [chunkIndex] the chunk that failed its MAC.
@@ -177,9 +177,9 @@ enum UnsupportedEncryptionReason {
   /// read.
   laterFormat,
 
-  /// cellar 1.0.0 encrypted the object and the cellar was given no reader for
-  /// it.
-  legacyNotGiven,
+  /// The application's own encryptor wrote the object, and the cellar was given
+  /// no `EncryptorFormat` to read it with.
+  encryptorNotGiven,
 }
 
 /// A plain object stands where the bucket holds only encrypted ones.

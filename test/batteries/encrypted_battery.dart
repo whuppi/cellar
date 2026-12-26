@@ -44,7 +44,7 @@ EncryptedBackend _reading(
   inner,
   bucket: bucket,
   encryption: testEncryption(
-    legacy: LegacyEncryption(
+    encryptorFormat: EncryptorFormat(
       encryptor: encryptor ?? FakeEncryptor(),
       keyResolver: keyResolver,
     ),

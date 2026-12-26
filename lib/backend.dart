@@ -113,7 +113,7 @@ export 'src/decorators/encrypted/encryption_key_resolver.dart'
 
 // Decorators — wrap any backend.
 export 'src/decorators/encrypted/cellar_encryption.dart'
-    show CellarEncryption, LegacyEncryption;
+    show CellarEncryption, EncryptorFormat;
 export 'src/decorators/encrypted/encrypted_backend.dart' show EncryptedBackend;
 export 'src/encryption/cipher_suite.dart'
     show CipherSuite, SealAuthenticationError, SuiteKey;

@@ -17,7 +17,7 @@ Future<void> main(List<String> args) async {
     buckets: const {'main': BucketConfig()},
     defaultBucket: 'main',
     encryption: testEncryption(
-      legacy: testLegacy(encryptor: const TestObjectEncryptorV2(), key: 'key'),
+      encryptorFormat: testEncryptorFormat(encryptor: const TestObjectEncryptorV2(), key: 'key'),
     ),
   );
   await cellar.open();

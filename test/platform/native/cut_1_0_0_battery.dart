@@ -33,7 +33,7 @@ const _states = {
 
 /// This build's layer, which reads what 1.0.0 encrypted with these keys.
 final _encryption = testEncryption(
-  legacy: LegacyEncryption(
+  encryptorFormat: EncryptorFormat(
     encryptor: const TestObjectEncryptorV2(),
     keyResolver: const _KeyPerName(),
   ),
@@ -276,7 +276,7 @@ void registerCut100Tests() {
             },
             defaultBucket: 'main',
             encryption: testEncryption(
-              legacy: testLegacy(
+              encryptorFormat: testEncryptorFormat(
                 encryptor: const TestObjectEncryptorV2(),
                 key: 'key',
               ),

@@ -454,7 +454,7 @@ void registerOldStatesTests() {
     final backend = encryptedOver(
       inner,
       encryption: testEncryption(
-        legacy: testLegacy(
+        encryptorFormat: testEncryptorFormat(
           encryptor: const TestObjectEncryptorV2(),
           key: testEncryptionKey,
         ),

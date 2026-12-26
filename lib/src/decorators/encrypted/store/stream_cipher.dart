@@ -7,13 +7,13 @@ import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart'
     show checkChunkSize, cutToHeader;
 
-/// Decrypts, as streams, the bodies the older format encrypted.
+/// Decrypts, as streams, the bodies of the encryptor format.
 final class StreamCipher {
-  /// Reads with the encryptor and the key resolver the application kept.
-  StreamCipher(this._oldReader);
-  final LegacyEncryption _oldReader;
+  /// Reads with the application's encryptor and key resolver.
+  StreamCipher(this._encryptorFormat);
+  final EncryptorFormat _encryptorFormat;
 
-  ObjectEncryptor get _encryptor => _oldReader.encryptor;
+  ObjectEncryptor get _encryptor => _encryptorFormat.encryptor;
 
   /// Decrypts the inner object's [source], which is read once.
   ///
@@ -65,7 +65,7 @@ final class StreamCipher {
         return;
       }
 
-      final encKey = await _oldReader.keyResolver.resolveKey(key);
+      final encKey = await _encryptorFormat.keyResolver.resolveKey(key);
       if (encKey == null) throw EncryptionKeyMissingError(key);
       final header = _encryptor.parseHeader(
         Uint8List.sublistView(buffer, 0, headerSize),

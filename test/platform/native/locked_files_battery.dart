@@ -38,7 +38,10 @@ void registerLockedFilesTests() {
         defaultBucket: 'main',
         encryption: encrypted
             ? testEncryption(
-                legacy: testLegacy(encryptor: FakeEncryptor(), key: 'key'),
+                encryptorFormat: testEncryptorFormat(
+                  encryptor: FakeEncryptor(),
+                  key: 'key',
+                ),
               )
             : null,
         onNotice: notices.add,

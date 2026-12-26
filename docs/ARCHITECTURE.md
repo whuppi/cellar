@@ -221,9 +221,9 @@ Each names the test, or says that none exists.
    size from the stored length and the chunk size in the record, with no byte
    read and no key. The cipher is tested when the layer opens, and one that
    fails throws `StateError` before any object is read or written. An object
-   that 1.0.0 encrypted is read through the application's old
+   of the encryptor format is read through the application's own
    `ObjectEncryptor` and `EncryptionKeyResolver`, given as
-   `CellarEncryption.legacy`; the layer never writes a body in that format.
+   `CellarEncryption.encryptorFormat`; the layer never writes a body in that format.
    A write, a copy (also onto its own key) and a move of such an object seal
    it; a metadata change writes its record alone and leaves it in its format. Held by
    `test/batteries/seal_format_battery.dart`,
@@ -2489,6 +2489,7 @@ version (`indexedDbSchemaVersion`).
 | Word | Meaning |
 |---|---|
 | sealed object | a **body** in the inner backend and one metadata entry of that object, the **seal entry**. An object is sealed exactly when its record has the name `cellar.enc.seal` |
+| encryptor format | the bytes an application's `ObjectEncryptor` wrote. cellar 1.0.0 stored every encrypted object so. cellar reads it and never writes it |
 | suite | one AEAD with a 256-bit key and a 16-byte tag, a `CipherSuite` |
 | data key `D` | exactly 32 random bytes drawn by cellar for one write of one object |
 | wrapping key `W` | 32 uniformly random bytes that the application supplies, by id: never a password or a hash of one, and used for nothing but cellar's grants |
@@ -2676,7 +2677,7 @@ The checks run in this order. Inside a row the parts are judged in the order wri
 | # | Check | Refusal |
 |---|---|---|
 | 0 | A name that begins `cellar.enc.` and is neither `cellar.enc.seal` nor a hint (the name `cellar.enc.hint`, with no final dot, is not a hint). This holds for every record, sealed or not | `UnsupportedEncryptionError`, `laterFormat` |
-| 1 | The bucket's mode is `required`, and the record has no `cellar.enc.seal` name and is not an object cellar 1.0.0 encrypted. Hint names do not count | `PlainObjectError` |
+| 1 | The bucket's mode is `required`, and the record has no `cellar.enc.seal` name and is not an encryptor-format object. Hint names do not count | `PlainObjectError` |
 | 2 | The entry's first field is a whole number above 1 | `UnsupportedEncryptionError`, `laterFormat` |
 | 3 | The entry does not match its pattern, or a field's base64url text is not canonical | `CorruptedObjectError` |
 | 4 | The header: the mark differs (`InvalidHeaderError`); then the version is not 1 or a flag bit is set (`laterFormat`, `found` the version); then the suite is 0 or 4 to 127, or one the cellar was not given (`suiteNotGiven`, `found` the number); then `e` is outside 12 to 24 (`InvalidHeaderError`) | as stated |
@@ -2749,7 +2750,7 @@ So the body of an object written in one run is STREAM's output for that segmente
 
 **Visible** to anyone who can read the store: bucket names and key names; the exact size of every object; content types and the caller's metadata; how many objects there are and when each changed; which wrapping key id sealed which object; the suite and the chunk size; that two objects are copies; that a move, a key change or a resumed write happened.
 
-**Possible** for anyone who can change the store: delete an object; put back an older copy with its record; change a content type or metadata; make reads fail; in a bucket whose mode is not `required`, replace an object with a plain one; and, while the cellar is given a `legacy` reader, put a 1.0.0-format object at any key, where the read returns whatever the old encryptor accepts. The promise of a `required` bucket holds for a cellar that was given no `legacy` reader.
+**Possible** for anyone who can change the store: delete an object; put back an older copy with its record; change a content type or metadata; make reads fail; in a bucket whose mode is not `required`, replace an object with a plain one; and, while the cellar is given an `encryptorFormat`, put an encryptor-format object at any key, where the read returns whatever the application's encryptor accepts. The promise of a `required` bucket holds for a cellar that was given no `encryptorFormat`.
 
 **A body carries no mark of its own.** Without its record it cannot be recognised as sealed, and nobody can open it. In a bucket whose mode is not `required`, a sealed object whose seal entry was lost reads, without an error, as a plain object whose content is the encrypted bytes. Copy and back up the record together with the body.
 
@@ -2966,7 +2967,7 @@ sealed object is the same move, with a new grant in the record that it writes,
 so it keeps the time too. Two moves of an encrypted object write it anew at its
 new place, and its time is then the move's: one over a store whose mover cannot
 rewrite a record within its move, as an application's own backend may be, and
-one of an object that 1.0.0 encrypted. The move of a plain object keeps the time
+one of an encryptor-format object. The move of a plain object keeps the time
 over every mover, and every move keeps the object's age.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
@@ -2994,7 +2995,7 @@ is opened. Over any other mover the layer copies the stored bytes beside the new
 grant and then deletes the source. A place with no wrapping
 key throws `EncryptionKeyMissingError`, and nothing moves. A `copy` writes the
 stored bytes beside a grant of its own in the same way. A plain object is the
-inner backend's move, and an object that 1.0.0 encrypted is sealed at the
+inner backend's move, and an encryptor-format object is sealed at the
 destination and then deleted at the source. Held by
 `test/batteries/sealed_transfers_battery.dart` and, for the promise above, by "the mover
    capability" group of `move_law.dart` (every backend that

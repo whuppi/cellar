@@ -25,7 +25,7 @@ final class _SourceMoved implements Exception {
 ///
 /// A record holds one grant, for its own place. A sealed body is never opened
 /// here: its data key is sealed again for the new place, and the stored bytes go
-/// as they are. An object of the older format is sealed when its bytes are
+/// as they are. An object of the encryptor format is sealed when its bytes are
 /// written: by a copy, also onto its own key, and by a move. A metadata change
 /// leaves the body, so it is the one call that writes a record of that format.
 final class SealedTransfers {
@@ -308,8 +308,8 @@ final class SealedTransfers {
   }
 
   /// Replaces the metadata of [key], and leaves its body. A sealed object keeps
-  /// its seal entry and its hints, and an object of the older format stays in
-  /// it. No wrapping key is asked for.
+  /// its seal entry and its hints, and an object of the encryptor format stays
+  /// in it. No wrapping key is asked for.
   Future<void> replaceMetadata(
     String key, {
     required String? contentType,
@@ -368,7 +368,7 @@ final class SealedTransfers {
 
   /// The names of [info] that a change of its metadata keeps: the ones a later
   /// build wrote, on a sealed object its entry and the hints a carry keeps, and
-  /// on one of the older format the names its reader needs.
+  /// on one of the encryptor format the names a read of it needs.
   Map<String, String> _kept(ObjectInfo info) => {
     ..._laterNames(info.metadata),
     ...carriedSealHints(info.metadata),
