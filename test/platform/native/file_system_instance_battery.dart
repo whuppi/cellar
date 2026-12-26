@@ -168,12 +168,12 @@ void registerFileSystemInstanceTests() {
       await disk.createFolder('/s');
       await disk.writeFile('/s/k', _text('aaaaaaaa'));
       await disk.setModified('/s/k', _fixed);
-      final legacy = {
+      final record = {
         'contentType': null,
         'metadata': {'a': 'b'},
         'body': {'size': 8, 'modified': _fixed.microsecondsSinceEpoch},
       };
-      await disk.writeFile('/s/k.meta.json', _text(jsonEncode(legacy)));
+      await disk.writeFile('/s/k.meta.json', _text(jsonEncode(record)));
       await fileSystemBackendWithSeams(
         '/s',
         os: disk,

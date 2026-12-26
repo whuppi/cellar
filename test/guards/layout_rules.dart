@@ -30,7 +30,7 @@ final class RuleRun {
 
 const _src = 'lib/src/';
 const _os = 'lib/src/backends/file_system/os/';
-const _legacy = ['lib/src/core/', 'lib/src/event_loop/'];
+const _dissolved = ['lib/src/core/', 'lib/src/event_loop/'];
 const _sizeLimit = 600;
 
 String _read(String path) => File(path).readAsStringSync();
@@ -59,10 +59,10 @@ String? layerOf(String path) {
   };
 }
 
-/// The layer of a path a file imports: a layer, `legacy` for a folder the
+/// The layer of a path a file imports: a layer, `dissolved` for a folder the
 /// target dissolves, or `other` for a library or an unplaced file.
 String _layerOfTarget(String target) {
-  if (_legacy.any((p) => target.startsWith(p))) return 'legacy';
+  if (_dissolved.any((p) => target.startsWith(p))) return 'dissolved';
   return layerOf(target) ?? 'other';
 }
 
@@ -99,7 +99,7 @@ String? _lawBreach(String path, String layer, String uri) {
     return pure.contains(layer) && !allowed ? 'imports $uri (a package)' : null;
   }
   final target = _layerOfTarget(resolved);
-  if (target == 'legacy') return 'imports $uri (core/ or event_loop/)';
+  if (target == 'dissolved') return 'imports $uri (core/ or event_loop/)';
   if (target == 'other') return null;
   if (layer == 'testing') return null;
   if (layer == 'cellar') {

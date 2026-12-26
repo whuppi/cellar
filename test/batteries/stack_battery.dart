@@ -11,7 +11,7 @@ import '../harness/capability_wrapper.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import 'key_namespace_battery.dart';
-import 'legacy_pair_battery.dart';
+import 'conflicting_pair_battery.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/test_encryption.dart';
 
@@ -27,7 +27,7 @@ void runStackBattery() {
   _volumeClaims();
   _forwardingDisposal();
   _keyNamespace();
-  _legacyPairs();
+  _conflictingPairs();
   group('Decorator stacks', () {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
@@ -97,8 +97,8 @@ void runStackBattery() {
 
 /// A store written by an older version that holds `a` and `a/x` keeps working,
 /// over every stack that can hold such a store.
-void _legacyPairs() {
-  final stacks = <String, LegacyStack Function()>{
+void _conflictingPairs() {
+  final stacks = <String, ConflictingPairStack Function()>{
     'InMemory': () {
       final memory = InMemoryBackend();
       return (
@@ -135,7 +135,7 @@ void _legacyPairs() {
     },
   };
   for (final entry in stacks.entries) {
-    runLegacyPairBattery(entry.key, entry.value);
+    runConflictingPairBattery(entry.key, entry.value);
   }
 }
 
