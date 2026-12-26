@@ -5,8 +5,8 @@ import 'native_form.dart';
 import 'opfs_form.dart';
 
 /// The one place in an app that asks for the form of a volume: it opens the
-/// engine that fits. A later 2.x can add a form, so the last line refuses any
-/// form the app does not know.
+/// engine that fits. A newer version can add a form, so the last line refuses
+/// any form the app does not know.
 Future<Object> openProfile(Cellar cellar) async {
   final volume = await cellar.volumes.create('profiles/ada');
   if (volume is VolumeDirectory) return openNativeDatabase(volume);
