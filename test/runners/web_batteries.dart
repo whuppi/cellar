@@ -120,6 +120,7 @@ import '../batteries/cellar_names_stamp_battery.dart';
 import '../batteries/gate_refusal_battery.dart';
 import '../batteries/move_rewriting_battery.dart';
 import '../batteries/readme_encryption_claims_battery.dart';
+import '../batteries/readme_samples_battery.dart';
 import '../batteries/sealed_layer_battery.dart';
 import '../batteries/sealed_transfers_battery.dart';
 import '../batteries/shared_pieces_battery.dart';
@@ -316,6 +317,7 @@ void runWebBatteries() {
   }
   runSealedRecordRoomBattery();
   runReadmeEncryptionLayerClaims();
+  runReadmeSamplesBattery();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
     () => (store: InMemoryBackend(), close: () async {}),
