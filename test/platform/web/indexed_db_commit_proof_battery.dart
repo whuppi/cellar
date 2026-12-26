@@ -23,22 +23,20 @@ const _partBytes = 4 * 1024 * 1024;
 
 var _databases = 0;
 
-/// Makes every open connection to [name] close, as another tab does that asks
-/// for a higher version, and leaves the database as it was: the upgrade is
-/// aborted.
+/// Makes every open connection to [name] close, as another tab does whose
+/// repair takes the next version. The upgrade changes nothing and commits:
+/// Chrome 158 loses the page's IndexedDB when an upgrade is aborted while an
+/// open with no version waits, and the backend's next open may be that one.
 Future<void> _closeConnections(String name) async {
   final done = Completer<void>();
   final version = await _versionOf(name);
   final request = web.window.indexedDB.open(name, version + 1);
-  request.onupgradeneeded = ((web.Event _) {
-    request.transaction!.abort();
-  }).toJS;
-  request.onerror = ((web.Event event) {
-    event.preventDefault();
-    done.complete();
+  request.onerror = ((web.Event _) {
+    done.completeError(StateError('the upgrade failed'));
   }).toJS;
   request.onsuccess = ((web.Event _) {
-    done.completeError(StateError('the upgrade was not aborted'));
+    (request.result as web.IDBDatabase).close();
+    done.complete();
   }).toJS;
   await done.future;
 }

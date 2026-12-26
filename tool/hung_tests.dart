@@ -1,6 +1,7 @@
 // Names the tests that started in a run and never finished, from the json
 // reporter files the test targets write. `make test-hung` runs it once a row
-// is ended at its limit. It exits 0 always: it names, it does not judge.
+// is ended at its limit, and `make test-web` once its run fails. It exits 0
+// always: it names, it does not judge.
 import 'dart:convert';
 import 'dart:io';
 
@@ -42,6 +43,38 @@ import 'dart:io';
   );
 }
 
+/// The tests the browser left behind: ended as `error` with no error said. That
+/// is how `package:test` ends the running test and every one after it once the
+/// browser is gone. Its GitHub reporter shows them as passed, and only the exit
+/// code says that the run failed. The first of them is where the browser went.
+List<String> leftByBrowser(String text) {
+  final names = <int, String>{};
+  final said = <int>{};
+  final left = <String>[];
+  for (final line in const LineSplitter().convert(text)) {
+    final Object? event;
+    try {
+      event = jsonDecode(line);
+    } on FormatException {
+      continue;
+    }
+    if (event is! Map<String, Object?>) continue;
+    switch (event['type']) {
+      case 'testStart':
+        final test = event['test']! as Map<String, Object?>;
+        names[test['id']! as int] = test['name']! as String;
+      case 'error':
+        said.add(event['testID']! as int);
+      case 'testDone':
+        final id = event['testID']! as int;
+        if (event['result'] == 'error' && !said.contains(id)) {
+          left.add(names[id] ?? 'test $id');
+        }
+    }
+  }
+  return left;
+}
+
 void main(List<String> args) {
   final dir = Directory(args.isEmpty ? 'test-results' : args.first);
   final files = dir.existsSync()
@@ -66,6 +99,13 @@ void main(List<String> args) {
     final result = unfinishedTests(text);
     for (final name in result.unfinished) {
       stdout.writeln('::error::test-hung: ${file.path}: never finished: $name');
+    }
+    final left = leftByBrowser(text);
+    if (left.isNotEmpty) {
+      stdout.writeln(
+        '::error::test-hung: ${file.path}: the browser went away in '
+        '"${left.first}"; ${left.length - 1} tests after it did not run',
+      );
     }
     if (result.unreadable > 0) {
       stdout.writeln(
