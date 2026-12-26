@@ -328,6 +328,41 @@ void runSealedLayerBattery(
       }
     });
 
+    test('no key that a cellar takes is one of its own records, and every '
+        'such key is sealed', () async {
+      final box = layer(EncryptionMode.required);
+      final scope = StorageScope(box, keyPrefix: 'p');
+      for (final name in [stateKey, encryptedStateKey, '.cellar-later']) {
+        for (final key in [name, 'a/$name']) {
+          expect(isStateKey(key), isTrue);
+          await expectLater(
+            Future.sync(() => scope.write(key, _bytes(5))),
+            throwsA(isA<InvalidKeyError>()),
+            reason: key,
+          );
+          await expectLater(
+            Future.sync(() => scope.read(key)),
+            throwsA(isA<InvalidKeyError>()),
+            reason: key,
+          );
+        }
+      }
+      for (final key in [
+        'cellar-state',
+        'a.cellar-state',
+        'a/b.cellar-state-encrypted',
+        'cellar-later/a',
+      ]) {
+        await scope.write(key, _bytes(5));
+        expect(await store.read('p/$key'), isNot(_bytes(5)), reason: key);
+        expect((await scope.head(key))!.encrypted, isTrue, reason: key);
+      }
+      // A key given to the layer itself, under a folder that begins as a record
+      // does: only the last part of a key makes a record.
+      await box.write('.cellar-later/a', _bytes(5));
+      expect((await box.head('.cellar-later/a'))!.encrypted, isTrue);
+    });
+
     test("cellar's own records are plain in every mode", () async {
       for (final mode in [EncryptionMode.required, EncryptionMode.byDefault]) {
         final box = layer(mode);

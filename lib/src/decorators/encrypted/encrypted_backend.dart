@@ -45,8 +45,10 @@ import 'package:meta/meta.dart';
 /// ## Read behavior
 ///
 /// The record stored with an object says whether it is sealed. A read needs no
-/// [WriteOptions]. Cellar's own records are plain in every mode, and no caller
-/// can name one.
+/// [WriteOptions]. Cellar's own records are plain in every mode. Their names
+/// begin with `.cellar-` in the last part of the key, and no key that a `Cellar`
+/// or a `StorageScope` takes can be one. When you call this backend yourself,
+/// give it no such key: it takes the object for a record and stores it plain.
 ///
 /// ## Streaming
 ///

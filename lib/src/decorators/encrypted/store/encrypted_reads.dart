@@ -23,7 +23,7 @@ final class _ShortRange implements Exception {
 /// unencrypted one as it is where the bucket's mode allows it.
 ///
 /// Cellar's own records are read as they are stored, in every mode: they are
-/// plain, and no caller can name one.
+/// plain, and no key that a scope takes can name one.
 final class EncryptedReads {
   /// Made once by the backend, after the parts it works with.
   EncryptedReads({
