@@ -62,6 +62,50 @@ final class _MeteredBackend extends ForwardingBackend {
   }
 }
 
+/// Runs [beforeCommit] one time, after the layer above has made its last check
+/// and before the store commits: as a body ends, and as a record is replaced.
+final class _LateWriter extends ForwardingBackend {
+  _LateWriter(super.inner);
+
+  Future<void> Function()? beforeCommit;
+
+  Future<void> _writeNow() async {
+    final write = beforeCommit;
+    beforeCommit = null;
+    await write?.call();
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    Stream<List<int>> body() async* {
+      yield* byteStream;
+      await _writeNow();
+    }
+
+    return super.writeStream(key, body(), options);
+  }
+
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) async {
+    await _writeNow();
+    return super.replaceMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+      ifMatch: ifMatch,
+    );
+  }
+}
+
 /// The bytes given to the encryption layer and not yet taken from it.
 final class _Meter {
   int _held = 0;
@@ -322,6 +366,23 @@ void runReadmeEncryptionLayerClaims() {
       final marks = base64Decode(record['current']! as String);
       expect(marks.any((byte) => byte != 0), isTrue);
     });
+  });
+
+  test('a copy of an object onto itself never puts an older version over a '
+      'write of another instance', () async {
+    for (final old in [false, true]) {
+      final store = InMemoryBackend();
+      if (old) await plantLegacy(store, 'a', _bytes(300));
+      final encryption = testEncryption(legacy: testLegacy());
+      final late = _LateWriter(store);
+      final one = encryptedOver(late, encryption: encryption);
+      final other = encryptedOver(store, encryption: encryption);
+      if (!old) await one.write('a', _bytes(300));
+      late.beforeCommit = () => other.write('a', _bytes(7));
+      await one.copy('a', 'a');
+      expect(late.beforeCommit, isNull, reason: 'the other write ran');
+      expect(await other.read('a'), _bytes(7), reason: 'of 1.0.0: $old');
+    }
   });
 
   test('the guide seals what 1.0.0 and a plain time left, and then finds '
