@@ -190,7 +190,7 @@ final class UnencryptedObjectError extends StorageError {
   /// [key] is the unencrypted object.
   const UnencryptedObjectError(String key)
     : super(
-        'A plain object in a bucket that holds only encrypted ones',
+        'An unencrypted object in a bucket that holds only encrypted ones',
         key: key,
       );
 
