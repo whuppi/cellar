@@ -157,6 +157,59 @@ final class _Counting implements SealCipher {
   }
 }
 
+/// Cipher 1, keeping the very lists it was given and gave: what a caller
+/// overwrites is seen here.
+final class _Remembers implements SealCipher {
+  /// The bytes of every key it imported.
+  final List<Uint8List> keys = [];
+
+  /// Every plaintext of a key's length it sealed.
+  final List<Uint8List> dataKeys = [];
+
+  /// Every plaintext it answered.
+  final List<Uint8List> opened = [];
+
+  @override
+  int get id => 1;
+
+  @override
+  int get nonceLength => 12;
+
+  @override
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) {
+    keys.add(keyBytes);
+    return testAes256Gcm.importKey(keyBytes);
+  }
+
+  @override
+  FutureOr<Uint8List> seal(
+    CipherKey cipherKey,
+    Uint8List nonce,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) {
+    if (plaintext.length == 32) dataKeys.add(plaintext);
+    return testAes256Gcm.seal(cipherKey, nonce, plaintext, associatedData);
+  }
+
+  @override
+  Future<Uint8List> open(
+    CipherKey cipherKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) async {
+    final plaintext = await testAes256Gcm.open(
+      cipherKey,
+      nonce,
+      sealed,
+      associatedData,
+    );
+    opened.add(plaintext);
+    return plaintext;
+  }
+}
+
 Matcher _unsupported(UnsupportedEncryptionReason reason, {int? found}) =>
     isA<UnsupportedEncryptionError>()
         .having((e) => e.reason, 'reason', reason)
@@ -390,6 +443,48 @@ void runSealedObjectsBattery(
       }
       expect((await made.store.head('a'))?.etag, before?.etag);
       expect(await made.store.head('b'), isNull);
+    });
+
+    test('no key bytes are left in memory while the body of a write '
+        'comes', () async {
+      final remembering = _Remembers();
+      final objects = over(writes: remembering);
+      addTearDown(objects.dispose);
+      var checked = false;
+      Stream<List<int>> body() async* {
+        yield _plaintext(5000);
+        expect(remembering.keys, hasLength(2), reason: 'a grant and a chunk');
+        expect(remembering.dataKeys, hasLength(1));
+        for (final bytes in [...remembering.keys, ...remembering.dataKeys]) {
+          expect(bytes, everyElement(0));
+        }
+        checked = true;
+      }
+
+      await objects.write('a', body(), const WriteOptions());
+      expect(checked, isTrue);
+      expect(await sealed.read('a'), _plaintext(5000));
+    });
+
+    test('a whole read leaves no chunk of plaintext behind, also when it '
+        'fails', () async {
+      await write('a', 9000);
+      final body = await made.store.read('a');
+      final remembering = _Remembers();
+      final objects = over(writes: remembering);
+      addTearDown(objects.dispose);
+      expect(await objects.read('a'), _plaintext(9000));
+      expect(remembering.opened.where((c) => c.length > 1000), hasLength(2));
+      expect(remembering.opened.expand((c) => c), everyElement(0));
+
+      // The record is bound to its key, so the body is damaged where it lies.
+      remembering.opened.clear();
+      await plant('a', [...body]..last ^= 1, {
+        ...(await made.store.head('a'))!.metadata,
+      });
+      await expectLater(objects.read('a'), throwsA(_corrupted));
+      expect(remembering.opened.where((c) => c.length > 1000), hasLength(2));
+      expect(remembering.opened.expand((c) => c), everyElement(0));
     });
 
     test('a locked key: the size is known, and no body is read', () async {

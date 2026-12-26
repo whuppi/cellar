@@ -82,8 +82,13 @@ bool sealDigestsEqual(Uint8List a, Uint8List b) {
   return Digest(a) == Digest(b);
 }
 
+/// The digest's own list, not a copy: the caller overwrites a key it is, and
+/// a second list with the same bytes would stay.
 Uint8List _hmac(List<int> key, List<int> message) =>
-    Uint8List.fromList(Hmac(sha256, key).convert(message).bytes);
+    switch (Hmac(sha256, key).convert(message).bytes) {
+      final Uint8List bytes => bytes,
+      final bytes => Uint8List.fromList(bytes),
+    };
 
 /// HKDF's second step, one block: the parts of the info, then the byte 1.
 Uint8List _expand(Uint8List prk, List<List<int>> info) =>

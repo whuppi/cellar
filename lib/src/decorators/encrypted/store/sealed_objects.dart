@@ -127,7 +127,11 @@ final class SealedObjects {
         place: _place(key),
         random: random,
       );
+      // Not first in `finally`: the body may take hours to come.
+      _overwrite(dataKey);
+      _overwrite(prk);
       final chunkKey = await _cipher.importKey(chunkKeyBytes);
+      _overwrite(chunkKeyBytes);
       try {
         await _inner.writeStream(
           key,
@@ -182,9 +186,22 @@ final class SealedObjects {
     key,
     known,
     (record) => _withSeal(key, record, (seal) async {
-      final out = BytesBuilder(copy: false);
-      await seal.openWhole(_bodyOf(key, seal)).forEach(out.add);
-      return out.takeBytes();
+      final chunks = <Uint8List>[];
+      try {
+        await seal.openWhole(_bodyOf(key, seal)).forEach(chunks.add);
+        if (chunks.length == 1) return chunks.removeLast();
+        final out = Uint8List(
+          chunks.fold(0, (length, chunk) => length + chunk.length),
+        );
+        var filled = 0;
+        for (final chunk in chunks) {
+          out.setAll(filled, chunk);
+          filled += chunk.length;
+        }
+        return out;
+      } finally {
+        chunks.forEach(_overwrite);
+      }
     }),
   );
 
