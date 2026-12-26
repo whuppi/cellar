@@ -7,8 +7,7 @@ enum EncryptionMode {
   /// refused.
   required,
 
-  /// A write is encrypted unless it asks for plain; unencrypted objects are
-  /// read.
+  /// A write is encrypted unless it asks for plain; unencrypted objects are read.
   byDefault,
 
   /// A write is plain unless it asks for encryption; unencrypted objects are
