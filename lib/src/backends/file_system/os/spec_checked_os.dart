@@ -290,6 +290,14 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     }
   }
 
+  @override
+  Stream<String> linksUnder(String path) async* {
+    await for (final link in _inner.linksUnder(path)) {
+      _checkListed(path, link);
+      yield link;
+    }
+  }
+
   /// Refuses a listed path that is not below the asked folder, or that has an
   /// empty name in it: the system answered something the spec cannot hold.
   void _checkListed(String asked, String listed) {
