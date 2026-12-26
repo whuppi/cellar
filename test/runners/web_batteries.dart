@@ -37,7 +37,6 @@ import '../batteries/damaged_record_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
-import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_types_battery.dart';
 import '../batteries/cipher_suite_battery.dart';
 import '../batteries/seal_format_battery.dart';
@@ -283,7 +282,6 @@ void runWebBatteries() {
   runScopeBattery();
   runEncryptedBattery();
   runEncryptedGeometryBattery();
-  runObjectEncryptorBattery();
   runEncryptionTypesBattery();
   runCipherSuiteBattery();
   runSealFormatBattery();

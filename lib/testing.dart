@@ -1,7 +1,7 @@
-/// The checks a backend, an encryptor or a cipher suite of the application's own
-/// must pass, as code to run.
+/// The checks a backend or a cipher suite of the application's own must pass, as
+/// code to run.
 ///
-/// Seven suites ship here, with no test framework behind them:
+/// Six suites ship here, with no test framework behind them:
 ///
 /// - `StorageBackendConformance`: the `StorageBackend` contract. Round trips,
 ///   missing keys, metadata, listing, copy and move, ranges, key conflicts and
@@ -20,12 +20,6 @@
 /// - `IdentityConformance`: the etags of stored objects. An etag never repeats
 ///   for two states of a key, over a run of writes, metadata changes, moves
 ///   and deletes.
-/// - `ObjectEncryptorConformance`: the `ObjectEncryptor` contract. An empty
-///   plaintext is framed, a ciphertext that was cut, changed or put together
-///   from two is refused, so is another encryption key, no two ciphertexts are
-///   alike, the length of a ciphertext tells the plaintext size, and whole
-///   objects come back. It takes an encryptor and two encryption keys, and needs
-///   no backend. It cannot tell whether the cipher is secure.
 /// - `CipherSuiteConformance`: the `CipherSuite` contract. Texts of every size
 ///   around a chunk come back, one changed bit of the ciphertext, the tag, the
 ///   nonce, the associated data or the key is refused, the key is copied, no
@@ -100,8 +94,6 @@ export 'src/testing/identity/identity_conformance.dart'
 export 'src/testing/kit/contract_check.dart' show CheckOutcome, ContractCheck;
 export 'src/testing/kit/report.dart'
     show CheckResult, ConformanceFailure, ConformanceReport;
-export 'src/testing/object_encryptor/object_encryptor_conformance.dart'
-    show ObjectEncryptorConformance;
 export 'src/testing/same_key/same_key_conformance.dart'
     show SameKeyConformance, SameKeyStack;
 export 'src/testing/storage_backend/storage_backend_conformance.dart'

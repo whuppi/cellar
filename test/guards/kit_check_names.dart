@@ -29,14 +29,6 @@ List<String> kitCheckNames() {
   );
   add('IdentityConformance', IdentityConformance(create: _noStack).checks);
   add(
-    'ObjectEncryptorConformance',
-    const ObjectEncryptorConformance(
-      create: _noBackend,
-      encryptionKey: 'one',
-      otherEncryptionKey: 'two',
-    ).checks,
-  );
-  add(
     'CipherSuiteConformance',
     const CipherSuiteConformance(create: _noBackend).checks,
   );
