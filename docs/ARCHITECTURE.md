@@ -905,7 +905,8 @@ ciphertext. That is a `CorruptedObjectError`.
   marked record over another body of exactly the same stored size is believed.
 - **The cost.** `head` and a listing with information read the header's bytes of
   each such object, until it is written again. The read calls have those bytes
-  already, except `readRange`. An object that 2.0.0 wrote costs nothing.
+  already, except `readRange`. A lifecycle pass reads none. An object that
+  2.0.0 wrote costs nothing.
 - **Nothing is settled at the upgrade.** The names rung has no encryptor, a
   rewritten sidecar would change an etag by cellar's own work, and a 1.0.0 build
   that writes afterwards makes such objects again.
@@ -2863,7 +2864,10 @@ carries it into the sidecar it writes. `crcIfSame` answers what the file's
 CRC-32 is when the entry names the body by size and time, which needs no read:
 the commit path uses it for the `previous` identity, and hashes the file when
 that answer is null. A restore does nothing to the checksum: its times move,
-and the committed CRC still names the bytes.
+and the committed CRC still names the bytes. `crcOfCopy` is the
+committed one for a copy of the body, which has the size the entry names: a
+checksum taken from the copied bytes would call the copy of a damaged object
+whole.
 After a mismatch it stats again: another size or modification time means the
 object was replaced meanwhile, and the check starts over, at most four times,
 then `ReadError` whose cause says the object kept changing; the same identity
@@ -3234,7 +3238,9 @@ under storage pressure. It has no effect with `Cellar.withBackends` and on web.
 Cellar's own rules run everywhere regardless; the system's deletion is never the
 load-bearing story.
 
-*A pass* walks one bucket with `walk('', withInfo: true)`, and never calls
+*A pass* walks the store's own entries with their information (past a layer
+that would add to them, `StoredEntries`: a pass counts stored bytes and ages,
+and what `canEvict` and `onEvicted` hear of an object comes from a head), and never calls
 `list` or `listPage`. It adds each entry's `storedBytes` to a total, so
 `maxBytes` counts what the bucket takes in the store, an encrypted object's
 stored size included. With information the walk carries each object's age

@@ -60,7 +60,7 @@ final class EvictionJudge {
     final may = await ask(
       () async {
         try {
-          return await canEvict(_entryOf(head));
+          return await canEvict(entryOf(head));
         } catch (error, stack) {
           threw = true;
           Error.throwWithStackTrace(error, stack);
@@ -119,7 +119,7 @@ final class EvictionJudge {
 
   /// The listing entry of the version [head] describes: every field is that
   /// version's, so `canEvict` judges the object the delete will name.
-  ObjectEntry _entryOf(ObjectInfo head) => ObjectEntry(
+  ObjectEntry entryOf(ObjectInfo head) => ObjectEntry(
     key: head.key,
     storedBytes: head.storedBytes,
     lastModified: head.lastModified,

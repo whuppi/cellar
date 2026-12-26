@@ -35,6 +35,7 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/damaged_record_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
@@ -259,6 +260,7 @@ void runWebBatteries() {
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
   runEncryptedBattery();
+  runEncryptedGeometryBattery();
   runObjectEncryptorBattery();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',

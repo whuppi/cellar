@@ -534,8 +534,7 @@ await cellar.write('cache/thumb', data, encrypt: false);  // this object is not 
 - `encrypt: true` in a cellar without `encryption:` throws `CapabilityMissingError`. cellar never stores such an object unencrypted.
 - To make a copy that is not encrypted, read the object and write it with `encrypt: false`.
 - cellar encrypts an object in chunks. So `readStream` and `readRange` work on an encrypted object too.
-- If your resolver has no key, a read throws `EncryptionKeyMissingError`. Once a 2.0.0 cellar with encryption has opened a bucket, a cellar without encryption cannot read that bucket's encrypted objects by mistake: the read throws `EncryptionKeyMissingError`.
-- A cellar opened without `encryption:` cannot look at bytes. For an object with no metadata file it hands out the stored bytes; in a store that 1.0.0 wrote, that can be an encrypted object whose write was interrupted.
+- If your resolver has no key, a read throws `EncryptionKeyMissingError`. So does a read of an encrypted object in a cellar that you open without `encryption:`.
 - If a chunk was changed, your `ObjectEncryptor` must throw `ChunkVerificationError`. The read then throws it too.
 - An empty object is encrypted too: your `ObjectEncryptor` makes a header and one last chunk that holds only its MAC. If it makes a header alone, the write throws `WriteError` and stores nothing.
 - Test your `ObjectEncryptor` with `ObjectEncryptorConformance` from `package:cellar/testing.dart` before you store anything with it. Give it your encryptor and two encryption keys.
@@ -686,8 +685,7 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
 - A volume without a journal or a write barrier (FAT, exFAT, a network share) does not hold the power failure promise, at either level.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Volumes have the same limit: if two instances create a volume at one key at the same time, one of them can get a path that later calls ignore.
-- An upgrade from 1.0.0 has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object with the key `data.meta.json` cannot be read after the upgrade.
-- The last row is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
+- The last two rows are true inside one major version. Before you go to a new major version, read the [migration guide](docs/MIGRATION.md). Do not go back to an older one: the guide says why.
 
 ### What a later 2.x may change
 

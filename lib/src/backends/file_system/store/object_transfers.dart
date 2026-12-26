@@ -47,7 +47,7 @@ final class ObjectTransfers {
           return (sourceFacts, read.entry);
         }, ifAbsent: () => throw ObjectNotFoundError(sourceKey)),
       );
-      final sourceCrc = _pairs.crcIfSame(entry, sourceFacts);
+      final sourceCrc = _pairs.crcOfCopy(entry, sourceFacts);
       try {
         await _opening.writing(destKey, () async {
           await _commits.replace(
