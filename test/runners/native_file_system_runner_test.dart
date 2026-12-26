@@ -11,6 +11,7 @@ import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 import '../batteries/readme_encryption_claims_battery.dart';
+import '../batteries/readme_samples_battery.dart';
 import '../harness/temp_dir.dart';
 import '../platform/native/volatile_fake_model_battery.dart';
 import '../platform/native/ask_law_battery.dart';
@@ -188,6 +189,14 @@ void main() {
           },
       loseRecord: (String bucket, String key) =>
           File('${root.path}/data/app/$bucket/$key.meta.json').delete(),
+    );
+  });
+  runReadmeOwnCellarBattery('a real folder', () async {
+    final root = await makeTempDir('cellar_readme_samples');
+    addTearDown(() => deleteTempDir(root));
+    return StorageRoots(
+      persistent: '${root.path}/data',
+      purgeable: '${root.path}/cache',
     );
   });
   registerFileSystemEnforceOnWriteTests();

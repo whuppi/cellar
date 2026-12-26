@@ -1,1 +1,6 @@
-include: /Users/deepanshu/personal1/whuppi/scratch/t-1269-worker-opus-medium-d4cec4c4/wt/analysis_options.yaml
+include: ../../analysis_options.yaml
+
+formatter:
+  # The page is a copy of these files: a trailing comma keeps the layout that
+  # its writer chose.
+  trailing_commas: preserve

@@ -15,7 +15,9 @@ import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
 import 'package:cellar/src/rules/key_validation.dart'
     show isReservedRecordName, isStateKey;
+import 'package:test/test.dart' show addTearDown;
 
+import '../../tool/compat/web/idb_io.dart' show deleteDatabases;
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
@@ -875,5 +877,22 @@ void runWebBatteries() {
           },
       loseRecord: null,
     );
+  });
+  // The samples name their cellar themselves, so each test deletes its
+  // databases.
+  runReadmeOwnCellarBattery('IndexedDB', () async {
+    addTearDown(
+      () => deleteDatabases([
+        for (final bucket in [
+          'default',
+          'library',
+          'image_cache',
+          'downloads',
+          'downloading',
+        ])
+          'jellyflix__$bucket',
+      ]),
+    );
+    return StorageRoots(persistent: '/unused', purgeable: '/unused');
   });
 }

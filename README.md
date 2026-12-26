@@ -232,6 +232,7 @@ final cellar = Cellar(
   roots: myRoots,
   keyPrefix: 'profile/dad',
 );
+await cellar.open();
 
 // stored at profile/dad/watchlist
 await cellar.write('watchlist', watchlistBytes);
@@ -299,7 +300,7 @@ final subtitles = await cellar.read('subtitles/one-piece/s01e03.en');
 
 // a whole episode, a small part at a time
 await for (final chunk in cellar.readStream('episodes/one-piece/s01e03')) {
-  // ...
+  player.add(chunk);
 }
 
 // one range of bytes, for example to seek to minute 12
@@ -593,6 +594,7 @@ final cellar = Cellar(
     'default': const BucketConfig(checksum: true, verifyReads: true),
   },
 );
+await cellar.open();
 
 // VerifyOutcome.verified, or VerifyOutcome.noChecksum if the object has none.
 // if the bytes are damaged, verify throws CorruptedObjectError
