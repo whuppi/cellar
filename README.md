@@ -67,12 +67,12 @@ cellar is not a database, not a store for small settings and not a file picker. 
   - [Give other code a file path or a URL](#give-other-code-a-file-path-or-a-url)
   - [Give a database engine a place](#give-a-database-engine-a-place)
   - [Choose the folder of each bucket](#choose-the-folder-of-each-bucket)
-  - [Store somewhere else](#store-somewhere-else)
-- [What you can rely on](#what-you-can-rely-on)
 - [On the web](#on-the-web)
 - [When something fails](#when-something-fails)
+- [What you can rely on](#what-you-can-rely-on)
 - [Where it runs](#where-it-runs)
 - [Not in the box](#not-in-the-box)
+- [Store somewhere else](#store-somewhere-else)
 - [Docs](#docs)
 
 </details>
@@ -101,30 +101,38 @@ cellar never guesses where your data lives. You decide:
 
 ## Quick start
 
+Open the cellar, put something on a shelf, and take it down again:
+
 ```dart
 import 'package:cellar/cellar.dart';
 
 final cellar = Cellar(
   name: 'my_tool',
   roots: StorageRoots(
-    persistent: '/var/lib/my_tool',   // for data that must stay
-    purgeable: '/var/cache/my_tool',  // for data that the system may delete
+    // for data that must stay
+    persistent: '/var/lib/my_tool',
+    // for data that the system may delete
+    purgeable: '/var/cache/my_tool',
   ),
 );
 await cellar.open();
 
+// onto the shelf, a look at it, and away again
 await cellar.write('photos/sunset', imageBytes, contentType: 'image/png');
 final bytes = await cellar.read('photos/sunset');
 final exists = await cellar.exists('photos/sunset');
 await cellar.delete('photos/sunset');
 
-await cellar.dispose(); // when your program ends
+// when your program ends
+await cellar.dispose();
 ```
 
 Call `open()` before any other call. A call before `open()` or after `dispose()` throws `StateError`. Await your own calls before `dispose()`: in a browser, `dispose()` does not wait for them.
 
+In your own tests, use `memoryCellar()` from `package:cellar/testing.dart`: a cellar that keeps everything in memory. Give it the same `buckets`, `defaultBucket`, `keyPrefix` and `encryption` as your app.
+
 <details>
-<summary><b>What <code>open()</code> and <code>dispose()</code> do</b></summary>
+<summary><b>🧩 what happens at <code>open()</code> and <code>dispose()</code>?</b></summary>
 
 <br>
 
@@ -161,7 +169,7 @@ A second `open()` returns at once. You cannot open a cellar again after `dispose
 - Do not build a file path from a key. The file on disk can have another name.
 
 <details>
-<summary><b>Every key rule, and the error for each</b></summary>
+<summary><b>🧰 every rule for a key, and the error for each</b></summary>
 
 <br>
 
@@ -187,18 +195,22 @@ final cellar = Cellar(
   name: 'my_app',
   roots: myRoots,
   buckets: {
-    'main': BucketConfig(),                                          // stays, and is backed up
+    // stays, and is backed up
+    'main': BucketConfig(),
+    // at most 100 MB, and not in the system's backup
     'image_cache': BucketConfig(
-      lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),       // at most 100 MB
-      excludeFromBackup: true,                                       // not in the system's backup
+      lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
+      excludeFromBackup: true,
     ),
-    'previews': BucketConfig(lifecycle: Lifecycle.scratch()),        // cleared at every open()
+    // cleared at every open()
+    'previews': BucketConfig(lifecycle: Lifecycle.scratch()),
   },
   defaultBucket: 'main',
 );
 await cellar.open();
 
-await cellar.write('messages/abc', bytes);                           // the default bucket
+// no bucket named: this one goes to the default bucket
+await cellar.write('messages/abc', bytes);
 await cellar.write('thumb/abc', smallBytes, bucket: 'image_cache');
 ```
 
@@ -211,8 +223,10 @@ Set `keyPrefix` to keep the data of each user separate. cellar adds it to every 
 ```dart
 final cellar = Cellar(name: 'my_app', roots: myRoots, keyPrefix: 'user/$uid');
 
-await cellar.write('photos/cat', bytes);   // stored at user/<uid>/photos/cat
-final all = await cellar.list('');         // you get the key photos/cat
+// stored at user/<uid>/photos/cat
+await cellar.write('photos/cat', bytes);
+// you get the key back without the prefix: photos/cat
+final all = await cellar.list('');
 ```
 
 | You want to separate | Use | Example |
@@ -232,21 +246,26 @@ The samples use an open `cellar`. The [API reference](https://pub.dev/documentat
 
 ```dart
 await cellar.write(
-  'docs/report',
+  'recipes/plum-jam',
   bytes,
   contentType: 'application/pdf',
-  metadata: {'source': 'export', 'v': '2'},
+  metadata: {'from': 'grandma', 'jars': '12'},
 );
 
-// From a stream: a download, a recording, a large file.
+// from a stream: a download, a recording, a large file
 await cellar.writeStream(
   'models/llama-7b.gguf',
   downloadStream,
   onProgress: (written, total) => updateBar(written),
 );
 
-// Change the metadata only. The bytes and the content type stay.
-await cellar.patchMetadata('docs/report', set: {'v': '3'}, remove: ['source']);
+// one jar less: change the metadata only.
+// the bytes and the content type stay as they are
+await cellar.patchMetadata(
+  'recipes/plum-jam',
+  set: {'jars': '11'},
+  remove: ['from'],
+);
 ```
 
 <!-- needs:begin write -->
@@ -263,12 +282,19 @@ await cellar.patchMetadata('docs/report', set: {'v': '3'}, remove: ['source']);
 ### Read
 
 ```dart
-final bytes = await cellar.read('docs/report');
+final bytes = await cellar.read('recipes/plum-jam');
 
-await for (final chunk in cellar.readStream('models/llama-7b.gguf')) { /* ... */ }
+// a large object, one piece at a time
+await for (final chunk in cellar.readStream('models/llama-7b.gguf')) {
+  // ...
+}
 
-// One range of bytes, for example to seek in audio.
-final slice = await cellar.readRange('audio/song.mp3', start: 44100, length: 8192);
+// one range of bytes, for example to seek in audio
+final slice = await cellar.readRange(
+  'audio/song.mp3',
+  start: 44100,
+  length: 8192,
+);
 ```
 
 <!-- needs:begin read -->
@@ -285,14 +311,15 @@ A read of a missing key throws `ObjectNotFoundError`.
 ### Find and list
 
 ```dart
-final info = await cellar.head('docs/report');   // null when there is no object
+// null when there is no object
+final info = await cellar.head('recipes/plum-jam');
 print('${info?.size} bytes, ${info?.contentType}, ${info?.metadata}');
 
-// Everything under a prefix, sorted by key.
-final infos = await cellar.list('docs/');
+// everything under a prefix, sorted by key
+final infos = await cellar.list('recipes/');
 
-// A large bucket: one object at a time.
-await for (final entry in cellar.walk('docs/', withInfo: true)) {
+// a large bucket: one object at a time
+await for (final entry in cellar.walk('recipes/', withInfo: true)) {
   print('${entry.key}: ${entry.info?.size} bytes');
 }
 ```
@@ -311,9 +338,12 @@ await for (final entry in cellar.walk('docs/', withInfo: true)) {
 ### Delete
 
 ```dart
-await cellar.delete('docs/report');       // a missing key is not an error
-await cellar.deletePrefix('docs/');       // every object under the prefix
-await cellar.clearBucket('image_cache');  // the whole bucket
+// one object. a missing key is not an error
+await cellar.delete('recipes/plum-jam');
+// every object under the prefix
+await cellar.deletePrefix('recipes/');
+// the whole bucket
+await cellar.clearBucket('image_cache');
 ```
 
 <!-- needs:begin delete -->
@@ -327,11 +357,16 @@ await cellar.clearBucket('image_cache');  // the whole bucket
 ### Copy and move
 
 ```dart
-await cellar.copy('docs/report', 'docs/report_backup');
-await cellar.move('docs/draft', 'docs/final');                        // a rename
-await cellar.move('docs/final', 'docs/final', toBucket: 'archive');   // into another bucket
-await cellar.movePrefix('inbox/', 'done/');                           // every object under a prefix
-await cellar.copy('docs/a', 'docs/b', ifAbsent: true);                // never replaces an object
+await cellar.copy('recipes/plum-jam', 'recipes/plum-jam_backup');
+
+// a rename
+await cellar.move('recipes/draft', 'recipes/final');
+// into another bucket
+await cellar.move('recipes/final', 'recipes/final', toBucket: 'archive');
+// every object under a prefix
+await cellar.movePrefix('inbox/', 'done/');
+// never replaces an object
+await cellar.copy('recipes/a', 'recipes/b', ifAbsent: true);
 ```
 
 - A move inside one bucket on the filesystem is a rename. No bytes are copied, unless you pass `ifAbsent: true`.
@@ -349,7 +384,9 @@ Stream<Uint8List> avatarOf(String userId) async* {
   final key = 'avatars/$userId';
   yield await cellar.read(key);
   await for (final change in cellar.changes) {
-    if (change.touches(key, bucket: cellar.defaultBucket)) yield await cellar.read(key);
+    if (change.touches(key, bucket: cellar.defaultBucket)) {
+      yield await cellar.read(key);
+    }
   }
 }
 ```
@@ -363,20 +400,24 @@ Stream<Uint8List> avatarOf(String userId) async* {
 Every object has an `etag`. The etag changes with every write. Use it to write only if nobody else changed the object since you read it.
 
 ```dart
-// Read, change, write back. Start again if another writer was faster.
+// read, change, write back. start again if another writer was faster
 while (true) {
   final info = await cellar.head('counter');
-  final value = info == null ? 0 : int.parse(utf8.decode(await cellar.read('counter')));
+  final value = info == null
+      ? 0
+      : int.parse(utf8.decode(await cellar.read('counter')));
   try {
     await cellar.write(
       'counter',
       Uint8List.fromList(utf8.encode('${value + 1}')),
-      ifMatch: info?.etag,      // only if the object still has this etag
-      ifAbsent: info == null,   // only if there is still no object
+      // only if the object still has this etag
+      ifMatch: info?.etag,
+      // only if there is still no object
+      ifAbsent: info == null,
     );
     break;
   } on PreconditionFailedError {
-    // Another writer changed the object first. Nothing was written.
+    // another writer changed the object first. nothing was written
   }
 }
 ```
@@ -401,24 +442,24 @@ await cellar.write(
   ifMatch: pointer?.etag,
   ifAbsent: pointer == null,
 );
-// Afterwards, delete the objects of the old set.
+// afterwards, delete the objects of the old set
 ```
 
 ### Keep a bucket within limits
 
-Give a bucket a size limit or an age limit. cellar checks the bucket on a timer and evicts (deletes) what is over the limit.
+Some things get better in a cellar with age. A cache does not. So give a bucket a size limit or an age limit. cellar checks the bucket on a timer and evicts (deletes) what is over the limit.
 
 ```dart
 final buckets = {
-  // At most 100 MB. cellar evicts the oldest objects first.
+  // at most 100 MB. cellar evicts the oldest objects first
   'image_cache': BucketConfig(
     lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
   ),
-  // cellar evicts objects that are older than 30 days.
+  // cellar evicts objects that are older than 30 days
   'downloads': BucketConfig(
     lifecycle: Lifecycle(maxAge: Duration(days: 30)),
   ),
-  // Cleared at every open().
+  // cleared at every open()
   'scratch': BucketConfig(lifecycle: Lifecycle.scratch()),
 };
 ```
@@ -428,7 +469,7 @@ final buckets = {
 - A bucket with `Lifecycle.scratch()` is cleared at every `open()`, also when another tab or process uses it.
 
 <details>
-<summary><b>Every setting of <code>Lifecycle</code></b></summary>
+<summary><b>🧰 every setting of <code>Lifecycle</code></b></summary>
 
 <br>
 
@@ -455,7 +496,8 @@ If an eviction fails, cellar calls the `onLifecycleError` function that you gave
 final cellar = Cellar(
   name: 'my_app',
   roots: myRoots,
-  trustedNow: () async => myServerTime(), // a DateTime, or null if you have none now
+  // a DateTime, or null if you have none now
+  trustedNow: () async => myServerTime(),
 );
 ```
 
@@ -475,11 +517,11 @@ cellar deletes an object only when your code or your rules say so. But the syste
 A browser deletes everything of your site at once: every bucket and every volume.
 
 ```dart
-// persistent, bestEffort or unknown.
+// persistent, bestEffort or unknown
 final state = await cellar.persistence(bucket: 'main');
 
 if (state == StoragePersistence.bestEffort) {
-  // If the browser refuses, you get bestEffort again. It is not an error.
+  // if the browser refuses, you get bestEffort again. it is not an error
   await cellar.requestPersistence();
 }
 ```
@@ -499,9 +541,9 @@ final cellar = Cellar(
   },
 );
 
-final outcome = await cellar.verify('docs/a.pdf');
 // VerifyOutcome.verified, or VerifyOutcome.noChecksum if the object has none.
-// If the bytes are damaged, verify throws CorruptedObjectError.
+// if the bytes are damaged, verify throws CorruptedObjectError
+final outcome = await cellar.verify('recipes/plum-jam');
 ```
 
 - `checksum: true` stores a checksum with every object that you write from now on.
@@ -523,8 +565,10 @@ final cellar = Cellar(
 );
 await cellar.open();
 
-await cellar.write('diary/today', entryBytes);   // stored encrypted
-final entry = await cellar.read('diary/today');  // the plain bytes
+// stored encrypted
+await cellar.write('diary/today', entryBytes);
+// you get the plain bytes back
+final entry = await cellar.read('diary/today');
 ```
 
 - `wrappingKeyBytes` is 32 random bytes. Make them one time with `Random.secure()`, and keep them where the system keeps secrets, such as the Keychain or the Android Keystore.
@@ -533,18 +577,25 @@ final entry = await cellar.read('diary/today');  // the plain bytes
 
 The format of an encrypted object is cellar's own, and [the seal format](docs/ARCHITECTURE.md#the-seal-format) describes every byte of it. No professional cryptographer has reviewed this format.
 
-`cellar_ciphers` has a lowest Dart version of its own, and in a browser it needs a page from `https` or `localhost`. [Its page](https://pub.dev/packages/cellar_ciphers) has both. To use another cipher, implement `SealCipher`.
-
-> **Did your app encrypt with an older major version of cellar?** Read [Encryptors](docs/MIGRATION.md#encryptors) in the migration guide before you update.
+`cellar_ciphers` has a lowest Dart version of its own, and in a browser it needs a page from `https` or `localhost`. [Its page](https://pub.dev/packages/cellar_ciphers) has both.
 
 #### Stream an encrypted object
 
 ```dart
-await cellar.writeStream('videos/trip', download);           // never the whole object in memory
-await cellar.readStream('videos/trip').forEach(player.add);  // the same on the way back
+// in, never the whole object in memory
+await cellar.writeStream('videos/trip', download);
+// and out again, the same way
+await cellar.readStream('videos/trip').forEach(player.add);
 
-final size = (await cellar.head('videos/trip'))!.size;       // the plain size; this needs no wrapping key
-final part = await cellar.readRange('videos/trip', start: size ~/ 2, length: 1000);
+// the plain size. this needs no wrapping key
+final size = (await cellar.head('videos/trip'))!.size;
+
+// jump to the middle: only the chunks of this range are read
+final part = await cellar.readRange(
+  'videos/trip',
+  start: size ~/ 2,
+  length: 1000,
+);
 ```
 
 - `readRange` reads and decrypts only the chunks that hold the range. A player that jumps through a video needs only this call.
@@ -555,8 +606,10 @@ final part = await cellar.readRange('videos/trip', start: size ~/ 2, length: 100
 
 ```dart
 var index = 0;
-await for (final bytes in downloadInParts) {            // for example 1 MB each
-  await cellar.write('videos/trip/${index++}', bytes);  // the player can read this part now
+// for example 1 MB in each part
+await for (final bytes in downloadInParts) {
+  // the player can read this part as soon as it is stored
+  await cellar.write('videos/trip/${index++}', bytes);
 }
 ```
 
@@ -568,7 +621,8 @@ In a cellar with `encryption:`, every bucket holds only encrypted objects, unles
 
 ```dart
 buckets: {
-  'main': BucketConfig(),                                                    // required
+  // no mode named: required
+  'main': BucketConfig(),
   'thumbnails': BucketConfig(encryptionMode: EncryptionMode.onRequest),
 },
 ```
@@ -595,8 +649,10 @@ Give cellar the new wrapping key and the old ones:
 encryption: CellarEncryption(
   cipher: aes256Gcm,
   wrappingKeys: WrappingKeys.ring(
-    current: WrappingKey('2027', newKeyBytes),    // every new object
-    retired: [WrappingKey('2026', oldKeyBytes)],  // unwraps the data keys that it wrapped
+    // this year's wrapping key, for every new object
+    current: WrappingKey('2027', newKeyBytes),
+    // last year's: it still unwraps the data keys that it wrapped
+    retired: [WrappingKey('2026', oldKeyBytes)],
   ),
 ),
 ```
@@ -606,7 +662,8 @@ An object keeps its old wrapping key until you write, copy or move it. `head` an
 ```dart
 await for (final object in cellar.walk('', withInfo: true)) {
   if (object.info?.seal?.wrappingKeyId == '2026') {
-    await cellar.copy(object.key, object.key);  // onto itself: the bytes stay as they are
+    // onto itself: the bytes stay as they are
+    await cellar.copy(object.key, object.key);
   }
 }
 ```
@@ -653,9 +710,11 @@ Some code cannot take Dart bytes. It needs a file path or a URL: a native librar
 final handle = await cellar.materialize('models/llama-7b.gguf');
 
 switch (handle) {
-  case MaterializedFile(:final path):   // a path on the filesystem
+  // a path on the filesystem
+  case MaterializedFile(:final path):
     nativeLib.loadModel(path);
-  case MaterializedUri(:final uri):     // in a browser: a blob: URL
+  // in a browser: a blob: URL
+  case MaterializedUri(:final uri):
     audioElement.src = '$uri';
 }
 
@@ -729,72 +788,12 @@ await cellar.open();
 
 await cellar.dispose();
 for (final backend in backends.values) {
-  await backend.dispose(); // you built it, so you close it
+  // you built it, so you close it
+  await backend.dispose();
 }
 ```
 
 You close what you built. cellar closes what it built.
-
-### Store somewhere else
-
-You can store objects in a place that cellar does not know, such as a cloud store or a database. Write one class that implements `StorageBackend`, and give it to `Cellar.withBackends`. cellar gives you the tests that its own backends pass:
-
-```dart
-import 'package:cellar/testing.dart';
-
-Future<void> main() async {
-  final report = await StorageBackendConformance(
-    create: (_) => MyBackend(),
-  ).run();
-  if (!report.passed) throw StateError(report.toString());
-}
-```
-
-`create` receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
-
-Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/). They have every argument and every test suite.
-
-For your own tests you need no backend. `memoryCellar()` from `package:cellar/testing.dart` gives you a cellar that keeps everything in memory. Give it the same `buckets`, `defaultBucket`, `keyPrefix` and `encryption` as your app, and it follows them.
-
----
-
-## What you can rely on
-
-| If this happens | You get |
-|:---|:---|
-| Your app crashes during a write | The old object or the new one, complete. You never get half an object. |
-| The stream of a `writeStream` fails | The old object, unchanged. |
-| The power fails | Every object is complete. The last writes before the failure can be lost. |
-| Two writes reach one key at the same time | One of them, complete: the one that commits last. |
-| Two isolates, processes or tabs use one store | cellar coordinates them with locks. |
-| A key is replaced or deleted while you read it | Your read gives you one complete version or an error, never a mix of two versions. |
-| You install a newer version of cellar | Every key, every byte and every metadata entry is as you wrote it. |
-| An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
-| Somebody reads or changes your stored files, and has no wrapping key | In a `required` bucket they cannot read an object, or make a read return bytes that you did not write under that name. [The limits](#what-encryption-does-not-protect). |
-
-- To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
-- On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
-- cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
-- An upgrade from an older major version has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object `data.meta.json` that lies beside an object `data` cannot be read after the upgrade.
-- The row about an older build is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
-
-### What a newer version can change
-
-Inside one major version, a newer version of cellar can add things. Write your code so that it still works then:
-
-| A newer version can add | So in your code |
-|:---|:---|
-| error types under `StorageError` | catch `StorageError` itself after the types that you name |
-| values to an enum, and subtypes where the documentation of the type says so | let a `switch` take a value that it does not name |
-| notices, and other words in a notice or in an error message | never read the text of a notice or of an error |
-| methods, optional parameters and capabilities | nothing changes: a new ability reaches you only when you ask for it |
-| checks to the test kit | a class of yours that passed can fail until it keeps the new promise |
-
-A newer version never does these:
-
-- It does not delete or rename anything public. A name that will go is marked as deprecated first, and stays until the next major version.
-- It does not add a member to an interface that you implement, or a parameter to a function that you pass.
-- It does not lose a store. A store that an older version wrote opens in every newer version, inside one major version.
 
 ---
 
@@ -819,7 +818,7 @@ import 'package:cellar/cellar.dart';
 final cellar = Cellar(name: 'app');
 
 void main() {
-  // Show the first screen first; the store opens behind it.
+  // show the first screen first. the store opens behind it
   unawaited(openStore());
 }
 
@@ -853,7 +852,7 @@ A failure of the store at run time is a `StorageError`. Catch the errors that yo
 try {
   await cellar.write('photos/sunset', bytes);
 } on StorageFullError {
-  // There is no space. Nothing was written. Tell the user.
+  // there is no space. nothing was written. tell the user
 } on StorageError catch (e) {
   print('storage failed: ${e.message}');
 }
@@ -892,11 +891,39 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `IncompatibleStoreError` | A newer cellar wrote this store, and this one cannot use it or can only read it. Nothing was changed. |
 | `LifecycleStopTimeoutError` | `dispose()` waited for a lifecycle check, and the check did not stop. |
 
-- `StorageError` is not sealed. A `switch` over it needs a `default` case.
+- `StorageError` is not sealed, and a newer version of cellar can add an error type under it. A `switch` over it needs a `default` case.
+- Never read the text of an error or of a notice in your code. A newer version can change the words.
 - A key that breaks a key rule is a `StorageError`, because keys often come from data. A metadata name that cellar does not accept, and a bucket that does not exist, are an `ArgumentError`.
 - One `CapabilityMissingError` depends on your data: a copy or a move of an encrypted object into a bucket without encryption. Catch it there.
 - A `copyPrefix`, `movePrefix` or `moveBucket` can meet that error after it carried other objects.
 - When another writer changed the source during a `copy` or a `move`, the older version can be at the destination.
+
+---
+
+## What you can rely on
+
+| If this happens | You get |
+|:---|:---|
+| Your app crashes during a write | The old object or the new one, complete. You never get half an object. |
+| The stream of a `writeStream` fails | The old object, unchanged. |
+| The power fails | Every object is complete. The last writes before the failure can be lost. |
+| Two writes reach one key at the same time | One of them, complete: the one that commits last. |
+| Two isolates, processes or tabs use one store | cellar coordinates them with locks. |
+| A key is replaced or deleted while you read it | Your read gives you one complete version or an error, never a mix of two versions. |
+| You install a newer version of cellar | Every key, every byte and every metadata entry is as you wrote it. |
+| An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
+| Somebody reads or changes your stored files, and has no wrapping key | In a `required` bucket they cannot read an object, or make a read return bytes that you did not write under that name. [The limits](#what-encryption-does-not-protect). |
+
+- To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
+- On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
+- cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
+
+From one version of cellar to the next:
+
+- An upgrade from an older major version has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them.
+- The row about an older build is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
+- Inside one major version, nothing public is deleted or renamed. A name that will go is marked as deprecated first, and stays until the next major version.
+- Inside one major version, no interface that you implement gets a new member, and no function that you pass gets a new parameter.
 
 ---
 
@@ -934,7 +961,7 @@ Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/wh
 
 ## Not in the box
 
-cellar stores bytes under names. It never reads what is inside an object, and it has no index and no schema.
+cellar keeps the jar closed: it stores bytes under names, and never reads what is inside an object. It has no index and no schema.
 
 **Use something else.** cellar will not do these:
 
@@ -956,6 +983,29 @@ cellar stores bytes under names. It never reads what is inside an object, and it
 <!-- needs:end later -->
 
 Do you need something else? [Open an issue](https://github.com/whuppi/cellar/issues).
+
+---
+
+## Store somewhere else
+
+You can store objects in a place that cellar does not know, such as a cloud store or a database. Write one class that implements `StorageBackend`, and give it to `Cellar.withBackends`. cellar gives you the tests that its own backends pass:
+
+```dart
+import 'package:cellar/testing.dart';
+
+Future<void> main() async {
+  final report = await StorageBackendConformance(
+    create: (_) => MyBackend(),
+  ).run();
+  if (!report.passed) throw StateError(report.toString());
+}
+```
+
+`create` receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
+
+- Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/). They have every argument and every test suite.
+- A newer version of cellar can add checks to these tests. So a class of yours that passed can fail until it keeps the new promise.
+- To use a cipher of your own, implement `SealCipher`. Its tests are `SealCipherConformance`.
 
 ---
 
