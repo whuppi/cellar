@@ -1,4 +1,4 @@
-// Laws of plan A5: a move keeps its time and a key's identity only rises; what
+// The laws of a move and of a checksum: a move keeps its time and a key's identity only rises; what
 // `checksum` promises for a whole read.
 
 import 'dart:convert';
@@ -16,7 +16,7 @@ final DateTime _fixed = DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456);
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
 void registerFileSystemA5Tests() {
-  group('A5 section 1: a move keeps its time; a key\'s identity only rises', () {
+  group('a move keeps its time; a key\'s identity only rises', () {
     for (final rounding in [false, true]) {
       final disk = rounding ? 'rounding' : 'plain';
       test('(a) a move keeps lastModified on the $disk disk', () async {
@@ -59,7 +59,7 @@ void registerFileSystemA5Tests() {
       expect(await d.fileExists('/s/k.meta.json'), isTrue);
     });
 
-    test('ruling 3: clock file lost and set back; a source with no sidecar, '
+    test('clock file lost and set back; a source with no sidecar, '
         'timed at or below what the destination held, moved onto it: the new '
         'etag differs from every etag the key had', () async {
       final clock = [_fixed];
@@ -74,23 +74,20 @@ void registerFileSystemA5Tests() {
       expect(seen, isNot(contains((await store.head('k'))!.etag)));
     });
 
-    test(
-      'ruling 3, plain destination: a source timed below a plain destination, '
-      'after the clock is lost and set back, gives a new etag',
-      () async {
-        final clock = [_fixed];
-        final d = VolatileFileSystem(now: () => clock[0]);
-        final store = fileSystemBackendWithSeams('/s', os: d);
-        await store.write('a', _text('aaaa'));
-        clock[0] = clock[0].add(const Duration(seconds: 5));
-        await store.write('k', _text('kkkk'));
-        final seen = {(await store.head('k'))!.etag!};
-        await d.deleteFile('/s/.cellar/clock');
-        clock[0] = clock[0].subtract(const Duration(days: 365));
-        await store.capabilities.mover!.move('a', 'k');
-        expect(seen, isNot(contains((await store.head('k'))!.etag)));
-      },
-    );
+    test('plain destination: a source timed below a plain destination, '
+        'after the clock is lost and set back, gives a new etag', () async {
+      final clock = [_fixed];
+      final d = VolatileFileSystem(now: () => clock[0]);
+      final store = fileSystemBackendWithSeams('/s', os: d);
+      await store.write('a', _text('aaaa'));
+      clock[0] = clock[0].add(const Duration(seconds: 5));
+      await store.write('k', _text('kkkk'));
+      final seen = {(await store.head('k'))!.etag!};
+      await d.deleteFile('/s/.cellar/clock');
+      clock[0] = clock[0].subtract(const Duration(days: 365));
+      await store.capabilities.mover!.move('a', 'k');
+      expect(seen, isNot(contains((await store.head('k'))!.etag)));
+    });
 
     test('(d) an older body moved onto a newer key on the plain disk has a '
         'sidecar', () async {
@@ -264,7 +261,7 @@ void registerFileSystemA5Tests() {
     });
   });
 
-  group('A5 section 2: what checksum promises', () {
+  group('what checksum promises', () {
     test(
       '(2) a restore with no damage: every read succeeds, with its metadata',
       () async {

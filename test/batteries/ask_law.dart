@@ -27,8 +27,8 @@ enum AskOutcome {
   argued,
 
   /// The observation is equal, nothing was said, and nothing argues it. This is
-  /// the illegal shape. A test lists it as expected only where stage 2 has not
-  /// yet fixed the ask.
+  /// the illegal shape. A test lists it as expected only where the ask is
+  /// known to be silent and not yet fixed.
   silent,
 }
 

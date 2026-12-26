@@ -197,8 +197,8 @@ void main() {
       found,
       _expected,
       reason:
-          'the contract breaks must be exactly the expected list, which stage 2 '
-          'and stage 3 empty:\n${found.join('\n')}',
+          'the contract breaks must be exactly the expected list:\n'
+          '${found.join('\n')}',
     );
   });
 

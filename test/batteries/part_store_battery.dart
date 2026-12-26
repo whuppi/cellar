@@ -1044,7 +1044,7 @@ void runPartStoreBattery() {
       },
     );
 
-    group('the format mark (ruling b)', () {
+    group('the format mark', () {
       test('is one reserved record holding a map with the version, never '
           'listed, and written on the first write', () async {
         await backend.write('a', seq(10));

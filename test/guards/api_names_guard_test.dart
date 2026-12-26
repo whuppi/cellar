@@ -64,12 +64,12 @@ void main() {
       found,
       _expected,
       reason:
-          'the name hits must be exactly the expected list, which stage 2 '
-          'empties:\n${found.join('\n')}',
+          'the name hits must be exactly the expected list:\n'
+          '${found.join('\n')}',
     );
   });
 }
 
-/// The name hits the tree has today. Every allowed name carries a reason; the
-/// stage's fixes empty this list, and a line is never added here.
+/// The name hits the tree has today. Every allowed name carries a reason. A
+/// fix takes its line out, and a line is never added here.
 const _expected = <String>[];
