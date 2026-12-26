@@ -23,13 +23,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license: MIT"></a>
 </p>
 
-cellar stores bytes under a key: images, audio, video, documents, downloads, model files, caches. On a phone, a desktop or a server the bytes are files. In a browser they are in IndexedDB. Your code for objects is the same on every platform. cellar is pure Dart: no Flutter SDK and no plugins.
+cellar stores bytes under a key: images, audio, video, documents, downloads, model files, caches. On a phone, a desktop or a server the bytes are files. In a browser they are in IndexedDB. Your code for objects is the same on every platform.
+
+cellar does what plain files leave to you. After a crash you find the old object or the new one, never half of one. A write can say "only if nobody changed it", so two writers do not replace each other's work. An encrypted object still streams. cellar is pure Dart: no Flutter SDK and no plugins.
 
 > **Building a Flutter app?** Use [`cellar_flutter`](https://github.com/whuppi/cellar_flutter). Its `openCellar()` finds the folders of your app and gives you this whole API. Everything on this page applies to it.
 
 > **Upgrading from an older version?** Read the [migration guide](docs/MIGRATION.md) first. It shows each change with the code before and after. cellar opens the data that older versions stored.
-
-> like it? a [⭐ star](https://github.com/whuppi/cellar) or [👍 like](https://pub.dev/packages/cellar) is the entire marketing budget. [Bugs & features →](https://github.com/whuppi/cellar/issues)
 
 | | What you can do |
 |:---|:---|
@@ -43,6 +43,8 @@ cellar stores bytes under a key: images, audio, video, documents, downloads, mod
 | **Store elsewhere** | Choose your own folders, or store in a place of your own |
 
 cellar is not a database, not a store for small settings and not a file picker. [Not in the box](#not-in-the-box) says what to use for those.
+
+> like it? a [⭐ star](https://github.com/whuppi/cellar) or [👍 like](https://pub.dev/packages/cellar) is the entire marketing budget. [Bugs & features →](https://github.com/whuppi/cellar/issues)
 
 ---
 
