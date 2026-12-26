@@ -569,7 +569,7 @@ final class Cellar {
   /// not a digest of the content and says nothing of who wrote the bytes.
   Future<VerifyOutcome> verify(String key, {String? bucket}) async {
     final scope = _stores.scopeFor(bucket);
-    if (scope.verifier == null) {
+    if (scope.backend.capabilities.verifier == null) {
       throw CapabilityMissingError(
         key: key,
         capability: 'verifier',
@@ -1152,7 +1152,7 @@ final class Cellar {
   /// [ArgumentError] when [bucket] is unknown.
   Future<StoragePersistence> persistence({String? bucket}) {
     final scope = _stores.scopeFor(bucket);
-    final permission = scope.persistence;
+    final permission = scope.backend.capabilities.persistence;
     if (permission == null) return Future.value(StoragePersistence.unknown);
     return permission.state();
   }
@@ -1174,7 +1174,7 @@ final class Cellar {
   /// [ArgumentError] when [bucket] is unknown.
   Future<StoragePersistence> requestPersistence({String? bucket}) {
     final scope = _stores.scopeFor(bucket);
-    final permission = scope.persistence;
+    final permission = scope.backend.capabilities.persistence;
     if (permission == null) return Future.value(StoragePersistence.unknown);
     return permission.request();
   }

@@ -218,11 +218,14 @@ final class CellarStores {
             ),
           );
         }
-        final scope = scopes[item.bucket] = StorageScope(
-          backend,
-          keyPrefix: keyPrefix,
-          purgeableBucket: item.purgeableBucket,
-        );
+        final scope = scopes[item.bucket] = switch (item.purgeableBucket) {
+          null => StorageScope(backend, keyPrefix: keyPrefix),
+          final bucket => StorageScope.purgeable(
+            backend,
+            bucket: bucket,
+            keyPrefix: keyPrefix,
+          ),
+        };
 
         if ((item.config.lifecycle?.enforceOnWrite ?? false) &&
             scope.storedBytes == null) {
@@ -276,7 +279,7 @@ final class CellarStores {
     if (notice == null || trustedNow == null) return;
     for (final MapEntry(key: bucket, value: scope) in _scopes!.entries) {
       if (_buckets[bucket]!.lifecycle?.maxAge == null) continue;
-      if (scope.ageStamps != null) continue;
+      if (scope.backend.capabilities.ageStamps != null) continue;
       tell(
         () => notice(
           StorageNotice(
@@ -302,7 +305,7 @@ final class CellarStores {
       for (final entry in _scopes!.entries)
         (
           purgeable: _buckets[entry.key]!.lifecycle?.purgeable ?? false,
-          permission: entry.value.persistence,
+          permission: entry.value.backend.capabilities.persistence,
         ),
     ];
     if (!await lastingStorageIsBestEffort(buckets) || _scopes == null) return;

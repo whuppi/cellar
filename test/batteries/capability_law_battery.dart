@@ -197,7 +197,7 @@ void runCapabilityLaw(
     }, timeout: t(10));
 
     test('persistence', () async {
-      final persistence = scope.persistence;
+      final persistence = scope.backend.capabilities.persistence;
       if (!offers.contains('persistence')) {
         expect(persistence, isNull);
         return;
@@ -208,7 +208,7 @@ void runCapabilityLaw(
     test(
       'ageStamps: the stamp changes none of the object it is written on',
       () async {
-        final stamper = scope.ageStamps;
+        final stamper = scope.backend.capabilities.ageStamps;
         if (!offers.contains('ageStamps')) {
           expect(stamper, isNull);
           return;

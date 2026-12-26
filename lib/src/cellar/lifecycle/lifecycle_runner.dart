@@ -201,7 +201,7 @@ class LifecycleRunner {
     bucket.stopListening = scope.storedBytes?.listen(
       (report) => _onReport(bucket, report),
     );
-    bucket.writers = scope.otherWriters;
+    bucket.writers = scope.backend.capabilities.otherWriters;
     scope
       ..writeStamp = (() => _time.stampForWrite(bucket))
       ..agesByStoreDate = _trustedSource == null;

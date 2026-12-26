@@ -577,7 +577,7 @@ final class EvictionPass {
   ) async {
     final info = entry.info;
     final etag = info?.etag;
-    final stamper = bucket.scope.ageStamps;
+    final stamper = bucket.scope.backend.capabilities.ageStamps;
     if (info == null || etag == null || stamper == null) return null;
     try {
       await stamper.stamp(
