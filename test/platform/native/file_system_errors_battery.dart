@@ -475,7 +475,7 @@ void registerFileSystemErrorsTests() {
       test('a full disk at any mutation is a StorageFullError naming the '
           'key', () async {
         // The first handle of an instance makes the shared handles folder,
-        // which later handles find in place (plan A8, group 2). The warm-up
+        // which later handles find in place. The warm-up
         // makes it, so the probe and every run below start from one state.
         await (await backend.capabilities.materializer!.materialize(
           'k',

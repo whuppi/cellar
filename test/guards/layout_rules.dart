@@ -288,7 +288,7 @@ RuleRun _p4(List<String> files) {
 
 /// Where each native name is looked up: the pattern of the name and the
 /// folder under os/ that may hold it (P5). Win32 names
-/// have no list in the plan, so they are not checked here.
+/// have no such list, so they are not checked here.
 final _symbolHomes = [
   (
     RegExp(r'''['"](flock|open|close|fsync|link|strerror)['"]'''),

@@ -1,4 +1,4 @@
-/// M16: a copy does not tear when its source is rewritten while it runs. The
+/// A copy does not tear when its source is rewritten while it runs. The
 /// copy pins the source's version before it reads that version's parts, so the
 /// destination is the pinned version whole, and the source keeps its new one.
 library;
@@ -14,7 +14,7 @@ import '../../harness/timeouts.dart';
 
 var _databases = 0;
 
-/// Registers the M16 copy test of IndexedDB.
+/// Registers the test of a copy whose source is rewritten.
 void registerIndexedDbRowCopyTests() {
   group('IndexedDB copy under a rewrite of its source', () {
     test('the destination is the version the copy pinned, whole, while the '

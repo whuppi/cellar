@@ -1,4 +1,4 @@
-// Laws of plan A8, group 2: liveness is a held lock, never an age. An instance
+// Liveness is a held lock, never an age. An instance
 // holds a lock on its own file for its life; a sweep removes what an owner
 // left only when the owner's lock is free, whatever the clock says.
 
@@ -15,7 +15,7 @@ import '../../harness/volatile_file_system.dart';
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
 void registerFileSystemLivenessTests() {
-  group('A8 group 2: liveness is a held lock, never an age', () {
+  group('liveness is a held lock, never an age', () {
     test('a stream paused while another instance sweeps a year ahead keeps its '
         'temp, and its write commits', () async {
       var clock = DateTime.utc(2026, 12, 16);

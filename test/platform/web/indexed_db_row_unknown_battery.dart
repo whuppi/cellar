@@ -1,4 +1,4 @@
-/// What this build never touches (P7, IndexedDB): a `reserved` row of a kind it
+/// What this build never touches in IndexedDB: a `reserved` row of a kind it
 /// does not know, and an object store it does not know, survive an open and a
 /// sweep. Only a clear removes them. A later build writes them by plain
 /// IndexedDB calls here.
@@ -60,7 +60,7 @@ Future<bool> _hasStore(String name, String store) async {
   return found;
 }
 
-/// Registers the P7 tests of IndexedDB.
+/// Registers the tests of what this build never touches.
 void registerIndexedDbRowUnknownTests() {
   group('IndexedDB: what 2.0.0 never touches', () {
     test('an unknown reserved row and an unknown object store survive an '

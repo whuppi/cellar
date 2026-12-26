@@ -172,7 +172,7 @@ void registerMaterializeBehaviorTests() {
     });
 
     // ────────────────────────────────────────────────────────────────────
-    // Two instances over one store (plan A8, group 3)
+    // Two instances over one store
     // ────────────────────────────────────────────────────────────────────
     group('two instances over one store', () {
       test('never give a decrypt temp the name of an entry another left', () async {

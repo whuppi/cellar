@@ -1675,8 +1675,8 @@ void _reports() {
   });
 }
 
-/// The kit's own promises (P15, P19, P25 and `memoryCellar`), each red until
-/// the kit keeps it.
+/// The kit's own promises: the bucket each suite names, the checks a user counts
+/// on by name, and `memoryCellar`.
 void _kitRules() {
   group('every suite names the bucket it builds a stack for', () {
     /// The bucket each suite gives its factory, once per check.
@@ -1790,21 +1790,25 @@ void _kitRules() {
       }
     });
 
-    test('the two checks of P15 and P19 exist by name', () {
-      final names = [
-        for (final check in StorageBackendConformance(
-          create: (_) => InMemoryBackend(),
-        ).checks)
-          check.name,
-      ];
-      expect(
-        names,
-        containsAll([
-          'capabilities is the same object on every read',
-          'readRange a start at or past the end answers no bytes',
-        ]),
-      );
-    });
+    test(
+      'the checks of a fixed capabilities object and of a range past the end '
+      'exist by name',
+      () {
+        final names = [
+          for (final check in StorageBackendConformance(
+            create: (_) => InMemoryBackend(),
+          ).checks)
+            check.name,
+        ];
+        expect(
+          names,
+          containsAll([
+            'capabilities is the same object on every read',
+            'readRange a start at or past the end answers no bytes',
+          ]),
+        );
+      },
+    );
 
     test('memoryCellar opens, writes and reads', () async {
       final cellar = memoryCellar();

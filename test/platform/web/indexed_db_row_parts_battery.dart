@@ -1,4 +1,4 @@
-/// The IndexedDB object row's optional `partSize` and its `lease` (P8): a row
+/// The IndexedDB object row's optional `partSize` and its `lease`: a row
 /// with a part size reads its parts at that size, and a row whose `lease` is not
 /// its `generation` is corrupted. The rows are rewritten by plain IndexedDB
 /// calls, the way a later build would write them.
@@ -16,7 +16,7 @@ var _databases = 0;
 
 const _mebibyte = 1024 * 1024;
 
-/// Registers the P8 row tests of IndexedDB.
+/// Registers the tests of a row's `partSize` and `lease`.
 void registerIndexedDbRowPartsTests() {
   group('IndexedDB row: partSize and lease', () {
     test('a row with partSize 1 MiB and four 1 MiB parts reads whole and by '

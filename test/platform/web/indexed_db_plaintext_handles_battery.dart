@@ -1,4 +1,4 @@
-// Web variants of the A9 group 7 laws (test/platform/native/plaintext_handles_battery.dart):
+// The web's side of test/platform/native/plaintext_handles_battery.dart:
 // a decrypted handle belongs to the instance that made it, and the layer
 // leaves no object or key of its own. Each instance is an EncryptedBackend
 // over its own IndexedDbBackend objects on the same database names, as two
@@ -135,373 +135,61 @@ String _name(String law) =>
     'cellar_plain_${law}_${DateTime.now().microsecondsSinceEpoch}';
 
 void runIndexedDbPlaintextHandlesBattery() {
-  group(
-    'A9 group 7 on the web: a decrypted handle belongs to its instance',
-    () {
-      test("a second instance's first materialize leaves the first instance's "
-          'handles readable', () async {
-        final name = _name('law1');
-        final a = _Layer(name);
-        addTearDown(a.inner.dispose);
-        addTearDown(a.plain.dispose);
-        await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.capabilities.materializer!.materialize(
-          'k',
-        );
-        final privateCopy = await a.layer.capabilities.materializer!
-            .materialize('k', privateCopy: true);
-
-        final b = _Layer(name);
-        addTearDown(b.inner.dispose);
-        addTearDown(b.plain.dispose);
-        final bHandle = await b.layer.capabilities.materializer!.materialize(
-          'k',
-        );
-        expect(await _bytesAt(shared), _text('plain bytes'));
-        expect(await _bytesAt(privateCopy), _text('plain bytes'));
-
-        await bHandle.dispose();
-        await shared.dispose();
-        await privateCopy.dispose();
-      });
-
-      test('a handle made of a stream of a narrower type serves its '
-          'bytes', () async {
-        final backend = _Layer(_name('narrower'));
-        addTearDown(backend.inner.dispose);
-        addTearDown(backend.plain.dispose);
-        final data = Uint8List.fromList([
-          for (var i = 0; i < 300 * 1024; i++) i % 251,
-        ]);
-        // As a decrypted copy is streamed, and as a caller's own stream.
-        Stream<Uint8List> narrower() async* {
-          for (var at = 0; at < data.length; at += 100 * 1024) {
-            yield Uint8List.sublistView(data, at, at + 100 * 1024);
-          }
-        }
-
-        for (final maker in [
-          backend.plain.capabilities.materializer!,
-          backend.layer.capabilities.materializer!,
-        ]) {
-          final handle = await maker.materializeStream(narrower(), key: 'made');
-          expect(await _bytesAt(handle), data);
-          await handle.dispose();
-        }
-      });
-
-      test(
-        'a handle folder whose owner holds no lock goes at the next sweep',
-        () async {
-          final name = _name('law2');
-          final notices = <String>[];
-          final a = _Layer(
-            name,
-            onNotice: (notice) => notices.add(notice.message),
-          );
-          addTearDown(a.inner.dispose);
-          addTearDown(a.plain.dispose);
-          await a.layer.write('k', _text('plain bytes'));
-          final held = await a.layer.capabilities.materializer!.materialize(
-            'k',
-            privateCopy: true,
-          );
-          addTearDown(held.dispose);
-          if (!web_backend.indexedDbBackendCanCreateWritable()) {
-            expect(held, isA<MaterializedUri>());
-            expect(held.uri.scheme, 'blob');
-            expect(held.isSnapshot, isTrue);
-            expect(await _bytesAt(held), _text('plain bytes'));
-            expect(notices, hasLength(1));
-            return;
-          }
-          expect(
-            await _handleFiles(a.plainName),
-            isNotEmpty,
-            reason: 'premise',
-          );
-
-          // A folder of an owner that holds no handle lock, as a dead process
-          // leaves it.
-          final root = await web.window.navigator.storage.getDirectory().toDart;
-          final handles = await root
-              .getDirectoryHandle(
-                'cellar-handles',
-                web.FileSystemGetDirectoryOptions(create: true),
-              )
-              .toDart;
-          final database = await handles
-              .getDirectoryHandle(
-                'd-${Uri.encodeComponent(a.plainName)}',
-                web.FileSystemGetDirectoryOptions(create: true),
-              )
-              .toDart;
-          final owner = await database
-              .getDirectoryHandle(
-                '0123456789abcdef',
-                web.FileSystemGetDirectoryOptions(create: true),
-              )
-              .toDart;
-          final slot = await owner
-              .getDirectoryHandle(
-                '0',
-                web.FileSystemGetDirectoryOptions(create: true),
-              )
-              .toDart;
-          await slot
-              .getFileHandle('dead', web.FileSystemGetFileOptions(create: true))
-              .toDart;
-
-          final sweeper = _Layer(name);
-          addTearDown(sweeper.plain.dispose);
-          await sweeper.plain.capabilities.leftovers!.sweep();
-          final files = await _handleFiles(a.plainName);
-          expect(
-            files.where((f) => f.startsWith('0123456789abcdef/')),
-            isEmpty,
-            reason: 'the owner holds no lock, so its folder goes',
-          );
-          expect(
-            files,
-            isNotEmpty,
-            reason:
-                'the live handle of an instance that holds its lock is kept',
-          );
-          await held.dispose();
-        },
+  group('on the web a decrypted handle belongs to its instance', () {
+    test("a second instance's first materialize leaves the first instance's "
+        'handles readable', () async {
+      final name = _name('law1');
+      final a = _Layer(name);
+      addTearDown(a.inner.dispose);
+      addTearDown(a.plain.dispose);
+      await a.layer.write('k', _text('plain bytes'));
+      final shared = await a.layer.capabilities.materializer!.materialize('k');
+      final privateCopy = await a.layer.capabilities.materializer!.materialize(
+        'k',
+        privateCopy: true,
       );
 
-      for (final (error, type) in [
-        ('NoModificationAllowedError', 'a WriteError'),
-        ('QuotaExceededError', 'a StorageFullError'),
-      ]) {
-        test('every call of the private file system refused in turn with '
-            '$error: materialize is $type naming the key, no file stays, and '
-            'the next handle works', () async {
-          if (!web_backend.indexedDbBackendCanCreateWritable()) {
-            markTestSkipped('this page makes no files');
-            return;
-          }
-          final name = _name('refused$error');
-          final a = _Layer(name);
-          addTearDown(a.inner.dispose);
-          addTearDown(a.plain.dispose);
-          await a.layer.write('k', _text('plain bytes'));
-          // The first handle decides that the page has files.
-          await (await a.layer.capabilities.materializer!.materialize('k'))
-              .dispose();
+      final b = _Layer(name);
+      addTearDown(b.inner.dispose);
+      addTearDown(b.plain.dispose);
+      final bHandle = await b.layer.capabilities.materializer!.materialize('k');
+      expect(await _bytesAt(shared), _text('plain bytes'));
+      expect(await _bytesAt(privateCopy), _text('plain bytes'));
 
-          final files = RefusingFiles();
-          addTearDown(files.restore);
-          final refused = <String?>{};
-          for (final privateCopy in [false, true]) {
-            final before = files.calls;
-            final probe = await a.layer.capabilities.materializer!.materialize(
-              'k',
-              privateCopy: privateCopy,
-            );
-            final calls = files.calls - before;
-            await probe.dispose();
-            expect(calls, greaterThanOrEqualTo(8));
-            for (var n = 1; n <= calls; n++) {
-              files.refuseCall(n, error);
-              Object? failure;
-              try {
-                await (await a.layer.capabilities.materializer!.materialize(
-                  'k',
-                  privateCopy: privateCopy,
-                )).dispose();
-              } catch (caught) {
-                failure = caught;
-              }
-              final at = 'call $n of $calls (${files.refused})';
-              refused.add(files.refused);
-              expect(
-                failure,
-                error == 'QuotaExceededError'
-                    ? isA<StorageFullError>()
-                    : allOf(isA<WriteError>(), isNot(isA<StorageFullError>())),
-                reason: at,
-              );
-              failure as WriteError;
-              expect(failure.key, 'k', reason: at);
-              expect('${failure.cause}', startsWith('$error: '), reason: at);
-              expect(await _handleFiles(a.plainName), isEmpty, reason: at);
-            }
-          }
-          expect(
-            refused,
-            containsAll([
-              'getDirectory',
-              'getDirectoryHandle',
-              'getFileHandle',
-              'createWritable',
-              'write',
-              'close',
-              'getFile',
-            ]),
-          );
-          files.restore();
-          final handle = await a.layer.capabilities.materializer!.materialize(
-            'k',
-          );
-          expect(await _bytesAt(handle), _text('plain bytes'));
-          await handle.dispose();
-        });
+      await bHandle.dispose();
+      await shared.dispose();
+      await privateCopy.dispose();
+    });
+
+    test('a handle made of a stream of a narrower type serves its '
+        'bytes', () async {
+      final backend = _Layer(_name('narrower'));
+      addTearDown(backend.inner.dispose);
+      addTearDown(backend.plain.dispose);
+      final data = Uint8List.fromList([
+        for (var i = 0; i < 300 * 1024; i++) i % 251,
+      ]);
+      // As a decrypted copy is streamed, and as a caller's own stream.
+      Stream<Uint8List> narrower() async* {
+        for (var at = 0; at < data.length; at += 100 * 1024) {
+          yield Uint8List.sublistView(data, at, at + 100 * 1024);
+        }
       }
 
-      test("an error of the caller's own stream reaches the caller as it is, "
-          'and leaves no file', () async {
-        final backend = web_backend.IndexedDbBackend(
-          databaseName: _name('ownstream'),
-        );
-        addTearDown(backend.dispose);
-        final own = Exception('the source of the caller');
-        Stream<List<int>> failing() async* {
-          yield _text('plain');
-          throw own;
-        }
-
-        await expectLater(
-          backend.capabilities.materializer!.materializeStream(
-            failing(),
-            key: 'k',
-          ),
-          throwsA(same(own)),
-        );
-      });
-
-      test('a live handle survives a sweep by another instance', () async {
-        final name = _name('law3');
-        final a = _Layer(name);
-        addTearDown(a.inner.dispose);
-        addTearDown(a.plain.dispose);
-        await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.capabilities.materializer!.materialize(
-          'k',
-        );
-        final privateCopy = await a.layer.capabilities.materializer!
-            .materialize('k', privateCopy: true);
-
-        final b = _Layer(name);
-        addTearDown(b.inner.dispose);
-        addTearDown(b.plain.dispose);
-        await b.inner.capabilities.leftovers!.sweep();
-        await b.plain.capabilities.leftovers!.sweep();
-
-        expect(await _bytesAt(shared), _text('plain bytes'));
-        expect(await _bytesAt(privateCopy), _text('plain bytes'));
-        await shared.dispose();
-        await privateCopy.dispose();
-      });
-
-      test('a live handle survives a clock a year ahead and a sweep by another '
-          'instance', () async {
-        final name = _name('law3clock');
-        final clock = _MovableClock(DateTime.utc(2026, 12, 16));
-        final a = _Layer(name, clock: clock);
-        addTearDown(a.inner.dispose);
-        addTearDown(a.plain.dispose);
-        await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.capabilities.materializer!.materialize(
-          'k',
-        );
-        final privateCopy = await a.layer.capabilities.materializer!
-            .materialize('k', privateCopy: true);
-
-        clock.wall = DateTime.utc(2027, 12, 16);
-        final b = _Layer(name, clock: clock);
-        addTearDown(b.inner.dispose);
-        addTearDown(b.plain.dispose);
-        await b.inner.capabilities.leftovers!.sweep();
-        await b.plain.capabilities.leftovers!.sweep();
-
-        expect(await _bytesAt(shared), _text('plain bytes'));
-        expect(await _bytesAt(privateCopy), _text('plain bytes'));
-        await shared.dispose();
-        await privateCopy.dispose();
-      });
-
-      test('a handle outlives its backend: after the backend is disposed and a '
-          'second instance sweeps, the handle still reads its bytes', () async {
-        final name = _name('b2one');
-        final a = _Layer(name);
-        await a.layer.write('k', _text('held past dispose'));
-        final shared = await a.layer.capabilities.materializer!.materialize(
-          'k',
-        );
-        final privateCopy = await a.layer.capabilities.materializer!
-            .materialize('k', privateCopy: true);
-        await a.layer.dispose();
-        await a.inner.dispose();
-        await a.plain.dispose();
-
-        final b = _Layer(name);
-        addTearDown(b.inner.dispose);
-        addTearDown(b.plain.dispose);
-        await b.inner.capabilities.leftovers!.sweep();
-        await b.plain.capabilities.leftovers!.sweep();
-
-        expect(await _bytesAt(shared), _text('held past dispose'));
-        expect(await _bytesAt(privateCopy), _text('held past dispose'));
-        await shared.dispose();
-        await privateCopy.dispose();
-      });
-
-      test('a handle disposed after its backend removes its file', () async {
-        final name = _name('b2two');
-        final a = _Layer(name);
-        await a.layer.write('k', _text('released'));
-        final handle = await a.layer.capabilities.materializer!.materialize(
-          'k',
-          privateCopy: true,
-        );
-        await a.inner.dispose();
-        await a.plain.dispose();
+      for (final maker in [
+        backend.plain.capabilities.materializer!,
+        backend.layer.capabilities.materializer!,
+      ]) {
+        final handle = await maker.materializeStream(narrower(), key: 'made');
+        expect(await _bytesAt(handle), data);
         await handle.dispose();
+      }
+    });
 
-        expect(await _handleFiles(a.plainName), isEmpty);
-        final b = _Layer(name);
-        addTearDown(b.inner.dispose);
-        addTearDown(b.plain.dispose);
-        await b.plain.capabilities.leftovers!.sweep();
-        expect(await _handleFiles(a.plainName), isEmpty);
-      });
-
-      test('2.0.0 writes no key of its own into either store, after any mix of '
-          'shared and privateCopy materializes and disposes', () async {
-        final name = _name('law4');
-        final a = _Layer(name);
-        addTearDown(a.inner.dispose);
-        addTearDown(a.plain.dispose);
-        await a.layer.write('k', _text('one'));
-        await a.layer.write('j', _text('two'));
-        final h1 = await a.layer.capabilities.materializer!.materialize('k');
-        final h2 = await a.layer.capabilities.materializer!.materialize(
-          'k',
-          privateCopy: true,
-        );
-        final h3 = await a.layer.capabilities.materializer!.materialize('j');
-        await h1.dispose();
-
-        expect((await listAll(a.plain, '')).map((o) => o.key), isEmpty);
-        expect(
-          (await listAll(a.inner, '')).map((o) => o.key),
-          unorderedEquals([keys.encryptedStateKey, 'j', 'k']),
-        );
-
-        await h2.dispose();
-        await h3.dispose();
-        expect((await listAll(a.plain, '')).map((o) => o.key), isEmpty);
-        expect(
-          (await listAll(a.inner, '')).map((o) => o.key),
-          unorderedEquals([keys.encryptedStateKey, 'j', 'k']),
-        );
-      });
-
-      test('nothing at rest after the last dispose: the handle folder of the '
-          'plaintext store holds no file', () async {
-        final name = _name('law5');
+    test(
+      'a handle folder whose owner holds no lock goes at the next sweep',
+      () async {
+        final name = _name('law2');
         final notices = <String>[];
         final a = _Layer(
           name,
@@ -510,70 +198,363 @@ void runIndexedDbPlaintextHandlesBattery() {
         addTearDown(a.inner.dispose);
         addTearDown(a.plain.dispose);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.capabilities.materializer!.materialize(
+        final held = await a.layer.capabilities.materializer!.materialize(
           'k',
+          privateCopy: true,
         );
-        final privateCopy = await a.layer.capabilities.materializer!
-            .materialize('k', privateCopy: true);
+        addTearDown(held.dispose);
         if (!web_backend.indexedDbBackendCanCreateWritable()) {
-          for (final handle in [shared, privateCopy]) {
-            expect(handle, isA<MaterializedUri>());
-            expect(handle.uri.scheme, 'blob');
-            expect(handle.isSnapshot, isTrue);
-            expect(await _bytesAt(handle), _text('plain bytes'));
-          }
-          expect(await _handleFiles(a.plainName), isEmpty);
+          expect(held, isA<MaterializedUri>());
+          expect(held.uri.scheme, 'blob');
+          expect(held.isSnapshot, isTrue);
+          expect(await _bytesAt(held), _text('plain bytes'));
           expect(notices, hasLength(1));
-          await shared.dispose();
-          await privateCopy.dispose();
           return;
         }
         expect(await _handleFiles(a.plainName), isNotEmpty, reason: 'premise');
 
+        // A folder of an owner that holds no handle lock, as a dead process
+        // leaves it.
+        final root = await web.window.navigator.storage.getDirectory().toDart;
+        final handles = await root
+            .getDirectoryHandle(
+              'cellar-handles',
+              web.FileSystemGetDirectoryOptions(create: true),
+            )
+            .toDart;
+        final database = await handles
+            .getDirectoryHandle(
+              'd-${Uri.encodeComponent(a.plainName)}',
+              web.FileSystemGetDirectoryOptions(create: true),
+            )
+            .toDart;
+        final owner = await database
+            .getDirectoryHandle(
+              '0123456789abcdef',
+              web.FileSystemGetDirectoryOptions(create: true),
+            )
+            .toDart;
+        final slot = await owner
+            .getDirectoryHandle(
+              '0',
+              web.FileSystemGetDirectoryOptions(create: true),
+            )
+            .toDart;
+        await slot
+            .getFileHandle('dead', web.FileSystemGetFileOptions(create: true))
+            .toDart;
+
+        final sweeper = _Layer(name);
+        addTearDown(sweeper.plain.dispose);
+        await sweeper.plain.capabilities.leftovers!.sweep();
+        final files = await _handleFiles(a.plainName);
+        expect(
+          files.where((f) => f.startsWith('0123456789abcdef/')),
+          isEmpty,
+          reason: 'the owner holds no lock, so its folder goes',
+        );
+        expect(
+          files,
+          isNotEmpty,
+          reason: 'the live handle of an instance that holds its lock is kept',
+        );
+        await held.dispose();
+      },
+    );
+
+    for (final (error, type) in [
+      ('NoModificationAllowedError', 'a WriteError'),
+      ('QuotaExceededError', 'a StorageFullError'),
+    ]) {
+      test('every call of the private file system refused in turn with '
+          '$error: materialize is $type naming the key, no file stays, and '
+          'the next handle works', () async {
+        if (!web_backend.indexedDbBackendCanCreateWritable()) {
+          markTestSkipped('this page makes no files');
+          return;
+        }
+        final name = _name('refused$error');
+        final a = _Layer(name);
+        addTearDown(a.inner.dispose);
+        addTearDown(a.plain.dispose);
+        await a.layer.write('k', _text('plain bytes'));
+        // The first handle decides that the page has files.
+        await (await a.layer.capabilities.materializer!.materialize('k'))
+            .dispose();
+
+        final files = RefusingFiles();
+        addTearDown(files.restore);
+        final refused = <String?>{};
+        for (final privateCopy in [false, true]) {
+          final before = files.calls;
+          final probe = await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: privateCopy,
+          );
+          final calls = files.calls - before;
+          await probe.dispose();
+          expect(calls, greaterThanOrEqualTo(8));
+          for (var n = 1; n <= calls; n++) {
+            files.refuseCall(n, error);
+            Object? failure;
+            try {
+              await (await a.layer.capabilities.materializer!.materialize(
+                'k',
+                privateCopy: privateCopy,
+              )).dispose();
+            } catch (caught) {
+              failure = caught;
+            }
+            final at = 'call $n of $calls (${files.refused})';
+            refused.add(files.refused);
+            expect(
+              failure,
+              error == 'QuotaExceededError'
+                  ? isA<StorageFullError>()
+                  : allOf(isA<WriteError>(), isNot(isA<StorageFullError>())),
+              reason: at,
+            );
+            failure as WriteError;
+            expect(failure.key, 'k', reason: at);
+            expect('${failure.cause}', startsWith('$error: '), reason: at);
+            expect(await _handleFiles(a.plainName), isEmpty, reason: at);
+          }
+        }
+        expect(
+          refused,
+          containsAll([
+            'getDirectory',
+            'getDirectoryHandle',
+            'getFileHandle',
+            'createWritable',
+            'write',
+            'close',
+            'getFile',
+          ]),
+        );
+        files.restore();
+        final handle = await a.layer.capabilities.materializer!.materialize(
+          'k',
+        );
+        expect(await _bytesAt(handle), _text('plain bytes'));
+        await handle.dispose();
+      });
+    }
+
+    test("an error of the caller's own stream reaches the caller as it is, "
+        'and leaves no file', () async {
+      final backend = web_backend.IndexedDbBackend(
+        databaseName: _name('ownstream'),
+      );
+      addTearDown(backend.dispose);
+      final own = Exception('the source of the caller');
+      Stream<List<int>> failing() async* {
+        yield _text('plain');
+        throw own;
+      }
+
+      await expectLater(
+        backend.capabilities.materializer!.materializeStream(
+          failing(),
+          key: 'k',
+        ),
+        throwsA(same(own)),
+      );
+    });
+
+    test('a live handle survives a sweep by another instance', () async {
+      final name = _name('law3');
+      final a = _Layer(name);
+      addTearDown(a.inner.dispose);
+      addTearDown(a.plain.dispose);
+      await a.layer.write('k', _text('plain bytes'));
+      final shared = await a.layer.capabilities.materializer!.materialize('k');
+      final privateCopy = await a.layer.capabilities.materializer!.materialize(
+        'k',
+        privateCopy: true,
+      );
+
+      final b = _Layer(name);
+      addTearDown(b.inner.dispose);
+      addTearDown(b.plain.dispose);
+      await b.inner.capabilities.leftovers!.sweep();
+      await b.plain.capabilities.leftovers!.sweep();
+
+      expect(await _bytesAt(shared), _text('plain bytes'));
+      expect(await _bytesAt(privateCopy), _text('plain bytes'));
+      await shared.dispose();
+      await privateCopy.dispose();
+    });
+
+    test('a live handle survives a clock a year ahead and a sweep by another '
+        'instance', () async {
+      final name = _name('law3clock');
+      final clock = _MovableClock(DateTime.utc(2026, 12, 16));
+      final a = _Layer(name, clock: clock);
+      addTearDown(a.inner.dispose);
+      addTearDown(a.plain.dispose);
+      await a.layer.write('k', _text('plain bytes'));
+      final shared = await a.layer.capabilities.materializer!.materialize('k');
+      final privateCopy = await a.layer.capabilities.materializer!.materialize(
+        'k',
+        privateCopy: true,
+      );
+
+      clock.wall = DateTime.utc(2027, 12, 16);
+      final b = _Layer(name, clock: clock);
+      addTearDown(b.inner.dispose);
+      addTearDown(b.plain.dispose);
+      await b.inner.capabilities.leftovers!.sweep();
+      await b.plain.capabilities.leftovers!.sweep();
+
+      expect(await _bytesAt(shared), _text('plain bytes'));
+      expect(await _bytesAt(privateCopy), _text('plain bytes'));
+      await shared.dispose();
+      await privateCopy.dispose();
+    });
+
+    test('a handle outlives its backend: after the backend is disposed and a '
+        'second instance sweeps, the handle still reads its bytes', () async {
+      final name = _name('b2one');
+      final a = _Layer(name);
+      await a.layer.write('k', _text('held past dispose'));
+      final shared = await a.layer.capabilities.materializer!.materialize('k');
+      final privateCopy = await a.layer.capabilities.materializer!.materialize(
+        'k',
+        privateCopy: true,
+      );
+      await a.layer.dispose();
+      await a.inner.dispose();
+      await a.plain.dispose();
+
+      final b = _Layer(name);
+      addTearDown(b.inner.dispose);
+      addTearDown(b.plain.dispose);
+      await b.inner.capabilities.leftovers!.sweep();
+      await b.plain.capabilities.leftovers!.sweep();
+
+      expect(await _bytesAt(shared), _text('held past dispose'));
+      expect(await _bytesAt(privateCopy), _text('held past dispose'));
+      await shared.dispose();
+      await privateCopy.dispose();
+    });
+
+    test('a handle disposed after its backend removes its file', () async {
+      final name = _name('b2two');
+      final a = _Layer(name);
+      await a.layer.write('k', _text('released'));
+      final handle = await a.layer.capabilities.materializer!.materialize(
+        'k',
+        privateCopy: true,
+      );
+      await a.inner.dispose();
+      await a.plain.dispose();
+      await handle.dispose();
+
+      expect(await _handleFiles(a.plainName), isEmpty);
+      final b = _Layer(name);
+      addTearDown(b.inner.dispose);
+      addTearDown(b.plain.dispose);
+      await b.plain.capabilities.leftovers!.sweep();
+      expect(await _handleFiles(a.plainName), isEmpty);
+    });
+
+    test('2.0.0 writes no key of its own into either store, after any mix of '
+        'shared and privateCopy materializes and disposes', () async {
+      final name = _name('law4');
+      final a = _Layer(name);
+      addTearDown(a.inner.dispose);
+      addTearDown(a.plain.dispose);
+      await a.layer.write('k', _text('one'));
+      await a.layer.write('j', _text('two'));
+      final h1 = await a.layer.capabilities.materializer!.materialize('k');
+      final h2 = await a.layer.capabilities.materializer!.materialize(
+        'k',
+        privateCopy: true,
+      );
+      final h3 = await a.layer.capabilities.materializer!.materialize('j');
+      await h1.dispose();
+
+      expect((await listAll(a.plain, '')).map((o) => o.key), isEmpty);
+      expect(
+        (await listAll(a.inner, '')).map((o) => o.key),
+        unorderedEquals([keys.encryptedStateKey, 'j', 'k']),
+      );
+
+      await h2.dispose();
+      await h3.dispose();
+      expect((await listAll(a.plain, '')).map((o) => o.key), isEmpty);
+      expect(
+        (await listAll(a.inner, '')).map((o) => o.key),
+        unorderedEquals([keys.encryptedStateKey, 'j', 'k']),
+      );
+    });
+
+    test('nothing at rest after the last dispose: the handle folder of the '
+        'plaintext store holds no file', () async {
+      final name = _name('law5');
+      final notices = <String>[];
+      final a = _Layer(name, onNotice: (notice) => notices.add(notice.message));
+      addTearDown(a.inner.dispose);
+      addTearDown(a.plain.dispose);
+      await a.layer.write('k', _text('plain bytes'));
+      final shared = await a.layer.capabilities.materializer!.materialize('k');
+      final privateCopy = await a.layer.capabilities.materializer!.materialize(
+        'k',
+        privateCopy: true,
+      );
+      if (!web_backend.indexedDbBackendCanCreateWritable()) {
+        for (final handle in [shared, privateCopy]) {
+          expect(handle, isA<MaterializedUri>());
+          expect(handle.uri.scheme, 'blob');
+          expect(handle.isSnapshot, isTrue);
+          expect(await _bytesAt(handle), _text('plain bytes'));
+        }
+        expect(await _handleFiles(a.plainName), isEmpty);
+        expect(notices, hasLength(1));
         await shared.dispose();
         await privateCopy.dispose();
-        expect(await _handleFiles(a.plainName), isEmpty);
-      });
+        return;
+      }
+      expect(await _handleFiles(a.plainName), isNotEmpty, reason: 'premise');
 
-      test(
-        "a 1.0.0 leftover in the bucket is removed when the bucket opens, and "
-        "a caller's own object is never taken for one",
-        () async {
-          final name = _name('law8');
-          final raw = web_backend.IndexedDbBackend(databaseName: name);
-          addTearDown(raw.dispose);
-          await raw.write(
-            'k.__decrypted.1700000000000000-0',
-            _text('plaintext'),
-            const WriteOptions(
-              encrypt: false,
-              metadata: {'source': 'decrypt-fresh'},
-            ),
-          );
-          await raw.write(
-            'own.__decrypted.x',
-            _text('mine'),
-            const WriteOptions(encrypt: false),
-          );
-          await raw.write(
-            'shape.__decrypted.2-1',
-            _text('mine too'),
-            const WriteOptions(encrypt: false),
-          );
+      await shared.dispose();
+      await privateCopy.dispose();
+      expect(await _handleFiles(a.plainName), isEmpty);
+    });
 
-          final a = _Layer(name);
-          addTearDown(a.inner.dispose);
-          addTearDown(a.plain.dispose);
-          await a.layer.exists('k');
-
-          final keys = (await listAll(a.inner, '')).map((o) => o.key).toSet();
-          expect(keys, isNot(contains('k.__decrypted.1700000000000000-0')));
-          expect(
-            keys,
-            containsAll(['own.__decrypted.x', 'shape.__decrypted.2-1']),
-          );
-        },
+    test("a 1.0.0 leftover in the bucket is removed when the bucket opens, and "
+        "a caller's own object is never taken for one", () async {
+      final name = _name('law8');
+      final raw = web_backend.IndexedDbBackend(databaseName: name);
+      addTearDown(raw.dispose);
+      await raw.write(
+        'k.__decrypted.1700000000000000-0',
+        _text('plaintext'),
+        const WriteOptions(
+          encrypt: false,
+          metadata: {'source': 'decrypt-fresh'},
+        ),
       );
-    },
-  );
+      await raw.write(
+        'own.__decrypted.x',
+        _text('mine'),
+        const WriteOptions(encrypt: false),
+      );
+      await raw.write(
+        'shape.__decrypted.2-1',
+        _text('mine too'),
+        const WriteOptions(encrypt: false),
+      );
+
+      final a = _Layer(name);
+      addTearDown(a.inner.dispose);
+      addTearDown(a.plain.dispose);
+      await a.layer.exists('k');
+
+      final keys = (await listAll(a.inner, '')).map((o) => o.key).toSet();
+      expect(keys, isNot(contains('k.__decrypted.1700000000000000-0')));
+      expect(keys, containsAll(['own.__decrypted.x', 'shape.__decrypted.2-1']));
+    });
+  });
 }

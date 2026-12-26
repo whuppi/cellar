@@ -2,8 +2,8 @@
 /// wrote into loses nothing under this build. It holds the seed run, the carry
 /// table (F3) and the injection as data. Each owner's part (a medium, its raw
 /// writes and its reserved-space checks) implements [LaterMinorOwner] in its
-/// own folder. The expectations come from the format rules and the rulings,
-/// never from what this code does.
+/// own folder. The expectations come from the format rules, never
+/// from what this code does.
 library;
 
 import 'dart:convert';

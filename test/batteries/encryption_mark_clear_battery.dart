@@ -295,7 +295,7 @@ void runEncryptionMarkClearBattery() {
         await _mark(s.raw, facts);
         final a = _layer(s.mark);
         await a.write('a', _plain);
-        // A later build raises the gates while this instance runs (P1's limit):
+        // A later build raises the gates while this instance runs:
         // the instance wrote under the mark before, and clears under the raised one.
         await _mark(s.raw, {...facts, ...raised});
         s.mark.marksToFail = 1;

@@ -15,7 +15,7 @@ final DateTime _fixed = DateTime.utc(2030, 1, 1, 0, 0, 0, 123, 456);
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
-void registerFileSystemA5Tests() {
+void registerFileSystemMoveChecksumTests() {
   group('a move keeps its time; a key\'s identity only rises', () {
     for (final rounding in [false, true]) {
       final disk = rounding ? 'rounding' : 'plain';

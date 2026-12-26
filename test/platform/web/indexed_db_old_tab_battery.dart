@@ -82,7 +82,7 @@ Future<void> _plantForeignDatabase(String name) async {
   await done.future;
 }
 
-// ── A newer build closes the connection inside a call (B2) ──────────────
+// ── A newer build closes the connection inside a call ───────────────────
 
 var _midDatabases = 0;
 

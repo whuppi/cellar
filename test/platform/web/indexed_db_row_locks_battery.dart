@@ -1,4 +1,4 @@
-/// The browser store's Web Lock names (P8): the spec's `locks` section names
+/// The browser store's Web Lock names: the spec's `locks` section names
 /// each of the five name shapes and the modes it is taken in. Every name the
 /// five functions return, for a database name that holds `!` and a space, is
 /// one of the spec's shapes, and the encoding is `Uri.encodeComponent`.

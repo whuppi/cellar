@@ -412,7 +412,7 @@ void registerFileSystemHandleTests() {
       final handle = await backend.capabilities.materializer!.materialize('k');
       final folder = File(handle.path).parent;
       final instance = folder.parent;
-      // The lease is gone (plan A8, group 2): the instance folder holds only
+      // No lease file is there: the instance folder holds only
       // the handle's folder, named 0.
       expect(_names(instance), unorderedEquals(['0']));
 

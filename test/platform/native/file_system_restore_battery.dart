@@ -33,9 +33,9 @@ void registerFileSystemRestoreTests({bool windowsStyle = false}) {
 }
 
 void _restoreTests() {
-  group('R2: the clock never goes below what a key holds', () {});
+  group('the clock never goes below what a key holds', () {});
 
-  group('R3: a remount changes times, and no etag of a key names two states', () {
+  group('a remount changes times, and no etag of a key names two states', () {
     test(
       'a limit: a volume that stores a coarser time than it answers can leave '
       'the old object with the new metadata after a power cut during a '
@@ -278,7 +278,7 @@ void _restoreTests() {
   });
 
   test(
-    'R2 floor and restore laws use the whole-second fake only where named',
+    'the floor and restore laws use the whole-second fake only where named',
     () {
       expect(wholeSecondDisk(DateTime.utc(2030)), isA<VolatileFileSystem>());
     },

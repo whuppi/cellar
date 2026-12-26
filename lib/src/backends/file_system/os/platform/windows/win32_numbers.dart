@@ -246,7 +246,7 @@ const Set<int> win32OpenRefusals = {
 
 /// What a rename over a file and a delete wait for. Access denied is here: a
 /// holder of the target answers it, and it cannot be told from a permission
-/// failure. Plan section 2 gives this set.
+/// failure.
 const Set<int> win32ChangeRefusals = {
   windowsSharingViolation,
   windowsAccessDenied,

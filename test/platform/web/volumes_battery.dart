@@ -726,7 +726,7 @@ void runVolumesBattery() {
       }
 
       test(
-        'B4: a copy of a folder volume holding a 256 MB file moves no byte '
+        'a copy of a folder volume holding a 256 MB file moves no byte '
         'through the page, and leaves its heap within 16 MB of where it started',
         () async {
           final source = await volumes.create(
@@ -784,50 +784,42 @@ void runVolumesBattery() {
         skip: _noGcReason(),
       );
 
-      test(
-        'B5: a write that fails mid-copy aborts its writer, so the sweep from '
-        'the same page removes the half copy',
-        () async {
-          final source = await volumes.create(
-            'wr',
-            form: VolumeForm.directory,
-          ) as VolumeOpfsDirectory;
-          if (!indexedDbBackendCanCreateWritable()) {
-            await expectLater(
-              volumes.copyTo('wr', volumes, 'wr2'),
-              throwsA(isA<CapabilityMissingError>()),
-            );
-            expect(await volumes.keys('wr2'), isEmpty);
-            return;
-          }
-          await _writeFile(
-            source.path,
-            'data',
-            List.filled(9 * 1024 * 1024, 7),
+      test('a write that fails mid-copy aborts its writer, so the sweep from '
+          'the same page removes the half copy', () async {
+        final source = await volumes.create(
+          'wr',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        if (!indexedDbBackendCanCreateWritable()) {
+          await expectLater(
+            volumes.copyTo('wr', volumes, 'wr2'),
+            throwsA(isA<CapabilityMissingError>()),
           );
-          final failing = _FailRead();
-          try {
-            await expectLater(
-              volumes.copyTo('wr', volumes, 'wr2'),
-              throwsA(anything),
-            );
-          } finally {
-            failing.restore();
-          }
-
-          await backend.capabilities.leftovers!.sweep();
-          expect(
-            await _incarnationFolders(databaseName),
-            hasLength(1),
-            reason:
-                'only the source remains: a writer left open would keep the '
-                'half copy',
+          expect(await volumes.keys('wr2'), isEmpty);
+          return;
+        }
+        await _writeFile(source.path, 'data', List.filled(9 * 1024 * 1024, 7));
+        final failing = _FailRead();
+        try {
+          await expectLater(
+            volumes.copyTo('wr', volumes, 'wr2'),
+            throwsA(anything),
           );
-        },
-        timeout: t(60),
-      );
+        } finally {
+          failing.restore();
+        }
 
-      test('N3: a source record whose folder is missing is damage: the copy throws '
+        await backend.capabilities.leftovers!.sweep();
+        expect(
+          await _incarnationFolders(databaseName),
+          hasLength(1),
+          reason:
+              'only the source remains: a writer left open would keep the '
+              'half copy',
+        );
+      }, timeout: t(60));
+
+      test('a source record whose folder is missing is damage: the copy throws '
           'naming the key and commits nothing', () async {
         final source = await volumes.create(
           'gone',
@@ -1396,7 +1388,7 @@ void runVolumesBattery() {
         expect(tombstones, hasLength(1));
         final half = tombstones.single.substring('.tombstone/'.length);
         // The copy is alive, and its tombstone is two days old: a copy's life
-        // is its Web Lock, never the age of its tombstone (plan A8, group 2).
+        // is its Web Lock, never the age of its tombstone.
         await _plantTombstone(
           otherName,
           half,

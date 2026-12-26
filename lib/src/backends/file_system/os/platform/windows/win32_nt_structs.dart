@@ -1,5 +1,5 @@
 /// The NT structs the Windows calls take, laid out as the C structs of a 64-bit
-/// target (plan section 1.2). Each field's offset is checked by
+/// target. Each field's offset is checked by
 /// test/platform/native/win32_ffi/win32_structs_battery.dart.
 library;
 

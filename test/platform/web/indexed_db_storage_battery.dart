@@ -997,10 +997,10 @@ void runIndexedDbStorageBattery() {
       timeout: t(30),
     );
 
-    test('row 8: handle full read, handle slice and reader range keep the '
+    test('a full read and a slice of a handle and a range of a reader keep the '
         'version taken across replace, delete, clearBucket, dispose and a '
         'second instance\'s sweep', () async {
-      final name = _name('row8');
+      final name = _name('kept_version');
       final backend = IndexedDbBackend(databaseName: name);
       final other = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);

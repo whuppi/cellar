@@ -1,6 +1,6 @@
 /// What an NT call answers when it fails: the status cellar branches on, the
 /// Win32 code that status gives, the failure a call throws, and the NT path
-/// of a file (plan sections 1.3 and 1.6).
+/// of a file.
 library;
 
 import 'dart:ffi';

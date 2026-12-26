@@ -1,4 +1,4 @@
-/// The volume row's fields (P51): the database's name is the row's `name`, and
+/// The volume row's fields: the database's name is the row's `name`, and
 /// `form` is `opfs` or absent, never `idb`. The row is rewritten by plain
 /// IndexedDB calls, as a later build would write it.
 library;
@@ -13,7 +13,7 @@ import 'indexed_db_helpers.dart';
 
 var _databases = 0;
 
-/// Registers the P51 volume-row tests of IndexedDB.
+/// Registers the tests of a volume row's fields.
 void registerIndexedDbRowVolumeTests() {
   group('IndexedDB volume row: name and form', () {
     test('a volume row that holds its database as name reads back', () async {
