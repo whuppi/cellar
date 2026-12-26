@@ -51,18 +51,18 @@ final class SealedTransfers {
   /// How many times a transfer starts over when its source changes under it.
   static const int _attempts = 3;
 
-  Future<ObjectInfo> _sourceOf(String key) async {
-    final info =
-        await _seen.head(key, proven: true) ?? (throw ObjectNotFoundError(key));
-    if (!_seen.isSealed(info)) _seen.refuseUnreadable(info);
-    return info;
+  Future<SeenObject> _sourceOf(String key) async {
+    final seen =
+        await _seen.look(key, proven: true) ?? (throw ObjectNotFoundError(key));
+    if (!_seen.isSealed(seen.judged)) _seen.refuseUnreadable(seen.judged);
+    return seen;
   }
 
   /// [once] on the source's record, again while the source changes under it.
   Future<T> _startingOver<T>(
     String sourceKey,
     String destKey,
-    Future<T> Function(ObjectInfo info) once,
+    Future<T> Function(SeenObject source) once,
   ) async {
     for (var attempt = 1; attempt <= _attempts; attempt++) {
       try {
@@ -81,7 +81,8 @@ final class SealedTransfers {
   /// sealed one onto its own key keeps its body, so only its wrapped data
   /// key is made again, in its record, where the store can change that alone.
   Future<void> copy(String sourceKey, String destKey) =>
-      _startingOver(sourceKey, destKey, (info) async {
+      _startingOver(sourceKey, destKey, (source) async {
+        final info = source.judged;
         if (_isPlain(info)) {
           await _settle(info);
           return _copyPlain(sourceKey, destKey);
@@ -92,7 +93,7 @@ final class SealedTransfers {
             _seen.isSealed(info)) {
           return _sealGrantAgain(info, stamper! as CellarNamesStamper);
         }
-        await _carry(info, destKey, agedFrom: null, moves: false);
+        await _carry(source, destKey, agedFrom: null, moves: false);
       });
 
   /// Moves [sourceKey] to [destKey] with [inner], the inner backend's mover,
@@ -103,7 +104,8 @@ final class SealedTransfers {
     String destKey,
     ObjectMover? inner,
     DateTime? Function(ObjectInfo source) ageToKeep,
-  ) => _startingOver(sourceKey, destKey, (info) async {
+  ) => _startingOver(sourceKey, destKey, (source) async {
+    final info = source.judged;
     if (_isPlain(info) && inner != null) {
       await _settle(info);
       if (inner is! MetadataRewritingMover) {
@@ -126,38 +128,27 @@ final class SealedTransfers {
       await _settle(info);
       await _copyPlain(sourceKey, destKey);
     } else {
-      await _carry(info, destKey, agedFrom: ageToKeep(info), moves: true);
+      await _carry(source, destKey, agedFrom: ageToKeep(info), moves: true);
     }
     // The source goes only while it is the version that was carried: a write
     // that landed on it meanwhile is kept, and the move ends with the conflict.
     final condition = _inner.capabilities.conditions ? info.etag : null;
-    if (condition == null) await _checkUnmoved(info);
+    if (condition == null) await _checkUnmoved(source.stored);
     await _inner.delete(sourceKey, ifMatch: condition);
   });
 
-  /// Throws a [PreconditionFailedError] when the key of [info] holds another
+  /// Throws a [PreconditionFailedError] when the key of [stored] holds another
   /// version. A store that checks no condition is asked right before the
   /// delete: the least gap it leaves.
-  Future<void> _checkUnmoved(ObjectInfo info) async {
-    final now = await _inner.head(info.key);
-    if (now == null || _isVersionOf(info, now)) return;
+  Future<void> _checkUnmoved(ObjectInfo stored) async {
+    final now = await _inner.head(stored.key);
+    if (now == null || isSameVersion(stored, now)) return;
     throw PreconditionFailedError(
-      info.key,
-      expected: info.etag,
+      stored.key,
+      expected: stored.etag,
       actual: now.etag,
     );
   }
-
-  /// Whether [now], what the store says, is the version [info] describes. The
-  /// layer may have judged the record of an object of the encryptor format, so
-  /// without etags its metadata is not compared.
-  static bool _isVersionOf(ObjectInfo info, ObjectInfo now) =>
-      info.metadata.containsKey(metaSeal)
-      ? isSameVersion(info, now)
-      : isSameVersion(
-          info.copyWith(metadata: const {}),
-          now.copyWith(metadata: const {}),
-        );
 
   /// Whether a record holds a name that the encryption layer alone writes.
   static bool _hasSeal(Map<String, String> metadata) => metadata.keys.any(
@@ -272,7 +263,7 @@ final class SealedTransfers {
     }
   }
 
-  /// Writes the encrypted object [info] at [destKey]: a sealed one with its
+  /// Writes the encrypted object [source] at [destKey]: a sealed one with its
   /// stored bytes and a wrapped data key for that place, an old one and one for
   /// a place with another wrapping key sealed anew. The names of a later build
   /// go along when it [moves], and a copy starts with none.
@@ -281,15 +272,16 @@ final class SealedTransfers {
   /// write that lands before the commit is never put back. A store with no
   /// conditions cannot promise that against another instance.
   Future<void> _carry(
-    ObjectInfo info,
+    SeenObject source,
     String destKey, {
     required DateTime? agedFrom,
     required bool moves,
   }) async {
+    final info = source.judged;
     final ontoItself = destKey == info.key && _inner.capabilities.conditions;
     try {
       await _write(
-        info,
+        source,
         destKey,
         agedFrom: agedFrom,
         moves: moves,
@@ -302,12 +294,13 @@ final class SealedTransfers {
   }
 
   Future<void> _write(
-    ObjectInfo info,
+    SeenObject source,
     String destKey, {
     required DateTime? agedFrom,
     required bool moves,
     required String? ifMatch,
   }) async {
+    final (:stored, judged: info) = source;
     final isSealed = _seen.isSealed(info);
     final entry = isSealed ? await _entryFor(info, destKey) : null;
     final metadata = {
@@ -325,13 +318,13 @@ final class SealedTransfers {
     if (entry == null) {
       return _sealed.write(
         destKey,
-        _whileUnchanged(info, _reads.readStream(info.key)),
+        _whileUnchanged(stored, _reads.readStream(info.key)),
         optionsWith(metadata),
       );
     }
     return _inner.writeStream(
       destKey,
-      _whileUnchanged(info, _inner.readStream(info.key)),
+      _whileUnchanged(stored, _inner.readStream(info.key)),
       optionsWith({
         ...metadata,
         ...carriedSealHints(info.metadata),
@@ -351,15 +344,15 @@ final class SealedTransfers {
     }
   }
 
-  /// [body], then a check that the source is still [info]'s version: the
+  /// [body], then a check that the source is still the version [stored]: the
   /// commit comes after the check, so a source that moved commits nothing.
   Stream<List<int>> _whileUnchanged(
-    ObjectInfo info,
+    ObjectInfo stored,
     Stream<List<int>> body,
   ) async* {
     yield* body;
-    final now = await _inner.head(info.key);
-    if (now == null || !_isVersionOf(info, now)) throw const _SourceMoved();
+    final now = await _inner.head(stored.key);
+    if (now == null || !isSameVersion(stored, now)) throw const _SourceMoved();
   }
 
   /// Replaces the metadata of [key], and leaves its body. A sealed object keeps
@@ -373,7 +366,8 @@ final class SealedTransfers {
   }) async {
     final conditions = _inner.capabilities.conditions;
     for (var attempt = 1; ; attempt++) {
-      final info = await _seen.head(key, proven: true);
+      final seen = await _seen.look(key, proven: true);
+      final info = seen?.judged;
       if (info != null && !_seen.isSealed(info)) _seen.refuseUnreadable(info);
       // Without a caller's condition, the head's etag is the condition: the
       // names that are kept are those of the object this call saw.
@@ -383,7 +377,7 @@ final class SealedTransfers {
         // here, by the rule that a read has.
         if (info != null &&
             _seen.isOldEncrypted(info) &&
-            await _seen.seenInfoOf(info) == null) {
+            await _seen.seenInfoOf(seen!.stored) == null) {
           throw const _SourceMoved();
         }
         return await _inner.replaceMetadata(

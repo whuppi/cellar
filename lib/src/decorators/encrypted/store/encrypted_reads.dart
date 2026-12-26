@@ -11,6 +11,7 @@ import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
+import 'package:cellar/src/rules/object_version.dart';
 
 /// A range read that returned fewer bytes than the object it was made on
 /// holds there: the object changed under it. Never leaves `EncryptedBackend`.
@@ -56,15 +57,10 @@ final class EncryptedReads {
   Future<ObjectInfo> _headOf(String key) async =>
       await _inner.head(key) ?? (throw ObjectNotFoundError(key));
 
-  /// Whether [after] is still the version [before] describes. The identity of
-  /// a version is its etag. A time and a size only stand in for it on a backend
-  /// that keeps no etags.
+  /// Whether [after] is still the version [before] describes, both as the store
+  /// said them.
   static bool _isSame(ObjectInfo before, ObjectInfo? after) =>
-      after != null &&
-      (before.etag != null && after.etag != null
-          ? after.etag == before.etag
-          : after.size == before.size &&
-                after.lastModified == before.lastModified);
+      after != null && isSameVersion(before, after);
 
   /// What `EncryptedBackend.read` does.
   Future<Uint8List> read(String key) async {
@@ -418,10 +414,10 @@ final class EncryptedReads {
     await _opening.ready(key);
     if (isStateKey(key)) return _inner.head(key);
     for (var attempt = 1; attempt <= _attempts; attempt++) {
-      final before = await _seen.head(key, ask: false);
+      final before = await _seen.look(key, ask: false);
       if (before == null) return null;
-      if (!_seen.needsHeader(before)) return _seen.of(before);
-      final seen = await _seen.seenInfoOf(before);
+      if (!_seen.needsHeader(before.judged)) return _seen.of(before.judged);
+      final seen = await _seen.seenInfoOf(before.stored);
       if (seen != null) return seen;
     }
     _keptChanging(key);

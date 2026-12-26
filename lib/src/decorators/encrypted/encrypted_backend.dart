@@ -325,7 +325,7 @@ final class EncryptedBackend
   /// In a sealed object every chunk proves that it belongs to the record that
   /// was read, so the record is read again only when a chunk or the end does not
   /// open. Any other object is read between two inner heads, which must have the
-  /// same etag (the same size and modification time on a backend with no etags).
+  /// same etag (on a backend with no etags, a record the same in all it says).
   /// A failure that comes with equal heads (a damaged chunk, a header that does
   /// not parse) is rethrown when a second attempt fails the same way.
   @override

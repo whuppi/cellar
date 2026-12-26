@@ -16,6 +16,7 @@ import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/format/specs/encryption/format_1_0.dart'
     show encryptedName1_0;
 import 'package:cellar/src/rules/metadata_validation.dart';
+import 'package:cellar/src/rules/object_version.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// The cause of the error of a ciphertext with no whole final chunk.
@@ -51,6 +52,10 @@ typedef ReadGeometry = ({
   int headerSize,
   Uint8List nonce,
 });
+
+/// One version of an object: what the store said of it, and that as the layer
+/// judged it.
+typedef SeenObject = ({ObjectInfo stored, ObjectInfo judged});
 
 /// What a caller sees of a stored object: its own metadata and the plaintext
 /// size.
@@ -89,15 +94,25 @@ final class SeenInfo {
     String key, {
     bool proven = false,
     bool ask = true,
+  }) async => (await look(key, proven: proven, ask: ask))?.judged;
+
+  /// [head], beside what the store said of the same version: the one to compare
+  /// a later look with, since a judged record has other metadata.
+  Future<SeenObject?> look(
+    String key, {
+    bool proven = false,
+    bool ask = true,
   }) async {
     for (var attempt = 0; attempt < _headAttempts; attempt++) {
       final info = await _inner.head(key);
       if (info == null) return null;
       final settled = judgedBySizes(info, ask: ask);
       final asksBytes = proven && _encryptorFormat != null;
-      if (settled != null && !(asksBytes && claims(settled))) return settled;
+      if (settled != null && !(asksBytes && claims(settled))) {
+        return (stored: info, judged: settled);
+      }
       final seen = await judgedByHeader(info);
-      if (seen != null) return seen;
+      if (seen != null) return (stored: info, judged: seen);
     }
     throw ReadError(key, cause: 'the object kept being replaced');
   }
@@ -210,8 +225,8 @@ final class SeenInfo {
   int _shortest(int size) =>
       _encryptor.headerSize + size + _encryptor.chunkMacSize;
 
-  /// [info] judged by the header it reads, or null when the key holds another
-  /// version by then.
+  /// [info], as the store said it, judged by the header it reads, or null when
+  /// the key holds another version by then.
   Future<ObjectInfo?> judgedByHeader(ObjectInfo info) async {
     var first = Uint8List(0);
     if (info.size >= _encryptor.headerSize) {
@@ -224,7 +239,7 @@ final class SeenInfo {
       } on ObjectNotFoundError {
         return null;
       }
-      if ((await _inner.head(info.key))?.etag != info.etag) return null;
+      if (!await _isStill(info)) return null;
     }
     return judged(info, first);
   }
@@ -400,23 +415,29 @@ final class SeenInfo {
     return metadata[metaEncryptionChunkSize] == null;
   }
 
-  /// The information of the version [listed] describes, its plaintext size read
+  /// Whether the key of [info], what the store said, still holds that version.
+  Future<bool> _isStill(ObjectInfo info) async {
+    final now = await _inner.head(info.key);
+    return now != null && isSameVersion(info, now);
+  }
+
+  /// The information of the version [listed] describes, as the store said it and
+  /// not as [head] judged it, its plaintext size read
   /// from the header. Both inner heads must name that version around the read,
   /// so the size is of that version; null when the key holds another one.
   Future<ObjectInfo?> seenInfoOf(ObjectInfo listed) async {
-    final before = await head(listed.key);
-    if (before == null || before.etag != listed.etag) return null;
+    final seen = await look(listed.key);
+    if (seen == null || !isSameVersion(listed, seen.stored)) return null;
+    final before = seen.judged;
     final ReadGeometry geometry;
     try {
       geometry = await this.geometry(listed.key, before);
     } on StorageError catch (error, stack) {
       // The header of another version does not fit the record of this one.
-      final after = await _inner.head(listed.key);
-      if (after?.etag != listed.etag) return null;
+      if (!await _isStill(listed)) return null;
       Error.throwWithStackTrace(error, stack);
     }
-    final after = await _inner.head(listed.key);
-    if (after == null || after.etag != listed.etag) return null;
+    if (!await _isStill(listed)) return null;
     return _asSeen(before, size: geometry.originalSize);
   }
 
