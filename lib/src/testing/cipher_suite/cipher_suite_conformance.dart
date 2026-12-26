@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/decorators/encrypted/sealed/seal_known_answers.dart';
 import 'package:cellar/src/encryption/cipher_suite.dart';
 import 'package:cellar/src/testing/cipher_suite/cipher_suite_known_answers.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
+import 'package:crypto/crypto.dart';
 
 /// The `CipherSuite` contract, for a cipher suite of the application's own.
 ///
@@ -332,6 +334,12 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
     final key = await suite.importKey(given);
     s.addCleanup(key.dispose);
     final before = await suite.seal(key, nonce, plain, data);
+    await suite.open(key, nonce, before, data);
+    expect(
+      given,
+      equals(keyBytes),
+      reason: 'the bytes of the key after an import, a seal and an open',
+    );
     given.fillRange(0, given.length, 0);
     expect(
       await suite.seal(key, nonce, plain, data),
@@ -579,5 +587,13 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
         reason: 'open of ${answer.source}',
       );
     }
+    // The published texts are short; a full chunk shows the rest of a cipher.
+    final chunk = sealChunkAnswers[suite.id]!;
+    final text = Uint8List.fromList([for (var i = 0; i < 4096; i++) i % 251]);
+    expect(
+      '${sha256.convert(await suite.seal(await imported(bytesOfHex(chunk.key)), Uint8List(suite.nonceLength), text, nothing))}',
+      chunk.sha256,
+      reason: "the SHA-256 of a chunk of 4,096 bytes in cellar's seal format",
+    );
   });
 }

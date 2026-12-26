@@ -23,6 +23,7 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:test/test.dart';
 
+import '../harness/faulty_suites.dart';
 import '../harness/test_cipher_suites.dart';
 import '../harness/timeouts.dart';
 import '../vectors/seal_1.dart';
@@ -1636,6 +1637,22 @@ void _suiteTests() {
       ),
     );
   });
+
+  // No object is at risk from these three: cellar gives a cipher no key and no
+  // nonce of another length, and disposes each key once.
+  const letThrough = {
+    SuiteFault.takesAnyKey,
+    SuiteFault.takesAnyNonce,
+    SuiteFault.disposesOnce,
+  };
+  for (final fault in SuiteFault.values) {
+    final passes = letThrough.contains(fault);
+    test('the self-test ${passes ? 'lets through' : 'refuses'} the fault '
+        '${fault.name}', () async {
+      final tested = selfTestSuite(FaultySuite(fault));
+      await (passes ? tested : expectLater(tested, throwsStateError));
+    }, timeout: t(30));
+  }
 
   for (final MapEntry(key: name, value: suite) in brokenSuites.entries) {
     test('the self-test refuses a suite that $name', () async {

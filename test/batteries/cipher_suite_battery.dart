@@ -9,6 +9,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 
+import '../harness/faulty_suites.dart';
 import '../harness/test_cipher_suites.dart';
 import '../harness/timeouts.dart';
 
@@ -64,210 +65,34 @@ const _failsOfBroken = {
   'changes the key it is given': {_keyCopy},
 };
 
-/// One more promise that a [_Broken] suite does not keep, with the checks that
-/// say so.
-enum _Fault {
-  hasAnUnassignedId({_sizes}),
-  namesAnotherNonceLength({_sizes}),
-  isAnotherCipher({_answers}),
-  hidesNothing({_roundTrip, _answers}),
-  checksNothing({_ciphertext, _tag, _nonce, _data, _key}),
-  throwsAnotherError({_ciphertext, _tag, _nonce, _data, _key, _length}),
-  failsOnShortInputs({_length}),
-  clearsItsPlaintext({_memory}),
-  sealsIntoOneBuffer({_memory}),
-  opensInPlace({_memory}),
-  keepsTheAssociatedData({_memory}),
-  readsTheWholeBuffer({_views}),
-  takesAnyKey({_wrongLength}),
-  takesAnyNonce({_wrongLength}),
-  keepsTheKeyBetweenCalls({_streams}),
-  disposesOnce({_dispose}),
-  sharesItsKeys({_dispose});
-
-  const _Fault(this.fails);
-
-  final Set<String> fails;
-}
-
-/// AES-256-GCM, except for [fault].
-final class _Broken implements CipherSuite {
-  _Broken(this.fault);
-
-  final _Fault fault;
-
-  Uint8List _buffer = Uint8List(0);
-  _BrokenKey? _lastKey;
-  final Map<String, _BrokenKey> _keys = {};
-  final Map<Uint8List, Uint8List> _seenData = Map.identity();
-
-  @override
-  int get id => switch (fault) {
-    _Fault.hasAnUnassignedId => 4,
-    _Fault.isAnotherCipher => 2,
-    _ => 1,
-  };
-
-  @override
-  int get nonceLength => fault == _Fault.namesAnotherNonceLength ? 13 : 12;
-
-  @override
-  Future<SuiteKey> importKey(Uint8List keyBytes) async {
-    if (fault == _Fault.takesAnyKey) {
-      return _BrokenKey(Uint8List(32)..setAll(0, keyBytes.take(32)));
-    }
-    // The cipher itself refuses another length.
-    await testAes256Gcm.importKey(keyBytes);
-    final fresh = _BrokenKey(
-      Uint8List.fromList(keyBytes),
-      once: fault == _Fault.disposesOnce,
-    );
-    return fault == _Fault.sharesItsKeys
-        ? _keys.putIfAbsent('$keyBytes', () => fresh)
-        : fresh;
-  }
-
-  /// The key a call works with.
-  _BrokenKey _keyOf(SuiteKey suiteKey) {
-    final key = suiteKey as _BrokenKey;
-    if (fault != _Fault.keepsTheKeyBetweenCalls) return key;
-    // The key of the call before: right while one key is in use.
-    final last = _lastKey ?? key;
-    _lastKey = key;
-    return last;
-  }
-
-  Uint8List _nonceOf(Uint8List nonce) => switch (fault) {
-    _Fault.namesAnotherNonceLength ||
-    _Fault.takesAnyNonce => Uint8List(12)..setAll(0, nonce.take(12)),
-    _ => nonce,
-  };
-
-  Uint8List _dataOf(Uint8List associatedData) => switch (fault) {
-    _Fault.readsTheWholeBuffer => associatedData.buffer.asUint8List(),
-    _Fault.keepsTheAssociatedData => _seenData.putIfAbsent(
-      associatedData,
-      () => Uint8List.fromList(associatedData),
-    ),
-    _ => associatedData,
-  };
-
-  Future<Uint8List> _sealed(
-    _BrokenKey key,
-    Uint8List nonce,
-    Uint8List plaintext,
-    Uint8List data,
-  ) async => testAes256Gcm.seal(
-    await testAes256Gcm.importKey(key.bytes),
-    nonce,
-    plaintext,
-    data,
-  );
-
-  Future<Uint8List> _opened(
-    _BrokenKey key,
-    Uint8List nonce,
-    Uint8List sealed,
-    Uint8List data,
-  ) async => testAes256Gcm.open(
-    await testAes256Gcm.importKey(key.bytes),
-    nonce,
-    sealed,
-    data,
-  );
-
-  @override
-  Future<Uint8List> seal(
-    SuiteKey suiteKey,
-    Uint8List nonce,
-    Uint8List plaintext,
-    Uint8List associatedData,
-  ) async {
-    final sealed = await _sealed(
-      _keyOf(suiteKey),
-      _nonceOf(nonce),
-      plaintext,
-      _dataOf(associatedData),
-    );
-    final end = plaintext.length;
-    switch (fault) {
-      case _Fault.hidesNothing:
-        return Uint8List.fromList([...plaintext, ...sealed.skip(end)]);
-      case _Fault.clearsItsPlaintext:
-        plaintext.fillRange(0, end, 0);
-        return sealed;
-      case _Fault.sealsIntoOneBuffer:
-        if (_buffer.length < sealed.length) _buffer = Uint8List(sealed.length);
-        _buffer.setAll(0, sealed);
-        return Uint8List.sublistView(_buffer, 0, sealed.length);
-      default:
-        return sealed;
-    }
-  }
-
-  @override
-  Future<Uint8List> open(
-    SuiteKey suiteKey,
-    Uint8List nonce,
-    Uint8List sealed,
-    Uint8List associatedData,
-  ) async {
-    final key = _keyOf(suiteKey);
-    final usedNonce = _nonceOf(nonce);
-    final data = _dataOf(associatedData);
-    final end = sealed.length - 16;
-    switch (fault) {
-      case _Fault.hidesNothing:
-        if (end < 0) throw const SealAuthenticationError();
-        final plain = sealed.sublist(0, end);
-        final right = await _sealed(key, usedNonce, plain, data);
-        for (var i = end; i < sealed.length; i++) {
-          if (right[i] != sealed[i]) throw const SealAuthenticationError();
-        }
-        return plain;
-      case _Fault.checksNothing:
-        if (end < 0) throw const SealAuthenticationError();
-        // The cipher is a stream of bytes to XOR, so sealing twice opens.
-        final again = await _sealed(
-          key,
-          usedNonce,
-          sealed.sublist(0, end),
-          data,
-        );
-        return again.sublist(0, end);
-      case _Fault.throwsAnotherError:
-        try {
-          return await _opened(key, usedNonce, sealed, data);
-        } on SealAuthenticationError {
-          throw const FormatException('the tag does not verify');
-        }
-      case _Fault.failsOnShortInputs:
-        if (end < 0) throw RangeError('no tag');
-        return _opened(key, usedNonce, sealed, data);
-      case _Fault.opensInPlace:
-        sealed.setAll(0, await _opened(key, usedNonce, sealed, data));
-        return Uint8List.sublistView(sealed, 0, end);
-      default:
-        return _opened(key, usedNonce, sealed, data);
-    }
-  }
-}
-
-/// A key that `dispose` clears; with [once], a second `dispose` throws.
-final class _BrokenKey implements SuiteKey {
-  _BrokenKey(this.bytes, {this.once = false});
-
-  final Uint8List bytes;
-  final bool once;
-  bool _disposed = false;
-
-  @override
-  void dispose() {
-    if (_disposed && once) throw StateError('disposed twice');
-    _disposed = true;
-    bytes.fillRange(0, bytes.length, 0);
-  }
-}
+/// The checks that each [FaultySuite] fails.
+const _failsOfFault = {
+  SuiteFault.hasAnUnassignedId: {_sizes},
+  SuiteFault.namesAnotherNonceLength: {_sizes},
+  SuiteFault.isAnotherCipher: {_answers},
+  SuiteFault.hidesNothing: {_roundTrip, _answers},
+  SuiteFault.checksNothing: {_ciphertext, _tag, _nonce, _data, _key},
+  SuiteFault.throwsAnotherError: {
+    _ciphertext,
+    _tag,
+    _nonce,
+    _data,
+    _key,
+    _length,
+  },
+  SuiteFault.failsOnShortInputs: {_length},
+  SuiteFault.clearsItsPlaintext: {_memory},
+  SuiteFault.sealsIntoOneBuffer: {_memory},
+  SuiteFault.opensInPlace: {_memory},
+  SuiteFault.keepsTheAssociatedData: {_memory},
+  SuiteFault.readsTheWholeBuffer: {_views},
+  SuiteFault.takesAnyKey: {_wrongLength},
+  SuiteFault.takesAnyNonce: {_wrongLength},
+  SuiteFault.keepsTheKeyBetweenCalls: {_streams},
+  SuiteFault.disposesOnce: {_dispose},
+  SuiteFault.sharesItsKeys: {_dispose},
+  SuiteFault.differsInLongTexts: {_answers},
+};
 
 /// A suite of an application's own that puts its tag before the ciphertext.
 final class _TagFirst implements CipherSuite {
@@ -340,8 +165,8 @@ void runCipherSuiteBattery() {
     final broken = {
       for (final MapEntry(key: name, value: suite) in brokenSuites.entries)
         name: (() => suite, _failsOfBroken[name] ?? const <String>{}),
-      for (final fault in _Fault.values)
-        fault.name: (() => _Broken(fault), fault.fails),
+      for (final fault in SuiteFault.values)
+        fault.name: (() => FaultySuite(fault), _failsOfFault[fault]!),
     };
     for (final MapEntry(key: name, value: (create, fails)) in broken.entries) {
       test('a broken suite ($name) fails its checks by name', () async {
