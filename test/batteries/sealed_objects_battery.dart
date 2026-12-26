@@ -34,6 +34,18 @@ final Uint8List _vectorKey = Uint8List.fromList([
 Uint8List _plaintext(int length) =>
     Uint8List.fromList([for (var i = 0; i < length; i++) i % 251]);
 
+/// Where [got] first differs from [want], or null when they are the same bytes.
+/// The matcher of two lists takes over a second for sixteen million bytes.
+String? _firstDifference(Uint8List got, Uint8List want) {
+  if (got.length != want.length) {
+    return '${got.length} bytes, not ${want.length}';
+  }
+  for (var i = 0; i < got.length; i++) {
+    if (got[i] != want[i]) return 'byte $i is ${got[i]}, not ${want[i]}';
+  }
+  return null;
+}
+
 /// The application's keys: a map a test changes, and the ids it was asked for.
 final class _Keys implements WrappingKeys {
   WrappingKey? now = WrappingKey('k1', _vectorKey);
@@ -647,14 +659,20 @@ void runSealedObjectsBattery(
       await write('a', length);
       inner.calls.clear();
       expect(
-        await sealed.readRange('a', start: 4000, length: length),
-        whole.sublist(4000),
+        _firstDifference(
+          await sealed.readRange('a', start: 4000, length: length),
+          Uint8List.sublistView(whole, 4000),
+        ),
+        isNull,
       );
       expect(inner.calls.where((c) => c.startsWith('range')), hasLength(2));
       const some = (16 << 20) + 200;
       expect(
-        await sealed.readRange('a', start: 4000, length: some),
-        whole.sublist(4000, 4000 + some),
+        _firstDifference(
+          await sealed.readRange('a', start: 4000, length: some),
+          Uint8List.sublistView(whole, 4000, 4000 + some),
+        ),
+        isNull,
       );
     }, timeout: t(30));
 
