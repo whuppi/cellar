@@ -737,7 +737,7 @@ void registerPlaintextHandlesTests() {
 
       test(
         'a present state mark that cannot be read throws '
-        'CorruptedMetadataError and leaves the inner store unchanged',
+        'CorruptedRecordError and leaves the inner store unchanged',
         () async {
           final disk = VolatileFileSystem();
           final inner = fileSystemBackendWithSeams('/data', os: disk);
@@ -751,11 +751,11 @@ void registerPlaintextHandlesTests() {
           final layer = encryptedOver(inner);
           await expectLater(
             layer.exists('k'),
-            throwsA(isA<CorruptedMetadataError>()),
+            throwsA(isA<CorruptedRecordError>()),
           );
           await expectLater(
             layer.write('k', _text('data')),
-            throwsA(isA<CorruptedMetadataError>()),
+            throwsA(isA<CorruptedRecordError>()),
           );
           expect([for (final o in await listAll(inner, '')) o.key], keysBefore);
           expect(await inner.read(keys.encryptedStateKey), markBefore);

@@ -15,7 +15,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart'
     show
-        CorruptedMetadataError,
+        CorruptedRecordError,
         IncompatibleStoreError,
         PreconditionFailedError,
         StorageError,
@@ -88,7 +88,7 @@ const EncryptedFormatMark _absent = EncryptedFormatMark(
 /// Reads the encryption state mark from [inner]. An absent mark is version 1
 /// and born 1. A present mark that is not a JSON map with a whole version of 1
 /// or more, or whose minor is present and not a whole number of 0 or more,
-/// throws [CorruptedMetadataError]: no build wrote such a mark. A mark newer
+/// throws [CorruptedRecordError]: no build wrote such a mark. A mark newer
 /// than this build refuses.
 Future<EncryptedFormatMark> readEncryptedFormatMark(
   StorageBackend inner,
@@ -100,10 +100,10 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
   try {
     json = jsonDecode(utf8.decode(bytes));
   } on FormatException catch (error) {
-    throw CorruptedMetadataError(encryptedStateKey, cause: error);
+    throw CorruptedRecordError(encryptedStateKey, cause: error);
   }
   if (json is! Map) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       encryptedStateKey,
       cause: 'the mark is not a JSON map',
     );
@@ -111,14 +111,14 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
   final raw = json.cast<String, Object?>();
   final version = raw[_versionField];
   if (version is! int || version < 1) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       encryptedStateKey,
       cause: 'the mark has no whole version of 1 or more',
     );
   }
   final minor = raw[_minorField];
   if (minor != null && (minor is! int || minor < 0)) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       encryptedStateKey,
       cause: 'the mark has a minor that is not a whole number of 0 or more',
     );
@@ -127,7 +127,7 @@ Future<EncryptedFormatMark> readEncryptedFormatMark(
   final reader = raw[readerField];
   for (final gate in [writer, reader]) {
     if (gate != null && (gate is! int || gate < 0)) {
-      throw CorruptedMetadataError(
+      throw CorruptedRecordError(
         encryptedStateKey,
         cause: 'the mark has a gate that is not a whole number of 0 or more',
       );

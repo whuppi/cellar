@@ -202,7 +202,7 @@ final class IndexedDbBackend
     for (final key in keys) {
       try {
         await _volumes.delete(key);
-      } on CorruptedMetadataError {
+      } on CorruptedRecordError {
         // A volume of a form this build cannot read stays for the clear below.
       }
     }

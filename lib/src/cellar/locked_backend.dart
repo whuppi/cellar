@@ -44,7 +44,7 @@ import 'package:cellar/src/rules/reserved_metadata.dart'
 ///
 /// An object whose record the store cannot read may be encrypted, and only an
 /// encryptor could tell: a read, a copy, a move and a metadata change of it
-/// throw [CorruptedMetadataError], a plain object's too.
+/// throw [CorruptedRecordError], a plain object's too.
 ///
 /// Each read costs one `head` more than a read of [inner]. The record is the
 /// one the head found, so an object that another instance replaces between the
@@ -177,7 +177,7 @@ final class LockedBackend extends ForwardingBackend
   /// Throws when the record of [info] cannot be read.
   static void _refuseDamaged(ObjectInfo info) {
     if (info is! UnboundObjectInfo || !info.damaged) return;
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       info.key,
       cause:
           'the metadata of the object is damaged, and this bucket holds '

@@ -16,7 +16,7 @@ import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
     show MayChange;
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart'
-    show CorruptedMetadataError, IncompatibleStoreError;
+    show CorruptedRecordError, IncompatibleStoreError;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemFormatMark2_0;
@@ -89,7 +89,7 @@ const FileSystemFormatMark _absent = FileSystemFormatMark(
 /// Reads the format mark at [reservedFolder]. An absent mark is format 1 and
 /// born 1. A present mark that is not a JSON map with a whole version of 1 or
 /// more, or whose minor is present and not a whole number of 0 or more, throws
-/// [CorruptedMetadataError]: no build wrote such a mark, so it is damage, never
+/// [CorruptedRecordError]: no build wrote such a mark, so it is damage, never
 /// format 1.
 Future<FileSystemFormatMark> readFileSystemFormatMark(
   FileSystemOs os,
@@ -101,22 +101,22 @@ Future<FileSystemFormatMark> readFileSystemFormatMark(
   try {
     json = jsonDecode(utf8.decode(await os.readFile(path)));
   } on FormatException catch (error) {
-    throw CorruptedMetadataError(path, cause: error);
+    throw CorruptedRecordError(path, cause: error);
   }
   if (json is! Map) {
-    throw CorruptedMetadataError(path, cause: 'the mark is not a JSON map');
+    throw CorruptedRecordError(path, cause: 'the mark is not a JSON map');
   }
   final map = json.cast<String, Object?>();
   final v = map[_versionField];
   if (v is! int || v < 1) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       path,
       cause: 'the mark has no whole version of 1 or more',
     );
   }
   final minor = map[_minorField];
   if (minor != null && (minor is! int || minor < 0)) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       path,
       cause: 'the mark has a minor that is not a whole number of 0 or more',
     );
@@ -124,13 +124,13 @@ Future<FileSystemFormatMark> readFileSystemFormatMark(
   final writer = map[_writerField];
   final reader = map[_readerField];
   if (writer != null && (writer is! int || writer < 0)) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       path,
       cause: 'the mark has a writer that is not a whole number of 0 or more',
     );
   }
   if (reader != null && (reader is! int || reader < 0)) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       path,
       cause: 'the mark has a reader that is not a whole number of 0 or more',
     );

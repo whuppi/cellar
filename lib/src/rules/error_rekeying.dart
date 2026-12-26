@@ -30,7 +30,7 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     key,
     cause: error.cause ?? error,
   ),
-  CorruptedMetadataError() => CorruptedMetadataError(
+  CorruptedRecordError() => CorruptedRecordError(
     key,
     cause: error.cause ?? error,
   ),

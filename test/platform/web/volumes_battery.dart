@@ -844,7 +844,7 @@ void runVolumesBattery() {
           await expectLater(
             volumes.copyTo('gone', volumes, 'gone2'),
             throwsA(
-              isA<CorruptedMetadataError>().having(
+              isA<CorruptedRecordError>().having(
                 (error) => error.key,
                 'key',
                 'gone',
@@ -916,7 +916,7 @@ void runVolumesBattery() {
       }, timeout: t(10));
 
       test('law 10: a registry record with an unknown form is a '
-          'CorruptedMetadataError naming the key, not a crash', () async {
+          'CorruptedRecordError naming the key, not a crash', () async {
         // The backend opens its database, and with it the registry store, on
         // first use: the raw open below must find the database made.
         await volumes.keys('');
@@ -944,7 +944,7 @@ void runVolumesBattery() {
         await expectLater(
           volumes.size('odd'),
           throwsA(
-            isA<CorruptedMetadataError>().having(
+            isA<CorruptedRecordError>().having(
               (error) => error.key,
               'key',
               'odd',

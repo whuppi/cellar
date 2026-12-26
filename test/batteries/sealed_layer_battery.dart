@@ -583,7 +583,7 @@ void runSealedLayerBattery(
         expect((await box.head('a'))!.size, 5000);
         loose.loose.clear();
         loose.damaged.add('a');
-        final damaged = isA<CorruptedMetadataError>();
+        final damaged = isA<CorruptedRecordError>();
         await allThrow(box, 'a', damaged);
         await expectLater(box.head('a'), throwsA(damaged));
         loose.damaged.clear();

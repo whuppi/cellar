@@ -922,7 +922,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `WriteBusyError` | A `WriteError`: another writer is at work on the key. Nothing was written, and the store is whole. Try again later. |
 | `ReadError` | cellar could not read the store. A missing key is never this error. |
 | `CorruptedObjectError` | The object is damaged, its bytes do not match their checksum, or an encrypted object was cut. Write the key again to replace the object, or delete it. |
-| `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
+| `CorruptedRecordError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
 | `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your app gave no key for it. |
 | `EncryptionKeyRejectedError` | Your app gave a key, and it does not open the object. It is another key, the record was changed, or the object belongs to another key name or bucket. |
 | `PlainObjectError` | A plain object is in a bucket that holds only encrypted ones. |

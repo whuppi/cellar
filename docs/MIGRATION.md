@@ -653,6 +653,25 @@ If your 1.0.0 app wrote through `IndexedDbBackend.backing` an object whose key e
 
 **`StoreHeldError`** — A new `StorageError` with `waited`, the time that the open had waited: an open on the web that waits for a database an older tab or build holds gives up with it after `heldStoreWait` (`Cellar(heldStoreWait:)`, 10 seconds by default; `null` for no limit). Nothing was read or written → catch it where a web open can wait, and end any `switch` over `StorageError` with a `default`.
 
+**`CorruptedMetadataError`** — It is `CorruptedRecordError`, and it is thrown for the store's format mark or a volume's record. An object whose metadata file cannot be parsed is answered with no content type and no metadata. One case is left for an object: a cellar without `encryption:` throws the error for such an object in a bucket that was opened with encryption before.
+
+Before:
+```dart before:corruptedMetadata
+try {
+  await cellar.head(key);
+} on CorruptedMetadataError catch (e) {
+  print('metadata of ${e.key}: ${e.cause}');
+}
+```
+After:
+```dart after:corruptedMetadata
+try {
+  await cellar.head(key);
+} on CorruptedRecordError catch (e) {
+  print('a record at ${e.key}: ${e.cause}');
+}
+```
+
 **`IncompatibleStoreError`** — A new `StorageError` for a store newer than this build: a format mark or database version above the one this code knows, or a mark in which a newer build says that this build must not use or change the store. It carries `found`, `opensOldest` and `opensNewest`, and `readable`, which is true when this build may read the store and not change it. Nothing in a refused store is changed, and `clearBucket` refuses it too. To reset such a store, use a build that knows its format, or delete its folder outside cellar. A single part-store record whose `v` is above the one this code knows throws the same error for its key alone, and `clearBucket` removes that record with the rest. The `default` of your `switch` over `StorageError` covers this error too.
 
 **`BackendCapabilities.clearer`** — A new capability field, `StoreClearer` with one method `Future<void> clear()`: removes every object and the whole reserved space of the store (strangers included), leaving an empty store a fresh open treats as new; a volume that the system refuses to remove (on Windows, while a file of it is open) throws `VolumeInUseError` naming it after everything else is removed. The filesystem, IndexedDB and part-store backends offer it, and the encryption layer passes the inner backend's `clearer` through: it clears the inner store, then writes its own format mark again before the clear returns, and throws when it cannot. `ForwardingBackend` does not pass it through: its `capabilities` sets `clearer` to `null`. A custom backend that offers none passes `clearer: null`; `Cellar.clearBucket` then removes objects and known volumes only.
@@ -1303,6 +1322,7 @@ To go back, keep a copy of each store folder, or of the browser's database, take
 | the `decrypt-cache` and `decrypt-fresh` metadata values | no metadata value | The same reason; a decrypted handle carries no name of its own. |
 | `FileNotFoundError` | `ObjectNotFoundError` | One word for the stored thing: object. |
 | `CorruptedFileError` | `CorruptedObjectError` | One word for the stored thing: object. |
+| `CorruptedMetadataError` | `CorruptedRecordError` | It is thrown for the store's format mark or a volume's record; "metadata" is the caller's map. |
 | `FileEncryptor` | `ObjectEncryptor` | One word for the stored thing: object. |
 | `updateMetadata` | `replaceMetadata` | It replaces all metadata; `patchMetadata` merges. |
 | `Lifecycle.osManaged` | `Lifecycle.purgeable` | It says whether the bucket is under `StorageRoots.purgeable`; what the system does with its cache is the platform's. |

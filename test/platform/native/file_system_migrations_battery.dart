@@ -17,7 +17,7 @@ import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart'
     show
-        CorruptedMetadataError,
+        CorruptedRecordError,
         IncompatibleStoreError,
         ObjectNotFoundError,
         WriteError;
@@ -267,7 +267,7 @@ void registerFileSystemMigrationsTests() {
       );
     });
 
-    test('a present mark that cannot be read throws CorruptedMetadataError on '
+    test('a present mark that cannot be read throws CorruptedRecordError on '
         'every operation, and the store stays byte for byte', () async {
       final disk = VolatileFileSystem();
       await disk.createFolder('/store');
@@ -278,16 +278,16 @@ void registerFileSystemMigrationsTests() {
 
       await expectLater(
         readFileSystemFormatVersion(disk, '/store/.cellar'),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       final backend = fileSystemBackendWithSeams('/store', os: disk);
       await expectLater(
         backend.write('k2', _bytes(3)),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       await expectLater(
         backend.exists('k'),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       await backend.dispose();
 

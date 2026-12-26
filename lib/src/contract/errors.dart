@@ -84,18 +84,18 @@ final class CorruptedObjectError extends StorageError {
 /// error in one case: a cellar with no encryption reads, copies or moves it in
 /// a bucket that a cellar with encryption opened, where the object may be
 /// encrypted and nothing can say so. [cause] then says what to do.
-final class CorruptedMetadataError extends StorageError {
+final class CorruptedRecordError extends StorageError {
   /// [key] names the record that failed to parse: the format mark, the volume,
   /// or the object.
-  const CorruptedMetadataError(String key, {this.cause})
-    : super('Metadata corrupted', key: key);
+  const CorruptedRecordError(String key, {this.cause})
+    : super('Record corrupted', key: key);
 
   /// The parse failure that revealed the corruption.
   final Object? cause;
 
   @override
   String toString() =>
-      'CorruptedMetadataError($key${cause != null ? ', cause: $cause' : ''})';
+      'CorruptedRecordError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
 /// A chunk of an encrypted object does not open: it was changed, moved or

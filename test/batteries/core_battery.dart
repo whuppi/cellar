@@ -203,8 +203,8 @@ void _errors() {
       expect(const ReadError('k').toString(), 'ReadError(k)');
     });
 
-    test('CorruptedMetadataError carries key + cause', () {
-      final e = CorruptedMetadataError('a/b', cause: 'bad json');
+    test('CorruptedRecordError carries key + cause', () {
+      final e = CorruptedRecordError('a/b', cause: 'bad json');
       expect(e.key, 'a/b');
       expect(e.cause, 'bad json');
     });
@@ -214,7 +214,7 @@ void _errors() {
         ObjectNotFoundError('a'),
         EncryptionKeyMissingError('a'),
         CorruptedObjectError('a'),
-        CorruptedMetadataError('a'),
+        CorruptedRecordError('a'),
         ChunkVerificationError('a', 0),
         InvalidHeaderError('a'),
         InvalidKeyError('a', 'reason'),

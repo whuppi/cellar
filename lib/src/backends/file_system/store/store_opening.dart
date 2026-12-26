@@ -98,7 +98,7 @@ final class StoreOpening {
   /// Runs the schema rungs on an existing store and says whether it already
   /// carries the current format mark. A folder that does not exist yet gets
   /// its mark at its first write. A present mark that cannot be read throws
-  /// CorruptedMetadataError: the opening fails and the next operation retries
+  /// CorruptedRecordError: the opening fails and the next operation retries
   /// it, and nothing is written.
   Future<void> _runSchemaRungs() async {
     if (!await _context.os.folderExists(_context.baseDir)) return;

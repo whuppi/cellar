@@ -9,7 +9,7 @@ StorageError	abstract final
 ObjectNotFoundError	final
 EncryptionKeyMissingError	final
 CorruptedObjectError	final
-CorruptedMetadataError	final
+CorruptedRecordError	final
 ChunkVerificationError	final
 InvalidHeaderError	final
 EncryptionKeyRejectedError	final

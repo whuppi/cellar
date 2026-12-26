@@ -253,7 +253,7 @@ final class VolumeHostStore {
       () => VolumeOpfs.at(VolumeOpfs.pathOf(_raw.databaseName, sourceName)),
     );
     if (source == null) {
-      throw CorruptedMetadataError(
+      throw CorruptedRecordError(
         key,
         cause: 'the folder of this volume is missing; its record names it',
       );

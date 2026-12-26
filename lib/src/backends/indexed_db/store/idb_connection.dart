@@ -630,7 +630,7 @@ final class IdbConnection with DisposeGuard {
 
   /// Reads the format mark and refuses a store newer than this build. A
   /// missing mark reads as version 1, as on the file system; a present row
-  /// that cannot be read throws CorruptedMetadataError.
+  /// that cannot be read throws CorruptedRecordError.
   Future<void> _readMark(web.IDBDatabase db) async {
     await debugBeforeFormatMark?.call();
     final tx = transactionOn(db, indexedDbReservedStore.toJS, 'readonly');
@@ -650,10 +650,7 @@ final class IdbConnection with DisposeGuard {
     }
     const key = '$indexedDbReservedStore/$indexedDbFormatKey';
     if (!raw.isA<JSObject>()) {
-      throw const CorruptedMetadataError(
-        key,
-        cause: 'the row is not an object',
-      );
+      throw const CorruptedRecordError(key, cause: 'the row is not an object');
     }
     final mark = readIndexedDbFormatMark((raw as JSObject).dartify(), key: key);
     born = mark.born;
