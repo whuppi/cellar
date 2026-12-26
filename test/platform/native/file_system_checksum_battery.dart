@@ -500,6 +500,52 @@ void registerFileSystemChecksumTests() {
       });
     });
 
+    for (final checked in [false, true]) {
+      final (was, now) = checked
+          ? ('with a checksum', 'without one')
+          : ('without a checksum', 'with one');
+      test('an overwrite $now that a crash cuts before its body is in place: '
+          'the object before, written $was, is whole', () async {
+        final disk = VolatileFileSystem();
+        Future<void> writing(bool checksum, List<int> bytes) async {
+          final backend = fileSystemBackendWithSeams(
+            '/store',
+            os: disk,
+            checksum: checksum,
+          );
+          await backend.write('k', Uint8List.fromList(bytes));
+          await backend.dispose();
+        }
+
+        await writing(checked, [1, 2, 3]);
+        final body = await disk.readFile('/store/k');
+        final time = (await disk.statFile('/store/k'))!.modified;
+        await writing(!checked, [4, 5, 6]);
+        await disk.writeFile('/store/k', body);
+        await disk.setModified('/store/k', time);
+
+        final reader = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+          verifyReads: true,
+        );
+        addTearDown(reader.dispose);
+        final verifier = reader.capabilities.verifier!;
+        expect(await reader.read('k'), [1, 2, 3]);
+        expect(
+          await verifier.verify('k'),
+          checked ? VerifyOutcome.verified : VerifyOutcome.noChecksum,
+        );
+        if (!checked) return;
+        await disk.writeFile('/store/k', Uint8List.fromList([1, 2, 9]));
+        await disk.setModified('/store/k', time);
+        await expectLater(
+          verifier.verify('k'),
+          throwsA(isA<CorruptedObjectError>()),
+        );
+      });
+    }
+
     test('verify starts over at most four times while a writer keeps replacing '
         'the object, then answers under the key lock', () async {
       final disk = _RewritingDisk();

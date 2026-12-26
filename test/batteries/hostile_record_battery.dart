@@ -223,6 +223,87 @@ void runHostileRecordBattery(
         }, timeout: t(30));
       }
 
+      // The fields that name one commit or one body, and the filesystem's entry
+      // of the object that a write replaced, kept for a crash inside it.
+      const ofOneCommit = {
+        'rev',
+        'generation',
+        'writtenAt',
+        'lease',
+        'body',
+        'previous',
+      };
+      final overwrites =
+          <String, Future<void> Function(StorageBackend b, String key)>{
+            'write': (b, key) => b.write(key, _bytes('new')),
+            'writeStream': (b, key) =>
+                b.writeStream(key, Stream.value(_bytes('new'))),
+            'copy': (b, key) => b.copy('a', key),
+            'move': (b, key) async {
+              await b.write('s', _bytes('new'));
+              if (b.capabilities.mover case final mover?) {
+                return mover.move('s', key);
+              }
+              await b.copy('s', key);
+              await b.delete('s');
+            },
+          };
+      for (final MapEntry(key: how, value: overwrite) in overwrites.entries) {
+        test('a $how leaves no field of the record it replaces', () async {
+          Future<Map<String, Object?>> recordAt(String key) async {
+            late Map<String, Object?> seen;
+            await store.change(key, (record) => seen = {...record});
+            return seen;
+          }
+
+          await backend.write(
+            'b',
+            _bytes('before'),
+            WriteOptions(
+              contentType: 'c/t',
+              metadata: const {'n': '1'},
+              agedFrom: DateTime.utc(2020),
+            ),
+          );
+          // Fields that this build knows and one that it does not.
+          await store.change('b', (record) {
+            return {
+              ...record,
+              'laterField': 'x',
+              if (record['body'] case final Map<Object?, Object?> body)
+                'body': {...body, 'crc32': '00000000', 'laterField': 'x'}
+              else ...{
+                'crc32': '00000000',
+                'shared': true,
+              },
+            };
+          });
+          final planted = await recordAt('b');
+          expect(planted, contains('laterField'));
+          await overwrite(backend, 'b');
+          await overwrite(backend, 'fresh');
+          final (over, fresh) = (await recordAt('b'), await recordAt('fresh'));
+          expect(over.keys.toSet(), fresh.keys.toSet());
+          for (final name in fresh.keys) {
+            // The seal entry in it is made anew at every write.
+            if (ofOneCommit.contains(name)) continue;
+            if (encrypted && name == 'metadata') {
+              expect((over[name]! as Map).keys, (fresh[name]! as Map).keys);
+            } else {
+              expect(over[name], fresh[name], reason: name);
+            }
+          }
+          if (over['body'] case final Map<Object?, Object?> body) {
+            expect(body.keys.toSet(), (fresh['body']! as Map).keys.toSet());
+            expect(body['size'], (fresh['body']! as Map)['size']);
+          }
+          final info = (await backend.head('b'))!;
+          expect(info.contentType, isNull);
+          expect(info.metadata, isEmpty);
+          expect(info.agedFrom, isNull);
+        });
+      }
+
       test('brackets inside a text are no levels of the record', () async {
         final metadata = {'t': '\\"${'[' * 1000}\\'};
         await backend.write('b', _bytes('b'), WriteOptions(metadata: metadata));

@@ -116,7 +116,7 @@ final class ObjectReads {
   ) async {
     final facts = await _context.os.statFile(path);
     if (facts == null) return null;
-    final crcs = await _pairs.committedCrcsAt(path);
+    final crcs = await _pairs.committedCrcsAt(path, facts);
     return crcs.isEmpty ? null : (facts: facts, crcs: crcs);
   }
 
@@ -197,7 +197,7 @@ final class ObjectReads {
     for (var attempt = 0; attempt < _verifyAttempts; attempt++) {
       final facts = await _context.os.statFile(path);
       if (facts == null) throw ObjectNotFoundError(key);
-      final crcs = await _pairs.committedCrcsAt(path);
+      final crcs = await _pairs.committedCrcsAt(path, facts);
       if (crcs.isEmpty) {
         // A body replaced since the stat has an entry this stat does not
         // match, which must not read as a missing checksum.

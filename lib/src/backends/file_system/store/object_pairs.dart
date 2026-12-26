@@ -209,11 +209,17 @@ final class ObjectPairs {
       a.size == b.size &&
       a.modified.microsecondsSinceEpoch == b.modified.microsecondsSinceEpoch;
 
-  /// The CRC-32s the sidecar at [path] commits for its bodies: the current
-  /// body's and, when a replace was prepared, the previous body's, each with
-  /// the size that body had. Read from the sidecar alone, whatever time either
-  /// body has now; a body without a checksum adds none.
-  Future<List<({int size, int crc})>> committedCrcsAt(String path) async {
+  /// The CRC-32s that the sidecar at [path] commits for the body with [facts]:
+  /// the current body's and, when a replace was prepared, the previous body's,
+  /// each with the size that body had, whatever time either body has now.
+  ///
+  /// None when the entry of that body holds no checksum: the one beside it is
+  /// of other bytes, those that a write replaced, or those of a write that a
+  /// crash cut before its body was in place.
+  Future<List<({int size, int crc})>> committedCrcsAt(
+    String path,
+    FileFacts facts,
+  ) async {
     final sidecarPath = _paths.sidecarOf(path);
     if (!await _context.os.fileExists(sidecarPath)) return const [];
     final Sidecar? sidecar;
@@ -223,6 +229,11 @@ final class ObjectPairs {
       return const [];
     }
     if (sidecar == null) return const [];
+    final entry = sidecar.resolve(
+      size: facts.size,
+      modified: facts.modified.microsecondsSinceEpoch,
+    );
+    if (committedCrc(entry) == null) return const [];
     return [
       for (final body in [sidecar.current.body, sidecar.previous?.body])
         if (body case BodyIdentity(:final size, crc32: final crc?))

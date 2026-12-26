@@ -3445,8 +3445,9 @@ one field of the record, at no further cost.
 compares. `FileSystemBackend` reads the CRC-32s its sidecar commits, the current
 body's and the previous one's, each with the size that body had, and takes the
 bytes' CRC-32 and size from the body. The bytes are named when a committed CRC
-matches them at their size. No CRC is committed (an object with no checksum, or
-no sidecar): `noChecksum`. A size that matches no committed body, or a CRC that
+matches them at their size. The entry of the body holds no CRC (an object with
+no checksum, or no sidecar): `noChecksum`, also when the entry beside it holds
+one, which is of other bytes. A size that matches no committed body, or a CRC that
 matches none, is `CorruptedObjectError`. The time of the body is not part of
 the rule, so a file another program rewrote, with any time, is corrupted, never
 `noChecksum`. On IndexedDB and over a part store `verify` walks the stored
