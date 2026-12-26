@@ -275,10 +275,19 @@ void _restoreTests() {
     );
   });
 
-  test(
-    'the floor and restore laws use the whole-second fake only where named',
-    () {
-      expect(wholeSecondDisk(DateTime.utc(2030)), isA<VolatileFileSystem>());
-    },
-  );
+  test('the whole-second disk keeps a time to the second, and the ordinary one '
+      'keeps its microseconds', () async {
+    final time = DateTime.utc(2030, 1, 1, 0, 0, 7, 123, 456);
+    Future<DateTime> kept(VolatileFileSystem disk) async {
+      await disk.createFolder('/d');
+      await disk.writeFile('/d/f', _text('a'));
+      return (await disk.statFile('/d/f'))!.modified;
+    }
+
+    expect(
+      await kept(wholeSecondDisk(time)),
+      DateTime.utc(2030, 1, 1, 0, 0, 7),
+    );
+    expect(await kept(VolatileFileSystem(now: () => time)), time);
+  });
 }
