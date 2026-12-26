@@ -24,9 +24,9 @@ final List<int> indexedDbLadderProbes = [];
 /// A reader whose format is below [born] is skipped without a probe: a
 /// store created at a later format cannot hold an earlier one. A reader whose
 /// stores the database does not have is skipped too, since a database that
-/// no cellar build made holds no record of that layout. `born` is only a hint
-/// from the format mark; a wrong or missing value costs extra probes, never a
-/// wrong read.
+/// no cellar build made holds no record of that layout. A `born` that is
+/// missing or too low costs extra probes, never a wrong read; one above the truth
+/// would hide old objects, so no build writes one.
 Future<OldObjectsEngine?> openOldObjects(
   OldObjectsHost host, {
   required int born,

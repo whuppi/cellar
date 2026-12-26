@@ -30,12 +30,12 @@ enum NtOperation {
   delete,
 }
 
-/// The status as an unsigned number, for comparison with the statuses of plan
-/// 1.3 (Microsoft's "Using NTSTATUS values": a failure is negative).
+/// The status as an unsigned number, for comparison with the statuses
+/// cellar names (Microsoft's "Using NTSTATUS values": a failure is negative).
 int unsignedNtStatus(int status) => status & 0xFFFFFFFF;
 
-/// The NT path of [full], an absolute Windows path with `\`, as plan 1.6
-/// gives it: `\\?\` and `\\.\` become `\??\`, a server and share becomes
+/// The NT path of [full], an absolute Windows path with `\`:
+/// `\\?\` and `\\.\` become `\??\`, a server and share becomes
 /// `\??\UNC\`, a drive path gets `\??\` in front. Any other path is an
 /// [ArgumentError].
 String ntPathOf(String full) {
@@ -60,7 +60,7 @@ String ntPathOf(String full) {
 bool _isLetter(int unit) =>
     (unit >= 0x41 && unit <= 0x5A) || (unit >= 0x61 && unit <= 0x7A);
 
-/// The Win32 code cellar gives each status it branches on (plan 1.3's table).
+/// The Win32 code cellar gives each status it branches on.
 /// `STATUS_END_OF_FILE` has none: it is the end of a read, not a failure.
 const Map<int, int> _statusCodes = {
   ntStatusNotImplemented: winErrorInvalidFunction,

@@ -141,7 +141,7 @@ Uint8List _readBytesNative(String path, {required int start, int? length}) {
 }
 
 /// Flushes the file at [path] with [flags]: a normal flush is 0 and
-/// `FLUSH_FLAGS_NO_SYNC` is 2 (plan 1.3).
+/// `FLUSH_FLAGS_NO_SYNC` is 2.
 void _flushNative(String path, int flags) {
   final handle = _openNative(
     NtOperation.flush,
@@ -290,7 +290,7 @@ int _openLinkSource(String existingPath, String linkPath) {
 }
 
 /// Sets the rename or link information of [handle] to name [target], an NT
-/// path. The buffer is plan 1.5's: the flags, a zero root folder, the name's
+/// path. The buffer holds the flags, a zero root folder, the name's
 /// length in bytes at 16, and the name at 20. A failure is [operation]'s.
 void _setNameInformation(
   int handle,
@@ -339,7 +339,7 @@ String _ntPathFor(String path, NtOperation operation) {
 }
 
 /// The full path of [path] by `GetFullPathNameW`, which normalizes it the way
-/// Windows does for any path it is given (plan 1.6, line 132). Its buffer
+/// Windows does for any path it is given. Its buffer
 /// starts at [win32FullPathBuffer] characters and grows to the answer.
 String _fullPathOf(String path, NtOperation operation) {
   final name = path.toNativeUtf16();
@@ -541,7 +541,7 @@ void _closeReadHandleNative(int id) {
 
 final DynamicLibrary _ntdll = DynamicLibrary.open('ntdll.dll');
 
-/// The NT calls and their signatures, plan 1.1 (phnt `ntioapi.h`, `ntrtl.h`).
+/// The NT calls and their signatures (phnt `ntioapi.h`, `ntrtl.h`).
 typedef _NtCreateFileNative = Int32 Function(
   Pointer<IntPtr>,
   Uint32,

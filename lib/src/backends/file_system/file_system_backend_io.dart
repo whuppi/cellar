@@ -601,10 +601,10 @@ final class FileSystemBackend with DisposeGuard implements StorageBackend {
   }
 }
 
-/// The commits the clock file of [backend] holds, as [FileSystemBackend]'s
-/// `commitToken` counts them. Only the VM tests call it, through this file's src
-/// path: the public libraries never export it, and the conditional pair's stub
-/// does not declare it.
+/// The commits the clock file of [backend] holds, this instance's own among
+/// them, which `commitToken` leaves out. Only the VM tests call it, through this
+/// file's src path: the public libraries never export it, and the conditional
+/// pair's stub does not declare it.
 @visibleForTesting
 Future<int> fileSystemBackendReadClock(FileSystemBackend backend) =>
     backend._clock.commits();

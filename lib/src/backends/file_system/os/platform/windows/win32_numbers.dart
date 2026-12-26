@@ -106,12 +106,11 @@ const int lockViolation = 33;
 const Set<int> win32NamesNothing = {123, 161, 267};
 
 /// `ERROR_DELETE_PENDING`: the file is in the middle of being deleted
-/// (winerror.h, code 303, 0x12F). Plan 1.3 gives 303.
+/// (winerror.h, code 303, 0x12F).
 const int windowsDeletePending = 303;
 
 /// `ERROR_DIRECTORY_NOT_SUPPORTED`, "An operation is not supported on a
-/// directory" (winerror.h, code 336, 0x150): the path is a folder. Plan 1.3
-/// gives 336.
+/// directory" (winerror.h, code 336, 0x150): the path is a folder.
 const int windowsDirectoryNotSupported = 336;
 
 /// `ERROR_BAD_PATHNAME` (winerror.h, code 161): a path that names nothing,
@@ -119,62 +118,59 @@ const int windowsDirectoryNotSupported = 336;
 const int winErrorBadPathname = 161;
 
 /// `ERROR_INVALID_FUNCTION` (winerror.h, code 1): the call is not one the
-/// system knows. Plan 1.3 gives 1.
+/// system knows.
 const int winErrorInvalidFunction = 1;
 
-/// `ERROR_FILE_NOT_FOUND` (winerror.h, code 2). Plan 1.3 gives 2.
+/// `ERROR_FILE_NOT_FOUND` (winerror.h, code 2).
 const int winErrorFileNotFound = 2;
 
-/// `ERROR_PATH_NOT_FOUND` (winerror.h, code 3). Plan 1.3 gives 3.
+/// `ERROR_PATH_NOT_FOUND` (winerror.h, code 3).
 const int winErrorPathNotFound = 3;
 
-/// `ERROR_NOT_SUPPORTED` (winerror.h, code 50). Plan 1.3 gives 50.
+/// `ERROR_NOT_SUPPORTED` (winerror.h, code 50).
 const int winErrorNotSupported = 50;
 
-/// `ERROR_INVALID_PARAMETER` (winerror.h, code 87). Plan 1.3 gives 87.
+/// `ERROR_INVALID_PARAMETER` (winerror.h, code 87).
 const int winErrorInvalidParameter = 87;
 
-/// `ERROR_ALREADY_EXISTS` (winerror.h, code 183). Plan 1.3 gives 183.
+/// `ERROR_ALREADY_EXISTS` (winerror.h, code 183).
 const int winErrorAlreadyExists = 183;
 
 /// `FILE_OPEN` disposition: open the file, and fail when it is missing
-/// (`ntioapi.h`, phnt, value 1). Plan 1.3 gives 1.
+/// (`ntioapi.h`, phnt, value 1).
 const int win32FileOpen = 1;
 
 /// `FILE_WRITE_THROUGH` create option (`wdm.h`, value 0x00000002), which
 /// `CreateFileW` sets for `FILE_FLAG_WRITE_THROUGH`.
 const int win32FileWriteThrough = 0x00000002;
 
-/// `FILE_SEQUENTIAL_ONLY` create option (`ntifs.h`, value 0x00000004). Plan 1.3
-/// gives 0x00000004.
+/// `FILE_SEQUENTIAL_ONLY` create option (`ntifs.h`, value 0x00000004).
 const int win32FileSequentialOnly = 0x00000004;
 
 /// `FILE_SYNCHRONOUS_IO_NONALERT` create option (`ntifs.h`, value
-/// 0x00000020). Plan 1.3 gives 0x00000020.
+/// 0x00000020).
 const int win32FileSynchronousIoNonalert = 0x00000020;
 
 /// `FILE_NON_DIRECTORY_FILE` create option (`ntifs.h`, value 0x00000040).
-/// Plan 1.3 gives 0x00000040.
 const int win32FileNonDirectoryFile = 0x00000040;
 
 /// `FILE_OPEN_REPARSE_POINT` create option (`ntifs.h`, value 0x00200000).
-/// Plan 1.3 gives 0x00200000.
 const int win32FileOpenReparsePoint = 0x00200000;
 
 /// `OBJ_CASE_INSENSITIVE` attribute of `OBJECT_ATTRIBUTES` (`ntdef.h`, value
-/// 0x00000040). Plan 1.3 gives 0x00000040.
+/// 0x00000040).
 const int win32ObjCaseInsensitive = 0x00000040;
 
 /// `FileStandardInformation`, the class of `NtQueryInformationFile` (`wdm.h`,
-/// value 5). Plan 1.3 gives 5.
+/// value 5).
 const int win32FileStandardInformationClass = 5;
 
 /// `FileLinkInformation`, the class of `NtSetInformationFile` (`wdm.h`, value
-/// 11). Plan 1.3 gives 11.
+/// 11).
 const int win32FileLinkInformationClass = 11;
 
 /// `FileRenameInformationEx`, the class of `NtSetInformationFile`, from
-/// Windows 10 version 1709 (`wdm.h`, value 65). Plan 1.3 gives 65.
+/// Windows 10 version 1709 (`wdm.h`, value 65).
 const int win32FileRenameInformationExClass = 65;
 
 /// `FileDispositionInformationEx`, the class of `NtSetInformationFile`, from
@@ -190,64 +186,58 @@ const int win32DispositionPosixSemantics = 0x00000002;
 
 /// Flags of `NtFlushBuffersFileEx` for a normal flush: the file data and its
 /// metadata are written from the cache, and the storage's cache is synchronized
-/// (Microsoft's NtFlushBuffersFileEx page, value 0). Plan 1.3 gives 0.
+/// (Microsoft's NtFlushBuffersFileEx page, value 0).
 const int win32FlushFlagsNormal = 0;
 
-/// The statuses cellar branches on, from Wine's `include/ntstatus.h`. Plan 1.3
-/// gives each value; `RtlNtStatusToDosError` is not asked for these.
+/// The statuses cellar branches on, from Wine's `include/ntstatus.h`.
+/// `RtlNtStatusToDosError` is not asked for these.
 const int ntStatusNotImplemented = 0xC0000002;
 
-/// `STATUS_INVALID_INFO_CLASS`, Wine `ntstatus.h`. Plan 1.3 gives 0xC0000003.
+/// `STATUS_INVALID_INFO_CLASS`, Wine `ntstatus.h`.
 const int ntStatusInvalidInfoClass = 0xC0000003;
 
-/// `STATUS_INVALID_PARAMETER`, Wine `ntstatus.h`. Plan 1.3 gives 0xC000000D.
+/// `STATUS_INVALID_PARAMETER`, Wine `ntstatus.h`.
 const int ntStatusInvalidParameter = 0xC000000D;
 
-/// `STATUS_INVALID_DEVICE_REQUEST`, Wine `ntstatus.h`. Plan 1.3 gives
-/// 0xC0000010.
+/// `STATUS_INVALID_DEVICE_REQUEST`, Wine `ntstatus.h`.
 const int ntStatusInvalidDeviceRequest = 0xC0000010;
 
 /// `STATUS_END_OF_FILE`, Wine `ntstatus.h`: the end of a read, not a failure.
-/// Plan 1.3 gives 0xC0000011.
 const int ntStatusEndOfFile = 0xC0000011;
 
-/// `STATUS_ACCESS_DENIED`, Wine `ntstatus.h`. Plan 1.3 gives 0xC0000022.
+/// `STATUS_ACCESS_DENIED`, Wine `ntstatus.h`.
 const int ntStatusAccessDenied = 0xC0000022;
 
-/// `STATUS_OBJECT_NAME_NOT_FOUND`, Wine `ntstatus.h`. Plan 1.3 gives
-/// 0xC0000034.
+/// `STATUS_OBJECT_NAME_NOT_FOUND`, Wine `ntstatus.h`.
 const int ntStatusObjectNameNotFound = 0xC0000034;
 
-/// `STATUS_OBJECT_NAME_COLLISION`, Wine `ntstatus.h`. Plan 1.3 gives
-/// 0xC0000035.
+/// `STATUS_OBJECT_NAME_COLLISION`, Wine `ntstatus.h`.
 const int ntStatusObjectNameCollision = 0xC0000035;
 
-/// `STATUS_OBJECT_PATH_NOT_FOUND`, Wine `ntstatus.h`. Plan 1.3 gives
-/// 0xC000003A.
+/// `STATUS_OBJECT_PATH_NOT_FOUND`, Wine `ntstatus.h`.
 const int ntStatusObjectPathNotFound = 0xC000003A;
 
-/// `STATUS_SHARING_VIOLATION`, Wine `ntstatus.h`. Plan 1.3 gives 0xC0000043.
+/// `STATUS_SHARING_VIOLATION`, Wine `ntstatus.h`.
 const int ntStatusSharingViolation = 0xC0000043;
 
-/// `STATUS_FILE_LOCK_CONFLICT`, Wine `ntstatus.h`. Plan 1.3 gives 0xC0000054.
+/// `STATUS_FILE_LOCK_CONFLICT`, Wine `ntstatus.h`.
 const int ntStatusFileLockConflict = 0xC0000054;
 
-/// `STATUS_LOCK_NOT_GRANTED`, Wine `ntstatus.h`. Plan 1.3 gives 0xC0000055.
+/// `STATUS_LOCK_NOT_GRANTED`, Wine `ntstatus.h`.
 const int ntStatusLockNotGranted = 0xC0000055;
 
-/// `STATUS_DELETE_PENDING`, Wine `ntstatus.h`. Plan 1.3 gives 0xC0000056.
+/// `STATUS_DELETE_PENDING`, Wine `ntstatus.h`.
 const int ntStatusDeletePending = 0xC0000056;
 
-/// `STATUS_FILE_IS_A_DIRECTORY`, Wine `ntstatus.h`. Plan 1.3 gives 0xC00000BA.
+/// `STATUS_FILE_IS_A_DIRECTORY`, Wine `ntstatus.h`.
 const int ntStatusFileIsADirectory = 0xC00000BA;
 
-/// `STATUS_NOT_SUPPORTED`, Wine `ntstatus.h`. Plan 1.3 gives 0xC00000BB.
+/// `STATUS_NOT_SUPPORTED`, Wine `ntstatus.h`.
 const int ntStatusNotSupported = 0xC00000BB;
 
 /// The statuses that wait, of [win32OpenRefusals] and [win32ChangeRefusals]:
 /// a sharing violation, a locked range and a file in the middle of being
-/// deleted are what another handle answers while it holds the file. Plan
-/// section 2 gives both sets.
+/// deleted are what another handle answers while it holds the file.
 const Set<int> win32OpenRefusals = {
   windowsSharingViolation,
   lockViolation,
@@ -263,20 +253,18 @@ const Set<int> win32ChangeRefusals = {
   windowsDeletePending,
 };
 
-/// The share mode of every open: read, write and delete (plan 1.4). Each
-/// access, share and option value of section 1.4 is the sum of the named
-/// constants above.
+/// The share mode of every open: read, write and delete. Each
+/// access, share and option value below is the sum of the named constants above.
 const int win32ShareAll = win32ShareRead | win32ShareWrite | win32ShareDelete;
 
 /// The options of a read and of a stream: synchronous, not a folder, and
-/// sequential (plan 1.4, line 101: 0x64).
+/// sequential (0x64).
 const int win32ReadOptions =
     win32FileSynchronousIoNonalert |
     win32FileNonDirectoryFile |
     win32FileSequentialOnly;
 
-/// The options of a flush and of a rename's source (plan 1.4, lines 102 and
-/// 103: 0x60).
+/// The options of a flush and of a rename's source (0x60).
 const int win32FlushOptions =
     win32FileSynchronousIoNonalert | win32FileNonDirectoryFile;
 
@@ -289,14 +277,13 @@ const int win32DeleteOptions =
     win32FileOpenReparsePoint;
 
 /// The options of a hard link's source: synchronous, and not followed through
-/// a reparse point (plan 1.4, line 104: 0x00200020).
+/// a reparse point (0x00200020).
 const int win32LinkOptions =
     win32FileSynchronousIoNonalert | win32FileOpenReparsePoint;
 
-/// The buffer of the full path, in characters, before it grows to the answer
-/// (plan 1.6, line 132).
+/// The buffer of the full path, in characters, before it grows to the answer.
 const int win32FullPathBuffer = 520;
 
 /// The longest NT path, in characters: its `UNICODE_STRING` holds at most
-/// 65,535 bytes, which is this many UTF-16 units (plan 1.2, line 49).
+/// 65,535 bytes, which is this many UTF-16 units.
 const int win32NtPathLimit = 32767;

@@ -7,8 +7,8 @@ import 'dart:ffi';
 
 import 'package:ffi/ffi.dart' show Utf16;
 
-/// `UNICODE_STRING` (phnt `ntdef.h`; Microsoft's UNICODE_STRING page). Plan
-/// 1.2: 16 bytes on a 64-bit target, the fields at 0, 2 and 8. The length is
+/// `UNICODE_STRING` (phnt `ntdef.h`; Microsoft's UNICODE_STRING page).
+/// 16 bytes on a 64-bit target, the fields at 0, 2 and 8. The length is
 /// in bytes and holds no closing zero.
 final class UnicodeString extends Struct {
   /// The length of the text in bytes, at offset 0.
@@ -24,7 +24,7 @@ final class UnicodeString extends Struct {
 }
 
 /// `OBJECT_ATTRIBUTES` (phnt `ntdef.h`; Microsoft's OBJECT_ATTRIBUTES page).
-/// Plan 1.2: 48 bytes on a 64-bit target, the fields at 0, 8, 16, 24, 32 and
+/// 48 bytes on a 64-bit target, the fields at 0, 8, 16, 24, 32 and
 /// 40.
 final class ObjectAttributes extends Struct {
   /// The size of this struct in bytes, 48, at offset 0.
@@ -49,7 +49,7 @@ final class ObjectAttributes extends Struct {
   external Pointer<Void> securityQualityOfService;
 }
 
-/// `IO_STATUS_BLOCK` (phnt `ntioapi.h`). Plan 1.2: 16 bytes on a 64-bit
+/// `IO_STATUS_BLOCK` (phnt `ntioapi.h`). 16 bytes on a 64-bit
 /// target, the fields at 0 and 8. The status is a union with a pointer, so the
 /// status a call answers is its return value, never this field.
 final class IoStatusBlock extends Struct {
@@ -64,7 +64,7 @@ final class IoStatusBlock extends Struct {
 }
 
 /// `FILE_STANDARD_INFORMATION` (phnt `ntioapi.h`; Microsoft's page of the
-/// same name). Plan 1.2: 24 bytes, the fields at 0, 8, 16, 20 and 21.
+/// same name). 24 bytes, the fields at 0, 8, 16, 20 and 21.
 final class FileStandardInformation extends Struct {
   /// The bytes the file takes on disk, at offset 0.
   @Int64()
