@@ -95,6 +95,7 @@ abstract interface class ObjectMaterializer {
   /// caller asked for: it names the handle, and nothing is stored under it.
   ///
   /// A stream that fails part-way leaves no file, and its error is rethrown.
+  /// [stream] may be of a narrower type, as in `StorageBackend.writeStream`.
   Future<MaterializedObject> materializeStream(
     Stream<List<int>> stream, {
     required String key,
