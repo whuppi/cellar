@@ -431,7 +431,8 @@ rows:
   # Firefox 111 takes 2.5 times as long as the newest: 39 minutes for the suite,
   # times 1.3 for a slow machine.
   - { cell: web/test-web/firefox/linux/floor/normal/js/pinned,  runner: ubuntu-24.04, timeout_minutes: 55 }
-  - { cell: web/test-web/iphone-safari/macos/newest/normal/js/pinned, runner: macos-15, timeout_minutes: 45 }
+  # The same suite in the same Safari as its row on the Dart floor, which has the sum.
+  - { cell: web/test-web/iphone-safari/macos/newest/normal/js/pinned, runner: macos-15, timeout_minutes: 60 }
   - { cell: web/test-web/iphone-safari/macos/floor/normal/js/pinned, runner: macos-15, timeout_minutes: 60 }
   - { cell: web/test-web/android-chrome/linux/newest/normal/js/pinned, runner: ubuntu-24.04, timeout_minutes: 45 }
   - { cell: web/test-web/android-firefox/linux/newest/normal/js/pinned, runner: ubuntu-24.04, timeout_minutes: 45 }
