@@ -20,11 +20,15 @@ ranges:
   ios:        { flutter: iOS, tracks: native/ios }
   macos:      { flutter: macOS, tracks: native/macos }
   windows:    { flutter: Windows, tracks: native/windows }
-  debian:     { flutter: "Debian (Linux)" }
+  # No claim of its own: the version of the Linux runners is one of its numbers.
   ubuntu:     { flutter: "Ubuntu (Linux)" }
-  # No claim of its own: it holds the Linux calls to a number of their own kind.
-  # 2.28 is the glibc of Debian 10, the oldest system of the two Linux cards.
-  glibc:      { stated: "2.28 and newer", arch: "x64, Arm64", source: "https://sources.debian.org/src/glibc/", tracks: native/linux }
+  # What Linux needs is the glibc of the Dart SDK, which differs by processor
+  # and by Dart version, so no card of Flutter's says it. The README says how
+  # each was measured. 2.28 is the oldest that was run, and the first of these
+  # ranges holds cellar's own calls to it.
+  linux-x64:         { stated: "glibc 2.28 and newer", arch: x64, source: "../README.md#where-it-runs", tracks: native/linux }
+  linux-arm64-dart-3.13: { stated: "glibc 2.28 and newer", arch: Arm64, source: "../README.md#where-it-runs" }
+  linux-arm64:       { stated: "glibc 2.34 and newer", arch: Arm64, source: "../README.md#where-it-runs" }
   # A browser's floor is the newest first version among the calls the seam
   # makes there and the calls of `needs`: the tool computes it, and nothing
   # here states it.
@@ -46,8 +50,9 @@ claims:
   - { target: iOS, range: ios }
   - { target: macOS, range: macos }
   - { target: Windows, range: windows }
-  - { target: "Linux: Debian", range: debian }
-  - { target: "Linux: Ubuntu", range: ubuntu }
+  - { target: Linux, range: linux-x64 }
+  - { target: "Linux, with Dart 3.13", range: linux-arm64-dart-3.13 }
+  - { target: "Linux, with Dart 3.14 and newer", range: linux-arm64 }
   - { target: Chrome, range: chrome }
   - { target: "Chrome on Android", range: chrome-android }
   - { target: Firefox, range: firefox }
