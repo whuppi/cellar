@@ -925,14 +925,24 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 ## Where it runs
 
 <!-- support:begin readme -->
-| Platform | Supported versions |
-|---|---|
-| Android | API 24 to 37 |
-| iOS | 15 to 27 |
-| macOS | 12 to 27 |
-| Windows | 10 and 11 |
-| Linux | Debian 10 to 13, Ubuntu 20.04 to 24.04 |
-| Web | Chrome 92, Firefox 111, Safari 15.4, Edge 92, and newer |
+| Target | Architectures | Supported versions |
+|---|---|---|
+| Android | x64, Arm32, Arm64 | 24 to 37 |
+| iOS | Arm64 | 15 to 27 |
+| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) |
+| Windows | x64, Arm64 | 10, 11 |
+| Linux: Debian | x64, Arm64 | 10 to 13 |
+| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS |
+| Chrome | JavaScript | 92 and newer |
+| Chrome on Android | JavaScript | 109 and newer |
+| Firefox | JavaScript | 111 and newer |
+| Safari | JavaScript | 15.4 and newer |
+| Safari on iPhone and iPad | JavaScript | 15.4 and newer |
+| Edge | JavaScript | 92 and newer |
+| Opera | JavaScript | 78 and newer |
+| Samsung Internet | JavaScript | 21.0 and newer |
+| Android WebView | JavaScript | 109 and newer |
+Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
 <!-- support:end readme -->
 
 On Android and iOS, use [`cellar_flutter`](https://github.com/whuppi/cellar_flutter): only the app itself can ask Android for its folders. [SUPPORT.md](docs/SUPPORT.md) lists every browser and every architecture.
