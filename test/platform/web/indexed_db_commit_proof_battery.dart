@@ -41,9 +41,22 @@ Future<void> _closeConnections(String name) async {
   await done.future;
 }
 
-Future<int> _versionOf(String name) async {
-  final all = (await web.window.indexedDB.databases().toDart).toDart;
-  return all.singleWhere((info) => info.name == name).version;
+/// The version of the database [name], from an open that names none. Its
+/// connection is closed before the answer, or it would block the upgrade that
+/// the answer is for.
+Future<int> _versionOf(String name) {
+  final opened = Completer<int>();
+  final request = web.window.indexedDB.open(name);
+  request.onsuccess = ((web.Event _) {
+    final db = request.result as web.IDBDatabase;
+    final version = db.version;
+    db.close();
+    opened.complete(version);
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    opened.completeError(StateError('the open of $name failed'));
+  }).toJS;
+  return opened.future;
 }
 
 Uint8List _body(int length) {

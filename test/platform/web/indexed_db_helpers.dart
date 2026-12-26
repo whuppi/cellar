@@ -13,6 +13,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../../tool/compat/web/idb_io.dart';
 import '../../harness/damageable_store.dart';
 
 /// Opens [databaseName] through the browser, runs [body] and closes it.
@@ -115,6 +116,19 @@ Future<List<String>> rawStringKeys(String databaseName, String store) async => [
   for (final key in await rawAllKeys(databaseName, store))
     (key! as JSString).toDart,
 ];
+
+/// The databases of the bucket [name]: its own, and each one its registry names,
+/// which are its volumes and the volumes it still has to remove. A browser that
+/// can list its databases is asked, since a list also shows one that no record
+/// names.
+Future<List<String>> databasesOf(String name) async {
+  if (listsDatabases) return databasesNamed(name);
+  return [
+    name,
+    for (final value in await rawAllValues(name, 'reserved'))
+      if (value.dartify() case {'name': final String volume}) volume,
+  ];
+}
 
 /// Every object record key, in key order.
 Future<List<String>> rawObjectKeys(String databaseName) =>
@@ -362,6 +376,11 @@ Future<void> plantPlainOldRecord(
 /// Puts in the 1.0.0 `files` store the records of [key] as its chunk layer
 /// left them: chunks `key__g<generation>__c<i>` and the manifest that names
 /// them.
+///
+/// Each chunk is a list of its own, as the streamed write of 1.0.0 stored it.
+/// With [asViews] each is a view of [bytes], as its `write` of a whole list
+/// stored it. A browser stores the whole buffer behind a view, so that is for
+/// small objects alone: 512 views of a 32 MiB list take 16 GiB of disk.
 Future<void> plantOldChunkedObject(
   String databaseName,
   String key,
@@ -371,6 +390,7 @@ Future<void> plantOldChunkedObject(
   DateTime? writtenAt,
   String? contentType,
   Map<String, String> metadata = const {},
+  bool asViews = false,
 }) async {
   final when = writtenAt ?? DateTime.utc(2024, 5, 6, 7, 8, 9);
   final count = bytes.isEmpty ? 0 : (bytes.length + chunkSize - 1) ~/ chunkSize;
@@ -384,7 +404,9 @@ Future<void> plantOldChunkedObject(
       'files',
       '${key}__g${generation}__c$i'.toJS,
       _fileRecord(
-        body: Uint8List.sublistView(bytes, start, end),
+        body: asViews
+            ? Uint8List.sublistView(bytes, start, end)
+            : bytes.sublist(start, end),
         contentType: null,
         metadata: const {},
         writtenAt: when,

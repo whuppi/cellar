@@ -1639,6 +1639,40 @@ void runIndexedDbMigrationsBattery() {
     );
 
     test(
+      'chunks stored as views of one buffer, as 1.0.0 wrote a whole list, '
+      'read whole and by range, and the drain moves their own bytes',
+      () async {
+        final name = _name('chunk_views');
+        await makeOldStore(name);
+        final bytes = Uint8List.fromList(List.generate(2500, (i) => i % 251));
+        await plantOldChunkedObject(
+          name,
+          'k',
+          bytes,
+          chunkSize: 1000,
+          asViews: true,
+        );
+        final readOver = Completer<void>();
+        debugBeforeDrain = () => readOver.future;
+        final backend = IndexedDbBackend(databaseName: name);
+        try {
+          expect(await backend.read('k'), orderedEquals(bytes));
+          expect(
+            await backend.readRange('k', start: 990, length: 1020),
+            orderedEquals(bytes.sublist(990, 2010)),
+          );
+          readOver.complete();
+          await waitForOldStoreDrained(name, backend);
+          expect(await backend.read('k'), orderedEquals(bytes));
+        } finally {
+          if (!readOver.isCompleted) readOver.complete();
+          await backend.dispose();
+        }
+      },
+      timeout: t(30),
+    );
+
+    test(
       'f the 512-chunk object reads whole by readStream while the drain runs',
       () async {
         final name = _name('p27_512_drain');

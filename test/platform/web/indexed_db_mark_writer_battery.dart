@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
@@ -107,7 +108,7 @@ Future<Map<String, Object?>> _markOf(String name) async =>
         .cast<String, Object?>();
 
 Future<Uint8List> _dumpOf(String name) async =>
-    dumpDatabases(await databasesNamed(name));
+    dumpDatabases(await databasesOf(name));
 
 Uint8List _bytes(int seed) => Uint8List.fromList([seed, seed, seed]);
 
@@ -221,49 +222,57 @@ void registerIndexedDbMarkWriterTests() {
       );
     });
 
-    test(
-      'a mark raised to writer between a repair\'s look and its upgrade '
-      'aborts the upgrade: nothing is repaired, and the tab reads only',
-      () async {
-        final name = 'cellar_mark_race_${_databases++}';
-        await _makeStores(
+    test('a mark raised to writer between a repair\'s look and its upgrade '
+        'aborts the upgrade: nothing is repaired, and the tab reads only', () async {
+      final name = 'cellar_mark_race_${_databases++}';
+      await _makeStores(
+        name,
+        databaseVersionOf(indexedDbSchemaVersion),
+        ['objects', 'reserved'],
+        {'v': 2, 'born': 2, 'minor': 0},
+      );
+      late Uint8List before;
+      debugBeforeRepairOpen = () async {
+        await rawPut(
           name,
-          databaseVersionOf(indexedDbSchemaVersion),
-          ['objects', 'reserved'],
-          {'v': 2, 'born': 2, 'minor': 0},
+          'reserved',
+          'format'.toJS,
+          {'v': 2, 'born': 2, 'minor': 0, 'writer': 1}.jsify()!,
         );
-        late Uint8List before;
-        debugBeforeRepairOpen = () async {
-          await rawPut(
-            name,
-            'reserved',
-            'format'.toJS,
-            {'v': 2, 'born': 2, 'minor': 0, 'writer': 1}.jsify()!,
-          );
-          before = await _dumpOf(name);
-        };
-        addTearDown(() => debugBeforeRepairOpen = null);
+        before = await _dumpOf(name);
+      };
+      addTearDown(() => debugBeforeRepairOpen = null);
 
-        final backend = IndexedDbBackend(databaseName: name);
-        addTearDown(backend.dispose);
-        expect(await backend.exists('k'), isFalse);
-        expect(
-          backend.capabilities.storeAccess!.access,
-          StoreAccess.readOnlyByNewerBuild,
-        );
-        await expectLater(
-          backend.write('k', Uint8List.fromList([9])),
-          throwsA(
-            isA<IncompatibleStoreError>().having(
-              (error) => error.readable,
-              'readable',
-              isTrue,
-            ),
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      expect(await backend.exists('k'), isFalse);
+      expect(
+        backend.capabilities.storeAccess!.access,
+        StoreAccess.readOnlyByNewerBuild,
+      );
+      await expectLater(
+        backend.write('k', Uint8List.fromList([9])),
+        throwsA(
+          isA<IncompatibleStoreError>().having(
+            (error) => error.readable,
+            'readable',
+            isTrue,
           ),
-        );
-        expect(await _dumpOf(name), orderedEquals(before));
-      },
-    );
+        ),
+      );
+      // Chrome 92 can show a connection that opens soon after an aborted
+      // upgrade the version and the stores of that upgrade, until it has let
+      // the database go. Nothing of it was stored, so with every connection
+      // closed the look is repeated. A repair that was stored never goes away.
+      await backend.dispose();
+      var after = await _dumpOf(name);
+      for (var look = 1; look < 300; look++) {
+        if (utf8.decode(after) == utf8.decode(before)) break;
+        await eventLoopTurn();
+        after = await _dumpOf(name);
+      }
+      expect(utf8.decode(after), utf8.decode(before));
+    });
 
     test('a mark raised in an upgrade while a repair and another open wait: '
         'both opens are answered, and the repair changes nothing', () async {

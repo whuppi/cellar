@@ -77,7 +77,7 @@ void registerIndexedDbRowClearTombstoneTests() {
 
         holder.close();
         await indexedDbBackendSettled(reopened);
-        expect(await databasesNamed(volumeName), isEmpty);
+        expect(await databaseExists(volumeName), isFalse);
       },
       timeout: t(5),
     );
@@ -92,7 +92,7 @@ void registerIndexedDbRowClearTombstoneTests() {
 
       await backend.capabilities.clearer!.clear();
 
-      expect(await databasesNamed(made.databaseName), isEmpty);
+      expect(await databaseExists(made.databaseName), isFalse);
       expect(await _tombstone(name, made.databaseName), isNull);
     }, timeout: t(5));
 
@@ -111,7 +111,7 @@ void registerIndexedDbRowClearTombstoneTests() {
       await volumes.delete('db/free');
       await backend.capabilities.clearer!.clear();
 
-      expect(await databasesNamed(free.databaseName), isEmpty);
+      expect(await databaseExists(free.databaseName), isFalse);
       expect(await _tombstone(name, held.databaseName), isNotNull);
     }, timeout: t(5));
 
@@ -143,10 +143,19 @@ void registerIndexedDbRowClearTombstoneTests() {
       await backend.dispose();
       holder.close();
 
+      expect(
+        await _tombstone(name, made.databaseName),
+        isNotNull,
+        reason: 'the disposed backend cannot take its own tombstone off',
+      );
+
+      // A backend sweeps from its first operation on, never before it.
       final later = IndexedDbBackend(databaseName: name);
       addTearDown(later.dispose);
+      await later.exists('k');
       await indexedDbBackendSettled(later);
-      expect(await databasesNamed(made.databaseName), isEmpty);
+      expect(await databaseExists(made.databaseName), isFalse);
+      expect(await _tombstone(name, made.databaseName), isNull);
     }, timeout: t(5));
   });
 }
