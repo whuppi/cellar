@@ -657,8 +657,13 @@ final class FileSystemBackend
   /// Writes the names that begin `cellar.` into the sidecar as [stamp] writes
   /// the age: the etag, `lastModified`, the body and the age stamp stay, and
   /// nothing is reported. With [durable] a power cut after the call returned
-  /// does not bring the old names back, whatever the bucket's durability; on
-  /// a volume that has no full flush a `relaxed` bucket keeps its own level.
+  /// does not bring the old names back, whatever the bucket's durability. On a
+  /// volume that has no full flush a stamp promises what a write of the same
+  /// bucket does: a `relaxed` one keeps its own level and is told nothing, and a
+  /// `strict` one fails with [WriteError].
+  ///
+  /// A damaged sidecar throws [CorruptedObjectError], whatever [ifMatch] is:
+  /// nothing is written, and [rewrite] is not asked.
   @override
   @internal
   Future<void> stampCellarNames(
