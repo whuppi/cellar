@@ -388,6 +388,56 @@ void runSealedTransfersBattery(
       expect(await layer.read('b'), _bytes(9000, 9));
     });
 
+    final carries = <String, Future<String> Function()>{
+      'a move': () async {
+        await box.capabilities.mover!.move('a', 'b');
+        return 'b';
+      },
+      'a copy': () async {
+        await box.copy('a', 'b');
+        return 'b';
+      },
+      'a copy onto its own key': () async {
+        await box.copy('a', 'a');
+        return 'a';
+      },
+      'a metadata change': () async {
+        await box.replaceMetadata('a', metadata: {'m': '2'});
+        return 'a';
+      },
+    };
+    for (final MapEntry(key: how, value: carry) in carries.entries) {
+      for (final (what, hints, kept) in [
+        (
+          'the first eight names',
+          {for (final n in 'jihgfedcba'.split('')) 'cellar.enc.hint.$n': n},
+          'abcdefgh',
+        ),
+        (
+          'the first 1,024 bytes',
+          {for (final n in 'abc'.split('')) 'cellar.enc.hint.$n': n * 483},
+          'ab',
+        ),
+      ]) {
+        test('$how carries $what of the hints', () async {
+          final record = (await made.store.head('a'))!;
+          await made.store.replaceMetadata(
+            'a',
+            contentType: 'c/t',
+            metadata: {...record.metadata, ...hints},
+          );
+          final after = (await made.store.head(await carry()))!;
+          expect(
+            after.metadata.keys.where((n) => n.startsWith('cellar.enc.hint.')),
+            unorderedEquals([
+              for (final n in kept.split('')) 'cellar.enc.hint.$n',
+            ]),
+          );
+          expect(await box.read(after.key), _bytes(9000));
+        });
+      }
+    }
+
     test("a rewrite of cellar's names outside the layer keeps the object "
         'readable', () async {
       final record = (await made.store.head('a'))!;

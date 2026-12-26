@@ -197,12 +197,24 @@ final class SealedTransfers {
       final opened = info.metadata[metaSeal];
       await inner.moveRewritingMetadata(info.key, destKey, (metadata) {
         if (metadata[metaSeal] != opened) throw const _SourceMoved();
-        return {...metadata, metaSeal: entry};
+        return _withEntry(metadata, entry);
       });
     } finally {
       seal.dispose();
     }
   }
+
+  /// [metadata], a sealed object's record, with the seal entry [entry] and the
+  /// hints a carry keeps.
+  static Map<String, String> _withEntry(
+    Map<String, String> metadata,
+    String entry,
+  ) => {
+    for (final MapEntry(:key, :value) in metadata.entries)
+      if (!isEncryptionHintName(key)) key: value,
+    ...carriedSealHints(metadata),
+    metaSeal: entry,
+  };
 
   /// Seals the data key of the sealed object [info] again under the current
   /// wrapping key, as one change of its record by [stamper]. The object keeps
@@ -218,7 +230,7 @@ final class SealedTransfers {
       await stamper.stampCellarNames(info.key, (metadata) {
         // The etag stays over such a change, so it does not tell another one.
         if (metadata[metaSeal] != opened) throw const _SourceMoved();
-        return {...metadata, metaSeal: entry};
+        return _withEntry(metadata, entry);
       }, ifMatch: _inner.capabilities.conditions ? info.etag : null);
     } on PreconditionFailedError {
       throw const _SourceMoved();
