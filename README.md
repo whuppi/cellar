@@ -964,8 +964,6 @@ Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/wh
 
 On Android and iOS, use [`cellar_flutter`](https://github.com/whuppi/cellar_flutter): only the app itself can ask Android for its folders. [SUPPORT.md](docs/SUPPORT.md) lists every browser and every architecture.
 
-On Linux, both native test suites passed on arm64 with kernel 6.8 and ext4, in a virtual machine. Not run on Linux yet: x64, other kernels, musl, Btrfs, XFS, a real NFS or SMB share, a real power cut, the browsers, the source checks, the example, and the tests against 1.0.0.
-
 The floor of a platform can rise in a minor release, when Flutter, Dart or the maker of a browser stops its support for the old one. The changelog names it. Your stores do not change.
 
 ---
