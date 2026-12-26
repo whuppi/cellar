@@ -285,6 +285,19 @@ void runSealedTransfersBattery(
       });
     }
 
+    test('a copy of a plain object onto its own key never deletes the sealed '
+        'one that replaced it', () async {
+      final mixed = sealedBox(store, mode: EncryptionMode.byDefault);
+      addTearDown(mixed.dispose);
+      await made.store.write('p', _bytes(30));
+      store.beforeCopy = () async {
+        store.beforeCopy = null;
+        await other.write('p', _bytes(5000, 9));
+      };
+      await mixed.copy('p', 'p');
+      expect(await mixed.read('p'), _bytes(5000, 9));
+    });
+
     test('a copy that met that race with no key for its place leaves no '
         'object nobody can open', () async {
       final keys = TestWrappingKeys()..missing.add('q');

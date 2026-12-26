@@ -167,11 +167,13 @@ final class SealedTransfers {
   /// The inner copy of an unencrypted object. A sealed one that replaced it
   /// since its record was read arrives with the wrapped data key of its old
   /// place, which nobody can open: it is deleted again, and the copy starts
-  /// over.
+  /// over. Onto its own key such a copy is the other writer's object itself, in
+  /// its own place, and stays.
   Future<void> _copyPlain(String sourceKey, String destKey) async {
     await _inner.copy(sourceKey, destKey);
     final copied = await _inner.head(destKey);
     if (copied == null || !_hasSeal(copied.metadata)) return;
+    if (sourceKey == destKey) throw const _SourceMoved();
     await _inner.delete(
       destKey,
       ifMatch: _inner.capabilities.conditions ? copied.etag : null,
