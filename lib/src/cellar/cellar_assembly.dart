@@ -171,7 +171,7 @@ final class CellarAssembly {
       );
     }
     for (final MapEntry(key: name, value: backend) in backends.entries) {
-      final layer = _encryptionLayerIn(backend);
+      final layer = encryptionLayerIn(backend);
       if (layer == null) continue;
       if (encrypts) {
         throw ArgumentError.value(
@@ -194,10 +194,10 @@ final class CellarAssembly {
   }
 
   /// The encryption layer in [backend], seen through [ForwardingBackend]s.
-  static EncryptedBackend? _encryptionLayerIn(StorageBackend backend) =>
+  static EncryptedBackend? encryptionLayerIn(StorageBackend backend) =>
       switch (backend) {
         final EncryptedBackend layer => layer,
-        ForwardingBackend(:final inner) => _encryptionLayerIn(inner),
+        ForwardingBackend(:final inner) => encryptionLayerIn(inner),
         _ => null,
       };
 

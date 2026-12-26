@@ -177,7 +177,8 @@ final class Cellar {
   /// gives it a `plaintextStore` of their own. Without one, [materialize]
   /// makes the decrypted copy a handle of the bucket's own backend, in its
   /// handles folder, outside the bucket's objects. `onNotice` hears it at the
-  /// open, once for each such bucket whose backend is a `FileSystemBackend`.
+  /// open, once for each such bucket on a `FileSystemBackend`, also under an
+  /// `EncryptedBackend` of the caller's own.
   ///
   /// [encryptionModes] says what each bucket holds when [encryption] is given;
   /// one that is not named is [EncryptionMode.required]. It is a map of its own

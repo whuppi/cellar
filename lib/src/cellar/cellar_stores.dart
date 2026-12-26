@@ -182,11 +182,7 @@ final class CellarStores {
             _assembly.buildPlaintextBackend(bucketName),
             onLate: _onLateBackend,
           );
-          if (plaintext != null) {
-            plaintextBackends.add(plaintext);
-          } else if (raw.capabilities.materializer is StoreFolderMaterializer) {
-            plaintextInStore.add(bucketName);
-          }
+          if (plaintext != null) plaintextBackends.add(plaintext);
           backend = EncryptedBackend(
             inner: backend,
             bucket: bucketName,
@@ -195,6 +191,10 @@ final class CellarStores {
             plaintextStore: plaintext,
           );
           layers.add(backend);
+        }
+        if (CellarAssembly.encryptionLayerIn(backend)?.capabilities.materializer
+            is StoreFolderMaterializer) {
+          plaintextInStore.add(bucketName);
         }
         built.add((
           bucket: bucketName,
@@ -323,8 +323,8 @@ final class CellarStores {
         () => notice(
           StorageNotice(
             'Cellar.materialize of the encrypted bucket "$bucket" writes the '
-            'decrypted file into the folder of the bucket itself, since the '
-            'cellar has no other store for it. The file is there until its '
+            'decrypted file into the folder of the bucket itself, since it was '
+            'given no other store for it. The file is there until its '
             'handle is disposed, and after a crash until the next open. To '
             'keep it out of the bucket, build the bucket as an '
             'EncryptedBackend with a plaintextStore.',

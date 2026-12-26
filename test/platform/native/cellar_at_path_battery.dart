@@ -153,6 +153,46 @@ void registerCellarAtPathTests() {
       expect(notices, hasLength(1));
     });
 
+    for (final wrapped in [false, true]) {
+      test(
+        'are told for an encryption layer of the caller\'s own with no store '
+        'for them${wrapped ? ', seen through a wrapper' : ''}',
+        () async {
+          final secret = files('/secret');
+          final memory = InMemoryBackend();
+          EncryptedBackend over(StorageBackend inner, String bucket) =>
+              EncryptedBackend(
+                inner: inner,
+                bucket: bucket,
+                encryption: _encryption(),
+              );
+          final layer = over(secret, 'secret');
+          final cellar = Cellar.withBackends(
+            {
+              'secret': wrapped ? ForwardingBackend(layer) : layer,
+              'memory': over(memory, 'memory'),
+            },
+            defaultBucket: 'secret',
+            onNotice: notices.add,
+          );
+          addTearDown(() async {
+            await cellar.dispose();
+            await layer.dispose();
+            await secret.dispose();
+            await memory.dispose();
+          });
+          await cellar.open();
+          expect(notices.map((n) => n.bucket), ['secret']);
+          await layer.write('a', _secret);
+          final handle = await layer.capabilities.materializer!.materialize(
+            'a',
+          ) as MaterializedFile;
+          expect(handle.path, startsWith('/secret/'));
+          await handle.dispose();
+        },
+      );
+    }
+
     test('are not there with a store for them, and nothing is told', () async {
       final secret = files('/secret');
       final cache = files('/cache');

@@ -246,9 +246,12 @@ final class EncryptedBackend
     // A handle of an unencrypted or raw object is the inner backend's, and a
     // decrypted one is a handle of a plaintext entry: both need the inner
     // backend (or the plaintext store) to hand out handles.
-    materializer: _inner.capabilities.materializer == null
-        ? null
-        : _EncryptedMaterializer(this),
+    materializer: switch (_inner.capabilities.materializer) {
+      null => null,
+      StoreFolderMaterializer() when _plaintextStore == null =>
+        _FolderMaterializer(this),
+      _ => _EncryptedMaterializer(this),
+    },
     // The bytes live where the inner backend puts them.
     persistence: _inner.capabilities.persistence,
     // The leftovers are the inner backend's, and the decrypted files a crash
@@ -504,9 +507,16 @@ final class _EncryptedMover implements AgeKeepingMover {
   ) => _backend._writes.moveObject(sourceKey, destKey, _inner, ageToKeep);
 }
 
+/// The materializer [EncryptedBackend] offers when its decrypted files go into
+/// the folder of the inner store.
+final class _FolderMaterializer extends _EncryptedMaterializer
+    implements StoreFolderMaterializer {
+  _FolderMaterializer(super._backend);
+}
+
 /// The materializer [EncryptedBackend] offers over an inner backend that has
 /// one.
-final class _EncryptedMaterializer implements ObjectMaterializer {
+class _EncryptedMaterializer implements ObjectMaterializer {
   _EncryptedMaterializer(this._backend);
 
   final EncryptedBackend _backend;
