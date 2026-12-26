@@ -636,6 +636,9 @@ void runVolumesBattery() {
           await writable.write(Uint8List(5).toJS).toDart;
           await writable.close().toDart;
 
+          // The opening's sweep calls the same file system in the background, and
+          // the count below is of the volume's calls alone.
+          await indexedDbBackendSettled(backend);
           final files = RefusingFiles();
           addTearDown(files.restore);
           var made = 0;
@@ -1121,31 +1124,29 @@ void runVolumesBattery() {
         }, timeout: t(10));
       }
 
-      test(
-        'a read of a folder that fails since the volume was deleted is null, '
-        'and one that fails for a volume that stands is its error',
-        () async {
-          await volumes.create('v', form: VolumeForm.directory);
-          final files = RefusingFiles();
-          addTearDown(files.restore);
-          volumeSizeBeforeRead = (_) async {
-            files.refuseCall(1, 'InvalidStateError');
-          };
-          addTearDown(() => volumeSizeBeforeRead = null);
-          await expectLater(volumes.size('v'), throwsA(isA<ReadError>()));
-          expect(files.refused, isNotNull);
+      test('a read of a folder that fails since the volume was deleted is null, '
+          'and one that fails for a volume that stands is its error', () async {
+        await volumes.create('v', form: VolumeForm.directory);
+        // The refused call must be the read's, not one of the opening's sweep.
+        await indexedDbBackendSettled(backend);
+        final files = RefusingFiles();
+        addTearDown(files.restore);
+        volumeSizeBeforeRead = (_) async {
+          files.refuseCall(1, 'InvalidStateError');
+        };
+        addTearDown(() => volumeSizeBeforeRead = null);
+        await expectLater(volumes.size('v'), throwsA(isA<ReadError>()));
+        expect(files.refused, isNotNull);
 
-          volumeSizeBeforeRead = (_) async {
-            volumeSizeBeforeRead = null;
-            await volumes.delete('v');
-            await indexedDbBackendSettled(backend);
-            files.refuseCall(1, 'InvalidStateError');
-          };
-          expect(await volumes.size('v'), isNull);
-          expect(files.refused, isNotNull);
-        },
-        timeout: t(10),
-      );
+        volumeSizeBeforeRead = (_) async {
+          volumeSizeBeforeRead = null;
+          await volumes.delete('v');
+          await indexedDbBackendSettled(backend);
+          files.refuseCall(1, 'InvalidStateError');
+        };
+        expect(await volumes.size('v'), isNull);
+        expect(files.refused, isNotNull);
+      }, timeout: t(10));
 
       test('a volume and an object may have the same key', () async {
         await backend.write('k', Uint8List(4));
