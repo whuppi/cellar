@@ -144,6 +144,7 @@ void main() {
   registerFileSystemBackendTests();
   registerFileSystemClockTests();
   registerFileSystemConditionsTests();
+  registerFileSystemDamagedContentTests();
   registerFileSystemConformanceTests();
   registerFileSystemConformanceTests(windowsStyle: true);
   registerFileSystemDeletePrefixTests();
