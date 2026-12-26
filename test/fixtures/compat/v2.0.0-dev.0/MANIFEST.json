@@ -1,12 +1,12 @@
 {
   "tag": "v2.0.0-dev.0",
-  "commit": "f004de21d94bb26bf364a072adda9bc9d3e963ab",
-  "libTree": "87c8d0b6dc9f9b612f8e917fe5f7810fb5700d89",
+  "commit": "05a2e9dba1f410112182248f53fb9ece22e7534b",
+  "libTree": "0f380ca2faf0e2b3272d3cd5b847ca65df921266",
   "dartSdk": "3.14.0",
   "host": "macos-arm64",
   "packs": {
-    "sealed/seed_0.cellarpack.gz": "56bb2f5517a1088abdf5892dbe499d689d4f91cca824adbeb949717f70bd76d5",
-    "sealedParts/seed_0.cellarpack.gz": "49be2ffe472a71a9940ae0d48255c7491d02c9aad9f50e309c6acda42fab4bc9",
-    "webSealed/seed_0.idb.json.gz": "b600f9c075c130fb5347fd22256b6d9bccd07ea51a13e69756fabcc60d4fee63"
+    "sealed/seed_0.cellarpack.gz": "11a15f850adbde28017bccfd48d7f338e8e0b175e7148a6ea8b889b3684dd11e",
+    "sealedParts/seed_0.cellarpack.gz": "e484e683bada6de7bde5959156f1d62ca6654bdcbf8418e805691a6d7a83d764",
+    "webSealed/seed_0.idb.json.gz": "6d675ee7429428afd279ff922f304ceff39d1fafef14a8d6ef940f5817b2809f"
   }
 }
