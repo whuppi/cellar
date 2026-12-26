@@ -350,7 +350,9 @@ machine with a checkout of that package runs them. Once it is on pub.dev:
    older than the Dart that `cellar_ciphers` needs. Add their `rows`.
 4. Put `test-example` and `verify-example` back into the list in
    `test/guards/test_bounds_test.dart`.
-5. Run `make support-write`, then `make check`, which must name nothing as not run.
+5. In the `Makefile`, take the empty stand-in of `cellar_ciphers` out of
+   `test-device`, so that a phone row always runs the tour too.
+6. Run `make support-write`, then `make check`, which must name nothing as not run.
 
 ## After a release tag
 

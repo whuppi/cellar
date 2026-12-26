@@ -228,7 +228,10 @@ lint-shell:
 words-guard:
 	@bash tool/ci_tool.sh tool/words_guard.sh
 
+# Two guards read the published 1.0.0 out of the pub cache
+# (tool/compat/migration_samples.dart), so the target fetches it first.
 test-guards: words-guard
+	@cd test/downgrade_100 && $(DART) pub get > /dev/null
 	@$(DART) test $(TIMEOUT) test/guards -p vm --concurrency=1
 	@bash tool/ci_tool.sh tool/check_changelog_shape.sh
 	@./tool/check_migration.sh
@@ -554,15 +557,27 @@ test-byob:
 # or else the serial of the Android emulator that adb lists as ready (the
 # android-emulator capability exports none, and puts adb on the target's path);
 # the target fails when neither is found.
+# The suite uses nothing of cellar_ciphers, but pub resolves the whole app, so
+# where that package cannot be had an empty one stands in for it. The tour, which
+# uses it, then does not run, and one line says so.
 DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR > 1 && $$2 == "device" { print $$1; exit }'))
 
 test-device:
 	@test -n "$(DEVICE)" || { echo "test-device: no phone is booted; boot an iOS simulator or an Android emulator, or pass DEVICE=<id>"; exit 1; }
 	@echo "=== Device: cellar's suite in example_flutter on $(DEVICE) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	@rc=0; cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json || rc=$$?; \
-	echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="; \
-	$(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json || rc=$$?; \
+	@had=0; DART="$(DART)" bash tool/resolve_cipher_package.sh "the example tour on a phone" example_flutter || had=$$?; \
+	case $$had in 0) ;; 3) \
+	  trap 'rm -f "$(CURDIR)/example_flutter/pubspec_overrides.yaml"' EXIT; \
+	  mkdir -p example_flutter/.dart_tool/no_ciphers; \
+	  printf 'name: cellar_ciphers\nenvironment:\n  sdk: ^3.14.0\n' > example_flutter/.dart_tool/no_ciphers/pubspec.yaml; \
+	  printf 'dependency_overrides:\n  cellar_ciphers:\n    path: .dart_tool/no_ciphers\n' > example_flutter/pubspec_overrides.yaml ;; \
+	*) exit 1 ;; esac; \
+	rc=0; cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json || rc=$$?; \
+	if [ $$had -eq 0 ]; then \
+	  echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="; \
+	  $(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json || rc=$$?; \
+	fi; \
 	rm -rf build/test; exit $$rc
 
 # The phone app's copy of the tour: a Flutter app cannot import example/main.dart
@@ -627,13 +642,14 @@ test-web:
 	fi; \
 	CI_ROOT=$$(bash tool/ci_tool.sh --root); \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
-	env PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
-	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER)
+	rc=0; env PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json || rc=$$?; \
+	if [ $$rc -ne 0 ]; then echo "test-web: dart test ended with exit code $$rc"; $(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR); exit 1; fi; \
+	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER) || { echo "test-web: the check of the run's report failed"; exit 1; }
 
 # Names every test that started in a run and never finished, from the json
 # reporter files of the test targets: a bound that could not fire (a blocked
-# isolate, a browser that died) still leaves its name. Exits 0 always; it names
-# the hang and does not judge it.
+# isolate) still leaves its name. It also says when the browser went away in the
+# middle of a run. Exits 0 always; it names and does not judge.
 test-hung:
 	@$(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR)
 
