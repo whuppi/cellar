@@ -261,9 +261,9 @@ The model states the name, kind and subject of each proof. What `make check` che
 | `test-example` | test | product | `test/example/expected_output.txt` |  | `test-example` | a developer's machine only |  |
 | `verify-example` | test | product | `test/example/expected_output.txt` |  | `verify-example` | a developer's machine only |  |
 | `test-byob` | test | product | `test/byob_example` |  | `test-byob` | pkg: Bring your own backend (ubuntu-x64) |  |
-| `web` | test | product |  |  | `test-web` | pkg: Web (ubuntu-x64); pkg: Web (macos-arm64) [portability]; pkg: Web (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |  |
-| `stores-of-releases-web` | outside | product | `test/fixtures/compat` |  | `test-web` | pkg: Web (ubuntu-x64); pkg: Web (macos-arm64) [portability]; pkg: Web (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |  |
-| `seal-vectors-web` | outside | product | `test/vectors/seal_1.dart` `lib/src/testing/seal_cipher/seal_vectors.dart` `lib/src/testing/seal_cipher/seal_cipher_known_answers.dart` |  | `test-web` | pkg: Web (ubuntu-x64); pkg: Web (macos-arm64) [portability]; pkg: Web (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |  |
+| `web` | test | product |  |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
+| `stores-of-releases-web` | outside | product | `test/fixtures/compat` |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
+| `seal-vectors-web` | outside | product | `test/vectors/seal_1.dart` `lib/src/testing/seal_cipher/seal_vectors.dart` `lib/src/testing/seal_cipher/seal_cipher_known_answers.dart` |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
 | `suite-on-a-phone` | test | product |  |  | `test-device` | pkg: Phone Android emulator (ubuntu-x64); pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise] |  |
 | `test-archive` | lint | artifact | `.pubignore` `test/guards/archive_guard_test.dart` |  | `test-archive` | no row and not in make check: what runs it is claimed, not checked | `.github/workflows/release.yml` |
 
@@ -416,30 +416,30 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a t
 
 | Row | Run it locally |
 |---|---|
-| pkg: Web (ubuntu-x64) | `make test-web SLOWDOWN=6` |
-| pkg: Web (macos-arm64) [portability] | `make test-web SLOWDOWN=6` |
-| pkg: Web (windows-x64) [portability] | `make test-web SLOWDOWN=6` |
+| pkg: Web Chrome (ubuntu-x64) | `make test-web SLOWDOWN=6` |
+| pkg: Web Chrome (macos-arm64) [portability] | `make test-web SLOWDOWN=6` |
+| pkg: Web Chrome (windows-x64) [portability] | `make test-web SLOWDOWN=6` |
 | pkg: Web Firefox (ubuntu-x64) | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Firefox (macos-arm64) [portability] | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Firefox (windows-x64) [portability] | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari SLOWDOWN=6` |
-| pkg: Web 92 (ubuntu-x64) | `make test-web SLOWDOWN=48` with chrome: 92 |
+| pkg: Web Chrome, 92 (ubuntu-x64) | `make test-web SLOWDOWN=48` with chrome: 92 |
 | pkg: Web Firefox, 111 (ubuntu-x64) | `make test-web BROWSER=firefox SLOWDOWN=6` with firefox: 111 |
 | pkg: Web iPhone Safari (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
 | pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
 | pkg: Web Android Chrome (ubuntu-x64) | `make test-web BROWSER=android-chrome SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
 | pkg: Web Android Firefox (ubuntu-x64) | `make test-web BROWSER=android-firefox SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
-| pkg: Web dart2wasm (ubuntu-x64) | `make test-web COMPILER=dart2wasm SLOWDOWN=6` |
+| pkg: Web Chrome, dart2wasm (ubuntu-x64) | `make test-web COMPILER=dart2wasm SLOWDOWN=6` |
 | pkg: Web Firefox, dart2wasm (ubuntu-x64) | `make test-web BROWSER=firefox COMPILER=dart2wasm SLOWDOWN=6` |
-| pkg: Web no-writable-files (ubuntu-x64) [sample] | `make test-web VARIANT=no-writable-files SLOWDOWN=6` |
+| pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample] | `make test-web VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample] | `make test-web BROWSER=firefox VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web Safari, no-writable-files (macos-arm64) [sample] | `make test-web BROWSER=safari VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample] | `make test-web BROWSER=iphone-safari VARIANT=no-writable-files SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
-| pkg: Web Dart floor (ubuntu-x64) | `make test-web SDK=floor SLOWDOWN=6` |
+| pkg: Web Chrome, Dart floor (ubuntu-x64) | `make test-web SDK=floor SLOWDOWN=6` |
 | pkg: Web Firefox, Dart floor (ubuntu-x64) | `make test-web BROWSER=firefox SDK=floor SLOWDOWN=6` |
 | pkg: Web Safari, Dart floor (macos-arm64) | `make test-web BROWSER=safari SDK=floor SLOWDOWN=6` |
 | pkg: Web iPhone Safari, Dart floor (macos-arm64) | `make test-web BROWSER=iphone-safari SDK=floor SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
-| pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] | `make test-web SDK=floor SLOWDOWN=48` with chrome: 92 |
+| pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] | `make test-web SDK=floor SLOWDOWN=48` with chrome: 92 |
 
 ### Rules for what does not run
 
@@ -496,23 +496,23 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 
 | Cell | Verdict | From |
 |---|---|---|
-| `web/test-web/chrome/linux/newest/normal/js/pinned` | 🟩 tested | pkg: Web (ubuntu-x64) |
-| `web/test-web/chrome/linux/newest/normal/js/floor` | 🟩 tested | pkg: Web Dart floor (ubuntu-x64) |
-| `web/test-web/chrome/linux/newest/normal/dart2wasm/pinned` | 🟩 tested | pkg: Web dart2wasm (ubuntu-x64) |
+| `web/test-web/chrome/linux/newest/normal/js/pinned` | 🟩 tested | pkg: Web Chrome (ubuntu-x64) |
+| `web/test-web/chrome/linux/newest/normal/js/floor` | 🟩 tested | pkg: Web Chrome, Dart floor (ubuntu-x64) |
+| `web/test-web/chrome/linux/newest/normal/dart2wasm/pinned` | 🟩 tested | pkg: Web Chrome, dart2wasm (ubuntu-x64) |
 | `web/test-web/chrome/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/newest/no-writable-files/js/pinned` | 🟩 tested | argued, sampled by pkg: Web no-writable-files (ubuntu-x64) [sample] |
+| `web/test-web/chrome/linux/newest/no-writable-files/js/pinned` | 🟩 tested | argued, sampled by pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample] |
 | `web/test-web/chrome/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/chrome/linux/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟩 tested | pkg: Web 92 (ubuntu-x64) |
-| `web/test-web/chrome/linux/floor/normal/js/floor` | 🟩 tested | pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |
+| `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟩 tested | pkg: Web Chrome, 92 (ubuntu-x64) |
+| `web/test-web/chrome/linux/floor/normal/js/floor` | 🟩 tested | pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |
 | `web/test-web/chrome/linux/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
 | `web/test-web/chrome/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/chrome/linux/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/newest/normal/js/pinned` | 🟩 tested | pkg: Web (macos-arm64) [portability] |
+| `web/test-web/chrome/macos/newest/normal/js/pinned` | 🟩 tested | pkg: Web Chrome (macos-arm64) [portability] |
 | `web/test-web/chrome/macos/newest/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/chrome/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
@@ -528,7 +528,7 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 | `web/test-web/chrome/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/chrome/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/newest/normal/js/pinned` | 🟩 tested | pkg: Web (windows-x64) [portability] |
+| `web/test-web/chrome/windows/newest/normal/js/pinned` | 🟩 tested | pkg: Web Chrome (windows-x64) [portability] |
 | `web/test-web/chrome/windows/newest/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/chrome/windows/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/windows/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |

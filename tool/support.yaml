@@ -257,6 +257,7 @@ worlds:
       # its floor both run on every pull request.
       browser:
         arg: BROWSER
+        title_base: true  # no browser is the default, so each row names its own
         bases: [chrome, firefox, safari, iphone-safari]
         values:
           chrome:         { title: Chrome,  keys: { chrome: true } }
