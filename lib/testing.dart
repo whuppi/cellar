@@ -79,7 +79,14 @@
 library;
 
 import 'backend.dart' show PartStoreBackend;
-import 'cellar.dart' show Cellar, Lifecycle;
+import 'cellar.dart'
+    show
+        BucketConfig,
+        Cellar,
+        CellarEncryption,
+        LifecycleFailure,
+        StorageNotice,
+        defaultBucketName;
 import 'src/testing/fakes/memory_part_store.dart' show MemoryPartStore;
 
 export 'src/testing/cipher_suite/cipher_suite_conformance.dart'
@@ -99,12 +106,50 @@ export 'src/testing/same_key/same_key_conformance.dart'
 export 'src/testing/storage_backend/storage_backend_conformance.dart'
     show StorageBackendConformance;
 
-/// A cellar with one bucket `main` over `PartStoreBackend(MemoryPartStore())`,
-/// for tests. The caller opens and disposes it.
-Cellar memoryCellar({Map<String, Lifecycle>? lifecycles, String? keyPrefix}) =>
-    Cellar.withBackends(
-      {'main': PartStoreBackend(store: MemoryPartStore())},
-      defaultBucket: 'main',
-      keyPrefix: keyPrefix,
-      lifecycles: lifecycles,
-    );
+/// A `Cellar` that keeps everything in memory, for an application's own tests.
+/// The caller opens and disposes it, and nothing outlives it.
+///
+/// It takes what the standard constructor takes, so a test can give it the
+/// configuration of the application: the same [buckets], [defaultBucket],
+/// [keyPrefix] and [encryption]. The lifecycle, the encryption mode and the
+/// checksum settings of each `BucketConfig` hold as they do in a store on disk.
+/// `excludeFromBackup`, `durability` and `Lifecycle.purgeable` have nothing to
+/// act on in memory and are ignored. Volumes and file handles need a real
+/// store: they throw `CapabilityMissingError` here.
+///
+/// [onLifecycleError], [onNotice] and [trustedNow] are those of `Cellar`.
+Cellar memoryCellar({
+  Map<String, BucketConfig>? buckets,
+  String defaultBucket = defaultBucketName,
+  String? keyPrefix,
+  CellarEncryption? encryption,
+  void Function(LifecycleFailure failure)? onLifecycleError,
+  void Function(StorageNotice notice)? onNotice,
+  Future<DateTime?> Function()? trustedNow,
+}) {
+  final configs = buckets ?? {defaultBucket: const BucketConfig()};
+  return Cellar.withBackends(
+    {
+      for (final MapEntry(key: name, value: config) in configs.entries)
+        name: PartStoreBackend(
+          store: MemoryPartStore(),
+          checksum: config.checksum,
+          verifyReads: config.verifyReads,
+        ),
+    },
+    defaultBucket: defaultBucket,
+    keyPrefix: keyPrefix,
+    encryption: encryption,
+    lifecycles: {
+      for (final MapEntry(key: name, value: config) in configs.entries)
+        name: ?config.lifecycle,
+    },
+    encryptionModes: {
+      for (final MapEntry(key: name, value: config) in configs.entries)
+        name: config.encryptionMode,
+    },
+    onLifecycleError: onLifecycleError,
+    onNotice: onNotice,
+    trustedNow: trustedNow,
+  );
+}

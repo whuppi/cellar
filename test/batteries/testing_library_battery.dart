@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show StorageBackend, WriteOptions;
-import 'package:cellar/cellar.dart' show defaultBucketName;
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
@@ -1812,6 +1812,66 @@ void _kitRules() {
       await cellar.open();
       await cellar.write('k', Uint8List.fromList([1, 2, 3]));
       expect(await cellar.read('k'), Uint8List.fromList([1, 2, 3]));
+    });
+
+    test('memoryCellar has the default bucket that Cellar has', () {
+      final cellar = memoryCellar();
+      expect(cellar.defaultBucket, Cellar(name: 'app').defaultBucket);
+      expect(cellar.bucketNames, [defaultBucketName]);
+    });
+
+    test('memoryCellar takes the configuration of an application', () async {
+      final failures = <LifecycleFailure>[];
+      final notices = <StorageNotice>[];
+      var asked = 0;
+      final cellar = memoryCellar(
+        buckets: {
+          'main': const BucketConfig(checksum: true, verifyReads: true),
+          'plain': const BucketConfig(
+            encryptionMode: EncryptionMode.none,
+            excludeFromBackup: true,
+            durability: Durability.strict,
+          ),
+          'cache': BucketConfig(
+            lifecycle: Lifecycle.cache(
+              maxBytes: 0,
+              canEvict: (_) => throw StateError('refused'),
+            ),
+          ),
+        },
+        defaultBucket: 'main',
+        keyPrefix: 'user/ada',
+        encryption: testEncryption(),
+        onLifecycleError: failures.add,
+        onNotice: notices.add,
+        trustedNow: () async {
+          asked++;
+          return DateTime.utc(2026);
+        },
+      );
+      addTearDown(cellar.dispose);
+      await cellar.open();
+      expect(cellar.bucketNames, ['main', 'plain', 'cache']);
+      expect(cellar.defaultBucket, 'main');
+      expect(cellar.keyPrefix, 'user/ada');
+      expect(notices, isEmpty);
+
+      final bytes = Uint8List.fromList([1, 2, 3]);
+      await cellar.write('k', bytes);
+      await cellar.write('k', bytes, bucket: 'plain');
+      await cellar.write('k', bytes, bucket: 'cache');
+      expect((await cellar.head('k'))!.encrypted, isTrue);
+      expect((await cellar.head('k', bucket: 'plain'))!.encrypted, isFalse);
+      expect(await cellar.verify('k'), VerifyOutcome.verified);
+      expect(
+        await cellar.verify('k', bucket: 'plain'),
+        VerifyOutcome.noChecksum,
+      );
+
+      await cellar.runLifecycle();
+      expect(await cellar.exists('k', bucket: 'cache'), isTrue);
+      expect(failures.map((f) => (f.bucket, f.key)).toSet(), {('cache', 'k')});
+      expect(asked, greaterThan(0));
     });
   });
 }

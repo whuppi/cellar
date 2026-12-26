@@ -792,7 +792,7 @@ The other test suites for a backend in `package:cellar/testing.dart` also give `
 
 Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/).
 
-For your own tests you need no backend. `memoryCellar()` from `package:cellar/testing.dart` gives you a cellar that keeps everything in memory.
+For your own tests you need no backend. `memoryCellar()` from `package:cellar/testing.dart` gives you a cellar that keeps everything in memory. Give it the same `buckets`, `defaultBucket`, `keyPrefix` and `encryption` as your app, and it follows them.
 
 ---
 
