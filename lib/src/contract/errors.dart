@@ -80,10 +80,12 @@ final class CorruptedObjectError extends StorageError {
 ///
 /// The bytes of the objects may still be intact. On the filesystem, an object
 /// whose metadata file cannot be parsed is answered with no content type and no
-/// metadata, and `onNotice` hears of it. The metadata of one object throws this
-/// error in one case: a cellar with no encryption reads, copies or moves it in
-/// a bucket that a cellar with encryption opened, where the object may be
-/// encrypted and nothing can say so. [cause] then says what to do.
+/// metadata, and `onNotice` hears of it. Such an object throws this error where
+/// it may be encrypted and nothing can say so: in a bucket with encryption, from
+/// a head, a read, a copy and a move; and in a bucket that this cellar does not
+/// encrypt and that a cellar with encryption opened, from a read, a copy, a
+/// move and a metadata change. An object that an `EncryptorFormat` reads is known
+/// by its header, and is read. [cause] then says what to do.
 final class CorruptedRecordError extends StorageError {
   /// [key] names the record that failed to parse: the format mark, the volume,
   /// or the object.

@@ -57,8 +57,9 @@ Map<String, CompilationUnit> parsedTree(String root) {
 }
 
 /// The public names a library entry file exports. Each export directive is
-/// read by its default URI, relative to the entry's folder, and filtered by its
-/// `show` and `hide` clauses. A name with a leading underscore is private.
+/// read by its default URI, relative to the folder of the file it is in, followed
+/// through a file that exports again, and filtered by its `show` and `hide`
+/// clauses. A name with a leading underscore is private.
 List<ApiName> exportedNames(String entry, {bool includeInternal = true}) {
   final dir = entry.substring(0, entry.lastIndexOf('/'));
   final names = <ApiName>[];
@@ -77,13 +78,18 @@ List<ApiName> exportedNames(String entry, {bool includeInternal = true}) {
         hidden.addAll(combinator.hiddenNames.map((n) => n.name));
       }
     }
-    for (final declaration in parsed('$dir/$uri').declarations) {
-      for (final full in _publicNames(declaration, includeInternal)) {
-        final owner = full.split('.').first.split('(').first;
-        if (hasShow && !shown.contains(owner)) continue;
-        if (hidden.contains(owner)) continue;
-        names.add(ApiName(full, _identifierOf(full)));
-      }
+    final file = '$dir/$uri';
+    for (final name in [
+      for (final declaration in parsed(file).declarations)
+        for (final full in _publicNames(declaration, includeInternal))
+          ApiName(full, _identifierOf(full)),
+      // A file that only exports: the switch between two platforms' classes.
+      ...exportedNames(file, includeInternal: includeInternal),
+    ]) {
+      final owner = name.full.split('.').first.split('(').first;
+      if (hasShow && !shown.contains(owner)) continue;
+      if (hidden.contains(owner)) continue;
+      names.add(name);
     }
   }
   return names;
@@ -199,7 +205,7 @@ bool _isInternal(NodeList<Annotation> metadata) =>
     metadata.any((a) => a.name.name.split('.').last == 'internal');
 
 /// The public members a class the entry exports inherits from its supertypes in
-/// the same tree, as `Owner.member`, without the members it declares itself. A
+/// the same tree, as `Owner.member` and `Owner.member(param)`, without the members it declares itself. A
 /// supertype outside the tree contributes nothing. With [includeInternal] false,
 /// `@internal` members of the supertypes are left out.
 List<String> inheritedNames(String entry, {bool includeInternal = true}) {
@@ -210,26 +216,32 @@ List<String> inheritedNames(String entry, {bool includeInternal = true}) {
       classes[decl.namePart.typeName.lexeme] = decl;
     }
   }
-  final owners = {
+  final exported = {
     for (final name in exportedNames(entry, includeInternal: includeInternal))
-      name.full.split(RegExp(r'[.(]')).first,
+      name.full,
+  };
+  final owners = {
+    for (final name in exported) name.split(RegExp(r'[.(]')).first,
   };
   final out = <String>[];
   for (final owner in owners) {
     final decl = classes[owner];
     if (decl == null) continue;
-    final own = _memberNames(decl, includeInternal);
     final inherited = _inheritedMemberNames(decl, classes, includeInternal, {
       owner,
     });
-    for (final member in inherited.difference(own).toList()..sort()) {
+    // Two platforms can declare a class of one name, so what it declares itself
+    // is what the entry exports of it.
+    for (final member in inherited.toList()..sort()) {
+      if (exported.contains('$owner.${member.split('(').first}')) continue;
       out.add('$owner.$member');
     }
   }
   return out;
 }
 
-/// The public method, getter, setter and field names a class declares itself.
+/// The public methods, getters, setters and fields a class declares itself, as
+/// `member` and `member(param)`. A static one is no member of a subclass.
 Set<String> _memberNames(ClassDeclaration decl, bool includeInternal) {
   final out = <String>{};
   final body = decl.body;
@@ -237,8 +249,13 @@ Set<String> _memberNames(ClassDeclaration decl, bool includeInternal) {
   for (final member in body.members) {
     if (!includeInternal && _isInternal(member.metadata)) continue;
     if (member is MethodDeclaration && !member.name.lexeme.startsWith('_')) {
-      out.add(member.name.lexeme);
-    } else if (member is FieldDeclaration) {
+      if (member.isStatic) continue;
+      final name = member.name.lexeme;
+      out.add(name);
+      if (member.parameters case final params?) {
+        out.addAll(_parameterNames(name, params.parameters));
+      }
+    } else if (member is FieldDeclaration && !member.isStatic) {
       for (final v in member.fields.variables) {
         if (!v.name.lexeme.startsWith('_')) out.add(v.name.lexeme);
       }

@@ -107,9 +107,11 @@ abstract interface class ObjectEncryptor {
   /// [nonce] is what [parseHeader] answered as [EncryptionHeader.nonce], byte
   /// for byte.
   /// [chunkIndex] is the 0-based chunk position (for counter derivation).
-  /// [isFinalChunk] says whether this is the file's last chunk. The
-  /// implementation must authenticate that the chunk is or is not the last: a
-  /// ciphertext cut at a chunk edge, or cut to its header, must fail.
+  /// [isFinalChunk] says whether this is the last chunk of the object. An
+  /// encryptor that marks its last chunk checks the mark with it, and one that
+  /// does not ignores it: cellar itself compares the stored length with the size
+  /// that the header or the metadata names, and refuses an object that lost its
+  /// end.
   ///
   /// Throws a `ChunkVerificationError` that names [chunkIndex] when the MAC does
   /// not verify, and for a chunk shorter than its MAC. cellar knows that type: a
@@ -137,18 +139,13 @@ abstract interface class ObjectEncryptor {
   ///
   /// Returns all fields needed for random-access chunk decryption. Bytes that
   /// are no header of this encryptor throw an `InvalidHeaderError`: a listing
-  /// then keeps the object with no information, and any other error ends it.
+  /// then keeps the object with no information, and an error that is no
+  /// `StorageError` ends it.
   ///
-  /// Streaming-write contract: `chunkSize` and `nonce` MUST be final the
-  /// moment the header is emitted at stream start — only `originalSize`
-  /// and `chunkCount` may be provisional (0) until the stream ends.
-  /// `EncryptedBackend` reads the header's `chunkSize` before the stored
-  /// object is committed and keeps it in the object's metadata, and derives
-  /// a streamed object's plaintext size from the ciphertext length and that
-  /// chunk size; a chunk size that changed mid-stream would make the size
-  /// (and random access) wrong. The header is the first `headerSize` bytes
-  /// of the encrypted stream, in any number of events: `EncryptedBackend`
-  /// takes them before it starts the inner write.
+  /// The header of an object that was written as a stream can hold 0 for
+  /// [EncryptionHeader.originalSize] and [EncryptionHeader.chunkCount]. cellar
+  /// then takes the size from the stored length and
+  /// [EncryptionHeader.chunkSize].
   EncryptionHeader parseHeader(Uint8List headerBytes);
 
   /// Check if bytes start with the encryption magic header.

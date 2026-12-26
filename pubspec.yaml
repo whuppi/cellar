@@ -37,9 +37,9 @@ dependencies:
   # cipher
   crypto: ^3.0.0
 
-  # CFURLSetResourcePropertyForKey for iOS backup exclusion — the
-  # FileSystemOs seam's FFI calls (macOS uses tmutil; everything else is
-  # pure Dart)
+  # The FileSystemOs seam's FFI calls: the backup exclusion on iOS and macOS,
+  # file locks, hard links and flushes, and the Windows calls. Everything else
+  # is pure Dart.
   ffi: ^2.1.0
 
   # Annotations (@immutable, @visibleForTesting)
