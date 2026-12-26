@@ -2157,7 +2157,7 @@ record names are swept under that generation's exclusive lock with
 reopen lazily, so a `blocked` open is not an error. Opening checks the
 `format` row's version: a higher one refuses with `IncompatibleStoreError`.
 
-Four rules govern how that schema moves and how tabs share it:
+Five rules govern how that schema moves and how tabs share it:
 
 - **Schema changes are steps, not guards.** `upgradeIndexedDbSchema` reads
   `event.oldVersion` and runs an ordered list (`indexedDbSchemaRungVersions`):
@@ -2212,6 +2212,18 @@ Four rules govern how that schema moves and how tabs share it:
   raise is what closes the older tab and tells its app. Each such major's row
   in `tool/formats.yaml` names its `schema`; `indexed_db_schema_guard_test.dart`
   checks that the schemas rise with the majors and end at the constant.
+- **A build that raises `writer` or `reader` does it inside an upgrade to the
+  next database version, in the same schema.** An open tab reads the mark only
+  when it opens, so the upgrade is what makes it read the mark again, and a
+  refused upgrade must never be the way a tab learns of it: a browser may stop
+  answering when an upgrade is aborted while another open waits. A higher schema
+  would be wrong here, since it refuses the older tab's reads too. A build that
+  `writer` refuses still reads the store, reports `readOnlyByNewerBuild`, and
+  gets an `IncompatibleStoreError` with `readable` true for each change; one
+  that `reader` refuses gets it with `readable` false for every call. Held by
+  "a mark raised in an upgrade while a repair and another open wait" in
+  `indexed_db_mark_writer_battery.dart`: `tool/formats.yaml` has a row per
+  major, and none for a gate, so no guard can read this from the table.
 
 ---
 
@@ -2434,7 +2446,7 @@ law for every converter.
 | F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the seal entry of an encrypted object carries its cipher, its chunk size, its salt and the id of its wrapping key |
 | F5 | A new layout gets a new space; an old space is never written again, except to remove from it: the removal record (`cellar.removed`, written over a key's own old manifest), and a write of a key of an old reserved shape or of one that cannot move, which stay in the old layout. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
 | F6 | Cellar's own names live in a reserved space: the `cellar.` prefix for metadata, the `.cellar` reserved folder for files, the `reserved` IndexedDB store for rows that are not objects or parts. | the format-rules guard: reserved metadata names begin `cellar.` (or are the frozen 1.0.0 pair `encrypted`, `originalSize`) and are spelled only in `reserved_metadata.dart`; `reservedFolderName` is `.cellar`; the S3 guard keeps the names outside a reserved space closed |
-| F7 | A store carries a version number, its minor and `writer`, the lowest minor that may write, in one map. A build never lowers a mark's `minor`, a clear included; `writer` and `reader` may go down. | each mark is a JSON map: this build writes `v`, `born` and `minor`, and reads, obeys and carries `writer` and `reader`, which it never writes (`lib/src/format/mark_law.dart`), each stack's mark named by its spec file under `lib/src/format/specs/`: the filesystem format mark, the IndexedDB reserved `format` row, the encryption state mark, the part-store mark; the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
+| F7 | A store carries a version number, its minor and `writer`, the lowest minor that may write, in one map. A build never lowers a mark's `minor`, a clear included; `writer` and `reader` may go down. On IndexedDB they go up only inside an upgrade to the next database version (see [the browser store's rules](#the-indexeddb-record-shape)). | each mark is a JSON map: this build writes `v`, `born` and `minor`, and reads, obeys and carries `writer` and `reader`, which it never writes (`lib/src/format/mark_law.dart`), each stack's mark named by its spec file under `lib/src/format/specs/`: the filesystem format mark, the IndexedDB reserved `format` row, the encryption state mark, the part-store mark; the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
 | F8 | Derived data is dropped, never migrated. A hint of a newer version is left alone and not used. | the G8 state-record law; a hint or leftover of another version is discarded |
 | F9 | A new layout needs a written reason why F1 to F4 cannot carry the change, in the same change as its reader and fixture; the list of truths is four. | `tool/formats.yaml`: every format row states its reason, every `from_N/` folder is a row's reader, and a new one fails wall 1 until added with its reason |
 | F10 | A format that a release tag's code writes has committed stores written by that code, one folder per stack; the set only grows. One exception: the stores of a format that is new in a release are written by the frozen code just before the release's first tag, in that tag's folder and with the git tree of `lib/` that wrote them in its manifest, because a format must be protected by committed stores before its first tag exists, and no tag's own code can write them earlier. A guard refuses the tag when its `lib/` is another tree. The code of each later tag writes that tag's folder. | `test/guards/format_rules_guard_test.dart`, `test/guards/compat_fixtures_guard_test.dart`, `test/guards/compat_manifest_guard_test.dart` |

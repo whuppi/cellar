@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
@@ -54,6 +55,22 @@ Future<void> _raiseMark(String name, int version, Object? mark) async {
     opened.completeError(StateError('the upgrade to $version failed'));
   }.toJS;
   await opened.future;
+}
+
+/// The version of the database [name], from an open that names none, as the
+/// open of another tab sends it.
+Future<int> _versionOf(String name) async {
+  final opened = Completer<int>();
+  final request = web.window.indexedDB.open(name);
+  request.onsuccess = (web.Event event) {
+    final db = request.result as web.IDBDatabase;
+    opened.complete(db.version);
+    db.close();
+  }.toJS;
+  request.onerror = (web.Event event) {
+    opened.completeError(StateError('the open of $name failed'));
+  }.toJS;
+  return opened.future;
 }
 
 /// Creates the database [name] at [version] with [stores] and [mark] at
@@ -248,6 +265,53 @@ void registerIndexedDbMarkWriterTests() {
         expect(await _dumpOf(name), orderedEquals(before));
       },
     );
+
+    test('a mark raised in an upgrade while a repair and another open wait: '
+        'both opens are answered, and the repair changes nothing', () async {
+      final name = 'cellar_mark_waiting_${_databases++}';
+      final version = databaseVersionOf(indexedDbSchemaVersion);
+      await _makeStores(
+        name,
+        version,
+        ['objects', 'reserved'],
+        {'v': 2, 'born': 2, 'minor': 0},
+      );
+      late Uint8List before;
+      late Future<int> other;
+      debugBeforeRepairOpen = () async {
+        debugBeforeRepairOpen = null;
+        await _raiseMark(name, nextRepairOf(version), {
+          'v': 2,
+          'born': 2,
+          'minor': 0,
+          'writer': 1,
+        });
+        before = await _dumpOf(name);
+        // Sent in the turn after the repair's own open, so it waits behind it.
+        other = eventLoopTurn().then((_) => _versionOf(name));
+      };
+      addTearDown(() => debugBeforeRepairOpen = null);
+
+      final backend = IndexedDbBackend(databaseName: name);
+      addTearDown(backend.dispose);
+      expect(await backend.exists('k'), isFalse);
+      expect(await other, nextRepairOf(version));
+      expect(
+        backend.capabilities.storeAccess!.access,
+        StoreAccess.readOnlyByNewerBuild,
+      );
+      await expectLater(
+        backend.write('k', Uint8List.fromList([9])),
+        throwsA(
+          isA<IncompatibleStoreError>().having(
+            (error) => error.readable,
+            'readable',
+            isTrue,
+          ),
+        ),
+      );
+      expect(await _dumpOf(name), orderedEquals(before));
+    });
 
     test('the background sweep throws nothing and changes no store', () async {
       final name = await _seededAndRaised('cellar_mark_sweep_${_databases++}');
