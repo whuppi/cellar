@@ -698,9 +698,9 @@ void runSealedLayerBattery(
         expect(info.seal, key == 'sealed' ? isNotNull : isNull, reason: key);
       }
       final seal = listed['sealed']!.seal!;
-      expect(seal.sealId, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(seal.id, matches(RegExp(r'^[0-9a-f]{64}$')));
       expect(seal.wrappingKeyId, 'k1');
-      expect((seal.suiteId, seal.grantSuiteId), (1, 1));
+      expect((seal.suiteId, seal.wrappingSuiteId), (1, 1));
       expect(seal.chunkSize, 4096);
       keys.locked = false;
 
@@ -721,7 +721,7 @@ void runSealedLayerBattery(
       await box.replaceMetadata('sealed', metadata: {'a': 'b'});
       expect((await box.head('sealed'))!.seal, seal);
       await box.write('sealed', _bytes(5000));
-      expect((await box.head('sealed'))!.seal!.sealId, isNot(seal.sealId));
+      expect((await box.head('sealed'))!.seal!.id, isNot(seal.id));
     });
 
     test('a move under other settings changes the grant alone', () async {
@@ -748,8 +748,8 @@ void runSealedLayerBattery(
       }
       final after = (await other.head('b'))!.seal!;
       expect(after.wrappingKeyId, 'k2');
-      expect((after.suiteId, after.grantSuiteId), (1, 2));
-      expect(after.sealId, before.sealId);
+      expect((after.suiteId, after.wrappingSuiteId), (1, 2));
+      expect(after.id, before.id);
       expect(after.chunkSize, 4096);
       expect(await other.read('b'), _bytes(5000));
     });
@@ -1112,7 +1112,7 @@ void runSealedLayerBattery(
       expect(await without.read('a'), plain);
       // A sealed one keeps its content and takes a new grant.
       await box.copy('a', 'a');
-      expect((await without.head('a'))!.seal!.sealId, after.seal!.sealId);
+      expect((await without.head('a'))!.seal!.id, after.seal!.id);
       expect(await without.read('a'), plain);
 
       // Another writer, right before the copy commits.
@@ -1188,7 +1188,7 @@ void runSealedLayerBattery(
         {...before.metadata}..remove(metaSeal),
       );
       final now = (await next.head('a'))!.seal!;
-      expect((now.sealId, now.wrappingKeyId), (seal.sealId, 'k2'));
+      expect((now.id, now.wrappingKeyId), (seal.id, 'k2'));
       // The new key alone opens it, at this place alone.
       final alone = layer(EncryptionMode.required);
       await expectLater(

@@ -234,7 +234,7 @@ void runReadmeEncryptionClaimsBattery(
       final ids = <String, String>{};
       for (var i = 0; i < 5; i++) {
         await before.write('p/$i', _bytes(i * 3000), metadata: {'n': '$i'});
-        ids['p/$i'] = (await before.head('p/$i'))!.seal!.sealId;
+        ids['p/$i'] = (await before.head('p/$i'))!.seal!.id;
       }
       await before.dispose();
 
@@ -267,14 +267,10 @@ void runReadmeEncryptionClaimsBattery(
         expect(await after.read('p/$i'), _bytes(i * 3000));
         final info = (await after.head('p/$i'))!;
         expect(info.metadata, {'n': '$i'});
-        expect(
-          info.seal!.sealId,
-          ids['p/$i'],
-          reason: 'the content is the same',
-        );
+        expect(info.seal!.id, ids['p/$i'], reason: 'the content is the same');
       }
       await after.write('p/1', _bytes(3000));
-      expect((await after.head('p/1'))!.seal!.sealId, isNot(ids['p/1']));
+      expect((await after.head('p/1'))!.seal!.id, isNot(ids['p/1']));
     });
 
     test('a copy onto its own key changes the record alone, and never puts an '

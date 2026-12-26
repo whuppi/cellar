@@ -653,7 +653,7 @@ These limits matter when another person or program can read or change your store
 
 **They can do this, and no read fails:**
 
-- delete an object, or put back an older version of it with its record. To notice an older version, remember its `info.seal!.sealId` in a place that the other person cannot change. Every write gives a new one. `head` only repeats what the record says, so trust the id only for an object that you then read without an error.
+- delete an object, or put back an older version of it with its record. To notice an older version, remember its `info.seal!.id` in a place that the other person cannot change. Every write gives a new one. `head` only repeats what the record says, so trust the id only for an object that you then read without an error.
 - make `head` and the listings show a wrong size. A read that reaches the end of the object finds it.
 - change the content type or the metadata. Do not decide what to do with an object by its content type alone.
 - in a bucket that is not `required`: put a plain object in the place of an encrypted one.

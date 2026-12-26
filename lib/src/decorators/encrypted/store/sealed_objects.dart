@@ -500,13 +500,13 @@ final class SealedObjects {
 
 /// What a caller is told of the seal entry [entry]. All of it is in the clear.
 ObjectSeal sealOf(SealEntry entry) => ObjectSeal(
-  sealId: [
+  id: [
     for (final byte in sealIdOf(entry.header.commitment, entry.runsBytes))
       byte.toRadixString(16).padLeft(2, '0'),
   ].join(),
   wrappingKeyId: entry.grant.wrappingKeyId,
   suiteId: entry.header.suiteId,
-  grantSuiteId: entry.grant.suiteId,
+  wrappingSuiteId: entry.grant.suiteId,
   chunkSize: entry.header.chunkSize,
 );
 

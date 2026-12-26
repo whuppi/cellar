@@ -393,7 +393,7 @@ rows:
 
   - row: E3
     need: see how an object is encrypted, and tell its content from an older copy
-    members: [ObjectInfo.seal, ObjectSeal, ObjectSeal.==, ObjectSeal.==(other), ObjectSeal.hashCode, ObjectSeal.toString, ObjectSeal(sealId), ObjectSeal(wrappingKeyId), ObjectSeal(suiteId), ObjectSeal(grantSuiteId), ObjectSeal(chunkSize), ObjectSeal.sealId, ObjectSeal.wrappingKeyId, ObjectSeal.suiteId, ObjectSeal.grantSuiteId, ObjectSeal.chunkSize]
+    members: [ObjectInfo.seal, ObjectSeal, ObjectSeal.==, ObjectSeal.==(other), ObjectSeal.hashCode, ObjectSeal.toString, ObjectSeal(id), ObjectSeal(wrappingKeyId), ObjectSeal(suiteId), ObjectSeal(wrappingSuiteId), ObjectSeal(chunkSize), ObjectSeal.id, ObjectSeal.wrappingKeyId, ObjectSeal.suiteId, ObjectSeal.wrappingSuiteId, ObjectSeal.chunkSize]
     call: "head(key)?.seal"
     promise: head and list read it with no key; only a read of the object proves it
 
