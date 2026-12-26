@@ -133,11 +133,15 @@ Matcher _unsupported(UnsupportedEncryptionReason reason, {int? found}) =>
 
 final Matcher _corrupted = isA<CorruptedObjectError>();
 
+Matcher _notGiven(int suite) =>
+    _unsupported(UnsupportedEncryptionReason.suiteNotGiven, found: suite);
+
 /// The error of a row's outcome, as the layer names it.
 Matcher _errorOf(_Json outcome) {
   final found = outcome['found'] as int?;
   return switch (outcome['outcome']) {
     'frame' || 'badEntry' || 'end' => _corrupted,
+    'badChunkExponent' => isA<InvalidHeaderError>(),
     'grant' || 'commitment' => isA<EncryptionKeyRejectedError>(),
     'chunk' => isA<ChunkVerificationError>().having(
       (e) => e.chunkIndex,
@@ -577,6 +581,43 @@ void runSealedObjectsBattery(
       await write('a', 1);
       final entry = (await made.store.head('a'))!.metadata[metaSeal]!;
       expect(entry, hasLength(metaSealLongestValue));
+    });
+
+    test('a suite that was not given is refused before a length no body has, '
+        "and the body's suite before the grant's", () async {
+      await write('a', 1);
+      final fields = (await made.store.head('a'))!.metadata[metaSeal]!
+          .split('.');
+      // The body's suite is byte 5 of the header, the grant's byte 2 of it.
+      String naming({required int body, required int grant}) {
+        String changed(String field, int at, int suite) => base64Url
+            .encode(base64Url.decode(base64Url.normalize(field))..[at] = suite)
+            .replaceAll('=', '');
+        return '1.${changed(fields[1], 5, body)}'
+            '.${changed(fields[2], 2, grant)}';
+      }
+
+      final own = suite.id;
+      for (final (body, grant, length, refusal) in [
+        // Five bytes are the length of no body: the frame refuses it alone.
+        (own, own, 5, _corrupted),
+        (130, own, 5, _notGiven(130)),
+        (own, 131, 5, _notGiven(131)),
+        (130, 131, 5, _notGiven(130)),
+        (131, 130, 17, _notGiven(131)),
+      ]) {
+        await made.store.write(
+          'a',
+          Uint8List(length),
+          WriteOptions(
+            metadata: {metaSeal: naming(body: body, grant: grant)},
+          ),
+        );
+        final reason = 'suites $body and $grant over $length bytes';
+        await expectLater(sealed.read('a'), throwsA(refusal), reason: reason);
+        final info = (await made.store.head('a'))!;
+        expect(() => sealed.describe(info), throwsA(refusal), reason: reason);
+      }
     });
 
     test('a suite that was not given names its number', () async {

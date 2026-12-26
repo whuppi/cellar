@@ -10,6 +10,9 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show Cellar;
 import 'package:cellar/src/cellar/locked_backend.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show MetadataRewritingMover;
 import 'package:cellar/src/contract/object_info.dart' show UnboundObjectInfo;
 import 'package:cellar/src/rules/key_validation.dart'
     show encryptedStateKey, isStateKey, stateKey;
@@ -780,6 +783,62 @@ void runSealedLayerBattery(
       await cellar.dispose();
     });
 
+    test('a guard offers every ability of its store', () async {
+      for (final inner in <StorageBackend>[store, _OnlyMoves(store)]) {
+        final guard = LockedBackend(inner, storeBorn: 2);
+        final (of, has) = (inner.capabilities, guard.capabilities);
+        for (final (what, passed, own) in [
+          ('volumes', has.volumes, of.volumes),
+          ('storedBytes', has.storedBytes, of.storedBytes),
+          ('conditions', has.conditions, of.conditions),
+          ('encryption', has.encryption, of.encryption),
+          ('otherWriters', has.otherWriters, of.otherWriters),
+          ('verifier', has.verifier, of.verifier),
+          ('persistence', has.persistence, of.persistence),
+          ('leftovers', has.leftovers, of.leftovers),
+          ('ageStamps', has.ageStamps, of.ageStamps),
+          ('clearer', has.clearer, of.clearer),
+          ('keyLocks', has.keyLocks, of.keyLocks),
+          ('storeAccess', has.storeAccess, of.storeAccess),
+          ('durable point', durablePointOf(guard), durablePointOf(inner)),
+        ]) {
+          expect(passed, same(own), reason: what);
+        }
+        // The two it answers itself, since they read an object.
+        expect(has.materializer == null, of.materializer == null);
+        expect(has.mover == null, of.mover == null);
+        expect(
+          has.mover is MetadataRewritingMover,
+          of.mover is MetadataRewritingMover,
+        );
+      }
+    });
+
+    test('a guard moves no object that is sealed right before its store moves '
+        'it', () async {
+      final writer = layer(EncryptionMode.required);
+      await store.write('a', _bytes(3));
+      final racing = _BeforeMove(store, () => writer.write('a', _bytes(40)));
+      final guard = LockedBackend(racing, storeBorn: 2);
+      await expectLater(
+        guard.capabilities.mover!.move('a', 'b'),
+        throwsA(
+          isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'a'),
+        ),
+      );
+      expect(await writer.read('a'), _bytes(40));
+      expect(await store.exists('b'), isFalse);
+      await store.write(
+        'p',
+        _bytes(3),
+        const WriteOptions(metadata: {'m': '1'}),
+      );
+      racing.before = null;
+      await guard.capabilities.mover!.move('p', 'q');
+      expect((await store.head('q'))!.metadata, {'m': '1'});
+      expect(await store.exists('p'), isFalse);
+    });
+
     test('a shared handle: a locked key lets no caller join', () async {
       if (store.capabilities.materializer == null) {
         markTestSkipped('the store hands out no handle');
@@ -1180,6 +1239,54 @@ final class _BentSuite implements CipherSuite {
     testAes256Gcm.open(suiteKey, nonce, sealed, associatedData),
     sealing: false,
   );
+}
+
+/// A store on which [before] happens once, right before it moves an object.
+final class _BeforeMove extends ForwardingBackend
+    implements MetadataRewritingMover {
+  _BeforeMove(super.inner, this.before);
+
+  Future<void> Function()? before;
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: null,
+      mover: this,
+      storedBytes: null,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: null,
+      verifier: null,
+      materializer: null,
+      persistence: null,
+      clearer: null,
+      keyLocks: null,
+      storeAccess: null,
+      leftovers: null,
+      ageStamps: null,
+    );
+  }
+
+  MetadataRewritingMover get _real =>
+      inner.capabilities.mover! as MetadataRewritingMover;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    await before?.call();
+    return _real.move(sourceKey, destKey);
+  }
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
+    await before?.call();
+    return _real.moveRewritingMetadata(sourceKey, destKey, rewrite);
+  }
 }
 
 /// A store whose mover can move and nothing more, as an application's own.

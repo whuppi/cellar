@@ -663,6 +663,13 @@ def refusals():
         entry=header(put(base.header, 7, 1)))
     row('header: suite 9', {'outcome': 'unknownSuite', 'found': 9},
         entry=header(put(base.header, 5, 9)))
+    # A number that is not assigned is refused before the exponent, and an
+    # assigned one that a reader was not given only when the entry is well
+    # formed.
+    row('header: suite 9 and e to 99', {'outcome': 'unknownSuite', 'found': 9},
+        entry=header(put(put(base.header, 5, 9), 6, 99)))
+    row('header: suite 130 and e to 99', 'badChunkExponent',
+        entry=header(put(put(base.header, 5, 130), 6, 99)))
     row('header: one bit of the salt changed', 'grant',
         entry=header(flip(base.header, 8)))
     row('header: one bit of the commitment changed', 'grant',
@@ -696,6 +703,9 @@ def refusals():
 
     b, e = RUN_SALT_B, RUN_SALT_E
     runs_row('a table without bit 1', 'badEntry', entry=table(runs.table, 1))
+    runs_row('a table without bit 1, and suite 130', 'badEntry',
+             entry=entry_of(put(runs.header, 5, 130),
+                            put(runs.grant, 1, 1), runs.table))
     runs_row('bit 1 without a table', 'badEntry', entry=table(b''))
     runs_row('a count of 0', 'badEntry', entry=table(put(runs.table, 1, 0)))
     runs_row('a start of 0', 'badEntry', entry=table(table_of([(0, b), (2, e)])))
@@ -732,6 +742,12 @@ def refusals():
     assert unb64(loose) == base.header
     row('base64url text with an unused bit that is not zero', 'badEntry',
         entry=f'1.{loose}.{b64(base.grant)}')
+
+    for first, outcome in (
+        ('2', 'laterEntry'), ('10', 'laterEntry'),
+        ('02', 'badEntry'), ('0', 'badEntry'), ('', 'badEntry'),
+    ):
+        row(f'the first field "{first}"', outcome, entry=first + base.entry[1:])
 
     plain = base64.b64encode(b'plain').decode()
     hint, unknown = {'cellar.enc.hint.x': 'x'}, {'cellar.enc.later': 'x'}
