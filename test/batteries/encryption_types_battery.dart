@@ -114,7 +114,10 @@ void runEncryptionTypesBattery() {
         const EncryptionKeyRejectedError('a/b').toString(),
         'EncryptionKeyRejectedError(a/b)',
       );
-      expect(const PlainObjectError('a/b').toString(), 'PlainObjectError(a/b)');
+      expect(
+        const UnencryptedObjectError('a/b').toString(),
+        'UnencryptedObjectError(a/b)',
+      );
       expect(
         const UnsupportedEncryptionError(
           'a/b',

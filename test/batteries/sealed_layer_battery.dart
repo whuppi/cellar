@@ -250,7 +250,7 @@ void runSealedLayerBattery(
       final box = layer(EncryptionMode.required);
       await box.write('a', _bytes(10));
       await store.write('a', _bytes(4));
-      await allThrow(box, 'a', isA<PlainObjectError>());
+      await allThrow(box, 'a', isA<UnencryptedObjectError>());
       final info = (await box.head('a'))!;
       expect(info.encrypted, isFalse);
       expect(info.size, 4);
@@ -269,13 +269,13 @@ void runSealedLayerBattery(
       await box.write('a', _bytes(10));
       final stored = await store.read('a');
       await store.write('a', stored);
-      await allThrow(box, 'a', isA<PlainObjectError>());
+      await allThrow(box, 'a', isA<UnencryptedObjectError>());
       // The mark says nothing that is believed over the mode.
       await store.delete(encryptedStateKey);
       await allThrow(
         layer(EncryptionMode.required),
         'a',
-        isA<PlainObjectError>(),
+        isA<UnencryptedObjectError>(),
       );
     });
 
@@ -288,7 +288,7 @@ void runSealedLayerBattery(
       await allThrow(
         layer(EncryptionMode.required),
         'a',
-        isA<PlainObjectError>(),
+        isA<UnencryptedObjectError>(),
       );
       expect(await layer(EncryptionMode.byDefault).read('a'), _bytes(4));
     });
@@ -554,7 +554,7 @@ void runSealedLayerBattery(
         await allThrow(
           layer(EncryptionMode.required, encryptorFormat: encryptorFormat),
           'a',
-          isA<PlainObjectError>(),
+          isA<UnencryptedObjectError>(),
         );
       }
     });

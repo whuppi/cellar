@@ -756,7 +756,7 @@ def refusals():
          'body': plain, 'outcome': outcome}
         for name, metadata, outcomes in (
             ('a plain body with only a hint', hint,
-             ('PlainObjectError', 'plain')),
+             ('UnencryptedObjectError', 'plain')),
             ('a plain body with a later name', unknown,
              ('laterFormat', 'laterFormat')),
         )

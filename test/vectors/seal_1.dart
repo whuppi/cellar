@@ -2867,7 +2867,7 @@ const String sealRefusalsJson = r'''
     "cellar.enc.hint.x": "x"
    },
    "body": "cGxhaW4=",
-   "outcome": "PlainObjectError"
+   "outcome": "UnencryptedObjectError"
   },
   {
    "name": "a plain body with only a hint, byDefault",

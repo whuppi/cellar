@@ -14,7 +14,7 @@ ChunkVerificationError	final
 InvalidHeaderError	final
 EncryptionKeyRejectedError	final
 UnsupportedEncryptionError	final
-PlainObjectError	final
+UnencryptedObjectError	final
 InvalidKeyError	final
 KeyTooLongError	final
 KeyConflictError	final

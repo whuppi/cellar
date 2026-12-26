@@ -1118,7 +1118,7 @@ Future<AskSeen> _readsWith(
     return AskSeen(error.reason.name);
   } on ChunkVerificationError {
     return const AskSeen('not opened');
-  } on PlainObjectError {
+  } on UnencryptedObjectError {
     return const AskSeen('not known as encrypted');
   }
 });
@@ -1368,7 +1368,7 @@ Future<AskSeen> _storesIn(Map<String, EncryptionMode>? modes) async {
     try {
       expect(_text(await cellar.read('found')), 'abc');
       found = 'read';
-    } on PlainObjectError {
+    } on UnencryptedObjectError {
       // The answer is `refused`.
     }
     return AskSeen('${await stored('silent')}/$plain/$found');

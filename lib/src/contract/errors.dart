@@ -186,16 +186,16 @@ enum UnsupportedEncryptionReason {
 ///
 /// The object was put there from outside cellar, or was written before the
 /// bucket required encryption. Nothing of it is handed out.
-final class PlainObjectError extends StorageError {
+final class UnencryptedObjectError extends StorageError {
   /// [key] is the plain object.
-  const PlainObjectError(String key)
+  const UnencryptedObjectError(String key)
     : super(
         'A plain object in a bucket that holds only encrypted ones',
         key: key,
       );
 
   @override
-  String toString() => 'PlainObjectError($key)';
+  String toString() => 'UnencryptedObjectError($key)';
 }
 
 /// The storage key contains invalid characters or structure.

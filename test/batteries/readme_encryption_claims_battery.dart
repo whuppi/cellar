@@ -330,7 +330,10 @@ void runReadmeEncryptionClaimsBattery(
 
         final strict = await as(EncryptionMode.required);
         addTearDown(strict.dispose);
-        await expectLater(strict.read('a'), throwsA(isA<PlainObjectError>()));
+        await expectLater(
+          strict.read('a'),
+          throwsA(isA<UnencryptedObjectError>()),
+        );
       },
     );
   });
@@ -563,7 +566,7 @@ void runReadmeEncryptionLayerClaims() {
     expect(await encryptedOver(store).read('a'), body);
     await expectLater(
       encryptedOver(store, mode: EncryptionMode.required).read('a'),
-      throwsA(isA<PlainObjectError>()),
+      throwsA(isA<UnencryptedObjectError>()),
     );
   });
 }

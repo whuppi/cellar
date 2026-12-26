@@ -587,7 +587,7 @@ buckets: {
 
 | `encryptionMode` | A write | A plain object in the bucket |
 |:---|:---|:---|
-| `required` (the default) | is encrypted. With `encrypt: false` it throws `ArgumentError`. | A read throws `PlainObjectError`. `head` and listings show it. |
+| `required` (the default) | is encrypted. With `encrypt: false` it throws `ArgumentError`. | A read throws `UnencryptedObjectError`. `head` and listings show it. |
 | `byDefault` | is encrypted, unless you pass `encrypt: false` | is read |
 | `onRequest` | is plain, unless you pass `encrypt: true` | is read |
 | `none` | is plain. With `encrypt: true` it throws `CapabilityMissingError`. | is read |
@@ -925,7 +925,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
 | `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your app gave no key for it. |
 | `EncryptionKeyRejectedError` | Your app gave a key, and it does not open the object. It is another key, the record was changed, or the object belongs to another key name or bucket. |
-| `PlainObjectError` | A plain object is in a bucket that holds only encrypted ones. |
+| `UnencryptedObjectError` | A plain object is in a bucket that holds only encrypted ones. |
 | `UnsupportedEncryptionError` | The object is encrypted in a way that this cellar was not set up for. `reason` says what is missing. |
 | `ChunkVerificationError` | A chunk of an encrypted object was changed. `chunkIndex` says which chunk. |
 | `InvalidHeaderError` | cellar cannot read the header of an encrypted object. |

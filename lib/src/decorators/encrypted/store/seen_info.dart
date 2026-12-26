@@ -131,7 +131,9 @@ final class SeenInfo {
         reason: UnsupportedEncryptionReason.encryptorNotGiven,
       );
     }
-    if (_mode == EncryptionMode.required) throw PlainObjectError(info.key);
+    if (_mode == EncryptionMode.required) {
+      throw UnencryptedObjectError(info.key);
+    }
   }
 
   /// [info], which is not sealed, judged with no encryptor given, so by

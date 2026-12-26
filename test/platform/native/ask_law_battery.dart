@@ -553,8 +553,8 @@ Future<AskSeen> _encryptionModeSeen(BucketConfig config) =>
         try {
           expect(await cellar.read(key), body);
           return 'read';
-        } on PlainObjectError {
-          return 'PlainObjectError';
+        } on UnencryptedObjectError {
+          return 'UnencryptedObjectError';
         } on EncryptionKeyMissingError {
           return 'EncryptionKeyMissingError';
         }
@@ -590,7 +590,7 @@ void _registerEncryptionModeAsk() {
     expect(seen, {
       EncryptionMode.required:
           'write: encrypted, write as plain: ArgumentError, '
-          'write encrypted: encrypted, plain object: PlainObjectError, '
+          'write encrypted: encrypted, plain object: UnencryptedObjectError, '
           'encrypted object: read',
       EncryptionMode.byDefault:
           'write: encrypted, write as plain: plain, '
