@@ -14,9 +14,9 @@ None.
 | iOS | Arm64 | 15 to 27 | 15 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
 | macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) | 12 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
 | Windows | x64, Arm64 | 10, 11 | 10 | 11 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Linux | x64 | glibc 2.28 and newer | 2.28 |  | [Linux](../README.md#where-it-runs) |
-| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer | 2.28 |  | [Linux, with Dart 3.13](../README.md#where-it-runs) |
-| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer | 2.34 |  | [Linux, with Dart 3.14 and newer](../README.md#where-it-runs) |
+| Linux | x64 | glibc 2.28 and newer | 2.28 |  | [Linux](UPDATING.md#the-linux-versions) |
+| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer | 2.28 |  | [Linux, with Dart 3.13](UPDATING.md#the-linux-versions) |
+| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer | 2.34 |  | [Linux, with Dart 3.14 and newer](UPDATING.md#the-linux-versions) |
 | Chrome | JavaScript | 92 and newer | 92 |  | the package's own calls |
 | Chrome on Android | JavaScript | 109 and newer | 109 |  | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
 | Firefox | JavaScript | 111 and newer | 111 |  | the package's own calls |

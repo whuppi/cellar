@@ -448,6 +448,21 @@ rows, never a new test file.
 
 ---
 
+## The Linux versions
+
+The Linux rows are what the Dart SDK needs. cellar adds nothing to that. They
+were measured with Dart 3.13.0, 3.13.3 and 3.14.0 on eight systems. On each one
+where Dart starts, a program wrote, read and deleted one object. The x64 runs
+were emulated. Debian 10 and AlmaLinux 8 have glibc 2.28, and AlmaLinux 9 has
+2.34. Dart itself supports fewer systems: "Debian stable, Ubuntu LTS under
+standard support" ([its system requirements](https://dart.dev/get-dart)).
+
+On Linux Arm64 (kernel 6.8, glibc 2.41, ext4), all native tests of cellar
+passed, the encryption tests and the example too. Not run there: real x64
+hardware, musl, Btrfs, XFS, NFS or SMB, and a power cut.
+
+---
+
 ## S9 — Call a new browser API or system symbol
 
 Every call that leaves Dart is made in a seam folder (`seams` of

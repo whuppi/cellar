@@ -1,5 +1,5 @@
-// Laws for a bucket whose clock file is lost, whose disk is remounted onto a
-// coarser clock, or which is restored with its times moved. A key's etag never
+// Laws for a bucket whose disk is remounted onto a coarser clock, or which is
+// restored with its times moved. A key's etag never
 // names two of its states, whatever the disk does to its times.
 
 import 'dart:typed_data';
@@ -33,8 +33,6 @@ void registerFileSystemRestoreTests({bool windowsStyle = false}) {
 }
 
 void _restoreTests() {
-  group('the clock never goes below what a key holds', () {});
-
   group('a remount changes times, and no etag of a key names two states', () {
     test(
       'a limit: a volume that stores a coarser time than it answers can leave '

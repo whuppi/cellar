@@ -818,7 +818,10 @@ final class Cellar {
   /// backend; a store or a layer of your own must make its writes durable
   /// itself.
   ///
-  /// An encrypted object stays encrypted, as [copy] says.
+  /// An encrypted object stays encrypted, as [copy] says. A move of one inside
+  /// one bucket copies no bytes where the store can rename: only its data key is
+  /// wrapped again, for the new storage key. An object that an [EncryptorFormat]
+  /// reads is written again, in cellar's own format.
   ///
   /// With [ifAbsent] the move happens only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,
