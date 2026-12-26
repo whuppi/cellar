@@ -30,6 +30,7 @@ import '../../../tool/compat/core/ops.dart';
 import '../../../tool/compat/core/run.dart';
 import '../../../tool/compat/core/text.dart';
 import '../../../tool/compat/native/cross_version.dart';
+import '../../../tool/compat/native/old_states.dart';
 import '../../harness/timeouts.dart';
 import 'compat_today_cellar.dart';
 
@@ -537,7 +538,33 @@ void _registerConditionTests() {
   });
 }
 
+/// The committed states of `old_states_battery.dart` are what the release's
+/// real code leaves.
+void _registerOldStatesTest() {
+  test(
+    'the committed old states are what $_tag makes',
+    () async {
+      final root = Directory(
+        Platform.environment['CELLAR_COMPAT_SCRATCH'] ??
+            (throw StateError(
+              'set CELLAR_COMPAT_SCRATCH to a folder for the temp packages',
+            )),
+      ).absolute.createTempSync('old_states_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      addTearDown(() => killRunningTagProcesses(under: root.path));
+      expect(
+        withoutClock(encodeOldStates(await makeOldStates(_tag, root.path))),
+        withoutClock(File(oldStatesPath).readAsStringSync()),
+        reason: 'tool/compat/make_old_states.dart writes the file again',
+      );
+    },
+    tags: 'cross-version',
+    timeout: t(60),
+  );
+}
+
 void registerCompatCrossVersionTests() {
+  _registerOldStatesTest();
   _registerConditionTests();
   _registerAdapterTests();
   _registerKillTests();

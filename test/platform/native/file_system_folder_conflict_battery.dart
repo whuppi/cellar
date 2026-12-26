@@ -287,28 +287,64 @@ void registerFileSystemFolderConflictTests() {
           expect(await files(), isNot(contains('a/c.meta.json')));
         });
 
-        test('a file that is not cellar\'s stays, and the error names '
-            'it', () async {
-          for (final name in ['notes.txt', 'x.meta.json']) {
-            await disk.createFolder('/s/b');
-            await disk.writeFile('/s/b/$name', _bytes('not cellar\'s'));
-            // A file with a key's name is an object to cellar.
-            if (name == 'notes.txt') {
+        test(
+          'a file whose name is no key\'s stays, and the error names it; one '
+          'with a key\'s name is an object',
+          () async {
+            for (final name in ['notes.txt', 'x.meta.json']) {
+              await disk.createFolder('/s/b');
+              await disk.writeFile('/s/b/$name', _bytes('not cellar\'s'));
               expect(
                 await _told(two.write('b', _name)),
-                _conflict('b', 'b/notes.txt'),
+                _conflict('b', 'b/$name'),
               );
-            } else {
-              final error = await _told(two.write('b', _name));
-              expect(error, isA<WriteError>());
-              final cause =
-                  (error! as WriteError).cause! as FileSystemException;
-              expect(cause.path, '/s/b/$name');
-              expect(cause.message, contains('is not an object'));
+              await disk.deleteFile('/s/b/$name');
             }
-            expect(await disk.fileExists('/s/b/$name'), isTrue);
-            await disk.deleteFile('/s/b/$name');
-          }
+            await disk.writeFile('/s/b/x!', _bytes('not cellar\'s'));
+            final error = await _told(two.write('b', _name));
+            expect(error, isA<WriteError>());
+            expect(error, isNot(isA<WriteBusyError>()));
+            final cause = (error! as WriteError).cause! as FileSystemException;
+            expect(cause.path, '/s/b/x!');
+            expect(cause.message, contains('is not an object'));
+            expect(await disk.fileExists('/s/b/x!'), isTrue);
+            expect(await files(), isNot(contains('b.meta.json')));
+          },
+        );
+
+        test('a write of a, while the last object of 1.0.0 in the folder '
+            'a.meta.json leaves, waits for it and is stored with no temp '
+            'left', () async {
+          await disk.createFolder('/s/a.meta.json');
+          await disk.writeFile('/s/a.meta.json/c', _under);
+          await disk.writeFile(
+            '/s/a.meta.json/c.meta.json',
+            _bytes('{"contentType":"c/t","metadata":{}}'),
+          );
+          disk.stopAt(
+            (call, path) =>
+                call == _Call.deleteFile && path.endsWith('/c.meta.json'),
+          );
+          final leaving = _told(one.delete('a.meta.json/c'));
+          await disk.reached;
+          var ended = false;
+          final write = _told(two.write('a', _name)).whenComplete(() {
+            ended = true;
+          });
+          await _someTurns();
+          expect(ended, isFalse, reason: 'it waits for the lock of the key');
+          disk.goOn();
+          expect(await leaving, isNull);
+          expect(await write, isNull);
+          expect(await two.read('a'), _name);
+          expect(await files(), {
+            'a',
+            'a.meta.json',
+            'src',
+            'src.meta.json',
+            'other',
+            'other.meta.json',
+          });
         });
       });
     }

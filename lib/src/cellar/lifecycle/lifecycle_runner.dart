@@ -7,6 +7,7 @@ import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_pass.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
@@ -508,17 +509,13 @@ class LifecycleRunner {
   Future<void> runClearOnOpen() async {
     for (final p in _buckets.values) {
       if (p.lifecycle?.clearOnOpen ?? false) {
-        try {
+        // A clear at open removes what this cellar can name. The store may
+        // hold the objects of other cellars, under other prefixes.
+        if (p.scope.keyPrefix == null) {
           await clearStore(p.scope.backend);
-        } on VolumeInUseError catch (error, stack) {
-          final prefix = p.scope.keyPrefix;
-          if (prefix == null) Error.throwWithStackTrace(error, stack);
-          throw VolumeInUseError([
-            for (final key in error.keys)
-              key.startsWith('$prefix/')
-                  ? key.substring(prefix.length + 1)
-                  : key,
-          ]);
+        } else {
+          await p.scope.deletePrefix('');
+          await p.scope.deleteVolumesUnder('');
         }
       }
     }

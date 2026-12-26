@@ -8,30 +8,46 @@ import 'package:cellar/src/backends/file_system/os/store_lock.dart'
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/leftover_sweep.dart';
 import 'package:cellar/src/backends/file_system/store/object_listing.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 
-/// The place of a key on the disk, where an object and a folder of one name
-/// exclude each other: what stands there when a body is to take it, and what
-/// became of the folder a key needs.
-final class KeyPlace {
+/// Finds what stands under a name a commit needs, where an object and a folder
+/// of one name exclude each other: an object is a [KeyConflictError], empty
+/// folders are taken out of the way, and work in progress of another key is
+/// waited for.
+final class NameConflicts {
   /// Made once by the backend, after the parts it works with.
-  KeyPlace({
+  NameConflicts({
     required this._context,
     required this._leftovers,
     required this._listing,
+    required this._ownFiles,
     required this._paths,
   });
   final StoreContext _context;
   final LeftoverSweep _leftovers;
   final ObjectListing _listing;
+  final OwnFiles _ownFiles;
   final StorePaths _paths;
 
   /// How often a call makes the folder of its key again, or looks again at what
   /// stands at its key's path. Another call has to come between two steps each
   /// time for one more round.
   static const int rounds = 16;
+
+  /// Throws when the metadata file of the new object at [path], a file that is
+  /// there with no body beside it, is an object an earlier build stored: the
+  /// two cannot both exist, and it is not the commit's to replace. One that no
+  /// key reaches is replaced, since the caller could not take it out of the
+  /// way.
+  Future<void> refuseOlder(String path) async {
+    final file = _paths.sidecarOf(path);
+    final older = _paths.keyOfListedPath(file);
+    if (older == null || await _ownFiles.isOwn(file)) return;
+    throw KeyConflictError(_paths.keyOfPath(path), conflictsWith: older);
+  }
 
   /// Called with the [error] of a step that needs the folder of [path], before
   /// the commit point. A write of a key that is this folder's path, or of one
@@ -50,40 +66,40 @@ final class KeyPlace {
     if (_context.os.isAbsent(error)) throw FolderTaken(error, stack);
   }
 
-  /// Renames the body at [bodyPath] over [path], the commit point. When the
-  /// path is a folder, the empty folders that deleted objects left there and
-  /// what a crash left in them are removed, and the rename goes once more.
+  /// Runs [step], a rename onto the name [folder] for the object of [key]. When
+  /// a folder has that name, the empty folders that deleted objects left there
+  /// and what a crash left in them are removed, and the step goes once more.
   ///
-  /// A folder that holds an object is a [KeyConflictError]. Any other file in it
-  /// may be a step of another key's commit, delete or move, which holds that
-  /// key's lock: a caller that holds the lock files of all keys sees none of
-  /// those, and any other gets [UnfinishedInTheWay]. What is left then is a
-  /// file that is not cellar's, or the temp of a write that has not ended,
-  /// which holds no lock.
-  Future<void> renameInto(
+  /// An object under the folder is a [KeyConflictError]; its key begins with
+  /// [folderKey]. Any other file in it may be a step of another key's commit,
+  /// delete or move, which holds that key's lock: a caller that holds the lock
+  /// files of all keys sees none of those, and any other gets
+  /// [UnfinishedInTheWay]. What is left then is a file that stays, or the temp of
+  /// a write that has not ended, which holds no lock.
+  Future<void> clearing(
     MayChange change,
-    String bodyPath,
-    String path,
-  ) async {
+    String folder,
+    Future<void> Function() step, {
+    required String folderKey,
+    required String key,
+  }) async {
     for (var round = 1; ; round++) {
       final FileSystemException refused;
       final StackTrace trace;
       try {
-        await change.os.renameOver(bodyPath, path);
-        return;
+        return await step();
       } on FileSystemException catch (error, stack) {
         refused = error;
         trace = stack;
       }
-      if (!await _context.os.folderExists(path)) {
+      if (!await _context.os.folderExists(folder)) {
         Error.throwWithStackTrace(refused, trace);
       }
-      final key = _paths.keyOfPath(path);
-      final below = await _listing.objectBelow(key);
+      final below = await _listing.objectBelow(folderKey);
       if (below != null) throw KeyConflictError(key, conflictsWith: below);
-      final stopped = await _leftovers.removeEmptyFolders(change, null, path);
-      // Another write may make the folder again before the next rename, or put
-      // its temp into it before the folder goes.
+      final stopped = await _leftovers.removeEmptyFolders(change, null, folder);
+      // Another write may make the folder again before the next try, or put its
+      // temp into it before the folder goes.
       if (stopped == null) {
         if (round < rounds) continue;
         Error.throwWithStackTrace(refused, trace);
@@ -113,7 +129,7 @@ final class KeyPlace {
           'known whether that write has ended. Another try can succeed',
           path,
         ),
-        Left.foreign => FileSystemException(
+        Left.staying => FileSystemException(
           'A file that is not an object stands in the way of the key',
           path,
         ),

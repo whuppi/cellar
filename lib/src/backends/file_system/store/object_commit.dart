@@ -11,7 +11,7 @@ import 'package:cellar/src/backends/file_system/store/backup_setting.dart';
 import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/filled_body.dart';
-import 'package:cellar/src/backends/file_system/store/key_place.dart';
+import 'package:cellar/src/backends/file_system/store/name_conflicts.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
@@ -33,6 +33,7 @@ final class ObjectCommit {
   ObjectCommit({
     required this._backup,
     required this._clock,
+    required this._conflicts,
     required this._context,
     required this._flusher,
     required this._gate,
@@ -40,10 +41,10 @@ final class ObjectCommit {
     required this._owners,
     required this._pairs,
     required this._paths,
-    required this._place,
   });
   final BackupSetting _backup;
   final CommitClock _clock;
+  final NameConflicts _conflicts;
   final StoreContext _context;
   final StoreFlush _flusher;
   final CommitGate _gate;
@@ -51,7 +52,6 @@ final class ObjectCommit {
   final Owners _owners;
   final ObjectPairs _pairs;
   final StorePaths _paths;
-  final KeyPlace _place;
 
   /// Replaces the object at [path] with [body], and gives the new object
   /// [contentType] and [metadata]. It is the one way a body is replaced, so a
@@ -165,7 +165,7 @@ final class ObjectCommit {
           ifMatch: ifMatch,
         );
       } on FolderTaken catch (taken) {
-        if (round == KeyPlace.rounds || body.begun) {
+        if (round == NameConflicts.rounds || body.begun) {
           Error.throwWithStackTrace(taken.error, taken.stack);
         }
       }
@@ -211,7 +211,7 @@ final class ObjectCommit {
     } catch (error, stack) {
       await _pairs.removeTemps(await _gate.mayCleanUp(), temps);
       if (error is FileSystemException) {
-        await _place.refuseTaken(path, error, stack);
+        await _conflicts.refuseTaken(path, error, stack);
       }
       Error.throwWithStackTrace(error, stack);
     }
@@ -246,7 +246,7 @@ final class ObjectCommit {
       }
       // A name on the way is an object, or a folder on the way went between
       // two steps of making the chain.
-      await _place.refuseTaken(path, error, stack);
+      await _conflicts.refuseTaken(path, error, stack);
       Error.throwWithStackTrace(error, stack);
     }
   }
@@ -371,8 +371,9 @@ final class ObjectCommit {
       // file's stat and, when a sidecar exists, the entry it gives.
       final hadSidecar = await _context.os.fileExists(sidecarPath);
       final oldFacts = await _context.os.statFile(path);
+      if (oldFacts == null && hadSidecar) await _conflicts.refuseOlder(path);
       final old = oldFacts != null && hadSidecar
-          ? await _replacedEntry(path, oldFacts)
+          ? await _pairs.replacedEntry(path, oldFacts)
           : SidecarEntry.none;
       // The new object carries only the unknown fields its caller brings: a
       // replace brings none, and a move brings the source's. The replaced
@@ -431,18 +432,42 @@ final class ObjectCommit {
           carried: old.carried,
         ),
       );
-      await _pairs.commitSidecar(
+      final key = _paths.keyOfPath(path);
+      // The metadata file's name can be a folder of an earlier build's objects.
+      await _conflicts.clearing(
         change,
         sidecarPath,
-        sidecar,
-        temps,
-        bodyTemp: moved ? null : bodyPath,
-        folders: [folder],
+        folderKey: '$key${keys.sidecarSuffix}',
+        key: key,
+        () async {
+          final before = temps.length;
+          try {
+            await _pairs.commitSidecar(
+              change,
+              sidecarPath,
+              sidecar,
+              temps,
+              bodyTemp: moved ? null : bodyPath,
+              folders: [folder],
+            );
+          } on FileSystemException catch (error, stack) {
+            // The next try fills a temp of its own.
+            await _pairs.removeTemps(change, temps.sublist(before));
+            temps.length = before;
+            Error.throwWithStackTrace(error, stack);
+          }
+        },
       );
       committedSidecar = !hadSidecar;
 
       try {
-        await _place.renameInto(change, bodyPath, path);
+        await _conflicts.clearing(
+          change,
+          path,
+          folderKey: key,
+          key: key,
+          () => change.os.renameOver(bodyPath, path),
+        );
       } catch (error, stack) {
         // The body is not in place, so the sidecar this commit wrote for a key
         // whose path is a folder is removed. A failure to remove it is not the
@@ -494,7 +519,7 @@ final class ObjectCommit {
       await _pairs.removeTemps(change, temps);
       await _restoreMovedTime(change, bodyPath, movedFacts);
       if (!committed && error is FileSystemException) {
-        await _place.refuseTaken(path, error, stack);
+        await _conflicts.refuseTaken(path, error, stack);
       }
       Error.throwWithStackTrace(error, stack);
     } finally {
@@ -586,19 +611,6 @@ final class ObjectCommit {
     );
   }
 
-  /// The entry of the object a commit replaces, which the new sidecar keeps as
-  /// `previous` for a crash before the body is in place. A sidecar the system
-  /// does not let be read has none to keep: the object is damaged, and the
-  /// write that heals its key goes on. The commit renames over that same file,
-  /// so it fails when the file is held only for now.
-  Future<SidecarEntry> _replacedEntry(String path, FileFacts facts) async {
-    try {
-      return (await _pairs.readEntry(path, facts)).entry;
-    } on FileSystemException {
-      return SidecarEntry.none;
-    }
-  }
-
   /// What `FileSystemBackend.writeStream` does.
   Future<void> writeStream(
     String key,
@@ -608,7 +620,7 @@ final class ObjectCommit {
     _context.checkNotDisposed();
     checkConditionsExclusive(options);
     refuseEncryptionAsked(key, options, 'FileSystemBackend');
-    final file = _paths.file(key);
+    final file = _paths.newFile(key);
 
     await _opening.writingFrom(key, byteStream, (source) async {
       // Fails fast when the condition already does not hold, before any
@@ -673,7 +685,7 @@ final class ObjectCommit {
     _context.checkNotDisposed();
     checkConditionsExclusive(options);
     refuseEncryptionAsked(key, options, 'FileSystemBackend');
-    final file = _paths.file(key);
+    final file = _paths.newFile(key);
     await _opening.writing(key, () async {
       await _gate.readingPair(
         key,

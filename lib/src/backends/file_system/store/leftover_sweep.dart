@@ -6,17 +6,20 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
     show formatMarkTempName;
 import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart'
-    show isCellarOwnedSidecar;
+    show isOlderSidecar;
 import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/names_upgrade.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/older_temps.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// What kept a folder from being removed: the file at `path`, or the folder
@@ -33,8 +36,9 @@ enum Left {
   /// it: the system has no file locks, or the file of the temp's owner is gone.
   unknown,
 
-  /// A file that is not cellar's.
-  foreign,
+  /// A file that no later try gets past: one that is not cellar's, or a temp of
+  /// an earlier build that may be the only copy of an object.
+  staying,
 }
 
 /// Removes what dead instances left: temps, metadata with no object, staged and
@@ -50,6 +54,7 @@ final class LeftoverSweep {
     required this._flusher,
     required this._gate,
     required this._names,
+    required this._ownFiles,
     required this._owners,
     required this._pairs,
     required this._paths,
@@ -58,9 +63,20 @@ final class LeftoverSweep {
   final StoreFlush _flusher;
   final CommitGate _gate;
   final NamesUpgrade _names;
+  final OwnFiles _ownFiles;
   final Owners _owners;
   final ObjectPairs _pairs;
   final StorePaths _paths;
+
+  late final OlderTemps _olderTemps = OlderTemps(
+    context: _context,
+    gate: _gate,
+    paths: _paths,
+  );
+
+  /// How many metadata files of an earlier build with no object beside them
+  /// the running sweep removed.
+  int _olderRemoved = 0;
 
   /// Removes [folder] and the folders under it when none holds a file, and
   /// answers null when it did, else what stopped it. A file of any
@@ -103,6 +119,8 @@ final class LeftoverSweep {
   /// What the file at [path] is, which [removeEmptyFolders] left while every
   /// key's lock was held.
   Future<Left> kindOf(String path) async {
+    // One of an earlier build goes unless it may be the only copy.
+    if (_context.os.isOlderWriteTemp(path)) return Left.staying;
     if (_paths.isWriteTemp(path)) {
       final owner = Owners.ownerOf(path);
       final lives =
@@ -111,12 +129,15 @@ final class LeftoverSweep {
           await _owners.hasFile(owner);
       return lives ? Left.liveTemp : Left.unknown;
     }
-    if (!path.endsWith(keys.sidecarSuffix)) return Left.foreign;
+    // Metadata of cellar's with no object beside it goes where there are file
+    // locks, unless its name gives no key.
+    if (_context.os.lockSupported || !path.endsWith(keys.sidecarSuffix)) {
+      return Left.staying;
+    }
     final bytes = await _pairs.readFileIfPresent(path);
-    // Metadata of cellar's is left here only where there are no file locks.
-    return bytes == null || isCellarOwnedSidecar(bytes)
+    return bytes == null || await _ownFiles.isLeftMetadata(path, bytes)
         ? Left.unknown
-        : Left.foreign;
+        : Left.staying;
   }
 
   /// Removes the file at [path] when it is a write temp or a metadata file
@@ -129,6 +150,9 @@ final class LeftoverSweep {
     String path, {
     required bool atOpen,
   }) async {
+    if (_context.os.isOlderWriteTemp(path)) {
+      return _olderTemps.remove(change, path);
+    }
     final isTemp = _paths.isWriteTemp(path);
     final isOrphanMetadata =
         !isTemp &&
@@ -170,13 +194,14 @@ final class LeftoverSweep {
       if (await _context.os.fileExists(body)) return false;
       final bytes = await _pairs.readFileIfPresent(path);
       if (bytes == null) return true;
-      if (!isCellarOwnedSidecar(bytes)) return false;
+      if (!await _ownFiles.isLeftMetadata(path, bytes)) return false;
       await change.os.deleteFile(path);
+      if (isOlderSidecar(bytes)) _olderRemoved++;
       return true;
     }
     final seen = await _pairs.readFileIfPresent(path);
     if (seen == null) return true;
-    if (!isCellarOwnedSidecar(seen)) return false;
+    if (!await _ownFiles.isLeftMetadata(path, seen)) return false;
     final bodyKey = _paths.keyOfListedPath(body);
     if (bodyKey == null) return false;
     final release = await _gate.holdStripeIfFree(
@@ -192,6 +217,7 @@ final class LeftoverSweep {
       if (again == null) return true;
       if (!ObjectPairs.sameBytes(seen, again)) return false;
       await change.os.deleteFile(path);
+      if (isOlderSidecar(seen)) _olderRemoved++;
       return true;
     } finally {
       await release();
@@ -286,7 +312,17 @@ final class LeftoverSweep {
       if (_context.isDisposed) return;
       await change.os.sweepTombstones(_context.baseDir);
       if (_context.isDisposed) return;
+      _olderRemoved = 0;
       await _sweepWriteTemps(change, deletionNow, atOpen: atOpen);
+      if (_olderRemoved > 0) {
+        final removed = _olderRemoved;
+        tell(
+          () => _context.onNotice?.call(
+            'cellar: removed $removed metadata files that an earlier build '
+            'left with no object beside them',
+          ),
+        );
+      }
       if (_context.isDisposed) return;
       await _sweepVolumeSpaces(change, deletionNow, atOpen: atOpen);
       if (_context.isDisposed) return;
@@ -362,9 +398,11 @@ final class LeftoverSweep {
       await _names.renameAll(marked: true);
       (files, _) = await _sweepWalk();
     }
+    final onlyCopies = <String>[];
     for (final path in files) {
       if (_context.isDisposed) return;
-      final isTemp = _paths.isWriteTemp(path);
+      final isOlder = _context.os.isOlderWriteTemp(path);
+      final isTemp = isOlder || _paths.isWriteTemp(path);
       if (!isTemp &&
           (!path.endsWith(keys.sidecarSuffix) ||
               files.contains(
@@ -373,6 +411,13 @@ final class LeftoverSweep {
         continue;
       }
       try {
+        if (isOlder) {
+          if (!await _olderTemps.remove(change, path) &&
+              _context.os.olderWriteDeletedFirst) {
+            onlyCopies.add(path);
+          }
+          continue;
+        }
         await _removeIfOld(
           change,
           deletionNow,
@@ -389,6 +434,7 @@ final class LeftoverSweep {
         if (owner != null) _owners.sweeping?.kept.add(owner);
       }
     }
+    if (atOpen) _olderTemps.tellOfOnlyCopies(onlyCopies);
   }
 
   /// Every file outside the reserved folder, and whether any name is plain.

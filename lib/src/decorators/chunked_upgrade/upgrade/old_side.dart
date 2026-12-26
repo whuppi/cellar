@@ -116,6 +116,10 @@ final class OldSide {
   Future<Uint8List> oldRead(String key, OldChunkObject manifest) =>
       _naming(key, () => _reader.read(_old, manifest));
 
+  /// Throws when [manifest] leaves chunks of its object uncounted.
+  Future<void> refuseUncounted(String key, OldChunkObject manifest) =>
+      _naming(key, () => _reader.refuseUncounted(_old, manifest));
+
   /// The body of an old object as its chunks, streamed in order.
   Stream<Uint8List> oldBody(OldChunkObject manifest) => _reader
       .body(_old, manifest)

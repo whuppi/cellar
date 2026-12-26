@@ -8,10 +8,9 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart' show WriteError, WriteOptions;
+import 'package:cellar/backend.dart' show KeyConflictError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
-import 'package:cellar/src/contract/errors.dart' show InvalidKeyError;
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
@@ -33,8 +32,8 @@ abstract class Disk {
   /// Every file under the root, relative, sorted.
   Future<List<String>> files();
 
-  /// The bytes of the file at [path], read from the disk: a key with a reserved
-  /// shape is refused by the backend, so the test checks the file itself.
+  /// The bytes of the file at [path], read from the disk: a file that cellar
+  /// takes for its own is refused by the backend, so the test checks the file.
   Future<Uint8List> bytesOf(String path);
 
   /// Releases the backend's owner lock before its folder is removed.
@@ -199,48 +198,41 @@ void registerFileSystemForeignFilesTests() {
         for (final MapEntry(key: label, value: (name, content))
             in foreign.entries) {
           group(label, () {
-            test(
-              'is refused by read, head and exists, and its bytes stay',
-              () async {
-                await disk.plant(name, content, old);
+            test('is an object: read, head and exists answer for it', () async {
+              await disk.plant(name, content, old);
 
-                await expectLater(
-                  () async => disk.backend.read(name),
-                  throwsA(isA<InvalidKeyError>()),
-                );
-                await expectLater(
-                  () async => disk.backend.head(name),
-                  throwsA(isA<InvalidKeyError>()),
-                );
-                await expectLater(
-                  () async => disk.backend.exists(name),
-                  throwsA(isA<InvalidKeyError>()),
-                );
-                expect(await disk.bytesOf(name), content);
-              },
-            );
+              expect(await disk.backend.read(name), content);
+              expect((await disk.backend.head(name))!.size, content.length);
+              expect(await disk.backend.exists(name), isTrue);
+            });
 
             test('survives the sweep', () async {
               await disk.plant(name, content, old);
 
-              expect(await disk.bytesOf(name), content);
+              expect(await disk.backend.read(name), content);
               await disk.backend.capabilities.leftovers!.sweep();
 
-              expect(await disk.files(), [name]);
-              expect(await disk.bytesOf(name), content);
+              expect(await disk.files(), hasLength(1));
+              expect(await disk.backend.read(name), content);
             });
 
             test('survives the clearing of its folder by a write of the '
-                'folder\'s key, which fails as a write', () async {
+                'folder\'s key, which is a key conflict', () async {
               await disk.plant('a/$name', content, old);
 
               await expectLater(
                 disk.backend.write('a', bytes('object')),
-                throwsA(isA<WriteError>()),
+                throwsA(
+                  isA<KeyConflictError>().having(
+                    (e) => e.conflictsWith,
+                    'conflictsWith',
+                    'a/$name',
+                  ),
+                ),
               );
 
-              expect(await disk.files(), ['a/$name']);
-              expect(await disk.bytesOf('a/$name'), content);
+              expect(await disk.files(), hasLength(1));
+              expect(await disk.backend.read('a/$name'), content);
             });
           });
         }

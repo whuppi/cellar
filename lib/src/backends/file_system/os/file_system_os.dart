@@ -94,6 +94,12 @@ abstract interface class FileSystemOs {
   /// names as they were given, so its files lack the dots.
   bool get dropsTrailingDots;
 
+  /// Whether an earlier build deleted the object a streamed write replaced
+  /// before it renamed the new one into its place, as it did on Windows, where
+  /// a rename over a file was refused. A write that stopped between the two
+  /// left its temp as the only copy of the object.
+  bool get olderWriteDeletedFirst;
+
   /// The base folder in the form cellar uses: absolute, `/` between names, no
   /// trailing or doubled separator and no `.` name. The backend asks once, at
   /// its opening, and works with the answer.
@@ -230,6 +236,12 @@ abstract interface class FileSystemOs {
   /// are reported; links are not. A folder that is gone lists as empty, also
   /// one that goes while it is listed.
   Stream<FolderEntry> listFolder(String path, {required bool recursive});
+
+  /// The paths of the links under the folder at [path], at any depth: what
+  /// [listFolder] leaves out. A link is not followed. On Windows a junction is
+  /// one too. A folder that is gone has none. Asked where leaving a link out
+  /// loses it, as a copy of a tree does.
+  Stream<String> linksUnder(String path);
 
   /// Delete the folder at [path]; with [recursive], its content too.
   Future<void> deleteFolder(String path, {required bool recursive});

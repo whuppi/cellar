@@ -15,13 +15,17 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 final class OldRead {
   /// A read of [object] whose bytes from a start to the end are the stream of
   /// [_open]. [_checked] runs each read of them, and [_letGo] ends the lease.
-  OldRead(this.object, this._open, this._checked, this._letGo);
+  /// The bytes end at [_limit], or, with none, where the object's rows end: the
+  /// size an old record states can be a caller's own metadata, so a read of the
+  /// whole object does not go by it.
+  OldRead(this.object, this._open, this._checked, this._letGo, this._limit);
 
   /// The object the read is of, as it was when the lease was taken.
   final OldObject object;
   final Stream<Uint8List> Function(int start) _open;
   final Future<Uint8List> Function(Future<Uint8List> Function() read) _checked;
   final Future<void> Function() _letGo;
+  final int? _limit;
 
   StreamIterator<Uint8List>? _pieces;
 
@@ -36,7 +40,7 @@ final class OldRead {
   /// object that is gone by now fails here, and the caller looks its key up
   /// again.
   Future<void> begin(int start) async {
-    if (start >= object.size) return;
+    if (_isPast(start)) return;
     await _checked(() async {
       await _seek(start);
       _left = await _next();
@@ -44,12 +48,17 @@ final class OldRead {
     });
   }
 
-  /// The bytes `[start, start+length)` of the object. Parts asked for in order
-  /// read each piece once.
+  bool _isPast(int start) {
+    final limit = _limit;
+    return limit != null && start >= limit;
+  }
+
+  /// The bytes `[start, start+length)` of the object, fewer where it ends. Parts
+  /// asked for in order read each piece once.
   Future<Uint8List> part(int start, int length) async {
     if (_closed) throw StateError('the read of ${object.key} is closed');
-    if (start >= object.size || length <= 0) return Uint8List(0);
-    final end = min(start + length, object.size);
+    if (_isPast(start) || length <= 0) return Uint8List(0);
+    final end = min(start + length, _limit ?? start + length);
     return _checked(() async {
       if (_pieces == null || _at != start) await _seek(start);
       final builder = BytesBuilder(copy: false);
@@ -78,6 +87,19 @@ final class OldRead {
     await before?.cancel();
     _pieces = StreamIterator(_open(start));
     _at = start;
+  }
+
+  /// [pieces] without their first [count] bytes.
+  static Stream<Uint8List> without(Stream<Uint8List> pieces, int count) async* {
+    var left = count;
+    await for (final piece in pieces) {
+      if (left >= piece.length) {
+        left -= piece.length;
+      } else {
+        yield left == 0 ? piece : Uint8List.sublistView(piece, left);
+        left = 0;
+      }
+    }
   }
 
   /// The next piece, or null at the end. A piece that failed ends the pieces,

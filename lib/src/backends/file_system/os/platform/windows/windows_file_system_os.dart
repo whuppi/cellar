@@ -154,6 +154,9 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   bool get dropsTrailingDots => true;
 
   @override
+  bool get olderWriteDeletedFirst => true;
+
+  @override
   String baseOf(String given) =>
       baseForm(given, windows: true, cwd: Directory.current.path);
 
@@ -305,6 +308,10 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
               isFile: entry.isFile,
             ),
           );
+
+  @override
+  Stream<String> linksUnder(String path) =>
+      super.linksUnder(listingPath(path)).map((link) => listedForm(link, path));
 
   /// The name a delete renames [filePath] to before it removes it: in the same
   /// folder, the tombstone marker and a random stamp, so no clock can repeat a

@@ -1346,6 +1346,33 @@ void _lifecycleEviction() {
 
         await cellar.dispose();
       });
+
+      test('with a keyPrefix, clears the keys under it and leaves the objects '
+          'of every other cellar on the store', () async {
+        final backend = InMemoryBackend();
+        final mine = ['tmp/junk', 'tmp/a/b'];
+        final others = ['user/a/doc', 'tmpfile', 'top'];
+        for (final key in [...mine, ...others]) {
+          await backend.write(key, Uint8List(1));
+        }
+
+        final cellar = Cellar.withBackends(
+          {'scratch': backend},
+          defaultBucket: 'scratch',
+          keyPrefix: 'tmp',
+          lifecycles: {'scratch': const Lifecycle.scratch()},
+        );
+        await cellar.open();
+
+        for (final key in mine) {
+          expect(backend.sizeOf(key), isNull, reason: key);
+        }
+        for (final key in others) {
+          expect(backend.sizeOf(key), isNotNull, reason: key);
+        }
+
+        await cellar.dispose();
+      });
     });
 
     group('multiple buckets', () {
