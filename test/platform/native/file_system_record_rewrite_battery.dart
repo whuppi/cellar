@@ -216,11 +216,32 @@ void registerFileSystemRecordRewriteTests() {
       );
     });
 
+    test('of a damaged record is refused, and asks for no rewrite', () async {
+      final disk = VolatileFileSystem();
+      final store = fileSystemBackendWithSeams(_root, os: disk);
+      await store.write('k', _bytes('body'), _with({'a': '1', _name: 'first'}));
+      await disk.writeFile('$_root/k$sidecarSuffix', _bytes('{"v":1,"meta'));
+      final etag = (await store.head('k'))!.etag;
+      final before = await _filesOf(disk);
+
+      for (final ifMatch in [null, etag, 'another']) {
+        await expectLater(
+          _stamperOf(store).stampCellarNames(
+            'k',
+            (_) => fail('a rewrite was asked for'),
+            ifMatch: ifMatch,
+          ),
+          throwsA(isA<CorruptedObjectError>().having((e) => e.key, 'key', 'k')),
+          reason: 'ifMatch: $ifMatch',
+        );
+      }
+      expect(await _filesOf(disk), before);
+    });
+
     Future<_FlushLog> stamped({
       required Durability level,
       required bool durable,
       required FlushModel flushes,
-      bool refusesFull = false,
     }) async {
       final disk = _FlushLog(flushModel: flushes);
       final store = fileSystemBackendWithSeams(
@@ -231,7 +252,6 @@ void registerFileSystemRecordRewriteTests() {
       await store.write('d/k', _bytes('body'));
       disk.folderFlushes.clear();
       disk.fileFlushes.clear();
-      disk.refusesFull = refusesFull;
       await _stamperOf(store).stampCellarNames('d/k', _next, durable: durable);
       expect((await store.head('d/k'))!.metadata, {_name: 'next'});
       return disk;
@@ -273,16 +293,52 @@ void registerFileSystemRecordRewriteTests() {
       expect(disk.folderFlushes, ['strict $chain']);
     });
 
-    test('at relaxed on a volume with no full flush does what a write '
-        'does there', () async {
-      final disk = await stamped(
-        level: Durability.relaxed,
-        durable: true,
-        flushes: FlushModel.barrier,
-        refusesFull: true,
-      );
-      expect(disk.folderFlushes, ['relaxed $chain', 'relaxed $chain']);
-    });
+    for (final level in Durability.values) {
+      test('on a volume with no full flush ends as a write of the same '
+          'bucket does, ${level.name}', () async {
+        final disk = _FlushLog(flushModel: FlushModel.barrier);
+        final seeding = fileSystemBackendWithSeams(_root, os: disk);
+        await seeding.write('d/k', _bytes('body'), _with({_name: 'first'}));
+        await seeding.dispose();
+        final store = fileSystemBackendWithSeams(
+          _root,
+          os: disk,
+          durability: level,
+        );
+        addTearDown(store.dispose);
+        // The first write of an instance flushes the folders above the bucket.
+        if (level == Durability.relaxed) await store.write('x', _bytes('x'));
+        disk.refusesFull = true;
+
+        /// How [call] ended, and the last flush of folders it made.
+        Future<(Type?, String?)> outcome(Future<void> Function() call) async {
+          disk.folderFlushes.clear();
+          Type? thrown;
+          try {
+            await call();
+          } on StorageError catch (error) {
+            thrown = error.runtimeType;
+          }
+          return (thrown, disk.folderFlushes.lastOrNull);
+        }
+
+        final write = await outcome(() => store.write('d/w', _bytes('body')));
+        final stamp = await outcome(
+          () => _stamperOf(store).stampCellarNames('d/k', _next),
+        );
+
+        expect(
+          write,
+          level == Durability.strict
+              ? (WriteError, null)
+              : (null, 'relaxed $chain'),
+        );
+        expect(stamp, write);
+        expect((await store.head('d/k'))!.metadata, {
+          _name: level == Durability.strict ? 'first' : 'next',
+        });
+      });
+    }
   });
 }
 

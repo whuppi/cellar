@@ -584,7 +584,9 @@ final class StorageScope {
   // ══════════════════════════════════════════════════════════════════════════
 
   /// Copy within this scope, metadata included. A copy is a new object: it
-  /// takes a new age stamp, as a write does.
+  /// takes a new age stamp, as a write does. A copy onto its own key that
+  /// changed no byte of the content (the encryption layer makes a sealed
+  /// object's grant again so) is the same object, and keeps its age.
   Future<void> copy(String fromKey, String toKey) =>
       copyInSteps(ChangeSteps(), fromKey, toKey);
 
@@ -599,26 +601,27 @@ final class StorageScope {
     validateKey(toKey);
     final check = checkCreatable(toKey);
     if (check != null) await check;
-    await steps.step(
-      () => _forCaller(
-        () => _backend.copy(backendKey(fromKey), backendKey(toKey)),
-      ),
-    );
-    await _stampDestination(backendKey(toKey));
+    final (source, dest) = (backendKey(fromKey), backendKey(toKey));
+    final before = source == dest && _writeStamp?.call() != null
+        ? (await _forCaller(() => _backend.head(source)))?.etag
+        : null;
+    await steps.step(() => _forCaller(() => _backend.copy(source, dest)));
+    await _stampDestination(dest, unless: before);
   }
 
   /// Writes a new age stamp on the object at [key] (a copy's destination)
   /// when this scope has a write stamp and its backend keeps stamps. A change
   /// of the key that landed between the copy and the stamp wins: its stamp is
-  /// the one that counts.
-  Future<void> _stampDestination(String key) async {
+  /// the one that counts. An object that still has the etag [unless] was not
+  /// written, and keeps the stamp it has.
+  Future<void> _stampDestination(String key, {String? unless}) async {
     final stamp = _writeStamp?.call();
     if (stamp == null) return;
     final stamper = _backend.capabilities.ageStamps;
     if (stamper == null) return;
     final info = await _forCaller(() => _backend.head(key));
     final etag = info?.etag;
-    if (etag == null) return;
+    if (etag == null || etag == unless) return;
     try {
       await _forCaller(
         () => stamper.stamp(key, agedFrom: stamp, ifMatch: etag),

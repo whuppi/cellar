@@ -597,8 +597,8 @@ void runEncryptedBattery() {
       expect(info.metadata, isEmpty);
     });
 
-    test('replacing the metadata of an object of a store born at 1 keeps it '
-        'encrypted: it is sealed, and none of its old names stays', () async {
+    test('replacing the metadata of an object of a store born at 1 leaves its '
+        "body, and the names that say it is encrypted are cellar's", () async {
       final inner = InMemoryBackend();
       await bornAt(inner, 1);
       final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
@@ -612,7 +612,12 @@ void runEncryptedBattery() {
       final enc = layer(inner);
       await enc.replaceMetadata('a', metadata: {'x': '1'});
       final stored = await inner.head('a');
-      expect(stored!.metadata.keys, unorderedEquals(['x', metaSeal]));
+      expect(stored!.metadata, {
+        'x': '1',
+        metaEncrypted: 'true',
+        metaOriginalSize: '${plain.length}',
+      });
+      expect(await inner.read('a'), cipher);
       expect(await enc.read('a'), plain);
       expect((await enc.head('a'))!.encrypted, isTrue);
       expect((await enc.head('a'))!.metadata, {'x': '1'});
@@ -1638,8 +1643,8 @@ void runEncryptedBattery() {
       }
 
       test(
-        '$how, cut after its second chunk: no copy and no move of it lands, no '
-        'change of its metadata does, and it stays',
+        '$how, cut after its second chunk: no copy and no move of it lands, a '
+        'change of its metadata hides nothing, and it stays',
         () async {
           await write();
           await changed((cipher) => cipher.sublist(0, 32 + 136));
@@ -1647,13 +1652,22 @@ void runEncryptedBattery() {
           final mover = enc.capabilities.mover!;
           await expectLater(mover.move('k', 'moved'), damaged);
           await expectLater(enc.copy('k', 'moved'), damaged);
-          await expectLater(
-            enc.replaceMetadata('k', metadata: {'m': '1'}),
-            damaged,
-          );
           expect(await inner.exists('moved'), isFalse);
-          expect((await inner.head('k'))!.etag, before.etag);
+          final change = enc.replaceMetadata('k', metadata: {'m': '1'});
+          if (before.metadata.containsKey(metaEncryptionChunkSize)) {
+            // Its record names no size, so only a read of the body tells the
+            // cut. The change reads none, and leaves what the record says.
+            await change;
+            expect((await inner.head('k'))!.metadata, {
+              ...before.metadata,
+              'm': '1',
+            });
+          } else {
+            await expectLater(change, damaged);
+            expect((await inner.head('k'))!.etag, before.etag);
+          }
           await expectLater(enc.read('k'), damaged);
+          await expectLater(enc.copy('k', 'moved'), damaged);
         },
       );
 

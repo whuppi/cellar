@@ -223,8 +223,9 @@ Each names the test, or says that none exists.
    fails throws `StateError` before any object is read or written. An object
    that 1.0.0 encrypted is read through the application's old
    `ObjectEncryptor` and `EncryptionKeyResolver`, given as
-   `CellarEncryption.legacy`; the layer never writes that format, and any
-   change of such an object seals it. Held by
+   `CellarEncryption.legacy`; the layer never writes a body in that format.
+   A write, a copy (also onto its own key) and a move of such an object seal
+   it; a metadata change writes its record alone and leaves it in its format. Held by
    `test/batteries/seal_format_battery.dart`,
    `test/batteries/sealed_objects_battery.dart` and
    `test/batteries/sealed_layer_battery.dart`.
