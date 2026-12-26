@@ -954,4 +954,42 @@ void registerPlaintextHandlesTests() {
       );
     },
   );
+
+  // Without file locks nobody can tell a held file from one a crash left. An
+  // opening removes both, since the other choice leaves decrypted bytes at
+  // rest; a sweep of a running instance removes neither.
+  group('a decrypted handle on a system without file locks', () {
+    for (final own in [true, false]) {
+      final where = own ? 'the plaintext store' : 'the bucket';
+      test('an opening takes the file another instance holds in $where, and a '
+          'later sweep takes none', () async {
+        final disk = VolatileFileSystem()..lockSupported = false;
+        EncryptedBackend open() => encryptedOver(
+          fileSystemBackendWithSeams('/data', os: disk),
+          plaintextStore: own
+              ? fileSystemBackendWithSeams('/plain', os: disk)
+              : null,
+        );
+        final a = open();
+        await a.write('k', _text('plain bytes'));
+        final before = fileOf(
+          await a.capabilities.materializer!.materialize('k'),
+        );
+        expect(await _handleFiles(disk), [before.path]);
+
+        final b = open();
+        await b.head('k');
+        expect(await _handleFiles(disk), isEmpty);
+
+        final after = fileOf(
+          await a.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
+        );
+        await b.capabilities.leftovers!.sweep();
+        expect(await _handleFiles(disk), [after.path]);
+      });
+    }
+  });
 }
