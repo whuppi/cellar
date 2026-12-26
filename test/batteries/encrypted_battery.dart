@@ -1643,8 +1643,8 @@ void runEncryptedBattery() {
       }
 
       test(
-        '$how, cut after its second chunk: no copy and no move of it lands, no '
-        'change of its metadata does, and it stays',
+        '$how, cut after its second chunk: no copy and no move of it lands, a '
+        'change of its metadata hides nothing, and it stays',
         () async {
           await write();
           await changed((cipher) => cipher.sublist(0, 32 + 136));
@@ -1652,13 +1652,22 @@ void runEncryptedBattery() {
           final mover = enc.capabilities.mover!;
           await expectLater(mover.move('k', 'moved'), damaged);
           await expectLater(enc.copy('k', 'moved'), damaged);
-          await expectLater(
-            enc.replaceMetadata('k', metadata: {'m': '1'}),
-            damaged,
-          );
           expect(await inner.exists('moved'), isFalse);
-          expect((await inner.head('k'))!.etag, before.etag);
+          final change = enc.replaceMetadata('k', metadata: {'m': '1'});
+          if (before.metadata.containsKey(metaEncryptionChunkSize)) {
+            // Its record names no size, so only a read of the body tells the
+            // cut. The change reads none, and leaves what the record says.
+            await change;
+            expect((await inner.head('k'))!.metadata, {
+              ...before.metadata,
+              'm': '1',
+            });
+          } else {
+            await expectLater(change, damaged);
+            expect((await inner.head('k'))!.etag, before.etag);
+          }
           await expectLater(enc.read('k'), damaged);
+          await expectLater(enc.copy('k', 'moved'), damaged);
         },
       );
 
