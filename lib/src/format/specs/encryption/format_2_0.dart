@@ -17,9 +17,9 @@ library;
 import 'package:cellar/src/format/spec_types.dart';
 
 /// The stored name of the encryption layer's marker on an object that is not
-/// sealed: `'true'` on one that 1.0.0 encrypted, once a cellar without
-/// encryption has changed its metadata, and `'false'` on a plain one whose
-/// caller metadata holds the bare name `encrypted`. An unsealed object without
+/// sealed: `'true'` on one that 1.0.0 encrypted, once this build has changed
+/// its metadata, and `'false'` on a plain one whose caller metadata holds the
+/// bare name `encrypted`. An unsealed object without
 /// it is decided by the store's birth (see the 1.0.0 spec's names). A sealed
 /// object is one that has [sealName], and this build writes it no marker.
 const encryptedName = 'cellar.encrypted';

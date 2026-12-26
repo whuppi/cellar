@@ -444,7 +444,12 @@ void runSealedLayerBattery(
           final changed = (await store.head('oldChanged'))!.metadata;
           expect(
             changed.keys,
-            unorderedEquals(['new', 'cellar.later', metaSeal]),
+            unorderedEquals([
+              'new',
+              'cellar.later',
+              metaEncrypted,
+              metaOriginalSize,
+            ]),
           );
         },
       );
@@ -958,15 +963,15 @@ void runSealedLayerBattery(
       expect(await box.read('a'), _bytes(10));
     });
 
-    test('any change of an old object seals it', () async {
+    test('a write, a copy and a move of an old object seal it', () async {
       final plain = _bytes(300);
       final box = layer(EncryptionMode.required, legacy: _legacy);
-      for (final key in ['changed', 'copied', 'moved']) {
+      for (final key in ['written', 'copied', 'moved']) {
         await plantOld(key, plain);
       }
-      await box.replaceMetadata('changed', metadata: {'y': '2'});
+      await box.write('written', plain);
       await box.copy('copied', 'copy');
-      final written = ['changed', 'copy'];
+      final written = ['written', 'copy'];
       if (box.capabilities.mover case final mover?) {
         await mover.move('moved', 'at');
         expect(await store.exists('moved'), isFalse);
@@ -991,8 +996,72 @@ void runSealedLayerBattery(
         );
         expect(await without.read(key), plain, reason: key);
       }
-      expect((await box.head('changed'))!.metadata, {'y': '2'});
       expect((await box.head('copy'))!.metadata, {'title': 'x'});
+    });
+
+    test('a metadata change of an old object changes its record '
+        'alone', () async {
+      final plain = _bytes(300);
+      final body = await plantOld('a', plain);
+      final box = layer(EncryptionMode.byDefault, legacy: _legacy);
+      await box.exists('a');
+      keys.locked = true;
+      // The caller's own `encrypted` never decides what the object is.
+      for (final metadata in [
+        {'y': '2'},
+        {'encrypted': 'no', 'originalSize': '7'},
+        {'encrypted': 'true'},
+        <String, String>{},
+      ]) {
+        await box.replaceMetadata('a', contentType: 'a/b', metadata: metadata);
+        expect(await store.read('a'), body);
+        final info = (await box.head('a'))!;
+        expect(info.metadata, metadata);
+        expect((info.contentType, info.size), ('a/b', 300));
+        expect((info.encrypted, info.seal), (true, null));
+        expect(await box.read('a'), plain);
+        expect(
+          await box.readRange('a', start: 60, length: 9),
+          plain.sublist(60, 69),
+        );
+      }
+      final etag = (await box.head('a'))!.etag;
+      if (etag != null) {
+        await expectLater(
+          box.replaceMetadata('a', ifMatch: 'x-y'),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        await box.replaceMetadata('a', metadata: {'z': '1'}, ifMatch: etag);
+      }
+      await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
+      expect(await store.read('a'), body);
+    });
+
+    test('a metadata change of an old object that was cut is refused, before '
+        'and after an earlier change', () async {
+      final whole = await plantOld('a', _bytes(200));
+      final box = layer(EncryptionMode.required, legacy: _legacy);
+      await box.exists('a');
+      for (final changed in [false, true]) {
+        await store.write(
+          'a',
+          whole,
+          WriteOptions(metadata: (await store.head('a'))!.metadata),
+        );
+        if (changed) await box.replaceMetadata('a', metadata: {'y': '2'});
+        final names = (await store.head('a'))!.metadata;
+        await store.write(
+          'a',
+          whole.sublist(0, 32 + 2 * 68),
+          WriteOptions(metadata: names),
+        );
+        await expectLater(
+          box.replaceMetadata('a', metadata: {'y': '3'}),
+          throwsA(isA<CorruptedObjectError>()),
+        );
+        expect((await store.head('a'))!.metadata, names);
+        await expectLater(box.read('a'), throwsA(isA<CorruptedObjectError>()));
+      }
     });
 
     test('a name of the layer is refused in a caller metadata', () async {
@@ -1133,6 +1202,48 @@ void runSealedLayerBattery(
         await box.dispose();
       }
     }
+  });
+
+  test('an old object below another, as 1.0.0 stored them in chunks, takes a '
+      'metadata change and no copy onto itself', () async {
+    final store = InMemoryBackend();
+    final body = await _legacy.encryptor.encryptBytes(_bytes(30), 'old');
+    for (final key in ['a', 'a/c']) {
+      await store.write('${key}__g0__c0', body);
+      await store.write(
+        '${key}__manifest',
+        Uint8List(0),
+        WriteOptions(
+          metadata: {
+            'generation': '0',
+            'chunkCount': '1',
+            'totalSize': '${body.length}',
+            'encrypted': 'true',
+            'originalSize': '30',
+          },
+        ),
+      );
+    }
+    final box = EncryptedBackend(
+      inner: ChunkedBackendUpgrade(oldStore: store, current: store),
+      bucket: 'photos',
+      encryption: CellarEncryption(
+        suite: testAes256Gcm,
+        wrappingKeys: _Keys(),
+        legacy: _legacy,
+      ),
+    );
+    for (final key in ['a', 'a/c']) {
+      await box.replaceMetadata(key, metadata: {'y': key});
+      expect((await box.head(key))!.metadata, {'y': key});
+      await expectLater(box.copy(key, key), throwsA(isA<KeyConflictError>()));
+      expect(await box.read(key), _bytes(30));
+    }
+    await box.delete('a/c');
+    await box.copy('a', 'a');
+    expect((await box.head('a'))!.seal, isNotNull);
+    expect(await box.read('a'), _bytes(30));
+    await box.dispose();
   });
 
   test('an error names the backend the application gave, also behind the '

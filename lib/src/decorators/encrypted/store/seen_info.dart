@@ -347,6 +347,13 @@ final class SeenInfo {
   bool isOldEncrypted(ObjectInfo info) =>
       !isSealed(info) && isEncryptedRecord(info.metadata, _storeBorn());
 
+  /// The layer's names in a record of the older format for [info], which
+  /// [isOldEncrypted]. They are cellar's own names, whichever [info] has: the
+  /// bare ones are the caller's to use, and one of the caller's in their place
+  /// would make the ciphertext pass for plain content.
+  Map<String, String> oldNamesOf(ObjectInfo info) =>
+      encryptedLayerNames(info.metadata, _storeBorn());
+
   /// Whether the plaintext size of [info] comes from a header read: an
   /// encrypted object whose metadata names no size.
   bool needsHeader(ObjectInfo info) =>

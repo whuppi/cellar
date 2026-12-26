@@ -24,8 +24,9 @@ final class _SourceMoved implements Exception {
 ///
 /// A record holds one grant, for its own place. A sealed body is never opened
 /// here: its data key is sealed again for the new place, and the stored bytes go
-/// as they are. An object of the older format is sealed by any change of it, so
-/// nothing writes a record of that format.
+/// as they are. An object of the older format is sealed when its bytes are
+/// written: by a copy, also onto its own key, and by a move. A metadata change
+/// leaves the body, so it is the one call that writes a record of that format.
 final class SealedTransfers {
   /// Made once by the backend, after the parts it works with.
   SealedTransfers({
@@ -246,9 +247,9 @@ final class SealedTransfers {
     }
   }
 
-  /// Replaces the metadata of [key]. A sealed object keeps its seal entry and
-  /// its hints, and no key is asked for. An object of the older format is
-  /// sealed with the new metadata, as one conditional write.
+  /// Replaces the metadata of [key], and leaves its body. A sealed object keeps
+  /// its seal entry and its hints, and an object of the older format stays in
+  /// it. No wrapping key is asked for.
   Future<void> replaceMetadata(
     String key, {
     required String? contentType,
@@ -263,29 +264,20 @@ final class SealedTransfers {
       // names that are kept are those of the object this call saw.
       final condition = ifMatch ?? (conditions ? info?.etag : null);
       try {
-        if (info != null && _seen.isOldEncrypted(info)) {
-          final etag = info.etag;
-          if (ifMatch != null && etag != ifMatch) {
-            throw PreconditionFailedError(key, expected: ifMatch, actual: etag);
-          }
-          return await _sealed.write(
-            key,
-            _whileUnchanged(info, _reads.readStream(key)),
-            WriteOptions(
-              contentType: contentType,
-              metadata: {...metadata, ..._laterNames(info.metadata)},
-              ifMatch: condition,
-              agedFrom: info.agedFrom,
-            ),
-          );
+        // The new record states the sizes, so a body that was cut is refused
+        // here, by the rule that a read has.
+        if (info != null &&
+            _seen.isOldEncrypted(info) &&
+            await _seen.seenInfoOf(info) == null) {
+          throw const _SourceMoved();
         }
         return await _inner.replaceMetadata(
           key,
           contentType: contentType,
           metadata: {
             ...metadata,
-            if (info != null) ..._kept(info),
             ..._seen.plainMark(info, metadata),
+            if (info != null) ..._kept(info),
           },
           ifMatch: condition,
         );
@@ -315,10 +307,12 @@ final class SealedTransfers {
   };
 
   /// The names of [info] that a change of its metadata keeps: the ones a later
-  /// build wrote, and on a sealed object its entry and the hints a carry keeps.
+  /// build wrote, on a sealed object its entry and the hints a carry keeps, and
+  /// on one of the older format the names its reader needs.
   Map<String, String> _kept(ObjectInfo info) => {
     ..._laterNames(info.metadata),
     ...carriedSealHints(info.metadata),
     if (info.metadata[metaSeal] case final entry?) metaSeal: entry,
+    if (_seen.isOldEncrypted(info)) ..._seen.oldNamesOf(info),
   };
 }
