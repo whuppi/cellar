@@ -56,19 +56,19 @@ Future<List<String>> _bothWays({
   required Future<void> Function(VolatileFileSystem disk) prepare,
   required Future<void> Function(
     VolatileFileSystem disk,
-    void Function(String message) onNotice,
+    void Function(StorageNotice notice) onNotice,
   )
   work,
 }) async {
   final told = <String>[];
   final clean = VolatileFileSystem();
   await prepare(clean);
-  await work(clean, told.add);
+  await work(clean, (notice) => told.add(notice.message));
 
   final failing = VolatileFileSystem();
   await prepare(failing);
   final heard = await heardByZone(
-    () => work(failing, (message) => throw StateError(message)),
+    () => work(failing, (notice) => throw StateError(notice.message)),
   );
 
   expect(
@@ -82,7 +82,7 @@ Future<List<String>> _bothWays({
 
 FileSystemBackend _backend(
   VolatileFileSystem disk,
-  void Function(String message) onNotice, {
+  void Function(StorageNotice notice) onNotice, {
   bool excludeFromBackup = false,
 }) {
   var temps = 0;

@@ -10,6 +10,7 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
@@ -285,10 +286,12 @@ final class ObjectPairs {
     _toldOfStale = true;
     tell(
       () => notice(
-        'cellar: the metadata of "$key" in the bucket at '
-        '${_context.os.systemPath(_context.baseDir)} was written for an '
-        "earlier object: its content type and metadata may be that object's, "
-        'until the key is written again. Other objects may be in the same state',
+        StorageNotice(
+          'cellar: the metadata of "$key" in the bucket at '
+          '${_context.os.systemPath(_context.baseDir)} was written for an '
+          "earlier object: its content type and metadata may be that object's, "
+          'until the key is written again. Other objects may be in the same state',
+        ),
       ),
     );
   }
@@ -304,10 +307,12 @@ final class ObjectPairs {
     _toldOfDamage = true;
     tell(
       () => notice(
-        'cellar: the metadata file of "$key" in the bucket at '
-        '${_context.os.systemPath(_context.baseDir)} is damaged: the object '
-        'has no content type and no metadata until it is written again. '
-        'Other objects may be in the same state',
+        StorageNotice(
+          'cellar: the metadata file of "$key" in the bucket at '
+          '${_context.os.systemPath(_context.baseDir)} is damaged: the object '
+          'has no content type and no metadata until it is written again. '
+          'Other objects may be in the same state',
+        ),
       ),
     );
   }

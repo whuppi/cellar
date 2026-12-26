@@ -437,14 +437,14 @@ final buckets = {
 | delete objects after some time | `maxAge` |
 | check the size limit after every write, not only on the timer | `enforceOnWrite: true` |
 | keep the objects that your app read recently | `order: EvictionOrder.unreadFirst` |
-| never evict some objects | `canEvict`, your function |
+| never evict some objects | `canEvict`, your function. It gets the bucket, the object and the reason |
 | know which objects were evicted | `onEvicted`, your function |
 | check more often, or less often | `runInterval` |
 | leave free room after a check | `evictTo` |
 | start with an empty bucket at every `open()`, also when another tab or process has it open | `Lifecycle.scratch()` |
 | put the bucket in the cache folder, which the system may delete | `purgeable: true`. `Lifecycle.cache` sets it |
 
-If an eviction fails, cellar calls the `onEvictionError` function that you gave to `Cellar`, and continues.
+If an eviction fails, cellar calls the `onLifecycleError` function that you gave to `Cellar`, with the bucket, the key and the error, and continues.
 
 </details>
 
@@ -792,7 +792,7 @@ The other test suites for a backend in `package:cellar/testing.dart` also give `
 
 Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/).
 
-For your own tests you need no backend. `memoryCellar()` from `package:cellar/testing.dart` gives you a cellar that keeps everything in memory.
+For your own tests you need no backend. `memoryCellar()` from `package:cellar/testing.dart` gives you a cellar that keeps everything in memory. Give it the same `buckets`, `defaultBucket`, `keyPrefix` and `encryption` as your app, and it follows them.
 
 ---
 
@@ -922,7 +922,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `WriteBusyError` | A `WriteError`: another writer is at work on the key. Nothing was written, and the store is whole. Try again later. |
 | `ReadError` | cellar could not read the store. A missing key is never this error. |
 | `CorruptedObjectError` | The object is damaged, its bytes do not match their checksum, or an encrypted object was cut. Write the key again to replace the object, or delete it. |
-| `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
+| `CorruptedRecordError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
 | `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your app gave no key for it. |
 | `EncryptionKeyRejectedError` | Your app gave a key, and it does not open the object. It is another key, the record was changed, or the object belongs to another key name or bucket. |
 | `PlainObjectError` | A plain object is in a bucket that holds only encrypted ones. |

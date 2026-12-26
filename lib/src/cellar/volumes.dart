@@ -2,6 +2,7 @@ import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/volume.dart';
+import 'package:meta/meta.dart';
 
 /// The volumes of a `Cellar` or of one scope: spaces inside a bucket that an
 /// engine keeps open and rewrites in place.
@@ -53,6 +54,7 @@ import 'package:cellar/src/contract/volume.dart';
 final class Volumes {
   /// Volumes of the buckets [scopeFor] answers; for the scope of one bucket it
   /// answers that scope for a null bucket and refuses any other.
+  @internal
   Volumes(StorageScope Function(String? bucket) scopeFor)
     : _scopeFor = scopeFor;
 
@@ -87,14 +89,14 @@ final class Volumes {
       _scopeFor(bucket).volumeForms();
 
   /// The keys that have a volume and begin with [prefix] (a raw string
-  /// prefix), sorted.
-  Future<List<String>> list({String prefix = '', String? bucket}) =>
+  /// prefix, empty for every key), sorted.
+  Future<List<String>> listKeys(String prefix, {String? bucket}) =>
       _scopeFor(bucket).volumeKeys(prefix);
 
   /// The bytes the volume at [key] holds now, counted from its stored files
-  /// or records; the count is paid here and nowhere else. 0 for a key with
-  /// none.
-  Future<int> size(String key, {String? bucket}) =>
+  /// or records; the count is paid here and nowhere else. Null for a key with
+  /// none; 0 is the size of a volume that holds nothing yet.
+  Future<int?> size(String key, {String? bucket}) =>
       _scopeFor(bucket).volumeSize(key);
 
   /// Deletes the volume at [key]; a key with none is not an error. Throws

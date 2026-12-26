@@ -50,7 +50,7 @@ final class FileSystemVolumes implements VolumeHost {
   Future<List<String>> keys(String prefix) => _backend.keysUnder(prefix);
 
   @override
-  Future<int> size(String key) => _backend._volumeSize(key);
+  Future<int?> size(String key) => _backend._volumeSize(key);
 
   @override
   Future<void> delete(String key) => _backend.delete(key);
@@ -307,12 +307,12 @@ final class VolumeFolders {
     });
   }
 
-  Future<int> _volumeSize(String key) async {
+  Future<int?> _volumeSize(String key) async {
     _context.checkNotDisposed();
     keys.validateKey(key);
     return _opening.reading(key, () async {
       final incarnation = await _incarnationOf(key);
-      if (incarnation == null) return 0;
+      if (incarnation == null) return null;
       return volumeTreeSize(
         _context,
         incarnation,

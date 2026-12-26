@@ -59,15 +59,15 @@ void registerFileSystemEnforceOnWriteTests() {
               maxBytes: 600,
               enforceOnWrite: true,
               runInterval: const Duration(days: 30),
-              onEvicted: (bucket, entry, reason) {
-                evicted.add(entry.key);
-                reasons.add(reason);
+              onEvicted: (eviction) {
+                evicted.add(eviction.entry.key);
+                reasons.add(eviction.reason);
               },
             ),
           ),
         },
         defaultBucket: 'cache',
-        onEvictionError: (bucket, key, error) => errors.add(key),
+        onLifecycleError: (failure) => errors.add(failure.key),
       );
       await cellar.open();
       addTearDown(cellar.dispose);

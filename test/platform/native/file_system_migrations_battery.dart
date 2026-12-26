@@ -17,7 +17,7 @@ import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart'
     show
-        CorruptedMetadataError,
+        CorruptedRecordError,
         IncompatibleStoreError,
         ObjectNotFoundError,
         WriteError;
@@ -139,7 +139,7 @@ void registerFileSystemMigrationsTests() {
       final backend = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       fileSystemSchemaRungLog.clear();
       await backend.head('aA');
@@ -267,7 +267,7 @@ void registerFileSystemMigrationsTests() {
       );
     });
 
-    test('a present mark that cannot be read throws CorruptedMetadataError on '
+    test('a present mark that cannot be read throws CorruptedRecordError on '
         'every operation, and the store stays byte for byte', () async {
       final disk = VolatileFileSystem();
       await disk.createFolder('/store');
@@ -278,16 +278,16 @@ void registerFileSystemMigrationsTests() {
 
       await expectLater(
         readFileSystemFormatVersion(disk, '/store/.cellar'),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       final backend = fileSystemBackendWithSeams('/store', os: disk);
       await expectLater(
         backend.write('k2', _bytes(3)),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       await expectLater(
         backend.exists('k'),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       await backend.dispose();
 
@@ -596,7 +596,7 @@ void registerFileSystemMigrationsTests() {
       final first = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await first.exists('probe');
       expect(notices, hasLength(1));
@@ -616,7 +616,7 @@ void registerFileSystemMigrationsTests() {
       final second = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await second.exists('k');
       expect(disk.backupRemovals, 3);
@@ -636,7 +636,7 @@ void registerFileSystemMigrationsTests() {
         final first = fileSystemBackendWithSeams(
           '/store',
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         expect(await first.exists('Ab'), isTrue);
         await first.dispose();
@@ -651,7 +651,7 @@ void registerFileSystemMigrationsTests() {
         final second = fileSystemBackendWithSeams(
           '/store',
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await second.write('new', _bytes(3));
         expect(await disk.fileExists(_mark), isTrue);

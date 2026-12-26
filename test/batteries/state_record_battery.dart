@@ -153,9 +153,9 @@ Cellar _cellar(_Spy spy, Lifecycle lifecycle, {List<String?>? errors}) {
     {'cache': spy},
     defaultBucket: 'cache',
     lifecycles: {'cache': lifecycle},
-    onEvictionError: errors == null
+    onLifecycleError: errors == null
         ? null
-        : (bucket, key, error) => errors.add(key),
+        : (failure) => errors.add(failure.key),
   );
   addTearDown(cellar.dispose);
   return cellar;
@@ -549,7 +549,7 @@ void runStateTimerBattery() {
       final runner = LifecycleRunner(
         clock: clock,
         stateInterval: const Duration(milliseconds: 50),
-        onEvictionError: (bucket, key, error) => errors.add(error),
+        onLifecycleError: (failure) => errors.add(failure.error),
       );
       runner.register(
         'b',
@@ -594,7 +594,7 @@ void runStateTimerBattery() {
       });
     });
 
-    test('a failed save reaches onEvictionError, and the next change saves '
+    test('a failed save reaches onLifecycleError, and the next change saves '
         'again', () async {
       await runFakeTime((time) async {
         final (spy, runner, errors) = rig(

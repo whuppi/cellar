@@ -18,6 +18,7 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/foundation/callbacks.dart';
@@ -97,7 +98,7 @@ final class StoreOpening {
   /// Runs the schema rungs on an existing store and says whether it already
   /// carries the current format mark. A folder that does not exist yet gets
   /// its mark at its first write. A present mark that cannot be read throws
-  /// CorruptedMetadataError: the opening fails and the next operation retries
+  /// CorruptedRecordError: the opening fails and the next operation retries
   /// it, and nothing is written.
   Future<void> _runSchemaRungs() async {
     if (!await _context.os.folderExists(_context.baseDir)) return;
@@ -148,7 +149,7 @@ final class StoreOpening {
       // opens.
       tell(
         () => _context.onNotice?.call(
-          'cellar: could not write the format mark: $error',
+          StorageNotice('cellar: could not write the format mark: $error'),
         ),
       );
     }

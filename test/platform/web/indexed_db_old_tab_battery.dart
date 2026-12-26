@@ -36,8 +36,8 @@ var _databases = 0;
 /// The notice of a held store, passed on to [onHeld]. The store also sends
 /// other notices, such as the one of an upgrade from the 1.0.0 layout, which a
 /// test of holds must not count.
-void Function(String) heldNotice(void Function() onHeld) => (String message) {
-  if (message.contains('older build')) onHeld();
+void Function(StorageNotice) heldNotice(void Function() onHeld) => (notice) {
+  if (notice.message.contains('older build')) onHeld();
 };
 
 /// Counts the `open` requests the page sends for [databaseName] until the

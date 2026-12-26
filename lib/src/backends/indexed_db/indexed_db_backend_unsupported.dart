@@ -18,6 +18,7 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
@@ -30,7 +31,7 @@ IndexedDbBackend indexedDbBackendWithSeams({
   Durability durability = Durability.relaxed,
   bool checksum = false,
   bool verifyReads = false,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
   Clock? clock,
   Duration? heldStoreWait = const Duration(seconds: 10),
 }) => IndexedDbBackend(
@@ -56,7 +57,7 @@ final class IndexedDbBackend
     Durability durability = Durability.relaxed,
     bool checksum = false,
     bool verifyReads = false,
-    void Function(String message)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
     Duration? heldStoreWait = const Duration(seconds: 10),
   }) {
     throw UnsupportedError(

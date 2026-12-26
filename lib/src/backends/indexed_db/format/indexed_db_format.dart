@@ -7,7 +7,7 @@
 library;
 
 import 'package:cellar/src/contract/errors.dart'
-    show CorruptedMetadataError, IncompatibleStoreError;
+    show CorruptedRecordError, IncompatibleStoreError;
 import 'package:cellar/src/format/mark_law.dart'
     show buildMinorOf, readerField, writerField;
 import 'package:cellar/src/format/record_check.dart';
@@ -67,18 +67,18 @@ int? _whole(Object? value) {
 
 /// Reads a stored mark map. A map with no whole version of 1 or more, a minor
 /// that is present and not a whole number of 0 or more, or a value that is not
-/// a map, throws [CorruptedMetadataError] at [key]: no build wrote such a row.
+/// a map, throws [CorruptedRecordError] at [key]: no build wrote such a row.
 /// A version newer than this build refuses.
 IndexedDbFormatMark readIndexedDbFormatMark(
   Object? raw, {
   required String key,
 }) {
   if (raw is! Map) {
-    throw CorruptedMetadataError(key, cause: 'the mark is not a map');
+    throw CorruptedRecordError(key, cause: 'the mark is not a map');
   }
   final version = _whole(raw[_versionField]);
   if (version == null || version < 1) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       key,
       cause: 'the mark has no whole version of 1 or more',
     );
@@ -94,7 +94,7 @@ IndexedDbFormatMark readIndexedDbFormatMark(
   final minorRaw = raw[_minorField];
   final minor = minorRaw == null ? null : _whole(minorRaw);
   if (minorRaw != null && (minor == null || minor < 0)) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       key,
       cause: 'the mark has a minor that is not a whole number of 0 or more',
     );
@@ -113,13 +113,13 @@ IndexedDbFormatMark readIndexedDbFormatMark(
 }
 
 /// The gate field [name] of [raw]: a whole number of 0 or more, absent means 0.
-/// A present value that is not one throws [CorruptedMetadataError].
+/// A present value that is not one throws [CorruptedRecordError].
 int _gateOf(Map<dynamic, dynamic> raw, String name, String key) {
   final value = raw[name];
   if (value == null) return 0;
   final whole = _whole(value);
   if (whole == null || whole < 0) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       key,
       cause: 'the mark has a $name that is not a whole number of 0 or more',
     );

@@ -228,7 +228,7 @@ void registerFileSystemVolumeMarkerTests() {
           await leave('k$i');
           await _engineMakesAgain(disk, old.path);
           if ((await host.keys('k$i')).contains('k$i')) listed++;
-          expect(await host.size('k$i'), 0);
+          expect(await host.size('k$i'), isNull);
         }
         expect(listed, 0, reason: 'of $_tries');
       }, timeout: t(60));

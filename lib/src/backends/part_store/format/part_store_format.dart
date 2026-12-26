@@ -11,7 +11,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart'
-    show CorruptedMetadataError, IncompatibleStoreError;
+    show CorruptedRecordError, IncompatibleStoreError;
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf, gateRefusal;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
@@ -63,7 +63,7 @@ final class PartStoreFormatMark {
 }
 
 /// Decodes the format mark record's bytes at [key]. A mark whose minor is
-/// present and not a whole number of 0 or more throws [CorruptedMetadataError],
+/// present and not a whole number of 0 or more throws [CorruptedRecordError],
 /// as a mark whose version is not.
 PartStoreFormatMark decodePartStoreFormatMark(
   List<int> bytes, {
@@ -75,15 +75,15 @@ PartStoreFormatMark decodePartStoreFormatMark(
     if (decoded is! Map) throw const FormatException('not a map');
     raw = decoded.cast<String, Object?>();
   } on FormatException catch (error) {
-    throw CorruptedMetadataError(key, cause: error);
+    throw CorruptedRecordError(key, cause: error);
   }
   final version = raw[_versionField];
   if (version is! int || version < 1) {
-    throw CorruptedMetadataError(key, cause: 'the format mark has no version');
+    throw CorruptedRecordError(key, cause: 'the format mark has no version');
   }
   final minor = raw[_minorField];
   if (minor != null && (minor is! int || minor < 0)) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       key,
       cause:
           'the format mark has a minor that is not a whole number of 0 or more',
@@ -105,7 +105,7 @@ int _lowestMinor(Map<String, Object?> raw, String field, String key) {
   final value = raw[field];
   if (value == null) return 0;
   if (value is! int || value < 0) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       key,
       cause:
           'the format mark has a $field that is not a whole number of 0 or more',

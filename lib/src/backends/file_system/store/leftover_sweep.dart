@@ -19,6 +19,7 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
@@ -318,8 +319,10 @@ final class LeftoverSweep {
         final removed = _olderRemoved;
         tell(
           () => _context.onNotice?.call(
-            'cellar: removed $removed metadata files that an earlier build '
-            'left with no object beside them',
+            StorageNotice(
+              'cellar: removed $removed metadata files that an earlier build '
+              'left with no object beside them',
+            ),
           ),
         );
       }

@@ -1764,7 +1764,7 @@ final class _FaultVolumes implements VolumeHost {
   }
 
   @override
-  Future<int> size(String key) async => (await _memory.head(key))!.size;
+  Future<int?> size(String key) async => (await _memory.head(key))?.size;
 
   @override
   Future<void> delete(String key) => _memory.delete(key);

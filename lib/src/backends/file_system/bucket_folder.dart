@@ -6,6 +6,7 @@ import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart'
     show openFailureOf;
 import 'package:cellar/src/contract/errors.dart' show StorageError;
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Where the folder of [bucket] lies: its name on the disk, whether a folder
@@ -91,7 +92,7 @@ final class BucketFolders {
   /// spellings of one folder are one place. A folder the system refuses to look
   /// into is left out: telling never fails an open.
   Future<void> tellOfPlaces(
-    void Function(String message) onNotice, {
+    void Function(StorageNotice notice) onNotice, {
     required String opened,
     required String? noBackup,
     required List<String> others,
@@ -103,10 +104,12 @@ final class BucketFolders {
       final there = shown('$noBackup$_encoded');
       tell(
         () => onNotice(
-          'cellar: the bucket "$bucket" is at $here, outside the no-backup '
-          'folder. Where the system cannot leave a single folder out, the '
-          'bucket stays in its backup until that folder is moved to $there '
-          'while nothing has the store open',
+          StorageNotice(
+            'cellar: the bucket "$bucket" is at $here, outside the no-backup '
+            'folder. Where the system cannot leave a single folder out, the '
+            'bucket stays in its backup until that folder is moved to $there '
+            'while nothing has the store open',
+          ),
         ),
       );
     }
@@ -115,9 +118,11 @@ final class BucketFolders {
       if (held == null || !told.add(shown(held))) continue;
       tell(
         () => onNotice(
-          'cellar: the bucket "$bucket" was opened at $here. Another folder of '
-          'that bucket is at ${shown(held)}, and its objects are not in the '
-          'bucket',
+          StorageNotice(
+            'cellar: the bucket "$bucket" was opened at $here. Another folder of '
+            'that bucket is at ${shown(held)}, and its objects are not in the '
+            'bucket',
+          ),
         ),
       );
     }

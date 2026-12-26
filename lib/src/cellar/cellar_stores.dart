@@ -1,13 +1,14 @@
 import 'dart:async';
 
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/persistence_notice.dart';
@@ -27,7 +28,7 @@ final class CellarStores {
   CellarStores({
     required this._buckets,
     required this.trustedNow,
-    required this.onEvictionError,
+    required this.onLifecycleError,
     required this._origin,
     required this._roots,
     required this._assembly,
@@ -44,7 +45,7 @@ final class CellarStores {
   final Future<DateTime?> Function()? trustedNow;
 
   /// Hears what a pass or a save could not do.
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
   final CellarOrigin _origin;
   final StorageRoots? _roots;
   final CellarAssembly _assembly;
@@ -56,7 +57,7 @@ final class CellarStores {
   final Completer<void> _disposeSignal;
 
   /// Hears what the app should know and no operation fails for.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
   final String _defaultBucket;
 
   /// Bucket scopes built by [open]. Null before open and after dispose.
@@ -129,9 +130,9 @@ final class CellarStores {
     final scopes = <String, StorageScope>{};
     final runner = LifecycleRunner(
       trustedNow: trustedNow,
-      onEvictionError: onEvictionError,
-      onEvicted: (bucket, entry, reason) =>
-          announce(KeyChanged(bucket, entry.key)),
+      onLifecycleError: onLifecycleError,
+      onEvicted: (eviction) =>
+          announce(KeyChanged(eviction.bucket, eviction.entry.key)),
     );
 
     try {
@@ -217,11 +218,14 @@ final class CellarStores {
             ),
           );
         }
-        final scope = scopes[item.bucket] = StorageScope(
-          backend,
-          keyPrefix: keyPrefix,
-          purgeableBucket: item.purgeableBucket,
-        );
+        final scope = scopes[item.bucket] = switch (item.purgeableBucket) {
+          null => StorageScope(backend, keyPrefix: keyPrefix),
+          final bucket => StorageScope.purgeable(
+            backend,
+            bucket: bucket,
+            keyPrefix: keyPrefix,
+          ),
+        };
 
         if ((item.config.lifecycle?.enforceOnWrite ?? false) &&
             scope.storedBytes == null) {
@@ -275,12 +279,15 @@ final class CellarStores {
     if (notice == null || trustedNow == null) return;
     for (final MapEntry(key: bucket, value: scope) in _scopes!.entries) {
       if (_buckets[bucket]!.lifecycle?.maxAge == null) continue;
-      if (scope.ageStamps != null) continue;
+      if (scope.backend.capabilities.ageStamps != null) continue;
       tell(
         () => notice(
-          'The maxAge of bucket "$bucket" cannot delete every object: with a '
-          'trustedNow it needs age stamps, and the backend of this bucket '
-          'keeps none (BackendCapabilities.ageStamps).',
+          StorageNotice(
+            'The maxAge of bucket "$bucket" cannot delete every object: with a '
+            'trustedNow it needs age stamps, and the backend of this bucket '
+            'keeps none (BackendCapabilities.ageStamps).',
+            bucket: bucket,
+          ),
         ),
       );
     }
@@ -298,16 +305,18 @@ final class CellarStores {
       for (final entry in _scopes!.entries)
         (
           purgeable: _buckets[entry.key]!.lifecycle?.purgeable ?? false,
-          permission: entry.value.persistence,
+          permission: entry.value.backend.capabilities.persistence,
         ),
     ];
     if (!await lastingStorageIsBestEffort(buckets) || _scopes == null) return;
     tell(
       () => notice(
-        'The system may delete the storage of this cellar without asking, '
-        'to free space: nothing marks it persistent yet. Call '
-        'Cellar.requestPersistence from a user action, at the moment the '
-        'user saves something they would not want to lose.',
+        StorageNotice(
+          'The system may delete the storage of this cellar without asking, '
+          'to free space: nothing marks it persistent yet. Call '
+          'Cellar.requestPersistence from a user action, at the moment the '
+          'user saves something they would not want to lose.',
+        ),
       ),
     );
   }

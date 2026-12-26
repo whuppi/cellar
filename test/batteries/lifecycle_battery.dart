@@ -270,8 +270,9 @@ void _silentCanEvict() {
         final runner = LifecycleRunner(
           clock: clock,
           now: clock.now,
-          onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
-          onEvictionError: (bucket, key, error) => reported.add((key, error)),
+          onEvicted: (eviction) => evicted.add(eviction.entry.key),
+          onLifecycleError: (failure) =>
+              reported.add((failure.key, failure.error)),
         );
         runner.register(
           'b',
@@ -279,9 +280,9 @@ void _silentCanEvict() {
           Lifecycle(
             maxBytes: 15,
             runInterval: const Duration(days: 365),
-            canEvict: (entry) {
-              asked.add(entry.key);
-              return canEvict(entry.key);
+            canEvict: (eviction) {
+              asked.add(eviction.entry.key);
+              return canEvict(eviction.entry.key);
             },
           ),
         );
@@ -416,8 +417,8 @@ void _stuckObjects() {
       final evicted = <String>[];
       final failed = <String?>[];
       final runner = LifecycleRunner(
-        onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
-        onEvictionError: (bucket, key, error) => failed.add(key),
+        onEvicted: (eviction) => evicted.add(eviction.entry.key),
+        onLifecycleError: (failure) => failed.add(failure.key),
       );
       addTearDown(runner.dispose);
       runner.register(
@@ -427,9 +428,11 @@ void _stuckObjects() {
           maxBytes: 15,
           runInterval: const Duration(days: 1),
           canEvict: switch (refusal) {
-            _Refusal.canEvictSaysNo => (entry) => !backend.stuck(entry.key),
+            _Refusal.canEvictSaysNo => (eviction) => !backend.stuck(
+              eviction.entry.key,
+            ),
             _Refusal.canEvictThrows =>
-              (entry) => backend.stuck(entry.key)
+              (eviction) => backend.stuck(eviction.entry.key)
                   ? throw StateError('no answer')
                   : true,
             _ => null,
@@ -564,7 +567,7 @@ void _recordLoad() {
         {'cache': probe},
         defaultBucket: 'cache',
         lifecycles: {'cache': lifecycle()},
-        onEvictionError: (bucket, key, error) => errors.add(error),
+        onLifecycleError: (failure) => errors.add(failure.error),
       );
       await cellar.open();
       return cellar;
@@ -761,8 +764,8 @@ void _walk() {
         probe,
         Lifecycle(
           maxBytes: 15,
-          canEvict: (entry) async {
-            if (entry.key == _key(0) && !asked) {
+          canEvict: (eviction) async {
+            if (eviction.entry.key == _key(0) && !asked) {
               asked = true;
               await probe.memory.write(_key(0), _bytes(10, 9));
             }
@@ -834,8 +837,8 @@ void _walk() {
         probe,
         Lifecycle(
           maxBytes: 15,
-          canEvict: (entry) {
-            asked.add(entry.key);
+          canEvict: (eviction) {
+            asked.add(eviction.entry.key);
             return true;
           },
         ),
@@ -1211,8 +1214,8 @@ class _Rig {
   _Rig(this.probe, Lifecycle lifecycle) {
     runner = LifecycleRunner(
       maxCandidates: 4,
-      onEvictionError: (bucket, key, error) => errors.add(key),
-      onEvicted: (bucket, entry, reason) => announced.add(entry.key),
+      onLifecycleError: (failure) => errors.add(failure.key),
+      onEvicted: (eviction) => announced.add(eviction.entry.key),
     );
     runner.register('cache', StorageScope(probe), lifecycle);
     addTearDown(runner.dispose);
@@ -1295,7 +1298,8 @@ void _bounds() {
         _Probe(),
         Lifecycle(
           maxBytes: 150,
-          canEvict: (entry) async => entry.key.compareTo(_key(4)) >= 0,
+          canEvict: (eviction) async =>
+              eviction.entry.key.compareTo(_key(4)) >= 0,
         ),
       );
       await _plant(rig.probe, 40, 10);
@@ -1341,14 +1345,14 @@ void _steering() {
             'cache': Lifecycle(
               maxBytes: 15,
               runInterval: const Duration(days: 1),
-              canEvict: (entry) {
-                asked.add(entry.key);
+              canEvict: (eviction) {
+                asked.add(eviction.entry.key);
                 return true;
               },
             ),
           },
-          onEvictionError: (bucket, key, error) =>
-              errors.add((bucket, key, error)),
+          onLifecycleError: (failure) =>
+              errors.add((failure.bucket, failure.key, failure.error)),
         );
         addTearDown(cellar.dispose);
         await cellar.open();
@@ -1403,8 +1407,9 @@ void _steering() {
           maxAge: const Duration(days: 7),
           maxBytes: 15,
           runInterval: const Duration(days: 1),
-          onEvicted: (bucket, entry, reason) =>
-              events.add('$bucket ${entry.key} ${entry.storedBytes} $reason'),
+          onEvicted: (eviction) => events.add(
+            '${eviction.bucket} ${eviction.entry.key} ${eviction.entry.storedBytes} ${eviction.reason}',
+          ),
         ),
       );
       for (final key in ['a', 'b', 'c', 'd']) {
@@ -1444,6 +1449,85 @@ void _steering() {
       expect(changed, ['a', 'b', 'c', 'd']);
     });
 
+    test(
+      'canEvict hears the bucket and the reason, as onEvicted does',
+      () async {
+        final asked = <(String, String, EvictionReason)>[];
+        final probe = _Probe();
+        final lifecycle = Lifecycle(
+          maxAge: const Duration(days: 7),
+          maxBytes: 15,
+          runInterval: const Duration(days: 1),
+          canEvict: (eviction) {
+            asked.add((eviction.bucket, eviction.entry.key, eviction.reason));
+            return true;
+          },
+        );
+        final now = DateTime.now().toUtc();
+        await probe.write('old', _bytes(10));
+        probe.memory.setLastModified(
+          'old',
+          now.subtract(const Duration(days: 30)),
+        );
+        // The first run only looks; the second may delete by age.
+        final first = await _open(probe, Lifecycle(maxAge: lifecycle.maxAge));
+        await first.dispose();
+        final cellar = await _open(probe, lifecycle);
+        await cellar.runLifecycle();
+        expect(asked, [('cache', 'old', EvictionReason.maxAge)]);
+
+        asked.clear();
+        await cellar.write('a', _bytes(10));
+        await cellar.write('b', _bytes(10));
+        probe.memory.setLastModified(
+          'a',
+          now.subtract(const Duration(hours: 2)),
+        );
+        await cellar.runLifecycle();
+        expect(asked.first, ('cache', 'a', EvictionReason.maxBytes));
+
+        asked.clear();
+        await cellar.shrinkTo(0);
+        expect(asked, [('cache', 'b', EvictionReason.shrinkTo)]);
+      },
+    );
+
+    test('a failure carries the error and the stack trace of the throw, and '
+        'prints where and what', () async {
+      final failures = <LifecycleFailure>[];
+      final place = StackTrace.fromString('the place of the throw');
+      final probe = _Probe();
+      final cellar = Cellar.withBackends(
+        {'cache': probe},
+        defaultBucket: 'cache',
+        lifecycles: {
+          'cache': Lifecycle(
+            maxBytes: 5,
+            canEvict: (_) =>
+                Error.throwWithStackTrace(StateError('refused'), place),
+          ),
+        },
+        onLifecycleError: failures.add,
+        trustedNow: () async =>
+            Error.throwWithStackTrace(StateError('no time'), place),
+      );
+      await cellar.open();
+      addTearDown(cellar.dispose);
+      await cellar.write('a', _bytes(10));
+      failures.clear();
+      await cellar.runLifecycle();
+      expect(
+        {for (final failure in failures) '$failure'},
+        {
+          'LifecycleFailure(cache): Bad state: no time',
+          'LifecycleFailure(cache/a): Bad state: refused',
+        },
+      );
+      for (final failure in failures) {
+        expect('${failure.stackTrace}', contains('the place of the throw'));
+      }
+    });
+
     test('an onEvicted that throws goes to the zone once, and the pass goes '
         'on', () async {
       final errors = <(String, String?)>[];
@@ -1455,10 +1539,11 @@ void _steering() {
         lifecycles: {
           'cache': Lifecycle(
             maxBytes: 15,
-            onEvicted: (bucket, entry, reason) => throw StateError('no'),
+            onEvicted: (_) => throw StateError('no'),
           ),
         },
-        onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
+        onLifecycleError: (failure) =>
+            errors.add((failure.bucket, failure.key)),
       );
       // Open starts a pass of its own, in the zone that opens the cellar, so
       // the guard covers the open as well as the run.
@@ -1507,11 +1592,11 @@ void _steering() {
           lifecycles: {
             'cache': Lifecycle(
               maxBytes: 15,
-              canEvict: (entry) {
-                asked.add(entry.key);
+              canEvict: (eviction) {
+                asked.add(eviction.entry.key);
                 return true;
               },
-              onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+              onEvicted: (eviction) => evicted.add(eviction.entry.key),
             ),
           },
         );
@@ -1575,7 +1660,10 @@ void _shrinking() {
       final probe = _Probe();
       final cellar = await _open(
         probe,
-        Lifecycle(maxBytes: 1000, canEvict: (entry) => entry.key != _key(1)),
+        Lifecycle(
+          maxBytes: 1000,
+          canEvict: (eviction) => eviction.entry.key != _key(1),
+        ),
       );
       await _fill(cellar, probe, 3, 10);
 
@@ -1683,7 +1771,7 @@ void _stacks() {
           {'cache': stack.value()},
           defaultBucket: 'cache',
           lifecycles: {'cache': const Lifecycle(maxBytes: 1 << 20)},
-          onEvictionError: (bucket, key, error) => errors.add(key),
+          onLifecycleError: (failure) => errors.add(failure.key),
         );
         await cellar.open();
         addTearDown(cellar.dispose);
@@ -1705,7 +1793,7 @@ void _stacks() {
         defaultBucket: 'cache',
         lifecycles: {'cache': const Lifecycle(maxBytes: 1 << 20)},
         encryption: testEncryption(),
-        onEvictionError: (bucket, key, error) => errors.add(key),
+        onLifecycleError: (failure) => errors.add(failure.key),
       );
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -2293,8 +2381,9 @@ void _timer() {
         var evicted = false;
         final runner = LifecycleRunner(
           clock: time.clock(DateTime.utc(2026)),
-          onEvictionError: (bucket, key, error) => errors.add((bucket, key)),
-          onEvicted: (bucket, entry, reason) => evicted = true,
+          onLifecycleError: (failure) =>
+              errors.add((failure.bucket, failure.key)),
+          onEvicted: (_) => evicted = true,
         );
 
         runner.register(
@@ -2324,7 +2413,7 @@ void _timer() {
         var evictions = 0;
         final runner = LifecycleRunner(
           clock: time.clock(DateTime.utc(2026)),
-          onEvicted: (bucket, entry, reason) => evictions++,
+          onEvicted: (_) => evictions++,
         );
 
         runner.register(
@@ -2350,7 +2439,7 @@ void _timer() {
         final runner = LifecycleRunner(
           clock: time.clock(DateTime.utc(2026)),
           timerStep: const Duration(milliseconds: 20),
-          onEvicted: (bucket, entry, reason) => evicted = true,
+          onEvicted: (_) => evicted = true,
         );
 
         runner.register(
@@ -2671,8 +2760,8 @@ final class _EnforceRig {
     scope = StorageScope(store, keyPrefix: keyPrefix);
     runner = LifecycleRunner(
       maxCandidates: maxCandidates,
-      onEvictionError: (bucket, key, error) => errors.add(key),
-      onEvicted: (bucket, entry, reason) => _evictedEntry(entry.key),
+      onLifecycleError: (failure) => errors.add(failure.key),
+      onEvicted: (eviction) => _evictedEntry(eviction.entry.key),
     );
     addTearDown(() async {
       final waiting = store.hold;
@@ -3283,7 +3372,7 @@ void _tie() {
         clock: frozen,
         now: () => frozen.wall,
         stopped: Completer<void>(),
-        onEvictionError: null,
+        onLifecycleError: null,
       );
       final bucket = BucketLedger(
         'cache',
@@ -3302,7 +3391,7 @@ void _tie() {
         clock: frozen,
         now: () => frozen.wall,
         stopped: Completer<void>(),
-        onEvictionError: null,
+        onLifecycleError: null,
       )..heard = (time: frozen.wall, at: Duration.zero, wall: frozen.wall);
       final bucket = BucketLedger(
         'cache',
@@ -3539,7 +3628,7 @@ void _outcomes() {
       final errors = <String?>[];
       final runner = LifecycleRunner(
         clock: frozen,
-        onEvictionError: (bucket, key, error) => errors.add(key),
+        onLifecycleError: (failure) => errors.add(failure.key),
       );
       await mem.write('a', _bytes(10));
       await mem.write('b', _bytes(10));
@@ -3564,7 +3653,7 @@ void _outcomes() {
       final errors = <String>[];
       final runner = LifecycleRunner(
         clock: frozen,
-        onEvictionError: (bucket, key, error) => errors.add(key!),
+        onLifecycleError: (failure) => errors.add(failure.key!),
       );
       for (var i = 0; i < 20; i++) {
         await mem.write(_key(i), _bytes(10));
@@ -3586,7 +3675,7 @@ void _outcomes() {
       final errors = <String>[];
       final runner = LifecycleRunner(
         clock: frozen,
-        onEvictionError: (bucket, key, error) => errors.add(key!),
+        onLifecycleError: (failure) => errors.add(failure.key!),
       );
       for (var i = 0; i < 20; i++) {
         await mem.write(_key(i), _bytes(10));
@@ -3604,7 +3693,7 @@ void _outcomes() {
     });
 
     test(
-      'an onEvictionError that throws, after a failing delete, does not stop '
+      'an onLifecycleError that throws, after a failing delete, does not stop '
       'the pass: the zone hears the error',
       () async {
         final probe = _Probe();
@@ -3613,7 +3702,7 @@ void _outcomes() {
         final heard = <Object>[];
         final runner = LifecycleRunner(
           clock: frozen,
-          onEvictionError: (bucket, key, error) => throw StateError('the hook'),
+          onLifecycleError: (_) => throw StateError('the hook'),
         );
         runner.register(
           'cache',
@@ -3637,8 +3726,8 @@ void _outcomes() {
         _Probe(),
         Lifecycle(
           maxBytes: 150,
-          canEvict: (entry) {
-            if (entry.key == _key(0)) throw StateError('no');
+          canEvict: (eviction) {
+            if (eviction.entry.key == _key(0)) throw StateError('no');
             return true;
           },
         ),
@@ -3795,13 +3884,13 @@ void _enforcingCellar() {
             'cache': Lifecycle(
               maxBytes: 600,
               enforceOnWrite: true,
-              onEvicted: (bucket, entry, reason) {
-                evicted.add(entry.key);
-                reasons.add(reason);
+              onEvicted: (eviction) {
+                evicted.add(eviction.entry.key);
+                reasons.add(eviction.reason);
               },
             ),
           },
-          onEvictionError: (bucket, key, error) => errors.add(key),
+          onLifecycleError: (failure) => errors.add(failure.key),
         );
         await cellar.open();
         addTearDown(cellar.dispose);
@@ -4038,9 +4127,9 @@ void _oversized() {
             maxBytes: limit,
             enforceOnWrite: true,
             runInterval: interval,
-            onEvicted: (bucket, entry, reason) {
-              evicted.add(entry.key);
-              reasons.add(reason);
+            onEvicted: (eviction) {
+              evicted.add(eviction.entry.key);
+              reasons.add(eviction.reason);
             },
           ),
         },
@@ -4071,7 +4160,7 @@ void _oversized() {
         Lifecycle(
           maxBytes: limit,
           enforceOnWrite: true,
-          canEvict: (entry) => entry.key != _key(100),
+          canEvict: (eviction) => eviction.entry.key != _key(100),
           runInterval: interval,
         ),
       )..start();

@@ -48,8 +48,8 @@ void registerFileSystemClockTests() {
           'cache': Lifecycle(
             maxBytes: 25,
             runInterval: const Duration(days: 30),
-            canEvict: (entry) async {
-              if (entry.key == 'a' && !rewritten) {
+            canEvict: (eviction) async {
+              if (eviction.entry.key == 'a' && !rewritten) {
                 rewritten = true;
                 await backend.write('a', _bytes(10, 9));
               }

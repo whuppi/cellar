@@ -150,7 +150,7 @@ final class SeenInfo {
   /// been a sealed one, so its bytes are never taken for plain content.
   static void _refuseDamaged(ObjectInfo info) {
     if (info is! UnboundObjectInfo || !info.damaged) return;
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       info.key,
       cause:
           'the metadata of the object is damaged, and the object may be '

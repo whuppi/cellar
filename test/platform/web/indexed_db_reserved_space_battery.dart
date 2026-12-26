@@ -356,7 +356,7 @@ void runIndexedDbReservedSpaceBattery() {
         );
         await expectLater(
           backend.capabilities.volumes!.delete('odd'),
-          throwsA(isA<CorruptedMetadataError>()),
+          throwsA(isA<CorruptedRecordError>()),
         );
 
         await backend.capabilities.clearer!.clear();
@@ -501,7 +501,7 @@ void runIndexedDbReservedSpaceBattery() {
     }, timeout: t(30));
 
     test('a format row that is a map with no v, or is not a map, throws '
-        'CorruptedMetadataError when the store opens', () async {
+        'CorruptedRecordError when the store opens', () async {
       for (final row in <Object>[
         {'born': 2},
         'not a map',
@@ -519,7 +519,7 @@ void runIndexedDbReservedSpaceBattery() {
         try {
           await expectLater(
             backend.exists('k'),
-            throwsA(isA<CorruptedMetadataError>()),
+            throwsA(isA<CorruptedRecordError>()),
           );
         } finally {
           await backend.dispose();

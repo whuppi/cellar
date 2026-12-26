@@ -224,7 +224,7 @@ final class VolumeRegistry {
       final name = (dartKeys[i]! as JSString).toDart.substring(prefix.length);
       try {
         found.add(_parseTombstone(name, dartValues[i]!));
-      } on CorruptedMetadataError {
+      } on CorruptedRecordError {
         // A row of a form this build cannot read stays where it is: the sweep
         // goes on past it, and a clear removes it with the rest.
       }
@@ -293,7 +293,7 @@ final class VolumeRegistry {
       final text = (word as JSString).toDart;
       if (text == _opfsForm) return VolumeForm.directory;
     }
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       key,
       cause: 'Volume registry record has an unknown form',
     );

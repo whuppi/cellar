@@ -1379,7 +1379,7 @@ void runEncryptedBattery() {
         await inner.write(encryptedStateKey, damaged);
         final enc = over(inner);
         final refused = throwsA(
-          isA<CorruptedMetadataError>().having(
+          isA<CorruptedRecordError>().having(
             (e) => e.key,
             'key',
             encryptedStateKey,

@@ -114,10 +114,13 @@ void registerRecordOfBodyTests() {
   }
 
   Future<({Cellar cellar, HeaderReads reads, List<String> notices})> opened(
-    StorageBackend Function(void Function(String) onNotice) make,
+    StorageBackend Function(void Function(StorageNotice notice) onNotice) make,
   ) async {
     final notices = <String>[];
-    final reads = HeaderReads(make(notices.add), _encryptor.headerSize);
+    final reads = HeaderReads(
+      make((notice) => notices.add(notice.message)),
+      _encryptor.headerSize,
+    );
     final layer = _over(reads);
     final cellar = Cellar.withBackends({'main': layer}, defaultBucket: 'main');
     await cellar.open();
@@ -562,17 +565,17 @@ void registerRecordOfBodyTests() {
             'main': Lifecycle(
               maxBytes: maxBytes,
               canEvict: asks
-                  ? (entry) {
-                      asked[entry.key] = (
-                        entry.info!.encrypted,
-                        entry.info!.size,
+                  ? (eviction) {
+                      asked[eviction.entry.key] = (
+                        eviction.entry.info!.encrypted,
+                        eviction.entry.info!.size,
                       );
                       return evict;
                     }
                   : null,
-              onEvicted: (_, entry, _) => evicted[entry.key] = (
-                entry.info!.encrypted,
-                entry.info!.size,
+              onEvicted: (eviction) => evicted[eviction.entry.key] = (
+                eviction.entry.info!.encrypted,
+                eviction.entry.info!.size,
               ),
             ),
           },
@@ -617,7 +620,7 @@ void registerRecordOfBodyTests() {
         lifecycles: {
           'main': Lifecycle(
             maxBytes: 1,
-            onEvicted: (_, entry, _) => evicted.add(entry.key),
+            onEvicted: (eviction) => evicted.add(eviction.entry.key),
           ),
         },
       );

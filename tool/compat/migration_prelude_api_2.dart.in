@@ -15,7 +15,7 @@ ObjectEncryptor get myEncryptor => throw UnimplementedError();
 EncryptionKeyResolver get myResolver => throw UnimplementedError();
 CipherSuite get mySuite => throw UnimplementedError();
 Uint8List get wrappingKeyBytes => Uint8List(32);
-void myNotice(String message) {}
+void myNotice(StorageNotice notice) {}
 String get key => 'photos/a';
 int get limit => 1024;
 DateTime get modified => DateTime.now();

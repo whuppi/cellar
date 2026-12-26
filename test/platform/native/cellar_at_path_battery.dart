@@ -125,7 +125,7 @@ void registerCellarAtPathTests() {
         final quiet = cellarAtPath(
           tempDir.path,
           name: 'notices',
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await quiet.open();
         await quiet.write('a', Uint8List.fromList([1, 2, 3]));

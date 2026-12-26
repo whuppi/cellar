@@ -36,7 +36,7 @@ final class IndexedDbVolumes implements VolumeHost {
   Future<List<String>> keys(String prefix) => _backend._volumeKeys(prefix);
 
   @override
-  Future<int> size(String key) => _backend._volumeSize(key);
+  Future<int?> size(String key) => _backend._volumeSize(key);
 
   @override
   Future<void> delete(String key) => _backend.delete(key);
@@ -253,7 +253,7 @@ final class VolumeHostStore {
       () => VolumeOpfs.at(VolumeOpfs.pathOf(_raw.databaseName, sourceName)),
     );
     if (source == null) {
-      throw CorruptedMetadataError(
+      throw CorruptedRecordError(
         key,
         cause: 'the folder of this volume is missing; its record names it',
       );
@@ -370,11 +370,11 @@ final class VolumeHostStore {
     return _raw.volumeKeys(prefix);
   }
 
-  Future<int> _volumeSize(String key) async {
+  Future<int?> _volumeSize(String key) async {
     checkNotDisposed();
     validateKey(key);
     final record = await _raw.volumeName(key);
-    if (record == null) return 0;
+    if (record == null) return null;
     if (record.form == VolumeForm.directory) {
       return readTyped(key, () async {
         final folder = await VolumeOpfs.at(

@@ -54,7 +54,7 @@ void runChunkGuardBattery() {
           final up = ChunkedBackendUpgrade(
             oldStore: old,
             current: current,
-            onNotice: (message) => throw StateError(message),
+            onNotice: (notice) => throw StateError(notice.message),
           );
           await chunkedBackendUpgradeDrained(up);
           expect(await up.read('k'), [1, 2, 3, 4]);

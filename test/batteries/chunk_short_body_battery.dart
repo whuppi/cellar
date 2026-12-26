@@ -81,7 +81,7 @@ void registerChunkShortBodyBattery() {
             final upgrade = ChunkedBackendUpgrade(
               oldStore: old,
               current: current,
-              onNotice: notices.add,
+              onNotice: (notice) => notices.add(notice.message),
             );
             addTearDown(upgrade.dispose);
             await chunkedBackendUpgradeDrained(upgrade);

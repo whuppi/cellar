@@ -114,7 +114,10 @@ void _registerRepairStates() {
       'another tab opens the broken database',
     );
     final notices = <String>[];
-    final b = IndexedDbBackend(databaseName: name, onNotice: notices.add);
+    final b = IndexedDbBackend(
+      databaseName: name,
+      onNotice: (notice) => notices.add(notice.message),
+    );
     addTearDown(b.dispose);
     final read = b.exists('k');
     await givenTime(

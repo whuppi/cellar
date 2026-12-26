@@ -85,7 +85,7 @@ void registerFileSystemOwnFoldersTests() {
               final backend = fileSystemBackendWithSeams(
                 _root,
                 os: disk,
-                onNotice: notices.add,
+                onNotice: (notice) => notices.add(notice.message),
               );
               await backend.write('a/b', _bytes('object'));
               clock = clock.add(_day * 3);
@@ -240,8 +240,8 @@ void _registerOddThings() {
               ),
             },
             defaultBucket: 'main',
-            onEvictionError: (_, _, error) =>
-                expect(error, isA<StorageError>(), reason: 'a pass'),
+            onLifecycleError: (failure) =>
+                expect(failure.error, isA<StorageError>(), reason: 'a pass'),
           );
           Future<void> call(String what, Future<Object?> Function() act) async {
             try {
@@ -259,7 +259,7 @@ void _registerOddThings() {
           await call('write', () => cellar.write('a/b', Uint8List(3)));
           await call('a second write', () => cellar.write('c', Uint8List(3)));
           await call('create', () => cellar.volumes.create('k'));
-          await call('list', () => cellar.volumes.list());
+          await call('list', () => cellar.volumes.listKeys(''));
           await call('delete', () => cellar.volumes.delete('k'));
           await call('runLifecycle', cellar.runLifecycle);
           await call('deletePrefix', () => cellar.deletePrefix('a/'));

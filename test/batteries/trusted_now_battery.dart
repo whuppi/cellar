@@ -48,8 +48,9 @@ Future<List<String>> _run(
     clock: clock,
     now: () => clock.wall,
     trustedNow: trustedNow,
-    onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
-    onEvictionError: (bucket, key, error) => errors?.add((bucket, key, error)),
+    onEvicted: (eviction) => evicted.add(eviction.entry.key),
+    onLifecycleError: (failure) =>
+        errors?.add((failure.bucket, failure.key, failure.error)),
   );
   runner.register('b', StorageScope(store), lifecycle);
   await runner.loadStates();
@@ -213,9 +214,9 @@ void runTrustedNowBattery() {
         clock: clock,
         now: () => clock.wall,
         trustedNow: source,
-        onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
-        onEvictionError: (bucket, key, error) =>
-            errors.add((bucket, key, error)),
+        onEvicted: (eviction) => evicted.add(eviction.entry.key),
+        onLifecycleError: (failure) =>
+            errors.add((failure.bucket, failure.key, failure.error)),
       );
       runner.register('b', scope, lifecycle);
       addTearDown(runner.dispose);
@@ -263,7 +264,7 @@ void runTrustedNowBattery() {
       );
     }, timeout: t(10));
 
-    test('law 6: the source throws: onEvictionError hears it once for the pass with a null key, the pass completes, and maxBytes still evicts', () async {
+    test('law 6: the source throws: onLifecycleError hears it once for the pass with a null key, the pass completes, and maxBytes still evicts', () async {
       final store = InMemoryBackend();
       final scope = StorageScope(store);
       final clock = _DeviceClock(DateTime.utc(2026, 12, 16));
@@ -273,9 +274,9 @@ void runTrustedNowBattery() {
         clock: clock,
         now: () => clock.wall,
         trustedNow: () async => throw StateError('the source is down'),
-        onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
-        onEvictionError: (bucket, key, error) =>
-            errors.add((bucket, key, error)),
+        onEvicted: (eviction) => evicted.add(eviction.entry.key),
+        onLifecycleError: (failure) =>
+            errors.add((failure.bucket, failure.key, failure.error)),
       );
       addTearDown(runner.dispose);
       runner.register(
@@ -353,9 +354,9 @@ void runTrustedNowBattery() {
         clock: clock,
         now: () => clock.wall,
         trustedNow: () => pending.future,
-        onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
-        onEvictionError: (bucket, key, error) =>
-            errors.add((bucket, key, error)),
+        onEvicted: (eviction) => evicted.add(eviction.entry.key),
+        onLifecycleError: (failure) =>
+            errors.add((failure.bucket, failure.key, failure.error)),
       );
       addTearDown(runner.dispose);
       runner.register(
@@ -365,7 +366,7 @@ void runTrustedNowBattery() {
           maxBytes: 25,
           maxAge: maxAge,
           runInterval: const Duration(days: 1),
-          canEvict: (entry) => entry.key != 'old',
+          canEvict: (eviction) => eviction.entry.key != 'old',
         ),
       );
       await _put(scope, store, 'old', today.subtract(const Duration(days: 30)));
@@ -597,7 +598,7 @@ void runTrustedNowBattery() {
           clock: clock,
           now: () => clock.wall,
           trustedNow: trustedNow,
-          onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+          onEvicted: (eviction) => evicted.add(eviction.entry.key),
         );
         const pattern = Lifecycle(
           maxBytes: 25,

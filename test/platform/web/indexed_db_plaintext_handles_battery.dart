@@ -88,17 +88,20 @@ Future<List<String>> _handleFiles(String databaseName) async {
 
 /// One instance of the layer: its own backends over the given database names.
 final class _Layer {
-  _Layer(String name, {Clock? clock, void Function(String message)? onNotice})
-    : plainName = '$name-plain',
-      inner = web_backend.indexedDbBackendWithSeams(
-        databaseName: name,
-        clock: clock,
-      ),
-      plain = web_backend.indexedDbBackendWithSeams(
-        databaseName: '$name-plain',
-        clock: clock,
-        onNotice: onNotice,
-      );
+  _Layer(
+    String name, {
+    Clock? clock,
+    void Function(StorageNotice notice)? onNotice,
+  }) : plainName = '$name-plain',
+       inner = web_backend.indexedDbBackendWithSeams(
+         databaseName: name,
+         clock: clock,
+       ),
+       plain = web_backend.indexedDbBackendWithSeams(
+         databaseName: '$name-plain',
+         clock: clock,
+         onNotice: onNotice,
+       );
 
   /// The database name of the plaintext store.
   final String plainName;
@@ -187,7 +190,10 @@ void runIndexedDbPlaintextHandlesBattery() {
         () async {
           final name = _name('law2');
           final notices = <String>[];
-          final a = _Layer(name, onNotice: notices.add);
+          final a = _Layer(
+            name,
+            onNotice: (notice) => notices.add(notice.message),
+          );
           addTearDown(a.inner.dispose);
           addTearDown(a.plain.dispose);
           await a.layer.write('k', _text('plain bytes'));
@@ -471,7 +477,10 @@ void runIndexedDbPlaintextHandlesBattery() {
           'plaintext store holds no file', () async {
         final name = _name('law5');
         final notices = <String>[];
-        final a = _Layer(name, onNotice: notices.add);
+        final a = _Layer(
+          name,
+          onNotice: (notice) => notices.add(notice.message),
+        );
         addTearDown(a.inner.dispose);
         addTearDown(a.plain.dispose);
         await a.layer.write('k', _text('plain bytes'));

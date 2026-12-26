@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show gateRefusal, mayRead, mayWrite;
 import 'package:cellar/src/format/record_check.dart';
@@ -117,7 +118,7 @@ final class IdbConnection with DisposeGuard {
   final Clock clock;
 
   /// Hears what the app should know and no operation fails for.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
 
   /// The longest a call waits for a store an older build holds, counted from
   /// the moment the hold was proven, or null for no limit.
@@ -229,13 +230,15 @@ final class IdbConnection with DisposeGuard {
       notice: Zone.current.bindCallback(
         () => tell(
           () => onNotice?.call(
-            _repairing
-                ? 'another tab of this application holds the store '
-                      '"$databaseName" open, so its repair waits; this open '
-                      'continues when that tab closes or reloads.'
-                : 'another tab of this application runs an older build and '
-                      'holds the store "$databaseName"; this open continues '
-                      'when that tab closes or reloads.',
+            StorageNotice(
+              _repairing
+                  ? 'another tab of this application holds the store '
+                        '"$databaseName" open, so its repair waits; this open '
+                        'continues when that tab closes or reloads.'
+                  : 'another tab of this application runs an older build and '
+                        'holds the store "$databaseName"; this open continues '
+                        'when that tab closes or reloads.',
+            ),
           ),
         ),
       ),
@@ -632,7 +635,7 @@ final class IdbConnection with DisposeGuard {
 
   /// Reads the format mark and refuses a store newer than this build. A
   /// missing mark reads as version 1, as on the file system; a present row
-  /// that cannot be read throws CorruptedMetadataError.
+  /// that cannot be read throws CorruptedRecordError.
   Future<void> _readMark(web.IDBDatabase db) async {
     await debugBeforeFormatMark?.call();
     final tx = transactionOn(db, indexedDbReservedStore.toJS, 'readonly');
@@ -652,10 +655,7 @@ final class IdbConnection with DisposeGuard {
     }
     const key = '$indexedDbReservedStore/$indexedDbFormatKey';
     if (!raw.isA<JSObject>()) {
-      throw const CorruptedMetadataError(
-        key,
-        cause: 'the row is not an object',
-      );
+      throw const CorruptedRecordError(key, cause: 'the row is not an object');
     }
     final mark = readIndexedDbFormatMark((raw as JSObject).dartify(), key: key);
     born = mark.born;

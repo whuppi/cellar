@@ -1,6 +1,7 @@
 # The members of every public interface an application implements: the name, a
 # tab, and the member as declared. A change of a line is a major version (the
-# guard beside this file says what to do instead).
+# guard beside this file says what to do instead). Written by
+# `make interface-members`.
 
 AgeStamper	Future<void> stamp(String key, {required DateTime agedFrom, required String ifMatch});
 CipherSuite	FutureOr<SuiteKey> importKey(Uint8List keyBytes);
@@ -70,7 +71,7 @@ SuiteKey	void dispose();
 VolumeHost	Future<List<String>> keys(String prefix);
 VolumeHost	Future<Set<VolumeForm>> forms();
 VolumeHost	Future<Volume> create(String key, {VolumeForm? form});
-VolumeHost	Future<int> size(String key);
+VolumeHost	Future<int?> size(String key);
 VolumeHost	Future<void> copyTo(String key, VolumeHost dest, String destKey);
 VolumeHost	Future<void> delete(String key);
 VolumeHost	Future<void> moveTo(String key, VolumeHost dest, String destKey);

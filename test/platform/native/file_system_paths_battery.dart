@@ -198,7 +198,7 @@ void registerFileSystemPathsTests() {
         final backend = fileSystemBackendWithSeams(
           base,
           os: disk,
-          onNotice: notes.add,
+          onNotice: (notice) => notes.add(notice.message),
         );
         try {
           await backend.write('k', Uint8List.fromList([1]));

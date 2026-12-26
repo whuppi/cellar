@@ -7,12 +7,9 @@ import 'package:cellar/src/cellar/scope_metadata.dart';
 import 'package:cellar/src/cellar/scope_stored_bytes.dart';
 import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/volumes.dart';
-import 'package:cellar/src/contract/capabilities/age_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
-import 'package:cellar/src/contract/capabilities/other_writers.dart';
-import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/capabilities/stored_entries.dart';
 import 'package:cellar/src/contract/errors.dart';
@@ -90,11 +87,16 @@ final class StorageScope {
   /// [keyPrefix] is an optional tenant prefix prepended to every key.
   /// Use it to isolate data contexts (per-user, per-profile, per-device).
   /// Pass null for no prefixing (keys used as-is).
-  ///
-  /// [purgeableBucket] is the name of the bucket this scope is, when that
-  /// bucket lies under `StorageRoots.purgeable`; such a bucket takes no
-  /// volume (see [Volumes.create]).
-  StorageScope(this._backend, {this.keyPrefix, this.purgeableBucket});
+  StorageScope(this._backend, {this.keyPrefix}) : purgeableBucket = null;
+
+  /// The scope of [bucket], which lies under `StorageRoots.purgeable`. Such a
+  /// bucket takes no volume (see [Volumes.create]).
+  @internal
+  StorageScope.purgeable(
+    this._backend, {
+    required String bucket,
+    this.keyPrefix,
+  }) : purgeableBucket = bucket;
 
   late final ScopeMetadata _metadataChanges = ScopeMetadata(
     forCaller: _forCaller,
@@ -148,7 +150,8 @@ final class StorageScope {
   }
 
   /// The bucket's name when it lies under `StorageRoots.purgeable`; such a
-  /// bucket takes no volume.
+  /// bucket takes no volume. Null for every other scope.
+  @internal
   final String? purgeableBucket;
 
   /// The underlying backend (for advanced or raw operations that need
@@ -164,34 +167,14 @@ final class StorageScope {
   /// backend's prefix is a parent of the scope's own, and is dropped when it
   /// touches none of the scope's keys. The change of the hidden record (see
   /// [stateKey]) is always dropped.
-  StoredBytesReporter? get storedBytes {
+  late final StoredBytesReporter? storedBytes = _scopedStoredBytes();
+
+  StoredBytesReporter? _scopedStoredBytes() {
     final inner = _backend.capabilities.storedBytes;
     if (inner == null) return null;
     final p = keyPrefix;
     return ScopedStoredBytes(inner, p == null ? '' : '$p/');
   }
-
-  /// What the backend knows of other instances that change its store, or null
-  /// when it cannot tell. With a [keyPrefix] it speaks of the whole store: a
-  /// commit under another prefix is a false alarm, which costs a walk.
-  OtherWriters? get otherWriters => _backend.capabilities.otherWriters;
-
-  /// What checks one object's stored bytes against its checksum, or null when
-  /// the backend keeps none.
-  ObjectVerifier? get verifier => _backend.capabilities.verifier;
-
-  /// What writes the time an object of this scope ages from, or null when its
-  /// backend keeps no stamps: the objects then have no `ObjectInfo.agedFrom`
-  /// and an age rule counts them from `ObjectInfo.lastModified`.
-  AgeStamper? get ageStamps => _backend.capabilities.ageStamps;
-
-  /// What hands out a stored object as a platform-local handle, or null when
-  /// the backend has no file or URL to point at.
-  ObjectMaterializer? get materializer => _backend.capabilities.materializer;
-
-  /// What reads and requests the persistence of the backend's storage, or
-  /// null when the backend cannot tell where its bytes live.
-  PersistencePermission? get persistence => _backend.capabilities.persistence;
 
   /// Reads the stored bytes of the scoped key once and compares them with the
   /// checksum kept with the object. Throws [CapabilityMissingError] for
@@ -200,7 +183,7 @@ final class StorageScope {
   /// whatever its modification time is.
   Future<VerifyOutcome> verify(String key) {
     validateKey(key);
-    final verifier = this.verifier;
+    final verifier = _backend.capabilities.verifier;
     if (verifier == null) {
       throw CapabilityMissingError(
         key: key,
@@ -808,7 +791,7 @@ final class StorageScope {
     bool privateCopy = false,
   }) {
     validateKey(key);
-    final materializer = this.materializer;
+    final materializer = _backend.capabilities.materializer;
     if (materializer == null) {
       throw CapabilityMissingError(
         key: key,

@@ -101,8 +101,8 @@ void runNewerPartRecordBattery() {
       final reported = <String?>[];
       final evicted = <String>[];
       final runner = LifecycleRunner(
-        onEvictionError: (bucket, key, error) => reported.add(key),
-        onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+        onLifecycleError: (failure) => reported.add(failure.key),
+        onEvicted: (eviction) => evicted.add(eviction.entry.key),
       );
       addTearDown(runner.dispose);
       runner.register(
@@ -516,11 +516,11 @@ void runDamagedRecordBattery(String label, DamageableStore Function() create) {
             final runner = LifecycleRunner(
               // Two candidates a walk, so the pass walks more than once.
               maxCandidates: 2,
-              onEvictionError: (bucket, key, error) {
-                expect(error, isA<CorruptedObjectError>());
-                reported.add(key);
+              onLifecycleError: (failure) {
+                expect(failure.error, isA<CorruptedObjectError>());
+                reported.add(failure.key);
               },
-              onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+              onEvicted: (eviction) => evicted.add(eviction.entry.key),
             );
             addTearDown(runner.dispose);
             for (final key in ['a', 'b', 'c', 'd', 'e', 'f']) {
@@ -535,8 +535,8 @@ void runDamagedRecordBattery(String label, DamageableStore Function() create) {
                 maxAge: const Duration(days: 7),
                 runInterval: const Duration(days: 1),
                 canEvict: asks
-                    ? (entry) {
-                        asked.add(entry.key);
+                    ? (eviction) {
+                        asked.add(eviction.entry.key);
                         return true;
                       }
                     : null,

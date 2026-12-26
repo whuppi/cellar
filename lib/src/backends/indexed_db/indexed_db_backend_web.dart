@@ -22,6 +22,7 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/store_access.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
@@ -71,7 +72,7 @@ final class IndexedDbBackend
     Durability durability = Durability.relaxed,
     bool checksum = false,
     bool verifyReads = false,
-    void Function(String message)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
     Duration? heldStoreWait = const Duration(seconds: 10),
   }) => IndexedDbBackend._seamed(
     databaseName: databaseName,
@@ -89,7 +90,7 @@ final class IndexedDbBackend
     required Durability durability,
     required bool checksum,
     required bool verifyReads,
-    void Function(String message)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
     required Clock clock,
     Duration? heldStoreWait,
   }) : _raw = IndexedDbStore(
@@ -115,12 +116,14 @@ final class IndexedDbBackend
     if (globalLockManager() == null) {
       tell(
         () => onNotice?.call(
-          'Web Locks are not available here (a page that is not a secure '
-          'context, or an old browser): other tabs and workers on the '
-          'database "$databaseName" are not coordinated with this one, and '
-          'storage that a tab left behind is not freed here when it closed in '
-          'the middle of a write, or while it still read an object that it '
-          'removed.',
+          StorageNotice(
+            'Web Locks are not available here (a page that is not a secure '
+            'context, or an old browser): other tabs and workers on the '
+            'database "$databaseName" are not coordinated with this one, and '
+            'storage that a tab left behind is not freed here when it closed in '
+            'the middle of a write, or while it still read an object that it '
+            'removed.',
+          ),
         ),
       );
     }
@@ -199,7 +202,7 @@ final class IndexedDbBackend
     for (final key in keys) {
       try {
         await _volumes.delete(key);
-      } on CorruptedMetadataError {
+      } on CorruptedRecordError {
         // A volume of a form this build cannot read stays for the clear below.
       }
     }
@@ -421,7 +424,7 @@ IndexedDbBackend indexedDbBackendWithSeams({
   Durability durability = Durability.relaxed,
   bool checksum = false,
   bool verifyReads = false,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
   Clock? clock,
   Duration? heldStoreWait = const Duration(seconds: 10),
 }) => IndexedDbBackend._seamed(

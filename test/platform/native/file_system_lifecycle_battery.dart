@@ -42,8 +42,9 @@ void registerFileSystemLifecycleTests() {
         {'cache': backend},
         defaultBucket: 'cache',
         lifecycles: {'cache': lifecycle},
-        onEvictionError: (bucket, key, error) =>
-            evictionErrors.add('$bucket/$key: $error'),
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.open();
       return (cellar, backend);
@@ -130,9 +131,9 @@ void registerFileSystemLifecycleTests() {
         Lifecycle(
           maxBytes: 20,
           runInterval: interval,
-          canEvict: (entry) {
-            asked.add(entry.key);
-            return entry.key != _key(0);
+          canEvict: (eviction) {
+            asked.add(eviction.entry.key);
+            return eviction.entry.key != _key(0);
           },
         ),
       );

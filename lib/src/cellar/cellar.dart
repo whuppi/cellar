@@ -6,12 +6,13 @@ import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/bucket_transfers.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/cellar_stores.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
@@ -100,17 +101,61 @@ final class Cellar {
   /// `roots.persistent` (or `roots.purgeable` for buckets with
   /// `lifecycle.purgeable: true`), and in a browser it is one database named
   /// `${name}__${bucket}`.
+  ///
+  /// `onLifecycleError` hears each thing the lifecycle of a bucket could not
+  /// do: an object that could not be deleted, a pass, a sweep or a saved record
+  /// that failed, a [Lifecycle.canEvict] or a `trustedNow` that threw. Null =
+  /// silent; what failed is tried again by a later pass. A throw from this
+  /// callback goes once to the zone's uncaught-error handler and fails nothing.
+  ///
+  /// `onNotice` hears, once for each bucket, that the store cannot coordinate
+  /// with other instances on it: it has no file locks, or its page has no lock
+  /// manager. Two instances on such a store can then delete what the other is
+  /// reading or filling, and a total the lifecycle runner keeps is not exact.
+  /// It also hears, once for each open, that the system may delete the store
+  /// without asking (see [requestPersistence]). A telling callback: its answer
+  /// is not used, and a throw goes once to the zone's uncaught-error handler
+  /// and fails nothing.
+  ///
+  /// `trustedNow` answers the current time from a source the application trusts
+  /// more than the device's clock, or null when it has none right now; null
+  /// here leaves age deletions to the device's clock. With one, every age
+  /// deletion — `maxAge` and the retention of a volume copy in flight —
+  /// believes that source and never the device's clock. When the source cannot
+  /// answer, objects go on ageing from its last answer plus the time that has
+  /// passed since then. Before the first answer of a run, the last answer that
+  /// an earlier run saved counts, and with none saved nothing is deleted by
+  /// age. An object written before the first answer of a run starts to age at
+  /// the first look that hears an answer. A size limit holds in every case. The
+  /// dates of your objects, the timers and the order of size eviction stay as
+  /// they are.
+  ///
+  /// It protects against a clock that is wrong at a write and at a look: an
+  /// object written while the clock was wrong ages from the trusted time, and
+  /// keeps the date it was given for display. A stamp written while the cellar
+  /// had no `trustedNow` is believed as it is. Cellar never contacts a time
+  /// service itself.
+  ///
+  /// For example, the time your own server sends with each answer. On Android,
+  /// the system's network time or Google's TrustedTime are others. An answer
+  /// later than 3 seconds counts as none.
+  ///
+  /// `heldStoreWait` is how long an open waits on a store that an older build
+  /// holds before it gives up with a `StoreHeldError`; null for no limit.
+  /// Another instance can hold a store closed, and the bound applies only then;
+  /// a store that no other instance can hold never waits. The caller's own
+  /// backends of [Cellar.withBackends] take their own bound.
   Cellar({
     required this.name,
     Map<String, BucketConfig>? buckets,
     String defaultBucket = defaultBucketName,
     this.keyPrefix,
     this._encryption,
-    this.onEvictionError,
-    this.onNotice,
-    this.trustedNow,
+    this._onLifecycleError,
+    this._onNotice,
+    this._trustedNow,
     this._roots,
-    this.heldStoreWait = const Duration(seconds: 10),
+    this._heldStoreWait = const Duration(seconds: 10),
   }) : _buckets = CellarAssembly.resolveBuckets(buckets, defaultBucket),
        _defaultBucket = defaultBucket,
        _origin = CellarOrigin.platform,
@@ -140,7 +185,7 @@ final class Cellar {
   /// object twice. Both are seen through a `ForwardingBackend`; a wrapper of
   /// your own that is none hides them.
   ///
-  /// [onNotice] is the cellar's own notice callback, as in the standard
+  /// `onNotice` is the cellar's own notice callback, as in the standard
   /// constructor. A held store is waited for by the `heldStoreWait` of the
   /// caller's own backend, such as `IndexedDbBackend(heldStoreWait:)`. A
   /// notice a backend sends goes to the backend's own `onNotice`, given when
@@ -158,9 +203,9 @@ final class Cellar {
     CellarEncryption? encryption,
     Map<String, Lifecycle>? lifecycles,
     Map<String, EncryptionMode>? encryptionModes,
-    this.onEvictionError,
-    this.onNotice,
-    this.trustedNow,
+    this._onLifecycleError,
+    this._onNotice,
+    this._trustedNow,
   }) : name = null,
        _encryption = encryption,
        _buckets = CellarAssembly.bucketConfigsFor(
@@ -176,12 +221,12 @@ final class Cellar {
          encrypts: encryption != null,
        ),
        _roots = null,
-       heldStoreWait = null;
+       _heldStoreWait = null;
 
   late final CellarStores _stores = CellarStores(
     buckets: _buckets,
-    trustedNow: trustedNow,
-    onEvictionError: onEvictionError,
+    trustedNow: _trustedNow,
+    onLifecycleError: _onLifecycleError,
     origin: _origin,
     roots: _roots,
     assembly: _assembly,
@@ -189,7 +234,7 @@ final class Cellar {
     encryption: _encryption,
     keyPrefix: keyPrefix,
     disposeSignal: _disposeSignal,
-    onNotice: onNotice,
+    onNotice: _onNotice,
     defaultBucket: _defaultBucket,
   );
 
@@ -197,8 +242,8 @@ final class Cellar {
     origin: _origin,
     name: name,
     roots: _roots,
-    onNotice: onNotice,
-    heldStoreWait: heldStoreWait,
+    onNotice: _onNotice,
+    heldStoreWait: _heldStoreWait,
     providedBackends: _providedBackends,
   );
   late final StoreAccessWatch _accessWatch = StoreAccessWatch(
@@ -230,42 +275,13 @@ final class Cellar {
   /// Encryption config, or null for plaintext.
   final CellarEncryption? _encryption;
 
-  /// Observer for lifecycle-eviction failures. Null = silent (failed
-  /// victims still retry on the next tick). See [EvictionErrorCallback].
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? _onLifecycleError;
+  final void Function(StorageNotice notice)? _onNotice;
+  final Future<DateTime?> Function()? _trustedNow;
 
-  /// Hears, once for each bucket, that the store cannot coordinate with other
-  /// instances on it: it has no file locks, or its page has no lock manager.
-  /// Two instances on such a store can then delete what the other is reading
-  /// or filling, and a total the lifecycle runner keeps is not exact. It also
-  /// hears, once for each open, that the system may delete the store without
-  /// asking (see [requestPersistence]). A telling callback: its answer is not
-  /// used, and a throw goes once to the zone's uncaught-error handler and fails
-  /// nothing.
-  final void Function(String message)? onNotice;
-
-  /// The current time from a source the application trusts more than the
-  /// device's clock, or null when it has none right now; null here leaves age
-  /// deletions to the device's clock. With one, every age deletion — `maxAge`
-  /// and the retention of a volume copy in flight — believes that source and
-  /// never the device's clock. When the source cannot answer, objects go on
-  /// ageing from its last answer plus the time that has passed since then.
-  /// Before the first answer of a run, the last answer that an earlier run
-  /// saved counts, and with none saved nothing is deleted by age. An object
-  /// written before the first answer of a run starts to age at the first look
-  /// that hears an answer. A size limit holds in every case. The dates of your
-  /// objects, the timers and the order of size eviction stay as they are.
-  ///
-  /// It protects against a clock that is wrong at a write and at a look: an
-  /// object written while the clock was wrong ages from the trusted time, and
-  /// keeps the date it was given for display. A stamp written while the cellar
-  /// had no `trustedNow` is believed as it is. Cellar never contacts a time
-  /// service itself.
-  ///
-  /// For example, the time your own server sends with each answer. On Android,
-  /// the system's network time or Google's TrustedTime are others. An answer
-  /// later than 3 seconds counts as none.
-  final Future<DateTime?> Function()? trustedNow;
+  /// Null for no limit, and for [Cellar.withBackends], whose backends have a
+  /// bound of their own.
+  final Duration? _heldStoreWait;
 
   /// Internal variant — which origin this cellar was constructed with.
   final CellarOrigin _origin;
@@ -278,13 +294,6 @@ final class Cellar {
   /// apps get them resolved by `package:cellar_flutter`'s `openCellar`;
   /// servers and CLIs pass their configured directories.
   final StorageRoots? _roots;
-
-  /// How long an open waits on a store that an older build holds before it
-  /// gives up with a `StoreHeldError`; null for no limit. Another instance can
-  /// hold a store closed, and the bound applies only then; a store that no
-  /// other instance can hold never waits. The caller's own
-  /// backends of [Cellar.withBackends] take their own bound.
-  final Duration? heldStoreWait;
 
   /// Completes in the first synchronous step of [dispose]: every wait of an
   /// [open] that runs ends there, and the open takes back what it built.
@@ -560,7 +569,7 @@ final class Cellar {
   /// not a digest of the content and says nothing of who wrote the bytes.
   Future<VerifyOutcome> verify(String key, {String? bucket}) async {
     final scope = _stores.scopeFor(bucket);
-    if (scope.verifier == null) {
+    if (scope.backend.capabilities.verifier == null) {
       throw CapabilityMissingError(
         key: key,
         capability: 'verifier',
@@ -817,7 +826,7 @@ final class Cellar {
   /// destination and the source as they were.
   ///
   /// A move keeps the object's age, as `ObjectInfo.agedFrom` says. With a
-  /// [trustedNow], an object with no age stamp has no age yet: after the move it
+  /// `trustedNow`, an object with no age stamp has no age yet: after the move it
   /// ages from the first trusted time it is given, at the move or at a later
   /// pass, and never from the date it was written.
   ///
@@ -1073,7 +1082,7 @@ final class Cellar {
   /// The answer is more than [bytes] when what is left may not be evicted
   /// (see `Lifecycle.canEvict`). Age rules do not apply, and each evicted
   /// object reaches `Lifecycle.onEvicted` with `EvictionReason.shrinkTo`. With a
-  /// [trustedNow] the pass still asks it first, and waits up to 3 seconds for
+  /// `trustedNow` the pass still asks it first, and waits up to 3 seconds for
   /// its answer.
   /// The bucket's lifecycle can have no rules at all.
   ///
@@ -1104,7 +1113,7 @@ final class Cellar {
   /// the bucket with one walk that evicts nothing, after any pass that runs
   /// now. A bucket whose backend reports nothing is counted again on every
   /// call. The bucket can have no [Lifecycle]. A count is a pass: with a
-  /// [trustedNow] it asks that first, and waits up to 3 seconds for its answer.
+  /// `trustedNow` it asks that first, and waits up to 3 seconds for its answer.
   ///
   /// With a [prefix] (a raw string prefix, the empty one included), it is the
   /// stored bytes of the objects whose key starts with it, as the caller wrote
@@ -1143,7 +1152,7 @@ final class Cellar {
   /// [ArgumentError] when [bucket] is unknown.
   Future<StoragePersistence> persistence({String? bucket}) {
     final scope = _stores.scopeFor(bucket);
-    final permission = scope.persistence;
+    final permission = scope.backend.capabilities.persistence;
     if (permission == null) return Future.value(StoragePersistence.unknown);
     return permission.state();
   }
@@ -1165,7 +1174,7 @@ final class Cellar {
   /// [ArgumentError] when [bucket] is unknown.
   Future<StoragePersistence> requestPersistence({String? bucket}) {
     final scope = _stores.scopeFor(bucket);
-    final permission = scope.persistence;
+    final permission = scope.backend.capabilities.persistence;
     if (permission == null) return Future.value(StoragePersistence.unknown);
     return permission.request();
   }

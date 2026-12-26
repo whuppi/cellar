@@ -19,12 +19,12 @@ Future<T> ask<T>(
   FutureOr<T> Function() call, {
   required Duration bound,
   required T safe,
-  required void Function(Object error) report,
+  required void Function(Object error, StackTrace stack) report,
 }) async {
   try {
     return await Future<T>.sync(call).timeout(bound);
-  } catch (error) {
-    report(error);
+  } catch (error, stack) {
+    report(error, stack);
     return safe;
   }
 }

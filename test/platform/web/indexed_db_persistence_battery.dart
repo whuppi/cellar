@@ -57,7 +57,7 @@ void runIndexedDbPersistenceBattery() {
         final notices = <String>[];
         final cellar = Cellar(
           name: 'cellar_persistence_${_databases++}',
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await cellar.open();
         addTearDown(cellar.dispose);
@@ -81,7 +81,7 @@ void runIndexedDbPersistenceBattery() {
         final cellar = Cellar(
           name: name,
           buckets: const {'default': BucketConfig(excludeFromBackup: true)},
-          onNotice: (message) => throw StateError(message),
+          onNotice: (notice) => throw StateError(notice.message),
         );
         await cellar.open();
         await cellar.write('k', Uint8List.fromList([1, 2, 3]));
