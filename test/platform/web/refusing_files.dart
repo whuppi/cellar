@@ -44,11 +44,13 @@ final class RefusingFiles {
               .toJS,
         );
     for (final MapEntry(key: type, value: methods) in _methods.entries) {
-      final proto = globalContext
-          .getProperty<JSObject>(type.toJS)
-          .getProperty<JSObject>('prototype'.toJS);
+      // A browser that writes no files lacks some of them.
+      final of = globalContext.getProperty<JSObject?>(type.toJS);
+      if (of == null) continue;
+      final proto = of.getProperty<JSObject>('prototype'.toJS);
       for (final method in methods) {
-        final original = proto.getProperty<JSFunction>(method.toJS);
+        final original = proto.getProperty<JSFunction?>(method.toJS);
+        if (original == null) continue;
         _originals.add((proto, method, original));
         proto.setProperty(
           method.toJS,
