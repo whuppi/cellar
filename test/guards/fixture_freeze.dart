@@ -5,6 +5,8 @@ library;
 
 import 'dart:io';
 
+import 'pack_manifest.dart';
+
 /// Whether a release tag exists.
 enum TagState {
   /// It does: its fixtures are frozen.
@@ -51,20 +53,29 @@ TagState tagStateOf(
 /// The problems of the fixtures under [root] that are [deleted] or [changed]
 /// since the merge base, each a path `[root]/<tag>/…`.
 ///
-/// Nothing is ever deleted. A change is allowed only in the folder of a tag that
-/// [tagStateOf] finds absent, and only when the manifest there names the `lib/`
-/// of HEAD ([treeInManifest], [headTree]): the stores were written again, not
-/// edited. Each folder is judged by its own tag.
+/// Nothing is ever deleted. A manifest may gain rows, whether its tag exists or
+/// not: [manifestGrowth] says why the change of the one it is asked about is more
+/// than that, or null. Any other change is allowed only in the folder of a tag
+/// that [tagStateOf] finds absent, and only when the manifest there names the
+/// `lib/` of HEAD ([treeInManifest], [headTree]): the stores were written again,
+/// not edited. Each folder is judged by its own tag.
 List<String> appendOnlyProblems({
   required String root,
   required List<String> deleted,
   required List<String> changed,
   required TagState Function(String tag) tagStateOf,
+  required String? Function(String path) manifestGrowth,
   required String? Function(String tag) treeInManifest,
   required String headTree,
 }) {
   final byTag = <String, List<String>>{};
+  final more = <String, String>{};
   for (final path in changed) {
+    if (path.endsWith('/$manifestName')) {
+      final problem = manifestGrowth(path);
+      if (problem == null) continue;
+      more[path] = ' ($problem)';
+    }
     final tag = path.substring(root.length + 1).split('/').first;
     byTag.putIfAbsent(tag, () => []).add(path);
   }
@@ -90,6 +101,6 @@ List<String> appendOnlyProblems({
     for (final path in deleted) '$path is deleted',
     for (final MapEntry(key: tag, value: paths) in byTag.entries)
       if (refusal(tag) case final why?)
-        for (final path in paths) '$path changed, and $why',
+        for (final path in paths) '$path changed${more[path] ?? ''}, and $why',
   ];
 }

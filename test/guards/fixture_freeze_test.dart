@@ -2,12 +2,14 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
 import '../harness/timeouts.dart';
 import 'fixture_freeze.dart';
+import 'pack_manifest.dart';
 
 /// The rule that freezes a committed fixture from its tag on, and the way the
 /// guard learns that a tag exists, over real clones.
@@ -18,11 +20,13 @@ void main() {
       List<String> changed = const [],
       Map<String, TagState> tags = const {},
       Map<String, String> trees = const {},
+      Map<String, String?> growth = const {},
     }) => appendOnlyProblems(
       root: 'fixtures',
       deleted: deleted,
       changed: changed,
       tagStateOf: (tag) => tags[tag]!,
+      manifestGrowth: (path) => growth[path],
       treeInManifest: (tag) => trees[tag],
       headTree: 'head',
     );
@@ -106,6 +110,121 @@ void main() {
           trees: {'v3.0.0': 'head'},
         ),
         ['$soon is deleted'],
+      );
+    });
+  });
+
+  group('the manifest of a tag that exists', () {
+    const path = 'fixtures/v2.0.0/MANIFEST.json';
+    final before = manifestText(
+      tag: 'v2.0.0',
+      commit: 'c' * 40,
+      dartSdk: '3.14.0',
+      host: 'macos-arm64',
+      libTree: 't' * 40,
+      hashes: const {'plain/a.gz': '11', 'sealed/a.gz': '22'},
+    );
+    const packs = {
+      'encrypted/a.gz': '00',
+      'plain/a.gz': '11',
+      'sealed/a.gz': '22',
+      'webPlain/a.gz': '33',
+    };
+    final grown = withNewRows(before, packs);
+
+    List<String> guard(String after) => appendOnlyProblems(
+      root: 'fixtures',
+      deleted: const [],
+      changed: const [path],
+      tagStateOf: (_) => TagState.exists,
+      manifestGrowth: (_) => manifestGrowthProblem(before, after),
+      treeInManifest: (_) => 'head',
+      headTree: 'head',
+    );
+    List<String> rows(String text, Map<String, String> hashes) =>
+        manifestProblems(
+          tag: 'v2.0.0',
+          manifest: jsonDecode(text),
+          hashes: hashes,
+        );
+
+    test('may gain rows, before, between and after the old ones', () {
+      expect(guard(grown), isEmpty);
+      expect(rows(grown, packs), isEmpty);
+      final manifest = jsonDecode(grown) as Map<String, Object?>;
+      expect((manifest['packs']! as Map).keys, packs.keys);
+      expect(guard(before), isEmpty);
+      expect(withNewRows(grown, packs), grown, reason: 'nothing is missing');
+    });
+
+    final refused = {
+      'a changed hash in an old row': grown.replaceAll('"22"', '"23"'),
+      'a removed row': withNewRows(
+        before.replaceAll('    "plain/a.gz": "11",\n', ''),
+        const {'sealed/a.gz': '22', 'webPlain/a.gz': '33'},
+      ),
+      'two old rows in another order': grown
+          .replaceAll('"plain/a.gz": "11"', '"x"')
+          .replaceAll('"sealed/a.gz": "22"', '"plain/a.gz": "11"')
+          .replaceAll('"x"', '"sealed/a.gz": "22"'),
+      'a changed field outside the rows': grown.replaceAll('3.14.0', '3.14.1'),
+      'another tree': grown.replaceAll('t' * 40, 'u' * 40),
+      'an added field': grown.replaceFirst('{\n', '{\n  "note": "x",\n'),
+      'a removed field': grown.replaceAll('  "host": "macos-arm64",\n', ''),
+      'an old row written twice, the second as it was': grown.replaceAll(
+        '    "plain/a.gz": "11"',
+        '    "plain/a.gz": "99",\n    "plain/a.gz": "11"',
+      ),
+      'other spacing': grown.replaceAll(': ', ':'),
+      'text that is no JSON': '{',
+    };
+    for (final MapEntry(key: what, value: after) in refused.entries) {
+      test('is refused with $what', () {
+        expect(after, isNot(grown), reason: 'the sample changes something');
+        expect(guard(after), [
+          allOf(startsWith('$path changed ('), endsWith('and v2.0.0 exists')),
+        ]);
+      });
+    }
+
+    test('is refused with a new row that has no pack, or another hash than its '
+        'pack', () {
+      expect(rows(grown, {...packs}..remove('webPlain/a.gz')), [
+        contains('webPlain/a.gz has a row in MANIFEST.json but no file'),
+      ]);
+      expect(rows(grown, {...packs, 'webPlain/a.gz': '34'}), [
+        contains('webPlain/a.gz is 34, the manifest says 33'),
+      ]);
+    });
+
+    test('is refused when a new pack has no row', () {
+      expect(rows(before, packs), hasLength(2));
+      expect(rows(before, packs), everyElement(contains('with no row')));
+    });
+
+    test('is not completed over a pack that changed', () {
+      expect(
+        () => withNewRows(before, {...packs, 'sealed/a.gz': '23'}),
+        throwsStateError,
+      );
+      expect(
+        () => withNewRows(before, {...packs}..remove('sealed/a.gz')),
+        throwsStateError,
+      );
+    });
+
+    test('that gained rows frees no other file of its folder', () {
+      expect(
+        appendOnlyProblems(
+          root: 'fixtures',
+          deleted: const [],
+          changed: const [path, 'fixtures/v2.0.0/plain/a.gz'],
+          tagStateOf: (_) => TagState.exists,
+          manifestGrowth: (_) => null,
+          treeInManifest: (_) => 'head',
+          headTree: 'head',
+        ),
+        ['fixtures/v2.0.0/plain/a.gz changed, and v2.0.0 exists'],
       );
     });
   });

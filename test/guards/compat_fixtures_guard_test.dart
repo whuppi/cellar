@@ -18,7 +18,8 @@ import 'spec_freeze_guard_test.dart' show releasedVersions;
 /// - append-only: a file the merge base with origin/dev holds is byte-identical
 ///   at HEAD and never deleted, so a missed case adds a seed and never rewrites a
 ///   store a release wrote. A folder whose tag does not exist yet may be written
-///   again, by the code the tag will have (`fixture_freeze.dart`);
+///   again, by the code the tag will have, and a manifest may always gain the
+///   rows of new packs (`fixture_freeze.dart`);
 /// - size: each pack is at most 512 KiB and the whole folder at most 8 MiB;
 /// - coverage: each tag the format table names has a pack and a record for every
 ///   stack and every seed the battery knows.
@@ -114,6 +115,10 @@ void main() {
       deleted: deleted,
       changed: changed,
       tagStateOf: (tag) => tagStateOf(tag, released: released),
+      manifestGrowth: (path) => manifestGrowthProblem(
+        utf8.decode(_gitBytes(base, path)!),
+        utf8.decode(_gitBytes('HEAD', path)!),
+      ),
       treeInManifest: _treeInManifest,
       headTree: libTreeAt('HEAD')!,
     );
