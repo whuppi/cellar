@@ -4340,7 +4340,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `unattended-failures.yml` | Daily at 09:00 UTC; manual dispatch | Thin caller: one issue labelled `ci-unattended-failure` while the newest scheduled `Checks` or `Cross-version` run is red |
 | `cross-version.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; Mondays at 03:00 UTC; manual dispatch | Local: runs the released 1.0.0 against this tree on Linux, macOS and Windows |
 | `auto-close.yml` | Daily at 09:00 UTC; an issue labeled or commented; manual dispatch | Thin caller |
-| `labels.yml` | A push to `dev` that touches `.github/labels.extra.json` or the workflow itself (a new `whuppi/ci` pin changes it); manual dispatch | Thin caller: syncs `whuppi/ci`'s label tables plus the repository's own extra label file, when it has one |
+| `labels.yml` | A push to `dev` that touches the repository's own extra label file or the workflow itself (a new `whuppi/ci` pin changes it); manual dispatch | Thin caller: syncs `whuppi/ci`'s label tables plus the repository's own extra label file, when it has one |
 
 A thin caller holds triggers, permissions and inputs; the jobs are in
 `whuppi/ci`. The privileged triggers (`pull_request_target`,
