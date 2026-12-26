@@ -1,4 +1,13 @@
 import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:meta/meta.dart';
+
+/// A materializer that makes its handles as files in the folder of its own
+/// store. A layer that hands it plaintext puts a decrypted file there, so the
+/// cellar tells the application. One of an application's own is not asked: only
+/// the application knows where its files go.
+@internal
+abstract interface class StoreFolderMaterializer
+    implements ObjectMaterializer {}
 
 /// Hands out a stored object as a platform-local handle, offered as
 /// `BackendCapabilities.materializer`.

@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 
 import '../../harness/test_encryption.dart';
 import '../../harness/file_of.dart';
+import '../../harness/in_memory_backend.dart';
 import '../../harness/step_log.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
@@ -104,6 +105,80 @@ void registerCellarAtPathTests() {
           ),
         ),
       );
+    });
+  });
+
+  group('decrypted files in the folder of a bucket', () {
+    late VolatileFileSystem disk;
+    final notices = <StorageNotice>[];
+    setUp(() {
+      disk = VolatileFileSystem();
+      notices.clear();
+    });
+
+    StorageBackend files(String root) =>
+        fileSystemBackendWithSeams(root, os: disk);
+
+    test('are told once at the open, for the encrypted bucket '
+        'alone', () async {
+      final secret = files('/secret');
+      final plain = files('/plain');
+      final memory = InMemoryBackend();
+      final cellar = Cellar.withBackends(
+        {'secret': secret, 'plain': plain, 'memory': memory},
+        defaultBucket: 'secret',
+        encryption: _encryption(),
+        encryptionModes: const {'plain': EncryptionMode.none},
+        onNotice: notices.add,
+      );
+      addTearDown(() async {
+        await cellar.dispose();
+        for (final backend in [secret, plain, memory]) {
+          await backend.dispose();
+        }
+      });
+      await cellar.open();
+      expect(notices.map((n) => n.bucket), ['secret']);
+      expect(
+        notices.single.message,
+        allOf(contains('materialize'), contains('plaintextStore')),
+      );
+
+      // What it says is so.
+      await cellar.write('a', _secret);
+      final handle = await cellar.materialize('a') as MaterializedFile;
+      expect(handle.path, startsWith('/secret/'));
+      await handle.dispose();
+      await cellar.open();
+      expect(notices, hasLength(1));
+    });
+
+    test('are not there with a store for them, and nothing is told', () async {
+      final secret = files('/secret');
+      final cache = files('/cache');
+      final layer = EncryptedBackend(
+        inner: secret,
+        bucket: 'secret',
+        encryption: _encryption(),
+        plaintextStore: cache,
+      );
+      final cellar = Cellar.withBackends(
+        {'secret': layer},
+        defaultBucket: 'secret',
+        onNotice: notices.add,
+      );
+      addTearDown(() async {
+        await cellar.dispose();
+        for (final backend in [layer, secret, cache]) {
+          await backend.dispose();
+        }
+      });
+      await cellar.open();
+      expect(notices, isEmpty);
+      await cellar.write('a', _secret);
+      final handle = await cellar.materialize('a') as MaterializedFile;
+      expect(handle.path, startsWith('/cache/'));
+      await handle.dispose();
     });
   });
 

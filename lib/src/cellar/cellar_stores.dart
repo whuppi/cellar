@@ -15,6 +15,7 @@ import 'package:cellar/src/cellar/persistence_notice.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/cellar/store_access_watch.dart';
+import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
@@ -133,6 +134,7 @@ final class CellarStores {
     final rawBackends = <String, StorageBackend>{};
     final plaintextBackends = <StorageBackend>[];
     final layers = <StorageBackend>[];
+    final plaintextInStore = <String>[];
     final scopes = <String, StorageScope>{};
     final runner = LifecycleRunner(
       trustedNow: trustedNow,
@@ -180,7 +182,11 @@ final class CellarStores {
             _assembly.buildPlaintextBackend(bucketName),
             onLate: _onLateBackend,
           );
-          if (plaintext != null) plaintextBackends.add(plaintext);
+          if (plaintext != null) {
+            plaintextBackends.add(plaintext);
+          } else if (raw.capabilities.materializer is StoreFolderMaterializer) {
+            plaintextInStore.add(bucketName);
+          }
           backend = EncryptedBackend(
             inner: backend,
             bucket: bucketName,
@@ -268,6 +274,7 @@ final class CellarStores {
     this.runner = runner;
     _opened = true;
     _noticeUndatedAge();
+    _noticePlaintextInStore(plaintextInStore);
     // The permission may be of a backend of the caller's own. An answer is told
     // before the open returns; one that takes longer than the wait, or that a
     // dispose overtakes, is left to come and holds neither.
@@ -298,6 +305,29 @@ final class CellarStores {
             'The maxAge of bucket "$bucket" cannot delete every object: with a '
             'trustedNow it needs age stamps, and the backend of this bucket '
             'keeps none (BackendCapabilities.ageStamps).',
+            bucket: bucket,
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Tells [onNotice], once for each of [buckets], that `materialize` puts the
+  /// decrypted files of an encrypted bucket into the folder of its store: a
+  /// backup or a program that takes the folder takes them too.
+  void _noticePlaintextInStore(List<String> buckets) {
+    final notice = onNotice;
+    if (notice == null) return;
+    for (final bucket in buckets) {
+      tell(
+        () => notice(
+          StorageNotice(
+            'Cellar.materialize of the encrypted bucket "$bucket" writes the '
+            'decrypted file into the folder of the bucket itself, since the '
+            'cellar has no other store for it. The file is there until its '
+            'handle is disposed, and after a crash until the next open. To '
+            'keep it out of the bucket, build the bucket as an '
+            'EncryptedBackend with a plaintextStore.',
             bucket: bucket,
           ),
         ),

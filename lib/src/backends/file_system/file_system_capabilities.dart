@@ -94,7 +94,7 @@ final class FileSystemVerifier implements ObjectVerifier {
 }
 
 /// The materializer a `FileSystemBackend` offers as `capabilities.materializer`.
-final class FileSystemMaterializer implements ObjectMaterializer {
+final class FileSystemMaterializer implements StoreFolderMaterializer {
   /// Made by the backend, over the parts of the store it calls.
   FileSystemMaterializer({required this._handles});
 
