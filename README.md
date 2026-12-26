@@ -47,7 +47,7 @@ cellar is not a database, not a store for small settings and not a file picker. 
 ---
 
 <details>
-<summary><b>🗝️ what is in this cellar?</b></summary>
+<summary><b>👀 Peek inside</b></summary>
 
 - [Install](#install)
 - [Quick start](#quick-start)
@@ -67,12 +67,12 @@ cellar is not a database, not a store for small settings and not a file picker. 
   - [Give other code a file path or a URL](#give-other-code-a-file-path-or-a-url)
   - [Give a database engine a place](#give-a-database-engine-a-place)
   - [Choose the folder of each bucket](#choose-the-folder-of-each-bucket)
-  - [Store somewhere else](#store-somewhere-else)
-- [What you can rely on](#what-you-can-rely-on)
 - [On the web](#on-the-web)
 - [When something fails](#when-something-fails)
+- [What you can rely on](#what-you-can-rely-on)
 - [Where it runs](#where-it-runs)
 - [Not in the box](#not-in-the-box)
+- [Store somewhere else](#store-somewhere-else)
 - [Docs](#docs)
 
 </details>
@@ -129,8 +129,10 @@ await cellar.dispose();
 
 Call `open()` before any other call. A call before `open()` or after `dispose()` throws `StateError`. Await your own calls before `dispose()`: in a browser, `dispose()` does not wait for them.
 
+In your own tests, use `memoryCellar()` from `package:cellar/testing.dart`: a cellar that keeps everything in memory. Give it the same `buckets`, `defaultBucket`, `keyPrefix` and `encryption` as your app.
+
 <details>
-<summary><b>🔦 what happens at <code>open()</code> and <code>dispose()</code>?</b></summary>
+<summary><b>🧩 what happens at <code>open()</code> and <code>dispose()</code>?</b></summary>
 
 <br>
 
@@ -167,7 +169,7 @@ A second `open()` returns at once. You cannot open a cellar again after `dispose
 - Do not build a file path from a key. The file on disk can have another name.
 
 <details>
-<summary><b>🏷️ every rule for a key, and the error for each</b></summary>
+<summary><b>🧰 every rule for a key, and the error for each</b></summary>
 
 <br>
 
@@ -467,7 +469,7 @@ final buckets = {
 - A bucket with `Lifecycle.scratch()` is cleared at every `open()`, also when another tab or process uses it.
 
 <details>
-<summary><b>🏷️ every setting of <code>Lifecycle</code></b></summary>
+<summary><b>🧰 every setting of <code>Lifecycle</code></b></summary>
 
 <br>
 
@@ -575,7 +577,7 @@ final entry = await cellar.read('diary/today');
 
 The format of an encrypted object is cellar's own, and [the seal format](docs/ARCHITECTURE.md#the-seal-format) describes every byte of it. No professional cryptographer has reviewed this format.
 
-`cellar_ciphers` has a lowest Dart version of its own, and in a browser it needs a page from `https` or `localhost`. [Its page](https://pub.dev/packages/cellar_ciphers) has both. To use another cipher, implement `SealCipher`.
+`cellar_ciphers` has a lowest Dart version of its own, and in a browser it needs a page from `https` or `localhost`. [Its page](https://pub.dev/packages/cellar_ciphers) has both.
 
 #### Stream an encrypted object
 
@@ -793,67 +795,6 @@ for (final backend in backends.values) {
 
 You close what you built. cellar closes what it built.
 
-### Store somewhere else
-
-You can store objects in a place that cellar does not know, such as a cloud store or a database. Write one class that implements `StorageBackend`, and give it to `Cellar.withBackends`. cellar gives you the tests that its own backends pass:
-
-```dart
-import 'package:cellar/testing.dart';
-
-Future<void> main() async {
-  final report = await StorageBackendConformance(
-    create: (_) => MyBackend(),
-  ).run();
-  if (!report.passed) throw StateError(report.toString());
-}
-```
-
-`create` receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
-
-Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/). They have every argument and every test suite.
-
-For your own tests you need no backend. `memoryCellar()` from `package:cellar/testing.dart` gives you a cellar that keeps everything in memory. Give it the same `buckets`, `defaultBucket`, `keyPrefix` and `encryption` as your app, and it follows them.
-
----
-
-## What you can rely on
-
-| If this happens | You get |
-|:---|:---|
-| Your app crashes during a write | The old object or the new one, complete. You never get half an object. |
-| The stream of a `writeStream` fails | The old object, unchanged. |
-| The power fails | Every object is complete. The last writes before the failure can be lost. |
-| Two writes reach one key at the same time | One of them, complete: the one that commits last. |
-| Two isolates, processes or tabs use one store | cellar coordinates them with locks. |
-| A key is replaced or deleted while you read it | Your read gives you one complete version or an error, never a mix of two versions. |
-| You install a newer version of cellar | Every key, every byte and every metadata entry is as you wrote it. |
-| An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
-| Somebody reads or changes your stored files, and has no wrapping key | In a `required` bucket they cannot read an object, or make a read return bytes that you did not write under that name. [The limits](#what-encryption-does-not-protect). |
-
-- To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
-- On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
-- cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
-- An upgrade from an older major version has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them.
-- The row about an older build is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
-
-### What a newer version can change
-
-Inside one major version, a newer version of cellar can add things. Write your code so that it still works then:
-
-| A newer version can add | So in your code |
-|:---|:---|
-| error types under `StorageError` | catch `StorageError` itself after the types that you name |
-| values to an enum, and subtypes where the documentation of the type says so | let a `switch` take a value that it does not name |
-| notices, and other words in a notice or in an error message | never read the text of a notice or of an error |
-| methods, optional parameters and capabilities | nothing changes: a new ability reaches you only when you ask for it |
-| checks to the test kit | a class of yours that passed can fail until it keeps the new promise |
-
-A newer version never does these:
-
-- It does not delete or rename anything public. A name that will go is marked as deprecated first, and stays until the next major version.
-- It does not add a member to an interface that you implement, or a parameter to a function that you pass.
-- It does not lose a store. A store that an older version wrote opens in every newer version, inside one major version.
-
 ---
 
 ## On the web
@@ -950,11 +891,39 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `IncompatibleStoreError` | A newer cellar wrote this store, and this one cannot use it or can only read it. Nothing was changed. |
 | `LifecycleStopTimeoutError` | `dispose()` waited for a lifecycle check, and the check did not stop. |
 
-- `StorageError` is not sealed. A `switch` over it needs a `default` case.
+- `StorageError` is not sealed, and a newer version of cellar can add an error type under it. A `switch` over it needs a `default` case.
+- Never read the text of an error or of a notice in your code. A newer version can change the words.
 - A key that breaks a key rule is a `StorageError`, because keys often come from data. A metadata name that cellar does not accept, and a bucket that does not exist, are an `ArgumentError`.
 - One `CapabilityMissingError` depends on your data: a copy or a move of an encrypted object into a bucket without encryption. Catch it there.
 - A `copyPrefix`, `movePrefix` or `moveBucket` can meet that error after it carried other objects.
 - When another writer changed the source during a `copy` or a `move`, the older version can be at the destination.
+
+---
+
+## What you can rely on
+
+| If this happens | You get |
+|:---|:---|
+| Your app crashes during a write | The old object or the new one, complete. You never get half an object. |
+| The stream of a `writeStream` fails | The old object, unchanged. |
+| The power fails | Every object is complete. The last writes before the failure can be lost. |
+| Two writes reach one key at the same time | One of them, complete: the one that commits last. |
+| Two isolates, processes or tabs use one store | cellar coordinates them with locks. |
+| A key is replaced or deleted while you read it | Your read gives you one complete version or an error, never a mix of two versions. |
+| You install a newer version of cellar | Every key, every byte and every metadata entry is as you wrote it. |
+| An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
+| Somebody reads or changes your stored files, and has no wrapping key | In a `required` bucket they cannot read an object, or make a read return bytes that you did not write under that name. [The limits](#what-encryption-does-not-protect). |
+
+- To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
+- On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
+- cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
+
+From one version of cellar to the next:
+
+- An upgrade from an older major version has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them.
+- The row about an older build is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
+- Inside one major version, nothing public is deleted or renamed. A name that will go is marked as deprecated first, and stays until the next major version.
+- Inside one major version, no interface that you implement gets a new member, and no function that you pass gets a new parameter.
 
 ---
 
@@ -1014,6 +983,29 @@ cellar keeps the jar closed: it stores bytes under names, and never reads what i
 <!-- needs:end later -->
 
 Do you need something else? [Open an issue](https://github.com/whuppi/cellar/issues).
+
+---
+
+## Store somewhere else
+
+You can store objects in a place that cellar does not know, such as a cloud store or a database. Write one class that implements `StorageBackend`, and give it to `Cellar.withBackends`. cellar gives you the tests that its own backends pass:
+
+```dart
+import 'package:cellar/testing.dart';
+
+Future<void> main() async {
+  final report = await StorageBackendConformance(
+    create: (_) => MyBackend(),
+  ).run();
+  if (!report.passed) throw StateError(report.toString());
+}
+```
+
+`create` receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
+
+- Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/). They have every argument and every test suite.
+- A newer version of cellar can add checks to these tests. So a class of yours that passed can fail until it keeps the new promise.
+- To use a cipher of your own, implement `SealCipher`. Its tests are `SealCipherConformance`.
 
 ---
 
