@@ -20,7 +20,7 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 - **Crashes or hangs from corrupted stored data** — these are bugs, not vulnerabilities. Report them as [regular issues](https://github.com/whuppi/cellar/issues).
 
-- **The strength of your crypto** — the cipher, the wrapping keys and the place where they are kept are the caller's. A weak `SealCipher` or `ObjectEncryptor` implementation is not a cellar vulnerability.
+- **The strength of your crypto** — the cipher, the wrapping keys and the place where they are kept are the caller's. A weak `SealCipher` or `ObjectEncryptor` implementation is not a cellar vulnerability. Report a fault in the cipher of `cellar_ciphers` to [that package](https://github.com/whuppi/cellar_ciphers), privately in the same way.
 
 - **Availability and unencrypted data, against a person with the stored files** — whoever can change the files of a store can delete objects and make reads fail, and can read and change everything that is not encrypted. cellar stores app-private data where the caller points it, and the system guards that place.
 
