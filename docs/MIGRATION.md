@@ -73,10 +73,10 @@ Each section covers one release that broke something, newest first; a release th
 
 ## From 1.0.0 to 2.0.0
 
-2.0.0 renames the vocabulary to the object store's own words, changes two methods that a custom `ObjectEncryptor` implements and what it makes of an empty object, and changes what a failed read or write throws. Your stored data stays readable, except an object whose key names one of cellar's own files ([Keys](#keys)). On the filesystem the first open renames the files whose names hold a capital letter or are special to a system ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. These ideas changed shape:
+2.0.0 renames the vocabulary to the object store's own words, makes the format of an encrypted object cellar's own, and changes what a failed read or write throws. Your stored data stays readable, except an object whose key names one of cellar's own files ([Keys](#keys)). On the filesystem the first open renames the files whose names hold a capital letter or are special to a system ([Files on disk](#files-on-disk)); on web the first open upgrades the database in place and moves the old objects to the new layout in the background. These ideas changed shape:
 
 1. [Buckets](#buckets): a partition is a bucket, and a stored thing is an object.
-2. [Encryptors](#encryptors): `decryptChunk` takes a required `isFinalChunk`, and `parseHeader` returns an `EncryptionHeader` and throws `InvalidHeaderError`. An empty object is encrypted to a header and one final chunk.
+2. [Encryptors](#encryptors): your app gives cellar a cipher suite and a wrapping key, and your old encryptor only reads what 1.0.0 stored. A bucket of an encrypted cellar refuses plain objects unless you say otherwise.
 3. [Web write errors](#web-write-errors): a failed web write throws `WriteError`, not `StateError`.
 4. [Storage errors](#storage-errors): a failed filesystem operation throws a `StorageError`, not a `FileSystemException`, and a failed web read throws `ReadError`, not `StateError`.
 5. [Metadata](#metadata): an encrypted object's metadata no longer holds cellar's own names, `ObjectInfo.encrypted` replaces them, and a write whose metadata name begins `cellar.` throws.
@@ -91,7 +91,7 @@ Each section covers one release that broke something, newest first; a release th
 
 How to migrate: update the dependency, run `dart analyze`, and fix each error with the entry for its idea below. A name the analyzer cannot find is in [Renamed in 2.0.0](#renamed-in-200) or has an entry of its own.
 
-The snippets assume a `bytes`, a `photoBytes` and a `coverBytes` (each a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar` and a `myEncryptor` of the types in the cellar API, and a `nativeLib` of your own that opens a file by its path. They also assume a `key` (a `String`), a `limit` (an `int`), a `modified` (a `DateTime`), a `myDecrypt` function that decrypts one chunk, a `myResolver` (an `EncryptionKeyResolver`) and a `myNotice` function that takes a message.
+The snippets assume a `bytes`, a `photoBytes` and a `coverBytes` (each a `Uint8List`), a `roots` (a `StorageRoots`), a `cellar`, a `myEncryptor` and a `mySuite` (a `CipherSuite`) of the types in the cellar API, and a `nativeLib` of your own that opens a file by its path. They also assume `wrappingKeyBytes` (a `Uint8List` of 32 random bytes), a `key` (a `String`), a `limit` (an `int`), a `modified` (a `DateTime`), a `myDecrypt` function that decrypts one chunk, a `myResolver` (an `EncryptionKeyResolver`) and a `myNotice` function that takes a message.
 
 ### Buckets
 
@@ -130,7 +130,7 @@ await cellar.write('thumb/abc', bytes, bucket: 'image_cache');
 
 **`Cellar.copyAcrossPartitions`** and `Cellar.moveAcrossPartitions` — Copying to another bucket is `copy` with `toBucket:`, and moving to another bucket is `move` with `toBucket:`: the source bucket is `bucket:`, as on every other data method, and a `toBucket:` that is null or the same bucket is the copy or move inside one bucket. `wipePartition` is `clearBucket`, and `movePartition` is `moveBucket`.
 
-An encrypted object now stays encrypted in the other bucket, or the call fails before a byte is stored. 1.0.0 stored it unencrypted when the destination had no encryption, or had `encryptByDefault: false`. In 2.0.0 the destination encrypts it with its own key. If the destination has no encryption, the call throws `CapabilityMissingError`; if its resolver has no key, `EncryptionKeyMissingError` → to make a copy that is not encrypted, read the object and write it with `encrypt: false`. A bulk call (`copyPrefix`, `movePrefix`, `moveBucket`) stops at the first object that it cannot carry, and the objects before it are done.
+An encrypted object now stays encrypted in the other bucket, or the call fails before a byte is stored. 1.0.0 stored it unencrypted when the destination had no encryption, or had `encryptByDefault: false`. In 2.0.0 the destination encrypts it again. If the destination has no encryption, the call throws `CapabilityMissingError`; if your app gives no key for the new place, `EncryptionKeyMissingError` → to make a copy that is not encrypted, read the object and write it into a bucket that takes plain objects. A bulk call (`copyPrefix`, `movePrefix`, `moveBucket`) stops at the first object that it cannot carry, and the objects before it are done.
 
 Before:
 ```dart before:copyAcrossPartitions
@@ -176,7 +176,140 @@ final fallback = cellar.defaultBucket;
 
 ### Encryptors
 
-**`ObjectEncryptor.decryptChunk`** — The method takes a required named argument, `isFinalChunk`, which says whether the chunk is the file's last. An encryptor whose chunk authentication covers finality (the STREAM construction, as in age and Tink's Streaming AEAD) needs it to verify a chunk at all. An encryptor that ignores it reads whole objects as before, but it does not notice a ciphertext that was cut at a chunk edge, and the interface asks it to refuse one. `EncryptedBackend` now passes the argument, so with an encryptor that checks it, a cut encrypted object fails to decrypt instead of reading as a short one.
+In 1.0.0 your `FileEncryptor` made the format of an encrypted object. In 2.0.0 cellar makes it. Your app gives cellar a cipher, the `CipherSuite`, and a key of 32 bytes, the `WrappingKey`. Your old encryptor and key resolver have one job left: they read the objects that 1.0.0 encrypted.
+
+**`CellarEncryption`** — Pass a suite and a wrapping key, and put your two old classes into `legacy:`. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the suite `aes256Gcm`, the `mySuite` of the samples here. The wrapping key is a new key: 32 random bytes that your app makes one time and keeps in the keystore of the system.
+
+Before:
+```dart before:cellarEncryption
+final cellar = Cellar(
+  name: 'my_app',
+  roots: roots,
+  encryption: CellarEncryption(encryptor: myEncryptor, keyResolver: myResolver),
+);
+```
+After:
+```dart after:cellarEncryption
+final cellar = Cellar(
+  name: 'my_app',
+  roots: roots,
+  encryption: CellarEncryption.withKey(
+    mySuite,
+    wrappingKeyBytes,
+    legacy: LegacyEncryption(encryptor: myEncryptor, keyResolver: myResolver),
+  ),
+);
+```
+
+What then happens to your stored objects:
+
+- **An object that 1.0.0 encrypted is read as before**, by your old encryptor. Without `legacy:` a read of it throws `UnsupportedEncryptionError` with the reason `legacyNotGiven`.
+- **Any change of such an object encrypts it again in the new format:** a write, a copy, a move or a change of its metadata. A read does not change it.
+- **A bucket now refuses plain objects** unless you say otherwise. The next entry is about that.
+
+**`encryptByDefault`** — It is gone from `CellarEncryption`. Each bucket says it itself, in `BucketConfig(encryptionMode:)`: `encryptByDefault: true` is `EncryptionMode.byDefault`, and `false` is `EncryptionMode.onRequest`. The default is new and stricter than both. It is `EncryptionMode.required`: every write is encrypted, `encrypt: false` throws `ArgumentError`, and a read of a plain object throws `PlainObjectError`. The code compiles unchanged if you never passed `encryptByDefault`, so check this: did your app store a plain object in an encrypted cellar, with `encrypt: false`, or before it had `encryption:`? Then set the mode of that bucket.
+
+Before:
+```dart before:encryptByDefault
+final cellar = Cellar(
+  name: 'my_app',
+  roots: roots,
+  encryption: CellarEncryption(
+    encryptor: myEncryptor,
+    keyResolver: myResolver,
+    encryptByDefault: false,
+  ),
+);
+```
+After:
+```dart after:encryptByDefault
+final cellar = Cellar(
+  name: 'my_app',
+  roots: roots,
+  buckets: const {
+    'default': BucketConfig(encryptionMode: EncryptionMode.onRequest),
+  },
+  encryption: CellarEncryption.withKey(
+    mySuite,
+    wrappingKeyBytes,
+    legacy: LegacyEncryption(encryptor: myEncryptor, keyResolver: myResolver),
+  ),
+);
+```
+
+`Cellar.withBackends` takes the modes as `encryptionModes:`, a map from the name of a bucket to its mode. A bucket that is not in it is `required`, and a name that is no bucket throws `ArgumentError`.
+
+**Move everything to the new format.** While a cellar has `legacy:`, a person who can change your stored files can put an object of the old format under any key, and the read gives back what your old encryptor accepts. So the promise of a `required` bucket holds only after `legacy:` is gone. This loop encrypts every old object again, and every plain one. Run it while the bucket is `byDefault`:
+
+```dart after:sealEverything
+await for (final object in cellar.walk('', withInfo: true)) {
+  final info = object.info;
+  if (info == null) continue; // damaged: head(object.key) says how
+  if (info.encrypted) {
+    // Any change encrypts an old object again. This one changes nothing else.
+    await cellar.replaceMetadata(
+      info.key,
+      contentType: info.contentType,
+      metadata: info.metadata,
+      ifMatch: info.etag,
+    );
+  } else {
+    await cellar.writeStream(
+      info.key,
+      cellar.readStream(info.key),
+      contentType: info.contentType,
+      metadata: info.metadata,
+      ifMatch: info.etag,
+    );
+  }
+}
+```
+
+Then look for what is left. An object that only your old encryptor can read is encrypted and has no `seal`:
+
+```dart after:legacyLeft
+var left = 0;
+await for (final object in cellar.walk('', withInfo: true)) {
+  final info = object.info;
+  // An object with no info is damaged: head(object.key) says how.
+  if (info == null || !info.encrypted || info.seal == null) left++;
+}
+```
+
+Run both loops for each bucket, with a cellar that has no `keyPrefix`, since a cellar with one sees only its own objects. When `left` is 0 for every bucket, take `legacy:` and the `encryptionMode` away. If a bucket must keep plain objects, count only those with `encrypted` true and no `seal`, and take only `legacy:` away. A `PreconditionFailedError` means that your app changed the object during the loop: run the loop again. An old encrypted object keeps its age; a plain one that is written again starts a new age.
+
+**`EncryptionKeyResolver`** — A new object gets its key from a `WrappingKeys`, which is asked with the bucket and the key name. `WrappingKeys.single` has one key for everything and `WrappingKeys.ring` has a current key and older ones. If your resolver chose a key by the key name, implement the interface:
+
+```dart after:wrappingKeys
+class UserKeys implements WrappingKeys {
+  UserKeys(this.open);
+
+  /// The wrapping key of each user who is signed in, by the user's name.
+  final Map<String, WrappingKey> open;
+
+  // 'user/ada/photos/1' belongs to ada.
+  WrappingKey? _of(ObjectPlace place) => open[place.key.split('/')[1]];
+
+  @override
+  WrappingKey? current(ObjectPlace place) => _of(place);
+
+  @override
+  WrappingKey? withId(String id, ObjectPlace place) {
+    final key = _of(place);
+    return key?.id == id ? key : null;
+  }
+}
+```
+
+`withId` gets an id that is stored beside the object, and another person can have changed it. Answer a key only if it can be used for that place, as the sample does. There is no `clearCache`: cellar asks at every write and every read, and null means that there is no key now.
+
+**`WriteOptions.encryptionKey`** — It is gone. The key of an object is chosen by its place, so that a read finds the same one.
+
+**`EncryptedBackend`** — It takes `inner`, `bucket`, `encryption` (a `CellarEncryption`), `mode` and `plaintextStore`, in place of `encryptor`, `keyResolver`, `encryptByDefault` and `decryptCache`.
+
+**`ObjectEncryptor`** — `FileEncryptor` has this name now. cellar calls only the members that decrypt: `isEncrypted`, `parseHeader`, `decryptBytes`, `decryptChunk`, `headerSize` and `chunkMacSize`. Your other members stay as they are, and nothing calls them. Two members changed their signature.
+
+**`ObjectEncryptor.decryptChunk`** — The method takes a required named argument, `isFinalChunk`, which says whether the chunk is the last one of the object. If your chunks have no mark for the last one, ignore it: your objects read as before.
 
 Before:
 ```dart before:decryptChunk
@@ -204,21 +337,7 @@ Future<Uint8List> decryptChunk(
 }
 ```
 
-**What each chunk must authenticate.** 1.0.0 did not say what the MAC of a chunk covers. Now the interface does: the chunk's bytes, its place, whether it is the last one, the encryption key, and the whole header. `parseHeader` can return the whole header as `nonce`; cellar gives those bytes to `decryptChunk` unchanged. Each encryption also draws a new random nonce, and a chunk that is refused throws `ChunkVerificationError`. `ObjectEncryptorConformance` checks all of it.
-
-An encryptor that does not mark the last chunk cannot find every cut. A person can cut an object and write the smaller size into its header, and then the two agree. That is why the interface asks for the mark, and why the check fails without it.
-
-No encryptor of 1.0.0 could mark the last chunk. So for your old objects, cellar compares the stored length with the size that the header or the metadata names. An object that lost its end throws `CorruptedObjectError` when you read, copy or move it.
-
-If the format of your 1.0.0 encryptor does not do this, give the new format other first bytes in its header, with the same `headerSize`:
-
-- `isEncrypted` and `parseHeader` accept both formats.
-- `encryptBytes` and `encryptStream` write only the new one.
-- `decryptChunk` looks at the `nonce` it gets, which is the header, and checks the chunk by the rules of that format.
-
-Your old objects stay readable. The check looks only at what your encryptor writes now.
-
-A header also names a chunk size of at most `ObjectEncryptor.maxChunkSize`, 64 MiB. cellar never asked your encryptor for more than 256 KiB, so this concerns you only if your encryptor uses a larger size of its own. A write with a larger chunk throws a `WriteError`, and a read throws a `CorruptedObjectError`. Read such objects with 1.0.0 and write them with a smaller chunk size before you update.
+**An old object that lost its end.** No encryptor of 1.0.0 could mark the last chunk. So for your old objects, cellar compares the stored length with the size that the header or the metadata names. An object that lost its end throws `CorruptedObjectError` when you read, copy or move it.
 
 **`ObjectEncryptor.parseHeader`** — It returns an `EncryptionHeader` instead of the record that 1.0.0's `parseHeader` returned. The record had five named fields, `chunkSize`, `originalSize`, `nonce`, `headerSize` and `chunkCount`, and `EncryptionHeader` has the same five. An encryptor of your own that declares the record as its return type no longer compiles: change the return type to `EncryptionHeader`, and keep the values. Code that only calls `parseHeader` and reads its fields needs no change.
 
@@ -226,7 +345,6 @@ Bytes that are no header of your encryptor must now throw an `InvalidHeaderError
 
 - **A listing** (`list`) did not call `parseHeader` in 1.0.0. Now it does, for an encrypted object that is stored without its size: 1.0.0 left one when the app stopped at the end of a streamed write. An `InvalidHeaderError` keeps the object in the listing. Any other error ends the listing, so one damaged object hides all the others.
 - **`head` and the reads** throw the error of your encryptor as it is, as they did in 1.0.0. `head` calls `parseHeader` only for an object that is stored without its size.
-- **A streamed write** did not call `parseHeader` in 1.0.0. Now it does, on the header that your encryptor has just made. Any error from it fails the write with a `WriteError`, which has your error in `cause`.
 
 Before:
 ```dart before:parseHeader
@@ -275,56 +393,17 @@ EncryptionHeader parseHeader(Uint8List headerBytes) {
 }
 ```
 
-**`ObjectEncryptor.encryptBytes`** — An empty plaintext is encrypted to a header and one final chunk that holds only its MAC, here and in `encryptStream`. 1.0.0 did not say so, and an encryptor of your own may write a header alone. cellar cannot tell a header alone from an object that was cut, so it no longer stores one: a `write`, a `writeStream`, or a `copy` or `move` that encrypts again, throws a `WriteError` for an empty object, and nothing is stored. The code compiles unchanged, and the error comes only when your app stores its first empty object. Find out before you release:
-
-```dart after:encryptorConformance
-final report = await ObjectEncryptorConformance(
-  create: () => myEncryptor,
-  encryptionKey: 'an encryption key that your encryptor takes',
-  otherEncryptionKey: 'another one',
-).run();
-if (!report.passed) throw StateError(report.toString());
-```
-
-The check also asks that `headerSize` and `chunkMacSize` are greater than 0, and that every header has the size `headerSize`. A write whose header has another size throws a `WriteError`. With a size of 0, cellar throws an `ArgumentError` when it opens.
-
 Empty objects that 1.0.0 stored stay readable. That is true for a header alone, and also for a header with one final chunk, which 1.0.0 stored but could not read.
 
-Before:
-```dart before:encryptBytes
-@override
-Future<Uint8List> encryptBytes(
-  Uint8List plaintext,
-  Object key, {
-  int chunkSize = FileEncryptor.defaultChunkSize,
-}) async {
-  final out = BytesBuilder()..add(myHeader(plaintext.length));
-  var index = 0;
-  for (var at = 0; at < plaintext.length; at += chunkSize) {
-    final end = (at + chunkSize).clamp(0, plaintext.length);
-    out.add(mySeal(plaintext.sublist(at, end), key, index++));
-  }
-  return out.takeBytes();
-}
-```
-After:
-```dart after:encryptBytes
-@override
-Future<Uint8List> encryptBytes(
-  Uint8List plaintext,
-  Object key, {
-  int chunkSize = ObjectEncryptor.defaultChunkSize,
-}) async {
-  final out = BytesBuilder()..add(myHeader(plaintext.length));
-  var index = 0;
-  // index == 0: an empty plaintext is one chunk with no bytes.
-  for (var at = 0; at < plaintext.length || index == 0; at += chunkSize) {
-    final end = (at + chunkSize).clamp(0, plaintext.length);
-    out.add(mySeal(plaintext.sublist(at, end), key, index++));
-  }
-  return out.takeBytes();
-}
-```
+An old object whose header names a chunk size above `ObjectEncryptor.maxChunkSize`, 64 MiB, throws a `CorruptedObjectError`. cellar never asked your encryptor for more than 256 KiB, so this concerns you only if your encryptor uses a larger size of its own. Read such objects with 1.0.0 and write them with a smaller chunk size before you update.
+
+**New errors** — Each is a `StorageError`, so the `default` of your `switch` covers them:
+
+- `EncryptionKeyRejectedError`: your app gave a wrapping key, and it does not open the object. It is another key, the record was changed, or the object was put there from another place.
+- `PlainObjectError`: a plain object is in a `required` bucket.
+- `UnsupportedEncryptionError`: `reason` is `legacyNotGiven` for an object of 1.0.0 without `legacy:`, `suiteNotGiven` for a suite that is not in `suite` or `alsoReads` (`found` is its number), and `laterFormat` for an object that a later cellar wrote.
+
+A write with no key throws `EncryptionKeyMissingError`, as before. A changed chunk throws `ChunkVerificationError`. For an object in the new format, the wrong key no longer does.
 
 ### Web write errors
 
@@ -451,7 +530,7 @@ A custom backend passes `encrypted: false` and `storedBytes` when it builds an `
 
 **Names that begin `cellar.`** — A 1.0.0 object whose metadata holds such a name keeps it in the store, but `head` and `list` no longer show it and an app can no longer write it. Rename the name before the upgrade.
 
-**`generation`** — Only names that begin `cellar.` are cellar's own now (`cellar.encrypted` is one). A write, `replaceMetadata` or `patchMetadata` that uses one throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through. Your own `encrypted` and `originalSize` are free: 2.0.0 writes names that begin `cellar.` for an encrypted object, such as `cellar.encrypted`. In a store that 1.0.0 created, an object that 1.0.0 wrote with a bare `encrypted` is still read as encrypted. `generation`, `chunkCount` and `totalSize` are no longer reserved: the 1.0.0 chunk layer that used them is gone (see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors)), so a caller may use those three names. `validateMetadata` runs the same check on a map before you write it.
+**`generation`** — Only names that begin `cellar.` are cellar's own now (`cellar.enc.seal` is one). A write, `replaceMetadata` or `patchMetadata` that uses one throws an `ArgumentError` naming it, on every platform. In 1.0.0 the write went through. Your own `encrypted` and `originalSize` are free: 2.0.0 writes a name that begins `cellar.` for an encrypted object, `cellar.enc.seal`. In a store that 1.0.0 created, an object that 1.0.0 wrote with a bare `encrypted` is still read as encrypted. `generation`, `chunkCount` and `totalSize` are no longer reserved: the 1.0.0 chunk layer that used them is gone (see [Part stores, removed names and new errors](#part-stores-removed-names-and-new-errors)), so a caller may use those three names. `validateMetadata` runs the same check on a map before you write it.
 
 Before:
 ```dart before:generationMetadata
@@ -668,7 +747,7 @@ abstract class MyRemoteBackend implements StorageBackend {
 
 **Keys that are cellar's** — A backend also holds cellar's own records, under keys whose last segment begins with `.cellar-` (`.cellar-state`, `user/u1/.cellar-state`). Such a key is never an application's. Store it, list it and delete it as any other key; cellar's layers hide it from the application. A backend that you use directly accepts such a name too: do not write one.
 
-**A store that caps one value: the part-store kit** — A backend for a store that cannot hold a large value implements `PartStore` instead: `maxValueBytes`, `conditions` (true when its record space checks `ifRev` and `ifAbsent` in its own write and delete), a record space (`readRecord`, `writeRecord`, `deleteRecord`, `listRecords` paged by key) and a part space (`putPart`, `readPart`, `deleteParts`, `listGenerations` paged), and `holds` (a `PartHolds`: `holdRead` and `tryExclusive` per generation), which is null for a store that has none. `readPart` takes a `start` and a `length`, and the engine asks only for the bytes a call needs: a 16-byte `readRange` asks for 16 bytes of one part. A store that cannot read a range reads the part and cuts it. `PartStoreBackend(store: store, partSize: ..., checksum: ..., verifyReads: ...)` turns one into a whole `StorageBackend`; `MemoryPartStore` in `package:cellar/testing.dart` is an in-memory one for tests. The content type and the metadata of an object must fit in one record, and each record keeps 256 bytes free for the fields of a later 2.x version. A store needs a `maxValueBytes` of at least 545 to take an object with neither, and 598 for an encrypted object of 100 bytes. One metadata entry with a one-letter name can hold 473 ASCII characters at a limit of 1,024 bytes, 3,545 at 4,096 and 64,985 at 65,536. A hand-built 1.0.0 chunk stack opens through `ChunkedBackendUpgrade(oldStore:, current:)`.
+**A store that caps one value: the part-store kit** — A backend for a store that cannot hold a large value implements `PartStore` instead: `maxValueBytes`, `conditions` (true when its record space checks `ifRev` and `ifAbsent` in its own write and delete), a record space (`readRecord`, `writeRecord`, `deleteRecord`, `listRecords` paged by key) and a part space (`putPart`, `readPart`, `deleteParts`, `listGenerations` paged), and `holds` (a `PartHolds`: `holdRead` and `tryExclusive` per generation), which is null for a store that has none. `readPart` takes a `start` and a `length`, and the engine asks only for the bytes a call needs: a 16-byte `readRange` asks for 16 bytes of one part. A store that cannot read a range reads the part and cuts it. `PartStoreBackend(store: store, partSize: ..., checksum: ..., verifyReads: ...)` turns one into a whole `StorageBackend`; `MemoryPartStore` in `package:cellar/testing.dart` is an in-memory one for tests. The content type and the metadata of an object must fit in one record, and each record keeps 256 bytes free for the fields of a later 2.x version. A store needs a `maxValueBytes` of at least 545 to take an object with neither, and 809 to take one that is encrypted. One metadata entry with a one-letter name can hold 473 ASCII characters at a limit of 1,024 bytes, 3,545 at 4,096 and 64,985 at 65,536. A hand-built 1.0.0 chunk stack opens through `ChunkedBackendUpgrade(oldStore:, current:)`.
 
 Before:
 ```dart before:conditions
@@ -806,7 +885,7 @@ A backend of your own builds the value with the constructor of one of the two ty
 
 On a system outside the support model, `open()` now throws `UnsupportedError` naming `Platform.operatingSystem` and pointing to `docs/SUPPORT.md`, before any folder is created. 1.0.0 gave such a system a generic Unix file-system backend, which was never run or tested there. A system the support model lists is unchanged.
 
-A `maxBytes` limit counts the bytes a bucket stores, where 1.0.0 counted the length a read returns. The two differ for an encrypted object, which stores a header and a check on each chunk beside its bytes, so an encrypted bucket now starts evicting at a smaller total of plain bytes. Nothing fails to compile.
+A `maxBytes` limit counts the bytes a bucket stores, where 1.0.0 counted the length a read returns. The two differ for an encrypted object, which stores a check of 16 bytes for each chunk and one at its end, so an encrypted bucket now starts evicting at a smaller total of plain bytes. Nothing fails to compile.
 
 `storedBytes(prefix: prefix)` counts the bytes the objects occupy in the store, where `totalSize(prefix)` in 1.0.0 added the length a read returns. The two differ for an encrypted object, which counts its stored size, so a total you compared with a plain size now reads larger. The plain sizes are the sum of `ObjectInfo.size` over `list(prefix)`. It walks the prefix a page at a time, so it holds no listing of the whole prefix.
 
@@ -816,7 +895,7 @@ The first open of a bucket on web upgrades its IndexedDB database in place. A 1.
 
 With a `keyPrefix` on `Cellar` (or on a `StorageScope`), every `StorageError` now names the key you wrote. An error that came from the store used to name the stored key: `ObjectNotFoundError` from `read('x')` named `user/u1/x`, with the prefix. Code that compared `error.key` with the stored key, or cut the prefix off it, now gets the key without the prefix: remove the cutting. One error keeps the prefix: the `KeyTooLongError` for a key above cellar's own limit names the whole stored key, because the limit counts the prefix.
 
-The decrypted copy that `materialize` hands out for an encrypted object no longer goes into the bucket. In 1.0.0 it was written beside the ciphertext, under a hidden key, until its `release()`, and a copy that a crash left stayed there until the first `materialize` of a later run. Now `Cellar(name:, roots:)` writes it under `<purgeable>/<name>/.cellar-plaintext/<bucket>/`, where `<purgeable>` is `StorageRoots.purgeable`. A `Cellar.withBackends` stack writes it to the `plaintextMaterializer` you gave its `EncryptedBackend`, or, without one, to the handles folder of the bucket's own backend. The copy is removed when the last handle of the object is disposed. A copy that a crashed process left is removed by a later run, at the latest when that run first decrypts an object of the bucket for `materialize`. Two cellars on one folder each decrypt their own copy. The first open of an encrypted bucket on a 1.0.0 store empties its plaintext store of the decrypted copies 1.0.0 left there, and removes the old leftovers in the bucket, before anything lists or counts it. The encryption layer writes its own hidden mark (`.cellar-state-encrypted`) on the inner store, so later opens do not walk the bucket again. An encrypted object is now decrypted again at the first `materialize` after its last handle was disposed, where 1.0.0 could reuse a copy. A file under the plaintext folder is a copy, never data: leave it out of your own backup and never read it after `dispose()`. On web the decrypted copy is a file of the origin private file system, or a Blob in memory where the page cannot make such a file (it needs `createWritable`: Chrome 86, Firefox 111, Safari 26), and `onNotice` says so once. A file that a closed tab left is removed by the next sweep of the bucket.
+The decrypted copy that `materialize` hands out for an encrypted object no longer goes into the bucket. In 1.0.0 it was written beside the ciphertext, under a hidden key, until its `release()`, and a copy that a crash left stayed there until the first `materialize` of a later run. Now `Cellar(name:, roots:)` writes it under `<purgeable>/<name>/.cellar-plaintext/<bucket>/`, where `<purgeable>` is `StorageRoots.purgeable`. A `Cellar.withBackends` stack writes it to the `plaintextStore` you gave its `EncryptedBackend`, or, without one, to the handles folder of the bucket's own backend. The copy is removed when the last handle of the object is disposed. A copy that a crashed process left is removed by a later run, at the latest when that run first decrypts an object of the bucket for `materialize`. Two cellars on one folder each decrypt their own copy. The first open of an encrypted bucket on a 1.0.0 store empties its plaintext store of the decrypted copies 1.0.0 left there, and removes the old leftovers in the bucket, before anything lists or counts it. The encryption layer writes its own hidden mark (`.cellar-state-encrypted`) on the inner store, so later opens do not walk the bucket again. An encrypted object is now decrypted again at the first `materialize` after its last handle was disposed, where 1.0.0 could reuse a copy. A file under the plaintext folder is a copy, never data: leave it out of your own backup and never read it after `dispose()`. On web the decrypted copy is a file of the origin private file system, or a Blob in memory where the page cannot make such a file (it needs `createWritable`: Chrome 86, Firefox 111, Safari 26), and `onNotice` says so once. A file that a closed tab left is removed by the next sweep of the bucket.
 
 A handle of `materialize` on web is now a Blob URL of the bytes as they are stored, with no copy, where in 1.0.0 it was a Blob built in memory that could not be read above a few hundred megabytes. The URL and what it reads are the same to your code. The handle keeps the version it shows until you call `dispose()`, also when the key is written or deleted meanwhile, so dispose every handle.
 
@@ -831,9 +910,9 @@ A handle of `materialize` on web is now a Blob URL of the bytes as they are stor
 
 **Callbacks that only hear cannot fail cellar's work.** A callback that only hears (`onNotice`, `onProgress`, `onEvicted` and `onEvictionError`) cannot fail cellar's work: what it throws goes to the zone's uncaught-error handler, and the call that ran it carries on. A `canEvict` that throws, or does not answer within three seconds, keeps that object, and the error goes to `onEvictionError`. Do not await a call of the same cellar inside `canEvict`: the answer waits at most three seconds, and then the object is kept. A `trustedNow` that throws or does not answer within three seconds is ignored for that pass.
 
-**`EncryptionKeyMissingError` where 1.0.0 gave the stored bytes.** Once a 2.0.0 cellar with encryption has opened a bucket, a cellar without `encryption:` cannot read the encrypted objects of that bucket by mistake: `read`, `readStream`, `readRange`, `materialize`, `copy` and `move` of such an object throw `EncryptionKeyMissingError`, and `onNotice` says so once at each open. `head` and the listings answer with `encrypted: true`. The plain objects of the bucket work as before, and `materialize(decrypt: false)` gives the stored bytes. In a cellar with encryption, `copy` and `move` of an encrypted object throw the same error when no key resolves for its two keys. 1.0.0 copied the stored bytes, which could leave a copy that its own key cannot decrypt.
+**`EncryptionKeyMissingError` where 1.0.0 gave the stored bytes.** Once a 2.0.0 cellar with encryption has opened a bucket, a cellar without `encryption:` cannot read the encrypted objects of that bucket by mistake: `read`, `readStream`, `readRange`, `materialize`, `copy` and `move` of such an object throw `EncryptionKeyMissingError`, and `onNotice` says so once at each open. `head` and the listings answer with `encrypted: true`. The plain objects of the bucket work as before, and `materialize(decrypt: false)` gives the stored bytes. In a cellar with encryption, `copy` and `move` of an encrypted object throw the same error when your app gives no wrapping key for one of the two places. 1.0.0 copied the stored bytes, which could leave a copy that its own key cannot decrypt.
 
-**Objects that 1.0.0 copied or moved between partitions.** This concerns you only if your 1.0.0 cellar had `encryptByDefault: false` and you wrote some objects with `encrypt: true`, or if you used `Cellar.withBackends` with backends you wrapped yourself and a destination that had no encryption layer or one with `encryptByDefault: false`. A cellar with the default settings is not affected. In those setups `copyAcrossPartitions`, `moveAcrossPartitions` and `movePartition` decrypted an encrypted object and stored it in the destination **unencrypted**, and a move then deleted the encrypted original. 1.0.0 still labelled the object as encrypted, and its own calls disagreed about it: `read` gave the bytes, while `readStream`, `readRange` and `materialize` tried to decrypt them. The same state arose if your code passed the metadata from `head` to an unencrypted `write`. Such objects have been readable on the device by anything that can read the store's files or the browser's storage. 2.0.0 reads them as the plain objects they are, in every call, and `head(...).encrypted` is `false` for them. To encrypt one, write it again with `encrypt: true`. In 2.0.0 a copy or a move of an encrypted object keeps it encrypted, or fails.
+**Objects that 1.0.0 copied or moved between partitions.** This concerns you only if your 1.0.0 cellar had `encryptByDefault: false` and you wrote some objects with `encrypt: true`, or if you used `Cellar.withBackends` with backends you wrapped yourself and a destination that had no encryption layer or one with `encryptByDefault: false`. A cellar with the default settings is not affected. In those setups `copyAcrossPartitions`, `moveAcrossPartitions` and `movePartition` decrypted an encrypted object and stored it in the destination **unencrypted**, and a move then deleted the encrypted original. 1.0.0 still labelled the object as encrypted, and its own calls disagreed about it: `read` gave the bytes, while `readStream`, `readRange` and `materialize` tried to decrypt them. The same state arose if your code passed the metadata from `head` to an unencrypted `write`. Such objects have been readable on the device by anything that can read the store's files or the browser's storage. 2.0.0 takes them for the plain objects they are, in every call, and `head(...).encrypted` is `false` for them. So a `required` bucket refuses them with `PlainObjectError`, and the other modes read them. To encrypt one, write it again with `encrypt: true`. In 2.0.0 a copy or a move of an encrypted object keeps it encrypted, or fails.
 
 **Two streamed writes of one encrypted key** do not wait for each other: a streamed write holds no key while its stream runs, and the last commit wins, as on an unencrypted bucket. So a `delete` does not wait for a streamed write in progress either.
 
@@ -1126,8 +1205,8 @@ Going back is not supported. On the filesystem a 1.0.0 build opens a store that 
 
 - On the filesystem and on web there is no way back after the first open of 2.0.0. Ship every process and tab on 2.0.0 together.
 - A 1.0.0 build does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one.
-- For an encrypted object that 2.0.0 wrote, `readStream`, `readRange` and `materialize` of a 1.0.0 build give the stored, encrypted bytes, `head` gives the stored size, and nothing throws. `read` decrypts an object that was written with `write`, and gives the stored bytes of one that was written with `writeStream`. A 1.0.0 build with no `encryption` gets the stored bytes from `read` too.
-- An encrypted object that a 1.0.0 build writes is decrypted by 2.0.0 in any store.
+- For an encrypted object that 2.0.0 wrote, every read of a 1.0.0 build gives the stored, encrypted bytes, `head` gives the stored size, and nothing throws. A 1.0.0 build does not know the format.
+- An encrypted object that a 1.0.0 build writes is read by a 2.0.0 cellar with `legacy:` in a store that 1.0.0 created. In a store that 2.0.0 created it is taken for a plain object.
 - A 1.0.0 build that reads an object that `ChunkedBackendUpgrade` moved sees `cellar.carriedEtag` in its metadata.
 - On web, a 1.0.0 build cannot open a database that 2.0.0 has upgraded: it fails with a version error.
 - Never run both versions on one store at the same time.
@@ -1155,7 +1234,7 @@ To go back, keep a copy of each store folder, or of the browser's database, take
 | `StorageScope.key` · `StorageScope.prefix` | `backendKey` · `backendPrefix` | The name says what comes back: the key as the backend stores it, with the scope's `keyPrefix` in front. |
 | `Cellar.runLifecycleNow` | `runLifecycle` | One verb for running a pass. |
 | `MaterializedFile.localPath` | `MaterializedFile.path` after a `switch` · `uri` (every platform) | A Blob URL is no path. |
-| `EncryptedBackend(decryptCache:)` | `EncryptedBackend(plaintextMaterializer:)` | It keeps a copy only while a handle is held; it is not a cache. |
+| `EncryptedBackend(decryptCache:)` | `EncryptedBackend(plaintextStore:)` | It keeps a copy only while a handle is held; it is not a cache. |
 | the `decrypt-cache` and `decrypt-fresh` metadata values | no metadata value | The same reason; a decrypted handle carries no name of its own. |
 | `FileNotFoundError` | `ObjectNotFoundError` | One word for the stored thing: object. |
 | `CorruptedFileError` | `CorruptedObjectError` | One word for the stored thing: object. |

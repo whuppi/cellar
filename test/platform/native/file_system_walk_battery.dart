@@ -40,13 +40,17 @@ void registerFileSystemWalkTests() {
       final backend = native.fileSystemBackendWithSeams('/store', os: disk);
       final folders = <String>{};
       // 2,500 objects: more than a listing page holds, so a walk made of
-      // pages would list the folders again for each page.
+      // pages would list the folders again for each page. They are put on the
+      // disk as files, which is what an object with no metadata is: the walk is
+      // what is tested, not 2,500 commits.
       for (var i = 0; i < 2500; i++) {
-        final key = 'g${i % 3}/s${i % 5}/o$i';
+        final folder = 'g${i % 3}/s${i % 5}';
+        if (folders.add(folder)) await disk.createFolder('/store/$folder');
         folders.add('g${i % 3}');
-        folders.add('g${i % 3}/s${i % 5}');
-        await backend.write(key, Uint8List(20));
+        await disk.writeFile('/store/$folder/o$i', Uint8List(20));
       }
+      // The open walks the folders too, so it is done before the count.
+      expect(await backend.exists('g0/s0/o0'), isTrue);
       disk.resetCounts();
       final keys = await _keysOf(backend);
       expect(keys, hasLength(2500));

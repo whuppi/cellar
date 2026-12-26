@@ -458,7 +458,8 @@ final class VolumeFolders {
   /// file's size and modification time are taken before and after, and a
   /// change in any of them (an engine wrote meanwhile) removes the copy and
   /// throws [VolumeInUseError]: it is a net, not a promise, since a live engine
-  /// can change a file after the second look. The folder is left in place
+  /// can change a file after the second look. A file whose name no path can say
+  /// fails the copy too, and is never left out of it. The folder is left in place
   /// on every other failure for [_discardStaging] by the caller.
   Future<String> _stage(String key, String source, VolumeFolders dest) async {
     final before = await volumeTreeFacts(_context, source);
@@ -503,6 +504,12 @@ final class VolumeFolders {
           throw ObjectNotFoundError(key);
         }
         throw VolumeInUseError([key]);
+      }
+      if (after.unread.isNotEmpty) {
+        throw FileSystemException(
+          'The volume holds a name that is no text, which a copy cannot carry',
+          '$source${after.unread.first}',
+        );
       }
       if (!await _isVolume(staging)) {
         throw FileSystemException('The copy holds no volume marker', staging);

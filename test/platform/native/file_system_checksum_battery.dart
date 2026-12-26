@@ -9,8 +9,7 @@ import 'dart:convert' show utf8;
 import 'dart:io' show Directory, FileSystemException, Platform;
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart'
-    show CorruptedObjectError, EncryptedBackend, VerifyOutcome;
+import 'package:cellar/backend.dart' show CorruptedObjectError, VerifyOutcome;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
@@ -23,7 +22,7 @@ import 'package:test/test.dart';
 
 import '../../batteries/checksum_battery.dart';
 import '../../batteries/checksum_cellar_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/hold.dart';
 import '../../harness/host_win32_calls.dart';
 import '../../harness/kill_points.dart';
@@ -153,6 +152,16 @@ mixin _HoldsBodyReads on FileSystemOs {
     await _park(path);
     yield* super.openRead(path);
   }
+
+  @override
+  Future<Uint8List> readFileRange(
+    String path, {
+    required int start,
+    required int length,
+  }) async {
+    await _park(path);
+    return super.readFileRange(path, start: start, length: length);
+  }
 }
 
 final class _HoldingPosixOs extends LinuxFileSystemOs with _HoldsBodyReads {}
@@ -190,11 +199,7 @@ ChecksumStack _stackOver(
       verifyReads: verifyReads,
     );
     if (!encrypted) return files;
-    return EncryptedBackend(
-      inner: files,
-      encryptor: FakeEncryptor(streamChunkSize: 64),
-      keyResolver: const FixedKeyResolver('checksum'),
-    );
+    return encryptedOver(files);
   },
   corrupt: (key) => _flipThroughPort(os, '$base/$key'),
   holdNextBodyRead: hold,

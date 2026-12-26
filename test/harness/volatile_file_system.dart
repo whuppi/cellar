@@ -511,7 +511,58 @@ class VolatileFileSystem implements FileSystemOs {
   /// there is none), the pending data whole, or the pending data cut to half
   /// its length. The result is the product of these. Throws [StateError]
   /// when it would be more than [maxCrashStates].
-  List<VolatileFileSystem> crashStates() {
+  List<VolatileFileSystem> crashStates() => _crashStates(once: false).toList();
+
+  /// The disks of [crashStates], each once. A cut that loses the name of a
+  /// folder leaves the same disk whatever became of the names in it, so a tree
+  /// made or removed since the last flush gives most of its disks many times
+  /// over. A repeat is seen before it is built, by what can be reached from the
+  /// root; what is left is held apart by [image].
+  List<VolatileFileSystem> differentCrashStates() {
+    final seen = <String>{};
+    return [
+      for (final state in _crashStates(once: true))
+        if (seen.add(state.image)) state,
+    ];
+  }
+
+  /// The pending changes of [kept] and the picks of [picks] that a disk which
+  /// keeps them shows: those of the folders and files that can be reached from
+  /// the root. Two states with the same answer are one disk.
+  String _shown(
+    Set<_EntryOp> kept,
+    Map<_Node, int> picks,
+    Map<_EntryOp, int> numbers,
+  ) {
+    final out = StringBuffer();
+    final met = <_Node>{};
+    void look(_Node node) {
+      if (!met.add(node)) return;
+      switch (node) {
+        case _Inode():
+          final pick = picks[node];
+          if (pick != null) out.write('i$pick;');
+        case _Folder():
+          var entries = node.durable;
+          if (node.pending.isNotEmpty) {
+            entries = Map.of(entries);
+            for (final op in node.pending) {
+              if (!kept.contains(op)) continue;
+              out.write('${numbers[op]};');
+              op.apply(entries);
+            }
+          }
+          out.write('(');
+          entries.values.forEach(look);
+          out.write(')');
+      }
+    }
+
+    look(_root);
+    return out.toString();
+  }
+
+  Iterable<VolatileFileSystem> _crashStates({required bool once}) sync* {
     final folders = <_Folder>[];
     final inodes = <_Inode>[];
     _collect(_root, <_Node>{}, folders, inodes);
@@ -547,7 +598,8 @@ class VolatileFileSystem implements FileSystemOs {
       if (_mayKeep(kept, allOps)) names.add(kept);
     }
 
-    final states = <VolatileFileSystem>[];
+    final numbers = {for (var i = 0; i < allOps.length; i++) allOps[i]: i};
+    final shown = <String>{};
     for (var index = 0; index < total >> allOps.length; index++) {
       var rest = index;
       final picks = <_Node, int>{};
@@ -567,15 +619,13 @@ class VolatileFileSystem implements FileSystemOs {
               _keepsOrdered(op.moved! as _Inode, pick);
         });
         if (!possible) continue;
-        states.add(
-          _copy(
-            keep: (folder, opIndex) => kept.contains(folder.pending[opIndex]),
-            dataOf: (i) => _bytesOf(i, picks[i] ?? 0),
-          ),
+        if (once && !shown.add(_shown(kept, picks, numbers))) continue;
+        yield _copy(
+          keep: (folder, opIndex) => kept.contains(folder.pending[opIndex]),
+          dataOf: (i) => _bytesOf(i, picks[i] ?? 0),
         );
       }
     }
-    return states;
   }
 
   /// The disk states a power cut leaves, for a disk with many pending units,
@@ -839,6 +889,42 @@ class VolatileFileSystem implements FileSystemOs {
       )
       ..dropsTrailingDots = dropsTrailingDots
       ..lockSupported = lockSupported;
+  }
+
+  /// Everything a call can learn from this disk: each folder and file that can
+  /// be reached from the root, in the order a listing gives them, with its time,
+  /// its device, its bytes, and which names are one file. Two disks of one test
+  /// with the same image, and with nothing pending, are the same disk to every
+  /// caller.
+  String get image {
+    final out = StringBuffer();
+    final numbers = <_Inode, int>{};
+    void add(String name, _Node node) {
+      out.write('${name.length}:$name');
+      switch (node) {
+        case _Folder():
+          out.write('/${node.modified.microsecondsSinceEpoch},${node.device}(');
+          node.view().forEach(add);
+          out.write(')');
+        case _Inode():
+          final known = numbers[node];
+          if (known != null) {
+            out.write('=$known;');
+            return;
+          }
+          numbers[node] = numbers.length;
+          final bytes = node.visible;
+          out
+            ..write(
+              '@${node.modified.microsecondsSinceEpoch},${node.device},'
+              '${bytes.length}:',
+            )
+            ..write(String.fromCharCodes(bytes));
+      }
+    }
+
+    add('', _root);
+    return out.toString();
   }
 
   _Folder _copyFolder(

@@ -1,0 +1,152 @@
+// vm-only: the stores of sealed objects on a real folder: what one object is on
+// disk, and the stores that tool/compat/make_sealed_fixtures.dart writes.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cellar/backend.dart';
+import 'package:test/test.dart';
+
+import '../../../tool/compat/core/pack.dart';
+import '../../../tool/compat/make_sealed_fixtures.dart';
+import '../../../tool/compat/native/pack_io.dart';
+import '../../../tool/compat/sealed/sealed_plan.dart';
+import '../../batteries/sealed_fixtures_battery.dart';
+import '../../batteries/sealed_on_disk_battery.dart';
+import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
+
+/// The sidecar of a sealed object.
+const String _sidecar =
+    '{"v":1,"contentType":"image/jpeg",'
+    '"metadata":{"album":"x","cellar.enc.seal":"<seal>"},'
+    '"body":{"size":4145,"modified":<time>,"crc32":"<crc>"},"rev":"<rev 32>",'
+    '"previous":{"v":1,"contentType":null,"metadata":{},"body":null}}';
+
+void registerSealedFormatNativeTests() {
+  runSealEntryPins();
+  runSealedOnDiskBattery(
+    'a part store record',
+    openSealedParts,
+    pinned: sealedPartRecord,
+  );
+
+  group('on a real folder', () {
+    late Directory root;
+    var counter = 0;
+    setUp(() async => root = await makeTempDir('sealed_format_'));
+    tearDown(() => root.delete(recursive: true));
+
+    String fresh() => '${root.path}/${counter++}';
+
+    runSealedOnDiskBattery('a sidecar', () async {
+      final folder = fresh();
+      final files = FileSystemBackend(folder);
+      return (
+        store: files,
+        record: (String key) => File('$folder/$key.meta.json').readAsString(),
+        close: files.dispose,
+      );
+    }, pinned: _sidecar);
+
+    for (final stack in sealedNativeStacks) {
+      runSealedFixtureBattery('$stack, as the generator writes it', () async {
+        final folder = fresh();
+        await unpackInto(
+          await sealedPack(stack, Directory(fresh())..createSync()),
+          folder,
+        );
+        return openSealedStack(stack, folder).store;
+      });
+    }
+
+    for (final tag in sealedFixtureTags) {
+      for (final stack in sealedNativeStacks) {
+        runSealedFixtureBattery('$stack of $tag', () async {
+          final folder = fresh();
+          final pack = File('${sealedFixturePath(tag, stack)}.cellarpack.gz');
+          await unpackInto(pack.readAsBytesSync(), folder);
+          return openSealedStack(stack, folder).store;
+        });
+      }
+    }
+
+    test('every committed store of sealed objects is opened here', () {
+      expect(
+        [
+          for (final tag in Directory('test/fixtures/compat').listSync())
+            for (final stack in [...sealedNativeStacks, sealedWebStack])
+              if (Directory('${tag.path}/$stack').existsSync())
+                '${tag.path}/$stack/seed_0',
+        ],
+        unorderedEquals([
+          for (final tag in sealedFixtureTags)
+            for (final stack in [...sealedNativeStacks, sealedWebStack])
+              sealedFixturePath(tag, stack),
+        ]),
+        reason: 'sealedFixtureTags names each folder that holds one',
+      );
+    });
+
+    test('the generator writes the two files of each stack, and then skips '
+        'them', () async {
+      final out = fresh();
+      expect(await makeSealedFixtures(out), [
+        for (final stack in sealedNativeStacks) startsWith('$stack: written, '),
+      ]);
+      final before = _files(out);
+      expect(before.keys, [
+        for (final stack in sealedNativeStacks) ...[
+          '$stack/seed_0.cellarpack.gz',
+          '$stack/seed_0.json',
+        ],
+      ]);
+      for (final MapEntry(key: path, value: bytes) in before.entries) {
+        expect(bytes.length, lessThan(64 * 1024), reason: path);
+      }
+      expect(utf8.decode(before['sealed/seed_0.json']!), sealedPlanRecord());
+
+      expect(await makeSealedFixtures(out), [
+        for (final stack in sealedNativeStacks)
+          '$stack: already there, skipped',
+      ]);
+      expect(_files(out), before);
+    }, timeout: t(30));
+
+    test('a store with one of its two files fails', () async {
+      final out = fresh();
+      File('$out/sealed/seed_0.json').createSync(recursive: true);
+      await expectLater(makeSealedFixtures(out), throwsStateError);
+      expect(_files(out).keys, ['sealed/seed_0.json']);
+    }, timeout: t(30));
+
+    test('a folder store holds the body and its sidecar for each object, and '
+        'nothing beside them but cellar\'s own', () async {
+      final pack = await sealedPack('sealed', Directory(fresh())..createSync());
+      final files = [
+        for (final entry in decodePack(Uint8List.fromList(gzip.decode(pack))))
+          if (!entry.isFolder && !entry.path.startsWith('.cellar')) entry.path,
+      ];
+      expect(
+        files,
+        unorderedEquals([
+          for (final object in sealedPlan) ...[
+            object.key,
+            '${object.key}.meta.json',
+          ],
+        ]),
+      );
+    }, timeout: t(30));
+  });
+}
+
+/// The files under [folder], by their path below it, in order.
+Map<String, Uint8List> _files(String folder) {
+  final files = Directory(folder).listSync(recursive: true).whereType<File>();
+  return {
+    for (final file in files.toList()..sort((a, b) => a.path.compareTo(b.path)))
+      file.path.substring(folder.length + 1): file.readAsBytesSync(),
+  };
+}

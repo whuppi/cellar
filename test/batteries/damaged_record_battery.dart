@@ -20,11 +20,11 @@ import 'package:cellar/src/testing/storage_backend/storage_backend_conformance.d
 import 'package:test/test.dart';
 
 import '../harness/damageable_store.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/kit_time.dart';
 import '../harness/part_stacks.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'chunk_drain_race_battery.dart' show keysOf, writeOldTwoChunks;
 
@@ -468,11 +468,7 @@ void runDamagedRecordBattery(String label, DamageableStore Function() create) {
               oldStore: InMemoryBackend(),
               current: backend,
             ),
-            EncryptedBackend(
-              inner: backend,
-              encryptor: FakeEncryptor(),
-              keyResolver: const FixedKeyResolver('key'),
-            ),
+            encryptedOver(backend),
           ];
           for (final layer in layers) {
             for (final withInfo in [false, true]) {

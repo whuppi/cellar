@@ -13,6 +13,8 @@ StorageRoots get roots => throw UnimplementedError();
 Cellar get cellar => throw UnimplementedError();
 ObjectEncryptor get myEncryptor => throw UnimplementedError();
 EncryptionKeyResolver get myResolver => throw UnimplementedError();
+CipherSuite get mySuite => throw UnimplementedError();
+Uint8List get wrappingKeyBytes => Uint8List(32);
 void myNotice(String message) {}
 String get key => 'photos/a';
 int get limit => 1024;

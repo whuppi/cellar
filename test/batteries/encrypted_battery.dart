@@ -716,6 +716,7 @@ void runEncryptedBattery() {
         final enc = layer(counting);
         await enc.write('p', oldPlain, const WriteOptions(encrypt: false));
         await enc.write('e', secret);
+        await enc.write('long', Uint8List(3 * 4096));
 
         // A plain body is known to be the one its record describes by a head on
         // each side of it. A sealed one says it itself.
@@ -731,6 +732,9 @@ void runEncryptedBattery() {
           ('e', 'read', ['head', 'readRange']),
           ('e', 'readStream', ['head', 'readRange']),
           ('e', 'readRange', ['head', 'readRange']),
+          ('long', 'read', ['head', 'readStream']),
+          ('long', 'readStream', ['head', 'readStream']),
+          ('long', 'readRange', ['head', 'readRange']),
         ]) {
           counting.reads.clear();
           await calls[call]!(key);
@@ -2134,12 +2138,12 @@ void runEncryptedBattery() {
           throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/a')),
         );
         faulty.heal();
-        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
         final failed = throwsA(
           isA<ReadError>().having((e) => e.key, 'key', 'dir/a'),
         );
         // An encrypted object of one chunk is read as a range, a longer one as
         // a stream, and a plain one whole.
+        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
         final failing = encryptedOver(_FailsBodyReads(faulty));
         await expectLater(failing.read('dir/a'), failed);
         await over.write('dir/a', seqBytes(9000));

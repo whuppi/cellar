@@ -2,6 +2,8 @@
 # from_N/. Columns: path, token, reason. A token is allowed only when it
 # names a current caller-facing fact, never a stale record shape.
 lib/src/contract/errors.dart	1.0.0	the doc of UnsupportedEncryptionReason.legacyNotGiven tells the caller which objects need a reader of their own
+lib/src/decorators/encrypted/cellar_encryption.dart	legacy	the public name of the setting that holds the application's own 1.0.0 encryptor
+lib/src/decorators/encrypted/encrypted_backend.dart	legacy	the layer passes the setting CellarEncryption.legacy on
 lib/src/testing/storage_backend/list_page_law.dart	a__manifest	an ordinary caller key that looks like an old hidden record; nothing hides it now
 lib/src/testing/storage_backend/list_page_law.dart	a__gallery	an ordinary caller key that looks like an old hidden record; nothing hides it now
 lib/src/testing/storage_backend/list_page_law.dart	a__g	an ordinary caller key prefix that looks like an old chunk-record key; raw prefixes match caller keys

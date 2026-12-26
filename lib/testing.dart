@@ -1,7 +1,7 @@
-/// The checks a backend or an encryptor of the application's own must pass, as
-/// code to run.
+/// The checks a backend, an encryptor or a cipher suite of the application's own
+/// must pass, as code to run.
 ///
-/// Six suites ship here, with no test framework behind them:
+/// Seven suites ship here, with no test framework behind them:
 ///
 /// - `StorageBackendConformance`: the `StorageBackend` contract. Round trips,
 ///   missing keys, metadata, listing, copy and move, ranges, key conflicts and
@@ -26,6 +26,12 @@
 ///   alike, the length of a ciphertext tells the plaintext size, and whole
 ///   objects come back. It takes an encryptor and two encryption keys, and needs
 ///   no backend. It cannot tell whether the cipher is secure.
+/// - `CipherSuiteConformance`: the `CipherSuite` contract. Texts of every size
+///   around a chunk come back, one changed bit of the ciphertext, the tag, the
+///   nonce, the associated data or the key is refused, the key is copied, no
+///   call leaves a trace in another, and a suite that cellar numbers gives the
+///   published answers of its cipher. It needs no backend. It cannot tell
+///   whether a cipher of your own is secure.
 ///
 /// A suite asserts nothing. It builds a fresh backend for each check, runs the
 /// check, and leaves the verdict to the caller, in one of two ways. A report,
@@ -70,6 +76,8 @@ import 'backend.dart' show PartStoreBackend;
 import 'cellar.dart' show Cellar, Lifecycle;
 import 'src/testing/fakes/memory_part_store.dart' show MemoryPartStore;
 
+export 'src/testing/cipher_suite/cipher_suite_conformance.dart'
+    show CipherSuiteConformance;
 export 'src/testing/conditions/conditions_conformance.dart'
     show ConditionsConformance, ConditionsStack;
 export 'src/testing/key_locks/key_locks_conformance.dart'

@@ -24,16 +24,17 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import '../harness/forwarding_part_store.dart';
 
 void runLifecycleBattery() {
   _stuckObjects();
+  _silentCanEvict();
   _walk();
   _bounds();
   _steering();
@@ -229,6 +230,139 @@ class _Probe extends ForwardingBackend {
     await super.delete(key, ifMatch: ifMatch);
     deleted.add(key);
   }
+}
+
+/// A `canEvict` that does not answer never holds a pass for long.
+void _silentCanEvict() {
+  group('Lifecycle pass: a canEvict that does not answer', () {
+    /// Runs [passes] passes on a fake clock over [objects] objects of 10 bytes,
+    /// `k0000` the oldest, with a limit of 15 bytes. Answers for each pass the
+    /// time it took, and in all the keys asked about, evicted and reported.
+    Future<
+      ({
+        List<Duration> took,
+        List<String> asked,
+        List<String> evicted,
+        List<(String?, Object)> reported,
+      })
+    >
+    run(
+      int objects,
+      FutureOr<bool> Function(String key) canEvict, {
+      int passes = 1,
+    }) async {
+      final memory = InMemoryBackend();
+      final start = DateTime.utc(2026);
+      for (var i = 0; i < objects; i++) {
+        final key = 'k${'$i'.padLeft(4, '0')}';
+        await memory.write(key, _bytes(10));
+        final at = start.add(Duration(minutes: i));
+        memory
+          ..setLastModified(key, at)
+          ..setAgedFrom(key, at);
+      }
+      final took = <Duration>[];
+      final asked = <String>[];
+      final evicted = <String>[];
+      final reported = <(String?, Object)>[];
+      await runFakeTime((time) async {
+        final clock = time.clock(start.add(const Duration(days: 30)));
+        final runner = LifecycleRunner(
+          clock: clock,
+          now: clock.now,
+          onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+          onEvictionError: (bucket, key, error) => reported.add((key, error)),
+        );
+        runner.register(
+          'b',
+          StorageScope(memory),
+          Lifecycle(
+            maxBytes: 15,
+            runInterval: const Duration(days: 365),
+            canEvict: (entry) {
+              asked.add(entry.key);
+              return canEvict(entry.key);
+            },
+          ),
+        );
+        for (var pass = 0; pass < passes; pass++) {
+          final began = time.elapsed;
+          var done = false;
+          unawaited(runner.evaluate('b').whenComplete(() => done = true));
+          await time.elapse(Duration.zero);
+          while (!done && time.elapsed - began < const Duration(hours: 5)) {
+            await time.elapse(const Duration(seconds: 1));
+          }
+          took.add(time.elapsed - began);
+        }
+        await runner.dispose();
+      });
+      return (took: took, asked: asked, evicted: evicted, reported: reported);
+    }
+
+    Future<bool> never() => Completer<bool>().future;
+
+    for (final objects in [100, 1000]) {
+      test('$objects objects and no answer at all: the pass stops asking after '
+          'eight and takes at most 24 seconds', () async {
+        final pass = await run(objects, (key) => never());
+        expect(
+          pass.took.single,
+          lessThanOrEqualTo(const Duration(seconds: 24)),
+        );
+        expect(pass.asked, hasLength(8));
+        expect(pass.reported, hasLength(8));
+        expect([
+          for (final (_, error) in pass.reported) error,
+        ], everyElement(isA<TimeoutException>()));
+        expect(pass.evicted, isEmpty, reason: 'what is not asked about stays');
+      }, timeout: t(20));
+    }
+
+    test('when only the oldest objects get no answer, the pass after goes on '
+        'behind them, and the newer ones are evicted', () async {
+      for (final silent in [7, 8, 9, 20]) {
+        final passes = silent ~/ 8 + 1;
+        final all = await run(
+          silent + 4,
+          (key) => int.parse(key.substring(1)) < silent ? never() : true,
+          passes: passes,
+        );
+        expect(all.evicted, [
+          for (var i = silent; i < silent + 4; i++) 'k${'$i'.padLeft(4, '0')}',
+        ], reason: '$silent without an answer, $passes passes');
+        expect(
+          all.took,
+          everyElement(lessThanOrEqualTo(const Duration(seconds: 24))),
+        );
+      }
+    }, timeout: t(20));
+
+    test(
+      'an answer in between starts the count again, a no as well as a yes',
+      () async {
+        // Seven without an answer, one no, and so on.
+        final no = await run(40, (key) {
+          final i = int.parse(key.substring(1));
+          return i % 8 == 7 ? false : never();
+        });
+        expect(no.asked, hasLength(40));
+        expect(no.took.single, const Duration(seconds: 35 * 3));
+      },
+      timeout: t(20),
+    );
+
+    test('a canEvict that throws, a TimeoutException of its own too, costs no '
+        'wait and does not count', () async {
+      final pass = await run(
+        40,
+        (key) => throw TimeoutException('the database of the app'),
+      );
+      expect(pass.asked, hasLength(40));
+      expect(pass.reported, hasLength(40));
+      expect(pass.took.single, lessThan(const Duration(seconds: 3)));
+    }, timeout: t(20));
+  });
 }
 
 /// How the objects named `stuck…` of a [_StuckBackend] refuse to go.
@@ -823,22 +957,19 @@ void _storedBytes() {
       final cellar = await _open(
         probe,
         const Lifecycle(maxBytes: 100),
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        ),
+        encryption: testEncryption(),
       );
-      // Ten plaintext bytes are 46 stored: 32 of header and 4 of check. The
-      // bucket's state record is not an object: it is left out of the totals.
+      // Ten plaintext bytes are 42 stored: a tag of 16 on the one chunk and on
+      // the end. The bucket's state record is not an object: it is left out of the totals.
       await _fill(cellar, probe, 3, 10);
-      expect(_objectBytes(probe), 138);
+      expect(_objectBytes(probe), 126);
 
       await cellar.runLifecycle();
 
       expect(await cellar.exists(_key(0)), isFalse);
       expect(await cellar.exists(_key(1)), isTrue);
       expect(await cellar.exists(_key(2)), isTrue);
-      expect(_objectBytes(probe), 92);
+      expect(_objectBytes(probe), 84);
     });
   });
 }
@@ -1573,10 +1704,7 @@ void _stacks() {
         {'cache': InMemoryBackend()},
         defaultBucket: 'cache',
         lifecycles: {'cache': const Lifecycle(maxBytes: 1 << 20)},
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        ),
+        encryption: testEncryption(),
         onEvictionError: (bucket, key, error) => errors.add(key),
       );
       await cellar.open();
@@ -3821,15 +3949,10 @@ void _enforcingCellar() {
     });
 
     test('an encrypted object counts what the bucket holds', () async {
-      final (cellar, _) = await open(
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        ),
-      );
+      final (cellar, _) = await open(encryption: testEncryption());
       await cellar.write('a', _bytes(10));
 
-      expect(await cellar.storedBytes(), 46);
+      expect(await cellar.storedBytes(), 42);
     });
 
     test('an unknown bucket, before open and after close', () async {

@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 
 import 'seal_constants.dart';
 import 'seal_frame.dart';
@@ -56,9 +57,9 @@ Stream<Uint8List> sealStream(
       total += bytes.length;
       var taken = 0;
       while (taken < bytes.length) {
-        final chunk = buffer ??= Uint8List(chunkSize);
+        final chunk = buffer ??= newChunkBuffer(chunkSize);
         final take = min(chunkSize - filled, bytes.length - taken);
-        chunk.setRange(filled, filled + take, bytes, taken);
+        fillChunkBuffer(chunk, filled, bytes, taken, take);
         filled += take;
         taken += take;
         if (filled < chunkSize) continue;
@@ -141,7 +142,7 @@ Stream<Uint8List> openBody(
   int lengthOf(int index) =>
       index < count ? frame.chunkSpan(index).length : sealTagLength;
   var index = 0;
-  var part = Uint8List(lengthOf(0));
+  var part = newChunkBuffer(lengthOf(0));
   var filled = 0;
 
   return _Pipe(
@@ -152,7 +153,7 @@ Stream<Uint8List> openBody(
         // The end mark has opened, and the body goes on.
         if (index > count) throw const SealEndFailure();
         final take = min(part.length - filled, bytes.length - taken);
-        part.setRange(filled, filled + take, bytes, taken);
+        fillChunkBuffer(part, filled, bytes, taken, take);
         filled += take;
         taken += take;
         if (filled < part.length) continue;
@@ -175,7 +176,7 @@ Stream<Uint8List> openBody(
         index++;
         filled = 0;
         final next = lengthOf(index);
-        if (next != part.length) part = Uint8List(next);
+        if (next != part.length) part = newChunkBuffer(next);
         await emit(plaintext);
       }
     },

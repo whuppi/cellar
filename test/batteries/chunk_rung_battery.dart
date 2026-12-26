@@ -13,10 +13,10 @@ import 'package:test/test.dart';
 
 import '../../tool/compat/api_2/encryptor.dart';
 import '../../tool/compat/core/test_encryptor.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/fixture_law.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/no_timers.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'encrypted_chunk_record.dart';
 import '../harness/forwarding_part_store.dart';
@@ -432,10 +432,14 @@ void runChunkRungBattery() {
         ),
       );
       final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
-      final encrypted = EncryptedBackend(
-        inner: upgrade,
-        encryptor: const TestObjectEncryptorV2(),
-        keyResolver: const FixedKeyResolver(testEncryptionKey),
+      final encrypted = encryptedOver(
+        upgrade,
+        encryption: testEncryption(
+          legacy: testLegacy(
+            encryptor: const TestObjectEncryptorV2(),
+            key: testEncryptionKey,
+          ),
+        ),
       );
       try {
         await chunkedBackendUpgradeDrained(upgrade);

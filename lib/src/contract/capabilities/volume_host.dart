@@ -77,7 +77,8 @@ abstract interface class VolumeHost {
   /// substrate. Throws `ObjectNotFoundError` when [key] has no volume and
   /// `KeyConflictError` when [destKey] has one. A [dest] of another substrate
   /// is an [ArgumentError]. A volume that is a folder throws
-  /// `VolumeInUseError` when a file in it changed during the copy, and
+  /// `VolumeInUseError` when a file in it changed during the copy, `WriteError`
+  /// when it holds a file whose name is no text, which a copy cannot carry, and
   /// `CapabilityMissingError` where the page cannot write the copy's files.
   ///
   /// Cellar cannot make a copy of a live engine consistent: close the engine,

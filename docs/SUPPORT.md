@@ -28,7 +28,7 @@ None.
 
 ## Browser calls
 
-Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/foundation/event_loop`, `lib/src/foundation/monotonic`.
+Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/foundation/chunk_buffer`, `lib/src/foundation/event_loop`, `lib/src/foundation/monotonic`.
 
 | Call | Data | chrome | chrome_android | firefox | safari | safari_ios | edge | opera | samsunginternet_android | webview_android | firefox_android | Note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
