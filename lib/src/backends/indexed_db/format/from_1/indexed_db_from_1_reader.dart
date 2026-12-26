@@ -287,7 +287,9 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     }
 
     final manifest = _manifestProof(object);
-    if (manifest.chunkCount == 0) return;
+    // A count of nothing ends a whole read. A range goes by the size, and the
+    // count can be a caller's own: it asks for the chunk when there are bytes.
+    if (manifest.chunkCount == 0 && (whole || stop <= start)) return;
     final chunkZero = await _readChunk(db, object.key, manifest.generation, 0);
     final chunkSize = chunkZero.length;
     if (whole) {
