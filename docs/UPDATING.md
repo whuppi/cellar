@@ -386,7 +386,8 @@ Run these in order, from the repository root, with the tag fetched.
    each new pack, or writes the file when there is none. Never edit it by hand:
    once the tag exists, new rows are the only change the guard allows.
 5. Commit, then `make test-guards` must be green: the guards read the commit.
-6. `dart test test/runners/native_earlier_stores_runner_test.dart -n <tag>` and
+6. `dart test test/runners/native_committed_stores_runner_test.dart
+   test/runners/native_earlier_stores_runner_test.dart -n <tag>` and
    `dart test -p chrome test/runners/web_runner_test.dart -n <tag>`: the
    committed-stores batteries for the tag.
 7. To check the committed files without writing them, run the two make targets

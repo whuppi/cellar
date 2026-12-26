@@ -220,7 +220,7 @@ lint-shell:
 #                    - every battery imported by the native suite and
 #                      the web suite; a test/platform/web/ battery is
 #                      web-suite only; a test/platform/native/ battery
-#                      is in one of the two native file system
+#                      is in one of the native file system
 #                      runners and in no other; a
 #                      test/stress/ battery is
 #                      native-stress-runner only
@@ -234,7 +234,7 @@ lint-shell:
 # ═══════════════════════════════════════════════════════════════════
 
 # The files that run the batteries of test/platform/native/, each battery in one.
-FILE_SYSTEM_RUNNERS := test/runners/native_file_system_runner_test.dart test/runners/native_earlier_stores_runner_test.dart
+FILE_SYSTEM_RUNNERS := test/runners/native_file_system_runner_test.dart test/runners/native_earlier_stores_runner_test.dart test/runners/native_committed_stores_runner_test.dart
 
 words-guard:
 	@bash tool/ci_tool.sh tool/words_guard.sh
@@ -339,7 +339,7 @@ test-guards: words-guard doc-samples doc-samples-web
 	      case "$$(grep -l "$$rel" $(FILE_SYSTEM_RUNNERS) | wc -l | tr -d ' ')" in \
 	        1) ;; \
 	        0) bad="$$bad$$f (missing from the native file system runners)\n" ;; \
-	        *) bad="$$bad$$f (in both native file system runners)\n" ;; \
+	        *) bad="$$bad$$f (in more than one native file system runner)\n" ;; \
 	      esac; \
 	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
 	      grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
@@ -551,13 +551,16 @@ test-downgrade:
 # day it lands. guards/ runs first, through test-guards. The stress runner
 # runs in a lane of its own, after the parallel suites: two processes or
 # isolates on one real folder slow down beside everything else, and its
-# tests' bounds are hang guards sized for it alone.
+# tests' bounds are hang guards sized for it alone. The committed stores have
+# one too: beside the other files the disk makes a test there three times as long.
 UNIT_TEST_DIRS := $(filter-out test/guards/ test/doc_samples/ test/byob_example/ test/downgrade_100/ test/example/,$(sort $(wildcard test/*/)))
 
 test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress,cross-version --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress,cross-version,committed-stores --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	@echo "=== Unit: the committed stores of the releases (nothing beside them) ==="
+	$(DART) test $(TIMEOUT) test/runners/native_committed_stores_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/committed-stores.json
 	@echo "=== Unit: stress (one real folder, two writers) ==="
 	$(DART) test $(TIMEOUT) test/runners/native_stress_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/stress.json
 
