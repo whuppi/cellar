@@ -1130,6 +1130,7 @@ class VolatileFileSystem implements FileSystemOs {
       throw FileSystemException('File exists', toPath);
     }
     toParent.modified = _folderNow();
+    _takeLinks(fromPath, toPath);
     if (identical(fromParent, toParent)) {
       _change(fromParent, _Rename(_nameOf(fromPath), _nameOf(toPath), node));
       return;
@@ -1370,7 +1371,10 @@ class VolatileFileSystem implements FileSystemOs {
     if (!recursive && node.view().isNotEmpty) {
       throw FileSystemException('Directory not empty', path);
     }
-    if (recursive) _unlinkEntries(node);
+    if (recursive) {
+      _unlinkEntries(node);
+      _takeLinks(path, null);
+    }
     _change(parent, _Unlink(_nameOf(path)));
   }
 
@@ -1564,6 +1568,32 @@ class VolatileFileSystem implements FileSystemOs {
       final below = entry.path.substring(prefix.length).replaceAll('/', r'\');
       final native = '${listingPath(folder)}\\$below';
       yield FolderEntry(path: listedForm(native, folder), isFile: entry.isFile);
+    }
+  }
+
+  /// The links on this disk, by path, as a test puts them there: [listFolder]
+  /// leaves them out and [linksUnder] gives them, as the real disk does. A rename
+  /// or a removal of a folder takes the links in it along. A crash state holds
+  /// none.
+  final Set<String> links = {};
+
+  @override
+  Stream<String> linksUnder(String path) async* {
+    await eventLoopTurn();
+    _count('linksUnder');
+    _alive();
+    _readableFolder(path);
+    for (final link in links.toList()..sort()) {
+      if (link.startsWith('${_in(path)}/')) yield link;
+    }
+  }
+
+  /// Moves the links under [from] to [to], or removes them where it is null.
+  void _takeLinks(String from, String? to) {
+    final prefix = '${_in(from)}/';
+    for (final link in links.where((l) => l.startsWith(prefix)).toList()) {
+      links.remove(link);
+      if (to != null) links.add('${_in(to)}/${link.substring(prefix.length)}');
     }
   }
 

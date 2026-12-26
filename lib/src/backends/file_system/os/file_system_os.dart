@@ -231,6 +231,12 @@ abstract interface class FileSystemOs {
   /// one that goes while it is listed.
   Stream<FolderEntry> listFolder(String path, {required bool recursive});
 
+  /// The paths of the links under the folder at [path], at any depth: what
+  /// [listFolder] leaves out. A link is not followed. On Windows a junction is
+  /// one too. A folder that is gone has none. Asked where leaving a link out
+  /// loses it, as a copy of a tree does.
+  Stream<String> linksUnder(String path);
+
   /// Delete the folder at [path]; with [recursive], its content too.
   Future<void> deleteFolder(String path, {required bool recursive});
 
