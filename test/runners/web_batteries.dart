@@ -6,7 +6,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/cellar.dart' show Cellar;
+import 'package:cellar/cellar.dart' show BucketConfig, Cellar;
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
 

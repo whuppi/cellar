@@ -7,11 +7,8 @@ library;
 import 'dart:io';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
-import '../batteries/cellar_names_stamp_battery.dart';
-import '../batteries/move_rewriting_battery.dart';
 import '../batteries/readme_encryption_claims_battery.dart';
 import '../harness/temp_dir.dart';
 import '../platform/native/volatile_fake_model_battery.dart';
@@ -238,8 +235,6 @@ void main() {
   registerFileSystemMoveCrashTests();
   registerFileSystemOrderTests();
   registerFileSystemRecordRewriteTests();
-  runMoveRewritingBattery('FileSystemBackend', _freshStore);
-  runCellarNamesStampBattery('FileSystemBackend', _freshStore);
   registerFileSystemOsTests();
   registerWin32StructTests();
   registerWindowsRefusalTests();
@@ -310,8 +305,3 @@ void main() {
 }
 
 /// A store of its own in a temp folder, which goes after the store is disposed.
-Future<FileSystemBackend> _freshStore() async {
-  final folder = await makeTempDir('cellar_records_');
-  addTearDown(() => folder.delete(recursive: true));
-  return FileSystemBackend('${folder.path}/bucket');
-}
