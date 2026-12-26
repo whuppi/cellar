@@ -11,7 +11,6 @@ import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/caller_stream.dart';
-import 'package:cellar/src/rules/key_validation.dart';
 import 'package:web/web.dart' as web;
 
 /// Hands out decrypted objects as files of the origin private file system, or
@@ -35,7 +34,6 @@ final class Handles {
     required String key,
   }) async {
     checkNotDisposed();
-    validateBackendKey(key);
     return withCallerStream(
       stream,
       (source) => writeTyped(key, () async {

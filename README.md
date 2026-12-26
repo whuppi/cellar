@@ -171,8 +171,8 @@ A second `open()` returns at once. You cannot open a cellar again after `dispose
 | has a character other than letters, digits, `.`, `_` and `-`, or a segment that starts with `.`, `_` or `-` | `InvalidKeyError` |
 | is longer than 320 characters with the `keyPrefix`, in a call that creates it | `KeyTooLongError` |
 | is already a folder of objects, or is under a key that is an object | `KeyConflictError` |
-| has a segment that ends in `.meta.json` | `InvalidKeyError` |
-| has a segment with `.cellar_write.` or `.cellar_tombstone.` in it | `InvalidKeyError` |
+| has a segment that ends in `.meta.json`, in a call that creates it | `InvalidKeyError` |
+| has a segment with `.cellar_write.` or `.cellar_tombstone.` in it, in a call that creates it | `InvalidKeyError` |
 
 Check a key from user input with `validateKey` or `validatePrefix`.
 

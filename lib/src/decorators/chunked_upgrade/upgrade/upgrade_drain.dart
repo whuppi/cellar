@@ -186,6 +186,7 @@ final class UpgradeDrain {
     final read = await _oldSide.oldManifest(key);
     if (read == null) return Move.moved;
     if (read.generation != manifest.generation) return Move.stale;
+    await _oldSide.refuseUncounted(key, read);
     await debugBeforeMoveWrite?.call(key);
     final copied = await _streamCopy(key, manifest);
     if (copied != null) return copied;
@@ -324,9 +325,10 @@ final class UpgradeDrain {
         // A user wrote the current object meanwhile: the old side is stale.
         return _retireAfterCopy(key);
       }
-      if (error is KeyConflictError) {
+      if (error is KeyConflictError || error is InvalidKeyError) {
         // The current store cannot hold the key beside an object above or below
-        // it (a folder and an object cannot share a name). The object stays in
+        // it (a folder and an object cannot share a name), or creates no key
+        // with a segment of that name. The object stays in
         // the old layout: the drain skips it, and a replaceMetadata of it writes
         // there.
         return Move.cannotMove;

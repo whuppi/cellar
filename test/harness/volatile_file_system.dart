@@ -1691,6 +1691,9 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   bool dropsTrailingDots = false;
 
+  @override
+  bool get olderWriteDeletedFirst => _windowsStyle;
+
   /// Whether this disk's system cleans its cache folder file by file.
   @override
   bool cacheRootIsCleanedFileByFile = false;

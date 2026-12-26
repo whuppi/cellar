@@ -203,8 +203,9 @@ final class PlainObjectError extends StorageError {
 /// Valid keys: segments separated by `/`. Each segment matches
 /// `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No path traversal (`.` or `..`),
 /// no leading/trailing `/`, no consecutive `//`, no null bytes. A segment
-/// shaped like a name cellar gives its own files is refused too: `validateKey`
-/// lists those shapes.
+/// shaped like a name cellar gives its own files is refused too in a call that
+/// would create the key: `validateKey` lists those shapes. On the filesystem
+/// every call refuses a key whose file is such a file of cellar's.
 final class InvalidKeyError extends StorageError {
   /// [key] is the rejected key; `reason` names the violated rule.
   const InvalidKeyError(String key, super.reason) : super(key: key);
@@ -258,7 +259,9 @@ final class KeyTooLongError extends InvalidKeyError {
 /// An object is stored where its key says, so `a` and `a/x` cannot both hold
 /// an object: a store that keeps an object as a file at its key's path has
 /// one file named `a` or one folder named `a`, not both. Every store applies
-/// the same limit, so an app that works in one works in the other.
+/// the same limit, so an app that works in one works in the other. On the
+/// filesystem an object an earlier build stored as `a.meta.json` stands in the way
+/// of `a` too, whose metadata needs that file name.
 /// The write did not happen and both objects are as they were. Delete one of
 /// them, or choose another key.
 final class KeyConflictError extends StorageError {

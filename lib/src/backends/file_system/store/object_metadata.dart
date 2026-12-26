@@ -7,6 +7,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
@@ -27,6 +28,7 @@ final class ObjectMetadata {
     required this._flusher,
     required this._gate,
     required this._opening,
+    required this._ownFiles,
     required this._pairs,
     required this._paths,
   });
@@ -35,6 +37,7 @@ final class ObjectMetadata {
   final StoreFlush _flusher;
   final CommitGate _gate;
   final StoreOpening _opening;
+  final OwnFiles _ownFiles;
   final ObjectPairs _pairs;
   final StorePaths _paths;
 
@@ -52,11 +55,12 @@ final class ObjectMetadata {
       () => _opening.writing(
         key,
         () => _gate.changing(
-          [_gate.stripeOf(key)],
+          _ownFiles.stripesOf(key),
           ifAbsent: () => throw ifMatch == null
               ? ObjectNotFoundError(key)
               : PreconditionFailedError(key, expected: ifMatch),
           (change) async {
+            if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
             // Before anything else: a missing object under a condition is a
             // failed condition, never a missing file.
             await _pairs.checkCondition(
@@ -153,9 +157,10 @@ final class ObjectMetadata {
       path,
       () => _opening.writing(
         key,
-        () => _gate.changing([_gate.stripeOf(key)], ifAbsent: absent, (
+        () => _gate.changing(_ownFiles.stripesOf(key), ifAbsent: absent, (
           held,
         ) async {
+          if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
           final facts = await _opening.reading(
             key,
             () => _context.os.statFile(path),

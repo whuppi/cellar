@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/handles.dart';
 import 'package:cellar/src/backends/file_system/store/leftover_sweep.dart';
+import 'package:cellar/src/backends/file_system/store/name_conflicts.dart';
 import 'package:cellar/src/backends/file_system/store/names_upgrade.dart';
 import 'package:cellar/src/backends/file_system/store/object_commit.dart';
 import 'package:cellar/src/backends/file_system/store/object_deletes.dart';
@@ -19,6 +20,7 @@ import 'package:cellar/src/backends/file_system/store/object_metadata.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/object_reads.dart';
 import 'package:cellar/src/backends/file_system/store/object_transfers.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_clear.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
@@ -250,6 +252,12 @@ final class FileSystemBackend
       id: ownerId ?? Owners.randomName(),
     );
     final pairs = ObjectPairs(context: context, owners: owners, paths: paths);
+    final ownFiles = OwnFiles(
+      context: context,
+      gate: gate,
+      pairs: pairs,
+      paths: paths,
+    );
     final leftovers = _leftovers = LeftoverSweep(
       context: context,
       flusher: flusher,
@@ -258,6 +266,7 @@ final class FileSystemBackend
       owners: owners,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     final opening = _opening = StoreOpening(
       backup: backup,
@@ -284,6 +293,7 @@ final class FileSystemBackend
       owners: owners,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     final listing = _listing = ObjectListing(
       context: context,
@@ -292,14 +302,21 @@ final class FileSystemBackend
       opening: opening,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     final commits = _commits = ObjectCommit(
       backup: backup,
       clock: clock,
+      conflicts: NameConflicts(
+        gate: gate,
+        leftovers: leftovers,
+        listing: listing,
+        ownFiles: ownFiles,
+        paths: paths,
+      ),
       context: context,
       flusher: flusher,
       gate: gate,
-      leftovers: leftovers,
       listing: listing,
       opening: opening,
       owners: owners,
@@ -315,6 +332,7 @@ final class FileSystemBackend
       opening: opening,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     _metadata = ObjectMetadata(
       clock: clock,
@@ -324,6 +342,7 @@ final class FileSystemBackend
       opening: opening,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     _reads = ObjectReads(
       context: context,
@@ -332,6 +351,7 @@ final class FileSystemBackend
       pairs: pairs,
       paths: paths,
       failures: failures,
+      ownFiles: ownFiles,
     );
     _transfers = ObjectTransfers(
       commits: commits,
@@ -341,6 +361,7 @@ final class FileSystemBackend
       owners: owners,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     final volumes = _volumes = VolumeFolders(
       backup: backup,

@@ -154,6 +154,9 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   bool get dropsTrailingDots => true;
 
   @override
+  bool get olderWriteDeletedFirst => true;
+
+  @override
   String baseOf(String given) =>
       baseForm(given, windows: true, cwd: Directory.current.path);
 

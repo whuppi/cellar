@@ -45,7 +45,7 @@ const int _tempSweepPage = 500;
 bool isDecryptedTempKey(String key) => _versionOneTemp.hasMatch(key);
 
 /// Removes only the decrypted cache entries and temp objects that version
-/// 1.0.0 wrote, in [plaintext] and [inner]; answers false when a leftover
+/// 1.0.0 wrote (a temp whose metadata a crash left out included), in [plaintext] and [inner]; answers false when a leftover
 /// could not be removed so the next open runs the sweep again.
 Future<bool> removeEncryptedFrom1Leftovers({
   required StorageBackend inner,

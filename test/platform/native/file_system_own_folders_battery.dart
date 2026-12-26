@@ -164,7 +164,7 @@ void registerFileSystemOwnFoldersTests() {
       final files = [
         for (final name in [
           'photos/.cellar_tombstone.0123456789abcdef',
-          'photos/a.cellar_tombstone.deadbeef',
+          'photos/a.cellar_tombstone.0123456789abc',
           '.cellar/trash/.cellar_tombstone.0123456789abcdef',
           '.cellar/handles/.cellar_tombstone.0123456789abcdef',
         ])

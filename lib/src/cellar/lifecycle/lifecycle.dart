@@ -301,8 +301,13 @@ final class Lifecycle {
   /// `maxAge` on that bucket: `maxAge` is for what may be lost.
   final Duration? maxAge;
 
-  /// Clear the whole bucket when `Cellar.open` runs. Useful for
+  /// Clear the bucket when `Cellar.open` runs. Useful for
   /// scratch / temp buckets that should never survive an app restart.
+  ///
+  /// A cellar with no `keyPrefix` clears the whole bucket, as
+  /// `Cellar.clearBucket` does. A cellar with a `keyPrefix` clears the objects
+  /// and the volumes under its prefix, and leaves those of every other cellar
+  /// on the bucket.
   ///
   /// Every open clears it, whoever else has the store open: a second instance (a
   /// tab, a process) deletes what the first one wrote.

@@ -94,6 +94,12 @@ abstract interface class FileSystemOs {
   /// names as they were given, so its files lack the dots.
   bool get dropsTrailingDots;
 
+  /// Whether an earlier build deleted the object a streamed write replaced
+  /// before it renamed the new one into its place, as it did on Windows, where
+  /// a rename over a file was refused. A write that stopped between the two
+  /// left its temp as the only copy of the object.
+  bool get olderWriteDeletedFirst;
+
   /// The base folder in the form cellar uses: absolute, `/` between names, no
   /// trailing or doubled separator and no `.` name. The backend asks once, at
   /// its opening, and works with the answer.

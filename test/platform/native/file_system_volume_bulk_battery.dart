@@ -124,6 +124,34 @@ void registerFileSystemVolumeBulkTests() {
           },
         );
 
+        if (prefix != null) {
+          test('clearOnOpen removes the objects and the volumes under the '
+              'prefix, and no other one, nor the reserved space', () async {
+            final other = await open(keyPrefix: 'other');
+            final whole = await open(fill: false);
+            await whole.write('top', _bytes(4));
+            await whole.volumes.create('users');
+            await disk.writeFile('/one/.cellar/stranger', _bytes(1));
+            final first = await open(keyPrefix: prefix);
+            await first.dispose();
+
+            final reopened = await open(
+              keyPrefix: prefix,
+              lifecycles: {'one': const Lifecycle.scratch()},
+              fill: false,
+            );
+
+            expect(await reopened.listKeys(''), isEmpty);
+            expect(await reopened.volumes.list(), isEmpty);
+            expect(await other.listKeys(''), ['p/o1', 'q/o2']);
+            expect(await other.volumes.list(), _volumeKeys);
+            expect(await other.read('p/o1'), _bytes(4));
+            expect(await whole.read('top'), _bytes(4));
+            expect(await whole.volumes.list(), contains('users'));
+            expect(await disk.fileExists('/one/.cellar/stranger'), isTrue);
+          });
+        }
+
         test('clearOnOpen removes the volumes of the bucket, and the open '
             'throws one error naming the one that refused', () async {
           final first = await open(keyPrefix: prefix);

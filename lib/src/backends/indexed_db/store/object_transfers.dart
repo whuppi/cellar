@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:js_interop';
-import 'dart:math';
 
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
     show globalLockManager;
@@ -185,12 +184,12 @@ final class ObjectTransfers {
           final noted = await _host.noteConnection(destKey);
           var partCount = 0;
           var offset = 0;
-          while (offset < old.size) {
-            final length = min(bodyPartSize, old.size - offset);
+          while (true) {
             final piece = await _transactions.read(
               sourceKey,
-              () => read.part(offset, length),
+              () => read.part(offset, bodyPartSize),
             );
+            if (piece.isEmpty) break;
             put.add(partCount);
             await _leases.putPart(
               destKey,
@@ -198,7 +197,7 @@ final class ObjectTransfers {
               partCount++,
               PartBody.of([piece], piece.length),
             );
-            offset += length;
+            offset += piece.length;
           }
           await _records.queue.run(destKey, () async {
             final found = await _records.find(destKey);
@@ -209,7 +208,7 @@ final class ObjectTransfers {
               final committed = await _commitCopiedRecord(
                 destKey: destKey,
                 token: token,
-                size: old.size,
+                size: offset,
                 contentType: old.contentType,
                 metadata: old.metadata,
                 writtenAt: old.lastModified,
@@ -221,7 +220,7 @@ final class ObjectTransfers {
               _records.reports.changed(
                 destKey,
                 before: committed.before,
-                after: old.size,
+                after: offset,
               );
             } catch (error, stack) {
               _records.reports.changed(destKey, before: before, after: before);

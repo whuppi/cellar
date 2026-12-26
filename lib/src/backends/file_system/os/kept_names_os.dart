@@ -421,6 +421,9 @@ final class KeptNamesOs implements FileSystemOs {
   bool get dropsTrailingDots => _inner.dropsTrailingDots;
 
   @override
+  bool get olderWriteDeletedFirst => _inner.olderWriteDeletedFirst;
+
+  @override
   String baseOf(String given) => _inner.baseOf(given);
 
   /// Deletes the file [path] names. A kept name whose canonical name is also a

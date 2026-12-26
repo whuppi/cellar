@@ -282,7 +282,7 @@ final class IndexedDbBackend
     WriteOptions options = const WriteOptions(),
   ]) {
     checkNotDisposed();
-    validateBackendKey(key);
+    validateNewBackendKey(key);
     return _raw.write(key, bytes, options);
   }
 
@@ -293,20 +293,18 @@ final class IndexedDbBackend
     WriteOptions options = const WriteOptions(),
   ]) {
     checkNotDisposed();
-    validateBackendKey(key);
+    validateNewBackendKey(key);
     return _raw.writeStream(key, byteStream, options);
   }
 
   @override
   Stream<List<int>> readStream(String key) {
-    validateBackendKey(key);
     return _raw.readStream(key);
   }
 
   @override
   Future<Uint8List> read(String key) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.read(key);
   }
 
@@ -317,35 +315,30 @@ final class IndexedDbBackend
     required int length,
   }) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.readRange(key, start: start, length: length);
   }
 
   @override
   Future<ObjectInfo?> head(String key) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.head(key);
   }
 
   @override
   Future<bool> exists(String key) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.exists(key);
   }
 
   @override
   Future<void> delete(String key, {String? ifMatch}) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.delete(key, ifMatch: ifMatch);
   }
 
   @override
   Future<void> deletePrefix(String prefix) {
     checkNotDisposed();
-    validateBackendPrefix(prefix);
     return _raw.deletePrefix(prefix);
   }
 
@@ -357,7 +350,6 @@ final class IndexedDbBackend
     bool withInfo = false,
   }) {
     checkNotDisposed();
-    validateBackendPrefix(prefix);
     return _raw.listPage(
       prefix,
       cursor: cursor,
@@ -369,15 +361,13 @@ final class IndexedDbBackend
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     checkNotDisposed();
-    validateBackendPrefix(prefix);
     return _raw.walk(prefix, withInfo: withInfo);
   }
 
   @override
   Future<void> copy(String sourceKey, String destKey) {
     checkNotDisposed();
-    validateBackendKey(sourceKey);
-    validateBackendKey(destKey);
+    validateNewBackendKey(destKey);
     return _raw.copy(sourceKey, destKey);
   }
 
@@ -389,7 +379,6 @@ final class IndexedDbBackend
     String? ifMatch,
   }) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.replaceMetadata(
       key,
       contentType: contentType,
@@ -418,7 +407,6 @@ final class IndexedDbBackend
     bool privateCopy = false,
   }) async {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.materializeKey(key);
   }
 
