@@ -2933,9 +2933,16 @@ checks for each kind of damage and adds only what they cannot see.
   leaves them to its sweep, since the damage may have taken the mark that
   another record shares them. A record that stands and names no generation stops
   that sweep: any part could be its own.
-- **On the filesystem** a metadata file with garbage in it is no damage: the
-  object reads as one without metadata. One the system does not let be read is.
-  A write over it keeps no `previous` entry, so a crash between its two renames
+- **On the filesystem** a metadata file with garbage in it is no damage in a
+  bucket with no encryption: the object reads as one without metadata. Where the
+  object may be encrypted it is damage, since nothing else can say so. In a
+  bucket with encryption, `head`, a read, a copy and a move then throw
+  `CorruptedRecordError`, but for an object whose first bytes are a header that
+  the given `encryptorFormat` accepts: that one is decrypted. In a bucket that a
+  cellar with encryption opened and this cellar does not encrypt, a read, a copy,
+  a move and a metadata change throw it (`LockedBackend`). A metadata file that
+  the system does not let be read is damage in every bucket. A write over a
+  damaged one keeps no `previous` entry, so a crash between its two renames
   leaves the old body without metadata.
 
 ## Capabilities
