@@ -112,23 +112,23 @@ Future<bool> isVolumeRemains(StoreContext context, String wrapper) async {
   return true;
 }
 
-/// The bytes of the files under [folder] except the file [without]; 0 when the
-/// folder is gone by the time it is listed.
-Future<int> volumeTreeSize(
-  StoreContext context,
-  String folder, {
-  required String without,
-}) async {
+/// The bytes of the files under [wrapper], the folder of a volume, without its
+/// marker; null when the volume went while they were counted. A file that is
+/// gone counts as nothing, so the marker is looked at after the count: a
+/// volume's folder gets a name that is never used again, so one that stands then
+/// stood all the while.
+Future<int?> volumeTreeSize(StoreContext context, String wrapper) async {
+  final marker = StorePaths.volumeMarkerOf(wrapper);
   var total = 0;
   try {
-    await for (final entry in context.os.listFolder(folder, recursive: true)) {
-      if (entry.isFile && entry.path != without) {
+    await for (final entry in context.os.listFolder(wrapper, recursive: true)) {
+      if (entry.isFile && entry.path != marker) {
         total += (await context.os.statFile(entry.path))?.size ?? 0;
       }
     }
   } on FileSystemException catch (error, stack) {
-    if (!await context.os.folderExists(folder)) return 0;
+    if (!await context.os.folderExists(wrapper)) return null;
     Error.throwWithStackTrace(error, stack);
   }
-  return total;
+  return await context.os.fileExists(marker) ? total : null;
 }

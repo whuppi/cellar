@@ -9,6 +9,8 @@ import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_databases.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
+import 'package:cellar/src/backends/indexed_db/store/volume_registry.dart'
+    show VolumeRecord;
 import 'package:cellar/src/contract/capabilities/volume_host.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/volume.dart';
@@ -66,6 +68,12 @@ final class IndexedDbVolumes implements VolumeHost {
 /// where it is exposed to another tab's sweep. Not exported by the package.
 @visibleForTesting
 Future<void> Function(String destKey)? volumeCopyBeforeCommit;
+
+/// Called by every size of a volume between the read of its record and the read
+/// of its database or folder, so a test can delete the volume there. Not
+/// exported by the package.
+@visibleForTesting
+Future<void> Function(String key)? volumeSizeBeforeRead;
 
 /// The volumes of a bucket: a database or a folder per key, its copies, and the
 /// removal of what a crash left.
@@ -370,20 +378,42 @@ final class VolumeHostStore {
     return _raw.volumeKeys(prefix);
   }
 
+  /// The record and the bytes are in two databases, or a database and a folder,
+  /// so no transaction holds both. The record is read again after the bytes: a
+  /// name is never used for a second volume, so the same name there says that the
+  /// bytes were this volume's. Another name, or none, is looked up anew.
   Future<int?> _volumeSize(String key) async {
     checkNotDisposed();
     validateKey(key);
-    final record = await _raw.volumeName(key);
-    if (record == null) return null;
-    if (record.form == VolumeForm.directory) {
-      return readTyped(key, () async {
-        final folder = await VolumeOpfs.at(
-          VolumeOpfs.pathOf(_raw.databaseName, record.name),
-        );
-        return folder == null ? 0 : await VolumeOpfs.bytesOf(folder, key);
-      });
+    while (true) {
+      final record = await _raw.volumeName(key);
+      if (record == null) return null;
+      await volumeSizeBeforeRead?.call(key);
+      Future<bool> stands() async =>
+          (await _raw.volumeName(key))?.name == record.name;
+      final int bytes;
+      try {
+        bytes = await _bytesOf(record, key);
+      } on StorageError catch (error, stack) {
+        if (await stands()) Error.throwWithStackTrace(error, stack);
+        continue;
+      }
+      if (await stands()) return bytes;
     }
-    return volumeDbSize(record.name, key);
+  }
+
+  /// The bytes of the volume [record] names; 0 when its database or folder does
+  /// not exist, as before an engine has opened it.
+  Future<int> _bytesOf(VolumeRecord record, String key) async {
+    if (record.form != VolumeForm.directory) {
+      return volumeDbSize(record.name, key);
+    }
+    return readTyped(key, () async {
+      final folder = await VolumeOpfs.at(
+        VolumeOpfs.pathOf(_raw.databaseName, record.name),
+      );
+      return folder == null ? 0 : await VolumeOpfs.bytesOf(folder, key);
+    });
   }
 
   /// Deletes the volume at [key]. Its database or folder goes after the answer.
