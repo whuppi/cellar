@@ -16,6 +16,8 @@ import '../../tool/compat/core/fixture_plan.dart';
 import '../../tool/compat/core/fixture_stacks.dart';
 import '../../tool/compat/core/ops.dart';
 import '../../tool/compat/core/web_encrypted_plan.dart';
+import '../../tool/compat/sealed/sealed_plan.dart'
+    show sealedNativeStacks, sealedWebStack;
 
 /// One committed run: the stack its fixture was written under, and its ops.
 final class _Run {
@@ -266,6 +268,8 @@ List<_Run> _committedRuns() {
     final seed = int.parse(match.group(1)!);
     final parts = file.path.split('/');
     final stack = parts[parts.length - 2];
+    // The stores of sealed objects hold a plan of their own, and no ops.
+    if (stack == sealedWebStack || sealedNativeStacks.contains(stack)) continue;
     // The encrypted web runs are planned, not seeded; the raw web run has no ops.
     final ops = switch (stack) {
       'webEncrypted' => webEncryptedPlan(seed),
