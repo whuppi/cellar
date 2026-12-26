@@ -54,8 +54,18 @@ printf '{"contentType":nu' > "$stores/looked/p/app/main/secret.meta.json"
 reads looked
 ./states "$stores/whole" whole
 ./states "$stores/headerAlone" headerAlone
+# Objects of four chunks. The tests cut them; this prints what 1.0.0 reads when
+# the last two chunks are gone.
+./states "$stores/chunks" chunks
+cp -R "$stores/chunks" "$out/read_chunks"
+for key in buffered streamed; do
+  head -c 168 "$stores/chunks/p/app/main/$key" > "$out/read_chunks/p/app/main/$key"
+done
+./states "$out/read_chunks" readChunks | sed 's/^/chunks, cut to two: 1.0.0 /'
 ./states "$stores/copiedOver" copiedOver
 ./states "$stores/longName" longName
+# A materialize killed between the decrypted file and its metadata file.
+./states "$stores/decryptedTemp" decryptedTemp kill
 # A streamed write of no bytes, cut between its two metadata commits.
 for act in emptyStream emptyStreamHeaderAlone; do
   ./states "$stores/$act" "$act" killSecond

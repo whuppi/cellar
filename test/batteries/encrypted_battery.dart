@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show Cellar, CellarEncryption;
+import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
+    show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show runEncryptedOpening;
 import 'package:cellar/src/format/mark_law.dart' show encryptionOwner;
@@ -148,6 +150,25 @@ final class _NamesChunkSize extends FakeEncryptor {
       headerSize: header.headerSize,
       chunkCount: header.chunkCount,
     );
+  }
+}
+
+/// A store in which [_replace] lands right after the next head of `k`, once
+/// [armed].
+final class _ReplacesOnceArmed extends ForwardingBackend {
+  _ReplacesOnceArmed(super.inner, this._replace);
+
+  final Future<void> Function() _replace;
+  bool armed = false;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    if (armed && key == 'k') {
+      armed = false;
+      await _replace();
+    }
+    return info;
   }
 }
 
@@ -1246,6 +1267,472 @@ void runEncryptedBattery() {
         }
       }
     });
+  });
+
+  group('bytes that are a header alone', () {
+    // 1.0.0 took them for an empty object, and an application's encryptor may
+    // have written them so.
+    final headerAlone = FakeEncryptor(streamChunkSize: 4)
+        .encryptBytes(Uint8List(0), 'one')
+        .then((cipher) => cipher.sublist(0, 32));
+    final reads = <String, Future<Object?> Function(EncryptedBackend enc)>{
+      'read': (enc) => enc.read('k'),
+      'readStream': (enc) => enc.readStream('k').toList(),
+      'readRange': (enc) => enc.readRange('k', start: 0, length: 4),
+      'readRange past the end': (enc) =>
+          enc.readRange('k', start: 9, length: 4),
+    };
+
+    EncryptedBackend over(
+      StorageBackend inner, {
+      Map<String, Object> encryptionKeys = const {
+        'k': 'one',
+        'same': 'one',
+        'other': 'two',
+      },
+    }) => EncryptedBackend(
+      inner: inner,
+      encryptor: FakeEncryptor(streamChunkSize: 4),
+      keyResolver: MapKeyResolver(encryptionKeys),
+    );
+
+    /// A store born at [born] that holds the header alone under [metadata].
+    Future<InMemoryBackend> storeOf(
+      int born,
+      Map<String, String> metadata,
+    ) async {
+      final inner = InMemoryBackend();
+      if (born == 2) await over(inner).write('other', seqBytes(3));
+      await inner.write(
+        'k',
+        await headerAlone,
+        WriteOptions(metadata: metadata),
+      );
+      return inner;
+    }
+
+    Future<void> expectEmpty(EncryptedBackend enc, String key) async {
+      expect(await enc.read(key), isEmpty);
+      expect(await enc.readStream(key).toList(), isEmpty);
+      expect(await enc.readRange(key, start: 0, length: 4), isEmpty);
+      final info = (await enc.head(key))!;
+      expect(info.size, 0);
+      expect(info.encrypted, isTrue);
+      final listed = await enc.listPage(key, limit: 1, withInfo: true);
+      expect(listed.entries.single.info?.size, 0);
+    }
+
+    Future<void> expectCorrupt(EncryptedBackend enc) async {
+      final corrupt = throwsA(isA<CorruptedObjectError>());
+      for (final MapEntry(key: name, value: read) in reads.entries) {
+        await expectLater(read(enc), corrupt, reason: name);
+      }
+      await expectLater(enc.head('k'), corrupt);
+      final listed = await enc.listPage('k', limit: 1, withInfo: true);
+      expect(listed.entries.single.info, isNull);
+    }
+
+    const emptyNames = <String, Map<String, String>>{
+      'the bare names and size 0': {'encrypted': 'true', 'originalSize': '0'},
+      'the bare name and no size': {'encrypted': 'true'},
+      "cellar's names and size 0": {
+        metaEncrypted: 'true',
+        metaOriginalSize: '0',
+      },
+      "cellar's name and no size": {metaEncrypted: 'true'},
+    };
+
+    for (final MapEntry(key: what, value: names) in emptyNames.entries) {
+      test('are an empty object in a store born at 1, under $what', () async {
+        await expectEmpty(over(await storeOf(1, names)), 'k');
+      });
+
+      test('stay an empty object in a store born at 1 after each change, under '
+          '$what', () async {
+        final inner = await storeOf(1, names);
+        final enc = over(inner);
+        await enc.replaceMetadata('k', metadata: {'m': '1'});
+        await expectEmpty(enc, 'k');
+        await enc.replaceMetadata('k', contentType: 'a/b');
+        await expectEmpty(enc, 'k');
+        await enc.capabilities.ageStamps!.stamp(
+          'k',
+          agedFrom: DateTime.utc(2020),
+          ifMatch: (await enc.head('k'))!.etag!,
+        );
+        await expectEmpty(enc, 'k');
+        await enc.copy('k', 'other');
+        await expectEmpty(enc, 'other');
+        await enc.capabilities.mover!.move('k', 'same');
+        await expectEmpty(enc, 'same');
+        await enc.capabilities.mover!.move('same', 'other');
+        await expectEmpty(enc, 'other');
+      });
+
+      test('move to another bucket as an empty object, and stay where they are '
+          'when that bucket cannot store one, under $what', () async {
+        final inner = await storeOf(1, names);
+        Future<Cellar> withTarget(ObjectEncryptor encryptor) async {
+          final cellar = Cellar.withBackends({
+            'a': over(inner),
+            'b': EncryptedBackend(
+              inner: InMemoryBackend(),
+              encryptor: encryptor,
+              keyResolver: const FixedKeyResolver('three'),
+            ),
+          }, defaultBucket: 'a');
+          await cellar.open();
+          return cellar;
+        }
+
+        final refusing = await withTarget(_EmptyFraming(framesEmpty: false));
+        await expectLater(
+          refusing.move('k', 'k', toBucket: 'b'),
+          throwsA(isA<WriteError>()),
+        );
+        expect(await refusing.exists('k', bucket: 'b'), isFalse);
+        expect(await refusing.read('k'), isEmpty);
+
+        final framing = await withTarget(FakeEncryptor());
+        await framing.move('k', 'k', toBucket: 'b');
+        expect(await framing.read('k', bucket: 'b'), isEmpty);
+        expect((await framing.head('k', bucket: 'b'))!.size, 0);
+        expect(await framing.exists('k'), isFalse);
+      });
+
+      test('stay an empty object when the chunk layer of 1.0.0 is moved out, '
+          'under $what', () async {
+        final old = InMemoryBackend();
+        await old.write('k__g0__c0', await headerAlone);
+        await old.write(
+          'k__manifest',
+          Uint8List(0),
+          WriteOptions(
+            metadata: {
+              ...names,
+              'generation': '0',
+              'chunkCount': '1',
+              'totalSize': '32',
+            },
+          ),
+        );
+        final upgrade = ChunkedBackendUpgrade(
+          oldStore: old,
+          current: InMemoryBackend(),
+        );
+        final enc = over(upgrade);
+        await expectEmpty(enc, 'k');
+        await chunkedBackendUpgradeDrained(upgrade);
+        expect(await old.exists('k__g0__c0'), isFalse, reason: 'moved');
+        await expectEmpty(enc, 'k');
+      });
+    }
+
+    for (final MapEntry(key: what, value: names) in {
+      "cellar's names and size 0": emptyNames["cellar's names and size 0"]!,
+      "cellar's name and no size": emptyNames["cellar's name and no size"]!,
+    }.entries) {
+      test('are damage in a store born at 2, under $what', () async {
+        await expectCorrupt(over(await storeOf(2, names)));
+      });
+    }
+
+    test(
+      'are damage in a store born at 1 under a record that names a size or a '
+      'chunk size',
+      () async {
+        for (final names in [
+          {'encrypted': 'true', 'originalSize': '9'},
+          {metaEncrypted: 'true', metaOriginalSize: '9'},
+          {metaEncrypted: 'true', metaEncryptionChunkSize: '4'},
+        ]) {
+          await expectCorrupt(over(await storeOf(1, names)));
+        }
+      },
+    );
+
+    test('are damage when the header itself names a size, whatever the record '
+        'says', () async {
+      final cipher = await FakeEncryptor(streamChunkSize: 4)
+          .encryptBytes(seqBytes(9), 'one');
+      for (final names in emptyNames.values) {
+        final inner = InMemoryBackend();
+        await inner.write(
+          'k',
+          cipher.sublist(0, 32),
+          WriteOptions(metadata: names),
+        );
+        final enc = over(inner);
+        final corrupt = throwsA(isA<CorruptedObjectError>());
+        for (final MapEntry(key: name, value: read) in reads.entries) {
+          await expectLater(read(enc), corrupt, reason: '$name, $names');
+        }
+      }
+    });
+
+    test('in a store whose mark is gone are an empty object: the store counts '
+        'as born at 1', () async {
+      final inner = await storeOf(2, {metaEncrypted: 'true'});
+      await inner.delete(encryptedStateKey);
+      await expectEmpty(over(inner), 'k');
+    });
+
+    test(
+      'in a store whose mark cannot be read are not read at all, and nothing '
+      'is changed: the opening fails',
+      () async {
+        final inner = await storeOf(2, {metaEncrypted: 'true'});
+        final damaged = Uint8List.fromList(utf8.encode('{"v":2,"bo'));
+        await inner.write(encryptedStateKey, damaged);
+        final enc = over(inner);
+        final refused = throwsA(
+          isA<CorruptedMetadataError>().having(
+            (e) => e.key,
+            'key',
+            encryptedStateKey,
+          ),
+        );
+        for (final MapEntry(key: name, value: read) in reads.entries) {
+          await expectLater(read(enc), refused, reason: name);
+        }
+        await expectLater(enc.head('k'), refused);
+        await expectLater(enc.write('k', seqBytes(3)), refused);
+        expect(await inner.read(encryptedStateKey), damaged);
+        expect(await inner.read('k'), await headerAlone);
+      },
+    );
+  });
+
+  group('a header that names a wrong chunk size', () {
+    late InMemoryBackend inner;
+    final content = seqBytes(200);
+
+    EncryptedBackend over(FakeEncryptor encryptor) => EncryptedBackend(
+      inner: inner,
+      encryptor: encryptor,
+      keyResolver: const FixedKeyResolver('k'),
+    );
+
+    setUp(() => inner = InMemoryBackend());
+
+    /// Writes `k` whole, by [streamed] or not, then puts [chunkSize] into its
+    /// header; without [names], its record names neither size nor chunk size.
+    Future<void> damaged(
+      int chunkSize, {
+      required bool streamed,
+      required bool names,
+    }) async {
+      final writer = over(FakeEncryptor(streamChunkSize: 64));
+      streamed
+          ? await writer.writeStream('k', Stream.value(content))
+          : await writer.write('k', content);
+      final cipher = Uint8List.fromList(await inner.read('k'));
+      cipher.buffer.asByteData().setUint32(12, chunkSize, Endian.little);
+      final stored = (await inner.head('k'))!.metadata;
+      await inner.write(
+        'k',
+        cipher,
+        WriteOptions(metadata: names ? stored : {metaEncrypted: 'true'}),
+      );
+    }
+
+    final reads = <String, Future<Object?> Function(EncryptedBackend enc)>{
+      'read': (enc) => enc.read('k'),
+      'readStream': (enc) => enc.readStream('k').toList(),
+      'readRange': (enc) => enc.readRange('k', start: 3, length: 4),
+      'readRange past the end': (enc) =>
+          enc.readRange('k', start: 900, length: 4),
+      'copy': (enc) => enc.copy('k', 'copied'),
+    };
+
+    for (final streamed in [false, true]) {
+      final how = streamed ? 'streamed' : 'written';
+      for (final names in [true, false]) {
+        final under = names ? 'its record' : 'a record with no size';
+        for (final (what, chunkSize, error) in [
+          ('no chunk size', 0, isA<InvalidHeaderError>()),
+          (
+            'a chunk size above the largest one',
+            ObjectEncryptor.maxChunkSize + 1,
+            isA<CorruptedObjectError>(),
+          ),
+        ]) {
+          test('$what, $how, under $under: every read throws, and nothing is '
+              'copied', () async {
+            await damaged(chunkSize, streamed: streamed, names: names);
+            final enc = over(FakeEncryptor());
+            for (final MapEntry(key: name, value: read) in reads.entries) {
+              await expectLater(read(enc), throwsA(error), reason: name);
+            }
+            if (!names) await expectLater(enc.head('k'), throwsA(error));
+            expect(await inner.exists('copied'), isFalse);
+          });
+        }
+      }
+    }
+
+    test('ends no listing: the object is in it with no information', () async {
+      await damaged(0, streamed: false, names: false);
+      final enc = over(FakeEncryptor(streamChunkSize: 64));
+      await enc.write('a', content);
+      await enc.write('z', content);
+      final page = await enc.listPage('', limit: 9, withInfo: true);
+      expect(
+        {for (final entry in page.entries) entry.key: entry.info?.size},
+        {'a': 200, 'k': null, 'z': 200},
+      );
+    });
+
+    test('another one than its record names: every read throws an '
+        'InvalidHeaderError that names both', () async {
+      await damaged(65, streamed: true, names: true);
+      final enc = over(FakeEncryptor());
+      for (final MapEntry(key: name, value: read) in reads.entries) {
+        await expectLater(
+          read(enc),
+          throwsA(
+            isA<InvalidHeaderError>().having(
+              (e) => '${e.cause}',
+              'cause',
+              allOf(contains('64'), contains('65')),
+            ),
+          ),
+          reason: name,
+        );
+      }
+      expect(await inner.exists('copied'), isFalse);
+    });
+
+    test('of an object replaced between the head and the bytes is read as the '
+        'new one', () async {
+      final writer = over(FakeEncryptor(streamChunkSize: 64));
+      await writer.writeStream('k', Stream.value(content));
+      for (final read in [
+        (EncryptedBackend enc) => enc.read('k'),
+        (EncryptedBackend enc) async => Uint8List.fromList([
+          for (final piece in await enc.readStream('k').toList()) ...piece,
+        ]),
+      ]) {
+        await writer.writeStream('k', Stream.value(content));
+        final racing = _ReplacesOnceArmed(
+          inner,
+          () =>
+              over(FakeEncryptor(streamChunkSize: 16))
+                  .writeStream('k', Stream.value(seqBytes(90))),
+        );
+        final enc = EncryptedBackend(
+          inner: racing,
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('k'),
+        );
+        await enc.exists('k');
+        racing.armed = true;
+        expect(await read(enc), seqBytes(90));
+      }
+    });
+  });
+
+  group('an object cut at a chunk edge or with a changed header', () {
+    // An encryptor that marks the last chunk and authenticates its header.
+    late InMemoryBackend inner;
+    late EncryptedBackend enc;
+    final content = seqBytes(200);
+    final writes = <String, Future<void> Function()>{
+      'written': () => enc.write('k', content),
+      'streamed': () => enc.writeStream('k', Stream.value(content)),
+    };
+
+    setUp(() {
+      inner = InMemoryBackend();
+      enc = EncryptedBackend(
+        inner: inner,
+        encryptor: FakeEncryptor(streamChunkSize: 64),
+        keyResolver: const FixedKeyResolver('k'),
+      );
+    });
+
+    /// Stores [change] of the stored bytes of `k`, its record as it is.
+    Future<void> changed(List<int> Function(Uint8List cipher) change) async {
+      final info = (await inner.head('k'))!;
+      final cipher = Uint8List.fromList(await inner.read('k'));
+      await inner.write(
+        'k',
+        Uint8List.fromList(change(cipher)),
+        WriteOptions(metadata: info.metadata),
+      );
+    }
+
+    final damaged = throwsA(
+      anyOf(
+        isA<ChunkVerificationError>(),
+        isA<CorruptedObjectError>(),
+        isA<InvalidHeaderError>(),
+      ),
+    );
+
+    for (final MapEntry(key: how, value: write) in writes.entries) {
+      for (final (what, change) in <(String, List<int> Function(Uint8List))>[
+        ('cut after its second chunk', (c) => c.sublist(0, 32 + 136)),
+        (
+          'whose header names the size of its first chunk',
+          (c) => c..buffer.asByteData().setUint32(4, 64, Endian.little),
+        ),
+        (
+          'whose header names one byte more',
+          (c) => c..buffer.asByteData().setUint32(4, 201, Endian.little),
+        ),
+        (
+          'whose header names chunks of 1 byte',
+          (c) => c..buffer.asByteData().setUint32(12, 1, Endian.little),
+        ),
+        (
+          'whose header names chunks of 1000 bytes',
+          (c) => c..buffer.asByteData().setUint32(12, 1000, Endian.little),
+        ),
+      ]) {
+        test('$how, $what: every read that needs what is missing fails, also a '
+            'range past the end', () async {
+          await write();
+          await changed(change);
+          await expectLater(enc.read('k'), damaged);
+          await expectLater(enc.readStream('k').toList(), damaged);
+          for (final (start, length) in [
+            (130, 10),
+            (190, 50),
+            (120, 100),
+            (200, 1),
+            (900, 1),
+          ]) {
+            await expectLater(
+              enc.readRange('k', start: start, length: length),
+              damaged,
+              reason: '$start+$length',
+            );
+          }
+          await expectLater(enc.copy('k', 'copied'), damaged);
+          expect(await inner.exists('copied'), isFalse);
+        });
+      }
+
+      test(
+        '$how, cut after its second chunk: the move with one key renames it, '
+        'cut as it is, and it still does not read',
+        () async {
+          await write();
+          await changed((cipher) => cipher.sublist(0, 32 + 136));
+          await enc.capabilities.mover!.move('k', 'moved');
+          expect((await inner.head('moved'))!.size, 32 + 136);
+          await expectLater(enc.read('moved'), damaged);
+        },
+      );
+
+      test('$how, whole: a range at and past the end is empty', () async {
+        await write();
+        for (final start in [200, 201, 900]) {
+          expect(await enc.readRange('k', start: start, length: 5), isEmpty);
+        }
+      });
+    }
   });
 
   group(

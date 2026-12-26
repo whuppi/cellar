@@ -208,6 +208,8 @@ Future<Uint8List> decryptChunk(
 
 An encryptor that does not mark the last chunk cannot find every cut. A person can cut an object and write the smaller size into its header, and then the two agree. That is why the interface asks for the mark, and why the check fails without it.
 
+No encryptor of 1.0.0 could mark the last chunk. So for your old objects, cellar compares the stored length with the size that the header or the metadata names. An object that lost its end throws `CorruptedObjectError` when you read, copy or move it.
+
 If the format of your 1.0.0 encryptor does not do this, give the new format other first bytes in its header, with the same `headerSize`:
 
 - `isEncrypted` and `parseHeader` accept both formats.
@@ -1127,7 +1129,7 @@ Going back is not supported. On the filesystem a 1.0.0 build opens a store that 
 - On the filesystem and on web there is no way back after the first open of 2.0.0. Ship every process and tab on 2.0.0 together.
 - A 1.0.0 build does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one.
 - For an encrypted object that 2.0.0 wrote, `readStream`, `readRange` and `materialize` of a 1.0.0 build give the stored, encrypted bytes, `head` gives the stored size, and nothing throws. `read` decrypts an object that was written with `write`, and gives the stored bytes of one that was written with `writeStream`. A 1.0.0 build with no `encryption` gets the stored bytes from `read` too.
-- An encrypted object that a 1.0.0 build writes is decrypted by 2.0.0 in any store.
+- An encrypted object that a 1.0.0 build writes is decrypted by 2.0.0 in any store. One empty object does not last: when your encryptor writes a header alone for it, in a store that 2.0.0 created, it throws `CorruptedObjectError` after you move it or change its metadata. It held no bytes, so nothing is lost.
 - A 1.0.0 build that reads an object that `ChunkedBackendUpgrade` moved sees `cellar.carriedEtag` in its metadata.
 - On web, a 1.0.0 build cannot open a database that 2.0.0 has upgraded: it fails with a version error.
 - Never run both versions on one store at the same time.

@@ -913,11 +913,23 @@ ciphertext. That is a `CorruptedObjectError`.
   is an earlier object's: a ciphertext under a record that says plain, or plain
   bytes under one that names a plaintext of another size. Its content type and
   metadata may be that object's.
-- **A header and nothing more** is an empty object when the record names a
-  plaintext of no bytes, or when it is a 1.0.0 record with the bare `encrypted`
-  and no size: 1.0.0 stored a streamed object's ciphertext first and its size in
-  a second commit. With no record, a damaged one or another size it is a cut
-  ciphertext, a `CorruptedObjectError`.
+- **A header and nothing more** is decided by the store's birth. This build
+  stores none, so in a store born at 2 it is a cut ciphertext, a
+  `CorruptedObjectError`. In a store born at 1, and under a 1.0.0 record, it is
+  an empty object when the record says encrypted and names the size 0, or neither
+  a size nor a chunk size: 1.0.0 stored a streamed object's ciphertext first and
+  its size in a second commit. The names may be the bare ones or `cellar.` ones,
+  since a metadata change writes them anew over the old bytes. With no record, a
+  damaged one or another size it is a cut ciphertext.
+- **A size that the stored length does not give is damage.** No 1.0.0 ciphertext
+  marks its last chunk, so one that was cut between two chunks decrypts without
+  an error. The layer compares three sizes: the one that follows from the stored
+  length and the chunk size, the header's when it is above 0, and the record's.
+  Two that differ are a `CorruptedObjectError` for every read, `copy` and `move`.
+  A record that does not describe its body may be an earlier object's, so its
+  size counts only where the bytes end between two chunks and are fewer than it
+  names. `head` and a listing read no header where the record names a size; they
+  refuse only a stored length with no room for it.
 
 **1.0.0's bare `encrypted` is a claim, on every backend.** 1.0.0 copied and moved
 encrypted objects into places that do not encrypt, stored them plain and kept
@@ -927,9 +939,12 @@ filesystem sidecar, an IndexedDB row or a chunk manifest, before the upgrade and
 after it.
 
 - **The sizes decide first, with no read.** The bare `originalSize` is the length
-  of the plaintext, and a ciphertext is longer by its header at least. An object
-  of exactly that size is plain. A longer one is taken as the name says. (A
-  record that does not describe its body asks the bytes there too.)
+  of the plaintext, and a ciphertext is longer by a header and a MAC at least. An
+  object of exactly that size is plain. One with room for both is taken as the
+  name says. (A record that does not describe its body asks the bytes there too.)
+  A ciphertext cut to exactly that length is told by its header, which names that
+  size too: every call that hands out bytes looks, with one header read for
+  `readRange`, `copy` and `move`. `head` and a listing do not.
 - **The bytes decide the rest:** a claim with no size, or with a larger one than
   the object, costs `head` one read of the header's length.
 - **A read finds out anyway:** it has the first bytes, and a claim over bytes with
@@ -3028,7 +3043,7 @@ The one place the two backends genuinely differ.
 | `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed. The key's `.v…` folders with no `made` that hold at most `data` go after it, and one that cannot go is left for the sweep | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
 | `move` to another bucket | the same rename; across filesystems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
-| `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
+| `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder. A file that is listed and that its path does not reach (Linux takes a name that is no text) fails it with a `WriteError`: a copy never leaves one out in silence, since a move to another filesystem then deletes the source | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
 | `size` | the bytes of the files under the incarnation, without `made` | a cursor walk over the records of the database, paid here and nowhere else |
 | what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone. A `.v…` folder with no `made` that holds at most `data`, from a create that was cut or an engine that made its old path again, goes at the open with the key folders it empties | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
 | time, commit count, stored-bytes report | none: a volume change is no object change | none: the registry writes count no commit |
@@ -3665,7 +3680,8 @@ whom the resolver answers an encryption key. The layer's own hidden
 mark (`.cellar-state-encrypted`, `lib/src/rules/key_validation.dart`) is left
 out of listings, stored totals and reports. A version 1.0.0 leftover in the
 bucket, a decrypted temp under the reserved marker with the source
-`decrypt-fresh`, is removed by the encryption layer's opening step
+`decrypt-fresh`, or with no metadata at all when a kill came before its metadata
+file, is removed by the encryption layer's opening step
 (`lib/src/decorators/encrypted/format/encrypted_ladder.dart`, through the frozen
 reader `format/from_1/encrypted_from_1_leftovers.dart`), which also clears the
 plaintext store once and writes the mark; later opens find the mark and walk

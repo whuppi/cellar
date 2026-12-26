@@ -268,7 +268,7 @@ abstract interface class StorageBackend {
   ///
   /// Local: filesystem-level copy. Encrypted: re-encrypts whenever an
   /// encryption key resolves for both places, also when it is the same key;
-  /// when none resolves for either, the stored bytes are copied as they are.
+  /// when one is missing, it throws and copies nothing.
   /// Remote: server-side `CopyObject`. The metadata travels with the body.
   Future<void> copy(String sourceKey, String destKey);
 

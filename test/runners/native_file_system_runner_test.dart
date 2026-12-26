@@ -86,6 +86,7 @@ import '../platform/native/file_system_stored_bytes_battery.dart';
 import '../platform/native/file_system_stranger_battery.dart';
 import '../platform/native/file_system_tie_battery.dart';
 import '../platform/native/file_system_two_instances_battery.dart';
+import '../platform/native/file_system_undecodable_names_battery.dart';
 import '../platform/native/file_system_vanish_battery.dart';
 import '../platform/native/file_system_version_battery.dart';
 import '../platform/native/file_system_volume_bulk_battery.dart';
@@ -232,6 +233,7 @@ void main() {
   registerFileSystemVolumeCrashTests();
   registerFileSystemVolumeMarkerTests();
   registerFileSystemOwnFoldersTests();
+  registerFileSystemUndecodableNamesTests();
   registerFormat1ReservedNamesTests();
   registerFileSystemVolumesTests();
   registerFileSystemVolumesTests(windowsStyle: true);
@@ -244,6 +246,7 @@ void main() {
   registerBucketPlaceTests();
   registerLockedFilesTests();
   registerCut100Tests();
+  registerShortened100Tests();
   registerRecordOfBodyTests();
   registerTransferredFileTests();
   registerKeyLengthFileSystemTests();
