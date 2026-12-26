@@ -51,7 +51,8 @@ final class PlaintextFiles {
   /// How often a shared materialize refills after the object changed under it.
   static const int _fillRounds = 3;
 
-  /// What `materialize` of the materializer of `EncryptedBackend` does.
+  /// What `materialize` of the materializer of `EncryptedBackend` does. The layer
+  /// offers that materializer only over an inner backend that has one.
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
@@ -59,17 +60,7 @@ final class PlaintextFiles {
   }) async {
     checkNotDisposed();
     await _opening.ready(key);
-    final innerMaterializer = _inner.capabilities.materializer;
-    if (innerMaterializer == null) {
-      throw CapabilityMissingError(
-        key: key,
-        capability: 'materializer',
-        backend: _inner.runtimeType.toString(),
-        needed:
-            'a handle of an encrypted object needs the inner backend to '
-            'hand one out',
-      );
-    }
+    final innerMaterializer = _inner.capabilities.materializer!;
     // The stored bytes are handed out whatever the record says of them.
     final info = await (decrypt ? _seen.head(key) : _inner.head(key));
     if (info == null) throw ObjectNotFoundError(key);
@@ -114,15 +105,7 @@ final class PlaintextFiles {
   }) async {
     checkNotDisposed();
     await _opening.ready(key);
-    final store = _plaintextMaterializer ?? _inner.capabilities.materializer;
-    if (store == null) {
-      throw CapabilityMissingError(
-        key: key,
-        capability: 'materializer',
-        backend: _inner.runtimeType.toString(),
-        needed: 'a handle of bytes needs a store that hands one out',
-      );
-    }
+    final store = _plaintextMaterializer ?? _inner.capabilities.materializer!;
     return store.materializeStream(stream, key: key);
   }
 
