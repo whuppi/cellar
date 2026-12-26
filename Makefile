@@ -577,6 +577,8 @@ test-device:
 	if [ $$had -eq 0 ]; then \
 	  echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="; \
 	  $(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json || rc=$$?; \
+	else \
+	  echo "=== Device: the example tour did not run. This run says something of cellar's suite only, and nothing of the example ==="; \
 	fi; \
 	rm -rf build/test; exit $$rc
 

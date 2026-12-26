@@ -204,7 +204,18 @@ checks:
       - { name: web, kind: test, subject: product }
       - { name: stores-of-releases-web, kind: outside, subject: product, data: [test/fixtures/compat] }
       - { name: seal-vectors-web, kind: outside, subject: product, data: [test/vectors/seal_1.dart, lib/src/testing/seal_cipher/seal_vectors.dart, lib/src/testing/seal_cipher/seal_cipher_known_answers.dart] }
-  test-device:    { group: pkg, title: Phone, world: phones, kind: test, subject: product, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator" }
+  # Its rows prove cellar on a phone. They prove nothing of the example: its tour
+  # runs there only where cellar_ciphers can be had, and the log says when not.
+  test-device:
+    group: pkg
+    title: Phone
+    world: phones
+    timeout_minutes: 30
+    inner_limit_seconds: 60
+    hung: test-hung
+    not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator"
+    proves:
+      - { name: suite-on-a-phone, kind: test, subject: product }
   # No row: the release workflow runs it before it publishes.
   test-archive:   { group: release, title: Archive, kind: lint, subject: artifact, data: [.pubignore, test/guards/archive_guard_test.dart], timeout_minutes: 10, not_in_check: "test-guards runs the same file" }
 

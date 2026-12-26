@@ -31,4 +31,5 @@ make test-device
 - `integration_test/tour_test.dart` checks that the tour runs to its end
   without an error and that a line of each section is on screen.
 
-`make test-device` runs both, one after the other.
+`make test-device` runs both, one after the other. Where `cellar_ciphers` cannot
+be had it runs the suite alone, and says that the tour did not run.
