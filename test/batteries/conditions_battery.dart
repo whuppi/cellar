@@ -29,9 +29,9 @@ void runConditionsBattery(
     test('the stack answers the capability it is expected to', () async {
       final built = create('one');
       try {
-        expect(built.stack.capabilities.conditions, conditions);
+        expect(built.backend.capabilities.conditions, conditions);
       } finally {
-        await (built.dispose ?? built.stack.dispose)();
+        await (built.dispose ?? built.backend.dispose)();
       }
     });
 
@@ -56,8 +56,8 @@ void runConditionsBattery(
       final one = create('one');
       final two = create('two');
       final cellar = Cellar.withBackends({
-        'one': one.stack,
-        'two': two.stack,
+        'one': one.backend,
+        'two': two.backend,
       }, defaultBucket: 'one');
       await cellar.open();
       return (cellar, [one, two]);
@@ -66,7 +66,7 @@ void runConditionsBattery(
     Future<void> closeTwo(Cellar cellar, List<ConditionsStack> stacks) async {
       await cellar.dispose();
       for (final built in stacks) {
-        await (built.dispose ?? built.stack.dispose)();
+        await (built.dispose ?? built.backend.dispose)();
       }
     }
 
@@ -207,12 +207,12 @@ void runConditionsBattery(
         final one = create('one');
         final two = create('two');
         final wrapped = _DestinationAppearsBackend(
-          (across ? two : one).stack,
+          (across ? two : one).backend,
           _cmBytes(9),
         );
         final cellar = Cellar.withBackends({
-          'one': across ? one.stack : wrapped,
-          'two': across ? wrapped : two.stack,
+          'one': across ? one.backend : wrapped,
+          'two': across ? wrapped : two.backend,
         }, defaultBucket: 'one');
         await cellar.open();
         try {
@@ -250,8 +250,8 @@ void runConditionsBattery(
           }
         } finally {
           await cellar.dispose();
-          await (one.dispose ?? one.stack.dispose)();
-          await (two.dispose ?? two.stack.dispose)();
+          await (one.dispose ?? one.backend.dispose)();
+          await (two.dispose ?? two.backend.dispose)();
         }
       }
     }, timeout: t(40));

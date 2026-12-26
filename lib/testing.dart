@@ -14,7 +14,7 @@
 ///   passes every check as not applicable.
 /// - `SameKeyConformance`: operations on one key at the same time. A read
 ///   that has started ends on one whole object, and the write that commits
-///   last leaves one whole object, never a mix of two. Its `serialisesStreams`
+///   last leaves one whole object, never a mix of two. Its `serializesStreams`
 ///   flag says whether the stack holds a key for the whole of a streamed
 ///   write; no capability says it, so the caller states it.
 /// - `IdentityConformance`: the etags of stored objects. An etag never repeats

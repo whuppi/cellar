@@ -24,7 +24,7 @@ void runBrokenFakesBattery() {
           made++;
           return BrokenBackend(InMemoryBackend(), Fault.hangsForever);
         },
-        checkBound: const Duration(milliseconds: 300),
+        checkTimeout: const Duration(milliseconds: 300),
       ).run();
 
       expect(report.total, greaterThan(0));
@@ -89,17 +89,17 @@ Set<String> _allChecks() {
   }
   for (final check in ConditionsConformance(
     create: (_) =>
-        ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
+        ConditionsStack(backend: InMemoryBackend(), files: null, dispose: null),
   ).checks) {
     names.add(check.name);
   }
   for (final check in SameKeyConformance(
     create: (_) => SameKeyStack(
-      stack: InMemoryBackend(),
+      backend: InMemoryBackend(),
       checkResidue: null,
       dispose: null,
     ),
-    serialisesStreams: false,
+    serializesStreams: false,
     reportsProgress: false,
   ).checks) {
     names.add(check.name);
@@ -138,7 +138,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   await collect(
     ConditionsConformance(
       create: (_) => ConditionsStack(
-        stack: BrokenBackend(InMemoryBackend(), fault),
+        backend: BrokenBackend(InMemoryBackend(), fault),
         files: null,
         dispose: null,
       ),
@@ -147,7 +147,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   await collect(
     ConditionsConformance(
       create: (_) => ConditionsStack(
-        stack: BrokenBackend(InMemoryBackend(conditions: false), fault),
+        backend: BrokenBackend(InMemoryBackend(conditions: false), fault),
         files: null,
         dispose: null,
       ),
@@ -156,11 +156,11 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   await collect(
     SameKeyConformance(
       create: (_) => SameKeyStack(
-        stack: BrokenBackend(InMemoryBackend(), fault),
+        backend: BrokenBackend(InMemoryBackend(), fault),
         checkResidue: null,
         dispose: null,
       ),
-      serialisesStreams: false,
+      serializesStreams: false,
       reportsProgress: false,
     ).run(),
   );

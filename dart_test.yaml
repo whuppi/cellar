@@ -22,9 +22,10 @@ tags:
   # test-cross-version` runs it, `make check` leaves it out.
   cross-version:
 
-# Every test is bounded: one with no bound of its own gets five seconds at a
-# desk, and CI multiplies that by its row's SLOW. A test that needs longer says
-# `timeout: t(N)`; see test/harness/timeouts.dart, which holds the same five.
+# Every test is bounded: one with no bound of its own gets five seconds on the
+# reference machine, and CI multiplies that by its row's SLOW. A test that needs
+# longer says `timeout: t(N)`; see test/harness/timeouts.dart, which holds the
+# same five.
 timeout: 0.1666x
 
 # A suite that never loads gives up after this long on every row. It is an

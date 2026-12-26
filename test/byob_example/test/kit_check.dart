@@ -18,7 +18,7 @@ void main() {
     _run(
       ConditionsConformance(
         create: (_) =>
-            ConditionsStack(stack: MapBackend(), files: null, dispose: null),
+            ConditionsStack(backend: MapBackend(), files: null, dispose: null),
       ).checks,
     );
   });
@@ -27,11 +27,11 @@ void main() {
     _run(
       SameKeyConformance(
         create: (_) => SameKeyStack(
-          stack: MapBackend(),
+          backend: MapBackend(),
           checkResidue: null,
           dispose: null,
         ),
-        serialisesStreams: false,
+        serializesStreams: false,
         reportsProgress: false,
       ).checks,
     );

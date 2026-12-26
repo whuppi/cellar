@@ -7,7 +7,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// Writing, deleting and changing metadata only over the etag a caller names.
 void ifMatchLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
-  StorageBackend stack() => built().stack;
+  StorageBackend stack() => built().backend;
   s.group('ifMatch on write', () {
     s.check('writes over the etag it names', () async {
       await stack().write('a', conditionBytes('one'), conditionsMeta);

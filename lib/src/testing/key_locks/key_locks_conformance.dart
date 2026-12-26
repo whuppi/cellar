@@ -49,7 +49,7 @@ final class KeyLocksConformance {
   /// A suite over the stacks [create] makes.
   const KeyLocksConformance({
     required this.create,
-    this.checkBound = defaultCheckBound,
+    this.checkTimeout = const Duration(seconds: 30),
     this.timeFactor = 1,
   });
 
@@ -60,16 +60,17 @@ final class KeyLocksConformance {
   /// encryption may ignore it.
   final FutureOr<KeyLocksStack> Function(String bucket) create;
 
-  /// How long one check may run before it fails, at a desk.
-  final Duration checkBound;
+  /// How long one check may run before it fails, on the reference
+  /// machine: the one cellar's own tests are timed on.
+  final Duration checkTimeout;
 
-  /// Multiplies [checkBound], for a machine slower than a desk.
+  /// Multiplies [checkTimeout], for a machine slower than the reference machine.
   final double timeFactor;
 
   /// Every check, in order.
   List<ContractCheck> get checks => collectChecks(
     (suite) => keyLocksChecks(suite, create),
-    bound: checkBound * timeFactor,
+    bound: checkTimeout * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.

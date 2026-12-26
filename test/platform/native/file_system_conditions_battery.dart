@@ -59,7 +59,7 @@ void registerFileSystemConditionsTests() {
       final root = '${tempRoot.path}/${counter++}';
       final backend = FileSystemBackend(root);
       return ConditionsStack(
-        stack: wrap == null ? backend : wrap(backend),
+        backend: wrap == null ? backend : wrap(backend),
         files: () => _filesUnder(currentFileSystemOs(), root),
         dispose: null,
       );
@@ -70,7 +70,7 @@ void registerFileSystemConditionsTests() {
       final root = '/volatile/${counter++}';
       final backend = fileSystemBackendWithSeams(root, os: os);
       return ConditionsStack(
-        stack: wrap == null ? backend : wrap(backend),
+        backend: wrap == null ? backend : wrap(backend),
         files: () => _filesUnder(os, root),
         dispose: null,
       );

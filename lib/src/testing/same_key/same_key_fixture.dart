@@ -40,7 +40,7 @@ final class SameKeyFixture {
   /// The fixture of the checks of one stack.
   const SameKeyFixture({
     required this.backend,
-    required this.serialisesStreams,
+    required this.serializesStreams,
     required this.reportsProgress,
   });
 
@@ -49,7 +49,7 @@ final class SameKeyFixture {
 
   /// Whether the stack holds a key from the start of a streamed write to its
   /// end.
-  final bool serialisesStreams;
+  final bool serializesStreams;
 
   /// Whether the stack reports the progress of a streamed write.
   final bool reportsProgress;

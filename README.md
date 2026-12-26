@@ -776,7 +776,7 @@ Future<void> main() async {
 
 - `create` makes a new, empty backend for each check. It receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
 - `damageObject` makes one object of your store impossible to read, for example with random bytes in place of its record. The tests then check that a damaged object stays in the listing, and that you can delete it and write it again. Without this argument, cellar does not run these checks and reports them as not applicable.
-- `checkBound` and `timeFactor` set how long one check can take.
+- `checkTimeout` and `timeFactor` set how long one check can take.
 
 If you put cellar's encryption over your backend, give the name to the encryption layer. The layer binds each object to the name of its bucket:
 

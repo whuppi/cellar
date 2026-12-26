@@ -18,7 +18,7 @@ endif
 DART := $(FVM_FLOOR_DART)
 endif
 TEST_RESULTS_DIR ?= test-results
-# The row's machine factor, passed by the row as SLOWDOWN=<n>: 1 at a desk.
+# The row's machine factor, passed by the row as SLOWDOWN=<n>: 1 on the reference machine.
 SLOWDOWN ?= 1
 export SLOWDOWN
 TIMEOUT := --timeout=$(SLOWDOWN)x
