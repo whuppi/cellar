@@ -34,12 +34,12 @@ final class BelievedTime {
   ///
   /// With a trusted source a stamp is an upper bound of the write's time, or
   /// absent: the time of the source's latest answer this run plus the time since
-  /// it came (A-1), the larger of what the monotonic clock and the wall clock
+  /// it came, the larger of what the monotonic clock and the wall clock
   /// say. It is null when the source has not answered in this run, and when the
   /// two differ by more than [stampClockTolerance]: the device slept or its clock
   /// was set, and no one knows how long ago the answer came. The next pass that
   /// hears an answer dates the object. Without one: the later of the device's clock
-  /// and [bucket]'s believed time (B-2). Each stamp of a bucket is later than
+  /// and [bucket]'s believed time. Each stamp of a bucket is later than
   /// the one given before it in this run: a stamp in the same clock step as
   /// the last one is a microsecond later.
   DateTime? stampForWrite(BucketLedger bucket) {

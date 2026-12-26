@@ -186,7 +186,7 @@ final class EvictionPass {
     var moved = false;
     // The highest time any pass has used as deletionNow without a trusted
     // source, kept in the bucket's record: a write stamps its age from it
-    // when it is later than the device's clock (B-1, B-2).
+    // when it is later than the device's clock.
     final believed = bucket.believed;
     if (believed == null || now.isAfter(believed)) {
       bucket.believed = now;
@@ -365,7 +365,7 @@ final class EvictionPass {
               if (trustedNow != null) {
                 if (info != null &&
                     (stamp == null || stamp.isAfter(trustedNow))) {
-                  // A-2 and C-1: no stamp, or a stamp later than the trusted
+                  // An object with no stamp, or with one later than the trusted
                   // time, is kept in this pass, and stamped with that time when
                   // this pass heard it. A time from before may be earlier than
                   // the write, and would age the object too soon.
@@ -380,12 +380,13 @@ final class EvictionPass {
                   aged = true;
                 }
               }
-              // A-3: no answer leaves every object alone; A-4: the store's
-              // lastModified is never read for age.
+              // A pass that heard no answer leaves every object alone, and with
+              // a source the store's lastModified is never read for age.
             } else {
-              // Without a source: C-2 resets a stamp, or a store date with no
-              // stamp, later than both the device's clock and the believed
-              // time; B-3 ages an object with no stamp by its store date.
+              // Without a source an object with no stamp ages by its store
+              // date, and a stamp or such a date that is later than both the
+              // device's clock and the believed time is reset to the later of
+              // the two.
               final floor = _later(bucket.believed!, bucket.lastStamp);
               final seenAt = stamp ?? entry.lastModified;
               if (seenAt.isAfter(floor)) {

@@ -19,8 +19,8 @@ final class _ShortRange implements Exception {
 }
 
 /// Reads and lists objects in plaintext: a sealed one through [SealedObjects],
-/// one of the encryptor format through the application's encryptor, a plain
-/// one as it is where the bucket's mode allows it.
+/// one of the encryptor format through the application's encryptor, an
+/// unencrypted one as it is where the bucket's mode allows it.
 ///
 /// Cellar's own records are read as they are stored, in every mode: they are
 /// plain, and no caller can name one.
@@ -111,7 +111,7 @@ final class EncryptedReads {
     );
   }
 
-  /// Refuses the plain object [info] where only encrypted ones are read.
+  /// Refuses the unencrypted object [info] where only encrypted ones are read.
   void _refusePlain(ObjectInfo info) =>
       _seen.refuseUnreadable(_seen.asPlain(info));
 
@@ -508,8 +508,8 @@ final class EncryptedReads {
       // The object went between the listing and its header read: judged below
       // as a replacement, which head then answers.
     } on InvalidHeaderError {
-      // The header is damaged, or a plain object replaced this one before its
-      // header was read: head below tells which.
+      // The header is damaged, or an unencrypted object replaced this one
+      // before its header was read: head below tells which.
     } on StorageError catch (error, stack) {
       if (!isUnreadableInfo(error)) {
         Error.throwWithStackTrace(error, stack);

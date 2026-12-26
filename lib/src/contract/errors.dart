@@ -182,12 +182,12 @@ enum UnsupportedEncryptionReason {
   encryptorNotGiven,
 }
 
-/// A plain object stands where the bucket holds only encrypted ones.
+/// An unencrypted object stands where the bucket holds only encrypted ones.
 ///
 /// The object was put there from outside cellar, or was written before the
 /// bucket required encryption. Nothing of it is handed out.
 final class UnencryptedObjectError extends StorageError {
-  /// [key] is the plain object.
+  /// [key] is the unencrypted object.
   const UnencryptedObjectError(String key)
     : super(
         'A plain object in a bucket that holds only encrypted ones',
@@ -524,8 +524,8 @@ final class PreconditionFailedError extends StorageError {
 /// "only if unchanged" is never given "whatever the state". A backend with no
 /// encryption layer throws it for a write that carries `encrypt: true`, before
 /// a byte is stored: a caller that asked for an encrypted object is never given
-/// a plain one. A backend that hosts volumes throws it too, for a volume it cannot make or copy in the
-/// form it has.
+/// an unencrypted one. A backend that hosts volumes throws it too, for a volume
+/// it cannot make or copy in the form it has.
 ///
 /// It is a mistake of the calling code, so it is an [Error] and not a
 /// [StorageError]: `on StorageError` does not catch it. Ask the backend's

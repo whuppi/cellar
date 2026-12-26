@@ -12,8 +12,8 @@ import 'package:cellar/src/encryption/seal_cipher.dart';
 /// Stored bytes of one version of one object.
 typedef StoredBytes = Future<Uint8List> Function(int offset, int length);
 
-/// One version of a sealed object whose grant has opened: its chunk keys, and
-/// where its chunks lie.
+/// One version of a sealed object whose wrapped data key has opened: its chunk
+/// keys, and where its chunks lie.
 final class OpenSeal {
   /// The seal of the object at [key], with a chunk key for each run.
   OpenSeal({
@@ -26,7 +26,7 @@ final class OpenSeal {
     required this._stored,
   });
 
-  /// The storage key the grant was opened for.
+  /// The storage key the wrapped data key was opened for.
   final String key;
 
   /// The seal entry of this version.
@@ -182,12 +182,13 @@ final class _Session {
   bool retired = false;
 }
 
-/// The seals opened last, so a run of range reads opens a grant once.
+/// The seals opened last, so a run of range reads opens a wrapped data key
+/// once.
 ///
 /// It holds chunk keys only. No data key and no wrapping key outlives the call
-/// that needed it: what has to seal a grant again opens the old one again. The
-/// caller asks the application for the wrapping key before each use, and calls
-/// [drop] when there is none.
+/// that needed it: what has to seal a data key again opens the old wrapped one
+/// again. The caller asks the application for the wrapping key before each use,
+/// and calls [drop] when there is none.
 final class SealSessions {
   /// The most seals kept.
   static const int most = 32;

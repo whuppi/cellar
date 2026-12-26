@@ -40,11 +40,11 @@ import 'package:cellar/src/rules/reserved_metadata.dart'
 /// the two places may differ and the destination could then never be decrypted.
 /// `head` and the listings answer with [ObjectInfo.encrypted] true and the
 /// stored size. A delete, a write over the key and a materialize with
-/// `decrypt: false` work, as does every call on a plain object.
+/// `decrypt: false` work, as does every call on an unencrypted object.
 ///
 /// An object whose record the store cannot read may be encrypted, and only an
 /// encryptor could tell: a read, a copy, a move and a metadata change of it
-/// throw [CorruptedRecordError], a plain object's too.
+/// throw [CorruptedRecordError], an unencrypted object's too.
 ///
 /// Each read costs one `head` more than a read of [inner]. The record is the
 /// one the head found, so an object that another instance replaces between the
@@ -166,10 +166,10 @@ final class LockedBackend extends ForwardingBackend
     (name) => isEncryptionFamilyName(name) && !isEncryptionHintName(name),
   );
 
-  /// Whether [info] is a plain object that an earlier build named encrypted: it
-  /// copied an encrypted one to a place that does not encrypt, and kept the
-  /// names. The object is exactly as long as the plaintext they name, and a
-  /// ciphertext is longer by its header at least.
+  /// Whether [info] is an unencrypted object that an earlier build named
+  /// encrypted: it copied an encrypted one to a place that does not encrypt,
+  /// and kept the names. The object is exactly as long as the plaintext they
+  /// name, and a ciphertext is longer by its header at least.
   bool _isStoredPlain(ObjectInfo info) =>
       isBareEncrypted(info.metadata, _storeBorn) &&
       namedOriginalSize(info.metadata, _storeBorn) == '${info.size}';
@@ -305,7 +305,7 @@ final class LockedBackend extends ForwardingBackend
   static const int _replaceAttempts = 3;
 
   /// Replaces the metadata and keeps the names the encryption layer wrote:
-  /// without them the object would pass for a plain one afterwards.
+  /// without them the object would pass for an unencrypted one afterwards.
   @override
   Future<void> replaceMetadata(
     String key, {

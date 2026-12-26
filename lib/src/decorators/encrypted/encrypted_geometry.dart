@@ -133,8 +133,8 @@ EncryptedGeometry? resolveEncryptedGeometry({
 /// of [originalSize] bytes: it is longer by one header and a whole number of
 /// MACs, one for each chunk, and a chunk holds at least one byte (an empty
 /// plaintext has one empty chunk, or none where an earlier build stored a header
-/// alone). The chunk size is not known here, so a plain object that is longer by
-/// exactly such a length passes too.
+/// alone). The chunk size is not known here, so an unencrypted object that is
+/// longer by exactly such a length passes too.
 bool mayFrame({
   required int storedSize,
   required int originalSize,

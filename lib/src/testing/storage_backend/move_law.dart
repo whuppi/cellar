@@ -92,9 +92,9 @@ void moveLaw(Suite s, StorageBackend Function() backend) {
       });
     });
 
-    // A plain object keeps its time over every mover. An encrypted one keeps it
-    // where the encryption layer says that the store below can; elsewhere it is
-    // written again, and may take the time of the move.
+    // An unencrypted object keeps its time over every mover. An encrypted one
+    // keeps it where the encryption layer says that the store below can;
+    // elsewhere it is written again, and may take the time of the move.
     s.check('keeps the time the object was written', () async {
       await run((mover) async {
         final keepsSealed =

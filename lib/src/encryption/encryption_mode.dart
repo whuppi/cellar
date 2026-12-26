@@ -3,13 +3,16 @@
 /// It is not a cipher's mode of operation. A minor version may add a
 /// value; switch with a default.
 enum EncryptionMode {
-  /// Every object is encrypted. A plain object found in the store is refused.
+  /// Every object is encrypted. An unencrypted object found in the store is
+  /// refused.
   required,
 
-  /// A write is encrypted unless it asks for plain; plain objects are read.
+  /// A write is encrypted unless it asks for plain; unencrypted objects are
+  /// read.
   byDefault,
 
-  /// A write is plain unless it asks for encryption; plain objects are read.
+  /// A write is plain unless it asks for encryption; unencrypted objects are
+  /// read.
   onRequest,
 
   /// The bucket has no encryption layer.
