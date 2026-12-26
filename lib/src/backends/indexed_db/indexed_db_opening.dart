@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/store_access.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
@@ -158,11 +159,7 @@ final class IndexedDbOpening {
     _setAccess(StoreAccess.heldByOlderBuild);
     if (_noticed) return;
     _noticed = true;
-    try {
-      _notice?.call();
-    } catch (_) {
-      // A notice is told, never a reason to fail the open.
-    }
+    tell(() => _notice?.call());
   }
 
   Future<void> _askHeld(web.LockManager locks) async {
@@ -336,6 +333,7 @@ final class _NameAccess {
   IndexedDbOpening? _entry;
   void Function()? _forward;
   IncompatibleStoreError? _superseded;
+  bool _readOnly = false;
   Future<void>? _probing;
 
   Stream<StoreAccess> get changes => _changes.stream;
@@ -366,7 +364,25 @@ StoreAccess accessOfName(String databaseName) {
   if (supersededOf(databaseName) != null) {
     return StoreAccess.supersededByNewerBuild;
   }
-  return pendingOpenOf(databaseName)?.access ?? StoreAccess.free;
+  final pending = pendingOpenOf(databaseName)?.access ?? StoreAccess.free;
+  final readOnly = _names[databaseName]?._readOnly ?? false;
+  return worseAccess(
+    pending,
+    readOnly ? StoreAccess.readOnlyByNewerBuild : StoreAccess.free,
+  );
+}
+
+/// Records whether the mark of [databaseName] forbids this build to change it,
+/// and tells each listener the access once, when that starts and when it ends.
+/// Called at every mark read. Under a worse access nothing changes for a
+/// listener, so nothing is told.
+void setReadOnly(String databaseName, {required bool forbidden}) {
+  final name = _nameAccessOf(databaseName);
+  if (name._readOnly == forbidden) return;
+  final before = accessOfName(databaseName);
+  name._readOnly = forbidden;
+  final now = accessOfName(databaseName);
+  if (now != before) name._changes.add(now);
 }
 
 /// Records that a newer build holds [databaseName], refused with [error], and

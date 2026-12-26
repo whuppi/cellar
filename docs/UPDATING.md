@@ -1,6 +1,6 @@
-# Updating cellar
+The recipes are for the maintainer, who writes the changelog entry.
 
-> **Type:** maintenance · **Scope:** cellar · **Status:** SHIPPED · **Last verified:** 2026-12-03
+# Updating cellar
 
 Maintenance recipes. For architecture see
 [`ARCHITECTURE.md`](ARCHITECTURE.md). For capability status see
@@ -23,6 +23,7 @@ Maintenance recipes. For architecture see
 | A new `Cellar` method or `StorageBackend` member | [S4 — Add a facade method](#s4--add-a-facade-method) |
 | An OS behaves differently for a file operation | [S5 — Add an OS quirk](#s5--add-an-os-quirk) |
 | Before cutting a release | [S6 — Release](#s6--release) |
+| `cellar_ciphers` is on pub.dev for the first time | [After the first release of cellar_ciphers](#after-the-first-release-of-cellar_ciphers) |
 | A change reaches what `cellar_flutter` re-exports or forwards | [S7 — Keep the satellite `cellar_flutter` in step](#s7--keep-the-satellite-cellar_flutter-in-step) |
 | A browser, or a version of one, is to be run by CI | [S8 — Add a browser to the web rows](#s8--add-a-browser-to-the-web-rows) |
 | A release run does not start, or fails | [Release mechanics](#release-mechanics), Failure recovery |
@@ -39,12 +40,12 @@ trust memory or docs):
 | Pinned behavior | Where it's relied on | Re-verify when |
 |---|---|---|
 | Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_io.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
-| `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `indexed_db_backend_web.dart` | any package:web major |
+| `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `store/idb_requests.dart`, `store/idb_connection.dart` | any package:web major |
 | `indexedDB.open(name)` without a version opens an existing database at its current version, and fires `upgradeneeded` with `oldVersion == 0` when absent, which is aborted so nothing is created — how volume existence, copy and a newer store's version are read; `indexedDB.databases()` is never called, since Firefox 126 does not answer it while a delete is blocked | `store/idb_connection.dart`, `store/volume_databases.dart` | any package:web major or browser change to open, abort or `upgradeneeded` |
-| `kCFURLIsExcludedFromBackupKey` as the backup-exclusion promise, stored in the raw `com.apple.metadata:com_apple_backup_excludeItem` attribute with the value the system's own property layer writes (61-byte plist on macOS, 22 ASCII bytes `com.apple.MobileBackup` on iOS) and read back through the property layer; the deprecated raw attribute whose *name* is `com.apple.MobileBackup` is never used | `os/apple_backup_exclusion` | OS majors; both halves are observed end-to-end (roadmap) |
-| Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/platform/windows/windows_file_system_os.dart` tombstones | never expected to change; the CI Windows leg would catch it |
+| `kCFURLIsExcludedFromBackupKey` as the backup-exclusion promise, stored in the raw `com.apple.metadata:com_apple_backup_excludeItem` attribute with the value the system's own property layer writes (61-byte plist on macOS, 22 ASCII bytes `com.apple.MobileBackup` on iOS) and read back through the property layer; the deprecated raw attribute whose *name* is `com.apple.MobileBackup` is never used | `os/shared/darwin/darwin_backup_exclusion.dart` | OS majors; both halves are observed end-to-end (roadmap) |
+| Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/platform/windows/windows_file_system_os.dart` tombstones; the real calls are NT calls (`win32_ffi_calls.dart`) that return their status | never expected to change; the CI Windows leg would catch it |
 | Windows refuses a rename of a folder that holds an open file (`ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`), and POSIX renames it and keeps the open files working | `os/platform/windows/windows_file_system_os.dart` `isFolderInUse`, the volume fence test | never expected to change; the CI Windows leg runs the fence test and accepts either outcome |
-| dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in lib, example, and test | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
+| dart2js has NO 64-bit ByteData accessors | everywhere — `make test-guards` rejects `get/setUint64/Int64` in `lib`, `example/lib` and `test` | Dart SDK majors (if dart2js ever grows them, the guard can relax) |
 | `dart test -p chrome`, never `flutter test --platform chrome` | `make test-web` | flutter_test bumps — CanvasKit hangs headless Chrome (see dart_test.yaml) |
 | Every string cellar persists — filesystem suffixes, directory names, IndexedDB database and store names, metadata keys, sidecar filenames | `test/platform/native/frozen_strings_battery.dart` | any rename sweep — a renamed identifier is free, a renamed stored string orphans every object already written |
 
@@ -95,8 +96,11 @@ still break is code, which the steps below find.
 5. Add the `test-all` label and read every row of the Checks run.
 6. Merge the pull request whole, or keep it open.
 
-There is no second pass over an app template: `example/` holds one Dart
-file and a README, with no platform folders to compare.
+`example/` holds one Dart file and a README, with no platform folders.
+`example_flutter/` has two, `android/` and `ios/`, which come from Flutter's
+app template. After an upgrade, make a new app with the new Flutter in a
+folder outside the repository (`flutter create --platforms=android,ios`),
+compare its two folders with these, and take over what the template changed.
 
 ---
 
@@ -141,7 +145,7 @@ Same as a backend but under `lib/src/decorators/<name>/`: implement
 dispose what you didn't create. Build its `capabilities` from the inner
 backend's with the full `BackendCapabilities` constructor, offering only
 what the decorator can still deliver. Conformance-run it over `InMemoryBackend` in both runners (the
-chunked/encrypted invocations are the template), and add a `runCapabilityLaw`
+encrypted invocation is the template), and add a `runCapabilityLaw`
 call beside each with the exact set it offers. If it composes with
 others, add a stack to `stack_battery.dart`. The gate is `make check`.
 
@@ -153,14 +157,16 @@ per-backend truths** for how the two backends differ. A backend earns the
 capability only when it can hand an engine something to open; a remote
 object store cannot, and stays a plain backend.
 
-1. Write a class that `implements VolumeHost` (`create`, `keys`, `size`,
+1. Write a class that `implements VolumeHost` (`create`, `forms`, `keys`, `size`,
    `delete`, `copyTo`, `moveTo`) and offer an instance of it as `volumes:`
    in the value the backend answers from `capabilities`. It is an object of
    its own, never the backend: the backend's `delete` is an object's. A
    decorator is not a host: it offers its inner backend's `volumes`.
-   Answer the `Volume` form the backend speaks, or add a form to the sealed
-   type when the backend is genuinely a third kind (a folder and an
-   IndexedDB database are the two that ship).
+   Answer the `Volume` form the backend speaks (a folder, an IndexedDB
+   database and an OPFS folder ship). A backend that is truly a fourth kind
+   adds a subtype of `Volume`: a minor version may do that, since the type is
+   not sealed. Give it a branch in `ScopeVolumes.volumeCreate`, and name it in
+   the changelog.
 2. `create` makes the volume when there is none and answers the same volume
    when asked again, also when two instances ask at once: decide it in one
    step of the store (a lock, a transaction), never by looking and then
@@ -172,10 +178,11 @@ object store cannot, and stays a plain backend.
    `head`, `list`, `listPage`, `delete`, `deletePrefix` or `copy` sees
    it, and no change of it raises the commit count `OtherWriters` reports.
 4. `delete`, `copyTo` and `moveTo` keep the contract: a delete or move
-   either succeeds and cuts an open engine off, or throws
-   `VolumeInUseError` having changed nothing. They never wait for the
-   engine. `copyTo` and `moveTo` throw `ObjectNotFoundError` for a source
-   with no volume and `KeyConflictError` for a destination that has one;
+   either succeeds, or throws `VolumeInUseError` having changed nothing. They
+   never wait for an engine and do not promise to see one. An engine still open
+   on the old place never touches a volume created later under the old key,
+   since the host never makes the name of the old place again. `copyTo` and `moveTo`
+   throw `ObjectNotFoundError` for a source with no volume and `KeyConflictError` for a destination that has one;
    they reach the destination through `dest` and throw `ArgumentError`
    when it belongs to another kind.
 5. Every step that a crash can cut leaves the old volume or the new one,
@@ -202,11 +209,14 @@ A capability is something only some backends can do, offered as a field of
 
 1. Define the interface the caller will use, in `lib/src/contract/capabilities/`, and export
    it from `backend.dart`.
-2. Add a required field of that type, nullable, to `BackendCapabilities`
-   and to its `none()` constructor. Do not add a default to the full
-   constructor: the compile errors that follow are the list of every
-   backend and decorator that must decide.
-3. Fix each error by its rule: a backend that can do it offers itself; a
+2. Add a nullable field of that type to `BackendCapabilities`, as an optional
+   parameter of the full constructor with no default (a `bool` defaults to
+   `false`), and to its `none()` constructor. Only the fields 2.0.0 was
+   released with are required: a required one added later is a major version,
+   since every backend and wrapper an application wrote stops compiling.
+3. No compile error lists the places that must decide, so search `lib/` and
+   `test/` for `BackendCapabilities(` and decide at each one by its rule: a backend that can do it offers a
+   private object that does it, never itself (**Capabilities** says why); a
    decorator offers its inner backend's value only when it still delivers it
    (an encryption layer that changes the bytes does not), and null
    otherwise. Update the table in **Capabilities** and the capability
@@ -218,9 +228,24 @@ A capability is something only some backends can do, offered as a field of
 4. A caller reads `backend.capabilities.<field>`. A type test or cast to
    the interface in `lib/` fails `make test-guards`: add the interface to
    that guard in the `Makefile`.
-5. Changelog entry, migration entry (a new member of `BackendCapabilities`
-   breaks no one who calls `none()`, but breaks every full constructor),
-   roadmap row. The gate is `make check`.
+5. Changelog entry and roadmap row. The changelog tells the author of a
+   wrapper that the wrapper hides the new capability until it offers it. The
+   gate is `make check`.
+
+A later ability of a capability that is already there is a second interface
+that extends it, never a new member or parameter: an application implements
+the first one. Cellar asks for the second by type, in one place
+(`AgeKeepingMover` over `ObjectMover`, in `StorageScope.move`, is the shipped
+example). `test/guards/interface_members.txt` holds the members of every such
+interface, and its guard refuses a change of one.
+
+`make interface-members` writes that file from the sources, and prints each line
+it changed. Nothing else writes it: not a gate, not a hook, not an edit by hand.
+A new interface adds lines, and that is no break. When a pull request changes or
+removes a line that a release has, its reviewer asks two questions. Is this the
+next major version? If it is not, why is the new ability no new capability and no
+second interface? Without an answer to the second, the sources go back and the
+file with them. A line that no release has yet can change freely.
 
 ## S3d — Add a check to the conformance, conditions or same-key suite
 
@@ -233,10 +258,12 @@ A capability is something only some backends can do, offered as a field of
 
 ## S4 — Add a facade method
 
-1. If it belongs to the per-backend contract, it goes on
-   `StorageBackend` — and then it must be implementable by EVERY
-   backend, with conformance cases pinning it. If only some backends
-   can honor it, it is a capability (S3c) instead.
+1. In 2.x nothing is added to `StorageBackend`: an application implements it,
+   so a new member or parameter stops its backend from compiling, and that is
+   a major version. What a backend can newly do is a capability (S3c). In a
+   major version, a member that belongs to the per-backend contract goes on
+   `StorageBackend`, must be implementable by every backend, and gets
+   conformance cases that pin it.
 2. Facade-level orchestration (cross-bucket, lifecycle, scoping)
    goes on `Cellar`, routed through `StorageScope`. Results must speak
    scope-relative keys (`storage_scope.dart` `_unscoped` is the rule).
@@ -244,7 +271,20 @@ A capability is something only some backends can do, offered as a field of
    which runs on both worlds automatically.
 4. If the capability is user-visible, it earns a section in
    `example/main.dart` and its pinned lines in
-   `test/example/example_battery.dart`; the gate is `make check`.
+   `test/example/expected_output.txt`; the gate is `make check`.
+
+## The bound of a test
+
+A test has 5 seconds, or the `t(N)` it states, on the reference machine with its
+file run alone. The bound finds a hang and a test that grew, so it moves by one
+thing only: `SLOWDOWN`, which a row or a person on a slow machine states. A test
+may use at most half of its bound there. `make test-headroom` names each one that
+uses more. Cut it into smaller tests that prove the same together; never raise
+its number, excuse it or run it again until it passes. On a busy machine only a
+run that names nothing counts, so judge a named test again when the machine is
+quiet: the line of its file gives the load.
+
+---
 
 ## S5 — Add an OS quirk
 
@@ -254,7 +294,7 @@ OS (or a new subclass wired into `currentFileSystemOs()` in
 the port lacks is added to the port, to `DartIoFileSystemOs` and to
 `VolatileFileSystem` together. Never an inline branch in the backend or under
 `store/`.
-White-box tests import the native file directly and inject `os:`;
+White-box tests import the native file directly and build the backend with `fileSystemBackendWithSeams`;
 cross-OS behavior is testable from any host that way, with the real-OS
 CI leg as the final proof. The gate is `make check`.
 
@@ -267,17 +307,25 @@ the failure table.
 
 1. Read the released floor: `git fetch --tags origin`, then the changelog
    as it stands at the newest tag.
-2. Write the entry from the diff since that tag, in the changelog's own
-   standard (the comment block at the top of each file). A breaking
+2. Write the entry from the diff since that tag, in the standard each
+   changelog links. A breaking
    bullet also needs its section in `docs/MIGRATION.md`.
 3. Preview what pub.dev will show as the changelog (see **Release
    mechanics**, "Preview the pub.dev changelog").
 4. Run `make test-guards`: it checks the entry's shape and its
    migration section.
-5. Run `make ask-mutation`: every ask test must be killed and none may
+5. Run `make test-cross-version`. It is not part of `make check`: it runs the
+   cross-version suites against the v1.0.0 tag, then `make migration-before`
+   (every Before sample of `docs/MIGRATION.md` compiles against the tag) and
+   `make migration-cases` (the store samples, run on the tag and on HEAD).
+   It needs Chrome. Run `make migration-cases` alone when only the samples
+   changed.
+6. Run `make ask-mutation`: every ask test must be killed and none may
    survive. It is too slow for `make check`, so it runs here, before a
    release.
-6. Follow the prerelease or the stable steps in **Release mechanics**.
+7. Run `make test-headroom` on a quiet machine: it must name no test (see
+   [The bound of a test](#the-bound-of-a-test)).
+8. Follow the prerelease or the stable steps in **Release mechanics**.
    The gate is `make check` green on the pull request. A new tag also needs
    its committed stores: follow **After a release tag**.
 
@@ -288,27 +336,60 @@ minor (additive) or a new major spec file, and the freeze guard in
 
 ---
 
+## After the first release of cellar_ciphers
+
+The example uses `cellar_ciphers`, which is published after `cellar`. Until then
+its three checks are `local` in `tool/support.yaml`: they have no row, and only a
+machine with a checkout of that package runs them. Once it is on pub.dev:
+
+1. In `test/example/pubspec.yaml` and `example_flutter/pubspec.yaml`, replace
+   `any` with the published version, and delete each `pubspec_overrides.yaml` on
+   your machine. Commit `example_flutter/pubspec.lock`.
+2. In `tool/support.yaml`, replace each `local:` with the keys of a check that has
+   rows, as `test-byob` has them. `analyze-example` runs at one cell. `test-example`
+   and `verify-example` take `inner_limit_seconds: 60` and `hung: test-hung`, and
+   run on Linux, macOS and Windows; `verify-example` also takes `not_in_check`.
+3. Under `never`, say that neither runs on a phone, nor on the Dart floor, which is
+   older than the Dart that `cellar_ciphers` needs. Add their `rows`.
+4. Put `test-example` and `verify-example` back into the list in
+   `test/guards/test_bounds_test.dart`.
+5. In the `Makefile`, take the empty `cellar_ciphers` package out of
+   `test-device`, so that a phone row always runs the tour too.
+6. Run `make support-write`, then `make check`, which must name nothing as not run.
+
 ## After a release tag
 
 The tag's own code writes its committed stores, so after the tag exists a
-person only adds data. Run these in order, from the repository root.
+person only adds data. The folder `test/fixtures/compat/<tag>/` may be there
+already: the first tag of a new format brings the stores of that format, written
+just before the tag. Nothing in it changes any more; new stacks go beside them.
+Run these in order, from the repository root, with the tag fetched.
 
 1. Add the tag's row to `compatTags` in `tool/compat/core/fixture_stacks.dart`:
    `api` (1 or 2), the native `stacks`, and the web `webStacks`. An api 2 tag
    writes `plain`, `encrypted` and `partStore` natively, and `webPlain` and
-   `webEncrypted` in the browser.
+   `webEncrypted` in the browser. Ciphertext does not compress, so the two
+   encrypted stacks write smaller bodies: the web one by `webEncryptedPlan`, and
+   the native edge seeds (101 to 104) by `sealedEdgeOpMix`. That mix draws the
+   ops of the plain stack's edge seeds with their long lengths at a quarter, one
+   byte either side of whole 4096-byte chunks, the size these stores seal in.
+   Both also hold seed 403, drawn by `oneChunkOpMix`: an empty body, one chunk,
+   and one byte either side of it.
 2. Fill `tool/formats.yaml`. For each row whose spec file the tag is the first to
-   hold, set `tags: {<minor>: <tag>}` and list its `fixtures:` folders under
-   `test/fixtures/compat/<tag>/`. `make test-guards` prints each row it wants and
-   the exact line to write.
+   hold, set `tags: {<minor>: <tag>}` and add its `fixtures:` folders under
+   `test/fixtures/compat/<tag>/` to those listed. `make test-guards` prints each
+   row it wants and the exact line to write.
 3. `make compat-fixtures TAG=<tag>` and `make compat-web-fixtures TAG=<tag>`.
    Each writes only the runs whose files are missing and prints a line for each
    run it skips. A run with only one of its two files fails.
-4. `make test-guards` must be green.
-5. `dart test test/runners/native_file_system_runner_test.dart -n <tag>` and
+4. `make compat-manifest TAG=<tag>` adds a row to the folder's `MANIFEST.json` for
+   each new pack, or writes the file when there is none. Never edit it by hand:
+   once the tag exists, new rows are the only change the guard allows.
+5. Commit, then `make test-guards` must be green: the guards read the commit.
+6. `dart test test/runners/native_earlier_stores_runner_test.dart -n <tag>` and
    `dart test -p chrome test/runners/web_runner_test.dart -n <tag>`: the
    committed-stores batteries for the tag.
-6. To check the committed files without writing them, run the two make targets
+7. To check the committed files without writing them, run the two make targets
    again with `VERIFY=1`. The web run compares each record's answers and dump; a
    native run compares the same and writes nothing.
 
@@ -356,7 +437,7 @@ rows, never a new test file.
    `Makefile`.
 3. Add the browser as a value of the `browser` factor in `tool/support.yaml`,
    with the row key that sets its machine up, and a row for each system that
-   can host it; then `make support-write`. The rows of `full-test.yml` are
+   can host it; then `make support-write`. The rows of `checks.yml` are
    written from that file, never by hand: the first system is the base row
    and the tool marks the others as portability rows.
 4. Never add a skip for the browser. When it truly behaves differently,
@@ -364,6 +445,21 @@ rows, never a new test file.
 5. A combination the new browser adds and no row runs needs its reason: a
    rule under `verdicts` of the `web` world. `make support` names each one
    that has none.
+
+---
+
+## The Linux versions
+
+The Linux rows are what the Dart SDK needs. cellar adds nothing to that. They
+were measured with Dart 3.13.0, 3.13.3 and 3.14.0 on eight systems. On each one
+where Dart starts, a program wrote, read and deleted one object. The x64 runs
+were emulated. Debian 10 and AlmaLinux 8 have glibc 2.28, and AlmaLinux 9 has
+2.34. Dart itself supports fewer systems: "Debian stable, Ubuntu LTS under
+standard support" ([its system requirements](https://dart.dev/get-dart)).
+
+On Linux Arm64 (kernel 6.8, glibc 2.41, ext4), all native tests of cellar
+passed, the encryption tests and the example too. Not run there: real x64
+hardware, musl, Btrfs, XFS, NFS or SMB, and a power cut.
 
 ---
 
@@ -385,7 +481,9 @@ promised range.
 3. `call-above-floor` means a promised browser or system does not have the
    call. Choose one: do without the call; detect it and take another path,
    then state that as an entry of `exceptions` with the reason; or raise
-   the floor, which is a breaking change of what the README promises.
+   the floor. A minor version may do that only when Flutter, Dart or the
+   browser's maker no longer supports the old one (README, Where it runs),
+   and the changelog names it. Any other raise is a major version.
 4. A browser name the code reads as text has no type, so `names` says what
    it is, once.
 5. A system symbol the table of the shared CI lacks
@@ -424,7 +522,7 @@ the heading's version into the tagged commit only.
 - Change `dev` and `prod` through pull requests.
 - Never force-push `dev` or `prod`, and never skip a git hook.
 - Keep one untagged heading at the top of each changelog file. Every
-  heading below it already has its git tag. `PR Checks` and the release
+  heading below it already has its git tag. `Checks` and the release
   gate reject a second untagged heading.
 
 ### Prerelease
@@ -432,7 +530,7 @@ the heading's version into the tagged commit only.
 1. Pull request: add `## X.Y.Z-dev.N` at the top of `CHANGELOG.pre.md`
    with the summary, in the pull request that carries the change or in
    its own.
-2. Pull request: wait for `CI` and `PR Checks` to pass, then
+2. Pull request: wait for `Checks` to pass, then
    squash-merge into `dev`.
 3. Automatic: the push touches `CHANGELOG.pre.md`, so `Release` starts.
    The gate fires when the push added a heading. `discover` stamps the

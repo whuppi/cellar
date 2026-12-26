@@ -7,7 +7,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
-import 'package:cellar/src/rules/reserved_metadata.dart';
+import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 
 /// A decrypted handle one instance shares among the callers of one version of
 /// an object. [handle] completes when the fill does; [holds] counts the
@@ -30,12 +30,14 @@ final class PlaintextFiles {
   PlaintextFiles({
     required this._opening,
     required this._reads,
+    required this._seen,
     required this.checkNotDisposed,
     required this._inner,
     required this._plaintextMaterializer,
   });
   final EncryptedOpening _opening;
   final EncryptedReads _reads;
+  final SeenInfo _seen;
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
@@ -46,76 +48,83 @@ final class PlaintextFiles {
   /// per version that a caller holds. Its decrypt is this instance's alone.
   final Map<(String, String), SharedPlaintext> shared = {};
 
-  /// How often a shared materialize refills after the object changed under it.
+  /// How often a materialize starts over after the object changed under it.
   static const int _fillRounds = 3;
 
-  /// What `EncryptedBackend.materialize` does.
+  /// What `materialize` of the materializer of `EncryptedBackend` does. The layer
+  /// offers that materializer only over an inner backend that has one.
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
     bool privateCopy = false,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
-    final innerMaterializer = _inner.capabilities.materializer;
-    if (innerMaterializer == null) {
-      throw CapabilityMissingError(
-        key: key,
-        capability: 'materializer',
-        backend: _inner.runtimeType.toString(),
-        needed:
-            'a handle of an encrypted object needs the inner backend to '
-            'hand one out',
-      );
-    }
-    final info = await _inner.head(key);
-    if (info == null) throw ObjectNotFoundError(key);
-
-    final isEncrypted = info.metadata[metaEncrypted] == 'true';
-
-    // Unencrypted or caller wants raw ciphertext — pass through.
-    // `decrypt: false` on an encrypted file is a deliberate "give me the
-    // ciphertext bytes" request; callers handle their own decryption or
-    // simply need the raw blob for re-upload.
-    if (!isEncrypted || !decrypt) {
+    await _opening.ready(key);
+    final innerMaterializer = _inner.capabilities.materializer!;
+    // `decrypt: false` asks for the stored bytes, for a caller that decrypts
+    // them itself or stores them elsewhere: they are handed out whatever the
+    // record says of them.
+    if (!decrypt) {
+      if (await _inner.head(key) == null) throw ObjectNotFoundError(key);
       return innerMaterializer.materialize(
         key,
-        decrypt: decrypt,
+        decrypt: false,
         privateCopy: privateCopy,
       );
     }
 
-    // Encrypted + decrypt=true: the plaintext is a handle the plaintext store
-    // makes (the inner backend's, when there is none), so this layer stores
-    // no object and no key of its own.
-    //
-    // A shared handle is one decrypt of one version, held by this instance's
-    // callers; an privateCopy one is a copy the caller owns.
-    // An object with no etag has no version to share by, so it is decrypted
-    // on each call and never shared.
-    if (!privateCopy && info.etag != null) {
-      final shared = await _materializeShared(key, info);
-      if (shared != null) return shared;
+    for (var round = 1; round <= _fillRounds; round++) {
+      final seen = await _seen.look(key);
+      if (seen == null) throw ObjectNotFoundError(key);
+      final info = seen.judged;
+
+      // A caller that joins a decrypted file reads nothing, so what a read asks
+      // is asked here: a caller that may not read the object gets no handle.
+      await _reads.askForKey(info);
+
+      if (_seen.isSealed(info) || _seen.isOldEncrypted(info)) {
+        // The plaintext is a handle the plaintext store makes (the inner
+        // backend's, when there is none), so this layer stores no object and no
+        // key of its own.
+        //
+        // A shared handle is one decrypt of one version, held by this
+        // instance's callers; a `privateCopy` one is a copy the caller owns.
+        // An object with no etag has no version to share by, so it is decrypted
+        // on each call and never shared.
+        if (!privateCopy && info.etag != null) {
+          final shared = await _materializeShared(key, info);
+          if (shared != null) return shared;
+        }
+        return materializeStream(_reads.readStream(key), key: key);
+      }
+
+      // The inner store hands out what it holds by then, which may be another
+      // writer's encrypted bytes: the version is looked at again.
+      final handle = await innerMaterializer.materialize(
+        key,
+        privateCopy: privateCopy,
+      );
+      final bool isStill;
+      try {
+        isStill = await _seen.isStill(seen.stored);
+      } catch (error, stack) {
+        await handle.dispose();
+        Error.throwWithStackTrace(error, stack);
+      }
+      if (isStill) return handle;
+      await handle.dispose();
     }
-    return materializeStream(_reads.readStream(key), key: key);
+    throw ReadError(key, cause: 'the object kept being replaced');
   }
 
-  /// What `EncryptedBackend.materializeStream` does.
+  /// What `materializeStream` of the materializer of `EncryptedBackend` does.
   Future<MaterializedObject> materializeStream(
     Stream<List<int>> stream, {
     required String key,
   }) async {
     checkNotDisposed();
-    await _opening.ready();
-    final store = _plaintextMaterializer ?? _inner.capabilities.materializer;
-    if (store == null) {
-      throw CapabilityMissingError(
-        key: key,
-        capability: 'materializer',
-        backend: _inner.runtimeType.toString(),
-        needed: 'a handle of bytes needs a store that hands one out',
-      );
-    }
+    await _opening.ready(key);
+    final store = _plaintextMaterializer ?? _inner.capabilities.materializer!;
     return store.materializeStream(stream, key: key);
   }
 
@@ -134,11 +143,24 @@ final class PlaintextFiles {
     var seen = info;
     for (var round = 1; round <= _fillRounds; round++) {
       final handle = await _holdShared(key, seen);
-      final after = await _inner.head(key);
+      final ObjectInfo? after;
+      try {
+        after = await _inner.head(key);
+      } catch (error, stack) {
+        // The caller gets the error and no handle, so its hold ends here: the
+        // decrypted copy goes with it.
+        await handle.dispose();
+        Error.throwWithStackTrace(error, stack);
+      }
       if (after?.etag == seen.etag) return handle;
       await handle.dispose();
-      if (after == null) throw ObjectNotFoundError(key);
-      seen = after;
+      // Another version is another object: its key is asked for as the first
+      // one's was, since the caller may join a file that another one filled.
+      final next = after == null ? null : await _seen.head(key);
+      if (next == null) throw ObjectNotFoundError(key);
+      await _reads.askForKey(next);
+      if (next.etag == null) return null;
+      seen = next;
     }
     return null;
   }

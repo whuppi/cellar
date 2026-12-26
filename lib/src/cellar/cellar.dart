@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/bucket_transfers.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_change.dart';
-import 'package:cellar/src/cellar/cellar_encryption.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
+import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/cellar_stores.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
@@ -36,9 +39,9 @@ import 'package:meta/meta.dart';
 /// 1. **Construct** — `Cellar(...)`. Synchronous. Validates args, stores
 ///    configuration. No IO.
 /// 2. **Open** — `await cellar.open()`. Asynchronous. Sets up the
-///    backend stack, creates bucket directories, applies backup exclusion
-///    where the bucket asks for it, runs `clearOnOpen` lifecycle rules,
-///    starts the lifecycle timer.
+///    backend stack, runs `clearOnOpen` lifecycle rules, starts the
+///    lifecycle timer when a bucket has a rule. A bucket that is a folder
+///    gets its folder at its first write.
 /// 3. **Use** — `cellar.write()`, `cellar.read()`, etc. All async.
 ///    Operations on an unopened cellar throw [StateError].
 /// 4. **Dispose** — `await cellar.dispose()`. Stops the lifecycle timer
@@ -50,6 +53,7 @@ import 'package:meta/meta.dart';
 /// // Standard: the store this platform opens by default.
 /// final cellar = Cellar(
 ///   name: 'my_app',
+///   roots: roots, // your StorageRoots: a store that keeps files needs them
 ///   buckets: {
 ///     'main':  BucketConfig(),
 ///     'cache': BucketConfig(lifecycle: Lifecycle.cache(maxBytes: 100 << 20)),
@@ -62,15 +66,16 @@ import 'package:meta/meta.dart';
 ///
 /// // Pre-built backends (tests, DynamoDB, any substrate).
 /// final cellar = Cellar.withBackends(
-///   {'main': InMemoryBackend()},
+///   {'main': myBackend},
 ///   defaultBucket: 'main',
 /// );
 /// await cellar.open();
 /// ```
 ///
 /// Both variants run the same [open] sequence — same lifecycle
-/// initialization, same opening sweep, same xattr application. No
-/// variant "skips" init.
+/// initialization, same opening sweep. No variant "skips" init. The backup
+/// setting, the durability and the checksum of a backend you pass in are the
+/// ones you built it with.
 ///
 /// ## Two structural concepts
 ///
@@ -85,24 +90,76 @@ import 'package:meta/meta.dart';
 /// namespaces alive at once, open multiple cellars.
 ///
 /// See `docs/ARCHITECTURE.md` for the full model.
-class Cellar {
+final class Cellar {
   /// Standard constructor — the store this platform opens by default.
   ///
-  /// For example, a folder under the application's support folder on a
-  /// phone or desktop (or its cache folder for buckets with
-  /// `lifecycle.purgeable: true`), and one database per bucket named
-  /// `${name}__${bucket}` in a browser.
+  /// A store that keeps files puts each bucket in a folder of its own under
+  /// one of the [StorageRoots] you give as `roots`; without them [open] throws
+  /// a [StateError].
+  ///
+  /// For example, on a phone or desktop the bucket is a folder under
+  /// `roots.persistent` (or `roots.purgeable` for buckets with
+  /// `lifecycle.purgeable: true`), and in a browser it is one database named
+  /// `${name}__${bucket}`.
+  ///
+  /// A store that keeps files puts the decrypted files of [materialize] under
+  /// `roots.purgeable`, outside the bucket, and marks them to be left out of the
+  /// system's backup where the system has such a mark.
+  ///
+  /// `onLifecycleError` hears each thing the lifecycle of a bucket could not
+  /// do: an object that could not be deleted, a pass, a sweep or a saved record
+  /// that failed, a [Lifecycle.canEvict] or a `trustedNow` that threw. Null =
+  /// silent; what failed is tried again by a later pass. A throw from this
+  /// callback goes once to the zone's uncaught-error handler and fails nothing.
+  ///
+  /// `onNotice` hears, once for each bucket, that the store cannot coordinate
+  /// with other instances on it: it has no file locks, or its page has no lock
+  /// manager. Two instances on such a store can then delete what the other is
+  /// reading or filling, and a total the lifecycle runner keeps is not exact.
+  /// It also hears, once for each open, that the system may delete the store
+  /// without asking (see [requestPersistence]). A telling callback: its answer
+  /// is not used, and a throw goes once to the zone's uncaught-error handler
+  /// and fails nothing.
+  ///
+  /// `trustedNow` answers the current time from a source the application trusts
+  /// more than the device's clock, or null when it has none right now; null
+  /// here leaves age deletions to the device's clock. With one, every age
+  /// deletion — `maxAge` and the retention of a volume copy in flight —
+  /// believes that source and never the device's clock. When the source cannot
+  /// answer, objects go on ageing from its last answer plus the time that has
+  /// passed since then. Before the first answer of a run, the last answer that
+  /// an earlier run saved counts, and with none saved nothing is deleted by
+  /// age. An object written before the first answer of a run starts to age at
+  /// the first look that hears an answer. A size limit holds in every case. The
+  /// dates of your objects, the timers and the order of size eviction stay as
+  /// they are.
+  ///
+  /// It protects against a clock that is wrong at a write and at a look: an
+  /// object written while the clock was wrong ages from the trusted time, and
+  /// keeps the date it was given for display. A stamp written while the cellar
+  /// had no `trustedNow` is believed as it is. Cellar never contacts a time
+  /// service itself.
+  ///
+  /// For example, the time your own server sends with each answer. On Android,
+  /// the system's network time or Google's TrustedTime are others. An answer
+  /// later than 3 seconds counts as none.
+  ///
+  /// `heldStoreWait` is how long an open waits on a store that an older build
+  /// holds before it gives up with a `StoreHeldError`; null for no limit.
+  /// Another instance can hold a store closed, and the bound applies only then;
+  /// a store that no other instance can hold never waits. The caller's own
+  /// backends of [Cellar.withBackends] take their own bound.
   Cellar({
     required this.name,
     Map<String, BucketConfig>? buckets,
     String defaultBucket = defaultBucketName,
     this.keyPrefix,
     this._encryption,
-    this.onEvictionError,
-    this.onNotice,
-    this.trustedNow,
+    this._onLifecycleError,
+    this._onNotice,
+    this._trustedNow,
     this._roots,
-    this.heldStoreWait = const Duration(seconds: 10),
+    this._heldStoreWait = const Duration(seconds: 10),
   }) : _buckets = CellarAssembly.resolveBuckets(buckets, defaultBucket),
        _defaultBucket = defaultBucket,
        _origin = CellarOrigin.platform,
@@ -117,39 +174,65 @@ class Cellar {
   /// Encryption and lifecycle are wrapped around your backends the same
   /// way the standard constructor does, except that the encryption layer gets
   /// no store for decrypted copies: a caller who passes an `EncryptedBackend`
-  /// gives it a `plaintextMaterializer` of their own. Without one, [materialize]
+  /// gives it a `plaintextStore` of their own. Without one, [materialize]
   /// makes the decrypted copy a handle of the bucket's own backend, in its
-  /// handles folder, outside the bucket's objects.
+  /// handles folder, outside the bucket's objects. `onNotice` hears it at the
+  /// open, once for each such bucket on a `FileSystemBackend`, also under an
+  /// `EncryptedBackend` of the caller's own.
   ///
-  /// [onNotice] is the cellar's own notice callback, as in the standard
+  /// [encryptionModes] says what each bucket holds when [encryption] is given;
+  /// one that is not named is [EncryptionMode.required]. It is a map of its own
+  /// because the other settings of a `BucketConfig` belong to the backend you
+  /// built. A name that is no bucket is an [ArgumentError].
+  ///
+  /// The name of its bucket is part of every object an `EncryptedBackend`
+  /// seals, so one built for another name than its bucket's here is an
+  /// [ArgumentError], and so is one beside [encryption], which would seal each
+  /// object twice. Both are seen through a `ForwardingBackend`; a wrapper of
+  /// your own that is none hides them.
+  ///
+  /// `onNotice` is the cellar's own notice callback, as in the standard
   /// constructor. A held store is waited for by the `heldStoreWait` of the
   /// caller's own backend, such as `IndexedDbBackend(heldStoreWait:)`. A
   /// notice a backend sends goes to the backend's own `onNotice`, given when
-  /// you build it.
+  /// you build it. A throw of either goes once to the zone's uncaught-error
+  /// handler and fails nothing.
+  ///
+  /// `Cellar.dispose` does not dispose a backend you passed in. Dispose the
+  /// cellar first, then each backend you built, a wrapper before the backend
+  /// inside it. On a system that locks an open file, a store's folder cannot be
+  /// deleted or moved until every backend on it is disposed.
   Cellar.withBackends(
     Map<String, StorageBackend> backends, {
     required String defaultBucket,
     this.keyPrefix,
-    this._encryption,
+    CellarEncryption? encryption,
     Map<String, Lifecycle>? lifecycles,
-    this.onEvictionError,
-    this.onNotice,
-    this.trustedNow,
+    Map<String, EncryptionMode>? encryptionModes,
+    this._onLifecycleError,
+    this._onNotice,
+    this._trustedNow,
   }) : name = null,
-       _buckets = CellarAssembly.bucketConfigsFor(backends, lifecycles),
+       _encryption = encryption,
+       _buckets = CellarAssembly.bucketConfigsFor(
+         backends,
+         lifecycles,
+         encryptionModes,
+       ),
        _defaultBucket = defaultBucket,
        _origin = CellarOrigin.withBackends,
        _providedBackends = CellarAssembly.validateBackends(
          backends,
          defaultBucket,
+         encrypts: encryption != null,
        ),
        _roots = null,
-       heldStoreWait = null;
+       _heldStoreWait = null;
 
   late final CellarStores _stores = CellarStores(
     buckets: _buckets,
-    trustedNow: trustedNow,
-    onEvictionError: onEvictionError,
+    trustedNow: _trustedNow,
+    onLifecycleError: _onLifecycleError,
     origin: _origin,
     roots: _roots,
     assembly: _assembly,
@@ -157,7 +240,7 @@ class Cellar {
     encryption: _encryption,
     keyPrefix: keyPrefix,
     disposeSignal: _disposeSignal,
-    onNotice: onNotice,
+    onNotice: _onNotice,
     defaultBucket: _defaultBucket,
   );
 
@@ -165,8 +248,8 @@ class Cellar {
     origin: _origin,
     name: name,
     roots: _roots,
-    onNotice: onNotice,
-    heldStoreWait: heldStoreWait,
+    onNotice: _onNotice,
+    heldStoreWait: _heldStoreWait,
     providedBackends: _providedBackends,
   );
   late final StoreAccessWatch _accessWatch = StoreAccessWatch(
@@ -198,32 +281,13 @@ class Cellar {
   /// Encryption config, or null for plaintext.
   final CellarEncryption? _encryption;
 
-  /// Observer for lifecycle-eviction failures. Null = silent (failed
-  /// victims still retry on the next tick). See [EvictionErrorCallback].
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? _onLifecycleError;
+  final void Function(StorageNotice notice)? _onNotice;
+  final Future<DateTime?> Function()? _trustedNow;
 
-  /// Hears, once for each bucket, that the store cannot coordinate with other
-  /// instances on it: it has no file locks, or its page has no lock manager.
-  /// Two instances on such a store can then delete what the other is reading
-  /// or filling, and a total the lifecycle runner keeps is not exact. It also
-  /// hears, once for each open, that the system may delete the store without
-  /// asking (see [requestPersistence]). A callback that throws never fails an
-  /// open or a write.
-  final void Function(String message)? onNotice;
-
-  /// The current time from a source the application trusts more than the
-  /// device's clock, or null when it has none right now; null here leaves age
-  /// deletions to the device's clock. With one, every age deletion — `maxAge`
-  /// and the retention of a volume copy in flight — believes that source and
-  /// never the device's clock: when it cannot answer, nothing new is deleted
-  /// by age until it can, and a size limit still holds. The dates of your
-  /// objects, the timers and the order of size eviction stay as they are.
-  ///
-  /// It protects against a clock that is wrong at a write and at a look: an
-  /// object written while the clock was wrong ages from the trusted time, and
-  /// keeps the date it was given for display. Cellar never contacts a time
-  /// service itself.
-  final Future<DateTime?> Function()? trustedNow;
+  /// Null for no limit, and for [Cellar.withBackends], whose backends have a
+  /// bound of their own.
+  final Duration? _heldStoreWait;
 
   /// Internal variant — which origin this cellar was constructed with.
   final CellarOrigin _origin;
@@ -237,13 +301,6 @@ class Cellar {
   /// servers and CLIs pass their configured directories.
   final StorageRoots? _roots;
 
-  /// How long an open waits on a store that an older build holds before it
-  /// gives up with a `StoreHeldError`; null for no limit. Another instance can
-  /// hold a store closed, and the bound applies only then; a store that no
-  /// other instance can hold never waits. The caller's own
-  /// backends of [Cellar.withBackends] take their own bound.
-  final Duration? heldStoreWait;
-
   /// Completes in the first synchronous step of [dispose]: every wait of an
   /// [open] that runs ends there, and the open takes back what it built.
   final Completer<void> _disposeSignal = Completer<void>();
@@ -252,20 +309,23 @@ class Cellar {
   // OPEN / DISPOSE
   // ══════════════════════════════════════════════════════════════════════
 
-  /// True once [open] has completed and before [dispose] has run.
+  /// True once [open] has completed and until [dispose] starts.
   bool get isOpen => _stores.isOpen;
 
-  /// Set up backends, apply backup exclusion, run `clearOnOpen` lifecycle rules,
-  /// load the saved record of each bucket that keeps one (see
-  /// `Lifecycle.order`), and start the lifecycle timer.
+  /// Set up backends, run `clearOnOpen` lifecycle rules, load the saved record
+  /// of each bucket that keeps one (see `Lifecycle.order`), and start the
+  /// lifecycle timer when a bucket has a rule. The backup setting of a bucket
+  /// is applied later, at the first call that uses the bucket (see
+  /// [BucketConfig.excludeFromBackup]).
   ///
   /// Idempotent — calling `open()` on an already-open cellar returns at once.
   /// Calling `open()` after [dispose] throws [StateError].
   ///
-  /// An open that fails throws its error and leaves nothing behind: the
+  /// An open that fails throws its error and keeps nothing running: the
   /// backends this cellar built are disposed (those of [Cellar.withBackends]
   /// stay the caller's) and the lifecycle timer is stopped, so `open()` can be
-  /// called again and builds afresh.
+  /// called again and builds afresh. What a `clearOnOpen` rule deleted before
+  /// the failure stays deleted.
   Future<void> open() => _stores.open();
 
   /// Stop the lifecycle runner, dispose the backends this cellar built,
@@ -273,9 +333,11 @@ class Cellar {
   /// opened again — construct a new one.
   ///
   /// A lifecycle pass that is running stops first: dispose completes after it
-  /// has, then it saves the record of each bucket whose marks or size changed
-  /// since the last save, and no call reaches a backend once dispose has
-  /// returned. Calling
+  /// has, then it saves the record of each bucket whose marks, size or saved
+  /// times changed since the last save, and the lifecycle runner calls no
+  /// backend once dispose has returned. A pass that is stuck in a call of its
+  /// store for 5 seconds is not waited for any longer: dispose releases the
+  /// rest and throws a [LifecycleStopTimeoutError]. Calling
   /// dispose again while it runs waits for the same dispose.
   ///
   /// The [changes] stream ends, and a listener gets its done event when it
@@ -307,18 +369,19 @@ class Cellar {
   /// prefixes are unprefixed (as the caller spelled them) and the bucket
   /// is the resolved one — match with [CellarChange.touches].
   ///
-  /// Events reach a listener in the order their calls returned, and a call
-  /// that throws announces nothing, except a volume refusal on [clearBucket],
-  /// which announces its prefix before throwing.
+  /// An event means the key or prefix may have changed. A call that fails after
+  /// it began to change the store announces too. Events reach a listener in
+  /// the order their calls returned.
   ///
   /// What an engine keeps in a volume belongs to the engine that holds it
   /// open, and a volume is no object, so nothing this cellar does to one
-  /// is announced here. The stream ends at [dispose], when a listener next runs.
+  /// is announced here. Nor is the clear of a bucket with
+  /// `Lifecycle.clearOnOpen`, which runs inside [open]. The stream ends at [dispose], when a listener next runs.
   Stream<CellarChange> get changes => _stores.changes;
 
   /// The store access of this cellar: the worst of its buckets' accesses,
-  /// superseded before held before free, read as it is now. Free before
-  /// [open] and after [dispose].
+  /// superseded before read-only before held before free, read as it is now.
+  /// Free before [open] and after [dispose].
   ///
   /// Another instance can hold a store closed; a store no other instance can
   /// hold stays free. Once it is [StoreAccess.supersededByNewerBuild], the app
@@ -334,6 +397,11 @@ class Cellar {
   // ══════════════════════════════════════════════════════════════════════
 
   /// Write [bytes] at [key]. Replaces any existing object.
+  ///
+  /// A write is atomic: a crash in the middle leaves the previous object whole,
+  /// and a reader never sees part of the new one. Concurrent writes to one key
+  /// are safe: the last to commit wins, whole, with its own bytes, content type
+  /// and metadata.
   ///
   /// Use [writeStream] for large files — [write] buffers the entire
   /// body in memory. Progress reporting is a [writeStream] feature: a
@@ -360,23 +428,31 @@ class Cellar {
     String? ifMatch,
   }) async {
     checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
-    await _stores
-        .scopeFor(bucket)
-        .write(
-          key,
-          bytes,
-          WriteOptions(
-            contentType: contentType,
-            metadata: metadata,
-            encrypt: encrypt,
-            ifAbsent: ifAbsent,
-            ifMatch: ifMatch,
-          ),
-        );
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
+    await announcingChange(
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .write(
+              key,
+              bytes,
+              WriteOptions(
+                contentType: contentType,
+                metadata: metadata,
+                encrypt: encrypt,
+                ifAbsent: ifAbsent,
+                ifMatch: ifMatch,
+              ),
+            ),
+      ),
+      [KeyChanged(bucket ?? _defaultBucket, key)],
+      _stores.announce,
+    );
   }
 
   /// Stream bytes into [key]. Constant memory regardless of total size.
+  ///
+  /// A write is atomic, as [write] is: a stream that fails leaves the previous
+  /// object untouched.
   ///
   /// [onProgress] reports bytes consumed from [byteStream] as they are
   /// written; the total is null (a stream's length is unknown until it
@@ -401,21 +477,26 @@ class Cellar {
     String? ifMatch,
   }) async {
     checkConditionPair(ifAbsent: ifAbsent, ifMatch: ifMatch);
-    await _stores
-        .scopeFor(bucket)
-        .writeStream(
-          key,
-          byteStream,
-          WriteOptions(
-            contentType: contentType,
-            metadata: metadata,
-            encrypt: encrypt,
-            onProgress: onProgress,
-            ifAbsent: ifAbsent,
-            ifMatch: ifMatch,
-          ),
-        );
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
+    await announcingChange(
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .writeStream(
+              key,
+              byteStream,
+              WriteOptions(
+                contentType: contentType,
+                metadata: metadata,
+                encrypt: encrypt,
+                onProgress: onProgress,
+                ifAbsent: ifAbsent,
+                ifMatch: ifMatch,
+              ),
+            ),
+      ),
+      [KeyChanged(bucket ?? _defaultBucket, key)],
+      _stores.announce,
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -424,6 +505,10 @@ class Cellar {
 
   /// Read the full body at [key]. Throws `ObjectNotFoundError` if absent.
   ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
+  ///
   /// Not for: anything large, read in order; use readStream.
   /// Not for: anything large, read in several ranges.
   Future<Uint8List> read(String key, {String? bucket}) =>
@@ -431,12 +516,20 @@ class Cellar {
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
   ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
+  ///
   /// Not for: seeking.
   Stream<List<int>> readStream(String key, {String? bucket}) =>
       _stores.scopeForRead(bucket, key).readStream(key);
 
   /// Read a byte range from [key]. For chunked or encrypted objects,
   /// only the chunks overlapping the range are touched.
+  ///
+  /// It can wait while another instance changes or moves the object. It can fail
+  /// with `ReadError` when that instance holds the object longer than the
+  /// store's lock wait.
   ///
   /// Not for: several ranges that must agree.
   Future<Uint8List> readRange(
@@ -482,11 +575,11 @@ class Cellar {
   /// not a digest of the content and says nothing of who wrote the bytes.
   Future<VerifyOutcome> verify(String key, {String? bucket}) async {
     final scope = _stores.scopeFor(bucket);
-    if (scope.verifier == null) {
+    if (scope.backend.capabilities.verifier == null) {
       throw CapabilityMissingError(
         key: key,
         capability: 'verifier',
-        backend: scope.backend.runtimeType.toString(),
+        backend: LockedBackend.nameOf(scope.backend),
         needed:
             'bucket "${bucket ?? _defaultBucket}" keeps no checksum, so '
             'nothing can be verified',
@@ -511,15 +604,20 @@ class Cellar {
     String? bucket,
     String? ifMatch,
   }) async {
-    await _stores
-        .scopeFor(bucket)
-        .replaceMetadata(
-          key,
-          contentType: contentType,
-          metadata: metadata,
-          ifMatch: ifMatch,
-        );
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
+    await announcingChange(
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .replaceMetadata(
+              key,
+              contentType: contentType,
+              metadata: metadata,
+              ifMatch: ifMatch,
+            ),
+      ),
+      [KeyChanged(bucket ?? _defaultBucket, key)],
+      _stores.announce,
+    );
   }
 
   /// Change the metadata of [key]: the metadata with the names in [remove]
@@ -532,7 +630,7 @@ class Cellar {
   /// Where the bucket's backend has `capabilities.conditions` it is also safe
   /// against another writer of the same key: two patches at once both land,
   /// and a change that lands between the read and the write makes the patch
-  /// read again, at most 16 times, then throw a `WriteError`. With [ifMatch]
+  /// start over. After 16 attempts it throws a `WriteBusyError`. With [ifMatch]
   /// it is one attempt on that etag: a missing object or another etag
   /// throws `PreconditionFailedError`. On a backend without conditions it is
   /// a read and a write, and a change made between them is lost.
@@ -548,10 +646,15 @@ class Cellar {
     String? bucket,
     String? ifMatch,
   }) async {
-    await _stores
-        .scopeFor(bucket)
-        .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch);
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
+    await announcingChange(
+      (steps) => steps.step(
+        () => _stores
+            .scopeFor(bucket)
+            .patchMetadata(key, set: set, remove: remove, ifMatch: ifMatch),
+      ),
+      [KeyChanged(bucket ?? _defaultBucket, key)],
+      _stores.announce,
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -565,20 +668,34 @@ class Cellar {
   /// `PreconditionFailedError` and announces nothing.
   ///
   /// Not for: several keys as one step (no API; a README pattern).
-  Future<void> delete(String key, {String? bucket, String? ifMatch}) async {
-    await _stores.scopeFor(bucket).delete(key, ifMatch: ifMatch);
-    _stores.announce(KeyChanged(bucket ?? _defaultBucket, key));
-  }
+  Future<void> delete(String key, {String? bucket, String? ifMatch}) =>
+      announcingChange(
+        (steps) => steps.step(
+          () => _stores.scopeFor(bucket).delete(key, ifMatch: ifMatch),
+        ),
+        [KeyChanged(bucket ?? _defaultBucket, key)],
+        _stores.announce,
+      );
 
   /// Delete every object whose key starts with [prefix] within the
   /// chosen bucket (honors [keyPrefix]). Volumes under the prefix are left
   /// alone: `volumes.delete` deletes one, and [clearBucket] deletes them all.
+  /// The empty prefix deletes every object that cellar can name; a file in the
+  /// bucket's folder that is not cellar's stays.
   ///
   /// Not for: everything of a bucket; use clearBucket.
-  Future<void> deletePrefix(String prefix, {String? bucket}) async {
-    await _stores.scopeFor(bucket).deletePrefix(prefix);
-    _stores.announce(PrefixChanged(bucket ?? _defaultBucket, prefix));
-  }
+  Future<void> deletePrefix(String prefix, {String? bucket}) =>
+      announcingChange(
+        (steps) async {
+          final scope = _stores.scopeFor(bucket);
+          await steps.manyCommits(
+            () => scope.deletePrefix(prefix),
+            scope.storedBytes,
+          );
+        },
+        [PrefixChanged(bucket ?? _defaultBucket, prefix)],
+        _stores.announce,
+      );
 
   // ══════════════════════════════════════════════════════════════════════
   // LIST
@@ -605,8 +722,8 @@ class Cellar {
   /// in the same pass. An object that exists for the whole walk is returned
   /// exactly once; one written, replaced or deleted during it may be seen or
   /// missed, and an entry for one that is replaced may carry either version's
-  /// facts, or none of its metadata. The order is the store's own, fixed for
-  /// each platform and not always key order; a page may hold fewer than
+  /// facts, or none of its metadata. The order is the store's own, and no order
+  /// is promised; a page may hold fewer than
   /// [limit] entries, and an entry's size is the bytes the object occupies in
   /// the store (for an encrypted object, as stored): `info.size` gives the
   /// logical size.
@@ -652,14 +769,32 @@ class Cellar {
   /// A null [toBucket], or the bucket the object is in, copies within one
   /// bucket. Another bucket is another backend, so the object's bytes are read
   /// and written again. Such a copy reads one version of the source, by its
-  /// etag: it reads again when the source moves between the head and the end
-  /// of the body, at most three times, and then throws
+  /// etag, or on a backend that keeps none by all that its head says: it starts
+  /// over when the source changes between the head and the end
+  /// of the body, and after three attempts it throws
   /// [PreconditionFailedError] naming the key.
+  ///
+  /// An encrypted object stays encrypted, or the call fails before a byte is
+  /// stored and the source is untouched: [CapabilityMissingError] when the
+  /// destination has no encryption, `EncryptionKeyMissingError` when the
+  /// application gives no wrapping key for one of the two places. Another bucket
+  /// encrypts the object again, and so does a place with another wrapping key.
+  ///
+  /// Onto its own key, the copy of an encrypted object seals it again under the
+  /// current wrapping key, and one that an [EncryptorFormat] reads moves to
+  /// cellar's own format. A write that lands meanwhile is never put back: the copy
+  /// starts over from it, and after three attempts it throws [WriteBusyError]. A
+  /// backend with no conditions cannot promise that. An object already in
+  /// cellar's format keeps its bytes and its times: on cellar's own backends
+  /// only its record changes, however large the object is, and that change is as
+  /// durable as a write in the bucket.
   ///
   /// With [ifAbsent] the copy lands only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,
   /// throws [PreconditionFailedError] naming [toKey] and leaves the
   /// destination and the source as they were.
+  ///
+  /// It reads the source as [read] does, and can wait and fail as [read] can.
   ///
   /// Not for: several keys as one step (no API; a README pattern).
   Future<void> copy(
@@ -680,16 +815,36 @@ class Cellar {
   /// into it.
   ///
   /// Within one bucket, where the bucket's backend can rename an object (the
-  /// filesystem can), the move costs no copy of the object's bytes; elsewhere
-  /// it copies the object and then deletes the source. Into another bucket,
+  /// filesystem can), the move costs no copy of the object's bytes; elsewhere,
+  /// and always with [ifAbsent], it copies the object and then deletes the
+  /// source. Into another bucket,
   /// two buckets are two backends, so the object's bytes are copied and the
   /// source is deleted afterwards, whatever the backends are; a crash between
-  /// the two leaves the object in both buckets.
+  /// the two leaves the object in both buckets. When the two buckets are on two
+  /// devices, a move is safe against a power cut on cellar's own filesystem
+  /// backend; a store or a layer of your own must make its writes durable
+  /// itself.
+  ///
+  /// An encrypted object stays encrypted, as [copy] says. A move of one inside
+  /// one bucket copies no bytes where the store can rename: only its data key is
+  /// wrapped again, for the new storage key. To a storage key with another
+  /// wrapping key it is written again, and then deleted at the source. So is an
+  /// object that an [EncryptorFormat] reads, in cellar's own format.
   ///
   /// With [ifAbsent] the move happens only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,
   /// throws [PreconditionFailedError] naming [toKey] and leaves the
   /// destination and the source as they were.
+  ///
+  /// A move keeps the object's age, as `ObjectInfo.agedFrom` says. With a
+  /// `trustedNow`, an object with no age stamp has no age yet: after the move it
+  /// ages from the first trusted time it is given, at the move or at a later
+  /// pass, and never from the date it was written.
+  ///
+  /// In an encrypted bucket on a filesystem, an object whose metadata file does
+  /// not say truly whether it is encrypted, as an interrupted write of an earlier
+  /// release leaves it, first gets a true one. A move that fails after that
+  /// leaves the source with the same bytes and a new etag.
   ///
   /// A move onto the same key in the same bucket leaves the object as it is
   /// and announces nothing on [changes]; a missing object still throws
@@ -723,6 +878,16 @@ class Cellar {
   /// destination key throws `KeyConflictError`. A volume that is written
   /// meanwhile and refuses the copy (see [VolumeInUseError]) does not stop
   /// the rest, and one error names those that were not copied.
+  ///
+  /// Inside one bucket two prefixes overlap when a target key is also a source
+  /// key, as in a copy of `a/` to `a/b/` where both `a/x` and `a/b/x` exist: the
+  /// call then throws an `ArgumentError` before anything is changed, since one
+  /// object would replace another that is still to be read. A copy of a prefix
+  /// onto itself, the same prefix in the same bucket, leaves every
+  /// object as it is and announces nothing on [changes].
+  ///
+  /// An encrypted object stays encrypted, as [copy] says. The call stops at the
+  /// first object it cannot carry, and the objects before it are done.
   Future<void> copyPrefix(
     String fromPrefix,
     String toPrefix, {
@@ -743,13 +908,30 @@ class Cellar {
   ///
   /// Inside one bucket, where the bucket's backend offers its mover
   /// (`BackendCapabilities.mover`), each object is moved by the store in one
-  /// step and costs no copy of its bytes. Anywhere else — another bucket, or
+  /// step, which costs no copy of its bytes where the store can rename an
+  /// object. Anywhere else — another bucket, or
   /// a backend without a mover — each object is copied and its source is
   /// deleted with `ifMatch` on the etag the copy read, so a write that lands
-  /// on the source meanwhile is never lost: that object stays at its source
-  /// with the new version and the copy holds the version before it. A volume
+  /// on the source meanwhile is not lost: that object stays at its source
+  /// with the new version, the copy holds the version before it, and the call
+  /// ends there with a [PreconditionFailedError]. On a backend that keeps no
+  /// etags the source is looked at once more right before the delete. A write is
+  /// lost there when it lands between that look and the delete, or when it left
+  /// the size, the time and the metadata as they were. A volume
   /// that refuses (see [VolumeInUseError]) does not stop the rest, and one
   /// error names those that were not moved.
+  ///
+  /// Inside one bucket two prefixes overlap when a target key is also a source
+  /// key, as in a move of `a/` to `a/b/` where both `a/x` and `a/b/x` exist: the
+  /// call then throws an `ArgumentError` before anything is changed, since one
+  /// object would replace another that is still to be read. A move of a prefix
+  /// onto itself, the same prefix in the same bucket, leaves every
+  /// object as it is and announces nothing on [changes].
+  ///
+  /// Each object keeps its age.
+  ///
+  /// An encrypted object stays encrypted, as [copy] says. The call stops at the
+  /// first object it cannot carry, and the objects before it are done.
   ///
   /// A move that fails or is interrupted partway leaves every object either
   /// at its source or at its destination, never in neither: one object is
@@ -782,19 +964,23 @@ class Cellar {
   /// the bucket is announced, and then one error names the volumes that
   /// stayed.
   ///
+  /// It deletes the objects and the volumes that cellar can name. A file in the
+  /// bucket's folder that is not cellar's stays.
+  ///
   /// A backend without `capabilities.clearer` deletes its objects and the
   /// volumes it knows, and leaves anything else in its reserved space as it
   /// is: a declared answer to the capability's absence.
-  Future<void> clearBucket(String bucket) async {
-    final raw = _stores.requireBucket(bucket);
-    try {
-      await clearStore(raw);
-    } on VolumeInUseError catch (error, stack) {
-      _stores.announce(PrefixChanged(bucket, ''));
-      Error.throwWithStackTrace(error, stack);
-    }
-    _stores.announce(PrefixChanged(bucket, ''));
-  }
+  Future<void> clearBucket(String bucket) => announcingChange(
+    (steps) async {
+      final backend = _stores.scopeFor(bucket).backend;
+      await steps.manyCommits(
+        () => clearStore(backend),
+        backend.capabilities.storedBytes,
+      );
+    },
+    [PrefixChanged(bucket, '')],
+    _stores.announce,
+  );
 
   /// Migrate keys from one bucket to another. Optional [filter]
   /// lets you move only matching keys; it receives each key as you wrote it,
@@ -805,9 +991,16 @@ class Cellar {
   /// [toBucket] and then deleted from [fromBucket]: two buckets are two
   /// backends, so the move costs the object's bytes twice, whatever the
   /// backends are, and a crash between the two steps leaves the object in
-  /// both buckets. The volumes move after the objects, each as `Volumes.move`
-  /// says; a volume that refuses (see [VolumeInUseError]) does not stop the
-  /// rest, and one error names those that stayed.
+  /// both buckets. Two buckets on two devices are as [move] says. The volumes
+  /// move after the objects, each as `Volumes.move` says; a volume that refuses
+  /// (see [VolumeInUseError]) does not stop the rest, and one error names those
+  /// that stayed.
+  ///
+  /// Each object keeps its age, so an object older than the destination's
+  /// `maxAge` is evicted at the destination's next pass.
+  ///
+  /// An encrypted object stays encrypted, as [copy] says. The call stops at the
+  /// first object it cannot carry, and the objects before it are done.
   ///
   /// [fromBucket] and [toBucket] must differ: moving a bucket onto itself
   /// throws [ArgumentError] before anything moves.
@@ -849,6 +1042,10 @@ class Cellar {
   ///
   /// Not for: a player, or anything that reads ranges from a URL.
   /// Not for: anything that can call Dart.
+  ///
+  /// A delete or a write of the key does not wait for a program that reads the
+  /// handle, and the handle keeps the bytes it had, unless its
+  /// [MaterializedObject.isSnapshot] is false.
   Future<MaterializedObject> materialize(
     String key, {
     String? bucket,
@@ -864,7 +1061,8 @@ class Cellar {
 
   /// Run a lifecycle pass now instead of waiting for the next timer tick —
   /// e.g. after a bulk import that blew past a cache cap. Completes when the
-  /// pass has ended, and throws what made it fail.
+  /// pass has ended, and throws what made it fail. A [dispose] that starts
+  /// meanwhile ends the wait with no error, also when the pass did not run.
   ///
   /// With no [bucket], runs a pass for every bucket that has a `maxAge` or
   /// `maxBytes`, one after another, and returns at once when none has. A bucket
@@ -874,12 +1072,11 @@ class Cellar {
   /// Throws [ArgumentError] when [bucket] is unknown or has neither `maxAge`
   /// nor `maxBytes`.
   Future<void> runLifecycle({String? bucket}) async {
-    final runner = _stores.runner;
+    _stores.assertOpen();
     if (bucket == null) {
-      await runner?.evaluateAll();
+      await _stores.runner?.evaluateAll();
       return;
     }
-    _stores.assertOpen();
     final lifecycle = _stores.lifecycleOf(bucket);
     if (lifecycle == null ||
         (lifecycle.maxAge == null && lifecycle.maxBytes == null)) {
@@ -889,7 +1086,7 @@ class Cellar {
         'has no maxAge or maxBytes to run',
       );
     }
-    await runner!.evaluate(bucket);
+    await _stores.runner!.evaluate(bucket);
   }
 
   /// Evict the oldest objects of [bucket] (the default bucket when null)
@@ -898,7 +1095,9 @@ class Cellar {
   ///
   /// The answer is more than [bytes] when what is left may not be evicted
   /// (see `Lifecycle.canEvict`). Age rules do not apply, and each evicted
-  /// object reaches `Lifecycle.onEvicted` with `EvictionReason.shrinkTo`.
+  /// object reaches `Lifecycle.onEvicted` with `EvictionReason.shrinkTo`. With a
+  /// `trustedNow` the pass still asks it first, and waits up to 3 seconds for
+  /// its answer.
   /// The bucket's lifecycle can have no rules at all.
   ///
   /// Throws [ArgumentError] when [bytes] is negative, [bucket] is unknown, or
@@ -920,13 +1119,15 @@ class Cellar {
   /// objects (an encrypted object counts its stored size).
   ///
   /// The cellar keeps the number from the backend's reports once a walk has
-  /// counted it, and answers it with no call of the store. Until then, and
+  /// counted it, and answers it without another walk: it asks the store only
+  /// whether another instance has changed it. Until then, and
   /// after a change the backend could not measure (a bulk delete) or another
   /// instance on the same store committed a change (see
   /// `BackendCapabilities.otherWriters`), it counts
   /// the bucket with one walk that evicts nothing, after any pass that runs
   /// now. A bucket whose backend reports nothing is counted again on every
-  /// call. The bucket can have no [Lifecycle].
+  /// call. The bucket can have no [Lifecycle]. A count is a pass: with a
+  /// `trustedNow` it asks that first, and waits up to 3 seconds for its answer.
   ///
   /// With a [prefix] (a raw string prefix, the empty one included), it is the
   /// stored bytes of the objects whose key starts with it, as the caller wrote
@@ -935,7 +1136,8 @@ class Cellar {
   /// evicted and no running total is kept, so every call asks the store. The
   /// sum of the plain sizes of those objects is the sum over `list(prefix)`.
   ///
-  /// Throws [ArgumentError] when [bucket] is unknown or [prefix] is invalid.
+  /// Throws [ArgumentError] when [bucket] is unknown, and [InvalidKeyError]
+  /// when [prefix] is invalid.
   ///
   /// Not for: free space on the device (not cellar's).
   Future<int> storedBytes({String? bucket, String? prefix}) async {
@@ -964,7 +1166,7 @@ class Cellar {
   /// [ArgumentError] when [bucket] is unknown.
   Future<StoragePersistence> persistence({String? bucket}) {
     final scope = _stores.scopeFor(bucket);
-    final permission = scope.persistence;
+    final permission = scope.backend.capabilities.persistence;
     if (permission == null) return Future.value(StoragePersistence.unknown);
     return permission.state();
   }
@@ -986,7 +1188,7 @@ class Cellar {
   /// [ArgumentError] when [bucket] is unknown.
   Future<StoragePersistence> requestPersistence({String? bucket}) {
     final scope = _stores.scopeFor(bucket);
-    final permission = scope.persistence;
+    final permission = scope.backend.capabilities.persistence;
     if (permission == null) return Future.value(StoragePersistence.unknown);
     return permission.request();
   }

@@ -18,9 +18,11 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendOpening;
+    show indexedDbBackendOpening, indexedDbBackendSettled;
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart'
     show awaitClosedConnections, connectionClosed, connectionOpened;
+import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart'
+    show mayChangeOverForTests;
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart'
     show commit, mapReadFailure, mapWriteFailure;
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -396,6 +398,48 @@ Future<void> _seedDatabase(String name) async {
   db.close();
 }
 
+/// Gives the database [name] two stores, `first` and [store], by an upgrade,
+/// and a row in every store it holds.
+Future<void> _addStoreWithRows(String name, String store) async {
+  final probe = web.window.indexedDB.open(name);
+  final current = Completer<web.IDBDatabase>();
+  probe.onsuccess = ((web.Event _) {
+    current.complete(probe.result as web.IDBDatabase);
+  }).toJS;
+  probe.onerror = ((web.Event _) {
+    current.completeError(StateError('the open of $name failed'));
+  }).toJS;
+  final db = await current.future;
+  final version = db.version;
+  final names = [
+    for (var i = 0; i < db.objectStoreNames.length; i++)
+      db.objectStoreNames.item(i)!,
+  ];
+  db.close();
+
+  final upgraded = Completer<void>();
+  final request = web.window.indexedDB.open(name, version + 1);
+  request.onupgradeneeded = ((web.Event _) {
+    final upgrading = request.result as web.IDBDatabase;
+    for (final each in ['first', store]) {
+      if (!upgrading.objectStoreNames.contains(each)) {
+        upgrading.createObjectStore(each);
+      }
+    }
+  }).toJS;
+  request.onsuccess = ((web.Event _) {
+    (request.result as web.IDBDatabase).close();
+    upgraded.complete();
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    upgraded.completeError(StateError('the upgrade of $name failed'));
+  }).toJS;
+  await upgraded.future;
+  for (final each in {...names, 'first', store}) {
+    await rawPut(name, each, 'k'.toJS, 'v'.toJS);
+  }
+}
+
 /// One transaction a test saw opened.
 typedef _Opened = ({String mode, String? durability, List<String> stores});
 
@@ -644,7 +688,7 @@ void runIndexedDbCommitBattery() {
 
       test('a listing is a ReadError naming the prefix', () async {
         // A listing reads its page with getAll (listPage), so the failure is
-        // injected there (plan A8, group 5).
+        // injected there.
         _failRequests('getAll', onlyStore: 'objects');
         await expectLater(listAll(raw, 'p/'), throwsA(readError('p/')));
       });
@@ -684,6 +728,9 @@ void runIndexedDbCommitBattery() {
         final volume = await volumes.create('db/a') as VolumeIndexedDb;
         _failRequests('deleteDatabase', className: 'IDBFactory');
         await volumes.delete('db/a');
+        // The removal runs after `delete` returns, so the failure must stay in
+        // force until the backend's own work has settled.
+        await indexedDbBackendSettled(backend);
         _restorePatches();
         expect(await volumes.keys(''), isEmpty);
         expect(await _storeKeys(databaseName, 'reserved'), [
@@ -838,8 +885,8 @@ void runIndexedDbCommitBattery() {
     group('a callback that throws settles its call', () {
       final patience = t(10);
 
-      test('list over a record whose body is not bytes is a '
-          'CorruptedObjectError', () async {
+      test('head of a damaged record is a CorruptedObjectError, and a listing '
+          'over it ends', () async {
         await raw.write('good', _bytes(4));
         await _putRecord(
           databaseName,
@@ -848,11 +895,13 @@ void runIndexedDbCommitBattery() {
           _recordWithBody(42.toJS),
         );
         await expectLater(
-          _orHang(raw.list(''), 'list'),
+          _orHang(raw.head('bad'), 'head'),
           throwsA(
             isA<CorruptedObjectError>().having((e) => e.key, 'key', 'bad'),
           ),
         );
+        final page = await _orHang(raw.listPage('', limit: 9), 'listPage');
+        expect(page.entries.map((entry) => entry.key), ['bad', 'good']);
       }, timeout: patience);
 
       // Safari never sends the abort event of a transaction whose connection is
@@ -873,7 +922,7 @@ void runIndexedDbCommitBattery() {
           final db = await opened.future;
           connectionOpened(name, db, onVersionChange: () {});
           final write = commit<void>(
-            db,
+            mayChangeOverForTests(db),
             ['parts'],
             'k',
             (tx) {
@@ -981,7 +1030,11 @@ void runIndexedDbCommitBattery() {
           );
           await expectLater(
             _orHang(fresh.exists('k'), 'open'),
-            throwsA(isA<ReadError>()),
+            throwsA(
+              isA<StoreOpenError>()
+                  .having((e) => e.key, 'key', 'k')
+                  .having((e) => e.causeName, 'causeName', 'ConstraintError'),
+            ),
           );
         },
         timeout: patience,
@@ -997,9 +1050,32 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['parts'],
-          ['objects', 'reserved'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
+
+      test(
+        'copy of a volume reads every store in one read-only transaction',
+        () async {
+          final volumes = backend.capabilities.volumes!;
+          final source = await volumes.create('db/src') as VolumeIndexedDb;
+          await _addStoreWithRows(source.databaseName, 'second');
+          final opened = _recordTransactions();
+
+          await volumes.copyTo('db/src', volumes, 'db/dst');
+
+          expect(
+            opened.where(
+              (t) =>
+                  t.mode == 'readonly' &&
+                  t.stores.contains('second') &&
+                  t.stores.length == 1,
+            ),
+            isEmpty,
+            reason: 'a store read on its own: the copy is not one snapshot',
+          );
+        },
+      );
 
       test(
         'replaceMetadata opens one read-write transaction and no other',
@@ -1130,8 +1206,8 @@ void runIndexedDbCommitBattery() {
 
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
-          ['parts', 'reserved'],
-          ['objects', 'reserved'],
+          ['parts'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
 
@@ -1170,13 +1246,14 @@ void runIndexedDbCommitBattery() {
             );
             expect([for (final call in deletes) call.key], ['a', null]);
             // One transaction for the part put, the commit, and the sweep of
-            // the source generation; the sweep rechecks the record and
-            // deletes the parts in that one transaction.
+            // the source generation; the sweep rechecks the record and the
+            // `kept/<generation>` row, and deletes the parts in that one
+            // transaction.
             final writes = opened.where((t) => t.mode == 'readwrite').toList();
             expect(writes.map((t) => t.stores), [
               ['parts'],
-              ['objects', 'reserved'],
-              ['objects', 'parts'],
+              ['objects', 'parts', 'reserved'],
+              ['objects', 'parts', 'reserved'],
             ]);
             expect(await backend.read('b'), threeChunks);
             expect(
@@ -1274,7 +1351,7 @@ void runIndexedDbCommitBattery() {
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
           ['objects', 'reserved'],
-          ['objects', 'parts'],
+          ['objects', 'parts', 'reserved'],
         ]);
         expect(await storedKeys(), isEmpty);
       });
@@ -1298,8 +1375,8 @@ void runIndexedDbCommitBattery() {
 
         final writes = opened.where((t) => t.mode == 'readwrite').toList();
         expect(writes.map((t) => t.stores), [
-          ['parts', 'reserved'],
-          ['objects', 'reserved'],
+          ['parts'],
+          ['objects', 'parts', 'reserved'],
         ]);
       });
 

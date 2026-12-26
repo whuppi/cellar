@@ -13,6 +13,7 @@ import 'package:cellar/src/contract/volume.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
     show indexedDbTombstoneRow2_0, indexedDbVolumeRow2_0;
+import 'package:cellar/src/foundation/instants.dart';
 import 'package:web/web.dart' as web;
 
 /// The row of a volume: its database or folder, its form, and the fields a
@@ -21,7 +22,7 @@ import 'package:web/web.dart' as web;
 typedef VolumeRecord = ({String name, VolumeForm form, Carried carried});
 
 extension type _VolumeIdbRecord._(JSObject _) implements JSObject {
-  external JSAny? get databaseName;
+  external JSAny? get name;
   external JSAny? get form;
   external JSAny? get kind;
   external JSAny? get putAt;
@@ -35,7 +36,7 @@ final class VolumeRegistry {
   final IdbTransactions _transactions;
 
   Future<web.IDBObjectStore> _readStoreNamed(String name, String key) async {
-    final db = await _connection.toRead(key);
+    final db = await _connection.open(key);
     return transactionOn(db, name.toJS, 'readonly').objectStore(name);
   }
 
@@ -224,7 +225,7 @@ final class VolumeRegistry {
       final name = (dartKeys[i]! as JSString).toDart.substring(prefix.length);
       try {
         found.add(_parseTombstone(name, dartValues[i]!));
-      } on CorruptedMetadataError {
+      } on CorruptedRecordError {
         // A row of a form this build cannot read stays where it is: the sweep
         // goes on past it, and a clear removes it with the rest.
       }
@@ -251,12 +252,9 @@ final class VolumeRegistry {
     return (
       name: name,
       copy: kind.isA<JSString>() && (kind! as JSString).toDart == _copyKind,
-      putAt: putAt.isA<JSNumber>()
-          ? DateTime.fromMillisecondsSinceEpoch(
-              wholeNumberOf(putAt.dartify()) ?? (putAt! as JSNumber).toDartInt,
-              isUtc: true,
-            )
-          : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      putAt:
+          instantOfMillis(wholeNumberOf(putAt.dartify()) ?? 0) ??
+          DateTime.utc(1970),
       form: _formOf(name, entry.form),
     );
   }
@@ -270,14 +268,14 @@ final class VolumeRegistry {
     Carried carried = Carried.none,
   }) =>
       buildRecord(indexedDbVolumeRow2_0, {
-            'databaseName': name,
+            'name': name,
             if (form == VolumeForm.directory) 'form': _opfsForm,
           }, carried: carried).map.jsify()
           as JSObject;
 
   JSObject _tombstoneRecord(String name, String kind, VolumeForm form) =>
       buildRecord(indexedDbTombstoneRow2_0, {
-            'databaseName': name,
+            'name': name,
             'kind': kind,
             'putAt': _connection.clock
                 .now() // clock-ok: stamps a date
@@ -291,10 +289,9 @@ final class VolumeRegistry {
     if (word.isUndefinedOrNull) return VolumeForm.indexedDb;
     if (word!.isA<JSString>()) {
       final text = (word as JSString).toDart;
-      if (text == _idbForm) return VolumeForm.indexedDb;
       if (text == _opfsForm) return VolumeForm.directory;
     }
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       key,
       cause: 'Volume registry record has an unknown form',
     );
@@ -302,11 +299,11 @@ final class VolumeRegistry {
 
   VolumeRecord _parseVolumeRecord(String key, JSAny record) {
     final entry = record as _VolumeIdbRecord;
-    final databaseName = entry.databaseName;
-    if (!databaseName.isA<JSString>()) {
+    final name = entry.name;
+    if (!name.isA<JSString>()) {
       throw CorruptedObjectError(
         key,
-        cause: 'Volume registry record missing databaseName',
+        cause: 'Volume registry record missing name',
       );
     }
     final whole = record.dartify();
@@ -318,12 +315,11 @@ final class VolumeRegistry {
           }).carried
         : Carried.none;
     return (
-      name: (databaseName! as JSString).toDart,
+      name: (name! as JSString).toDart,
       form: _formOf(key, entry.form),
       carried: carried,
     );
   }
 
-  static const String _idbForm = 'idb';
   static const String _opfsForm = 'opfs';
 }

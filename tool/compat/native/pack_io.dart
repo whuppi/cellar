@@ -18,9 +18,7 @@ Future<Uint8List> packFolder(String folder) async {
   await for (final entity in Directory(
     base,
   ).list(recursive: true, followLinks: false)) {
-    final relative = entity.path
-        .substring(base.length + 1)
-        .replaceAll(r'\', '/');
+    final relative = packPathOf(entity.path, folder: base);
     if (entity is Link) {
       throw StateError('$relative is a link; a store holds none');
     }

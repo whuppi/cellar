@@ -2,8 +2,8 @@
 /// wrote into loses nothing under this build. It holds the seed run, the carry
 /// table (F3) and the injection as data. Each owner's part (a medium, its raw
 /// writes and its reserved-space checks) implements [LaterMinorOwner] in its
-/// own folder. The expectations come from the format rules and the rulings,
-/// never from what this code does.
+/// own folder. The expectations come from the format rules, never
+/// from what this code does.
 library;
 
 import 'dart:convert';
@@ -20,7 +20,7 @@ import '../../tool/compat/core/dump.dart';
 import '../../tool/compat/core/model.dart';
 import '../../tool/compat/core/ops.dart';
 import '../../tool/compat/core/run.dart';
-import '../harness/fake_encryptor.dart';
+import '../harness/test_encryption.dart';
 
 /// Where a field a later minor added goes, by operation (F3): an in-place
 /// change keeps it, a write over the key and a copy start with none, a move
@@ -126,11 +126,7 @@ abstract interface class LaterMinorOwner {
 StorageBackend laterMinorStack(StorageBackend inner, Stack stack) =>
     switch (stack) {
       Stack.plain => inner,
-      Stack.encrypted => EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('later-minor-key'),
-      ),
+      Stack.encrypted => encryptedOver(inner, bucket: 'default'),
     };
 
 /// Runs [ops] from [from] to [to] against [store] and [model], in step. Fails
@@ -221,6 +217,7 @@ Future<void> runLaterMinorSeed(
   required Stack stack,
   required int seed,
   Durability? durability,
+  bool clearApplies = true,
 }) async {
   final level = durability == null ? '' : ' ${durability.name}';
   final label = '${owner.label} ${stack.name}$level seed $seed';
@@ -311,8 +308,10 @@ Future<void> runLaterMinorSeed(
     await _expectStateField(owner.engine(durability), label);
   }
 
-  await open.backend.capabilities.clearer!.clear();
-  await owner.expectAfterClear(label);
+  if (clearApplies) {
+    await open.backend.capabilities.clearer!.clear();
+    await owner.expectAfterClear(label);
+  }
 
   await open.store.dispose();
   await open.cellar.dispose();
@@ -320,15 +319,20 @@ Future<void> runLaterMinorSeed(
 
 /// Registers the seed tests of [owner]: every stack, every durability the
 /// owner has, every seed in [laterMinorSeeds].
+///
+/// [clearApplies] is false for an owner whose record a clear removes by design
+/// (its record is bucket content): the seeds then skip the clear and its check.
 void registerLaterMinorOwner(
   String name,
   LaterMinorOwner Function() owner, {
   required List<Durability?> durabilities,
   required List<int> seeds,
   required Timeout timeout,
+  bool clearApplies = true,
+  List<Stack> stacks = Stack.values,
 }) {
   group('a later minor on $name', () {
-    for (final stack in Stack.values) {
+    for (final stack in stacks) {
       for (final durability in durabilities) {
         for (final seed in seeds) {
           final level = durability == null ? '' : ' ${durability.name}';
@@ -338,6 +342,7 @@ void registerLaterMinorOwner(
               stack: stack,
               seed: seed,
               durability: durability,
+              clearApplies: clearApplies,
             );
           }, timeout: timeout);
         }

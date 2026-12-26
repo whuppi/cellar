@@ -1,6 +1,6 @@
 /// The bucket's saved runner state, `.cellar-state`, at version 1.0: the one
-/// record the lifecycle runner writes through the backend. It has no row in
-/// `tool/formats.yaml`; its owner is named here so its shape has a spec.
+/// record the lifecycle runner writes through the backend. Its owner in
+/// `tool/formats.yaml` is `cellar_state`.
 ///
 /// The encoder writes every key every time, so
 /// every key is required. A key that may hold null says what null means in its

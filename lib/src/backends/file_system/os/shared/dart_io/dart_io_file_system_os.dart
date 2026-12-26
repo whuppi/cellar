@@ -9,10 +9,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
-    show baseForm, nameOf;
+    show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/foundation/clock.dart';
-import 'package:cellar/src/rules/reserved_key_names.dart' show tombstoneSuffix;
 import 'package:meta/meta.dart';
 
 /// The behavior every file system class shares: the file operations that use
@@ -48,6 +47,9 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 
   @override
   bool get dropsTrailingDots => false;
+
+  @override
+  bool get olderWriteDeletedFirst => false;
 
   // The host's form, not the port's: `dart:io` of the host takes the path, and
   // a port of one system is tested on another. A host is Windows when its
@@ -115,16 +117,22 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   @override
   bool isFolderInUse(FileSystemException error) => false;
 
+  /// `dart:io` names a missing file or folder with [PathNotFoundException].
+  @override
+  bool isAbsent(FileSystemException error) => error is PathNotFoundException;
+
   /// Removes the tombstones a delete left under [baseDir] on any system: a file
   /// held open at its delete is renamed to a tombstone, and removed here once
-  /// the holder lets go.
+  /// the holder lets go. A name that only holds the marker is an object's that
+  /// an earlier build stored, and stays.
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     if (!await folderExists(baseDir)) return;
     await for (final entry in listFolder(baseDir, recursive: true)) {
-      if (!entry.isFile || !nameOf(entry.path).contains(tombstoneSuffix)) {
-        continue;
-      }
+      if (!entry.isFile || !isTombstone(entry.path)) continue;
       try {
         await File(entry.path).delete();
       } on FileSystemException {
@@ -269,6 +277,22 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
     out.onResume = () => sub?.resume();
     out.onCancel = () => sub?.cancel();
     return out.stream;
+  }
+
+  @override
+  Stream<String> linksUnder(String path) async* {
+    try {
+      final entities = Directory(path)
+          .list(recursive: true, followLinks: false);
+      await for (final entity in entities) {
+        if (entity is Link) yield entity.path;
+      }
+    } on FileSystemException catch (error, stack) {
+      final failed = folderOfListingError(error.path ?? path);
+      if (!await isGoneNow(this, failed)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+    }
   }
 
   @override

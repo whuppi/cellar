@@ -32,10 +32,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # What pub would publish, against the list of what the archive may hold.
+  archive:
+    name: "release: Archive"
+    permissions:
+      contents: read  # reads the checkout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.branch || github.ref_name }}
+      - name: Check the archive
+        uses: whuppi/ci/actions/row@v15.1.0
+        with:
+          row: '{"name":"release: Archive","runner":"ubuntu-24.04","make":"test-archive","timeout_minutes":10}'
+
   release:
+    needs: archive
     permissions:
       contents: write  # create the release/tag, edit notes, ephemeral publish commit
-    uses: whuppi/ci/.github/workflows/release.yml@v14.0.0
+    uses: whuppi/ci/.github/workflows/release.yml@v15.1.0
     with:
       branch: ${{ inputs.branch || github.ref_name }}
       runner: ${{ inputs.runner || 'ubuntu-24.04' }}

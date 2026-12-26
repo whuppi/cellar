@@ -9,9 +9,11 @@
 /// engine what the engine needs to open it. Cellar never reads or writes
 /// what the engine keeps in it.
 ///
-/// A volume is not an object. No object operation, listing, count, lifecycle
-/// pass or stored-bytes total reaches one, and a volume and an object may
-/// have the same key: they are two spaces.
+/// A volume is not an object. No operation on one object, listing, count,
+/// lifecycle pass or stored-bytes total reaches one, and a volume and an object
+/// may have the same key: they are two spaces. The calls of a `Cellar` that
+/// copy or move a prefix or a bucket take its volumes with them, and a clear
+/// of the bucket deletes them.
 ///
 /// Each time a volume comes into being it gets a new incarnation: a new path or
 /// a new database name. A delete ends the incarnation, and a later `create`
@@ -26,10 +28,13 @@
 /// - [VolumeOpfsDirectory] — a folder of the origin private file system,
 ///   by path. An engine running in a worker opens files in it.
 ///
-/// A consumer switches on the sealed type exactly once, at the place that
+/// A consumer switches on the type exactly once, at the place that
 /// opens the engine. Application code above that point holds a [Volume] and
 /// names no platform.
-sealed class Volume {
+///
+/// A minor version may add a subtype for a new kind of store, so a `switch` has
+/// a last branch: name the forms your engine can open, and refuse any other one.
+abstract final class Volume {
   const Volume({required this.key});
 
   /// The key this volume lives under, scope-relative: the string the caller
@@ -110,6 +115,8 @@ final class VolumeOpfsDirectory extends Volume {
 /// The forms a volume can take, what an engine is handed to open it. A key
 /// that has no volume gets the form asked for; a key that has one keeps its
 /// form.
+///
+/// A minor version may add a value; switch with a default.
 enum VolumeForm {
   /// A folder of the engine's files: a directory where the store keeps files,
   /// or a folder of the origin private file system where the store is a

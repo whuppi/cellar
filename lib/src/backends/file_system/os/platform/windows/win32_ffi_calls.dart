@@ -1,6 +1,10 @@
-/// The Windows calls beyond `dart:io`, through `dart:ffi`: `kernel32.dll` and
-/// `ntdll.dll`. Nothing is looked up when a [Win32FfiCalls] is built: each
-/// library and symbol is resolved on its first call.
+/// The Windows calls beyond `dart:io`, through `dart:ffi`. The file calls are
+/// NT calls from `ntdll.dll`, which answer a status: it tells a permission
+/// failure, a file being deleted and a folder apart, where Win32 merges them
+/// into one code. `kernel32.dll` gives the full path of a name. The structs
+/// are in win32_nt_structs.dart and the statuses and failures in
+/// win32_nt_status.dart. Nothing is looked up when a [Win32FfiCalls] is built:
+/// each library and symbol is resolved on its first call.
 library;
 
 import 'dart:ffi';
@@ -9,7 +13,10 @@ import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart' as io;
+import 'package:cellar/src/backends/file_system/os/platform/windows/retry_while_shared.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_calls.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_status.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_structs.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart'
     show winApiPath;
@@ -27,23 +34,31 @@ final class Win32FfiCalls implements Win32Calls {
   @override
   Future<void> flushNoSync(String path) async {
     if (!await File(path).exists()) {
-      throw FileSystemException('flush failed: no such file', path);
+      throw FileSystemException(
+        'flush failed: no such file',
+        path,
+        const OSError('no such file', winErrorFileNotFound),
+      );
     }
-    await _helperIsolate.run(() => _flushNoSyncNative(path));
+    await _helperIsolate.run(() => _flushNative(path, win32FlushFlagsNoSync));
   }
 
   @override
   Future<void> flushSync(String path) async {
     if (!await File(path).exists()) {
-      throw FileSystemException('flush failed: no such file', path);
+      throw FileSystemException(
+        'flush failed: no such file',
+        path,
+        const OSError('no such file', winErrorFileNotFound),
+      );
     }
-    await _helperIsolate.run(() => _flushSyncNative(path));
+    await _helperIsolate.run(() => _flushNative(path, win32FlushFlagsNormal));
   }
 
   @override
   Future<Uint8List> readBytes(String path, {int start = 0, int? length}) =>
       _helperIsolate.run(
-        () => _readSharingDeleteBytesNative(path, start: start, length: length),
+        () => _readBytesNative(path, start: start, length: length),
       );
 
   @override
@@ -51,62 +66,566 @@ final class Win32FfiCalls implements Win32Calls {
       _readSharingDelete(path, _helperIsolate);
 
   @override
-  Future<bool> replaceWithPosixSemantics(String fromPath, String toPath) =>
-      _helperIsolate.run(() => _replaceWithPosixSemantics(fromPath, toPath));
+  Future<void> replaceWithPosixSemantics(String fromPath, String toPath) =>
+      _helperIsolate.run(
+        () => _replaceWithPosixSemanticsNative(fromPath, toPath),
+      );
 
   @override
-  Future<bool> createHardLink(String existingPath, String linkPath) =>
+  Future<void> deleteWithPosixSemantics(String path) =>
+      _helperIsolate.run(() => _deleteWithPosixSemanticsNative(path));
+
+  @override
+  Future<void> createHardLink(String existingPath, String linkPath) =>
       _helperIsolate.run(() => _createHardLinkNative(existingPath, linkPath));
 }
 
-void _flushNoSyncNative(String path) {
-  final handle = _openFlushHandleNative(path);
-  final statusBlock = calloc<UintPtr>(2);
+/// The bytes one `NtReadFile` call asks for, the size `dart:io` reads by.
+const int _readChunk = 65536;
+
+/// Reads the whole file at [path] or the part of it from [start] of [length]
+/// bytes, by its NT handle. A read stops at the end of the file.
+Uint8List _readBytesNative(String path, {required int start, int? length}) {
+  final handle = _openNative(
+    NtOperation.open,
+    path,
+    win32GenericRead | win32Synchronize,
+    win32ReadOptions,
+  );
+  final info = calloc<FileStandardInformation>();
+  final block = calloc<IoStatusBlock>();
+  final offset = calloc<Int64>();
+  final buffer = calloc<Uint8>(_readChunk);
+  try {
+    final status = _ntQueryInformationFile(
+      handle,
+      block,
+      info.cast(),
+      sizeOf<FileStandardInformation>(),
+      win32FileStandardInformationClass,
+    );
+    if (status < 0) throw ntFailure(NtOperation.read, path, status);
+    final available = max(0, info.ref.endOfFile - start);
+    final wanted = length == null ? available : min(length, available);
+    final bytes = Uint8List(wanted);
+    var got = 0;
+    while (got < wanted) {
+      offset.value = start + got;
+      final read = _ntReadFile(
+        handle,
+        0,
+        nullptr,
+        nullptr,
+        block,
+        buffer,
+        min(_readChunk, wanted - got),
+        offset,
+        nullptr,
+      );
+      if (unsignedNtStatus(read) == ntStatusEndOfFile) break;
+      if (read < 0) throw ntFailure(NtOperation.read, path, read);
+      final count = block.ref.information;
+      if (count == 0) break;
+      bytes.setRange(got, got + count, buffer.asTypedList(count));
+      got += count;
+    }
+    return got == wanted ? bytes : bytes.sublist(0, got);
+  } finally {
+    calloc
+      ..free(info)
+      ..free(block)
+      ..free(offset)
+      ..free(buffer);
+    _closeNative(handle);
+  }
+}
+
+/// Flushes the file at [path] with [flags]: a normal flush is 0 and
+/// `FLUSH_FLAGS_NO_SYNC` is 2.
+void _flushNative(String path, int flags) {
+  final handle = _openNative(
+    NtOperation.flush,
+    path,
+    win32GenericWrite | win32Synchronize,
+    win32FlushOptions,
+  );
+  final block = calloc<IoStatusBlock>();
   try {
     final status = _ntFlushBuffersFileEx(
       handle,
-      win32FlushFlagsNoSync,
+      flags,
       nullptr,
       0,
-      statusBlock.cast(),
+      block.cast(),
     );
-    if (status != 0) throw FileSystemException('flush failed', path);
+    if (status < 0) throw ntFailure(NtOperation.flush, path, status);
   } finally {
-    calloc.free(statusBlock);
-    _closeHandle(handle);
+    calloc.free(block);
+    _closeNative(handle);
   }
 }
 
-void _flushSyncNative(String path) {
-  final handle = _openFlushHandleNative(path);
+/// Renames the file at [fromPath] over [toPath] with POSIX semantics, and
+/// flushes the renamed file. A refusal of the rename throws its status's code,
+/// and a failed flush a [RenameNotFlushed]: nothing else puts the new name on
+/// the disk.
+void _replaceWithPosixSemanticsNative(String fromPath, String toPath) {
+  final handle = _openNative(
+    NtOperation.open,
+    fromPath,
+    win32DeleteAccess | win32Synchronize | win32GenericWrite,
+    win32FlushOptions,
+  );
+  final block = calloc<IoStatusBlock>();
   try {
-    if (_flushFileBuffers(handle) == 0) {
-      throw FileSystemException('flush failed', path);
+    _setNameInformation(
+      handle,
+      block,
+      path: fromPath,
+      target: toPath,
+      infoClass: win32FileRenameInformationExClass,
+      replaceFlags: win32RenameReplaceIfExists | win32RenamePosixSemantics,
+      operation: NtOperation.rename,
+    );
+    final status = _ntFlushBuffersFileEx(
+      handle,
+      win32FlushFlagsNormal,
+      nullptr,
+      0,
+      block.cast(),
+    );
+    if (status < 0) {
+      throw RenameNotFlushed(ntFailure(NtOperation.flush, toPath, status));
     }
   } finally {
-    _closeHandle(handle);
+    calloc.free(block);
+    _closeNative(handle);
   }
 }
 
-int _openFlushHandleNative(String path) {
-  final name = winApiPath(path).toNativeUtf16();
-  final handle = _createFile(
-    name,
-    win32GenericWrite,
-    win32ShareRead | win32ShareWrite | win32ShareDelete,
-    nullptr,
-    win32OpenExisting,
-    win32AttributeNormal,
-    0,
+/// Deletes the file at [path] with POSIX semantics through a written-through
+/// handle. The name goes when the handle closes, so the close is part of the
+/// delete. Microsoft of the flag: "A write-through request via
+/// FILE_FLAG_WRITE_THROUGH also causes NTFS to flush any metadata changes, such
+/// as a time stamp update or a rename operation, that result from processing
+/// the request" (the CreateFileW page).
+void _deleteWithPosixSemanticsNative(String path) {
+  final handle = _openNative(
+    NtOperation.delete,
+    path,
+    win32DeleteAccess | win32Synchronize,
+    win32DeleteOptions,
   );
-  calloc.free(name);
-  if (handle == win32InvalidHandle) {
-    throw FileSystemException('flush failed', path);
+  final block = calloc<IoStatusBlock>();
+  final flags = calloc<Uint32>();
+  try {
+    flags.value = win32DispositionDelete | win32DispositionPosixSemantics;
+    final status = _ntSetInformationFile(
+      handle,
+      block,
+      flags.cast(),
+      sizeOf<Uint32>(),
+      win32FileDispositionInformationExClass,
+    );
+    if (status < 0) throw ntFailure(NtOperation.delete, path, status);
+  } finally {
+    calloc
+      ..free(block)
+      ..free(flags);
+    _closeNative(handle);
   }
-  return handle;
+}
+
+/// Makes [linkPath] a second name of [existingPath]. When the source is not
+/// there, the failure is a [PathNotFoundException]; any other failure is a
+/// [FileSystemException] of the link.
+void _createHardLinkNative(String existingPath, String linkPath) {
+  final handle = _openLinkSource(existingPath, linkPath);
+  final block = calloc<IoStatusBlock>();
+  try {
+    _setNameInformation(
+      handle,
+      block,
+      path: linkPath,
+      target: linkPath,
+      infoClass: win32FileLinkInformationClass,
+      replaceFlags: 0,
+      operation: NtOperation.link,
+    );
+  } finally {
+    calloc.free(block);
+    _closeNative(handle);
+  }
+}
+
+/// The handle of the source of a link. A source that is not found is the one
+/// failure a caller treats differently, so it keeps the [PathNotFoundException].
+int _openLinkSource(String existingPath, String linkPath) {
+  try {
+    return _openNative(
+      NtOperation.open,
+      existingPath,
+      win32Synchronize,
+      win32LinkOptions,
+    );
+  } on FileSystemException catch (error, stack) {
+    final code = error.osError?.errorCode;
+    final osError = error.osError!;
+    if (code == winErrorFileNotFound || code == winErrorPathNotFound) {
+      throw PathNotFoundException(
+        existingPath,
+        OSError(osError.message, osError.errorCode),
+        'link failed',
+      );
+    }
+    Error.throwWithStackTrace(
+      FileSystemException(
+        'link failed',
+        linkPath,
+        OSError(osError.message, osError.errorCode),
+      ),
+      stack,
+    );
+  }
+}
+
+/// Sets the rename or link information of [handle] to name [target], an NT
+/// path. The buffer holds the flags, a zero root folder, the name's
+/// length in bytes at 16, and the name at 20. A failure is [operation]'s.
+void _setNameInformation(
+  int handle,
+  Pointer<IoStatusBlock> block, {
+  required String path,
+  required String target,
+  required int infoClass,
+  required int replaceFlags,
+  required NtOperation operation,
+}) {
+  final name = _ntPathFor(target, operation).codeUnits;
+  final bytes = win32RenameNameOffset + name.length * 2;
+  final info = calloc<Uint8>(bytes);
+  try {
+    final data = ByteData.sublistView(info.asTypedList(bytes));
+    if (infoClass == win32FileRenameInformationExClass) {
+      data.setUint32(0, replaceFlags, Endian.little);
+    } else {
+      data.setUint8(0, replaceFlags);
+    }
+    data.setUint32(win32RenameLengthOffset, name.length * 2, Endian.little);
+    for (var i = 0; i < name.length; i++) {
+      data.setUint16(win32RenameNameOffset + i * 2, name[i], Endian.little);
+    }
+    final status = _ntSetInformationFile(
+      handle,
+      block,
+      info.cast(),
+      bytes,
+      infoClass,
+    );
+    if (status < 0) throw ntFailure(operation, path, status);
+  } finally {
+    calloc.free(info);
+  }
+}
+
+/// The NT path of [path] as the native calls take it: the full path that
+/// `GetFullPathNameW` gives, unless the path is in the `\\?\` form already.
+String _ntPathFor(String path, NtOperation operation) {
+  final native = winApiPath(path);
+  final full = native.startsWith(r'\\?\')
+      ? native
+      : _fullPathOf(native, operation);
+  return ntPathOf(full);
+}
+
+/// The full path of [path] by `GetFullPathNameW`, which normalizes it the way
+/// Windows does for any path it is given. Its buffer
+/// starts at [win32FullPathBuffer] characters and grows to the answer.
+String _fullPathOf(String path, NtOperation operation) {
+  final name = path.toNativeUtf16();
+  try {
+    var size = win32FullPathBuffer;
+    while (true) {
+      final buffer = calloc<Uint16>(size);
+      try {
+        final needed = _getFullPathNameW(
+          name,
+          size,
+          buffer.cast<Utf16>(),
+          nullptr,
+        );
+        if (needed == 0) {
+          throw FileSystemException(
+            '${operation.name} failed',
+            path,
+            const OSError('GetFullPathNameW failed', winErrorBadPathname),
+          );
+        }
+        if (needed <= size) {
+          return buffer.cast<Utf16>().toDartString(length: needed);
+        }
+        size = needed;
+      } finally {
+        calloc.free(buffer);
+      }
+    }
+  } finally {
+    calloc.free(name);
+  }
+}
+
+/// Opens [path] by its NT path with [access] and [options], and returns its
+/// handle. A failure throws [ntFailure] of [operation] with the file's path.
+int _openNative(NtOperation operation, String path, int access, int options) {
+  final ntPath = _ntPathFor(path, operation);
+  if (ntPath.length > win32NtPathLimit) {
+    throw FileSystemException(
+      '${operation.name} failed',
+      path,
+      const OSError('the path is too long', filenameExceedsRange),
+    );
+  }
+  final units = calloc<Uint16>(ntPath.length);
+  final text = calloc<UnicodeString>();
+  final attributes = calloc<ObjectAttributes>();
+  final block = calloc<IoStatusBlock>();
+  final handle = calloc<IntPtr>();
+  try {
+    for (var i = 0; i < ntPath.length; i++) {
+      units[i] = ntPath.codeUnitAt(i);
+    }
+    text.ref
+      ..length = ntPath.length * 2
+      ..maximumLength = ntPath.length * 2
+      ..buffer = units.cast<Utf16>();
+    attributes.ref
+      ..length = sizeOf<ObjectAttributes>()
+      ..rootDirectory = 0
+      ..objectName = text
+      ..attributes = win32ObjCaseInsensitive
+      ..securityDescriptor = nullptr
+      ..securityQualityOfService = nullptr;
+    final status = _ntCreateFile(
+      handle,
+      access,
+      attributes,
+      block,
+      nullptr,
+      win32AttributeNormal,
+      win32ShareAll,
+      win32FileOpen,
+      options,
+      nullptr,
+      0,
+    );
+    if (status < 0) throw ntFailure(operation, path, status);
+    return handle.value;
+  } finally {
+    calloc
+      ..free(units)
+      ..free(text)
+      ..free(attributes)
+      ..free(block)
+      ..free(handle);
+  }
+}
+
+/// Closes an NT handle. Its status is not read: a close has nothing to report.
+void _closeNative(int handle) => _ntClose(handle);
+
+/// The bytes of the file at [path], read through a handle that shares delete
+/// access, so a rename over the file or a delete of it goes through while the
+/// stream is open; the stream goes on reading the file it opened. One chunk is
+/// requested at a time, and the helper remains acquired until the stream
+/// closes. The open is tried again while another program holds the file,
+/// and a refusal that lasts is thrown.
+Stream<List<int>> _readSharingDelete(
+  String path,
+  io.HelperIsolate helperIsolate,
+) async* {
+  helperIsolate.acquire();
+  int? id;
+  try {
+    id = await _openStream(helperIsolate, path);
+    while (true) {
+      final chunk = await helperIsolate.run(_chunkRead(id, path));
+      if (chunk == null) return;
+      yield chunk;
+    }
+  } finally {
+    if (id != null) await helperIsolate.run(_closeRead(id));
+    await helperIsolate.release();
+  }
+}
+
+/// Opens the handle of a stream of [path] on the helper, and answers its id:
+/// tried again while another program holds the file.
+Future<int> _openStream(io.HelperIsolate helperIsolate, String path) =>
+    retryWhileShared(
+      () => helperIsolate.run(_openRead(path)),
+      codes: win32OpenRefusals,
+    );
+
+// The closures below are the ones given to the helper. Each is made by a
+// function that holds only plain values, so the closure's context holds
+// nothing but those values, never the helper or the port: the helper is not
+// sendable, and a closure that carries it fails when it is sent.
+
+/// The call that opens [path] for a stream.
+int Function() _openRead(String path) =>
+    () => _openReadHandleNative(path);
+
+/// The call that reads the next chunk of the stream [id].
+Uint8List? Function() _chunkRead(int id, String path) =>
+    () => _readHandleChunkNative(id, path);
+
+/// The call that closes the stream [id].
+void Function() _closeRead(int id) =>
+    () => _closeReadHandleNative(id);
+
+/// The NT handles of the open streams, by the id each stream was given.
+final _readHandles = <int, int>{};
+int _nextReadHandle = 1;
+
+/// Opens [path] for a stream and returns the stream's id.
+int _openReadHandleNative(String path) {
+  final handle = _openNative(
+    NtOperation.open,
+    path,
+    win32GenericRead | win32Synchronize,
+    win32ReadOptions,
+  );
+  final id = _nextReadHandle++;
+  _readHandles[id] = handle;
+  return id;
+}
+
+/// The next chunk of the stream [id], or null at the end of the file. The read
+/// has no offset: the handle's own position moves with each read.
+Uint8List? _readHandleChunkNative(int id, String path) {
+  final handle = _readHandles[id];
+  if (handle == null) {
+    throw StateError('native read handle $id is not open');
+  }
+  final block = calloc<IoStatusBlock>();
+  final buffer = calloc<Uint8>(_readChunk);
+  try {
+    final status = _ntReadFile(
+      handle,
+      0,
+      nullptr,
+      nullptr,
+      block,
+      buffer,
+      _readChunk,
+      nullptr,
+      nullptr,
+    );
+    if (unsignedNtStatus(status) == ntStatusEndOfFile) return null;
+    if (status < 0) throw ntFailure(NtOperation.read, path, status);
+    final count = block.ref.information;
+    if (count == 0) return null;
+    return Uint8List.fromList(buffer.asTypedList(count));
+  } finally {
+    calloc
+      ..free(block)
+      ..free(buffer);
+  }
+}
+
+/// Closes the stream [id]'s handle.
+void _closeReadHandleNative(int id) {
+  final handle = _readHandles.remove(id);
+  if (handle != null) _closeNative(handle);
 }
 
 final DynamicLibrary _ntdll = DynamicLibrary.open('ntdll.dll');
+
+/// The NT calls and their signatures (phnt `ntioapi.h`, `ntrtl.h`).
+typedef _NtCreateFileNative = Int32 Function(
+  Pointer<IntPtr>,
+  Uint32,
+  Pointer<ObjectAttributes>,
+  Pointer<IoStatusBlock>,
+  Pointer<Int64>,
+  Uint32,
+  Uint32,
+  Uint32,
+  Uint32,
+  Pointer<Void>,
+  Uint32,
+);
+typedef _NtCreateFileDart = int Function(
+  Pointer<IntPtr>,
+  int,
+  Pointer<ObjectAttributes>,
+  Pointer<IoStatusBlock>,
+  Pointer<Int64>,
+  int,
+  int,
+  int,
+  int,
+  Pointer<Void>,
+  int,
+);
+
+final _NtCreateFileDart _ntCreateFile = _ntdll
+    .lookupFunction<_NtCreateFileNative, _NtCreateFileDart>('NtCreateFile');
+
+typedef _NtReadFileNative = Int32 Function(
+  IntPtr,
+  IntPtr,
+  Pointer<Void>,
+  Pointer<Void>,
+  Pointer<IoStatusBlock>,
+  Pointer<Uint8>,
+  Uint32,
+  Pointer<Int64>,
+  Pointer<Uint32>,
+);
+typedef _NtReadFileDart = int Function(
+  int,
+  int,
+  Pointer<Void>,
+  Pointer<Void>,
+  Pointer<IoStatusBlock>,
+  Pointer<Uint8>,
+  int,
+  Pointer<Int64>,
+  Pointer<Uint32>,
+);
+
+final _NtReadFileDart _ntReadFile = _ntdll
+    .lookupFunction<_NtReadFileNative, _NtReadFileDart>('NtReadFile');
+
+typedef _NtInformationNative = Int32 Function(
+  IntPtr,
+  Pointer<IoStatusBlock>,
+  Pointer<Void>,
+  Uint32,
+  Int32,
+);
+typedef _NtInformationDart = int Function(
+  int,
+  Pointer<IoStatusBlock>,
+  Pointer<Void>,
+  int,
+  int,
+);
+
+final _NtInformationDart _ntQueryInformationFile = _ntdll
+    .lookupFunction<_NtInformationNative, _NtInformationDart>(
+      'NtQueryInformationFile',
+    );
+
+final _NtInformationDart _ntSetInformationFile = _ntdll
+    .lookupFunction<_NtInformationNative, _NtInformationDart>(
+      'NtSetInformationFile',
+    );
+
+final int Function(int) _ntClose = _ntdll
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('NtClose');
+
 final int Function(int, int, Pointer<Void>, int, Pointer<Void>)
 _ntFlushBuffersFileEx = _ntdll
     .lookupFunction<
@@ -114,269 +633,16 @@ _ntFlushBuffersFileEx = _ntdll
       int Function(int, int, Pointer<Void>, int, Pointer<Void>)
     >('NtFlushBuffersFileEx');
 
-/// The bytes of the file at [path], read through a handle that shares delete
-/// access, so a rename over the file or a delete of it goes through while
-/// the stream is open; the stream goes on reading the file it opened.
-///
-/// A handle `dart:io` opens shares no delete access. When this open is
-/// refused the read goes to `dart:io`, which reports why in its own types.
-/// The handle stays in the helper isolate, and one chunk is requested at a
-/// time. The helper remains acquired until the stream closes.
-Stream<List<int>> _readSharingDelete(
-  String path,
-  io.HelperIsolate helperIsolate,
-) async* {
-  helperIsolate.acquire();
-  int? handle;
-  try {
-    handle = await helperIsolate.run(() => _openReadHandleNative(path));
-    if (handle == null) {
-      yield* File(path).openRead();
-      return;
-    }
-    while (true) {
-      final chunk = await helperIsolate.run(
-        () => _readReadHandleNative(handle!, path),
-      );
-      if (chunk == null) return;
-      yield chunk;
-    }
-  } finally {
-    if (handle != null) {
-      await helperIsolate.run(() => _closeReadHandleNative(handle!));
-    }
-    await helperIsolate.release();
-  }
-}
-
-final _readHandles = <int, Pointer<Void>>{};
-int _nextReadHandle = 1;
-int? _openReadHandleNative(String path) {
-  final name = winApiPath(path).toNativeUtf16();
-  final handle = _createFile(
-    name,
-    win32GenericRead,
-    win32ShareRead | win32ShareWrite | win32ShareDelete,
-    nullptr,
-    win32OpenExisting,
-    win32AttributeNormal | win32SequentialScan,
-    0,
-  );
-  calloc.free(name);
-  if (handle == win32InvalidHandle) return null;
-  final id = _nextReadHandle++;
-  _readHandles[id] = Pointer<Void>.fromAddress(handle);
-  return id;
-}
-
-Uint8List? _readReadHandleNative(int id, String path) {
-  final pointer = _readHandles[id];
-  if (pointer == null) {
-    throw StateError('native read handle $id is not open');
-  }
-  final buffer = calloc<Uint8>(_readChunk);
-  final count = calloc<Uint32>();
-  try {
-    if (_readFile(pointer.address, buffer, _readChunk, count, nullptr) == 0) {
-      throw FileSystemException('read failed', path);
-    }
-    if (count.value == 0) return null;
-    return Uint8List.fromList(buffer.asTypedList(count.value));
-  } finally {
-    calloc
-      ..free(buffer)
-      ..free(count);
-  }
-}
-
-void _closeReadHandleNative(int id) {
-  final pointer = _readHandles.remove(id);
-  if (pointer != null) _closeHandle(pointer.address);
-}
-
-Uint8List _readSharingDeleteBytesNative(
-  String path, {
-  int start = 0,
-  int? length,
-}) {
-  final name = winApiPath(path).toNativeUtf16();
-  final handle = _createFile(
-    name,
-    win32GenericRead,
-    win32ShareRead | win32ShareWrite | win32ShareDelete,
-    nullptr,
-    win32OpenExisting,
-    win32AttributeNormal | win32SequentialScan,
-    0,
-  );
-  calloc.free(name);
-  if (handle == win32InvalidHandle) {
-    throw FileSystemException('open failed', path);
-  }
-
-  final buffer = calloc<Uint8>(_readChunk);
-  final count = calloc<Uint32>();
-  final size = calloc<Int64>();
-  final position = calloc<Int64>();
-  try {
-    if (_getFileSizeEx(handle, size) == 0) {
-      throw FileSystemException('could not get file size', path);
-    }
-    final available = max(0, size.value - start);
-    final wanted = length == null ? available : min(length, available);
-    if (_setFilePointerEx(handle, start, position, win32FileBegin) == 0) {
-      throw FileSystemException('could not seek', path);
-    }
-    final bytes = Uint8List(wanted);
-    var offset = 0;
-    while (offset < wanted) {
-      if (_readFile(handle, buffer, _readChunk, count, nullptr) == 0) {
-        throw FileSystemException('read failed', path);
-      }
-      if (count.value == 0) break;
-      final read = min(count.value, wanted - offset);
-      bytes.setRange(offset, offset + read, buffer.asTypedList(read));
-      offset += read;
-    }
-    return offset == wanted ? bytes : bytes.sublist(0, offset);
-  } finally {
-    calloc
-      ..free(buffer)
-      ..free(count)
-      ..free(size)
-      ..free(position);
-    _closeHandle(handle);
-  }
-}
-
-/// The bytes one `ReadFile` call asks for, the size `dart:io` reads by.
-const int _readChunk = 65536;
-
-/// Renames [fromPath] over [toPath] with `FILE_RENAME_FLAG_POSIX_SEMANTICS`,
-/// and flushes the renamed file; false when Windows refused the rename, which
-/// leaves both files as they were.
-///
-/// With that flag a rename replaces a destination that other handles hold
-/// open, as long as each of them shares delete access: those handles keep
-/// reading the file they opened, and the name answers with the new file at
-/// once. NTFS takes the flag from Windows 10 version 1709; a filesystem
-/// that does not take it refuses the call.
-bool _replaceWithPosixSemantics(String fromPath, String toPath) {
-  final from = winApiPath(fromPath).toNativeUtf16();
-  final handle = _createFile(
-    from,
-    win32DeleteAccess | win32Synchronize | win32GenericWrite,
-    win32ShareRead | win32ShareWrite | win32ShareDelete,
-    nullptr,
-    win32OpenExisting,
-    win32AttributeNormal,
-    0,
-  );
-  calloc.free(from);
-  if (handle == win32InvalidHandle) return false;
-  // FILE_RENAME_INFO: the flags (4 bytes, then 4 of padding), the root
-  // folder's handle (8 bytes, zero for a full path), the length of the name
-  // in bytes (4 bytes), and the name in UTF-16.
-  final name = winApiPath(toPath).codeUnits;
-  final size = win32RenameNameOffset + name.length * 2 + 2;
-  final info = calloc<Uint8>(size);
-  try {
-    final data = ByteData.sublistView(info.asTypedList(size))
-      ..setUint32(
-        0,
-        win32RenameReplaceIfExists | win32RenamePosixSemantics,
-        Endian.little,
-      )
-      ..setUint32(win32RenameLengthOffset, name.length * 2, Endian.little);
-    for (var i = 0; i < name.length; i++) {
-      data.setUint16(win32RenameNameOffset + i * 2, name[i], Endian.little);
-    }
-    if (_setFileInformationByHandle(
-          handle,
-          win32FileRenameInfoEx,
-          info.cast(),
-          size,
-        ) ==
-        0) {
-      return false;
-    }
-    _flushFileBuffers(handle);
-    return true;
-  } finally {
-    calloc.free(info);
-    _closeHandle(handle);
-  }
-}
-
 final DynamicLibrary _kernel32 = DynamicLibrary.open('kernel32.dll');
 
-final int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)
-_createFile = _kernel32
+final int Function(Pointer<Utf16>, int, Pointer<Utf16>, Pointer<Pointer<Utf16>>)
+_getFullPathNameW = _kernel32
     .lookupFunction<
-      IntPtr Function(
+      Uint32 Function(
         Pointer<Utf16>,
         Uint32,
-        Uint32,
-        Pointer<Void>,
-        Uint32,
-        Uint32,
-        IntPtr,
+        Pointer<Utf16>,
+        Pointer<Pointer<Utf16>>,
       ),
-      int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)
-    >('CreateFileW');
-
-final int Function(int, int, Pointer<Void>, int) _setFileInformationByHandle =
-    _kernel32.lookupFunction<
-      Int32 Function(IntPtr, Int32, Pointer<Void>, Uint32),
-      int Function(int, int, Pointer<Void>, int)
-    >('SetFileInformationByHandle');
-
-final int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
-_readFile = _kernel32
-    .lookupFunction<
-      Int32 Function(
-        IntPtr,
-        Pointer<Uint8>,
-        Uint32,
-        Pointer<Uint32>,
-        Pointer<Void>,
-      ),
-      int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)
-    >('ReadFile');
-
-final int Function(int, int, Pointer<Int64>, int) _setFilePointerEx = _kernel32
-    .lookupFunction<
-      Int32 Function(IntPtr, Int64, Pointer<Int64>, Uint32),
-      int Function(int, int, Pointer<Int64>, int)
-    >('SetFilePointerEx');
-
-final int Function(int, Pointer<Int64>) _getFileSizeEx = _kernel32
-    .lookupFunction<
-      Int32 Function(IntPtr, Pointer<Int64>),
-      int Function(int, Pointer<Int64>)
-    >('GetFileSizeEx');
-
-final int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
-_createHardLink = _kernel32
-    .lookupFunction<
-      Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>),
-      int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
-    >('CreateHardLinkW');
-
-bool _createHardLinkNative(String existingPath, String linkPath) {
-  final existing = winApiPath(existingPath).toNativeUtf16();
-  final link = winApiPath(linkPath).toNativeUtf16();
-  final made = _createHardLink(link, existing, nullptr) != 0;
-  calloc
-    ..free(existing)
-    ..free(link);
-  return made;
-}
-
-final int Function(int) _flushFileBuffers = _kernel32
-    .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
-      'FlushFileBuffers',
-    );
-
-final int Function(int) _closeHandle = _kernel32
-    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+      int Function(Pointer<Utf16>, int, Pointer<Utf16>, Pointer<Pointer<Utf16>>)
+    >('GetFullPathNameW');

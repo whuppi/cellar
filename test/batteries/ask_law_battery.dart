@@ -12,10 +12,13 @@ import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:test/test.dart';
 
+import '../../tool/compat/api_2/encryptor.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
+import '../harness/test_seal_ciphers.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'ask_law.dart';
 
@@ -25,11 +28,6 @@ Uint8List _bytes(int n, [int fill = 7]) =>
     Uint8List.fromList(List<int>.filled(n, fill));
 
 String _text(List<int> bytes) => String.fromCharCodes(bytes);
-
-CellarEncryption _encryption() => CellarEncryption(
-  encryptor: FakeEncryptor(),
-  keyResolver: const FixedKeyResolver('k'),
-);
 
 /// Registers one `ask:` test whose outcome must not be the silent one.
 void _ask(
@@ -53,12 +51,13 @@ void _ask(
   }, timeout: t(10));
 }
 
-/// A cellar over buckets `a` (the default) and `b`, both empty in memory.
+/// A cellar over buckets `a` (the default) and `b`, both empty in memory. When
+/// [encrypted], each encrypts by default and takes plain writes too.
 Future<(Cellar, InMemoryBackend, InMemoryBackend)> _two({
   Map<String, Lifecycle>? lifecycles,
-  CellarEncryption? encryption,
+  bool encrypted = false,
   String? keyPrefix,
-  EvictionErrorCallback? onEvictionError,
+  void Function(LifecycleFailure failure)? onLifecycleError,
 }) async {
   final a = InMemoryBackend();
   final b = InMemoryBackend();
@@ -66,9 +65,12 @@ Future<(Cellar, InMemoryBackend, InMemoryBackend)> _two({
     {'a': a, 'b': b},
     defaultBucket: 'a',
     lifecycles: lifecycles,
-    encryption: encryption,
+    encryption: encrypted ? testEncryption() : null,
+    encryptionModes: encrypted
+        ? {'a': EncryptionMode.byDefault, 'b': EncryptionMode.byDefault}
+        : null,
     keyPrefix: keyPrefix,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
   );
   await cellar.open();
   await cellar.runLifecycle();
@@ -105,11 +107,14 @@ final class _Permission extends ForwardingBackend {
   final _Answer _answer;
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: null,
@@ -220,25 +225,48 @@ void _registerWithBackendsAsks() {
     }
   });
 
-  _ask('ask: Cellar.withBackends.encryption', <Object?>[null, _encryption()], (
-    value,
-  ) async {
-    final store = InMemoryBackend();
-    final cellar = Cellar.withBackends(
-      {'a': store},
-      defaultBucket: 'a',
-      encryption: value as CellarEncryption?,
-    );
-    await cellar.open();
-    try {
-      final plain = _b('abc');
-      await cellar.write('k', plain);
-      final raw = await store.read('k');
-      return AskSeen(raw.length == plain.length ? 'plain' : 'cipher');
-    } finally {
-      await cellar.dispose();
+  _ask(
+    'ask: Cellar.withBackends.encryption',
+    <Object?>[null, testEncryption()],
+    (value) async {
+      final store = InMemoryBackend();
+      final cellar = Cellar.withBackends(
+        {'a': store},
+        defaultBucket: 'a',
+        encryption: value as CellarEncryption?,
+      );
+      await cellar.open();
+      try {
+        final plain = _b('abc');
+        await cellar.write('k', plain);
+        final raw = await store.read('k');
+        return AskSeen(raw.length == plain.length ? 'plain' : 'cipher');
+      } finally {
+        await cellar.dispose();
+      }
+    },
+  );
+
+  test('ask: Cellar.withBackends.encryptionModes', () async {
+    final answers = <Map<String, EncryptionMode>?, String>{
+      null: 'sealed/refused/refused',
+      {'a': EncryptionMode.required}: 'sealed/refused/refused',
+      {'a': EncryptionMode.byDefault}: 'sealed/plain/read',
+      {'a': EncryptionMode.onRequest}: 'plain/plain/read',
+      {'a': EncryptionMode.none}: 'plain/plain/read',
+    };
+    for (final MapEntry(key: modes, value: answer) in answers.entries) {
+      expect((await _storesIn(modes)).seen, answer, reason: '$modes');
     }
-  });
+    expect(
+      await askLaw(
+        'ask: Cellar.withBackends.encryptionModes',
+        values: answers.keys.toList(),
+        observe: (value) => _storesIn(value as Map<String, EncryptionMode>?),
+      ),
+      AskOutcome.kept,
+    );
+  }, timeout: t(10));
 
   _ask('ask: Cellar.withBackends.keyPrefix', <Object?>[null, 'p'], (
     value,
@@ -278,18 +306,18 @@ void _registerWithBackendsAsks() {
   );
 
   _ask(
-    'ask: Cellar.withBackends.onEvictionError',
-    <Object?>[null, (String bucket, String? key, Object error) {}],
+    'ask: Cellar.withBackends.onLifecycleError',
+    <Object?>[null, (LifecycleFailure failure) {}],
     (value) async {
       final errors = <String>[];
       final cellar = Cellar.withBackends(
         {'a': _NoDelete(InMemoryBackend())},
         defaultBucket: 'a',
         lifecycles: {'a': const Lifecycle(maxBytes: 5)},
-        onEvictionError: value == null
+        onLifecycleError: value == null
             ? null
-            : (bucket, key, error) {
-                errors.add('$bucket/$key');
+            : (failure) {
+                errors.add('${failure.bucket}/${failure.key}');
               },
       );
       await cellar.open();
@@ -362,7 +390,7 @@ void _registerCellarWriteAsks() {
   });
 
   _ask('ask: Cellar.write.encrypt', <Object?>[true, false], (value) async {
-    final (cellar, store, _) = await _two(encryption: _encryption());
+    final (cellar, store, _) = await _two(encrypted: true);
     final plain = _b('abc');
     await cellar.write('k', plain, encrypt: value! as bool);
     final raw = await store.read('k');
@@ -452,7 +480,7 @@ void _registerCellarWriteAsks() {
   _ask('ask: Cellar.writeStream.encrypt', <Object?>[true, false], (
     value,
   ) async {
-    final (cellar, store, _) = await _two(encryption: _encryption());
+    final (cellar, store, _) = await _two(encrypted: true);
     final plain = _b('abc');
     await cellar.writeStream('k', Stream.value(plain), encrypt: value! as bool);
     final raw = await store.read('k');
@@ -1040,89 +1068,313 @@ void _registerCellarPersistenceAsks() {
   });
 }
 
+/// A store that holds the object `k` with the text `abc`, written by a cellar
+/// with [encryption].
+Future<InMemoryBackend> _sealedBy(CellarEncryption encryption) async {
+  final store = InMemoryBackend();
+  await _withStore(store, encryption, (cellar) => cellar.write('k', _b('abc')));
+  return store;
+}
+
+/// A store that holds `k` as the release before the format encrypted it, for
+/// the reader [testEncryptorFormat].
+Future<InMemoryBackend> _writtenBefore() async {
+  final store = InMemoryBackend();
+  await plantEncryptorFormat(store, 'k', _b('abc'));
+  return store;
+}
+
+Future<T> _withStore<T>(
+  InMemoryBackend store,
+  CellarEncryption encryption,
+  Future<T> Function(Cellar cellar) use,
+) async {
+  final cellar = Cellar.withBackends(
+    {'a': store},
+    defaultBucket: 'a',
+    encryption: encryption,
+  );
+  await cellar.open();
+  try {
+    return await use(cellar);
+  } finally {
+    await cellar.dispose();
+  }
+}
+
+/// What a cellar with [encryption] reads at `k` of [store]: the text, or why
+/// it cannot.
+Future<AskSeen> _readsWith(
+  InMemoryBackend store,
+  CellarEncryption encryption,
+) => _withStore(store, encryption, (cellar) async {
+  try {
+    return AskSeen('read: ${_text(await cellar.read('k'))}');
+  } on EncryptionKeyMissingError {
+    return const AskSeen('no key');
+  } on EncryptionKeyRejectedError {
+    return const AskSeen('another key');
+  } on UnsupportedEncryptionError catch (error) {
+    return AskSeen(error.reason.name);
+  } on ChunkVerificationError {
+    return const AskSeen('not opened');
+  } on UnencryptedObjectError {
+    return const AskSeen('not known as encrypted');
+  }
+});
+
+/// The bytes of a wrapping key that no other in this file has.
+final Uint8List _otherKeyBytes = Uint8List.fromList(List.filled(32, 9));
+
+/// The bytes of [testWrappingKey].
+final Uint8List _testKeyBytes = Uint8List.fromList([
+  for (var i = 1; i <= 32; i++) i,
+]);
+
 void _registerEncryptionAsks() {
   _ask(
-    'ask: CellarEncryption.encryptor',
-    <Object?>[
-      FakeEncryptor(streamChunkSize: 4),
-      FakeEncryptor(streamChunkSize: 8),
-    ],
-    (value) async {
-      final store = InMemoryBackend();
-      final cellar = Cellar.withBackends(
-        {'a': store},
-        defaultBucket: 'a',
-        encryption: CellarEncryption(
-          encryptor: value! as ObjectEncryptor,
-          keyResolver: const FixedKeyResolver('k'),
-        ),
-      );
-      await cellar.open();
-      try {
-        await cellar.write('k', _bytes(8));
-        final raw = await store.read('k');
-        final back = await cellar.read('k');
-        return AskSeen('${raw.length}/${_text(back)}');
-      } finally {
-        await cellar.dispose();
-      }
-    },
+    'ask: CellarEncryption.cipher',
+    <Object?>[testAes256Gcm, testChaCha20Poly1305],
+    (value) async => _readsWith(
+      await _sealedBy(testEncryption(cipher: value! as SealCipher)),
+      testEncryption(),
+    ),
   );
 
   _ask(
-    'ask: CellarEncryption.keyResolver',
-    <Object?>[null, const FixedKeyResolver('k')],
-    (value) async {
-      final store = InMemoryBackend();
-      final cellar = Cellar.withBackends(
-        {'a': store},
-        defaultBucket: 'a',
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: value as EncryptionKeyResolver?,
-        ),
-      );
-      await cellar.open();
-      try {
-        try {
-          await cellar.write('k', _b('abc'));
-          return AskSeen('read:${_text(await cellar.read('k'))}');
-        } on EncryptionKeyMissingError {
-          return const AskSeen('missing-key');
-        }
-      } finally {
-        await cellar.dispose();
-      }
-    },
+    'ask: CellarEncryption.alsoReads',
+    <Object?>[
+      <SealCipher>[],
+      [testChaCha20Poly1305],
+    ],
+    (value) async => _readsWith(
+      await _sealedBy(testEncryption(cipher: testChaCha20Poly1305)),
+      CellarEncryption(
+        cipher: testAes256Gcm,
+        wrappingKeys: WrappingKeys.single(testWrappingKey),
+        alsoReads: value! as List<SealCipher>,
+      ),
+    ),
   );
 
-  _ask('ask: CellarEncryption.encryptByDefault', <Object?>[false, true], (
-    value,
-  ) async {
+  _ask(
+    'ask: CellarEncryption.wrappingKeys',
+    <Object?>[TestWrappingKeys(), TestWrappingKeys()..locked = true],
+    (value) async => _readsWith(
+      await _sealedBy(testEncryption()),
+      testEncryption(wrappingKeys: value! as WrappingKeys),
+    ),
+  );
+
+  // Each chunk adds its tag to what is stored.
+  _ask('ask: CellarEncryption.chunkSize', <Object?>[4096, 8192], (value) async {
     final store = InMemoryBackend();
-    final plain = _b('abc');
-    final cellar = Cellar.withBackends(
-      {'a': store},
-      defaultBucket: 'a',
-      encryption: CellarEncryption(
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-        encryptByDefault: value! as bool,
-      ),
+    await _withStore(
+      store,
+      testEncryption(chunkSize: value! as int),
+      (cellar) => cellar.write('k', _bytes(8192)),
     );
-    await cellar.open();
-    try {
-      await cellar.write('k', plain);
-      final raw = await store.read('k');
-      return AskSeen(
-        raw.length == plain.length && _text(raw) == _text(plain)
-            ? 'plain'
-            : 'cipher',
-      );
-    } finally {
-      await cellar.dispose();
-    }
+    return AskSeen((await store.read('k')).length);
   });
+
+  _ask(
+    'ask: CellarEncryption.encryptorFormat',
+    <Object?>[null, testEncryptorFormat()],
+    (value) async => _readsWith(
+      await _writtenBefore(),
+      testEncryption(encryptorFormat: value as EncryptorFormat?),
+    ),
+  );
+
+  _ask(
+    'ask: CellarEncryption.withKey.cipher',
+    <Object?>[testAes256Gcm, testChaCha20Poly1305],
+    (value) async => _readsWith(
+      await _sealedBy(
+        CellarEncryption.withKey(value! as SealCipher, _testKeyBytes),
+      ),
+      CellarEncryption.withKey(testAes256Gcm, _testKeyBytes),
+    ),
+  );
+
+  _ask(
+    'ask: CellarEncryption.withKey.wrappingKeyBytes',
+    <Object?>[_testKeyBytes, _otherKeyBytes],
+    (value) async => _readsWith(
+      await _sealedBy(CellarEncryption.withKey(testAes256Gcm, _testKeyBytes)),
+      CellarEncryption.withKey(testAes256Gcm, value! as Uint8List),
+    ),
+  );
+
+  _ask(
+    'ask: CellarEncryption.withKey.wrappingKeyId',
+    <Object?>['default', 'other'],
+    (value) async => _readsWith(
+      await _sealedBy(CellarEncryption.withKey(testAes256Gcm, _testKeyBytes)),
+      CellarEncryption.withKey(
+        testAes256Gcm,
+        _testKeyBytes,
+        wrappingKeyId: value! as String,
+      ),
+    ),
+  );
+
+  _ask(
+    'ask: CellarEncryption.withKey.encryptorFormat',
+    <Object?>[null, testEncryptorFormat()],
+    (value) async => _readsWith(
+      await _writtenBefore(),
+      CellarEncryption.withKey(
+        testAes256Gcm,
+        _testKeyBytes,
+        encryptorFormat: value as EncryptorFormat?,
+      ),
+    ),
+  );
+
+  _ask(
+    'ask: EncryptorFormat.encryptor',
+    <Object?>[FakeEncryptor(), const TestObjectEncryptorV2()],
+    (value) async => _readsWith(
+      await _writtenBefore(),
+      testEncryption(
+        encryptorFormat: EncryptorFormat(
+          encryptor: value! as ObjectEncryptor,
+          keyResolver: const FixedKeyResolver('encryptorFormat'),
+        ),
+      ),
+    ),
+  );
+
+  _ask(
+    'ask: EncryptorFormat.keyResolver',
+    <Object?>[const FixedKeyResolver('encryptorFormat'), const _NoOldKey()],
+    (value) async => _readsWith(
+      await _writtenBefore(),
+      testEncryption(
+        encryptorFormat: EncryptorFormat(
+          encryptor: FakeEncryptor(),
+          keyResolver: value! as EncryptionKeyResolver,
+        ),
+      ),
+    ),
+  );
+
+  _ask(
+    'ask: WrappingKey.id',
+    <Object?>[testWrappingKey.id, 'other'],
+    (value) async => _readsWith(
+      await _sealedBy(testEncryption()),
+      testEncryption(
+        wrappingKeys: WrappingKeys.single(
+          WrappingKey(value! as String, _testKeyBytes),
+        ),
+      ),
+    ),
+  );
+
+  _ask(
+    'ask: WrappingKey.keyBytes',
+    <Object?>[_testKeyBytes, _otherKeyBytes],
+    (value) async => _readsWith(
+      await _sealedBy(testEncryption()),
+      testEncryption(
+        wrappingKeys: WrappingKeys.single(
+          WrappingKey(testWrappingKey.id, value! as Uint8List),
+        ),
+      ),
+    ),
+  );
+
+  final other = WrappingKey('other', _otherKeyBytes);
+
+  _ask(
+    'ask: WrappingKeys.single.wrappingKey',
+    <Object?>[testWrappingKey, other],
+    (value) async => _readsWith(
+      await _sealedBy(testEncryption()),
+      testEncryption(wrappingKeys: WrappingKeys.single(value! as WrappingKey)),
+    ),
+  );
+
+  // What is written is sealed under the current key.
+  _ask(
+    'ask: WrappingKeys.ring.current',
+    <Object?>[testWrappingKey, other],
+    (value) async => _readsWith(
+      await _sealedBy(
+        testEncryption(
+          wrappingKeys: WrappingKeys.ring(current: value! as WrappingKey),
+        ),
+      ),
+      testEncryption(),
+    ),
+  );
+
+  _ask(
+    'ask: WrappingKeys.ring.retired',
+    <Object?>[
+      <WrappingKey>[],
+      [testWrappingKey],
+    ],
+    (value) async => _readsWith(
+      await _sealedBy(testEncryption()),
+      testEncryption(
+        wrappingKeys: WrappingKeys.ring(
+          current: other,
+          retired: value! as List<WrappingKey>,
+        ),
+      ),
+    ),
+  );
+}
+
+/// A key resolver of the encryptor format that has no key.
+final class _NoOldKey implements EncryptionKeyResolver {
+  const _NoOldKey();
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => null;
+
+  @override
+  void clearCache() {}
+}
+
+/// How a bucket opened with [modes] stores a write that says nothing, how it
+/// stores one that asks for plain, and whether it reads a plain object it finds.
+Future<AskSeen> _storesIn(Map<String, EncryptionMode>? modes) async {
+  final store = InMemoryBackend();
+  await store.write('found', _b('abc'));
+  final cellar = Cellar.withBackends(
+    {'a': store},
+    defaultBucket: 'a',
+    encryption: testEncryption(),
+    encryptionModes: modes,
+  );
+  await cellar.open();
+  try {
+    Future<String> stored(String key) async =>
+        _text(await store.read(key)) == 'abc' ? 'plain' : 'sealed';
+
+    await cellar.write('silent', _b('abc'));
+    var plain = 'refused';
+    try {
+      await cellar.write('plain', _b('abc'), encrypt: false);
+      plain = await stored('plain');
+    } on ArgumentError {
+      expect(await store.exists('plain'), isFalse);
+    }
+    var found = 'refused';
+    try {
+      expect(_text(await cellar.read('found')), 'abc');
+      found = 'read';
+    } on UnencryptedObjectError {
+      // The answer is `refused`.
+    }
+    return AskSeen('${await stored('silent')}/$plain/$found');
+  } finally {
+    await cellar.dispose();
+  }
 }
 
 void _registerLifecycleAsks() {
@@ -1177,13 +1429,13 @@ void _registerLifecycleAsks() {
 
   _ask(
     'ask: Lifecycle.canEvict',
-    <Object?>[null, (ObjectEntry entry) => false],
+    <Object?>[null, (Eviction eviction) => false],
     (value) async {
       final (cellar, _, _) = await _two(
         lifecycles: {
           'a': Lifecycle(
             maxBytes: 10,
-            canEvict: value as FutureOr<bool> Function(ObjectEntry)?,
+            canEvict: value as FutureOr<bool> Function(Eviction)?,
           ),
         },
       );
@@ -1194,30 +1446,25 @@ void _registerLifecycleAsks() {
     },
   );
 
-  _ask(
-    'ask: Lifecycle.onEvicted',
-    <Object?>[
-      null,
-      (String bucket, ObjectEntry entry, EvictionReason reason) {},
-    ],
-    (value) async {
-      final evicted = <String>[];
-      final (cellar, _, _) = await _two(
-        lifecycles: {
-          'a': Lifecycle(
-            maxBytes: 10,
-            onEvicted: value == null
-                ? null
-                : (bucket, entry, reason) => evicted.add(entry.key),
-          ),
-        },
-      );
-      await cellar.write('k1', _bytes(10));
-      await cellar.write('k2', _bytes(10));
-      await cellar.runLifecycle();
-      return AskSeen(evicted.isEmpty ? 'none' : 'heard');
-    },
-  );
+  _ask('ask: Lifecycle.onEvicted', <Object?>[null, (Eviction eviction) {}], (
+    value,
+  ) async {
+    final evicted = <String>[];
+    final (cellar, _, _) = await _two(
+      lifecycles: {
+        'a': Lifecycle(
+          maxBytes: 10,
+          onEvicted: value == null
+              ? null
+              : (eviction) => evicted.add(eviction.entry.key),
+        ),
+      },
+    );
+    await cellar.write('k1', _bytes(10));
+    await cellar.write('k2', _bytes(10));
+    await cellar.runLifecycle();
+    return AskSeen(evicted.isEmpty ? 'none' : 'heard');
+  });
 
   _ask('ask: Lifecycle.clearOnOpen', <Object?>[false, true], (value) async {
     final store = InMemoryBackend();
@@ -1331,13 +1578,13 @@ void _registerLifecycleAsks() {
 
   _ask(
     'ask: Lifecycle.cache.canEvict',
-    <Object?>[null, (ObjectEntry entry) => false],
+    <Object?>[null, (Eviction eviction) => false],
     (value) async {
       final (cellar, _, _) = await _two(
         lifecycles: {
           'a': Lifecycle.cache(
             maxBytes: 10,
-            canEvict: value as FutureOr<bool> Function(ObjectEntry)?,
+            canEvict: value as FutureOr<bool> Function(Eviction)?,
           ),
         },
       );
@@ -1350,10 +1597,7 @@ void _registerLifecycleAsks() {
 
   _ask(
     'ask: Lifecycle.cache.onEvicted',
-    <Object?>[
-      null,
-      (String bucket, ObjectEntry entry, EvictionReason reason) {},
-    ],
+    <Object?>[null, (Eviction eviction) {}],
     (value) async {
       final evicted = <String>[];
       final (cellar, _, _) = await _two(
@@ -1362,7 +1606,7 @@ void _registerLifecycleAsks() {
             maxBytes: 10,
             onEvicted: value == null
                 ? null
-                : (bucket, entry, reason) => evicted.add(entry.key),
+                : (eviction) => evicted.add(eviction.entry.key),
           ),
         },
       );

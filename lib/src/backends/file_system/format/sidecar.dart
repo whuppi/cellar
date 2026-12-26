@@ -5,6 +5,8 @@ import 'package:cellar/src/format/spec_types.dart' show RecordSpec;
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemBody2_0, fileSystemPreviousEntry2_0, fileSystemSidecar2_0;
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/instants.dart';
+import 'package:cellar/src/foundation/stored_json.dart';
 
 /// The etag of an object: an opaque token that a commit changes, and that
 /// `ifMatch` compares for equality only.
@@ -70,7 +72,9 @@ final class BodyIdentity {
   /// Length in bytes.
   final int size;
 
-  /// Modification time, in microseconds since the epoch, UTC.
+  /// Modification time: the body's time as the system's `stat` answers it, cut
+  /// (never rounded) to whole microseconds since the epoch, UTC. A reader
+  /// compares it with its own `stat` of the body, exactly.
   final int modified;
 
   /// CRC-32 of the bytes; null when nothing walked over them: the operating
@@ -78,7 +82,9 @@ final class BodyIdentity {
   final int? crc32;
 
   /// Fields of this identity that this build does not know, kept so a rewrite
-  /// writes them back.
+  /// writes them back while the body has this size and time. A body with
+  /// another size or time has another identity, and these fields go with the
+  /// old one.
   final Carried carried;
 
   /// Whether a body of [size] bytes last modified at [modified] is this one.
@@ -235,9 +241,7 @@ final class SidecarEntry {
           : const {},
       body: BodyIdentity._parse(decoded.nested('body')),
       rev: rev is String ? rev : null,
-      agedFrom: agedFrom is int
-          ? DateTime.fromMicrosecondsSinceEpoch(agedFrom, isUtc: true)
-          : null,
+      agedFrom: agedFrom is int ? instantOfMicros(agedFrom) : null,
       carried: decoded.carried,
     );
   }
@@ -263,7 +267,7 @@ final class Sidecar {
   static Sidecar? parse(List<int> bytes) {
     final Object? decoded;
     try {
-      decoded = jsonDecode(utf8.decode(bytes));
+      decoded = decodeStoredJson(bytes);
     } on FormatException {
       return null;
     }
@@ -302,7 +306,7 @@ final class Sidecar {
   static bool isWrittenByCellar(List<int> bytes) {
     final Object? decoded;
     try {
-      decoded = jsonDecode(utf8.decode(bytes));
+      decoded = decodeStoredJson(bytes);
     } on FormatException {
       return false;
     }
@@ -314,6 +318,11 @@ final class Sidecar {
         previous.containsKey(sidecarMarkField) &&
         SidecarEntry._isWritten(previous);
   }
+
+  /// Whether [bytes], which [isWrittenByCellar] accepts, carry no mark, as the
+  /// sidecars of version 1.0.0.
+  static bool isUnmarked(List<int> bytes) =>
+      !(decodeStoredJson(bytes) as Map).containsKey(sidecarMarkField);
 
   /// The sidecar as the bytes of its file.
   List<int> encode() {

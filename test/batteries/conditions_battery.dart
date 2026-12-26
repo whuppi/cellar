@@ -14,7 +14,7 @@ export 'package:cellar/testing.dart' show ConditionsStack;
 
 /// Runs the conditional changes (`ifAbsent`, `ifMatch`) and the etags they
 /// rest on (`ConditionsConformance`, in `lib/src/testing/`) as one test per
-/// check, over a stack built by [create].
+/// check, over a stack built by [create] for the bucket it is given.
 ///
 /// [conditions] is what the stack must answer in `capabilities.conditions`:
 /// the tests then are the cases of a stack that checks conditions, or the
@@ -22,16 +22,16 @@ export 'package:cellar/testing.dart' show ConditionsStack;
 /// so every runner calls it with the stacks it can build.
 void runConditionsBattery(
   String label,
-  ConditionsStack Function() create, {
+  ConditionsStack Function(String bucket) create, {
   required bool conditions,
 }) {
   group('conditions — $label', () {
     test('the stack answers the capability it is expected to', () async {
-      final built = create();
+      final built = create('one');
       try {
-        expect(built.stack.capabilities.conditions, conditions);
+        expect(built.backend.capabilities.conditions, conditions);
       } finally {
-        await (built.dispose ?? built.stack.dispose)();
+        await (built.dispose ?? built.backend.dispose)();
       }
     });
 
@@ -53,11 +53,11 @@ void runConditionsBattery(
     }
 
     Future<(Cellar, List<ConditionsStack>)> openTwo() async {
-      final one = create();
-      final two = create();
+      final one = create('one');
+      final two = create('two');
       final cellar = Cellar.withBackends({
-        'one': one.stack,
-        'two': two.stack,
+        'one': one.backend,
+        'two': two.backend,
       }, defaultBucket: 'one');
       await cellar.open();
       return (cellar, [one, two]);
@@ -66,7 +66,7 @@ void runConditionsBattery(
     Future<void> closeTwo(Cellar cellar, List<ConditionsStack> stacks) async {
       await cellar.dispose();
       for (final built in stacks) {
-        await (built.dispose ?? built.stack.dispose)();
+        await (built.dispose ?? built.backend.dispose)();
       }
     }
 
@@ -204,15 +204,15 @@ void runConditionsBattery(
         'the commit', () async {
       if (!conditions) return;
       for (final across in [false, true]) {
-        final one = create();
-        final two = create();
+        final one = create('one');
+        final two = create('two');
         final wrapped = _DestinationAppearsBackend(
-          (across ? two : one).stack,
+          (across ? two : one).backend,
           _cmBytes(9),
         );
         final cellar = Cellar.withBackends({
-          'one': across ? one.stack : wrapped,
-          'two': across ? wrapped : two.stack,
+          'one': across ? one.backend : wrapped,
+          'two': across ? wrapped : two.backend,
         }, defaultBucket: 'one');
         await cellar.open();
         try {
@@ -250,8 +250,8 @@ void runConditionsBattery(
           }
         } finally {
           await cellar.dispose();
-          await (one.dispose ?? one.stack.dispose)();
-          await (two.dispose ?? two.stack.dispose)();
+          await (one.dispose ?? one.backend.dispose)();
+          await (two.dispose ?? two.backend.dispose)();
         }
       }
     }, timeout: t(40));

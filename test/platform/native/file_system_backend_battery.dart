@@ -5,8 +5,27 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
+import '../../harness/handle_path.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
+
+/// Whether the filesystem of [folder] makes hard links: a handle is a link where
+/// it does. Where it does not, a port of the Linux kernel answers a `/proc` path
+/// into the descriptor table (Android refuses an app's links).
+bool _makesLinks(Directory folder) {
+  final from = File('${folder.path}/link_from')..writeAsStringSync('x');
+  final to = '${folder.path}/link_to';
+  try {
+    return switch (Platform.operatingSystem) {
+      'linux' => Process.runSync('ln', [from.path, to]).exitCode == 0,
+      'android' => false,
+      _ => true,
+    };
+  } finally {
+    from.deleteSync();
+    if (File(to).existsSync()) File(to).deleteSync();
+  }
+}
 
 void registerFileSystemBackendTests() {
   group('FileSystemBackend on a real folder', () {
@@ -282,22 +301,36 @@ void registerFileSystemBackendTests() {
 
       group('materialize', () {
         test(
-          'privateCopy: false returns a hard link of the file (no copy)',
+          'privateCopy: false returns a handle on the object, no copy',
           () async {
+            final links = _makesLinks(tempDir);
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
-            final handle = await backend.materialize('a', privateCopy: false);
-            expect(
-              handle.path,
-              startsWith(systemPath('${tempDir.path}/.cellar/handles/')),
+            final handle = await backend.capabilities.materializer!.materialize(
+              'a',
+              privateCopy: false,
             );
-            expect(handle.path, isNot(systemPath('${tempDir.path}/a')));
             expect(handle.isSnapshot, isTrue);
             expect(
               File(handle.path).readAsBytesSync(),
               Uint8List.fromList([1, 2, 3]),
             );
+            if (!links) {
+              // A descriptor of the object's own file: the path it resolves to
+              // is the object's, so no copy exists under another name.
+              expect(handle.path, startsWith('/proc/'));
+              expect(
+                File(handle.path).resolveSymbolicLinksSync(),
+                File('${tempDir.path}/a').resolveSymbolicLinksSync(),
+              );
+            } else {
+              expect(
+                handle.path,
+                startsWith(systemPath('${tempDir.path}/.cellar/handles/')),
+              );
+              expect(handle.path, isNot(systemPath('${tempDir.path}/a')));
+            }
             await handle.dispose();
-            // Release removed the link; the original still exists.
+            // Release removed the handle; the original still exists.
             expect(File(handle.path).existsSync(), isFalse);
             expect(File('${tempDir.path}/a').existsSync(), isTrue);
           },
@@ -307,7 +340,10 @@ void registerFileSystemBackendTests() {
           'privateCopy: true returns a temp copy that release deletes',
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
-            final handle = await backend.materialize('a', privateCopy: true);
+            final handle = await backend.capabilities.materializer!.materialize(
+              'a',
+              privateCopy: true,
+            );
             expect(handle.path, isNot(systemPath('${tempDir.path}/a')));
             expect(File(handle.path).existsSync(), isTrue);
             await handle.dispose();
@@ -317,7 +353,7 @@ void registerFileSystemBackendTests() {
 
         test('throws ObjectNotFoundError on a missing key', () async {
           expect(
-            () => backend.materialize('missing'),
+            () => backend.capabilities.materializer!.materialize('missing'),
             throwsA(isA<ObjectNotFoundError>()),
           );
         });

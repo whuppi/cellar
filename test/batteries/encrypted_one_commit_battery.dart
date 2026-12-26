@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show validateMetadata;
+import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaSeal;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../harness/counting_backend.dart';
 import '../harness/fake_encryptor.dart';
-import '../harness/reshaping_encryptor.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 
 /// A store under test, and how to release it.
@@ -20,8 +23,13 @@ typedef OneCommitStore = ({
 
 const _bound = Duration(seconds: 10);
 final Timeout _testTimeout = t(25);
+
+/// The name a build before the first 2.0.0 kept an object's chunk size under.
 const _chunkName = 'cellar.encryptionChunkSize';
-const _defaultChunk = ObjectEncryptor.defaultChunkSize;
+
+/// The chunk size of [_over], and the largest one a test seals with here.
+const _chunk = 4096;
+const _largeChunk = 65536;
 
 Uint8List _pattern(int length, int salt) =>
     Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
@@ -37,15 +45,23 @@ Stream<List<int>> _pieces(Uint8List bytes, [int piece = 70000]) =>
         ),
     ]);
 
-EncryptedBackend _over(StorageBackend inner, ObjectEncryptor encryptor) =>
-    EncryptedBackend(
-      inner: inner,
-      encryptor: encryptor,
-      keyResolver: const FixedKeyResolver('one-commit'),
-    );
+/// The layer over [inner], which also reads what 1.0.0 stored in chunks of 64
+/// bytes.
+EncryptedBackend _over(
+  StorageBackend inner, {
+  int chunkSize = _chunk,
+  WrappingKeys? wrappingKeys,
+}) => encryptedOver(
+  inner,
+  encryption: testEncryption(
+    chunkSize: chunkSize,
+    wrappingKeys: wrappingKeys,
+    encryptorFormat: testEncryptorFormat(key: 'one-commit'),
+  ),
+);
 
 /// An encrypted streamed write is one commit of the inner backend, and the
-/// plaintext size follows from the chunk size stored with it. Runs on the
+/// plaintext size follows from the stored length and the seal stored with it. Runs on the
 /// store [create] makes, on every stack the encrypted batteries run on.
 void runEncryptedOneCommitBattery(
   String label,
@@ -55,13 +71,11 @@ void runEncryptedOneCommitBattery(
     late OneCommitStore made;
     late CountingBackend counting;
     late EncryptedBackend enc;
-    late EncryptedBackend small;
 
     setUp(() async {
       made = await create();
       counting = CountingBackend(made.store);
-      enc = _over(counting, FakeEncryptor());
-      small = _over(counting, FakeEncryptor(streamChunkSize: 64));
+      enc = _over(counting);
     });
 
     tearDown(() async {
@@ -79,41 +93,13 @@ void runEncryptedOneCommitBattery(
       final stored = (await made.store.head('k'))!;
       expect(counting.afterWriteStream!.etag, stored.etag);
       expect(counting.afterWriteStream!.metadata, stored.metadata);
-      expect(stored.metadata[_chunkName], '$_defaultChunk');
-      expect(stored.metadata, isNot(contains('originalSize')));
+      expect(stored.metadata.keys, unorderedEquals(['m', metaSeal]));
       final seen = (await enc.head('k'))!;
       expect(seen.size, 500);
       expect(seen.metadata, {'m': '1'});
       expect(seen.contentType, 't/x');
       expect(seen.encrypted, isTrue);
     }, timeout: _testTimeout);
-
-    test(
-      'stores the chunk size the header carries, not the one asked for',
-      () async {
-        await small.writeStream('k', _pieces(_pattern(200, 5)));
-        expect((await made.store.head('k'))!.metadata[_chunkName], '64');
-        expect(counting.calls, ['writeStream']);
-      },
-      timeout: _testTimeout,
-    );
-
-    test(
-      'a header that reports no chunk size stores no chunk-size name',
-      () async {
-        final zero = _over(
-          counting,
-          ReshapingEncryptor(reportsZeroChunkSize: true),
-        );
-        await zero.writeStream('k', _pieces(_pattern(200, 5)));
-        expect(counting.calls, ['writeStream']);
-        expect(
-          (await made.store.head('k'))!.metadata,
-          isNot(contains(_chunkName)),
-        );
-      },
-      timeout: _testTimeout,
-    );
 
     test(
       'a write with a condition is checked once, on the one commit',
@@ -139,7 +125,7 @@ void runEncryptedOneCommitBattery(
     );
 
     test('nothing of a streamed write lands after it returned', () async {
-      final other = _over(counting, FakeEncryptor());
+      final other = _over(counting);
       final held = counting.holdNextWriteStreamEnd();
       final streamed = enc.writeStream('k', _pieces(_pattern(300, 1)));
       await held.reached.boundedStep(_bound, 'the held call reaches its hold');
@@ -156,38 +142,33 @@ void runEncryptedOneCommitBattery(
       expect(info.encrypted, isFalse);
     }, timeout: _testTimeout);
 
-    for (final (name, encryptor, chunk, sizes)
-        in <(String, ObjectEncryptor, int, List<int>)>[
-          (
-            'the default chunk size',
-            FakeEncryptor(),
-            _defaultChunk,
-            [
-              0,
-              1,
-              _defaultChunk - 1,
-              _defaultChunk,
-              _defaultChunk + 1,
-              2 * _defaultChunk,
-              3 * _defaultChunk + 7,
-            ],
-          ),
-          (
-            'an encryptor that keeps a chunk size of its own',
-            FakeEncryptor(streamChunkSize: 64),
-            64,
-            [0, 1, 63, 64, 65, 128, 199],
-          ),
-        ]) {
+    for (final (name, chunk) in [
+      ('the least chunk size', _chunk),
+      ('the default chunk size', _largeChunk),
+    ]) {
+      final sizes = [
+        0,
+        1,
+        chunk - 1,
+        chunk,
+        chunk + 1,
+        2 * chunk,
+        3 * chunk + 7,
+      ];
+
       test(
         'head and list give the exact size with no byte read: $name',
         () async {
-          final backend = _over(counting, encryptor);
+          final backend = _over(counting, chunkSize: chunk);
           for (final size in sizes) {
             await backend.writeStream('size-$size', _pieces(_pattern(size, 4)));
             final stored = (await made.store.head('size-$size'))!;
-            expect(stored.metadata[_chunkName], '$chunk', reason: 'size=$size');
-            expect(stored.metadata, isNot(contains('originalSize')));
+            expect(stored.metadata.keys, [metaSeal], reason: 'size=$size');
+            expect(
+              stored.size,
+              size + 16 * ((size + chunk - 1) ~/ chunk + 1),
+              reason: 'size=$size',
+            );
           }
           counting.reads.clear();
           for (final size in sizes) {
@@ -239,20 +220,28 @@ void runEncryptedOneCommitBattery(
         ('a crash left only the flag', {'encrypted': 'true', 'm': '1'}),
       ]) {
         test('is read as before when $name', () async {
+          // A store an older version made: born at 1.0.0, so the bare names
+          // are the object's own.
+          await made.store.write(
+            encryptedStateKey,
+            Uint8List.fromList(
+              utf8.encode(jsonEncode({'v': 2, 'born': 1, 'minor': 0})),
+            ),
+          );
           await made.store.write(
             'old',
             await cipher(),
             WriteOptions(metadata: metadata),
           );
-          expect((await small.head('old'))!.size, 200);
-          expect((await small.head('old'))!.metadata, {'m': '1'});
-          final listed = (await small.list('old')).single;
+          expect((await enc.head('old'))!.size, 200);
+          expect((await enc.head('old'))!.metadata, {'m': '1'});
+          final listed = (await enc.list('old')).single;
           if (metadata.containsKey('originalSize')) {
             expect(listed.size, 200);
           }
-          expect(await small.read('old'), plain);
+          expect(await enc.read('old'), plain);
           expect(
-            await small.readRange('old', start: 60, length: 80),
+            await enc.readRange('old', start: 60, length: 80),
             plain.sublist(60, 140),
           );
         }, timeout: _testTimeout);
@@ -260,10 +249,10 @@ void runEncryptedOneCommitBattery(
     });
 
     group('an object that was changed, copied or moved', () {
-      final plain = _pattern(199, 7);
+      final plain = _pattern(3 * _chunk + 7, 7);
 
       Future<void> seed() async {
-        await small.writeStream(
+        await enc.writeStream(
           'k',
           _pieces(plain),
           const WriteOptions(contentType: 't/a', metadata: {'m': '1'}),
@@ -272,87 +261,89 @@ void runEncryptedOneCommitBattery(
 
       Future<void> expectExact(String key, Map<String, String> metadata) async {
         counting.reads.clear();
-        final info = (await small.head(key))!;
+        final info = (await enc.head(key))!;
         expect(info.size, plain.length);
         expect(info.metadata, metadata);
-        expect((await small.list(key)).single.size, plain.length);
+        expect((await enc.list(key)).single.size, plain.length);
         expect(counting.reads, isEmpty, reason: 'no byte read for the size');
-        expect(
-          (await made.store.head(key))!.metadata[_chunkName],
-          '64',
-          reason: 'the chunk size stays with the object',
-        );
-        expect(await small.read(key), plain);
+        // The size follows from the chunk size in the seal: a cellar that seals
+        // with another one reads the same object.
+        final other = _over(counting, chunkSize: _largeChunk);
+        expect((await other.head(key))!.size, plain.length);
+        expect(await other.read(key), plain);
+        expect(await enc.read(key), plain);
       }
 
-      test('replaceMetadata keeps the chunk size', () async {
+      test('replaceMetadata keeps the exact size', () async {
         await seed();
-        await small.replaceMetadata(
+        await enc.replaceMetadata(
           'k',
           contentType: 't/b',
           metadata: const {'n': '2'},
         );
         await expectExact('k', {'n': '2'});
-        expect((await small.head('k'))!.contentType, 't/b');
+        expect((await enc.head('k'))!.contentType, 't/b');
       }, timeout: _testTimeout);
 
-      test('copy gives the copy its own chunk size', () async {
+      test('a copy has the exact size', () async {
         await seed();
-        await small.copy('k', 'c');
+        await enc.copy('k', 'c');
         await expectExact('c', {'m': '1'});
-        expect((await small.head('c'))!.contentType, 't/a');
+        expect((await enc.head('c'))!.contentType, 't/a');
       }, timeout: _testTimeout);
 
-      test(
-        'a locked copy carries the chunk size as it carries the rest',
-        () async {
-          await seed();
-          final locked = EncryptedBackend(
-            inner: counting,
-            encryptor: FakeEncryptor(streamChunkSize: 64),
-            keyResolver: const MapKeyResolver({}),
-          );
-          await locked.copy('k', 'c');
-          await expectExact('c', {'m': '1'});
-        },
-        timeout: _testTimeout,
-      );
+      test('a copy with no key is refused, and the source stays as it '
+          'is', () async {
+        await seed();
+        final locked = _over(
+          counting,
+          wrappingKeys: TestWrappingKeys()..locked = true,
+        );
+        await expectLater(
+          locked.copy('k', 'c'),
+          throwsA(isA<EncryptionKeyMissingError>()),
+        );
+        expect(await enc.exists('c'), isFalse);
+        await expectExact('k', {'m': '1'});
+      }, timeout: _testTimeout);
 
-      test('move keeps the chunk size', () async {
-        final mover = small.capabilities.mover;
+      test('a move keeps the exact size', () async {
+        final mover = enc.capabilities.mover;
         if (mover == null) return;
         await seed();
         await mover.move('k', 'd');
         await expectExact('d', {'m': '1'});
-        expect(await small.exists('k'), isFalse);
+        expect(await enc.exists('k'), isFalse);
       }, timeout: _testTimeout);
     });
 
-    group('the name is the layer\'s own', () {
-      test('a caller cannot write it, in any call', () async {
-        const own = {_chunkName: '64'};
-        await expectLater(
-          enc.write('k', _pattern(10, 1), const WriteOptions(metadata: own)),
-          throwsA(isA<ArgumentError>()),
-        );
-        await expectLater(
-          enc.writeStream(
-            'k',
-            _pieces(_pattern(10, 1)),
-            const WriteOptions(metadata: own),
-          ),
-          throwsA(isA<ArgumentError>()),
-        );
-        await enc.write('k', _pattern(10, 1));
-        await expectLater(
-          enc.replaceMetadata('k', metadata: own),
-          throwsA(isA<ArgumentError>()),
-        );
-        expect(() => validateMetadata(own), throwsA(isA<ArgumentError>()));
-        expect(counting.calls, [
-          'write',
-        ], reason: 'nothing else reached the store');
-      });
+    group('the names are the layer\'s own', () {
+      for (final name in [metaSeal, _chunkName]) {
+        test('a caller cannot write $name, in any call', () async {
+          final own = {name: '64'};
+          await expectLater(
+            enc.write('k', _pattern(10, 1), WriteOptions(metadata: own)),
+            throwsA(isA<ArgumentError>()),
+          );
+          await expectLater(
+            enc.writeStream(
+              'k',
+              _pieces(_pattern(10, 1)),
+              WriteOptions(metadata: own),
+            ),
+            throwsA(isA<ArgumentError>()),
+          );
+          await enc.write('k', _pattern(10, 1));
+          await expectLater(
+            enc.replaceMetadata('k', metadata: own),
+            throwsA(isA<ArgumentError>()),
+          );
+          expect(() => validateMetadata(own), throwsA(isA<ArgumentError>()));
+          expect(counting.calls, [
+            'writeStream',
+          ], reason: 'nothing else reached the store');
+        });
+      }
     });
 
     group('a stored size shorter than its own framing', () {
@@ -362,30 +353,30 @@ void runEncryptedOneCommitBattery(
             'bad',
             Uint8List(length),
             const WriteOptions(
-              metadata: {'encrypted': 'true', _chunkName: '64'},
+              metadata: {'cellar.encrypted': 'true', _chunkName: '64'},
             ),
           );
           await expectLater(
-            small.head('bad'),
+            enc.head('bad'),
             throwsA(isA<CorruptedObjectError>()),
           );
-          final listed = (await small.list('bad')).single;
+          final listed = (await enc.list('bad')).single;
           expect(listed.size, length, reason: 'a listing never throws');
         }, timeout: _testTimeout);
 
         test('a page with information keeps it with a null info and walks on '
             '($length bytes)', () async {
-          await small.write('good', _pattern(10, 1));
+          await enc.write('good', _pattern(10, 1));
           await made.store.write(
             'bad',
             Uint8List(length),
             const WriteOptions(
-              metadata: {'encrypted': 'true', _chunkName: '64'},
+              metadata: {'cellar.encrypted': 'true', _chunkName: '64'},
             ),
           );
           // Two objects: 'bad' lists with no information, 'good' with its
           // plain size of 10.
-          final page = await small.listPage('', limit: 10, withInfo: true);
+          final page = await enc.listPage('', limit: 10, withInfo: true);
           final bad = page.entries.singleWhere((entry) => entry.key == 'bad');
           final good = page.entries.singleWhere((entry) => entry.key == 'good');
           expect(bad.info, isNull);
@@ -394,85 +385,6 @@ void runEncryptedOneCommitBattery(
           expect(page.entries, hasLength(2));
         }, timeout: _testTimeout);
       }
-    });
-
-    group('the encrypted stream reaches the inner backend whole', () {
-      final plain = _pattern(200, 8);
-
-      for (final shape in [
-        EncryptedStreamShape.headerSplit,
-        EncryptedStreamShape.headerWithData,
-        EncryptedStreamShape.headerAfterFirstPlaintext,
-      ]) {
-        test('when the header comes as $shape', () async {
-          final shaped = _over(counting, ReshapingEncryptor(shape: shape));
-          await shaped.writeStream('k', _pieces(plain, 50));
-          expect(counting.calls, ['writeStream']);
-          expect((await made.store.head('k'))!.metadata[_chunkName], '64');
-          counting.reads.clear();
-          expect((await shaped.head('k'))!.size, plain.length);
-          expect(counting.reads, isEmpty);
-          expect(await shaped.read('k'), plain);
-          expect(
-            await shaped.readRange('k', start: 60, length: 80),
-            plain.sublist(60, 140),
-          );
-        }, timeout: _testTimeout);
-      }
-
-      test('a stream that ends inside its header fails the write', () async {
-        final cut = _over(
-          counting,
-          ReshapingEncryptor(shape: EncryptedStreamShape.endsInHeader),
-        );
-        await expectLater(
-          cut.writeStream('k', _pieces(plain)),
-          throwsA(
-            isA<WriteError>()
-                .having((e) => e.key, 'key', 'k')
-                .having(
-                  (e) => e.cause,
-                  'cause',
-                  "the encryptor's stream ended before its header",
-                ),
-          ),
-        );
-        expect(
-          counting.calls,
-          isEmpty,
-          reason: 'the inner backend is not called',
-        );
-        expect(await made.store.exists('k'), isFalse);
-      }, timeout: _testTimeout);
-
-      test(
-        'a header the encryptor refuses fails the write as a write',
-        () async {
-          final encryptor = ReshapingEncryptor(
-            shape: EncryptedStreamShape.corruptHeader,
-          );
-          await expectLater(
-            _over(counting, encryptor).writeStream('k', _pieces(plain)),
-            throwsA(
-              isA<WriteError>()
-                  .having((e) => e.key, 'key', 'k')
-                  .having((e) => e.cause, 'cause', isA<InvalidHeaderError>()),
-            ),
-          );
-          expect(
-            counting.calls,
-            isEmpty,
-            reason: 'the inner backend is not called',
-          );
-          expect(
-            encryptor.streamClosed,
-            isTrue,
-            reason: 'the stream is cancelled',
-          );
-          expect(await made.store.exists('k'), isFalse);
-        },
-        timeout: _testTimeout,
-      );
     });
 
     group('a stored length that ends inside its last unit', () {
@@ -490,8 +402,11 @@ void runEncryptedOneCommitBattery(
       // fewer bytes than its MAC.
       for (final extra in [1, 3]) {
         for (final (name, metadata) in <(String, Map<String, String>)>[
-          ('the chunk size link', {'encrypted': 'true', _chunkName: '64'}),
-          ('the header link', {'encrypted': 'true'}),
+          (
+            'the chunk size link',
+            {'cellar.encrypted': 'true', _chunkName: '64'},
+          ),
+          ('the header link', {'cellar.encrypted': 'true'}),
         ]) {
           test('is corruption on $name, $extra bytes into the unit', () async {
             final length = 32 + 68 + extra;
@@ -501,12 +416,12 @@ void runEncryptedOneCommitBattery(
               WriteOptions(metadata: metadata),
             );
             await expectLater(
-              small.head('cut'),
+              enc.head('cut'),
               throwsA(isA<CorruptedObjectError>()),
             );
-            expect((await small.list('cut')).single.size, length);
+            expect((await enc.list('cut')).single.size, length);
             await expectLater(
-              small.readRange('cut', start: 0, length: 10),
+              enc.readRange('cut', start: 0, length: 10),
               throwsA(isA<CorruptedObjectError>()),
             );
           }, timeout: _testTimeout);
@@ -516,32 +431,36 @@ void runEncryptedOneCommitBattery(
       test('every plaintext size from 0 to 3 chunks and 2 bytes is derived '
           'exactly, on both links', () async {
         const most = 3 * 64 + 2;
-        for (var size = 0; size <= most; size++) {
-          await small.writeStream('edge-$size', _pieces(_pattern(size, 2), 50));
-        }
-        for (var size = 0; size <= most; size++) {
-          expect(
-            (await small.head('edge-$size'))!.size,
-            size,
-            reason: 'the chunk size link, $size bytes',
-          );
-        }
-        final listed = {
-          for (final info in await small.list('edge-')) info.key: info.size,
+        final encryptor = FakeEncryptor(streamChunkSize: 64);
+        const links = {
+          'the chunk size link': {'cellar.encrypted': 'true', _chunkName: '64'},
+          'the header link': {'cellar.encrypted': 'true'},
         };
-        expect(listed, {
-          for (var size = 0; size <= most; size++) 'edge-$size': size,
-        });
-        for (var size = 0; size <= most; size++) {
-          await made.store.replaceMetadata(
-            'edge-$size',
-            metadata: const {'encrypted': 'true'},
-          );
-          expect(
-            (await small.head('edge-$size'))!.size,
-            size,
-            reason: 'the header link, $size bytes',
-          );
+        for (final MapEntry(key: link, value: metadata) in links.entries) {
+          for (var size = 0; size <= most; size++) {
+            final cipher = BytesBuilder(copy: false);
+            await encryptor
+                .encryptStream(_pieces(_pattern(size, 2), 50), 'one-commit')
+                .forEach(cipher.add);
+            await made.store.write(
+              'edge-$size',
+              cipher.takeBytes(),
+              WriteOptions(metadata: metadata),
+            );
+          }
+          for (var size = 0; size <= most; size++) {
+            expect(
+              (await enc.head('edge-$size'))!.size,
+              size,
+              reason: '$link, $size bytes',
+            );
+          }
+          final listed = {
+            for (final info in await enc.list('edge-')) info.key: info.size,
+          };
+          expect(listed, {
+            for (var size = 0; size <= most; size++) 'edge-$size': size,
+          }, reason: link);
         }
       }, timeout: _testTimeout);
     });
@@ -549,19 +468,19 @@ void runEncryptedOneCommitBattery(
     group('a failure of the caller\'s stream', () {
       final failure = StateError('the caller\'s stream broke');
 
-      for (final (name, encryptor) in <(String, ObjectEncryptor)>[
-        ('after the header', FakeEncryptor(streamChunkSize: 64)),
-        (
-          'before the header',
-          ReshapingEncryptor(
-            shape: EncryptedStreamShape.headerAfterFirstPlaintext,
-          ),
-        ),
+      for (final (name, before) in [
+        ('at once', 0),
+        ('after a part of a chunk', 100),
+        ('after its first chunk', _chunk + 100),
       ]) {
         test('reaches the caller as it is, $name', () async {
-          final backend = _over(counting, encryptor);
+          Stream<List<int>> broken() async* {
+            if (before > 0) yield _pattern(before, 2);
+            throw failure;
+          }
+
           await expectLater(
-            backend.writeStream('k', Stream<List<int>>.error(failure)),
+            enc.writeStream('k', broken()),
             throwsA(same(failure)),
           );
           expect(await made.store.exists('k'), isFalse);
@@ -575,29 +494,28 @@ void runEncryptedOneCommitBattery(
         for (final fault in StreamWriteFault.values) {
           test('after $fault', () async {
             final cancelled = Completer<void>();
+            var listened = false;
             final feed = StreamController<List<int>>(
+              onListen: () => listened = true,
               onCancel: () {
                 if (!cancelled.isCompleted) cancelled.complete();
               },
             );
-            feed.add(_pattern(100, 2));
+            feed.add(_pattern(2 * _chunk, 2));
             counting.failNextWriteStream(fault);
-            // An encryptor that reads the caller's stream before its header,
-            // so the caller's stream is listened to when the inner write fails.
-            final reading = _over(
-              counting,
-              ReshapingEncryptor(
-                shape: EncryptedStreamShape.headerAfterFirstPlaintext,
-              ),
-            );
             await expectLater(
-              reading.writeStream('k', feed.stream),
+              enc.writeStream('k', feed.stream),
               throwsA(isA<WriteError>().having((e) => e.key, 'key', 'k')),
             );
-            await cancelled.future.boundedStep(_bound, 'the cancel finishes');
+            // A store that fails before it listens leaves the caller's stream
+            // untouched, as a plain write does.
+            expect(listened, fault == StreamWriteFault.afterTwoEvents);
+            if (listened) {
+              await cancelled.future.boundedStep(_bound, 'the cancel finishes');
+            }
             expect(feed.hasListener, isFalse);
             expect(await made.store.exists('k'), isFalse);
-            await feed.close();
+            unawaited(feed.close());
           }, timeout: _testTimeout);
         }
       },

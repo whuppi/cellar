@@ -34,7 +34,7 @@ final class PartListing {
   }) async {
     checkNotDisposed();
     validatePageLimit(limit);
-    await _mark.check(create: false);
+    await _mark.checkRead();
     final PartKeyPage page;
     try {
       page = await _store.listRecords(prefix, cursor: cursor, limit: limit);
@@ -44,14 +44,15 @@ final class PartListing {
     final entries = <ObjectEntry>[];
     for (final key in page.keys) {
       if (isReservedRecordName(key)) continue;
-      final rec = await _records.read(key);
-      if (rec == null) continue;
+      final standing = await _records.listed(key);
+      if (standing == null) continue;
+      final rec = standing.readable;
       entries.add(
         ObjectEntry(
           key: key,
-          storedBytes: rec.size,
-          lastModified: rec.writtenAt,
-          info: withInfo ? _records.info(key, rec) : null,
+          storedBytes: standing.size,
+          lastModified: standing.writtenAt,
+          info: withInfo && rec != null ? _records.info(key, rec) : null,
         ),
       );
     }
@@ -61,7 +62,7 @@ final class PartListing {
   /// What `PartStoreBackend.walk` does.
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
     checkNotDisposed();
-    await _mark.check(create: false);
+    await _mark.checkRead();
     String? cursor;
     do {
       final page = await listPage(

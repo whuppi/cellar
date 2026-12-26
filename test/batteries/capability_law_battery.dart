@@ -14,6 +14,7 @@ const List<String> _abilities = [
   'mover',
   'storedBytes',
   'conditions',
+  'encryption',
   'verifier',
   'materializer',
   'persistence',
@@ -26,6 +27,7 @@ bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
   'mover' => capabilities.mover != null,
   'storedBytes' => capabilities.storedBytes != null,
   'conditions' => capabilities.conditions,
+  'encryption' => capabilities.encryption,
   'verifier' => capabilities.verifier != null,
   'materializer' => capabilities.materializer != null,
   'persistence' => capabilities.persistence != null,
@@ -33,6 +35,27 @@ bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
   'clearer' => capabilities.clearer != null,
   _ => throw ArgumentError.value(name, 'name', 'not an ability'),
 };
+
+/// The capabilities [backend] claims by its own type, each with whether its
+/// value declares it.
+Map<String, bool> _claimedByType(StorageBackend backend) {
+  final has = backend.capabilities;
+  return {
+    if (backend is VolumeHost) 'volumes': has.volumes != null,
+    if (backend is ObjectMover) 'mover': has.mover != null,
+    if (backend is StoredBytesReporter) 'storedBytes': has.storedBytes != null,
+    if (backend is OtherWriters) 'otherWriters': has.otherWriters != null,
+    if (backend is ObjectVerifier) 'verifier': has.verifier != null,
+    if (backend is ObjectMaterializer) 'materializer': has.materializer != null,
+    if (backend is PersistencePermission)
+      'persistence': has.persistence != null,
+    if (backend is LeftoverSweeper) 'leftovers': has.leftovers != null,
+    if (backend is AgeStamper) 'ageStamps': has.ageStamps != null,
+    if (backend is StoreClearer) 'clearer': has.clearer != null,
+    if (backend is KeyLocks) 'keyLocks': has.keyLocks != null,
+    if (backend is StoreAccessReporter) 'storeAccess': has.storeAccess != null,
+  };
+}
 
 Matcher _missing(String capability) => isA<CapabilityMissingError>().having(
   (e) => e.capability,
@@ -94,13 +117,20 @@ void runCapabilityLaw(
       }
     }, timeout: t(10));
 
+    test('its type never claims an ability that its value says is missing', () {
+      expect([
+        for (final MapEntry(:key, :value) in _claimedByType(backend).entries)
+          if (!value) key,
+      ], isEmpty);
+    }, timeout: t(10));
+
     test('volumes', () async {
       if (offers.contains('volumes')) {
         final volume = await scope.volumes.create('v');
         expect(volume.key, 'v');
-        expect(await scope.volumes.list(), ['v']);
+        expect(await scope.volumes.listKeys(''), ['v']);
         await scope.volumes.delete('v');
-        expect(await scope.volumes.list(), isEmpty);
+        expect(await scope.volumes.listKeys(''), isEmpty);
         return;
       }
       final before = await seen();
@@ -129,6 +159,23 @@ void runCapabilityLaw(
       await scope.write('more', _held);
       stop();
       expect(reports, isNotEmpty);
+    }, timeout: t(10));
+
+    test('encryption', () async {
+      const asked = WriteOptions(encrypt: true);
+      if (offers.contains('encryption')) {
+        await scope.write('asked', _held, asked);
+        expect((await scope.head('asked'))!.encrypted, isTrue);
+        expect(await scope.read('asked'), _held);
+        return;
+      }
+      final before = await seen();
+      await expectLater(
+        () => scope.write('asked', _held, asked),
+        throwsA(_missing('encryption')),
+      );
+      expect(await seen(), before);
+      expect(await scope.head('asked'), isNull);
     }, timeout: t(10));
 
     test('conditions', () async {
@@ -178,7 +225,7 @@ void runCapabilityLaw(
     }, timeout: t(10));
 
     test('persistence', () async {
-      final persistence = scope.persistence;
+      final persistence = scope.backend.capabilities.persistence;
       if (!offers.contains('persistence')) {
         expect(persistence, isNull);
         return;
@@ -189,7 +236,7 @@ void runCapabilityLaw(
     test(
       'ageStamps: the stamp changes none of the object it is written on',
       () async {
-        final stamper = scope.ageStamps;
+        final stamper = scope.backend.capabilities.ageStamps;
         if (!offers.contains('ageStamps')) {
           expect(stamper, isNull);
           return;

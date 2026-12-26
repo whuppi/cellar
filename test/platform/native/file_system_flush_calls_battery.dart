@@ -188,7 +188,7 @@ void registerFileSystemFlushCallsTests() {
         await backend.write('e/other', bytes('y'));
         disk.events.clear();
         final from = drawn.length;
-        await backend.move('d/src', 'e/dst');
+        await backend.capabilities.mover!.move('d/src', 'e/dst');
         final commit = drawn.sublist(from);
         expect(commit, hasLength(1), reason: 'a move writes one sidecar temp');
         final sidecarTemp = _tempIn('/store/e', commit.single);
@@ -202,6 +202,30 @@ void registerFileSystemFlushCallsTests() {
           'rename /store/e/dst',
           'flush ${level.name} files=[] folders=[/store/e, /store, /store/d]',
         ]);
+      });
+
+      test('a move of an object with damaged metadata flushes the old folder '
+          'once more at strict, and never at relaxed', () async {
+        await backend.write('d/src', bytes('x'));
+        await backend.write('e/other', bytes('y'));
+        Future<int> flushesOf(Future<void> move) async {
+          disk.events.clear();
+          await move;
+          return disk.events.where((e) => e.startsWith('flush')).length;
+        }
+
+        final whole = await flushesOf(
+          backend.capabilities.mover!.move('d/src', 'e/dst'),
+        );
+        await disk.writeFile('/store/e/dst$sidecarSuffix', bytes('{"conte'));
+        final damaged = await flushesOf(
+          backend.capabilities.mover!.move('e/dst', 'd/src'),
+        );
+        expect(whole, 4);
+        expect(damaged, level == Durability.strict ? 5 : 4);
+        if (level == Durability.strict) {
+          expect(disk.events.last, 'flush strict files=[] folders=[/store/e]');
+        }
       });
 
       test('a change of the metadata alone flushes the sidecar, renames it, '
@@ -246,10 +270,51 @@ void registerFileSystemFlushCallsTests() {
         await backend.write('keep', bytes('4'));
         disk.events.clear();
         await backend.deletePrefix('a');
-        expect(disk.events, ['flush ${level.name} files=[] folders=[/store]']);
+        expect(disk.events, [
+          // The name of the trash folder, only when this delete made it.
+          'flush ${level.name} files=[] folders=[/store/.cellar]',
+          // The rename of `a` into the trash, one call for the two folders
+          // before the trash is emptied. In full at both levels, which is more
+          // than a barrier disk needs: no crash state can show it, so this
+          // count holds it.
+          'flush strict files=[] folders=[/store/.cellar/trash, /store]',
+          // The emptied trash, at the store's level.
+          'flush ${level.name} files=[] folders=[/store/.cellar/trash]',
+        ]);
         disk.events.clear();
         await backend.deletePrefix('b/');
-        expect(disk.events, ['flush ${level.name} files=[] folders=[/store]']);
+        expect(disk.events, [
+          // The rename of `b`, in full; the trash folder was there.
+          'flush strict files=[] folders=[/store/.cellar/trash, /store]',
+          // The emptied trash, at the store's level.
+          'flush ${level.name} files=[] folders=[/store/.cellar/trash]',
+        ]);
+      });
+
+      test('deletePrefix makes one full flush however many folders it takes, '
+          'and so does a clear', () async {
+        const renamed =
+            'flush strict files=[] folders=[/store/.cellar/trash, /store]';
+        final emptied =
+            'flush ${level.name} files=[] folders=[/store/.cellar/trash]';
+        Future<void> fill() async {
+          for (var i = 0; i < 10; i++) {
+            await backend.write('p$i/x', bytes('1'));
+          }
+          disk.events.clear();
+        }
+
+        await backend.write('q/x', bytes('1'));
+        await backend.deletePrefix('q/');
+        for (final prefix in ['p', '']) {
+          await fill();
+          await backend.deletePrefix(prefix);
+          expect(disk.events, [renamed, emptied], reason: 'prefix "$prefix"');
+        }
+        await fill();
+        await backend.capabilities.clearer!.clear();
+        expect(disk.events.take(2), [renamed, emptied]);
+        expect(disk.events.where((event) => event == renamed), hasLength(1));
       });
 
       test('deletePrefix of many objects with metadata flushes each folder '

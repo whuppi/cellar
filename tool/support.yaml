@@ -20,11 +20,15 @@ ranges:
   ios:        { flutter: iOS, tracks: native/ios }
   macos:      { flutter: macOS, tracks: native/macos }
   windows:    { flutter: Windows, tracks: native/windows }
-  debian:     { flutter: "Debian (Linux)" }
+  # No claim of its own: the version of the Linux runners is one of its numbers.
   ubuntu:     { flutter: "Ubuntu (Linux)" }
-  # No claim of its own: it holds the Linux calls to a number of their own kind.
-  # 2.28 is the glibc of Debian 10, the oldest system of the two Linux cards.
-  glibc:      { stated: "2.28 and newer", arch: "x64, Arm64", source: "https://sources.debian.org/src/glibc/", tracks: native/linux }
+  # What Linux needs is the glibc of the Dart SDK, which differs by processor
+  # and by Dart version, so no card of Flutter's says it. The README says how
+  # each was measured. 2.28 is the oldest that was run, and the first of these
+  # ranges holds cellar's own calls to it.
+  linux-x64:         { stated: "glibc 2.28 and newer", arch: x64, source: "UPDATING.md#the-linux-versions", tracks: native/linux }
+  linux-arm64-dart-3.13: { stated: "glibc 2.28 and newer", arch: Arm64, source: "UPDATING.md#the-linux-versions" }
+  linux-arm64:       { stated: "glibc 2.34 and newer", arch: Arm64, source: "UPDATING.md#the-linux-versions" }
   # A browser's floor is the newest first version among the calls the seam
   # makes there and the calls of `needs`: the tool computes it, and nothing
   # here states it.
@@ -46,8 +50,9 @@ claims:
   - { target: iOS, range: ios }
   - { target: macOS, range: macos }
   - { target: Windows, range: windows }
-  - { target: "Linux: Debian", range: debian }
-  - { target: "Linux: Ubuntu", range: ubuntu }
+  - { target: Linux, range: linux-x64 }
+  - { target: "Linux, with Dart 3.13", range: linux-arm64-dart-3.13 }
+  - { target: "Linux, with Dart 3.14 and newer", range: linux-arm64 }
   - { target: Chrome, range: chrome }
   - { target: "Chrome on Android", range: chrome-android }
   - { target: Firefox, range: firefox }
@@ -59,11 +64,16 @@ claims:
   - { target: "Android WebView", range: webview-android }
 
 seams:
-  web:    [lib/src/backends/indexed_db, lib/src/foundation/event_loop]
+  web:    [lib/src/backends/indexed_db, lib/src/foundation/chunk_buffer, lib/src/foundation/event_loop, lib/src/foundation/monotonic]
   native: [lib/src/backends/file_system/os]
   runs_on:
     - { files: [lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart, lib/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart], systems: [windows] }
     - { files: [lib/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart], systems: [ios, macos] }
+    - { files: [lib/src/backends/file_system/os/shared/darwin/core_foundation_calls.dart, lib/src/backends/file_system/os/shared/darwin/xattr_calls.dart], systems: [ios, macos] }
+    - { files: [lib/src/backends/file_system/os/platform/android/android_file_system_os.dart], systems: [android] }
+    - { files: [lib/src/backends/file_system/os/platform/linux/linux_file_system_os.dart], systems: [linux] }
+    - { files: [lib/src/backends/file_system/os/shared/darwin/xnu_numbers.dart], systems: [ios, macos] }
+    - { files: [lib/src/backends/file_system/os/platform/windows/win32_nt_status.dart], systems: [windows] }
     - { files: [lib/src/backends/file_system/os/platform/macos/macos_file_system_os.dart], systems: [macos] }
     - { files: [lib/src/backends/file_system/os/platform/ios/ios_file_system_os.dart], systems: [ios] }
     - { files: ["lib/src/backends/file_system/os/shared/unix/unix_*.dart", "lib/src/backends/file_system/os/shared/linux_kernel/*.dart"], systems: [android, ios, linux, macos] }
@@ -118,25 +128,98 @@ unread:
   - .github/PULL_REQUEST_TEMPLATE.md
   - CONTRIBUTING.md
   - SECURITY.md
-  - test_app/README.md
-  - test_app/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md
+  - example_flutter/README.md
+  - example_flutter/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md
 
 # Each check runs on a runner of its world's cells. A check with no world is
 # hand-written in checks.yml as a static job (the Linux runner alone, no Flutter,
 # no browser, no phone): `shell-lint`, `tool-tests` and `words-guard` below are
 # those and are not listed here.
 checks:
-  analyze:        { group: pkg, title: Analyze, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 15 }
-  analyze-floor:  { group: pkg, title: Analyze floor, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 15 }
-  platforms:      { group: pkg, title: Platforms, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 15 }
-  test-guards:    { group: pkg, title: Guards, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 15 }
-  support:        { group: pkg, title: Support file, world: native, at: { system: linux, cpu: x64, sdk: pinned }, timeout_minutes: 10 }
-  test-unit:      { group: pkg, title: Unit, world: native, timeout_minutes: 20, inner_limit_seconds: 60, hung: test-hung }
-  test-downgrade: { group: pkg, title: Downgrade law, world: native, at: { system: linux, cpu: x64, sdk: pinned }, capabilities: { chrome: true }, timeout_minutes: 20 }
-  test-example:   { group: int, title: CLI example, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung }
-  verify-example: { group: verify, title: Compile exe, world: native, timeout_minutes: 15, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it compiles a release executable; the Checks run runs it" }
-  test-web:       { group: pkg, title: Web, world: web, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung }
-  test-device:    { group: pkg, title: Phone, world: phones, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator" }
+  analyze:        { group: pkg, title: Analyze, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: build, subject: source, timeout_minutes: 15 }
+  analyze-floor:  { group: pkg, title: Analyze floor, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: build, subject: source, timeout_minutes: 15 }
+  # pana, at its pin, infers the platforms from the code. It reads a copy of the
+  # tree, never the archive, and its score decides nothing here.
+  platforms:      { group: pkg, title: Platforms, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: outside, subject: source, data: [pubspec.yaml, lib], timeout_minutes: 15 }
+  test-guards:
+    group: pkg
+    title: Guards
+    world: native
+    at: { system: linux, cpu: x64, sdk: pinned }
+    keys: { unread: keep }
+    timeout_minutes: 15
+    proves:
+      - { name: code-rules, kind: lint, subject: source, data: [lib, test, tool/timer_sites.tsv, tool/real_time_sites.tsv, tool/old_format_allowed.tsv, tool/old_objects_seam.txt] }
+      - { name: public-api, kind: lint, subject: source, data: [lib, tool/api_words.tsv, tool/api_words_allowed.tsv, tool/doc_words.tsv, test/guards/api_modifiers.txt, test/guards/kit_check_names.txt] }
+      - { name: frozen-formats, kind: lint, subject: source, data: [lib/src/format/specs, tool/formats.yaml, test/fixtures] }
+      - { name: record-corpus, kind: test, subject: product, data: [test/fixtures/records] }
+      - { name: interface-members, kind: sync, subject: source, data: [test/guards/interface_members.txt], write: interface-members }
+      - { name: compat-manifest, kind: sync, subject: source, data: [test/fixtures/compat], write: compat-manifest }
+      - { name: seal-vector-copies, kind: sync, subject: source, data: [test/vectors, lib/src/testing/seal_cipher/seal_vectors.dart], write: seal-vectors }
+      - { name: example-tour, kind: sync, subject: source, data: [example/main.dart, example_flutter/lib/tour.dart], write: example-tour }
+      - { name: readme-needs, kind: sync, subject: doc, data: [README.md, tool/needs.yaml], write: needs-write }
+      - { name: guide-samples, kind: build, subject: doc, data: [docs/MIGRATION.md] }
+      - { name: docs-and-changelog, kind: lint, subject: doc, data: [README.md, docs, example/README.md, CHANGELOG.md, CHANGELOG.pre.md, test/doc_samples] }
+  support:
+    group: pkg
+    title: Support file
+    world: native
+    at: { system: linux, cpu: x64, sdk: pinned }
+    keys: { unread: keep }
+    timeout_minutes: 10
+    proves:
+      - { name: calls-and-floors, kind: outside, subject: source, data: [tool/support.lock.json, lib/src/backends, lib/src/foundation] }
+      - { name: ci-rows, kind: sync, subject: source, data: [tool/support.yaml, .github/workflows/checks.yml, tool/support.plan.json], write: support-write }
+      - { name: support-page, kind: sync, subject: doc, data: [docs/SUPPORT.md, README.md], write: support-write }
+  test-unit:
+    group: pkg
+    title: Unit
+    world: native
+    # The slowest row that takes this limit is the Dart floor on ubuntu-x64: up to
+    # 29 minutes, setup and the row's reserve counted.
+    timeout_minutes: 30
+    inner_limit_seconds: 60
+    hung: test-hung
+    proves:
+      - { name: unit, kind: test, subject: product }
+      - { name: stores-of-releases, kind: outside, subject: product, data: [test/fixtures/compat, test/fixtures/cut_1_0_0, test/fixtures/old_states] }
+      # Written by a Python program that the build has no part of, and that is held
+      # to the published answers of each cipher.
+      - { name: seal-vectors, kind: outside, subject: product, data: [test/vectors, lib/src/testing/seal_cipher/seal_vectors.dart, lib/src/testing/seal_cipher/seal_cipher_known_answers.dart] }
+  # The released 1.0.0, from pub.dev, opens what this build wrote.
+  test-downgrade: { group: pkg, title: Downgrade law, world: native, at: { system: linux, cpu: x64, sdk: pinned }, keys: { chrome: true }, kind: outside, subject: product, data: [test/downgrade_100], timeout_minutes: 20 }
+  # The example's checks have no row until cellar_ciphers is on pub.dev.
+  # docs/UPDATING.md, "After the first release of cellar_ciphers", has their rows.
+  analyze-example: { local: "it needs cellar_ciphers, which is published after this package; a developer's machine runs it with a checkout of that package", kind: build, subject: source }
+  test-example:   { local: "it needs cellar_ciphers, which is published after this package; a developer's machine runs it with a checkout of that package", kind: test, subject: product, data: [test/example/expected_output.txt] }
+  verify-example: { local: "it needs cellar_ciphers, which is published after this package; a developer's machine runs it with a checkout of that package", kind: test, subject: product, data: [test/example/expected_output.txt] }
+  # A backend of its own, written outside cellar, against the kit.
+  test-byob:      { group: pkg, title: Bring your own backend, world: native, at: { system: linux, cpu: x64, sdk: pinned }, kind: test, subject: product, data: [test/byob_example], timeout_minutes: 15 }
+  test-web:
+    group: pkg
+    title: Web
+    world: web
+    timeout_minutes: 30
+    inner_limit_seconds: 60
+    hung: test-hung
+    proves:
+      - { name: web, kind: test, subject: product }
+      - { name: stores-of-releases-web, kind: outside, subject: product, data: [test/fixtures/compat] }
+      - { name: seal-vectors-web, kind: outside, subject: product, data: [test/vectors/seal_1.dart, lib/src/testing/seal_cipher/seal_vectors.dart, lib/src/testing/seal_cipher/seal_cipher_known_answers.dart] }
+  # Its rows prove cellar on a phone. They prove nothing of the example: its tour
+  # runs there only where cellar_ciphers can be had, and the log says when not.
+  test-device:
+    group: pkg
+    title: Phone
+    world: phones
+    timeout_minutes: 30
+    inner_limit_seconds: 60
+    hung: test-hung
+    not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator"
+    proves:
+      - { name: suite-on-a-phone, kind: test, subject: product }
+  # No row: the release workflow runs it before it publishes.
+  test-archive:   { group: release, title: Archive, kind: lint, subject: artifact, data: [.pubignore, test/guards/archive_guard_test.dart], timeout_minutes: 10, not_in_check: "test-guards runs the same file" }
 
 worlds:
   native:
@@ -152,9 +235,8 @@ worlds:
         arg: SDK
         values:
           pinned: {}
-          floor:  { title: Dart floor, capabilities: { fvm-floor: true } }
+          floor:  { title: Dart floor, keys: { fvm-floor: true } }
     never:
-      - { at: { check: [test-example, verify-example], system: [android, ios] }, why: "the example is a command-line program, and a phone installs none" }
       - { at: { cpu: arm32, system: [linux, macos, windows, ios] }, why: "Flutter builds for 32-bit arm on Android only" }
       - { at: { cpu: x64, system: ios }, why: "an iPhone or an iPad is arm64" }
       - { at: { check: [test-unit], system: [android, ios] }, why: "a phone has no Dart VM command line; its cells are test-device's" }
@@ -175,25 +257,26 @@ worlds:
       # its floor both run on every pull request.
       browser:
         arg: BROWSER
+        title_base: true  # no browser is the default, so each row names its own
         bases: [chrome, firefox, safari, iphone-safari]
         values:
-          chrome:         { title: Chrome,  capabilities: { chrome: true } }
-          firefox:        { title: Firefox, capabilities: { firefox: true } }
-          safari:         { title: Safari,  capabilities: { safari: true } }
-          iphone-safari:  { title: iPhone Safari, capabilities: { ios-simulator: true }, slowdown: 2 }
-          android-chrome: { title: Android Chrome, capabilities: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: google_apis, android-emulator-reconcile: false }, slowdown: 2 }
-          android-firefox: { title: Android Firefox, capabilities: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: google_apis, android-emulator-firefox: true, android-emulator-reconcile: false }, slowdown: 2 }
+          chrome:         { title: Chrome,  keys: { chrome: true } }
+          firefox:        { title: Firefox, keys: { firefox: true } }
+          safari:         { title: Safari,  keys: { safari: true } }
+          iphone-safari:  { title: iPhone Safari, keys: { ios-simulator: true }, slowdown: 2 }
+          android-chrome: { title: Android Chrome, keys: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: google_apis, android-emulator-reconcile: false }, slowdown: 2 }
+          android-firefox: { title: Android Firefox, keys: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-image: google_apis, android-emulator-firefox: true, android-emulator-reconcile: false }, slowdown: 2 }
       host:
         from: runner
         values:
-          linux:   { capabilities: { headless-display: true } }
+          linux:   { keys: { headless-display: true } }
           macos:   {}
           windows: {}
       version:
         range: { by: browser, of: { chrome: chrome, firefox: firefox, safari: safari, iphone-safari: safari-ios, android-chrome: chrome-android, android-firefox: firefox-android } }
         values:
           newest:
-            capabilities:
+            keys:
               by: browser
               of:
                 chrome: {}
@@ -204,7 +287,7 @@ worlds:
                 android-firefox: {}
           floor:
             title: "{floor}"
-            capabilities:
+            keys:
               by: browser
               of:
                 chrome:         { chrome: "{floor}" }
@@ -223,7 +306,7 @@ worlds:
         arg: SDK
         values:
           pinned: {}
-          floor:  { title: Dart floor, capabilities: { fvm-floor: true } }
+          floor:  { title: Dart floor, keys: { fvm-floor: true } }
     slowdowns:
       # Chromium 92.0.4515.0 against 159 on one Mac, 2026-12-20: about 7x in
       # total (6.8-7.4x over two tests and two runs), held by the transaction
@@ -292,15 +375,15 @@ worlds:
       phone:
         title_base: true
         values:
-          android: { title: Android emulator, capabilities: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-reconcile: false } }
-          iphone:  { title: iPhone simulator, capabilities: { ios-simulator: true } }
+          android: { title: Android emulator, keys: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-reconcile: false } }
+          iphone:  { title: iPhone simulator, keys: { ios-simulator: true } }
       cpu:
         values: [x64, arm64, arm32]
       sdk:
         arg: SDK
         values:
           pinned: {}
-          floor:  { title: Dart floor, capabilities: { fvm-floor: true } }
+          floor:  { title: Dart floor, keys: { fvm-floor: true } }
     never:
       - { at: { phone: iphone, system: [linux, windows] }, why: "an iOS simulator runs on macOS only" }
       - { at: { phone: android, system: macos }, why: "the hosted macOS runner is Apple silicon, which cannot run the x86_64 emulator (no nested virtualization)" }
@@ -323,6 +406,7 @@ worlds:
 rows:
   - { cell: native/analyze/linux/x64/pinned,       runner: ubuntu-24.04 }
   - { cell: native/analyze-floor/linux/x64/pinned, runner: ubuntu-24.04 }
+  - { cell: native/test-byob/linux/x64/pinned, runner: ubuntu-24.04 }
   - { cell: native/platforms/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-guards/linux/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: native/support/linux/x64/pinned,       runner: ubuntu-24.04 }
@@ -358,21 +442,9 @@ rows:
   - { cell: web/test-web/safari/macos/newest/normal/js/floor,   runner: macos-15 }
   - { cell: web/test-web/iphone-safari/macos/newest/normal/js/floor, runner: macos-15, timeout_minutes: 45 }
   - { cell: web/test-web/chrome/linux/floor/normal/js/floor,    runner: ubuntu-24.04 }
-  - { cell: native/test-example/linux/x64/pinned,   runner: ubuntu-24.04 }
-  - { cell: native/test-example/macos/arm64/pinned, runner: macos-15 }
-  - { cell: native/test-example/windows/x64/pinned, runner: windows-2025-vs2026, timeout_minutes: 20 }
-  - { cell: native/test-example/linux/x64/floor,    runner: ubuntu-24.04 }
-  - { cell: native/verify-example/linux/x64/pinned, runner: ubuntu-24.04 }
-  - { cell: native/verify-example/macos/arm64/pinned, runner: macos-15 }
-  - { cell: native/verify-example/windows/x64/pinned, runner: windows-2025-vs2026, timeout_minutes: 20 }
-  - { cell: native/verify-example/linux/x64/floor,  runner: ubuntu-24.04 }
   - { cell: phones/test-device/linux/android/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: phones/test-device/macos/iphone/arm64/pinned,  runner: macos-15 }
   - { cell: native/test-unit/macos/x64/pinned,     runner: macos-15-intel, timeout_minutes: 65 }
-  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel, timeout_minutes: 65 }
-  - { cell: native/test-unit/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 35 }
-  - { cell: native/test-unit/windows/arm64/floor,  runner: windows-11-arm, timeout_minutes: 35 }
-  - { cell: native/test-example/macos/x64/pinned,   runner: macos-15-intel }
-  - { cell: native/test-example/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 20 }
-  - { cell: native/verify-example/macos/x64/pinned, runner: macos-15-intel }
-  - { cell: native/verify-example/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 20 }
+  - { cell: native/test-unit/macos/x64/floor,      runner: macos-15-intel, timeout_minutes: 75 }
+  - { cell: native/test-unit/windows/arm64/pinned, runner: windows-11-arm, timeout_minutes: 40 }
+  - { cell: native/test-unit/windows/arm64/floor,  runner: windows-11-arm, timeout_minutes: 45 }

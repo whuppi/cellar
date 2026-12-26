@@ -198,7 +198,7 @@ void registerFileSystemPathsTests() {
         final backend = fileSystemBackendWithSeams(
           base,
           os: disk,
-          onNotice: notes.add,
+          onNotice: (notice) => notes.add(notice.message),
         );
         try {
           await backend.write('k', Uint8List.fromList([1]));
@@ -258,6 +258,36 @@ void registerFileSystemPathsTests() {
   });
 
   group('two spellings of one store', () {
+    test('on a disk that keeps case, the two spellings are two stores and the '
+        'volume moves between them', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      await disk.createFolder('/Store');
+      const wait = Duration(milliseconds: 200);
+      final a = fileSystemBackendWithSeams('/store', os: disk, lockWait: wait);
+      final b = fileSystemBackendWithSeams('/Store', os: disk, lockWait: wait);
+      try {
+        final from = a.capabilities.volumes!;
+        final volume = await from.create('v') as VolumeDirectory;
+        await disk.writeFile('${volume.path}/x', Uint8List.fromList([1]));
+        await from.moveTo('v', b.capabilities.volumes!, 'w');
+        expect(await b.capabilities.volumes!.keys(''), ['w']);
+        final under = [
+          for (final entry
+              in await disk.listFolder('/Store', recursive: true).toList())
+            entry.path,
+        ];
+        expect(
+          under.where((p) => p.startsWith('/Store/.cellar/volumes/w/')),
+          isNotEmpty,
+          reason: 'the volume is not under /Store',
+        );
+      } finally {
+        await a.dispose();
+        await b.dispose();
+      }
+    });
+
     test('a volume moves between them under one lock on the folder', () async {
       final disk = VolatileFileSystem(foldsCase: true);
       await disk.createFolder('/store');

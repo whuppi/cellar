@@ -8,6 +8,9 @@ import 'dart:io';
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_record.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_geometry.dart';
+import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
+    show namedOriginalSize;
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaOriginalSize;
 import 'package:test/test.dart';
 
 import 'encryption_geometry_record.dart';
@@ -81,8 +84,11 @@ Map<String, Object?> _parse(String form, String path) {
       final record = parseEncryptedGeometryRecord(
         (_load(path)['record']! as Map).cast<String, Object?>(),
       );
+      // A corpus record is one a store born before 2.0.0 wrote, so its size is
+      // named by the bare name, as the layer reads it.
+      final size = namedOriginalSize(record.metadata, 1);
       final named = namedEncryptedGeometrySize(
-        metadata: record.metadata,
+        metadata: {if (size != null) metaOriginalSize: size},
         storedSize: record.storedSize,
         headerSize: record.headerSize,
         macSize: record.macSize,

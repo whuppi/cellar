@@ -1,4 +1,4 @@
-// Laws of plan A9, group 7: a decrypted handle belongs to the instance that
+// A decrypted handle belongs to the instance that
 // made it. The encryption layer hands its plaintext to the backend's own
 // handles folder, which the backend's owner lock guards, and no instance
 // removes a handle of another. Runs on the volatile disk, so two instances
@@ -16,54 +16,76 @@ import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_seal_ciphers.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/file_of.dart';
 import '../../harness/volatile_file_system.dart';
 import '../../harness/whole_second_disk.dart';
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
-/// Counts the decrypts the layer runs: each of these objects is one chunk.
-final class _CountingEncryptor extends FakeEncryptor {
+/// Cipher 1, counting the decrypts that give one of [_bodies], the plaintexts
+/// of a test: each is one chunk. The layer opens grants and end marks with the
+/// same cipher, and tests the cipher itself before the first use.
+final class _CountingCipher implements SealCipher {
+  _CountingCipher(this._bodies);
+
+  final Set<String> _bodies;
   int decrypts = 0;
 
   @override
-  Future<Uint8List> decryptChunk(
-    Uint8List chunkWithMac,
-    Object key,
+  int get id => testAes256Gcm.id;
+
+  @override
+  int get nonceLength => testAes256Gcm.nonceLength;
+
+  @override
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) =>
+      testAes256Gcm.importKey(keyBytes);
+
+  @override
+  FutureOr<Uint8List> seal(
+    CipherKey cipherKey,
     Uint8List nonce,
-    int chunkIndex, {
-    required bool isFinalChunk,
-  }) {
-    decrypts++;
-    return super.decryptChunk(
-      chunkWithMac,
-      key,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) => testAes256Gcm.seal(cipherKey, nonce, plaintext, associatedData);
+
+  @override
+  Future<Uint8List> open(
+    CipherKey cipherKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) async {
+    final opened = await testAes256Gcm.open(
+      cipherKey,
       nonce,
-      chunkIndex,
-      isFinalChunk: isFinalChunk,
+      sealed,
+      associatedData,
     );
+    if (_bodies.contains(String.fromCharCodes(opened))) decrypts++;
+    return opened;
   }
 }
 
 /// One process's instance of the layer over [disk]: its own backends, which
 /// [die] lets go of as a killed process does, leaving its handles behind.
 final class _Instance {
-  _Instance(this.disk, {ObjectEncryptor? encryptor})
+  _Instance(this.disk, {SealCipher? cipher, WrappingKeys? wrappingKeys})
     : inner = fileSystemBackendWithSeams('/data', os: disk),
       plain = fileSystemBackendWithSeams('/plain', os: disk),
-      _encryptor = encryptor ?? FakeEncryptor();
+      _encryption = testEncryption(cipher: cipher, wrappingKeys: wrappingKeys);
 
   final VolatileFileSystem disk;
   final FileSystemBackend inner;
   final FileSystemBackend plain;
-  final ObjectEncryptor _encryptor;
+  final CellarEncryption _encryption;
 
-  late final EncryptedBackend layer = EncryptedBackend(
-    inner: inner,
-    encryptor: _encryptor,
-    keyResolver: const FixedKeyResolver('key'),
-    plaintextMaterializer: plain,
+  late final EncryptedBackend layer = encryptedOver(
+    inner,
+    encryption: _encryption,
+    plaintextStore: plain,
   );
 
   Future<void> die() async {
@@ -88,6 +110,33 @@ final class _RefusesDeleteOnce extends ForwardingBackend {
   }
 }
 
+/// A plaintext store whose sweep fails.
+final class _RefusesSweep extends ForwardingBackend implements LeftoverSweeper {
+  _RefusesSweep(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
+    otherWriters: null,
+    verifier: null,
+    materializer: inner.capabilities.materializer,
+    persistence: null,
+    leftovers: this,
+    ageStamps: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
+
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async =>
+      throw const WriteError('', cause: 'injected');
+}
+
 /// A plaintext store whose first fill of a handle fails, and counts fills.
 final class _FailOnceStore extends ForwardingBackend
     implements ObjectMaterializer {
@@ -96,11 +145,14 @@ final class _FailOnceStore extends ForwardingBackend
   int fills = 0;
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: this,
@@ -158,7 +210,7 @@ Future<List<String>> _handleFiles(VolatileFileSystem disk) async => [
 
 void registerPlaintextHandlesTests() {
   group(
-    'A9 group 7: a decrypted handle belongs to the instance that made it',
+    'two instances: a decrypted handle belongs to the instance that made it',
     () {
       test("a second instance's first materialize leaves the first instance's "
           'handles readable, on a filesystem that refuses links', () async {
@@ -166,13 +218,20 @@ void registerPlaintextHandlesTests() {
         final a = _Instance(disk);
         final content = _text('plain bytes');
         await a.layer.write('k', content);
-        final shared = fileOf(await a.layer.materialize('k'));
+        final shared = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         final privateCopy = fileOf(
-          await a.layer.materialize('k', privateCopy: true),
+          await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
         );
 
         final b = _Instance(disk);
-        final bShared = fileOf(await b.layer.materialize('k'));
+        final bShared = fileOf(
+          await b.layer.capabilities.materializer!.materialize('k'),
+        );
         expect(await disk.readFile(shared.path), content);
         expect(await disk.readFile(privateCopy.path), content);
 
@@ -187,15 +246,20 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem(now: () => now)..refuseHardLinks = true;
         final a = _Instance(disk);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = fileOf(await a.layer.materialize('k'));
+        final shared = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         final privateCopy = fileOf(
-          await a.layer.materialize('k', privateCopy: true),
+          await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
         );
         // The process ends: its locks go, its handles stay on the disk.
         final killed = disk.afterKill();
 
         final b = _Instance(killed);
-        await b.layer
+        await b.layer.capabilities.materializer!
             .materialize('k', privateCopy: true)
             .then((h) => h.dispose());
         await b.plain.capabilities.leftovers!.sweep();
@@ -213,6 +277,97 @@ void registerPlaintextHandlesTests() {
         );
       });
 
+      test(
+        "a dead instance's plaintext is gone once the first call of the next "
+        'one has returned, with no materialize',
+        () async {
+          final disk = VolatileFileSystem()..refuseHardLinks = true;
+          final a = _Instance(disk);
+          await a.layer.write('k', _text('plain bytes'));
+          final left = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
+          final killed = disk.afterKill();
+          expect(await killed.fileExists(left.path), isTrue);
+
+          final b = _Instance(killed);
+          await b.layer.head('k');
+
+          expect(await _handleFiles(killed), isEmpty);
+          expect(await _ownerFiles(killed), isEmpty);
+        },
+      );
+
+      test(
+        "the layer's own sweep removes the plaintext of an instance that "
+        'died after this one opened, and leaves that of a live one',
+        () async {
+          final disk = VolatileFileSystem()..refuseHardLinks = true;
+          final live = _Instance(disk);
+          await live.layer.write('k', _text('plain bytes'));
+          final held = fileOf(
+            await live.layer.capabilities.materializer!.materialize('k'),
+          );
+          final b = _Instance(disk);
+          await b.layer.head('k');
+          expect(
+            await disk.fileExists(held.path),
+            isTrue,
+            reason: 'the opening of another instance leaves a held file',
+          );
+
+          // What a process that died meanwhile leaves: its owner file with no
+          // lock on it, and its handle.
+          const dead = '00112233445566ff';
+          const root = '/plain/${keys.reservedFolderName}';
+          await disk.writeFile('$root/owners/$dead', Uint8List(0));
+          await disk.createFolder('$root/handles/$dead');
+          await disk.createFolder('$root/handles/$dead/0');
+          await disk.writeFile('$root/handles/$dead/0/k', _text('plain bytes'));
+
+          await b.layer.capabilities.leftovers!.sweep();
+
+          expect(await _handleFiles(disk), [held.path]);
+          expect(await disk.fileExists('$root/owners/$dead'), isFalse);
+          await held.dispose();
+        },
+      );
+
+      test('an opening and a sweep make no plaintext store', () async {
+        final disk = VolatileFileSystem();
+        final a = _Instance(disk);
+        await a.layer.write('k', _text('plain bytes'));
+        final before = disk.mutations;
+
+        final b = _Instance(disk);
+        await b.layer.head('k');
+        await b.layer.capabilities.leftovers!.sweep();
+
+        expect(disk.mutations, before);
+        expect(await disk.folderExists('/plain'), isFalse);
+      });
+
+      test('a plaintext store that cannot be swept fails no read, and the '
+          "layer's sweep names its error", () async {
+        final disk = VolatileFileSystem();
+        final a = _Instance(disk);
+        await a.layer.write('k', _text('plain bytes'));
+        final b = _Instance(disk);
+        final layer = encryptedOver(
+          b.inner,
+          encryption: testEncryption(),
+          plaintextStore: _RefusesSweep(b.plain),
+        );
+
+        expect(await layer.read('k'), _text('plain bytes'));
+        await expectLater(
+          layer.capabilities.leftovers!.sweep(),
+          throwsA(
+            isA<WriteError>().having((e) => e.cause, 'cause', 'injected'),
+          ),
+        );
+      });
+
       test('a live handle survives a clock a year ahead and a sweep by another '
           'instance', () async {
         var clock = DateTime.utc(2026, 12, 16);
@@ -220,16 +375,21 @@ void registerPlaintextHandlesTests() {
           ..refuseHardLinks = true;
         final a = _Instance(disk);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = fileOf(await a.layer.materialize('k'));
+        final shared = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         final privateCopy = fileOf(
-          await a.layer.materialize('k', privateCopy: true),
+          await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
         );
 
         clock = DateTime.utc(2027, 12, 16);
         final b = _Instance(disk);
         await b.plain.capabilities.leftovers!.sweep();
         await b.inner.capabilities.leftovers!.sweep();
-        await b.layer
+        await b.layer.capabilities.materializer!
             .materialize('k', privateCopy: true)
             .then((h) => h.dispose());
 
@@ -245,9 +405,12 @@ void registerPlaintextHandlesTests() {
         final a = _Instance(disk);
         await a.layer.write('k', _text('one'));
         await a.layer.write('j', _text('two'));
-        final h1 = await a.layer.materialize('k');
-        final h2 = await a.layer.materialize('k', privateCopy: true);
-        final h3 = await a.layer.materialize('j');
+        final h1 = await a.layer.capabilities.materializer!.materialize('k');
+        final h2 = await a.layer.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
+        final h3 = await a.layer.capabilities.materializer!.materialize('j');
         await h1.dispose();
 
         expect(
@@ -274,8 +437,11 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem();
         final a = _Instance(disk);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.materialize('k');
-        final privateCopy = await a.layer.materialize('k', privateCopy: true);
+        final shared = await a.layer.capabilities.materializer!.materialize(
+          'k',
+        );
+        final privateCopy = await a.layer.capabilities.materializer!
+            .materialize('k', privateCopy: true);
         expect(await _handleFiles(disk), isNotEmpty, reason: 'premise');
 
         await shared.dispose();
@@ -288,11 +454,15 @@ void registerPlaintextHandlesTests() {
         'materialize decrypts again and the old handle keeps the old bytes',
         () async {
           final disk = VolatileFileSystem();
-          final counting = _CountingEncryptor();
-          final a = _Instance(disk, encryptor: counting);
+          final counting = _CountingCipher({'first', 'second!'});
+          final a = _Instance(disk, cipher: counting);
           await a.layer.write('k', _text('first'));
-          final h1 = fileOf(await a.layer.materialize('k'));
-          final h2 = fileOf(await a.layer.materialize('k'));
+          final h1 = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
+          final h2 = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
           expect(
             counting.decrypts,
             1,
@@ -301,7 +471,9 @@ void registerPlaintextHandlesTests() {
           );
 
           await a.layer.write('k', _text('second!'));
-          final h3 = fileOf(await a.layer.materialize('k'));
+          final h3 = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
           expect(counting.decrypts, 2, reason: 'a new etag is decrypted again');
           expect(await disk.readFile(h1.path), _text('first'));
           expect(await disk.readFile(h2.path), _text('first'));
@@ -321,7 +493,9 @@ void registerPlaintextHandlesTests() {
         await a.layer.write('k', _text('old-bytes!'));
         disk.hook = () => writer.layer.write('k', _text('new-bytes!'));
 
-        final handle = fileOf(await a.layer.materialize('k'));
+        final handle = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         expect(await disk.readFile(handle.path), _text('new-bytes!'));
         await handle.dispose();
       });
@@ -353,7 +527,10 @@ void registerPlaintextHandlesTests() {
         // The first operation of the layer is its opening step.
         await a.layer.exists('k');
         await a.layer.write('k', _text('data'));
-        final h = await a.layer.materialize('k', privateCopy: true);
+        final h = await a.layer.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
         final keys = (await listAll(a.inner, '')).map((o) => o.key).toSet();
         expect(keys, isNot(contains(leftover)));
         expect(
@@ -397,7 +574,10 @@ void registerPlaintextHandlesTests() {
           }
 
           await expectLater(
-            a.layer.materializeStream(failing(), key: 'k'),
+            a.layer.capabilities.materializer!.materializeStream(
+              failing(),
+              key: 'k',
+            ),
             throwsStateError,
           );
           expect(await _handleFiles(disk), isEmpty);
@@ -406,14 +586,14 @@ void registerPlaintextHandlesTests() {
 
       test('concurrent materializes of one etag share one decrypt', () async {
         final disk = VolatileFileSystem();
-        final counting = _CountingEncryptor();
-        final a = _Instance(disk, encryptor: counting);
+        final counting = _CountingCipher({'shared'});
+        final a = _Instance(disk, cipher: counting);
         await a.layer.write('k', _text('shared'));
 
         final handles = await Future.wait([
-          a.layer.materialize('k'),
-          a.layer.materialize('k'),
-          a.layer.materialize('k'),
+          a.layer.capabilities.materializer!.materialize('k'),
+          a.layer.capabilities.materializer!.materialize('k'),
+          a.layer.capabilities.materializer!.materialize('k'),
         ]);
         expect(counting.decrypts, 1);
         for (final h in handles) {
@@ -422,12 +602,48 @@ void registerPlaintextHandlesTests() {
         }
       });
 
+      test(
+        'a materialize asks for the encryption key, also when another caller '
+        'holds a handle of the same bytes',
+        () async {
+          final disk = VolatileFileSystem();
+          final wrappingKeys = TestWrappingKeys();
+          final a = _Instance(disk, wrappingKeys: wrappingKeys);
+          await a.layer.write('k', _text('secret'));
+          final held = await a.layer.capabilities.materializer!.materialize(
+            'k',
+          );
+          wrappingKeys.locked = true;
+          final noKey = throwsA(
+            isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'k'),
+          );
+          await expectLater(a.layer.read('k'), noKey);
+          await expectLater(
+            a.layer.capabilities.materializer!.materialize('k'),
+            noKey,
+          );
+          await expectLater(
+            a.layer.capabilities.materializer!.materialize(
+              'k',
+              privateCopy: true,
+            ),
+            noKey,
+          );
+          // The handle that was given out stays its holder's.
+          expect(await disk.readFile(fileOf(held).path), _text('secret'));
+          await held.dispose();
+          expect(await _handleFiles(disk), isEmpty);
+        },
+      );
+
       test('a shared handle stays until its last holder is disposed', () async {
         final disk = VolatileFileSystem();
         final a = _Instance(disk);
         await a.layer.write('k', _text('held'));
-        final first = await a.layer.materialize('k');
-        final second = fileOf(await a.layer.materialize('k'));
+        final first = await a.layer.capabilities.materializer!.materialize('k');
+        final second = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
 
         await first.dispose();
         expect(await disk.readFile(second.path), _text('held'));
@@ -444,16 +660,11 @@ void registerPlaintextHandlesTests() {
             fileSystemBackendWithSeams('/plain', os: disk),
           );
           final a = _Instance(disk);
-          final layer = EncryptedBackend(
-            inner: a.inner,
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('key'),
-            plaintextMaterializer: store,
-          );
+          final layer = encryptedOver(a.inner, plaintextStore: store);
           await layer.write('k', _text('after the failure'));
 
-          final failing = layer.materialize('k');
-          final joining = layer.materialize('k');
+          final failing = layer.capabilities.materializer!.materialize('k');
+          final joining = layer.capabilities.materializer!.materialize('k');
           await expectLater(failing, throwsA(isA<StorageError>()));
           final handle = fileOf(await joining);
           expect(await disk.readFile(handle.path), _text('after the failure'));
@@ -467,9 +678,14 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem();
         final a = _Instance(disk);
         await a.layer.write('k', _text('held past dispose'));
-        final shared = fileOf(await a.layer.materialize('k'));
+        final shared = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         final privateCopy = fileOf(
-          await a.layer.materialize('k', privateCopy: true),
+          await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
         );
         await a.die();
 
@@ -491,7 +707,9 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem();
         final a = _Instance(disk);
         await a.layer.write('k', _text('released'));
-        final handle = fileOf(await a.layer.materialize('k'));
+        final handle = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         await a.die();
         await handle.dispose();
 
@@ -508,7 +726,9 @@ void registerPlaintextHandlesTests() {
           final disk = VolatileFileSystem();
           final a = _Instance(disk);
           await a.layer.write('k', _text('left behind'));
-          final handle = fileOf(await a.layer.materialize('k'));
+          final handle = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
           final killed = disk.afterKill();
 
           final b = _Instance(killed);
@@ -519,11 +739,14 @@ void registerPlaintextHandlesTests() {
 
       test('a materialize after the last release decrypts again', () async {
         final disk = VolatileFileSystem();
-        final counting = _CountingEncryptor();
-        final a = _Instance(disk, encryptor: counting);
+        final counting = _CountingCipher({'again'});
+        final a = _Instance(disk, cipher: counting);
         await a.layer.write('k', _text('again'));
-        await (await a.layer.materialize('k')).dispose();
-        final h = fileOf(await a.layer.materialize('k'));
+        await (await a.layer.capabilities.materializer!.materialize('k'))
+            .dispose();
+        final h = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         expect(counting.decrypts, 2);
         expect(await disk.readFile(h.path), _text('again'));
         await h.dispose();
@@ -534,8 +757,12 @@ void registerPlaintextHandlesTests() {
         final a = _Instance(disk);
         await a.layer.write('a/b', _text('slash'));
         await a.layer.write('a_b', _text('under'));
-        final slash = fileOf(await a.layer.materialize('a/b'));
-        final under = fileOf(await a.layer.materialize('a_b'));
+        final slash = fileOf(
+          await a.layer.capabilities.materializer!.materialize('a/b'),
+        );
+        final under = fileOf(
+          await a.layer.capabilities.materializer!.materialize('a_b'),
+        );
         expect(await disk.readFile(slash.path), _text('slash'));
         expect(await disk.readFile(under.path), _text('under'));
         await slash.dispose();
@@ -549,9 +776,13 @@ void registerPlaintextHandlesTests() {
         );
         final a = _Instance(disk);
         await a.layer.write('k', _text('first-body'));
-        final first = fileOf(await a.layer.materialize('k'));
+        final first = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         await a.layer.write('k', _text('other-body'));
-        final second = fileOf(await a.layer.materialize('k'));
+        final second = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         expect(await disk.readFile(first.path), _text('first-body'));
         expect(await disk.readFile(second.path), _text('other-body'));
         await first.dispose();
@@ -611,12 +842,7 @@ void registerPlaintextHandlesTests() {
           ),
         );
         final refusing = _RefusesDeleteOnce(inner);
-        final first = EncryptedBackend(
-          inner: refusing,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-          plaintextMaterializer: plain,
-        );
+        final first = encryptedOver(refusing, plaintextStore: plain);
         await first.exists('k');
         expect(refusing.refused, isTrue);
         expect(await inner.exists(leftover), isTrue);
@@ -628,12 +854,7 @@ void registerPlaintextHandlesTests() {
         expect((await listAll(first, '')).map((o) => o.key), isEmpty);
         await first.dispose();
 
-        final second = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-          plaintextMaterializer: plain,
-        );
+        final second = encryptedOver(inner, plaintextStore: plain);
         await second.exists('k');
         expect(await inner.exists(leftover), isFalse);
         expect(await inner.exists(keys.encryptedStateKey), isTrue);
@@ -651,11 +872,7 @@ void registerPlaintextHandlesTests() {
           _text('{"v":1,"future":"keep"}'),
           const WriteOptions(encrypt: false),
         );
-        final layer = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        );
+        final layer = encryptedOver(inner);
         await layer.write('k', _text('data'));
         final mark = jsonDecode(
           utf8.decode(await inner.read(keys.encryptedStateKey)),
@@ -675,12 +892,7 @@ void registerPlaintextHandlesTests() {
           _text('{"v":3}'),
           const WriteOptions(encrypt: false),
         );
-        final layer = EncryptedBackend(
-          inner: inner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-          plaintextMaterializer: plain,
-        );
+        final layer = encryptedOver(inner, plaintextStore: plain);
         final refused = throwsA(
           isA<IncompatibleStoreError>()
               .having((e) => e.found, 'found', 3)
@@ -713,7 +925,7 @@ void registerPlaintextHandlesTests() {
 
       test(
         'a present state mark that cannot be read throws '
-        'CorruptedMetadataError and leaves the inner store unchanged',
+        'CorruptedRecordError and leaves the inner store unchanged',
         () async {
           final disk = VolatileFileSystem();
           final inner = fileSystemBackendWithSeams('/data', os: disk);
@@ -724,18 +936,14 @@ void registerPlaintextHandlesTests() {
           );
           final keysBefore = [for (final o in await listAll(inner, '')) o.key];
           final markBefore = await inner.read(keys.encryptedStateKey);
-          final layer = EncryptedBackend(
-            inner: inner,
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('key'),
-          );
+          final layer = encryptedOver(inner);
           await expectLater(
             layer.exists('k'),
-            throwsA(isA<CorruptedMetadataError>()),
+            throwsA(isA<CorruptedRecordError>()),
           );
           await expectLater(
             layer.write('k', _text('data')),
-            throwsA(isA<CorruptedMetadataError>()),
+            throwsA(isA<CorruptedRecordError>()),
           );
           expect([for (final o in await listAll(inner, '')) o.key], keysBefore);
           expect(await inner.read(keys.encryptedStateKey), markBefore);
@@ -746,4 +954,42 @@ void registerPlaintextHandlesTests() {
       );
     },
   );
+
+  // Without file locks nobody can tell a held file from one a crash left. An
+  // opening removes both, since the other choice leaves decrypted bytes at
+  // rest; a sweep of a running instance removes neither.
+  group('a decrypted handle on a system without file locks', () {
+    for (final own in [true, false]) {
+      final where = own ? 'the plaintext store' : 'the bucket';
+      test('an opening takes the file another instance holds in $where, and a '
+          'later sweep takes none', () async {
+        final disk = VolatileFileSystem()..lockSupported = false;
+        EncryptedBackend open() => encryptedOver(
+          fileSystemBackendWithSeams('/data', os: disk),
+          plaintextStore: own
+              ? fileSystemBackendWithSeams('/plain', os: disk)
+              : null,
+        );
+        final a = open();
+        await a.write('k', _text('plain bytes'));
+        final before = fileOf(
+          await a.capabilities.materializer!.materialize('k'),
+        );
+        expect(await _handleFiles(disk), [before.path]);
+
+        final b = open();
+        await b.head('k');
+        expect(await _handleFiles(disk), isEmpty);
+
+        final after = fileOf(
+          await a.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
+        );
+        await b.capabilities.leftovers!.sweep();
+        expect(await _handleFiles(disk), [after.path]);
+      });
+    }
+  });
 }

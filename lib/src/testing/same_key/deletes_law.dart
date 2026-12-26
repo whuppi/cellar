@@ -15,7 +15,7 @@ void deletesLaw(Suite s, SameKeyFixture fixture) {
         await fixture.writeWhole(sameKeyOlder, 'a');
         final w = fixture.streamed(sameKeyNewer, 'b');
         await w.feedFirstHalf();
-        if (fixture.serialisesStreams) {
+        if (fixture.serializesStreams) {
           // The delete asks for the key while the write holds it: it runs
           // after the write.
           final deleted = fixture.backend().delete(sameKeyKey);

@@ -8,11 +8,16 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
+import 'package:cellar/src/cellar/cellar.dart';
+import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/default_backend/default_backend_io.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
+import 'package:cellar/src/contract/errors.dart';
 import 'package:test/test.dart';
 
 import '../../harness/temp_dir.dart';
+import '../../harness/volatile_file_system.dart';
 
 const _encoded = {
   'con': '!!con',
@@ -193,6 +198,80 @@ void registerBucketFolderTests() {
         expect(Directory('$root/app/$folder').existsSync(), isFalse);
       });
     }
+
+    for (final path in ['/root/app/!!con', '/root/app/con']) {
+      test('an open whose look at $path the system refuses is a StoreOpenError '
+          'naming the bucket, and the next open works', () async {
+        const refused = FileSystemException(
+          'Permission denied',
+          '/root/app',
+          OSError('Permission denied', 13),
+        );
+        final disk = VolatileFileSystem()
+          ..throwOnRead(path, refused, existence: true);
+        final cellar = Cellar(
+          name: 'app',
+          buckets: const {'con': BucketConfig()},
+          defaultBucket: 'con',
+          roots: const StorageRoots(persistent: '/root', purgeable: '/cache'),
+        );
+        addTearDown(cellar.dispose);
+
+        await expectLater(
+          withFileSystemOs(disk, cellar.open),
+          throwsA(
+            isA<StoreOpenError>()
+                .having((e) => e.key, 'key', 'con')
+                .having((e) => e.causeName, 'name', 'FileSystemException')
+                .having(
+                  (e) => e.causeMessage,
+                  'message',
+                  startsWith('Permission denied, path = '),
+                )
+                .having((e) => e.cause, 'cause', same(refused)),
+          ),
+        );
+        expect(disk.mutations, 0, reason: 'nothing was made');
+
+        final healed = VolatileFileSystem();
+        await withFileSystemOs(healed, cellar.open);
+        expect(cellar.isOpen, isTrue);
+      });
+    }
+
+    test('a look at another root, made only to tell of it, skips a root the '
+        'system refuses: the open works and tells of the others', () async {
+      const refused = FileSystemException(
+        'Permission denied',
+        '/closed/app',
+        OSError('Permission denied', 13),
+      );
+      final disk = VolatileFileSystem()
+        ..throwOnRead('/closed/app/main', refused, existence: true);
+      await disk.createFolder('/kept/app/main');
+      final notices = <String>[];
+      final cellar = Cellar(
+        name: 'app',
+        buckets: const {'main': BucketConfig()},
+        defaultBucket: 'main',
+        roots: const StorageRoots(
+          persistent: '/root',
+          purgeable: '/closed',
+          noBackup: '/kept',
+        ),
+        onNotice: (notice) => notices.add(notice.message),
+      );
+      addTearDown(cellar.dispose);
+
+      await withFileSystemOs(disk, cellar.open);
+      expect(cellar.isOpen, isTrue);
+      await cellar.write('k', _bytes('v'));
+      expect(await cellar.read('k'), _bytes('v'));
+      expect(notices.where((notice) => notice.contains('Another folder of')), [
+        contains('/kept/app/main'),
+      ]);
+      expect(notices.where((notice) => notice.contains('/closed')), isEmpty);
+    });
 
     test('the plaintext store of con uses its encoded folder and does not '
         'rename a plain one', () async {

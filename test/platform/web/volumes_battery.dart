@@ -15,9 +15,12 @@ import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.da
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
-    show indexedDbBackendCanCreateWritable, indexedDbBackendSettled;
+    show
+        indexedDbBackendCanCreateWritable,
+        indexedDbBackendSettled,
+        indexedDbBackendWithSeams;
 import 'package:cellar/src/backends/indexed_db/store/volume_host.dart'
-    show volumeCopyBeforeCommit;
+    show volumeCopyBeforeCommit, volumeSizeBeforeRead;
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -26,6 +29,7 @@ import 'package:web/web.dart' as web;
 
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
+import 'refusing_files.dart';
 import 'indexed_db_helpers.dart' show rawGet, rawPut;
 
 const _bound = Duration(seconds: 10);
@@ -104,9 +108,8 @@ Future<List<String>> _reservedDatabaseNames(String name) async {
       final names = <String>[];
       for (final value in (request.result! as JSArray<JSAny?>).toDart) {
         final record = value.dartify();
-        if (record is Map<Object?, Object?> &&
-            record['databaseName'] is String) {
-          names.add(record['databaseName'] as String);
+        if (record is Map<Object?, Object?> && record['name'] is String) {
+          names.add(record['name'] as String);
         }
       }
       done.complete(names);
@@ -239,7 +242,7 @@ Future<void> _plantTombstone(
         .objectStore('reserved')
         .put(
           {
-            'databaseName': name,
+            'name': name,
             'kind': kind,
             'putAt': (putAt ?? DateTime.now()).toUtc().millisecondsSinceEpoch,
           }.jsify(),
@@ -492,6 +495,38 @@ void runVolumesBattery() {
         expect(await _folderAt(first.path), isNull);
       }, timeout: t(20));
 
+      test('law 7: a clear with a folder held in a worker returns in bounded time; '
+          'after the worker closes, a sweep removes the folder', () async {
+        final worker = _holdingWorker();
+        addTearDown(() => worker.terminate());
+        if (await _workerAsk(worker, _message('probe')) != 'yes') {
+          markTestSkipped(
+            'this browser has no FileSystemFileHandle.createSyncAccessHandle '
+            'in a worker, so no engine can hold a synchronous handle open here',
+          );
+          return;
+        }
+        final held = await volumes.create(
+          'f/c',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        expect(await _workerAsk(worker, _message('open', held.path)), 'open');
+        await volumes.delete('f/c');
+
+        await backend.capabilities.clearer!.clear().boundedStep(
+          _bound,
+          'clear returns with the folder held',
+        );
+        await backend.capabilities.leftovers!.sweep().boundedStep(
+          _bound,
+          'a sweep returns with the folder held',
+        );
+
+        expect(await _workerAsk(worker, _message('close')), 'closed');
+        await backend.capabilities.leftovers!.sweep();
+        expect(await _folderAt(held.path), isNull);
+      }, timeout: t(20));
+
       test('law 6: a copy fills the destination; a second instance sweeping '
           'meanwhile leaves it alone; a copy that fails before its commit is '
           'removed by the next sweep', () async {
@@ -578,8 +613,123 @@ void runVolumesBattery() {
         timeout: t(20),
       );
 
+      for (final (error, full) in [
+        ('NoModificationAllowedError', false),
+        ('QuotaExceededError', true),
+      ]) {
+        test('every call of the private file system refused in turn with '
+            '$error: a folder volume fails with a StorageError naming a key '
+            'of the call, and a size is never a wrong number', () async {
+          if (!indexedDbBackendCanCreateWritable()) {
+            markTestSkipped('this page makes no files');
+            return;
+          }
+          final source = await volumes.create(
+            'v',
+            form: VolumeForm.directory,
+          ) as VolumeOpfsDirectory;
+          final folder = (await _folderAt(source.path))!;
+          final file = await folder
+              .getFileHandle('data', web.FileSystemGetFileOptions(create: true))
+              .toDart;
+          final writable = await file.createWritable().toDart;
+          await writable.write(Uint8List(5).toJS).toDart;
+          await writable.close().toDart;
+
+          // The opening's sweep calls the same file system in the background, and
+          // the count below is of the volume's calls alone.
+          await indexedDbBackendSettled(backend);
+          final files = RefusingFiles();
+          addTearDown(files.restore);
+          var made = 0;
+          final refused = <String, Set<String?>>{};
+          Future<void> refuseEach(
+            String name,
+            Set<String> keys,
+            Matcher type,
+            Future<void> Function() call,
+          ) async {
+            final before = files.calls;
+            await call();
+            final calls = files.calls - before;
+            expect(calls, greaterThan(1), reason: name);
+            for (var n = 1; n <= calls; n++) {
+              files.refuseCall(n, error);
+              Object? failure;
+              try {
+                await call();
+              } catch (caught) {
+                failure = caught;
+              }
+              final at = '$name, call $n of $calls (${files.refused})';
+              (refused[name] ??= {}).add(files.refused);
+              expect(failure, type, reason: at);
+              if (failure is StorageError) {
+                expect(keys, contains(failure.key), reason: at);
+              }
+            }
+          }
+
+          await refuseEach(
+            'create',
+            {for (var i = 0; i < 20; i++) 'made$i'},
+            // The first look asks whether the page has files at all.
+            anyOf(
+              full ? isA<StorageFullError>() : isA<WriteError>(),
+              isA<CapabilityMissingError>(),
+            ),
+            () => volumes.create('made${made++}', form: VolumeForm.directory),
+          );
+          for (var i = 0; i < made; i++) {
+            final again = await volumes.create(
+              'made$i',
+              form: VolumeForm.directory,
+            );
+            expect(
+              await _folderAt((again as VolumeOpfsDirectory).path),
+              isNotNull,
+            );
+          }
+          await refuseEach(
+            'size',
+            {'v'},
+            // A file that cannot be opened is one an engine holds.
+            anyOf(isA<ReadError>(), isA<VolumeInUseError>()),
+            () async => expect(await volumes.size('v'), 5),
+          );
+          var copies = 0;
+          await refuseEach(
+            'copyTo',
+            {'v', for (var i = 0; i < 40; i++) 'copy$i'},
+            anyOf(
+              full ? isA<StorageFullError>() : isA<WriteError>(),
+              isA<ReadError>(),
+              isA<VolumeInUseError>(),
+            ),
+            () => volumes.copyTo('v', volumes, 'copy${copies++}'),
+          );
+          files.restore();
+          expect(refused['create'], contains('getDirectoryHandle'));
+          expect(refused['size'], containsAll(['values', 'getFile']));
+          expect(
+            refused['copyTo'],
+            containsAll([
+              'values',
+              'getFileHandle',
+              'createWritable',
+              'pipeTo',
+            ]),
+          );
+          expect(await volumes.keys('copy'), [
+            'copy0',
+          ], reason: 'only the copy that met no refusal is there');
+          expect(await volumes.size('copy0'), 5);
+          expect(await volumes.size('v'), 5);
+        }, timeout: t(60));
+      }
+
       test(
-        'B4: a copy of a folder volume holding a 256 MB file moves no byte '
+        'a copy of a folder volume holding a 256 MB file moves no byte '
         'through the page, and leaves its heap within 16 MB of where it started',
         () async {
           final source = await volumes.create(
@@ -637,50 +787,42 @@ void runVolumesBattery() {
         skip: _noGcReason(),
       );
 
-      test(
-        'B5: a write that fails mid-copy aborts its writer, so the sweep from '
-        'the same page removes the half copy',
-        () async {
-          final source = await volumes.create(
-            'wr',
-            form: VolumeForm.directory,
-          ) as VolumeOpfsDirectory;
-          if (!indexedDbBackendCanCreateWritable()) {
-            await expectLater(
-              volumes.copyTo('wr', volumes, 'wr2'),
-              throwsA(isA<CapabilityMissingError>()),
-            );
-            expect(await volumes.keys('wr2'), isEmpty);
-            return;
-          }
-          await _writeFile(
-            source.path,
-            'data',
-            List.filled(9 * 1024 * 1024, 7),
+      test('a write that fails mid-copy aborts its writer, so the sweep from '
+          'the same page removes the half copy', () async {
+        final source = await volumes.create(
+          'wr',
+          form: VolumeForm.directory,
+        ) as VolumeOpfsDirectory;
+        if (!indexedDbBackendCanCreateWritable()) {
+          await expectLater(
+            volumes.copyTo('wr', volumes, 'wr2'),
+            throwsA(isA<CapabilityMissingError>()),
           );
-          final failing = _FailRead();
-          try {
-            await expectLater(
-              volumes.copyTo('wr', volumes, 'wr2'),
-              throwsA(anything),
-            );
-          } finally {
-            failing.restore();
-          }
-
-          await backend.capabilities.leftovers!.sweep();
-          expect(
-            await _incarnationFolders(databaseName),
-            hasLength(1),
-            reason:
-                'only the source remains: a writer left open would keep the '
-                'half copy',
+          expect(await volumes.keys('wr2'), isEmpty);
+          return;
+        }
+        await _writeFile(source.path, 'data', List.filled(9 * 1024 * 1024, 7));
+        final failing = _FailRead();
+        try {
+          await expectLater(
+            volumes.copyTo('wr', volumes, 'wr2'),
+            throwsA(anything),
           );
-        },
-        timeout: t(60),
-      );
+        } finally {
+          failing.restore();
+        }
 
-      test('N3: a source record whose folder is missing is damage: the copy throws '
+        await backend.capabilities.leftovers!.sweep();
+        expect(
+          await _incarnationFolders(databaseName),
+          hasLength(1),
+          reason:
+              'only the source remains: a writer left open would keep the '
+              'half copy',
+        );
+      }, timeout: t(60));
+
+      test('a source record whose folder is missing is damage: the copy throws '
           'naming the key and commits nothing', () async {
         final source = await volumes.create(
           'gone',
@@ -697,7 +839,7 @@ void runVolumesBattery() {
           await expectLater(
             volumes.copyTo('gone', volumes, 'gone2'),
             throwsA(
-              isA<CorruptedMetadataError>().having(
+              isA<CorruptedRecordError>().having(
                 (error) => error.key,
                 'key',
                 'gone',
@@ -728,20 +870,26 @@ void runVolumesBattery() {
             cellar.moveBucket(fromBucket: 'main', toBucket: 'other'),
             throwsA(isA<CapabilityMissingError>()),
           );
-          expect(await cellar.volumes.list(), ['p/a', 'p/b']);
-          expect(await cellar.volumes.list(bucket: 'other'), isEmpty);
+          expect(await cellar.volumes.listKeys(''), ['p/a', 'p/b']);
+          expect(await cellar.volumes.listKeys('', bucket: 'other'), isEmpty);
           return;
         }
 
         await cellar.moveBucket(fromBucket: 'main', toBucket: 'other');
-        expect(await cellar.volumes.list(bucket: 'other'), ['p/a', 'p/b']);
-        expect(await cellar.volumes.list(), isEmpty);
+        expect(await cellar.volumes.listKeys('', bucket: 'other'), [
+          'p/a',
+          'p/b',
+        ]);
+        expect(await cellar.volumes.listKeys(''), isEmpty);
 
         await cellar.deletePrefix('p/', bucket: 'other');
-        expect(await cellar.volumes.list(bucket: 'other'), ['p/a', 'p/b']);
+        expect(await cellar.volumes.listKeys('', bucket: 'other'), [
+          'p/a',
+          'p/b',
+        ]);
 
         await cellar.clearBucket('other');
-        expect(await cellar.volumes.list(bucket: 'other'), isEmpty);
+        expect(await cellar.volumes.listKeys('', bucket: 'other'), isEmpty);
       }, timeout: t(20));
 
       test('law 9: with getDirectory hidden a folder create throws '
@@ -763,7 +911,7 @@ void runVolumesBattery() {
       }, timeout: t(10));
 
       test('law 10: a registry record with an unknown form is a '
-          'CorruptedMetadataError naming the key, not a crash', () async {
+          'CorruptedRecordError naming the key, not a crash', () async {
         // The backend opens its database, and with it the registry store, on
         // first use: the raw open below must find the database made.
         await volumes.keys('');
@@ -782,7 +930,7 @@ void runVolumesBattery() {
           done.complete();
         }.toJS;
         final record = JSObject()
-          ..setProperty('databaseName'.toJS, 'x'.toJS)
+          ..setProperty('name'.toJS, 'x'.toJS)
           ..setProperty('form'.toJS, 'weird'.toJS);
         tx.objectStore('reserved').put(record, 'volumes/odd'.toJS);
         await done.future.boundedStep(_bound, 'the registry record commits');
@@ -791,7 +939,7 @@ void runVolumesBattery() {
         await expectLater(
           volumes.size('odd'),
           throwsA(
-            isA<CorruptedMetadataError>().having(
+            isA<CorruptedRecordError>().having(
               (error) => error.key,
               'key',
               'odd',
@@ -859,14 +1007,17 @@ void runVolumesBattery() {
         final volume = await cellar.volumes.create('db/a', bucket: 'thumbs');
 
         expect(volume, isA<VolumeIndexedDb>());
-        expect(await cellar.volumes.list(bucket: 'thumbs'), ['db/a']);
+        expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), ['db/a']);
         await cellar.volumes.copy(
           'db/a',
           'db/b',
           bucket: 'thumbs',
           toBucket: 'thumbs',
         );
-        expect(await cellar.volumes.list(bucket: 'thumbs'), ['db/a', 'db/b']);
+        expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), [
+          'db/a',
+          'db/b',
+        ]);
       });
     });
 
@@ -907,14 +1058,95 @@ void runVolumesBattery() {
         expect(await volumes.keys('zz'), isEmpty);
       });
 
-      test('size is 0 for a key with none and for a database the engine has '
-          'not created, and counts what the engine wrote', () async {
-        expect(await volumes.size('none'), 0);
+      test('size is null for a key with none and 0 for a database the engine '
+          'has not created, and counts what the engine wrote', () async {
+        expect(await volumes.size('none'), isNull);
         final volume = await volumes.create('db/a') as VolumeIndexedDb;
         expect(await volumes.size('db/a'), 0);
         await engineOpens(volume.databaseName, bytes: 25);
         expect(await volumes.size('db/a'), 25);
       });
+
+      for (final form in VolumeForm.values) {
+        // What the engine keeps in a new volume at [key]: [bytes] bytes.
+        Future<void> fill(String key, int bytes) async {
+          switch (await volumes.create(key, form: form)) {
+            case VolumeIndexedDb(:final databaseName):
+              (await _engineOpens(databaseName, bytes: bytes)).close();
+            case VolumeOpfsDirectory(:final path):
+              await _writeFile(path, 'data', Uint8List(bytes));
+            case final other:
+              fail('no form of this host: $other');
+          }
+        }
+
+        // Runs [act] between the two reads of the next size.
+        void between(Future<void> Function() act) {
+          volumeSizeBeforeRead = (_) async {
+            volumeSizeBeforeRead = null;
+            await act();
+          };
+          addTearDown(() => volumeSizeBeforeRead = null);
+        }
+
+        Future<void> gone() async {
+          await volumes.delete('v');
+          await indexedDbBackendSettled(backend);
+        }
+
+        bool cannotFill() {
+          if (form != VolumeForm.directory) return false;
+          if (indexedDbBackendCanCreateWritable()) return false;
+          markTestSkipped('this browser has no createWritable');
+          return true;
+        }
+
+        test('a delete that lands while the size of a volume is read makes it '
+            'null, never 0, ${form.name}', () async {
+          if (cannotFill()) return;
+          await fill('v', 25);
+          expect(await volumes.size('v'), 25);
+          between(gone);
+          expect(await volumes.size('v'), isNull);
+          expect(volumeSizeBeforeRead, isNull);
+        }, timeout: t(10));
+
+        test('a volume made again while the size is read has the size of the '
+            'new one, ${form.name}', () async {
+          if (cannotFill()) return;
+          await fill('v', 25);
+          between(() async {
+            await gone();
+            await fill('v', 7);
+          });
+          expect(await volumes.size('v'), 7);
+          expect(volumeSizeBeforeRead, isNull);
+        }, timeout: t(10));
+      }
+
+      test('a read of a folder that fails since the volume was deleted is null, '
+          'and one that fails for a volume that stands is its error', () async {
+        await volumes.create('v', form: VolumeForm.directory);
+        // The refused call must be the read's, not one of the opening's sweep.
+        await indexedDbBackendSettled(backend);
+        final files = RefusingFiles();
+        addTearDown(files.restore);
+        volumeSizeBeforeRead = (_) async {
+          files.refuseCall(1, 'InvalidStateError');
+        };
+        addTearDown(() => volumeSizeBeforeRead = null);
+        await expectLater(volumes.size('v'), throwsA(isA<ReadError>()));
+        expect(files.refused, isNotNull);
+
+        volumeSizeBeforeRead = (_) async {
+          volumeSizeBeforeRead = null;
+          await volumes.delete('v');
+          await indexedDbBackendSettled(backend);
+          files.refuseCall(1, 'InvalidStateError');
+        };
+        expect(await volumes.size('v'), isNull);
+        expect(files.refused, isNotNull);
+      }, timeout: t(10));
 
       test('a volume and an object may have the same key', () async {
         await backend.write('k', Uint8List(4));
@@ -955,7 +1187,7 @@ void runVolumesBattery() {
                     as Map)
                 .cast<String, Object?>();
         expect(moved['futureField'], 'kept', reason: 'move');
-        expect(moved['databaseName'], source.databaseName);
+        expect(moved['name'], source.databaseName);
 
         await volumes.copyTo('moved', volumes, 'copied');
         final copied =
@@ -1102,7 +1334,7 @@ void runVolumesBattery() {
           await volumes
               .size('db/blocked')
               .boundedStep(_bound, 'the deleted key answers'),
-          0,
+          isNull,
         );
         expect(
           await volumes
@@ -1240,7 +1472,7 @@ void runVolumesBattery() {
         expect(tombstones, hasLength(1));
         final half = tombstones.single.substring('.tombstone/'.length);
         // The copy is alive, and its tombstone is two days old: a copy's life
-        // is its Web Lock, never the age of its tombstone (plan A8, group 2).
+        // is its Web Lock, never the age of its tombstone.
         await _plantTombstone(
           otherName,
           half,
@@ -1381,7 +1613,7 @@ void runVolumesBattery() {
           _shadowLocks();
           addTearDown(_restoreLocks);
           expect(globalLockManager(), isNull);
-          final ahead = IndexedDbBackend(
+          final ahead = indexedDbBackendWithSeams(
             databaseName: databaseName,
             clock: _DeviceClock(DateTime.utc(2030, 1, 1)),
           );
@@ -1441,7 +1673,7 @@ void runVolumesBattery() {
         _shadowLocks();
         addTearDown(_restoreLocks);
         expect(globalLockManager(), isNull);
-        final ahead = IndexedDbBackend(
+        final ahead = indexedDbBackendWithSeams(
           databaseName: databaseName,
           clock: _DeviceClock(today.add(const Duration(days: 1460))),
         );
@@ -1458,7 +1690,7 @@ void runVolumesBattery() {
             'main': Lifecycle(
               maxBytes: 10,
               runInterval: const Duration(milliseconds: 20),
-              onEvicted: (bucket, entry, reason) {
+              onEvicted: (_) {
                 if (!evicted.isCompleted) {
                   evicted.complete();
                 } else if (!nextEviction.isCompleted) {
@@ -1600,7 +1832,7 @@ void runVolumesBattery() {
         await backend.write('o', Uint8List(3));
         final marks = backend.capabilities.otherWriters!;
         final other = open(databaseName);
-        final before = await other.capabilities.otherWriters!.mark();
+        final before = await other.capabilities.otherWriters!.commitToken();
         final volume = await volumes.create('o') as VolumeIndexedDb;
         await volumes.create('o2');
         await volumes.moveTo('o2', volumes, 'o3');
@@ -1612,7 +1844,10 @@ void runVolumesBattery() {
         final page = await backend.listPage('', limit: 10);
         expect([for (final e in page.entries) e.key], ['o']);
         // Create, create, move, delete, delete: five changes of the registry.
-        expect(await other.capabilities.otherWriters!.mark(), before + 5);
+        expect(
+          await other.capabilities.otherWriters!.commitToken(),
+          before + 5,
+        );
         expect(marks, isNotNull);
       });
     });
@@ -1632,7 +1867,7 @@ final class _OtherHost implements VolumeHost {
   Future<List<String>> keys(String prefix) async => const [];
 
   @override
-  Future<int> size(String key) async => 0;
+  Future<int?> size(String key) async => null;
 
   @override
   Future<void> delete(String key) async {}

@@ -36,7 +36,7 @@ class _Running {
 /// their own.
 final class Suite {
   /// Creates an empty suite whose checks each run under [bound].
-  Suite({this.bound = defaultCheckBound});
+  Suite({this.bound = defaultCheckTimeout});
 
   /// How long each check may run; see [ContractCheck.timeout].
   final Duration bound;
@@ -223,11 +223,11 @@ final class Suite {
 /// its own variables, cleanups and pending expectations, and two runs, of one
 /// check or of two, may overlap.
 ///
-/// Throws a [StateError], when a check runs, if the names [declare] makes
-/// differ between two calls.
+/// Throws a [StateError], when a check runs, if [declare] now makes no check
+/// of the same name at its index.
 List<ContractCheck> collectChecks(
   void Function(Suite suite) declare, {
-  Duration bound = defaultCheckBound,
+  Duration bound = defaultCheckTimeout,
 }) {
   final first = Suite(bound: bound);
   declare(first);

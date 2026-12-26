@@ -8,7 +8,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
-    show ObjectNotFoundError, WriteError, WriteOptions;
+    show Durability, ObjectNotFoundError, WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
@@ -141,6 +141,65 @@ String classify(Held? source, Held? dest, Held moved, Held? before) {
 void registerFileSystemMoveCrashTests() {
   for (final MapEntry(key: placement, value: (srcKey, dstKey))
       in placements.entries) {
+    for (final model in FlushModel.values) {
+      for (final level in Durability.values) {
+        test('a power cut after a move has returned, $placement, a '
+            '${model.name} disk, ${level.name}: metadata of the source that '
+            'comes back is never answered, and the next open removes '
+            'it', () async {
+          final held = scenarios.first.source;
+          final disk = VolatileFileSystem(flushModel: model);
+          FileSystemBackend open(VolatileFileSystem disk) =>
+              fileSystemBackendWithSeams('/store', os: disk, durability: level);
+          await put(open(disk), srcKey, held);
+          disk.settle();
+          await open(disk).capabilities.mover!.move(srcKey, dstKey);
+
+          final left = '/store/$srcKey.meta.json';
+          var cameBack = 0;
+          for (final state in disk.differentCrashStates()) {
+            Future<List<String>> listed(FileSystemBackend store) async => [
+              for (final entry in (await store.listPage('', limit: 9)).entries)
+                entry.key,
+            ];
+            if (await state.fileExists('/store/$srcKey')) {
+              // The move itself is undone, which only this level allows.
+              expect(level, Durability.relaxed);
+              expect(show(await look(open(state), srcKey)), show(held));
+              continue;
+            }
+            final isLeft = await state.fileExists(left);
+            if (isLeft) cameBack++;
+            // Another instance holds every key's lock, so the sweep of this
+            // open has to leave the file: what is answered beside it.
+            final locks = [
+              for (var i = 0; i < 16; i++)
+                await state.lockFile(
+                  '/store/.cellar/locks/${i.toRadixString(16)}',
+                ),
+            ];
+            final beside = open(state);
+            expect(await listed(beside), [dstKey]);
+            expect(await look(beside, srcKey), isNull);
+            expect(await state.fileExists(left), isLeft);
+            for (final lock in locks) {
+              await lock.release();
+            }
+
+            final next = open(state);
+            expect(await listed(next), [dstKey]);
+            expect(await state.fileExists(left), isFalse);
+            expect(await look(next, srcKey), isNull);
+            expect(show(await look(next, dstKey)), show(held));
+          }
+          expect(cameBack, greaterThan(0), reason: 'the case is met');
+        });
+      }
+    }
+  }
+
+  for (final MapEntry(key: placement, value: (srcKey, dstKey))
+      in placements.entries) {
     for (final scenario in scenarios) {
       test('every crash state of a move, $placement: ${scenario.name}', () async {
         final base = scenario.disk();
@@ -159,7 +218,7 @@ void registerFileSystemMoveCrashTests() {
           run.failAt(n);
           var crashed = false;
           try {
-            await backendOver(run).move(srcKey, dstKey);
+            await backendOver(run).capabilities.mover!.move(srcKey, dstKey);
           } on SimulatedCrash {
             crashed = true;
           }
@@ -176,11 +235,11 @@ void registerFileSystemMoveCrashTests() {
             // gone because the first one had.
             if (source == null) {
               await expectLater(
-                backend.move(srcKey, dstKey),
+                backend.capabilities.mover!.move(srcKey, dstKey),
                 throwsA(isA<ObjectNotFoundError>()),
               );
             } else {
-              await backend.move(srcKey, dstKey);
+              await backend.capabilities.mover!.move(srcKey, dstKey);
             }
             expect(await look(backend, srcKey), isNull);
             expect(show(await look(backend, dstKey)), show(scenario.source));
@@ -199,14 +258,19 @@ void registerFileSystemMoveCrashTests() {
         // the completed move is one more point. A point has one state per
         // subset of each folder's pending names (a rename between two folders
         // is a link in one and an unlink in the other, the unlink kept only
-        // with its link), times three for each file with pending bytes. A new
+        // with its link), times four for each file with pending bytes: three
+        // choices that a crash can leave (what was there, the first half, the
+        // whole) and the zero-filled length, which no flush ordered. A new
         // file's name is pending until its folder is flushed, a lock file's
         // too, and a state without the name counts at each point until then.
         //
-        //   C  the clock's bytes: x3 from its write to the end
+        //   C  the clock's bytes: x4 from its write to the end
         //   O  the owner file's name, L  the temp's name,
         //   S  the new stripe lock file's name: x2 each while pending
-        //   T  the temp's bytes: x3 while pending
+        //   T  the temp's bytes: x4 while pending
+        //
+        // A point's count per class is the product of the factors above, with
+        // four, not three, for each file with pending bytes: the rows below.
         //
         // One folder, the destination exists: 19 mutations. The instance is new,
         // so its first commit flushes the names of the reserved folder, the
@@ -216,22 +280,22 @@ void registerFileSystemMoveCrashTests() {
         //    0  nothing                  1                        1       0
         //  1-3  flush .cellar, bucket, / 1 each                   3       0
         //    4  createFolder (exists)    1                        1       0
-        //    5  overwriteFile clock      C                        3       0
-        //    6  flush the chain: bucket  C                        3       0
-        //    7  lockFile owner, created  O C                      6       0
-        //    8  flush owner file         O C                      6       0
-        //    9  flush owners             C                        3       0
-        //   10  flush .cellar            C                        3       0
-        //   11  flush bucket             C                        3       0
-        //   12  writeFile temp, created  L C                      6       0
-        //   13  writeFile temp, bytes    L T C                   18       0
-        //   14  flush temp               L C                      6       0
-        //   15  rename temp to sidecar   L, rename (4) C         12       0
-        //   16  flush bucket             C                        3       0
-        //   17  rename src to dst        rename (2) C             3       3
-        //   18  flush the chain: bucket  C                        0       3
-        //   19  deleteFile src sidecar   unlink (2) C             0       6
-        //                                                        80      12
+        //    5  overwriteFile clock      C                        4       0
+        //    6  flush the chain: bucket  C                        4       0
+        //    7  lockFile owner, created  O C                      8       0
+        //    8  flush owner file         O C                      8       0
+        //    9  flush owners             C                        4       0
+        //   10  flush .cellar            C                        4       0
+        //   11  flush bucket             C                        4       0
+        //   12  writeFile temp, created  L C                      8       0
+        //   13  writeFile temp, bytes    L T C                   32       0
+        //   14  flush temp               L C                      8       0
+        //   15  rename temp to sidecar   L, rename (4) C         16       0
+        //   16  flush bucket             C                        4       0
+        //   17  rename src to dst        rename (2) C             4       4
+        //   18  flush the chain: bucket  C                        0       4
+        //   19  deleteFile src sidecar   unlink (2) C             0       8
+        //                                                       113      16
         //
         // Two folders, the destination exists: 22 mutations. The chain is b and
         // the bucket, so the flush before the rename has one more point with C;
@@ -239,58 +303,97 @@ void registerFileSystemMoveCrashTests() {
         // and a.
         //
         //   after mutation               states         source  both  dest
-        //    0..17  as 0..16 above, and one more C          80     0     0
-        //   18  rename a/src to b/dst    3 of 4, C           3     3     3
-        //   19  flush b                  unlink (2) C        0     3     3
-        //   20  flush bucket             unlink (2) C        0     3     3
-        //   21  flush a                  C                   0     0     3
-        //   22  deleteFile src sidecar   unlink (2) C        0     0     6
-        //                                                   83     9    18
+        //    0..17  as 0..16 above, and one more C         113     0     0
+        //   18  rename a/src to b/dst    3 of 4, C           4     4     4
+        //   19  flush b                  unlink (2) C        0     4     4
+        //   20  flush bucket             unlink (2) C        0     4     4
+        //   21  flush a                  C                   0     0     4
+        //   22  deleteFile src sidecar   unlink (2) C        0     0     8
+        //                                                  117    12    24
         //
         // A destination of the same size and time (the same clock) is told
         // apart by moving the body's time one step, after the clock's write: one
-        // more point with C, so 3 more source-only states.
+        // more point with C, so 4 more source-only states.
         //
         // One folder, a free key: 20 mutations. A stripe lock file is created
         // first, and nothing in the move flushes the folder of the lock files,
         // so S doubles every point after it.
-        //   source only 1 + 2 x 80 = 161; destination only 2 x 12 = 24.
+        //   source only 1 + 2 x 113 = 227; destination only 2 x 16 = 32.
         //
-        // Two folders, a free key: 23 mutations. The stripe lock file, the three
-        // flushes of the instance, then folder b is created. Its name B is x2
-        // until the chain's flush of the bucket: after b's creation, after the
-        // clock and after the flush of b itself.
-        //   source only 1 + 2 x (1 + 3 + B 2 + B C 6 + B C 6 + C 3 + owner 21
-        //   + temp 42 + flush b 3 + rename 3) = 181; both 2 x 9 = 18;
-        //   destination only 2 x 18 = 36.
+        // Two folders, a free key: 23 mutations, so 24 points, the last one
+        // the completed move. Each row names what is pending at that point and
+        // computes its states from the factors: 2 for a pending name (kept or
+        // not), 2 for a pending rename or unlink of a name, 3 for the atomic
+        // rename between the two folders (none, the link only, or both), 4 for
+        // a file's bytes that no flush has ordered (what was there, the first
+        // half, the whole, the zero-filled length), and 1 for bytes already
+        // durable. Columns: the states that give source only, both, and
+        // destination only.
+        //
+        //   point  what is pending                       states  src  both  dst
+        //     1    nothing                                  1      1    0     0
+        //     2    lock L pending (2)                       2      2    0     0
+        //     3    lock L pending (2)                       2      2    0     0
+        //     4    lock L pending (2)                       2      2    0     0
+        //     5    lock L pending (2)                       2      2    0     0
+        //     6    lock L (2), folder b pending (2)         4      4    0     0
+        //     7    L (2), b (2), clock bytes (4)           16     16    0     0
+        //     8    L (2), b (2), clock bytes (4)           16     16    0     0
+        //     9    b flushed; L (2), clock (4)              8      8    0     0
+        //    10    L (2), clock (4), owner name (2)        16     16    0     0
+        //    11    L (2), clock (4), owner name (2)        16     16    0     0
+        //    12    owner flushed; L (2), clock (4)          8      8    0     0
+        //    13    L (2), clock (4)                         8      8    0     0
+        //    14    L (2), clock (4)                         8      8    0     0
+        //    15    L (2), clock (4), temp name (2)         16     16    0     0
+        //    16    L (2), clock (4), temp name (2),
+        //          temp bytes unordered (4)                64     64    0     0
+        //    17    L (2), clock (4), temp name (2),
+        //          temp bytes durable                      16     16    0     0
+        //    18    L (2), clock (4), temp name (2),
+        //          temp rename to dst.meta.json (2)        32     32    0     0
+        //    19    L (2), clock (4)                         8      8    0     0
+        //    20    L (2), clock (4), atomic rename of
+        //          the body across b and a (3)            24      8    8     8
+        //    21    L (2), clock (4), unlink of the
+        //          source name (2)                        16      0    8     8
+        //    22    as 21                                  16      0    8     8
+        //    23    L (2), clock (4)                         8      0    0     8
+        //    24    completed: unlink of the source
+        //          sidecar (2), L (2), clock (4)          16      0    0    16
+        //
+        // Column sums: source only 253, both 24, destination only 48.
+        // Source-only rows 1 to 20 are 1+2+2+2+2+4+16+16+8+16+16+8+8+8+16+64+16
+        // +32+8+8 = 253; the rows with both are 20, 21 and 22: 8+8+8 = 24;
+        // destination only is 20 to 24: 8+8+8+8+16 = 48.
         expect(classes, switch ((
           placement,
           before == null,
           scenario.sameClock,
         )) {
           ('one folder', true, _) => {
-            'source only': 161,
-            'destination only': 24,
+            'source only': 227,
+            'destination only': 32,
           },
           ('one folder', false, false) => {
-            'source only': 80,
-            'destination only': 12,
+            'source only': 113,
+            'destination only': 16,
           },
           ('one folder', false, true) => {
-            'source only': 83,
-            'destination only': 12,
+            'source only': 117,
+            'destination only': 16,
           },
           (_, true, _) => {
-            'source only': 181,
-            'both': 18,
-            'destination only': 36,
+            'source only': 253,
+            'both': 24,
+            'destination only': 48,
           },
           (_, false, false) => {
-            'source only': 83,
-            'both': 9,
-            'destination only': 18,
+            'source only': 117,
+            'both': 12,
+            'destination only': 24,
           },
-          _ => {'source only': 86, 'both': 9, 'destination only': 18},
+          _ => {'source only': 121, 'both': 12, 'destination only': 24},
         }, reason: '$placement: ${scenario.name}');
       });
     }
@@ -316,7 +419,7 @@ void registerFileSystemMoveCrashTests() {
 
           Object? failure;
           try {
-            await backend.move(srcKey, dstKey);
+            await backend.capabilities.mover!.move(srcKey, dstKey);
           } on Object catch (error) {
             failure = error;
           }

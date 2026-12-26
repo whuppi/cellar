@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
+import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
+import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/store_access.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
@@ -19,6 +23,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_view.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_writes.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:meta/meta.dart';
 
 /// The chunk owner's engine and public decorator: it serves and drains the
@@ -54,9 +59,12 @@ import 'package:meta/meta.dart';
 /// `conditions`, a change of a key that has old records holds the key's change
 /// lock, and each open stream of an old object holds a shared pin of its key.
 /// Instances of one store (isolates, processes, tabs) then never interleave a
-/// change with a move or a removal of the same key. Without locks the layer
-/// is safe for one instance only, and a drain run says so once when it finds
-/// old objects.
+/// change with a move or a removal of the same key. The bytes and the commit of
+/// a streamed write are the one exception: they hold no lock. When the old store
+/// offers no `keyLocks`, or one of the two stores no `conditions`, the layer
+/// takes no locks and is safe for one instance only: over a current store
+/// without `conditions`, a move by a second instance can lose a streamed write.
+/// A drain run says so once when it finds old objects.
 ///
 /// A change that fails to take its lock leaves the store as it was: a
 /// `WriteError` changes nothing, and the caller may try again. A read whose
@@ -65,15 +73,24 @@ import 'package:meta/meta.dart';
 ///
 /// Retirement: never (a store any released version wrote opens in every later
 /// version).
-class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
+///
+/// Keep this layer in the stack for as long as anything of yours holds an etag
+/// from before the drain, and for as long as the old store holds an object that
+/// was not moved: without the layer nothing reads that object. While the layer
+/// is in the stack, an object the drain moved keeps the etag it had. When you
+/// take the layer out, that object shows the etag its new store gives it, with
+/// nothing written; a call with the old etag fails with
+/// `PreconditionFailedError` and changes nothing.
+final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   /// Serves and drains the old chunk records of `oldStore` into `current`.
   ChunkedBackendUpgrade({
     required StorageBackend oldStore,
     required StorageBackend current,
-    void Function(String)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
   }) : _old = oldStore {
     _current = current;
     _onNotice = onNotice;
+    offerDurablePoint(this, _UpgradePoint(_current));
     _drain.running = Future<void>.microtask(_drain.run);
   }
 
@@ -98,8 +115,6 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     pins: _pins,
     doors: _doors,
     checkNotDisposed: checkNotDisposed,
-    old: _old,
-    reader: _reader,
     holds: _holds,
   );
   late final UpgradeDrain _drain = UpgradeDrain(
@@ -127,12 +142,13 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   final StorageBackend _old;
   late final OldChunkReader _reader = openChunkedReader();
   late final StorageBackend _current;
-  late final void Function(String)? _onNotice;
+  late final void Function(StorageNotice notice)? _onNotice;
 
-  /// One door per key: every operation on a key, and the drain's move of it,
-  /// runs inside it, so a user operation and a move of the same key never
-  /// interleave within this instance. The bytes of a streamed write are the one
-  /// exception: the caller paces them, so they flow with no door held.
+  /// One door per key: every change of a key, and the drain's move of it, runs
+  /// inside it, so a user's change and a move of the same key never interleave
+  /// within this instance. A read takes no door. The bytes of a streamed write
+  /// are the one exception: the caller paces them, so they flow with no door
+  /// held.
   final KeyQueue _doors = KeyQueue();
 
   /// The pins of open streams of old objects, and the removals they owe.
@@ -153,6 +169,13 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
 
   late final _UpgradeLeftovers _leftovers = _UpgradeLeftovers(this);
 
+  /// The age stamps of the current store, or null when it keeps none.
+  late final _UpgradeStamps? _ageStamps =
+      switch (_current.capabilities.ageStamps) {
+        final stamps? => _UpgradeStamps(this, stamps),
+        null => null,
+      };
+
   /// The worse of the two stores' access: an old store that an older build
   /// holds is a hold of this layer too.
   late final StoreAccessReporter? _storeAccess = worseStoreAccess(
@@ -166,12 +189,13 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     mover: null,
     storedBytes: null,
     conditions: _current.capabilities.conditions,
+    encryption: _current.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: null,
     persistence: _current.capabilities.persistence,
     leftovers: _leftovers,
-    ageStamps: null,
+    ageStamps: _ageStamps,
     clearer: null,
     keyLocks: null,
     storeAccess: _storeAccess,
@@ -182,14 +206,50 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) => _writes.write(key, bytes, options);
+  ]) => _writes.write(key, bytes, _withoutCarriedIn(options));
 
   @override
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
-  ]) => _writes.writeStream(key, byteStream, options);
+  ]) => _writes.writeStream(key, byteStream, _withoutCarriedIn(options));
+
+  /// The options a write goes down with, without the carried name in their
+  /// metadata: a map read from a raw head and written back cannot keep an old
+  /// etag. A condition is named in the store's terms under the change lock
+  /// (see `conditionIn`), never here.
+  WriteOptions _withoutCarriedIn(WriteOptions options) {
+    final metadata = _withoutCarried(options.metadata);
+    if (metadata.length == options.metadata.length) return options;
+    return WriteOptions(
+      encrypt: options.encrypt,
+      contentType: options.contentType,
+      metadata: metadata,
+      onProgress: options.onProgress,
+      ifAbsent: options.ifAbsent,
+      ifMatch: options.ifMatch,
+      agedFrom: options.agedFrom,
+    );
+  }
+
+  /// [metadata] without the name that carries an etag.
+  Map<String, String> _withoutCarried(Map<String, String> metadata) => {
+    for (final entry in metadata.entries)
+      if (entry.key != metaCarriedEtag) entry.key: entry.value,
+  };
+
+  /// The object as a caller sees it: an etag a drain carried is its etag, and
+  /// the name that carries it is not in its metadata.
+  ObjectInfo? _seen(ObjectInfo? info) {
+    if (info == null) return null;
+    final carried = info.metadata[metaCarriedEtag];
+    if (carried == null) return info;
+    return info.copyWith(
+      metadata: _withoutCarried(info.metadata),
+      etag: carried,
+    );
+  }
 
   /// Reads [key] under its pin, so no chunk of the manifest that is read can
   /// go while the read runs. A read takes no door: a pin is what another
@@ -209,12 +269,12 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }) => _view.readRange(key, start: start, length: length);
 
   @override
-  Future<ObjectInfo?> head(String key) => _view.head(key);
+  Future<ObjectInfo?> head(String key) async => _seen(await _view.head(key));
 
   @override
   Future<bool> exists(String key) async {
     checkNotDisposed();
-    return await head(key) != null;
+    return _view.exists(key);
   }
 
   @override
@@ -230,8 +290,26 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     String? cursor,
     required int limit,
     bool withInfo = false,
-  }) =>
-      _view.listPage(prefix, cursor: cursor, limit: limit, withInfo: withInfo);
+  }) async {
+    final page = await _view.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
+    return ListPage(
+      cursor: page.cursor,
+      entries: [
+        for (final entry in page.entries)
+          ObjectEntry(
+            key: entry.key,
+            storedBytes: entry.storedBytes,
+            lastModified: entry.lastModified,
+            info: _seen(entry.info),
+          ),
+      ],
+    );
+  }
 
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) async* {
@@ -264,16 +342,61 @@ class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
   }) => _writes.replaceMetadata(
     key,
     contentType: contentType,
-    metadata: metadata,
+    metadata: _withoutCarried(metadata),
     ifMatch: ifMatch,
   );
 
   @override
   Future<void> dispose() async {
+    if (isDisposed) return;
     _drain.closing = true;
-    await _drain.running;
-    await Future.wait(_finishing.toList());
-    markDisposed();
+    // A fault of the program that ended the drain is thrown here, once, and the
+    // layer is disposed all the same.
+    try {
+      await _drain.running;
+    } finally {
+      try {
+        await Future.wait(_finishing.toList());
+      } finally {
+        markDisposed();
+      }
+    }
+  }
+
+  void _checkForStamps() => checkNotDisposed();
+}
+
+/// Stamps the objects of the current store. Their etags are the ones a caller
+/// sees: a moved object shows the etag it had in the old layout. An object that
+/// is still there has no place for a stamp and is refused as one that changed:
+/// the drain moves it, and a later pass of the age rule stamps it.
+final class _UpgradeStamps implements AgeStamper {
+  _UpgradeStamps(this._upgrade, this._stamps);
+
+  final ChunkedBackendUpgrade _upgrade;
+  final AgeStamper _stamps;
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) async {
+    _upgrade._checkForStamps();
+    final current = await _upgrade._view.currentVisible(key);
+    final condition = conditionIn(current, ifMatch);
+    if (current == null || condition == null) {
+      throw PreconditionFailedError(key, expected: ifMatch);
+    }
+    try {
+      await _stamps.stamp(key, agedFrom: agedFrom, ifMatch: condition);
+    } on PreconditionFailedError {
+      throw PreconditionFailedError(
+        key,
+        expected: ifMatch,
+        actual: _upgrade._seen(current)?.etag,
+      );
+    }
   }
 }
 
@@ -300,3 +423,16 @@ final class _UpgradeLeftovers implements LeftoverSweeper {
 @visibleForTesting
 Future<void> chunkedBackendUpgradeDrained(ChunkedBackendUpgrade upgrade) =>
     upgrade._drain.running;
+
+/// The durable point of a stack of two stores. A copy into the stack lands in
+/// its current store. As a source it is never known to be on the device of
+/// another store: a removal may change both of its own.
+final class _UpgradePoint implements DurablePoint {
+  _UpgradePoint(this._current);
+
+  final StorageBackend _current;
+
+  @override
+  Future<void> reach({required DurablePoint? source}) async =>
+      durablePointOf(_current)?.reach(source: source);
+}

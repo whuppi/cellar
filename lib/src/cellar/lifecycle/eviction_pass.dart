@@ -5,53 +5,35 @@ import 'package:cellar/src/cellar/lifecycle/believed_time.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_records.dart';
 import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_candidates.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_judge.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
+import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
+import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
+import 'package:cellar/src/cellar/lifecycle/unanswered_run.dart';
 import 'package:cellar/src/cellar/lifecycle/walk_tracker.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
-import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
+import 'package:meta/meta.dart';
 
-/// The heads read before `canEvict` was asked in one pass, by key. A delete
-/// takes its head from here when there is one, so it is made on the etag the
-/// question was asked about, and a head is taken once.
-final class _HeadsSeen {
-  final Map<String, ObjectInfo?> _heads = {};
+/// Test hook: awaited by an eviction after it has read the object's head and
+/// before it deletes on that etag. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeEvictionDelete;
 
-  /// The head read for [key], or null when none was read; a read that found
-  /// the object gone is a null head.
-  ObjectInfo? remove(String key) => _heads.remove(key);
-
-  void operator []=(String key, ObjectInfo? head) => _heads[key] = head;
-}
-
-/// What one pass enforces: a stored-bytes limit with the reason its victims
-/// carry, the size a pass that finds the bucket over the limit evicts down to
-/// (the limit when [target] is null), and an age limit.
-class EvictionRules {
-  /// The rules of one pass. [target] is where a pass over the byte limit stops.
-  EvictionRules(this.byteLimit, this.maxAge, this.byteReason, {int? target})
-    : target = target ?? byteLimit;
-
-  /// The most bytes the bucket may hold, or null.
-  final int? byteLimit;
-
-  /// The bytes a pass over the limit goes down to.
-  final int? target;
-
-  /// The oldest an object may get, or null.
-  final Duration? maxAge;
-
-  /// The reason told for an object that goes for its bytes.
-  final EvictionReason byteReason;
-}
+/// What an eviction of one object did: a delete it made, an object already
+/// gone, or an object kept (changed since it was judged, or refused).
+enum _Outcome { deleted, gone, kept }
 
 /// One pass over a bucket: counts it, stamps ages, and evicts what the rules
 /// say.
 final class EvictionPass {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by the runner, after the parts it works with.
   EvictionPass({
     required this._records,
     required this._time,
@@ -61,7 +43,7 @@ final class EvictionPass {
     required this._stopped,
     required this.maxCandidates,
     required this.maxTouched,
-    required this.onEvictionError,
+    required this.onLifecycleError,
     required this.onEvicted,
   });
   final BucketRecords _records;
@@ -78,11 +60,12 @@ final class EvictionPass {
   final int maxTouched;
 
   /// Hears what a pass or a save could not do.
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
+
+  late final EvictionJudge _judge = EvictionJudge(onLifecycleError);
 
   /// Hears each eviction.
-  final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
-  onEvicted;
+  final void Function(Eviction eviction)? onEvicted;
 
   /// The most entries any pass of this run held as candidates at once.
   int largest = 0;
@@ -127,27 +110,30 @@ final class EvictionPass {
   /// the age stamp, never from `lastModified` while there is a trusted source.
   /// With a trusted source (`trustedNow`), the pass ages against the time
   /// `deletionNow` believes and never against the device's clock: an object
-  /// with no stamp, or a stamp later than that time, is stamped with it and
-  /// kept in that pass; a pass with no answer leaves such an object alone; an
-  /// answer is saved in the record as witnessed. Without a trusted source a
-  /// pass ages against the observation stamp: the time an earlier observation
+  /// with no stamp, or a stamp later than that time, is kept, and is stamped
+  /// with it when it is an answer the pass heard itself; a pass that heard none
+  /// believes a time from before, which is no date for an object written since,
+  /// so it stamps nothing; a pass with no time to believe leaves every object
+  /// alone; an answer is saved in the record as witnessed, and the device's
+  /// clock is read only for the size order's ceiling. Without a trusted source
+  /// a pass ages against the observation stamp: the time an earlier observation
   /// saved, never a reading seen for the first time, and with no stamp ages
   /// nothing; a stamp, or an unstamped object's store date, later than both
   /// the device's clock and the believed time is reset to the later of those
   /// two and kept in that pass; an object with no stamp ages by its store
-  /// date. A stamp written at a pass is bounded per pass
-  /// ([_ageStampsPerPass]). The device's clock is read only for the size
-  /// order's ceiling.
+  /// date. The stamps a pass writes are bounded per pass
+  /// ([_ageStampsPerPass]).
   ///
   /// The pass is an observation when it is the first pass of this run, or a
   /// timer pass after a measured `runInterval` in this process (see
-  /// `_observes`). An observation moves the stamp to the clock and saves it at
-  /// once. So an object past `maxAge` is aged by the second run after it is
-  /// old, and a clock set forward is believed only when a second observation
-  /// of it saved it, never by one reading. A pass that fails by its own error
-  /// still saves a stamp it moved. Without a trusted source the pass saves the
-  /// highest time it has believed in the record (`believed`), which a write
-  /// stamps its age from when that is later than the device's clock.
+  /// [BelievedTime.observes]). An observation moves the stamp to the clock and
+  /// saves it at once. So an object past `maxAge` is aged by the second run
+  /// after it is old, and a clock set forward is believed only when a second
+  /// observation of it saved it, never by one reading. A pass that
+  /// fails by its own error still saves a stamp it moved. Without a
+  /// trusted source the pass saves the highest time it has believed in the
+  /// record (`believed`), which a write stamps its age from when that is later
+  /// than the device's clock.
   Future<int> run(
     BucketLedger bucket,
     EvictionRules rules, {
@@ -174,7 +160,8 @@ final class EvictionPass {
           bucket,
           rules,
           writesOnly: writesOnly,
-          ageNow: believed,
+          ageNow: believed.time,
+          heard: believed.heard,
           now: deviceNow,
           trusted: true,
         );
@@ -194,11 +181,12 @@ final class EvictionPass {
       stop: _stopped.future,
       onAnswer: (_) {},
     );
-    final now = (answer is Future<DateTime?> ? await answer : answer)!.toUtc();
+    final now = (answer is Future<BelievedNow> ? await answer : answer).time!
+        .toUtc();
     var moved = false;
     // The highest time any pass has used as deletionNow without a trusted
     // source, kept in the bucket's record: a write stamps its age from it
-    // when it is later than the device's clock (B-1, B-2).
+    // when it is later than the device's clock.
     final believed = bucket.believed;
     if (believed == null || now.isAfter(believed)) {
       bucket.believed = now;
@@ -235,6 +223,7 @@ final class EvictionPass {
         rules,
         writesOnly: writesOnly,
         ageNow: bucket.ageStamp,
+        heard: true,
         now: now,
         trusted: false,
       );
@@ -246,15 +235,20 @@ final class EvictionPass {
 
   /// The most age stamps one pass writes. A store written before the stamp
   /// has one stamp per object to write at its first trusted pass; the rest
-  /// wait for later passes, which costs only lateness: an object with no
-  /// stamp is never aged.
+  /// wait for later passes, which costs only lateness: with a trusted source an
+  /// object with no stamp is never aged.
   static const int _ageStampsPerPass = 256;
+
+  /// The later of [time] and [stamp], which is [time] when [stamp] is null.
+  static DateTime _later(DateTime time, DateTime? stamp) =>
+      stamp != null && stamp.isAfter(time) ? stamp : time;
 
   Future<int> _passBody(
     BucketLedger bucket,
     EvictionRules rules, {
     required bool writesOnly,
     required DateTime? ageNow,
+    required bool heard,
     required DateTime now,
     required bool trusted,
   }) async {
@@ -267,14 +261,22 @@ final class EvictionPass {
         return estimate;
       }
     }
-    final failed = <String>{};
-    final heads = _HeadsSeen();
+    // The keys this pass does not try: those the stopped passes before it
+    // failed on, and each it fails on itself. A pass with no rule is a count,
+    // and leaves them for the next one.
+    final failed = rules.maxAge == null && rules.byteLimit == null
+        ? <String>{}
+        : bucket.takeStuck();
+    final refusals = RefusalRun();
+    final questions = UnansweredRun();
+    final heads = HeadsSeen();
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null || ageNow == null
         ? null
         : ageNow.subtract(maxAge);
-    // Stamps written at a pass are bounded per pass: an object with no stamp
-    // is never aged, so the ones left for a later pass only wait.
+    // Stamps written at a pass are bounded per pass: an object that needs one
+    // is not aged before it has it, so the ones left for a later pass only
+    // wait.
     var stampsLeft = maxAge == null ? 0 : _ageStampsPerPass;
     final limit = rules.byteLimit;
     final target = rules.target;
@@ -298,6 +300,11 @@ final class EvictionPass {
     int current() =>
         bucket.known ?? (reports ? bucket.estimate : null) ?? estimate;
 
+    int stop() {
+      bucket.keepStuck(failed);
+      return current();
+    }
+
     while (true) {
       if (_stopped.isCompleted) return current();
       // What the pass must still free to reach its target, when the size is
@@ -312,8 +319,10 @@ final class EvictionPass {
           : EvictionCandidates(
               maxCandidates,
               need: need,
-              ceiling: now,
-              stampCeiling: trusted ? (ageNow ?? now) : null,
+              ceiling: _later(now, bucket.lastStamp),
+              stampCeiling: trusted
+                  ? _later(ageNow ?? now, bucket.lastStamp)
+                  : null,
             );
       final failedBefore = failed.length;
       final marks = ignoreMarks ? null : bucket.marks;
@@ -323,7 +332,7 @@ final class EvictionPass {
       // What other instances have committed so far, and every commit of
       // theirs that was counted is visible to the pages below.
       final writers = bucket.writers;
-      final markBefore = writers == null ? null : await writers.mark();
+      final tokenBefore = writers == null ? null : await writers.commitToken();
       await writers?.settle();
       if (_stopped.isCompleted) return current();
       // A commit whose notice came before the walk may show its change to a
@@ -332,13 +341,20 @@ final class EvictionPass {
       bucket.walk = walk;
       try {
         bucket.step = 'listing the walk';
-        // With information, so the walk carries each object's age stamp: the
-        // age rule counts from it and size order ranks by it where it exists.
-        await for (final entry in bucket.scope.walk('', withInfo: true)) {
+        // The store's own entries, with each object's age stamp. A callback
+        // hears of an object what a head says, never what the walk listed.
+        await for (final entry in bucket.scope.walkStored('')) {
           if (_stopped.isCompleted) return current();
           walk.met(entry);
           seen++;
           if (failed.contains(entry.key)) continue;
+          // Without its information the size and the time of the entry may be
+          // unknown, and no rule judges an unknown: the object is read again,
+          // and one that cannot be read is kept.
+          if (entry.info == null &&
+              !await _judge.canRead(bucket, entry, failed)) {
+            continue;
+          }
           var judged = entry;
           var aged = false;
           if (maxAge != null) {
@@ -349,9 +365,11 @@ final class EvictionPass {
               if (trustedNow != null) {
                 if (info != null &&
                     (stamp == null || stamp.isAfter(trustedNow))) {
-                  // A-2 and C-1: no stamp, or a stamp later than the trusted
-                  // time, is stamped with that time and kept in this pass.
-                  if (stampsLeft > 0 && info.etag != null) {
+                  // An object with no stamp, or with one later than the trusted
+                  // time, is kept in this pass, and stamped with that time when
+                  // this pass heard it. A time from before may be earlier than
+                  // the write, and would age the object too soon.
+                  if (heard && stampsLeft > 0 && info.etag != null) {
                     stampsLeft--;
                     final stamped = await _stamp(bucket, entry, trustedNow);
                     if (stamped != null) judged = stamped;
@@ -362,13 +380,14 @@ final class EvictionPass {
                   aged = true;
                 }
               }
-              // A-3: no answer leaves every object alone; A-4: the store's
-              // lastModified is never read for age.
+              // A pass that heard no answer leaves every object alone, and with
+              // a source the store's lastModified is never read for age.
             } else {
-              // Without a source: C-2 resets a stamp, or a store date with no
-              // stamp, later than both the device's clock and the believed
-              // time; B-3 ages an object with no stamp by its store date.
-              final floor = bucket.believed!;
+              // Without a source an object with no stamp ages by its store
+              // date, and a stamp or such a date that is later than both the
+              // device's clock and the believed time is reset to the later of
+              // the two.
+              final floor = _later(bucket.believed!, bucket.lastStamp);
               final seenAt = stamp ?? entry.lastModified;
               if (seenAt.isAfter(floor)) {
                 if (stampsLeft > 0 && info != null && info.etag != null) {
@@ -382,16 +401,19 @@ final class EvictionPass {
             }
           }
           if (aged) {
-            if (!await _mayEvict(
+            if (!await _judge.mayEvict(
               bucket,
               judged,
               heads,
+              failed,
+              questions,
+              reason: EvictionReason.maxAge,
               cutoff: cutoff,
               trusted: trusted,
             )) {
               continue;
             }
-            if (await _evict(
+            final outcome = await _evict(
               bucket,
               judged,
               EvictionReason.maxAge,
@@ -400,7 +422,13 @@ final class EvictionPass {
               cutoff: cutoff,
               trusted: trusted,
               walk: reports ? walk : null,
-            )) {
+            );
+            refusals.record(
+              cleared: outcome != _Outcome.kept,
+              failed: failed.contains(judged.key),
+            );
+            if (refusals.stopped) return stop();
+            if (outcome != _Outcome.kept) {
               // With reports the delete's own report takes it off the sum.
               if (!reports) walk.sum -= judged.storedBytes;
               removed = true;
@@ -410,23 +438,31 @@ final class EvictionPass {
               // Read lately: not offered, and `canEvict` is not asked.
               skipped = true;
             } else if (candidates.wouldTake(judged) &&
-                await _mayEvict(bucket, judged, heads, trusted: trusted)) {
+                await _judge.mayEvict(
+                  bucket,
+                  judged,
+                  heads,
+                  failed,
+                  questions,
+                  reason: rules.byteReason,
+                  trusted: trusted,
+                )) {
               candidates.add(judged);
             }
           }
         }
         // Reports that arrive during this await still reach the walk.
-        final markAfter = writers == null ? null : await writers.mark();
+        final tokenAfter = writers == null ? null : await writers.commitToken();
         // No await from here to the end of the block: no report can arrive
         // between.
         estimate = walk.total;
         walked = true;
         began ??= estimate;
         if (reports) {
-          final alone = markBefore == markAfter;
+          final alone = tokenBefore == tokenAfter;
           if (walk.isExact && alone) {
             bucket.known = estimate;
-            bucket.mark = markBefore;
+            bucket.commitToken = tokenBefore;
           } else if (!alone) {
             // An instance that is not this one wrote beside the walk.
             bucket.known = null;
@@ -451,7 +487,7 @@ final class EvictionPass {
       while (current() > target && candidates!.isNotEmpty) {
         if (_stopped.isCompleted) return current();
         final victim = candidates.takeOldest();
-        if (await _evict(
+        final outcome = await _evict(
           bucket,
           victim,
           rules.byteReason,
@@ -459,7 +495,13 @@ final class EvictionPass {
           heads: heads,
           cutoff: null,
           trusted: trusted,
-        )) {
+        );
+        refusals.record(
+          cleared: outcome != _Outcome.kept,
+          failed: failed.contains(victim.key),
+        );
+        if (refusals.stopped) return stop();
+        if (outcome != _Outcome.kept) {
           estimate -= victim.storedBytes;
           removed = true;
           _evictedForSize(
@@ -524,59 +566,6 @@ final class EvictionPass {
     _records.changed(bucket);
   }
 
-  /// Asks `canEvict` about [entry]. When it is asked, the object's head is read
-  /// first and kept in [heads]: the eviction deletes on the etag that head
-  /// carries, so an object rewritten after the question is never evicted. With
-  /// no `canEvict` nothing is read here; the eviction reads the head itself.
-  Future<bool> _mayEvict(
-    BucketLedger bucket,
-    ObjectEntry entry,
-    _HeadsSeen heads, {
-    DateTime? cutoff,
-    required bool trusted,
-  }) async {
-    final canEvict = bucket.lifecycle?.canEvict;
-    if (canEvict == null) return true;
-    bucket.step = 'asking canEvict about ${entry.key}';
-    final head = await _headNow(bucket, entry);
-    heads[entry.key] = head;
-    if (head == null || head.etag == null) return true;
-    if (!_stillMeets(entry, head, cutoff, trusted: trusted)) return false;
-    return await canEvict(_entryOf(head));
-  }
-
-  /// The object now, as one head answers it; null when it is gone.
-  Future<ObjectInfo?> _headNow(BucketLedger bucket, ObjectEntry entry) =>
-      bucket.scope.head(entry.key);
-
-  /// The listing entry of the version [head] describes: every field is that
-  /// version's, so `canEvict` judges the object the delete will name.
-  ObjectEntry _entryOf(ObjectInfo head) => ObjectEntry(
-    key: head.key,
-    storedBytes: head.storedBytes,
-    lastModified: head.lastModified,
-    info: head,
-  );
-
-  /// Whether [head], the object now, still meets the rule [entry] was picked
-  /// by. The rule judged the time the walk listed: a time that moved is a fact
-  /// the rule never saw, so the object is not the one that was picked. An equal
-  /// time is the same candidate, and the rule's answer stands. An age rule
-  /// also needs the object still older than [cutoff]: by its age stamp when
-  /// there is a trusted source, and by its stamp or its store date otherwise.
-  bool _stillMeets(
-    ObjectEntry entry,
-    ObjectInfo head,
-    DateTime? cutoff, {
-    required bool trusted,
-  }) {
-    if (head.lastModified != entry.lastModified) return false;
-    if (cutoff == null) return true;
-    final stamp = head.agedFrom;
-    if (trusted) return stamp != null && stamp.isBefore(cutoff);
-    return (stamp ?? head.lastModified).isBefore(cutoff);
-  }
-
   /// Writes [agedFrom] on [entry]'s object at a pass, conditional on the etag
   /// the walk read. Answers the entry with its new stamp, or null when the
   /// backend keeps no stamps, the object's information cannot be read, or
@@ -589,7 +578,7 @@ final class EvictionPass {
   ) async {
     final info = entry.info;
     final etag = info?.etag;
-    final stamper = bucket.scope.ageStamps;
+    final stamper = bucket.scope.backend.capabilities.ageStamps;
     if (info == null || etag == null || stamper == null) return null;
     try {
       await stamper.stamp(
@@ -599,8 +588,17 @@ final class EvictionPass {
       );
     } on PreconditionFailedError {
       return null;
-    } catch (error) {
-      onEvictionError?.call(bucket.name, entry.key, error);
+    } catch (error, stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            key: entry.key,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
       return null;
     }
     return ObjectEntry(
@@ -611,14 +609,16 @@ final class EvictionPass {
     );
   }
 
-  /// Deletes [entry] unless it changed since the walk saw it. True when the
-  /// object is no longer in the bucket (deleted here, or gone already).
-  Future<bool> _evict(
+  /// Deletes [entry] unless it changed since the walk saw it. Answers what
+  /// happened: `deleted` when this pass deleted it, `gone` when it was no
+  /// longer in the bucket, and `kept` otherwise. An `IncompatibleStoreError`
+  /// ends the pass, for the caller to report.
+  Future<_Outcome> _evict(
     BucketLedger bucket,
     ObjectEntry entry,
     EvictionReason reason,
     Set<String> failed, {
-    required _HeadsSeen heads,
+    required HeadsSeen heads,
     required DateTime? cutoff,
     required bool trusted,
     WalkTracker? walk,
@@ -626,37 +626,44 @@ final class EvictionPass {
     // Inside a walk the reports of this head and delete are the walk's own:
     // they settle the entry the walk already counted.
     walk?.holdOwn(entry);
+    final ObjectEntry deleted;
     try {
       bucket.step = 'evicting ${entry.key}';
-      if (_stopped.isCompleted) return false;
+      if (_stopped.isCompleted) return _Outcome.kept;
       // The head `canEvict` saw, or the head read now. A missing object is no
       // longer in the bucket.
-      final current = heads.remove(entry.key) ?? await _headNow(bucket, entry);
-      if (current == null) return true;
-      final etag = current.etag;
-      if (etag == null) return true;
-      if (!_stillMeets(entry, current, cutoff, trusted: trusted)) return false;
-      if (_stopped.isCompleted) return false;
-      // The delete is made only on that head's etag, so a write since the head
-      // is refused by the condition: that is "changed".
-      try {
-        await bucket.scope.delete(entry.key, ifMatch: etag);
-      } on PreconditionFailedError {
-        return false;
+      final current =
+          heads.remove(entry.key) ?? await _judge.headNow(bucket, entry);
+      if (current == null) return _Outcome.gone;
+      if (!_judge.stillMeets(entry, current, cutoff, trusted: trusted)) {
+        return _Outcome.kept;
       }
-    } catch (e) {
-      failed.add(entry.key);
-      onEvictionError?.call(bucket.name, entry.key, e);
-      return false;
+      if (_stopped.isCompleted) return _Outcome.kept;
+      deleted = _judge.entryOf(current);
+      await debugBeforeEvictionDelete?.call(entry.key);
+      // The delete is made on that head's etag, so a write since the head is
+      // refused by the condition: that is "changed". A backend without
+      // conditions has no etag and takes the delete unconditionally.
+      try {
+        await bucket.scope.delete(entry.key, ifMatch: current.etag);
+      } on PreconditionFailedError {
+        return _Outcome.kept;
+      }
+    } on IncompatibleStoreError catch (error, stack) {
+      Error.throwWithStackTrace(error, stack);
+    } catch (error, stack) {
+      _judge.keepFailed(bucket, entry, error, stack, failed);
+      return _Outcome.kept;
     } finally {
       walk?.releaseOwn();
     }
-    onEvicted?.call(bucket.name, entry, reason);
-    try {
-      bucket.lifecycle?.onEvicted?.call(bucket.name, entry, reason);
-    } catch (e) {
-      onEvictionError?.call(bucket.name, entry.key, e);
-    }
-    return true;
+    final eviction = Eviction(
+      bucket: bucket.name,
+      entry: deleted,
+      reason: reason,
+    );
+    tell(() => onEvicted?.call(eviction));
+    tell(() => bucket.lifecycle?.onEvicted?.call(eviction));
+    return _Outcome.deleted;
   }
 }

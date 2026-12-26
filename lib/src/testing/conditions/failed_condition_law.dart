@@ -9,7 +9,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// A failed condition changes no file of the store and names the caller's key.
 void failedConditionLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
-  StorageBackend stack() => built().stack;
+  StorageBackend stack() => built().backend;
   Future<List<String>> files() async => await built().files?.call() ?? [];
   s.group('a failed condition', () {
     s.check('leaves the files of the store as they were', () async {

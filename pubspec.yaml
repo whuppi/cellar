@@ -33,9 +33,13 @@ environment:
 # package:cellar_flutter, which resolves storage roots via path_provider
 # and re-exports this package.
 dependencies:
-  # CFURLSetResourcePropertyForKey for iOS backup exclusion — the
-  # FileSystemOs seam's FFI calls (macOS uses tmutil; everything else is
-  # pure Dart)
+  # HMAC-SHA-256 for the seal format's keys and commitment; cellar ships no
+  # cipher
+  crypto: ^3.0.0
+
+  # The FileSystemOs seam's FFI calls: the backup exclusion on iOS and macOS,
+  # file locks, hard links and flushes, and the Windows calls. Everything else
+  # is pure Dart.
   ffi: ^2.1.0
 
   # Annotations (@immutable, @visibleForTesting)
@@ -48,6 +52,9 @@ dev_dependencies:
   # Test program — VM suites and the Chrome web suite both execute
   # under `dart test`
   test: ^1.33.0
+
+  # A pure-Dart AEAD, for tests only
+  cryptography: ^2.9.0
 
   # Controls Dart timers for tests whose subject is cellar's own arithmetic
   fake_async: 1.3.3

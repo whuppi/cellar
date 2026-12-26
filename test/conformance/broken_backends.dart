@@ -24,6 +24,13 @@ enum Fault {
   /// A ranged read longer than the object throws instead of clamping.
   rangeNoClamp,
 
+  /// A range that starts at or past the end answers the object's last bytes
+  /// instead of none.
+  rangePastEndAnswers,
+
+  /// The capabilities value is a new object on every read.
+  capabilitiesRebuilt,
+
   /// A read of a missing key returns no bytes instead of throwing.
   missingReadsEmpty,
 
@@ -106,6 +113,10 @@ enum Fault {
   /// A move leaves the source in place.
   moveKeepsSource,
 
+  /// A move removes the source's name last, so a move onto the object's own
+  /// key removes the object.
+  moveOntoItselfRemoves,
+
   /// A move writes the destination again, so its time moves.
   moveLosesTime,
 
@@ -124,6 +135,13 @@ enum Fault {
   /// A handle to a missing key is handed out instead of an error.
   missingKeyHandle,
 
+  /// A streamed write binds its transformer to the stream's own type, so a
+  /// stream of a narrower type fails.
+  narrowStreamRefused,
+
+  /// [narrowStreamRefused], in the maker of handles.
+  narrowHandleRefused,
+
   /// A delete never completes: the backend never answers it.
   hangsForever,
 
@@ -132,6 +150,33 @@ enum Fault {
 
   /// A read after dispose still answers.
   disposeReadsLive,
+
+  /// A walk after dispose still answers.
+  disposeWalksLive,
+
+  /// A listing over a damaged object fails.
+  damagedEndsListing,
+
+  /// A delete of a damaged object fails.
+  damagedKeptByDelete,
+
+  /// A prefix delete passes a damaged object by.
+  damagedKeptByPrefixDelete,
+
+  /// A write over a damaged object fails.
+  damagedRefusesWrite,
+
+  /// A conditional call over a damaged object goes on as if nothing were there.
+  damagedReadsAsAbsent,
+
+  /// A copy or a move onto a damaged object fails.
+  damagedRefusesTransfer,
+
+  /// A copy or a move of a damaged object leaves an empty destination.
+  damagedCopiedAsEmpty,
+
+  /// A write that asks for encryption is stored plain, with no error.
+  encryptionAskedStoredPlain,
 
   /// A write ignores `ifAbsent`.
   ignoresIfAbsent,
@@ -211,6 +256,10 @@ enum Fault {
 
   /// A write over an object keeps the old object's tail when it is longer.
   overwriteTears,
+
+  /// A write over an object stores its bytes with the content type of the
+  /// object it replaces.
+  overwriteKeepsContentType,
 
   /// A write whose condition fails still stores its bytes, then throws.
   failedConditionStillWrites,
@@ -321,6 +370,29 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   }
 
   final InMemoryBackend _memory;
+
+  /// The key [damageObject] damaged last, while its object stands so.
+  String? _damagedKey;
+
+  /// Damages the object at [key], for the kit's `damageObject`.
+  void damageObject(String key) {
+    _memory.damageObject(key);
+    _damagedKey = key;
+  }
+
+  Future<bool> _isDamaged(String key) async {
+    if (key != _damagedKey) return false;
+    try {
+      await _memory.head(key);
+      return false;
+    } on CorruptedObjectError {
+      return true;
+    }
+  }
+
+  Future<void> _refuseDamaged(String key) async {
+    if (await _isDamaged(key)) throw CorruptedObjectError(key, cause: 'broken');
+  }
 
   /// The promise this backend breaks.
   final Fault fault;
@@ -453,8 +525,13 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
 
   // ── the StorageBackend contract ─────────────────────────────────────
 
+  late final BackendCapabilities _offered = _capabilitiesOf();
+
   @override
-  BackendCapabilities get capabilities {
+  BackendCapabilities get capabilities =>
+      fault == Fault.capabilitiesRebuilt ? _capabilitiesOf() : _offered;
+
+  BackendCapabilities _capabilitiesOf() {
     final real = _memory.capabilities;
     final mover = real.mover;
     return BackendCapabilities(
@@ -462,11 +539,14 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
       mover: mover == null ? null : _FaultMover(this, mover),
       storedBytes: null,
       conditions: real.conditions,
+      encryption: real.encryption,
       otherWriters: null,
       verifier: null,
-      materializer: fault == Fault.missingKeyHandle
-          ? _FaultMaterializer()
-          : null,
+      materializer: switch (fault) {
+        Fault.missingKeyHandle => _FaultMaterializer(),
+        Fault.narrowHandleRefused => _NarrowMaterializer(_memory),
+        _ => null,
+      },
       persistence: null,
       leftovers: null,
       ageStamps: null,
@@ -577,6 +657,21 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
             ? Uint8List.fromList([...bytes, ...old.sublist(bytes.length)])
             : bytes;
         await _memory.write(key, torn, options);
+      case Fault.damagedRefusesWrite:
+        await _refuseDamaged(key);
+        await _memory.write(key, bytes, options);
+      case Fault.damagedReadsAsAbsent:
+        if (await _isDamaged(key)) await _memory.delete(key);
+        await _memory.write(key, bytes, options);
+      case Fault.encryptionAskedStoredPlain:
+        await _memory.write(key, bytes, options.copyWith(encrypt: false));
+      case Fault.overwriteKeepsContentType:
+        final replaced = await _memory.head(key);
+        await _memory.write(
+          key,
+          bytes,
+          options.copyWith(contentType: replaced?.contentType),
+        );
       case Fault.keyRuleOff:
         if (await _conflicting(key)) {
           _memory.plant(key, bytes);
@@ -712,7 +807,10 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     _latestStarted = seq;
     _fillsOpen++;
     try {
-      await for (final chunk in byteStream) {
+      final source = fault == Fault.narrowStreamRefused
+          ? _transformed(byteStream)
+          : byteStream;
+      await for (final chunk in source) {
         got.add(chunk);
       }
     } on Object catch (error, stack) {
@@ -863,6 +961,12 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
   }
 
   @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
+      fault == Fault.disposeWalksLive
+      ? _memory.walk(prefix, withInfo: withInfo)
+      : super.walk(prefix, withInfo: withInfo);
+
+  @override
   Future<Uint8List> read(String key) async {
     if (fault != Fault.disposeReadsLive) checkNotDisposed();
     key = _stored(key);
@@ -891,6 +995,13 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     checkNotDisposed();
     key = _stored(key);
     switch (fault) {
+      case Fault.rangePastEndAnswers:
+        final whole = await _memory.read(key);
+        if (start < whole.length) {
+          return _memory.readRange(key, start: start, length: length);
+        }
+        final tail = whole.length > length ? whole.length - length : 0;
+        return Uint8List.fromList(whole.sublist(tail));
       case Fault.missingReadsEmpty:
         if (!await _memory.exists(key)) return Uint8List(0);
         return _memory.readRange(key, start: start, length: length);
@@ -1036,6 +1147,9 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
         await _memory.delete(key);
       case Fault.refusedAcceptsConditions:
         await _memory.delete(key);
+      case Fault.damagedKeptByDelete:
+        await _refuseDamaged(key);
+        await _memory.delete(key, ifMatch: ifMatch);
       case Fault.deleteKeepsGhost:
         if (await _memory.exists(key)) _ghosts.add(key);
         await _memory.delete(key);
@@ -1069,6 +1183,12 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
           for (final key in await _allKeys()) {
             if (key.startsWith(stem)) await _memory.delete(key);
           }
+        case Fault.damagedKeptByPrefixDelete:
+          for (final key in await _allKeys()) {
+            if (key.startsWith(prefix) && !await _isDamaged(key)) {
+              await _memory.delete(key);
+            }
+          }
         default:
           await _memory.deletePrefix(prefix);
       }
@@ -1083,6 +1203,14 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     sourceKey = _stored(sourceKey);
     destKey = _stored(destKey);
     switch (fault) {
+      case Fault.damagedRefusesTransfer:
+        await _refuseDamaged(destKey);
+        await _memory.copy(sourceKey, destKey);
+      case Fault.damagedCopiedAsEmpty:
+        if (await _isDamaged(sourceKey)) {
+          await _memory.write(destKey, Uint8List(0));
+        }
+        await _memory.copy(sourceKey, destKey);
       case Fault.conflictNamesKey:
         try {
           await _memory.copy(sourceKey, destKey);
@@ -1253,6 +1381,8 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     checkNotDisposed();
     prefix = _stored(prefix);
     switch (fault) {
+      case Fault.damagedEndsListing:
+        if (_damagedKey case final damaged?) await _refuseDamaged(damaged);
       case Fault.listLimitZero:
         if (limit < 1) return const ListPage(entries: [], cursor: null);
         return _memory.listPage(
@@ -1561,6 +1691,9 @@ final class _FaultMover implements ObjectMover {
             metadata: before?.metadata ?? const {},
           ),
         );
+      case Fault.moveOntoItselfRemoves:
+        await _real.move(sourceKey, destKey);
+        if (sourceKey == destKey) await _memory.delete(sourceKey);
       case Fault.moveLosesTime:
         await _real.move(sourceKey, destKey);
         final info = (await _memory.head(destKey))!;
@@ -1640,7 +1773,7 @@ final class _FaultVolumes implements VolumeHost {
   }
 
   @override
-  Future<int> size(String key) async => (await _memory.head(key))!.size;
+  Future<int?> size(String key) async => (await _memory.head(key))?.size;
 
   @override
   Future<void> delete(String key) => _memory.delete(key);
@@ -1652,6 +1785,45 @@ final class _FaultVolumes implements VolumeHost {
   @override
   Future<void> moveTo(String key, VolumeHost dest, String destKey) =>
       throw UnsupportedError('the volume check makes no move');
+}
+
+/// [source] through a transformer of its parameter's type, which Dart checks
+/// against the type the stream has: a `Stream<Uint8List>` is a [TypeError].
+Stream<List<int>> _transformed(Stream<List<int>> source) =>
+    source.transform(StreamTransformer<List<int>, List<int>>.fromHandlers());
+
+/// The handle maker a [BrokenBackend] offers under `narrowHandleRefused`: whole
+/// but for the type of the stream it takes.
+final class _NarrowMaterializer implements ObjectMaterializer {
+  _NarrowMaterializer(this._memory);
+
+  final InMemoryBackend _memory;
+
+  MaterializedObject _handle(String key) => MaterializedUri(
+    uri: Uri.parse('blob:$key'),
+    key: key,
+    isSnapshot: true,
+    dispose: () async {},
+  );
+
+  @override
+  Future<MaterializedObject> materialize(
+    String key, {
+    bool decrypt = true,
+    bool privateCopy = false,
+  }) async {
+    if (!await _memory.exists(key)) throw ObjectNotFoundError(key);
+    return _handle(key);
+  }
+
+  @override
+  Future<MaterializedObject> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) async {
+    await _transformed(stream).drain<void>();
+    return _handle(key);
+  }
 }
 
 /// The handle maker a [BrokenBackend] offers under `missingKeyHandle`: it

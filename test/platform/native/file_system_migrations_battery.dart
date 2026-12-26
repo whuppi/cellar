@@ -1,7 +1,7 @@
 /// The filesystem store's ladder over the volatile disk: the format mark file
 /// (absent reads as version 1; the first write writes version 2; a present
-/// mark that cannot be read throws), the backup-exclusion takeover once per
-/// folder, and a store that already carries the current mark runs no rung.
+/// mark that cannot be read throws), and a store that already carries the
+/// current mark runs no rung.
 library;
 
 import 'dart:convert';
@@ -10,14 +10,22 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
+import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show mayChangeForTesting;
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart'
     show
-        CorruptedMetadataError,
+        CorruptedRecordError,
         IncompatibleStoreError,
         ObjectNotFoundError,
         WriteError;
+import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:test/test.dart';
 
+import '../../harness/test_encryption.dart';
+import '../../harness/fake_encryptor.dart';
 import '../../harness/volatile_file_system.dart';
 
 const String _mark = '/store/.cellar/$formatMarkName';
@@ -32,10 +40,13 @@ Future<Map<String, Object?>> _markOf(
     .cast<String, Object?>();
 
 final class _RefusesFormatDisk extends VolatileFileSystem {
+  bool refuse = true;
+
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
-    if (path.endsWith('/$formatMarkName') ||
-        formatMarkTempName.hasMatch(path.split('/').last)) {
+    if (refuse &&
+        (path.endsWith('/$formatMarkName') ||
+            formatMarkTempName.hasMatch(path.split('/').last))) {
       throw FileSystemException('no room for the mark', path);
     }
     return super.writeFile(path, bytes);
@@ -81,6 +92,105 @@ void registerFileSystemMigrationsTests() {
       }
     });
 
+    test('the names rung writes no mark when a flush of its own fails, and the '
+        'names are at their new spelling', () async {
+      Future<VolatileFileSystem> capitalStore() async {
+        final disk = VolatileFileSystem(now: () => DateTime.utc(2026));
+        await disk.createFolder('/store');
+        await disk.writeFile(
+          '/store/aA',
+          Uint8List.fromList(utf8.encode('upper')),
+        );
+        await disk.writeFile(
+          '/store/aA.meta.json',
+          Uint8List.fromList(
+            utf8.encode(
+              jsonEncode({
+                'contentType': 'text/plain',
+                'metadata': {'a': '1'},
+              }),
+            ),
+          ),
+        );
+        return disk;
+      }
+
+      // The rung's own flushes, counted on a disk that never fails.
+      final probe = await capitalStore();
+      final rung = FileSystemNamesRung(
+        os: SpecCheckedFileSystemOs(probe, base: '/store'),
+        folder: '/store',
+        durability: Durability.relaxed,
+      );
+      final beforeRung = probe.flushCount;
+      await rung.renameAll(
+        mayChangeForTesting(SpecCheckedFileSystemOs(probe, base: '/store')),
+      );
+      final n = probe.flushCount - beforeRung;
+      expect(n, greaterThan(0), reason: 'the rung made no flush');
+
+      // The last flush of the rung fails: the open must not write the mark.
+      final disk = await capitalStore();
+      final notices = <String>[];
+      disk.throwAtFlush(
+        n,
+        FileSystemException('injected flush failure', '/store'),
+      );
+      final backend = fileSystemBackendWithSeams(
+        '/store',
+        os: disk,
+        onNotice: (notice) => notices.add(notice.message),
+      );
+      fileSystemSchemaRungLog.clear();
+      await backend.head('aA');
+      expect(
+        await backend.read('aA'),
+        Uint8List.fromList(utf8.encode('upper')),
+        reason: 'the object does not read back',
+      );
+      expect(
+        await disk.fileExists('/store/.cellar/format'),
+        isFalse,
+        reason: 'the mark was written after the rung\'s last flush failed',
+      );
+      expect(fileSystemSchemaRungLog, ['to:2'], reason: 'the rung did not run');
+      expect(
+        notices.where((notice) => notice.contains('stay under')),
+        isEmpty,
+        reason: 'a notice says names were kept',
+      );
+
+      // A failure at any earlier flush of the rung writes no mark either.
+      for (var k = 1; k < n; k++) {
+        final earlier = await capitalStore();
+        earlier.throwAtFlush(
+          k,
+          FileSystemException('injected flush failure', '/store'),
+        );
+        final earlierBackend = fileSystemBackendWithSeams(
+          '/store',
+          os: earlier,
+        );
+        try {
+          await earlierBackend.head('aA');
+        } on Object {
+          // The failure may fail the open; the mark is what is checked.
+        }
+        expect(
+          await earlier.fileExists('/store/.cellar/format'),
+          isFalse,
+          reason:
+              'a flush of the rung failed at $k of $n, and a mark was written',
+        );
+      }
+
+      // A later open with no fault writes the mark.
+      final again = fileSystemBackendWithSeams('/store', os: disk);
+      addTearDown(again.dispose);
+      await again.write('probe', Uint8List.fromList(utf8.encode('p')));
+      expect(await disk.fileExists('/store/.cellar/format'), isTrue);
+    });
+
     test('G4/G7: a folder with no mark runs rung 2 once on open, a store '
         'with the current mark runs none, and a read-only open writes no '
         'file', () async {
@@ -94,7 +204,6 @@ void registerFileSystemMigrationsTests() {
       await reader.dispose();
 
       expect(fileSystemSchemaRungLog, ['to:2']);
-      expect(disk.backupTakeOvers, ['/store']);
       expect(disk.mutations, before, reason: 'a read-only open writes nothing');
       expect(await disk.fileExists(_mark), isFalse);
 
@@ -104,7 +213,6 @@ void registerFileSystemMigrationsTests() {
       await writer.dispose();
       expect(await disk.fileExists(_mark), isTrue);
       expect(await _markOf(disk, _mark), {'v': 2, 'born': 1, 'minor': 0});
-      final takeOvers = disk.backupTakeOvers.length;
 
       // A later open finds the current mark and runs no rung.
       fileSystemSchemaRungLog.clear();
@@ -112,7 +220,6 @@ void registerFileSystemMigrationsTests() {
       await again.exists('k');
       await again.dispose();
       expect(fileSystemSchemaRungLog, isEmpty);
-      expect(disk.backupTakeOvers, hasLength(takeOvers));
     });
 
     test(
@@ -125,11 +232,23 @@ void registerFileSystemMigrationsTests() {
         await backend.dispose();
 
         expect(fileSystemSchemaRungLog, isEmpty);
-        expect(disk.backupTakeOvers, isEmpty);
         expect(await disk.fileExists(_mark), isTrue);
         expect(await _markOf(disk, _mark), {'v': 2, 'born': 2, 'minor': 0});
       },
     );
+
+    test('a 1.0.0 layout gets its format mark', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      await disk.createFolder('/store/.cellar');
+      await disk.writeFile('/store/Ab', _bytes(3));
+
+      final backend = fileSystemBackendWithSeams('/store', os: disk);
+      expect(await backend.exists('Ab'), isTrue);
+      await backend.dispose();
+
+      expect((await _markOf(disk, _mark))['v'], 2);
+    });
 
     test('an absent mark reads as 1 and the next write writes it', () async {
       final disk = VolatileFileSystem();
@@ -148,7 +267,7 @@ void registerFileSystemMigrationsTests() {
       );
     });
 
-    test('a present mark that cannot be read throws CorruptedMetadataError on '
+    test('a present mark that cannot be read throws CorruptedRecordError on '
         'every operation, and the store stays byte for byte', () async {
       final disk = VolatileFileSystem();
       await disk.createFolder('/store');
@@ -159,16 +278,16 @@ void registerFileSystemMigrationsTests() {
 
       await expectLater(
         readFileSystemFormatVersion(disk, '/store/.cellar'),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       final backend = fileSystemBackendWithSeams('/store', os: disk);
       await expectLater(
         backend.write('k2', _bytes(3)),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       await expectLater(
         backend.exists('k'),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
       await backend.dispose();
 
@@ -341,13 +460,96 @@ void registerFileSystemMigrationsTests() {
       await disk.writeFile(
         _mark,
         Uint8List.fromList(
-          utf8.encode(jsonEncode({'v': 2, 'born': 1, 'future': 'keep'})),
+          utf8.encode(
+            jsonEncode({'v': 1, 'born': 1, 'minor': 3, 'future': 'keep'}),
+          ),
         ),
       );
       final writer = fileSystemBackendWithSeams('/store', os: disk);
       await writer.write('k', _bytes(3));
       await writer.dispose();
-      expect(await _markOf(disk, _mark), {'v': 2, 'born': 1, 'future': 'keep'});
+      expect(await _markOf(disk, _mark), {
+        'v': 2,
+        'born': 1,
+        'minor': 3,
+        'future': 'keep',
+      });
+    });
+
+    for (final name in ['aA', 'con']) {
+      test('an upgrade that renames $name keeps what the store was: born 1, '
+          'and the minor and unknown fields of an older mark', () async {
+        for (final (mark, expected) in [
+          (null, {'v': 2, 'born': 1, 'minor': 0}),
+          (
+            {'v': 1, 'born': 1, 'minor': 3, 'future': 'keep'},
+            {'v': 2, 'born': 1, 'minor': 3, 'future': 'keep'},
+          ),
+        ]) {
+          final disk = VolatileFileSystem();
+          await disk.createFolder('/store');
+          if (mark != null) {
+            await disk.createFolder('/store/.cellar');
+            await disk.writeFile(
+              _mark,
+              Uint8List.fromList(utf8.encode(jsonEncode(mark))),
+            );
+          }
+          await disk.writeFile('/store/$name', _bytes(3));
+
+          final backend = fileSystemBackendWithSeams('/store', os: disk);
+          expect(await backend.read(name), _bytes(3));
+          await backend.dispose();
+
+          expect(await disk.fileExists('/store/$name'), isFalse);
+          expect(await _markOf(disk, _mark), expected);
+        }
+      });
+    }
+
+    test('an encrypted 1.0.0 object under a name the upgrade renames reads as '
+        'plaintext', () async {
+      final disk = VolatileFileSystem();
+      await disk.createFolder('/store');
+      final encryptor = FakeEncryptor();
+      await disk.writeFile(
+        '/store/aA',
+        await encryptor.encryptBytes(_bytes(9), 'k'),
+      );
+      await disk.writeFile(
+        '/store/aA.meta.json',
+        Uint8List.fromList(
+          utf8.encode(
+            jsonEncode({
+              'contentType': 'c/t',
+              'metadata': {'encrypted': 'true', 'originalSize': '9'},
+            }),
+          ),
+        ),
+      );
+      final inner = fileSystemBackendWithSeams('/store', os: disk);
+      final layer = encryptedOver(
+        inner,
+        encryption: testEncryption(
+          encryptorFormat: testEncryptorFormat(encryptor: encryptor, key: 'k'),
+        ),
+      );
+
+      expect(await layer.read('aA'), _bytes(9));
+      expect(await layer.readRange('aA', start: 0, length: 9), _bytes(9));
+      final streamed = await layer.readStream('aA').toList();
+      expect([for (final chunk in streamed) ...chunk], _bytes(9));
+      final info = (await layer.head('aA'))!;
+      expect(info.encrypted, isTrue);
+      expect(info.size, 9);
+      expect(
+        jsonDecode(utf8.decode(await inner.read(encryptedStateKey))),
+        containsPair('born', 1),
+        reason: 'the layer keeps a mark and a birth of its own',
+      );
+      expect(await disk.fileExists('/store/aA'), isFalse);
+      await layer.dispose();
+      await inner.dispose();
     });
 
     test('a mark of a newer version refuses the store, changes nothing, and '
@@ -394,7 +596,7 @@ void registerFileSystemMigrationsTests() {
       final first = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await first.exists('probe');
       expect(notices, hasLength(1));
@@ -414,7 +616,7 @@ void registerFileSystemMigrationsTests() {
       final second = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await second.exists('k');
       expect(disk.backupRemovals, 3);
@@ -422,40 +624,44 @@ void registerFileSystemMigrationsTests() {
       await second.dispose();
     });
 
-    test('a failed takeover is named, leaves the store unmarked, and the '
-        'next open retries it', () async {
-      final disk = VolatileFileSystem();
-      await disk.createFolder('/store');
-      disk.backupTakeOverFailure = FileSystemException(
-        'setxattr refused',
-        '/store',
-      );
-      final notices = <String>[];
-      final first = fileSystemBackendWithSeams(
-        '/store',
-        os: disk,
-        onNotice: notices.add,
-      );
-      await first.write('k', _bytes(3));
-      expect(notices, hasLength(1));
-      expect(
-        notices.single,
-        contains('could not take over the backup exclusion at /store'),
-      );
-      expect(disk.backupTakeOvers, isEmpty);
-      expect(await disk.fileExists(_mark), isFalse);
-      await first.dispose();
+    test(
+      'a rung whose mark write fails is named, leaves the names renamed '
+      'and the store unmarked, and the next open finishes and marks',
+      () async {
+        final disk = _RefusesFormatDisk();
+        await disk.createFolder('/store');
+        await disk.createFolder('/store/.cellar');
+        await disk.writeFile('/store/Ab', _bytes(3));
+        final notices = <String>[];
+        final first = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+          onNotice: (notice) => notices.add(notice.message),
+        );
+        expect(await first.exists('Ab'), isTrue);
+        await first.dispose();
+        final markNotices = notices
+            .where((n) => n.contains('could not write the format mark'))
+            .toList();
+        expect(markNotices, hasLength(1));
+        expect(await disk.fileExists('/store/Ab'), isFalse);
+        expect(await disk.fileExists(_mark), isFalse);
 
-      disk.backupTakeOverFailure = null;
-      final second = fileSystemBackendWithSeams(
-        '/store',
-        os: disk,
-        onNotice: notices.add,
-      );
-      await second.exists('k');
-      expect(disk.backupTakeOvers, ['/store']);
-      expect(notices, hasLength(1));
-      await second.dispose();
-    });
+        disk.refuse = false;
+        final second = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+          onNotice: (notice) => notices.add(notice.message),
+        );
+        await second.write('new', _bytes(3));
+        expect(await disk.fileExists(_mark), isTrue);
+        expect(await second.exists('Ab'), isTrue);
+        expect(
+          notices.where((n) => n.contains('could not write the format mark')),
+          hasLength(1),
+        );
+        await second.dispose();
+      },
+    );
   });
 }

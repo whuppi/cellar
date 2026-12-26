@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_format.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_ladder.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
@@ -11,12 +12,21 @@ import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
+import 'package:web/web.dart' as web;
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show withoutCellarNames;
 import 'package:meta/meta.dart';
+
+/// Test hook: awaited by a delete before its lookup, once it holds the key's
+/// queue. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeDeleteLookup;
 
 /// Test hook: awaited by a delete after its lookup and before its transaction.
 /// Null outside tests.
@@ -44,25 +54,32 @@ final class ObjectChanges {
   /// What `IndexedDbStore.delete` does.
   Future<void> delete(String key, {String? ifMatch}) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     await _records.queue.run(key, () async {
       final rung = _older.engine;
+      await debugBeforeDeleteLookup?.call(key);
       final found = await _records.find(key);
       final opened = found.current?.size ?? found.old?.size ?? 0;
       _records.reports.changing(key, before: opened);
       await debugAfterDeleteLookup?.call(key);
       var seen = opened;
       var deleted = false;
-      ParsedRecord? removed;
+      var overOld = false;
+      StandingRow? removed;
+      final bare = globalLockManager() == null;
       try {
         await _transactions.write(
-          [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+          [
+            indexedDbObjectsStore,
+            if (bare) ...[indexedDbPartsStore, indexedDbReservedStore],
+            if (rung != null) ...rung.spaces,
+          ],
           key,
           (tx) {
             final objects = tx.store(indexedDbObjectsStore);
             tx.read(objects.get(key.toJS), (raw) {
               if (raw != null) {
-                final now = _rows.parse(key, raw);
+                final now = _rows.standing(key, raw);
                 seen = now.size;
                 _rows.checkCondition(
                   key,
@@ -73,6 +90,7 @@ final class ObjectChanges {
                 removed = now;
                 deleted = true;
                 tx.delete(indexedDbObjectsStore, key.toJS);
+                if (bare) _leases.removeUnnamedIn(tx, key, now.generation);
                 if (rung != null) rung.reapIn(tx, key);
                 return;
               }
@@ -95,18 +113,10 @@ final class ObjectChanges {
                   return;
                 }
                 seen = info.size;
-                if (ifMatch != null && info.etag != ifMatch) {
-                  tx.fail(
-                    PreconditionFailedError(
-                      key,
-                      expected: ifMatch,
-                      actual: info.etag,
-                    ),
-                  );
-                  return;
-                }
+                info.checkCondition(ifAbsent: false, ifMatch: ifMatch);
                 deleted = true;
                 rung.removeIn(tx, key);
+                overOld = true;
               });
             });
           },
@@ -117,38 +127,47 @@ final class ObjectChanges {
         _records.reports.changed(key, before: seen, after: seen);
         Error.throwWithStackTrace(error, stack);
       }
+      if (overOld) await _older.reapAfterChange(key);
       final gone = removed;
-      if (gone != null) await _leases.sweep(key, gone.generation);
+      if (gone != null && !bare) {
+        await _leases.sweepReplaced(key, gone.generation);
+      }
     });
   }
 
   /// What `IndexedDbStore.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     _connection.checkNotDisposed();
+    final bare = globalLockManager() == null;
     _records.reports.unknown(prefix);
     try {
-      await _older.ensure();
+      await _older.ensure(prefix);
       final rung = _older.engine;
       await _transactions.write(
-        [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+        [
+          indexedDbObjectsStore,
+          if (bare) ...[indexedDbPartsStore, indexedDbReservedStore],
+          if (rung != null) ...rung.spaces,
+        ],
         prefix,
         (tx) {
+          if (bare) _leases.removeAllUnnamedIn(tx, prefix);
           tx.deletePrefix(indexedDbObjectsStore, prefix, keysUnder(prefix));
           rung?.removeUnderIn(tx, prefix);
         },
       );
+      _older.reapAfterPrefix(prefix);
     } finally {
       _records.reports.unknown(prefix);
     }
-    await _leases.sweepGenerations();
+    if (!bare) await _leases.sweepGenerations();
   }
 
   /// What `IndexedDbStore.clearStore` does.
   Future<void> clearStore() async {
     _connection.checkNotDisposed();
-    final db = await _connection.open(
-      (failure) => _transactions.writeFailed('', failure),
-    );
+    final leave = await _connection.mayChange('');
+    final bare = globalLockManager() == null;
     _records.reports.unknown('');
     _connection.born = indexedDbFormatVersion;
     _connection.markCarried = Carried.none;
@@ -158,7 +177,7 @@ final class ObjectChanges {
       ];
       await _transactions.unlessSuperseded(
         () => commit<void>(
-          db,
+          leave,
           [
             ...[
               indexedDbObjectsStore,
@@ -169,6 +188,7 @@ final class ObjectChanges {
           ],
           '',
           (tx) {
+            if (bare) _leases.removeAllUnnamedIn(tx, '', reservedCleared: true);
             tx.clear(indexedDbObjectsStore);
             // The commit counter is kept and counts this clear, so no instance
             // reads an older count again. Every other reserved row goes.
@@ -179,17 +199,34 @@ final class ObjectChanges {
                 tx.read(
                   tx.store(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
                   (row) {
-                    tx.clear(indexedDbReservedStore);
-                    tx.put(
-                      indexedDbReservedStore,
-                      (count + 1).toJS,
-                      indexedDbCommitsKey.toJS,
+                    // The tombstones of removals the browser has not finished
+                    // stay with the counter and the mark: a removal is still due.
+                    final tombstones = web.IDBKeyRange.bound(
+                      '$indexedDbVolumesKind$indexedDbTombstonePrefix'.toJS,
+                      '$indexedDbVolumesKind$indexedDbTombstonePrefix\uffff'
+                          .toJS,
                     );
-                    tx.put(
-                      indexedDbReservedStore,
-                      _connection.formatMarkOver(row),
-                      indexedDbFormatKey.toJS,
-                    );
+                    final reserved = tx.store(indexedDbReservedStore);
+                    tx.read(reserved.getAllKeys(tombstones), (keys) {
+                      tx.read(reserved.getAll(tombstones), (values) {
+                        tx.clear(indexedDbReservedStore);
+                        final kept = (keys! as JSArray<JSAny?>).toDart;
+                        final rows = (values! as JSArray<JSAny?>).toDart;
+                        for (var i = 0; i < kept.length; i++) {
+                          tx.put(indexedDbReservedStore, rows[i], kept[i]!);
+                        }
+                        tx.put(
+                          indexedDbReservedStore,
+                          (count + 1).toJS,
+                          indexedDbCommitsKey.toJS,
+                        );
+                        tx.put(
+                          indexedDbReservedStore,
+                          _connection.formatMarkOver(row),
+                          indexedDbFormatKey.toJS,
+                        );
+                      });
+                    });
                   },
                 );
               },
@@ -211,7 +248,7 @@ final class ObjectChanges {
     _connection.markCarried = Carried.none;
     _older.engine = null;
     _older.olderInit = null;
-    await _leases.sweepGenerations();
+    if (!bare) await _leases.sweepGenerations();
   }
 
   /// What `IndexedDbStore.replaceMetadata` does.
@@ -222,7 +259,7 @@ final class ObjectChanges {
     String? ifMatch,
   }) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     final rung = _older.engine;
     final pre = await _records.find(key);
     if (rung != null && pre.current == null && pre.old != null) {
@@ -230,7 +267,7 @@ final class ObjectChanges {
     }
     await _records.queue.run(key, () async {
       final found = await _records.find(key);
-      var current = found.current;
+      var current = found.current?.whole;
       if (current == null && found.old != null && rung != null) {
         await _records.makeCurrent(key, rung);
         current = await _records.read(key);
@@ -255,10 +292,16 @@ final class ObjectChanges {
         await _transactions.write([indexedDbObjectsStore], key, (tx) {
           final objects = tx.store(indexedDbObjectsStore);
           tx.read(objects.get(key.toJS), (raw) {
-            final now = raw == null ? null : _rows.parse(key, raw);
+            final standing = raw == null ? null : _rows.standing(key, raw);
             if (ifMatch != null) {
-              _rows.checkCondition(key, now, ifAbsent: false, ifMatch: ifMatch);
+              _rows.checkCondition(
+                key,
+                standing,
+                ifAbsent: false,
+                ifMatch: ifMatch,
+              );
             }
+            final now = standing?.whole;
             if (now == null) {
               tx.fail(ObjectNotFoundError(key));
               return;
@@ -298,7 +341,7 @@ final class ObjectChanges {
     required String ifMatch,
   }) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     final rung = _older.engine;
     final pre = await _records.find(key);
     if (rung != null && pre.current == null && pre.old != null) {
@@ -325,5 +368,73 @@ final class ObjectChanges {
         );
       });
     }, counts: false);
+  }
+
+  /// What `IndexedDbStore.stampCellarNames` does.
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    required String? ifMatch,
+    required bool durable,
+  }) => thrownByRewrite(() async {
+    _connection.checkNotDisposed();
+    await _older.ensure(key);
+    final rung = _older.engine;
+    final pre = await _records.find(key);
+    if (rung != null && pre.current == null && pre.old != null) {
+      await _records.makeCurrent(key, rung);
+    }
+    await _transactions.write(
+      [indexedDbObjectsStore],
+      key,
+      (tx) {
+        final objects = tx.store(indexedDbObjectsStore);
+        tx.read(objects.get(key.toJS), (raw) {
+          final standing = raw == null ? null : _rows.standing(key, raw);
+          _rows.checkCondition(
+            key,
+            standing,
+            ifAbsent: false,
+            ifMatch: ifMatch,
+          );
+          final now = standing?.whole;
+          if (now == null) {
+            tx.fail(ObjectNotFoundError(key));
+            return;
+          }
+          final metadata = _rows.rewritten(now, rewrite);
+          _checkCallerNamesKept(key, now.metadata, metadata);
+          tx.put(
+            indexedDbObjectsStore,
+            _rows.recordOfParsed(
+              now,
+              metadata: metadata,
+              rev: _rows.revOf(now),
+            ),
+            key.toJS,
+          );
+        });
+      },
+      counts: false,
+      durability: durable ? Durability.strict : null,
+    );
+  });
+
+  /// Throws a [StateError] when [after] holds other names of the caller's than
+  /// [before], or other values at them.
+  static void _checkCallerNamesKept(
+    String key,
+    Map<String, String> before,
+    Map<String, String> after,
+  ) {
+    final kept = withoutCellarNames(before);
+    final answered = withoutCellarNames(after);
+    if (kept.length == answered.length &&
+        kept.entries.every((entry) => answered[entry.key] == entry.value)) {
+      return;
+    }
+    throw StateError(
+      'A stamp of cellar\'s names on "$key" changed a name of the caller\'s.',
+    );
   }
 }

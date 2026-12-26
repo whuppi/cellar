@@ -1,4 +1,6 @@
 /// Whether the system may delete a bucket's bytes on its own.
+///
+/// A minor version may add a value; switch with a default.
 enum StoragePersistence {
   /// The system deletes the bytes only when the user or the application does.
   persistent,
@@ -15,6 +17,9 @@ enum StoragePersistence {
 /// system to grant it.
 ///
 /// This is `BackendCapabilities.persistence`.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class PersistencePermission {
   /// What holds now. Asks the system every time; a grant can be revoked.
   Future<StoragePersistence> state();

@@ -8,9 +8,10 @@ import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
-import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
-import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/caller_stream.dart';
 import 'package:web/web.dart' as web;
 
 /// Hands out decrypted objects as files of the origin private file system, or
@@ -26,18 +27,22 @@ final class Handles {
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
   final IndexedDbStore _raw;
-  final void Function(String message)? _onNotice;
+  final void Function(StorageNotice notice)? _onNotice;
 
-  /// What `IndexedDbBackend.materializeStream` does.
+  /// What `materializeStream` of the materializer of `IndexedDbBackend` does.
   Future<MaterializedUri> materializeStream(
     Stream<List<int>> stream, {
     required String key,
   }) async {
     checkNotDisposed();
-    validateBackendKey(key);
-    final folder = await _takeHandleSlot();
-    if (folder == null) return _blobOfBytes(key, stream);
-    return _fileOfBytes(key, stream, folder);
+    return withCallerStream(
+      stream,
+      (source) => writeTyped(key, () async {
+        final folder = await _takeHandleSlot();
+        if (folder == null) return _blobOfBytes(key, source);
+        return _fileOfBytes(key, source, folder);
+      }),
+    );
   }
 
   Future<MaterializedUri> _blobOfBytes(
@@ -88,10 +93,6 @@ final class Handles {
     } catch (error, stack) {
       await _removeHandleFile(folder, name);
       await _giveBackHandleSlot();
-      if (error is! StorageError &&
-          jsErrorName(error) == 'QuotaExceededError') {
-        Error.throwWithStackTrace(mapWriteFailure(key, error), stack);
-      }
       Error.throwWithStackTrace(error, stack);
     }
     return MaterializedUri(
@@ -199,16 +200,16 @@ final class Handles {
 
   void _useBlobHandles() {
     _handlesAreFiles = false;
-    try {
-      _onNotice?.call(
-        'The origin private file system or Web Locks are not available '
-        'here: a materialized object of the database "${_raw.databaseName}" is a '
-        'Blob in memory, which may not be readable above a few hundred '
-        'megabytes.',
-      );
-    } catch (_) {
-      // A notice is told, never a reason to fail a materialize.
-    }
+    tell(
+      () => _onNotice?.call(
+        StorageNotice(
+          'The origin private file system or Web Locks are not available '
+          'here: a materialized object of the database "${_raw.databaseName}" is a '
+          'Blob in memory, which may not be readable above a few hundred '
+          'megabytes.',
+        ),
+      ),
+    );
   }
 
   /// Removes the handle folders of instances that are gone.

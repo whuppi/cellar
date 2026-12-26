@@ -7,6 +7,11 @@
 /// Never new bytes under old metadata, never torn metadata, never the
 /// metadata of a body that is gone. After the call returned, only the new
 /// object is allowed.
+///
+/// Every such case runs twice: on a disk whose flush is durable, as at
+/// `relaxed` on Linux and Android, and at `relaxed` on a disk whose flush is a
+/// barrier, as on Apple systems. There a returned call may have left the old
+/// object.
 library;
 
 import 'dart:convert';
@@ -14,12 +19,14 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/kill_points.dart';
+import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
 Uint8List bytes(String text) => Uint8List.fromList(text.codeUnits);
@@ -120,7 +127,7 @@ Future<void> expectOldOrNew(
 }
 
 /// A sidecar as 1.0.0 wrote it: the two fields and nothing else.
-Future<void> writeLegacySidecar(VolatileFileSystem disk, String key) =>
+Future<void> writeBareSidecar(VolatileFileSystem disk, String key) =>
     disk.writeFile(
       '/store/$key.meta.json',
       Uint8List.fromList(
@@ -130,7 +137,7 @@ Future<void> writeLegacySidecar(VolatileFileSystem disk, String key) =>
 
 /// A prior state of the key an act runs over.
 final class Prior {
-  const Prior(this.name, this.old, {this.legacySidecar = false});
+  const Prior(this.name, this.old, {this.bareSidecar = false});
 
   final String name;
 
@@ -139,7 +146,7 @@ final class Prior {
 
   /// Whether the metadata sits in a 1.0.0 sidecar written to the disk
   /// directly.
-  final bool legacySidecar;
+  final bool bareSidecar;
 }
 
 final priors = [
@@ -149,7 +156,7 @@ final priors = [
   Prior(
     'an object with a 1.0.0 sidecar',
     Stored(oldBody, oldType, oldMeta),
-    legacySidecar: true,
+    bareSidecar: true,
   ),
 ];
 
@@ -382,8 +389,22 @@ final class _ReplacingOpenDisk extends VolatileFileSystem {
 }
 
 void registerFileSystemSidecarTests() {
+  for (final level in _levels) {
+    _registerCrashCases(level);
+  }
+  _registerSingleCases();
+}
+
+/// The runs of each crash case: null is the durable disk.
+const List<Durability?> _levels = [null, Durability.relaxed];
+
+String _on(Durability? level) => level == null ? '' : ', on a barrier disk';
+
+void _registerCrashCases(Durability? level) {
+  bool stored(bool returned) => returned && level != Durability.relaxed;
+
   for (final act in acts) {
-    group(act.name, () {
+    group('${act.name}${_on(level)}', () {
       for (final prior in priors) {
         if (act.needsObject && prior.old == null) continue;
         final next = act.next(prior.old);
@@ -391,12 +412,13 @@ void registerFileSystemSidecarTests() {
         // nothing, and so does nothing to crash.
         if (act.name == 'replaceMetadata to none' &&
             prior.old!.contentType == null &&
-            !prior.legacySidecar) {
+            !prior.bareSidecar) {
           continue;
         }
 
         test('over ${prior.name}', () async {
           await forEveryCrashState(
+            level: level,
             arrange: (b) async {
               final source = act.source;
               if (source != null) {
@@ -416,7 +438,7 @@ void registerFileSystemSidecarTests() {
                 await b.write(
                   _key,
                   old.body,
-                  prior.legacySidecar
+                  prior.bareSidecar
                       ? const WriteOptions()
                       : WriteOptions(
                           contentType: old.contentType,
@@ -425,8 +447,8 @@ void registerFileSystemSidecarTests() {
                 );
               }
             },
-            arrangeOnDisk: prior.legacySidecar
-                ? (disk) => writeLegacySidecar(disk, _key)
+            arrangeOnDisk: prior.bareSidecar
+                ? (disk) => writeBareSidecar(disk, _key)
                 : null,
             act: (b) => act.run(b, _key),
             check: (fresh, returned) async {
@@ -435,7 +457,7 @@ void registerFileSystemSidecarTests() {
                 _key,
                 old: prior.old,
                 next: next,
-                returned: returned,
+                returned: stored(returned),
               );
               final source = act.source;
               if (source != null) {
@@ -449,9 +471,119 @@ void registerFileSystemSidecarTests() {
           );
         });
       }
-    });
+    }, timeout: level == null ? null : t(20));
   }
 
+  // The disk's clock stands still, so every body, temp and replaced body
+  // carries the same modification time. The commit moves the new body's time
+  // off that tie by one microsecond, and the reader tells the two bodies apart
+  // by their times, exactly: no tolerance of a grain may make them one. The
+  // clock is run at a whole second, where a tolerance of a grain fires, and on
+  // a clock off a whole millisecond, where exact matching still tells a
+  // microsecond tie apart. That second case is green with or without the
+  // tolerance: the tolerance fires only when the older time is itself a whole
+  // millisecond or second, and this one is not.
+  for (final (label, tick) in [
+    ('a whole second', DateTime.fromMillisecondsSinceEpoch(1000, isUtc: true)),
+    (
+      'a clock off a whole millisecond',
+      DateTime.fromMicrosecondsSinceEpoch(1234567, isUtc: true),
+    ),
+  ]) {
+    group('a body of the same size and time as the one it replaces, $label'
+        '${_on(level)}', () {
+      final first = Stored(bytes('aaaa'), 'a/a', const {'who': 'first'});
+      final second = Stored(bytes('bbbb'), 'b/b', const {'who': 'second'});
+      final bare = Stored(bytes('aaaa'), oldType, oldMeta);
+
+      WriteOptions optionsOf(Stored s) =>
+          WriteOptions(contentType: s.contentType, metadata: s.metadata);
+
+      void sameTick(
+        String name, {
+        required Future<void> Function(FileSystemBackend b) arrange,
+        Future<void> Function(VolatileFileSystem disk)? arrangeOnDisk,
+        required Future<void> Function(FileSystemBackend b) act,
+        required Stored old,
+        required Stored next,
+      }) {
+        test(name, () async {
+          await forEveryCrashState(
+            level: level,
+            now: () => tick,
+            arrange: arrange,
+            arrangeOnDisk: arrangeOnDisk,
+            act: act,
+            check: (fresh, returned) => expectOldOrNew(
+              fresh,
+              _key,
+              old: old,
+              next: next,
+              returned: stored(returned),
+            ),
+          );
+        });
+      }
+
+      sameTick(
+        'a copy over an object a write made',
+        arrange: (b) async {
+          await b.write('src', second.body, optionsOf(second));
+          await b.write(_key, first.body, optionsOf(first));
+        },
+        act: (b) => b.copy('src', _key),
+        old: first,
+        next: second,
+      );
+
+      sameTick(
+        'a write over an object a copy made',
+        arrange: (b) async {
+          await b.write('src', first.body, optionsOf(first));
+          await b.copy('src', _key);
+        },
+        act: (b) => b.write(_key, second.body, optionsOf(second)),
+        old: first,
+        next: second,
+      );
+
+      sameTick(
+        'a copy over an object with a 1.0.0 sidecar',
+        arrange: (b) async {
+          await b.write('src', second.body, optionsOf(second));
+          await b.write(_key, bare.body);
+        },
+        arrangeOnDisk: (disk) => writeBareSidecar(disk, _key),
+        act: (b) => b.copy('src', _key),
+        old: bare,
+        next: second,
+      );
+
+      sameTick(
+        'a write over an object with a 1.0.0 sidecar',
+        arrange: (b) => b.write(_key, bare.body),
+        arrangeOnDisk: (disk) => writeBareSidecar(disk, _key),
+        act: (b) => b.write(_key, second.body, optionsOf(second)),
+        old: bare,
+        next: second,
+      );
+
+      sameTick(
+        'a write of the same bytes under different metadata',
+        arrange: (b) => b.write(_key, first.body, optionsOf(first)),
+        act: (b) => b.write(
+          _key,
+          first.body,
+          const WriteOptions(contentType: 'b/b', metadata: {'who': 'second'}),
+        ),
+        old: first,
+        next: Stored(first.body, 'b/b', const {'who': 'second'}),
+      );
+    });
+  }
+}
+
+void _registerSingleCases() {
   group('single cases', () {
     test('replaceMetadata of a missing key throws ObjectNotFoundError and '
         'writes nothing', () async {
@@ -552,7 +684,7 @@ void registerFileSystemSidecarTests() {
       final disk = _ReplacingSidecarDisk('/store/$_key.meta.json', 3);
       final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write(_key, oldBody);
-      await writeLegacySidecar(disk, _key);
+      await writeBareSidecar(disk, _key);
       disk.arm();
       final info = (await backend.head(_key))!;
       expect(disk.replaced, 3);
@@ -568,7 +700,7 @@ void registerFileSystemSidecarTests() {
         final disk = _ReplacingSidecarDisk('/store/$_key.meta.json', 3);
         final backend = fileSystemBackendWithSeams('/store', os: disk);
         await backend.write(_key, oldBody);
-        await writeLegacySidecar(disk, _key);
+        await writeBareSidecar(disk, _key);
         disk.arm();
         final page = await backend.listPage('', limit: 10, withInfo: true);
         final entry = page.entries.single;
@@ -590,139 +722,48 @@ void registerFileSystemSidecarTests() {
       await backend.write(_key, oldBody);
       disk.arm();
       await expectLater(
-        backend.verify(_key),
+        backend.capabilities.verifier!.verify(_key),
         throwsA(isA<CorruptedObjectError>()),
       );
       expect(disk.replaced, 4);
       expect(disk.lockCalls.where(_isStripeLock), isNotEmpty);
     });
 
-    test('two replaces of one size at one clock value, with different '
-        'metadata, each read their own', () async {
-      final tick = DateTime.fromMillisecondsSinceEpoch(1000, isUtc: true);
-      final first = Stored(bytes('aaaa'), 'a/a', const {'who': 'first'});
-      final second = Stored(bytes('bbbb'), 'b/b', const {'who': 'second'});
-      await forEveryCrashState(
-        now: () => tick,
-        arrange: (b) => b.write(
-          _key,
-          first.body,
-          WriteOptions(
-            contentType: first.contentType,
-            metadata: first.metadata,
-          ),
-        ),
-        act: (b) => b.write(
-          _key,
-          second.body,
-          WriteOptions(
-            contentType: second.contentType,
-            metadata: second.metadata,
-          ),
-        ),
-        check: (fresh, returned) => expectOldOrNew(
-          fresh,
-          _key,
-          old: first,
-          next: second,
-          returned: returned,
-        ),
-      );
-    });
-  });
-
-  group('a body of the same size and time as the one it replaces', () {
-    // The disk's clock stands still, so every body, temp and replaced
-    // body, carries the same modification time. What tells the old object
-    // from the new one is the checksum of the bytes, which the writer must
-    // have for both sides, whichever path wrote them.
-    final tick = DateTime.fromMillisecondsSinceEpoch(1000, isUtc: true);
-    final first = Stored(bytes('aaaa'), 'a/a', const {'who': 'first'});
-    final second = Stored(bytes('bbbb'), 'b/b', const {'who': 'second'});
-    final legacy = Stored(bytes('aaaa'), oldType, oldMeta);
-
-    WriteOptions optionsOf(Stored s) =>
-        WriteOptions(contentType: s.contentType, metadata: s.metadata);
-
-    void sameTick(
-      String name, {
-      required Future<void> Function(FileSystemBackend b) arrange,
-      Future<void> Function(VolatileFileSystem disk)? arrangeOnDisk,
-      required Future<void> Function(FileSystemBackend b) act,
-      required Stored old,
-      required Stored next,
-    }) {
-      test(name, () async {
+    for (final level in _levels) {
+      test('two replaces of one size at one clock value, with different '
+          'metadata, each read their own${_on(level)}', () async {
+        final tick = DateTime.fromMillisecondsSinceEpoch(1000, isUtc: true);
+        final first = Stored(bytes('aaaa'), 'a/a', const {'who': 'first'});
+        final second = Stored(bytes('bbbb'), 'b/b', const {'who': 'second'});
         await forEveryCrashState(
+          level: level,
           now: () => tick,
-          arrange: arrange,
-          arrangeOnDisk: arrangeOnDisk,
-          act: act,
+          arrange: (b) => b.write(
+            _key,
+            first.body,
+            WriteOptions(
+              contentType: first.contentType,
+              metadata: first.metadata,
+            ),
+          ),
+          act: (b) => b.write(
+            _key,
+            second.body,
+            WriteOptions(
+              contentType: second.contentType,
+              metadata: second.metadata,
+            ),
+          ),
           check: (fresh, returned) => expectOldOrNew(
             fresh,
             _key,
-            old: old,
-            next: next,
-            returned: returned,
+            old: first,
+            next: second,
+            returned: returned && level != Durability.relaxed,
           ),
         );
       });
     }
-
-    sameTick(
-      'a copy over an object a write made',
-      arrange: (b) async {
-        await b.write('src', second.body, optionsOf(second));
-        await b.write(_key, first.body, optionsOf(first));
-      },
-      act: (b) => b.copy('src', _key),
-      old: first,
-      next: second,
-    );
-
-    sameTick(
-      'a write over an object a copy made',
-      arrange: (b) async {
-        await b.write('src', first.body, optionsOf(first));
-        await b.copy('src', _key);
-      },
-      act: (b) => b.write(_key, second.body, optionsOf(second)),
-      old: first,
-      next: second,
-    );
-
-    sameTick(
-      'a copy over an object with a 1.0.0 sidecar',
-      arrange: (b) async {
-        await b.write('src', second.body, optionsOf(second));
-        await b.write(_key, legacy.body);
-      },
-      arrangeOnDisk: (disk) => writeLegacySidecar(disk, _key),
-      act: (b) => b.copy('src', _key),
-      old: legacy,
-      next: second,
-    );
-
-    sameTick(
-      'a write over an object with a 1.0.0 sidecar',
-      arrange: (b) => b.write(_key, legacy.body),
-      arrangeOnDisk: (disk) => writeLegacySidecar(disk, _key),
-      act: (b) => b.write(_key, second.body, optionsOf(second)),
-      old: legacy,
-      next: second,
-    );
-
-    sameTick(
-      'a write of the same bytes under different metadata',
-      arrange: (b) => b.write(_key, first.body, optionsOf(first)),
-      act: (b) => b.write(
-        _key,
-        first.body,
-        const WriteOptions(contentType: 'b/b', metadata: {'who': 'second'}),
-      ),
-      old: first,
-      next: Stored(first.body, 'b/b', const {'who': 'second'}),
-    );
   });
 
   group(
@@ -816,7 +857,7 @@ void registerFileSystemSidecarTests() {
       );
       expect((await sidecarJson('k'))['futureField'], 'kept');
 
-      await backend.stamp(
+      await backend.capabilities.ageStamps!.stamp(
         'k',
         agedFrom: DateTime.utc(2025, 6, 1),
         ifMatch: (await backend.head('k'))!.etag!,
@@ -875,7 +916,7 @@ void registerFileSystemSidecarTests() {
         Uint8List.fromList(utf8.encode(jsonEncode(dst))),
       );
 
-      await backend.move('src', 'dst');
+      await backend.capabilities.mover!.move('src', 'dst');
 
       final moved = await sidecarJson('dst');
       expect(moved['futureField'], 'kept');

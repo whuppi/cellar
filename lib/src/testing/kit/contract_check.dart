@@ -4,6 +4,8 @@ import 'package:cellar/src/testing/kit/report.dart';
 import 'package:meta/meta.dart';
 
 /// What a check found when it ran without throwing.
+///
+/// A minor version may add a value; switch with a default.
 enum CheckOutcome {
   /// The backend kept the promise.
   passed,
@@ -13,8 +15,8 @@ enum CheckOutcome {
 }
 
 /// The bound of one check, when the entry point is not given one: long enough
-/// for a run over a healthy store on a desk, and no longer.
-const Duration defaultCheckBound = Duration(seconds: 30);
+/// for a run over a healthy store on the reference machine, and no longer.
+const Duration defaultCheckTimeout = Duration(seconds: 30);
 
 /// One check of a suite: a promise of the contract, run over a fresh backend.
 final class ContractCheck {
@@ -30,8 +32,9 @@ final class ContractCheck {
   /// The name, with the names of its groups before it, separated by one space.
   final String name;
 
-  /// How long a run may take. A run past it fails naming this check, and the
-  /// backend it used is never reused: the next check gets a fresh one.
+  /// How long a run may take. A run past it fails with a [ConformanceFailure]
+  /// that gives this bound, and the backend it used is never reused: the next
+  /// check gets a fresh one.
   final Duration timeout;
 
   /// What the suite's adapters read to tell one kind of check from another.

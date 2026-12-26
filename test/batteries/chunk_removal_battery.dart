@@ -7,8 +7,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/testing/same_key/same_key_conformance.dart';
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'chunk_drain_race_battery.dart'
     show
@@ -137,6 +137,14 @@ final class VerifyingStore extends ForwardingBackend {
     if (key == _key) throw CorruptedObjectError(key, cause: 'a bad checksum');
     return inner.read(key);
   }
+
+  @override
+  Stream<List<int>> readStream(String key) {
+    if (key == _key) {
+      return Stream.error(CorruptedObjectError(key, cause: 'a bad checksum'));
+    }
+    return inner.readStream(key);
+  }
 }
 
 /// A store whose heads of objects date from [_at], as the old layer reads
@@ -203,7 +211,7 @@ void runChunkRemovalBattery() {
         final up = ChunkedBackendUpgrade(
           oldStore: old,
           current: current,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await chunkedBackendUpgradeDrained(up);
         expect(await current.read('b'), [1, 2, 3, 4]);
@@ -356,7 +364,7 @@ void runChunkRemovalBattery() {
         final up = ChunkedBackendUpgrade(
           oldStore: inner,
           current: VerifyingStore(copies, 'a'),
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await chunkedBackendUpgradeDrained(up);
         expect(await copies.exists('a'), isFalse);
@@ -490,12 +498,25 @@ void runChunkRemovalBattery() {
   group('the removal record of an encrypted old store', () {
     test('is recognised, and the next open removes its chunks', () async {
       final inner = InMemoryBackend();
-      final old = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('removal-key'),
+      // The records of the old layout, each encrypted as 1.0.0 did it.
+      final plain = InMemoryBackend();
+      await writeOldTwoChunks(plain, 'k', 0);
+      final encryptorFormat = testEncryptorFormat();
+      for (final key in await keysOf(plain)) {
+        final info = (await plain.head(key))!;
+        await plantEncryptorFormat(
+          inner,
+          key,
+          await plain.read(key),
+          encryptorFormat: encryptorFormat,
+          metadata: info.metadata,
+          contentType: info.contentType,
+        );
+      }
+      final old = encryptedOver(
+        inner,
+        encryption: testEncryption(encryptorFormat: encryptorFormat),
       );
-      await writeOldTwoChunks(old, 'k', 0);
       await old.replaceMetadata(
         'k__manifest',
         metadata: {'cellar.removed': '1'},
@@ -634,7 +655,7 @@ void runChunkRemovalBattery() {
     'the same-key conformance passes on a chunk stack whose object is old',
     () async {
       final report = await SameKeyConformance(
-        create: () async {
+        create: (_) async {
           final held = Completer<void>();
           final old = WalkingStore(WalkCount());
           await writeOldTwoChunks(old, 'photos/one', 0);
@@ -643,8 +664,8 @@ void runChunkRemovalBattery() {
             () => ChunkedBackendUpgrade(oldStore: old, current: current),
             zoneValues: {walkGateKey: held.future},
           );
-          return (
-            stack: up,
+          return SameKeyStack(
+            backend: up,
             checkResidue: null,
             dispose: () async {
               if (!held.isCompleted) held.complete();
@@ -654,7 +675,7 @@ void runChunkRemovalBattery() {
             },
           );
         },
-        serialisesStreams: false,
+        serializesStreams: false,
         reportsProgress: false,
       ).run();
       expect([

@@ -101,7 +101,7 @@ void registerFileSystemOtherWritersTests() {
           _bound,
           'the held call reaches its hold',
         );
-        final markHeld = await a.mark();
+        final tokenHeld = await a.capabilities.otherWriters!.commitToken();
 
         var ended = false;
         final walk = runner.evaluate('m').then((_) => ended = true);
@@ -110,7 +110,7 @@ void registerFileSystemOtherWritersTests() {
         held.release();
         await Future.wait([write, walk])
             .boundedStep(_bound, 'every concurrent call finishes');
-        final markAfter = await a.mark();
+        final tokenAfter = await a.capabilities.otherWriters!.commitToken();
 
         final truth = await _walk(scopeA);
         expect(truth, 300);
@@ -118,8 +118,8 @@ void registerFileSystemOtherWritersTests() {
           await runner.countBytes('m'),
           truth,
           reason:
-              'known ${runner.knownBytes('m')}; A\'s mark was $markHeld while '
-              'the commit was held and $markAfter after it',
+              'known ${runner.knownBytes('m')}; A\'s token was $tokenHeld while '
+              'the commit was held and $tokenAfter after it',
         );
         expect(endedBeforeRelease, isFalse, reason: 'the walk waits');
       });
@@ -164,9 +164,9 @@ void registerFileSystemOtherWritersTests() {
 
     group('the count of commits', () {
       test(
-        'own commits move no mark, however many are in flight or fail',
+        'own commits change no token, however many are in flight or fail',
         () async {
-          final before = await a.mark();
+          final before = await a.capabilities.otherWriters!.commitToken();
           final random = Random(7);
           var failed = 0;
           final answers = <int>[];
@@ -188,34 +188,39 @@ void registerFileSystemOtherWritersTests() {
                       },
                     ),
               // Marks taken while commits are in flight, or have failed.
-              a.mark().then<void>(answers.add),
+              a.capabilities.otherWriters!.commitToken().then<void>(
+                answers.add,
+              ),
             ]).boundedStep(_bound, 'every concurrent call finishes');
           }
           expect(failed, greaterThan(0), reason: 'some commits failed');
-          expect(answers.toSet(), {before}, reason: 'no mark moved');
-          expect(await a.mark(), before);
+          expect(answers.toSet(), {before}, reason: 'no token changed');
+          expect(await a.capabilities.otherWriters!.commitToken(), before);
 
-          // The control: a commit of the other instance moves the mark.
+          // The control: a commit of the other instance changes the token.
           await b.write('other', _bytes(5));
-          expect(await a.mark(), isNot(before));
+          expect(
+            await a.capabilities.otherWriters!.commitToken(),
+            isNot(before),
+          );
         },
       );
 
       test('the state record does not count', () async {
         await a.write('k', _bytes(5));
-        final mark = await a.mark();
+        final token = await a.capabilities.otherWriters!.commitToken();
         await scopeB.writeState(_bytes(12));
-        expect(await a.mark(), mark);
+        expect(await a.capabilities.otherWriters!.commitToken(), token);
         await b.write('o', _bytes(1));
-        expect(await a.mark(), isNot(mark));
+        expect(await a.capabilities.otherWriters!.commitToken(), isNot(token));
       });
 
       test(
         'a bucket folder that does not exist answers 0 and is not created',
         () async {
           final fresh = fileSystemBackendWithSeams('/nothing', os: disk);
-          expect(await fresh.mark(), 0);
-          await fresh.settle();
+          expect(await fresh.capabilities.otherWriters!.commitToken(), 0);
+          await fresh.capabilities.otherWriters!.settle();
           expect(await disk.folderExists('/nothing'), isFalse);
           await fresh.dispose();
         },
@@ -225,11 +230,14 @@ void registerFileSystemOtherWritersTests() {
         final bare = VolatileFileSystem()..lockSupported = false;
         final one = fileSystemBackendWithSeams('/store', os: bare);
         final two = fileSystemBackendWithSeams('/store', os: bare);
-        final before = await one.mark();
+        final before = await one.capabilities.otherWriters!.commitToken();
         await one.write('k', _bytes(1));
-        expect(await one.mark(), before);
+        expect(await one.capabilities.otherWriters!.commitToken(), before);
         await two.write('j', _bytes(1));
-        expect(await one.mark(), isNot(before));
+        expect(
+          await one.capabilities.otherWriters!.commitToken(),
+          isNot(before),
+        );
         await one.dispose();
         await two.dispose();
       });

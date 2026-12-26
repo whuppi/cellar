@@ -7,17 +7,17 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart';
-import 'package:cellar/src/testing/fakes/memory_part_store.dart';
 import 'package:test/test.dart';
 
 import 'store_validator.dart';
+import '../harness/forwarding_part_store.dart';
 
 Uint8List _seq(int length, [int salt = 0]) =>
     Uint8List.fromList([for (var i = 0; i < length; i++) (i * 3 + salt) % 251]);
 
 /// Every problem of [store] against the part store's spec: its names, each
 /// record it holds, and each part a generation holds under `part-space/`.
-Future<List<String>> _storeProblems(MemoryPartStore store) async {
+Future<List<String>> _storeProblems(ForwardingPartStore store) async {
   final names = <String>[...store.recordKeys];
   for (final generation in store.partGenerations) {
     for (var index = 0; ; index++) {
@@ -56,7 +56,7 @@ void registerPartStoreSpecTests() {
   test(
     'the part store\'s writes, copy, move, replaceMetadata and stamp validate',
     () async {
-      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       final backend = PartStoreBackend(store: store, partSize: 64);
       addTearDown(backend.dispose);
       const type = WriteOptions(
@@ -68,11 +68,11 @@ void registerPartStoreSpecTests() {
       await backend.writeStream('s', Stream.value(_seq(100, 5)));
       await backend.write('dir/k', _seq(10, 9));
       await backend.copy('a', 'c');
-      await backend.move('c', 'moved');
+      await backend.capabilities.mover!.move('c', 'moved');
       await backend.write('onto', _seq(20, 3));
-      await backend.move('moved', 'onto');
+      await backend.capabilities.mover!.move('moved', 'onto');
       await backend.replaceMetadata('a', metadata: {'m': '2'});
-      await backend.stamp(
+      await backend.capabilities.ageStamps!.stamp(
         'a',
         agedFrom: DateTime.utc(2024),
         ifMatch: (await backend.head('a'))!.etag!,

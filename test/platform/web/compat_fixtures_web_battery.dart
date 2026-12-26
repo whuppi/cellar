@@ -23,11 +23,9 @@ import '../../../tool/compat/core/idb_dump.dart';
 import '../../../tool/compat/core/model.dart';
 import '../../../tool/compat/core/ops.dart';
 import '../../../tool/compat/core/run.dart';
-import '../../../tool/compat/core/test_encryptor.dart';
 import '../../../tool/compat/core/web_encrypted_plan.dart';
 import '../../../tool/compat/known_defects_of.dart';
 import '../../../tool/compat/web/idb_io.dart';
-import '../../harness/fake_encryptor.dart';
 import '../../harness/timeouts.dart';
 
 const String _fixtureRoot = 'test/fixtures/compat';
@@ -48,14 +46,11 @@ Future<dynamic> _ask(
 /// encrypted.
 Cellar _todayCellar(String stack, String name) {
   final backend = IndexedDbBackend(databaseName: name);
-  final StorageBackend backing = stack == 'webEncrypted'
-      ? EncryptedBackend(
-          inner: backend,
-          encryptor: const TestObjectEncryptorV2(),
-          keyResolver: const FixedKeyResolver(testEncryptionKey),
-        )
-      : backend;
-  return Cellar.withBackends({'default': backing}, defaultBucket: 'default');
+  return Cellar.withBackends(
+    {'default': backend},
+    defaultBucket: 'default',
+    encryption: stack == 'webEncrypted' ? compatEncryptionV2() : null,
+  );
 }
 
 /// Checks one committed run of [stack] under [seed], written by [tag].
@@ -115,10 +110,18 @@ Future<void> _checkRun(String tag, String stack, int seed) async {
       final encrypted = stack == 'webEncrypted';
       final released = encrypted
           ? webEncryptedPlan(seed)
-          : generateOps(seed, fixtureReleaseOps, mix: opMixOfSeed(seed));
+          : generateOps(
+              seed,
+              fixtureReleaseOps,
+              mix: opMixOf(compatTags[tag]!.api, stack, seed),
+            );
       final ops = encrypted
           ? [...released, ...generateOps(100 + seed, 30, mix: webEncryptedMix)]
-          : generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed));
+          : generateOps(
+              seed,
+              fixtureTotalOps,
+              mix: opMixOf(compatTags[tag]!.api, stack, seed),
+            );
       for (final op in released) {
         model.apply(op);
       }

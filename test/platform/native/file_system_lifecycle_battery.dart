@@ -20,9 +20,11 @@ String _key(int i) => 'k${i.toString().padLeft(2, '0')}';
 void registerFileSystemLifecycleTests() {
   group('lifecycle on a real folder', () {
     late Directory tempDir;
+    late List<String> evictionErrors;
 
     setUp(() async {
       tempDir = await makeTempDir('cellar_lifecycle_');
+      evictionErrors = <String>[];
     });
 
     tearDown(() async {
@@ -40,6 +42,9 @@ void registerFileSystemLifecycleTests() {
         {'cache': backend},
         defaultBucket: 'cache',
         lifecycles: {'cache': lifecycle},
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.open();
       return (cellar, backend);
@@ -86,6 +91,7 @@ void registerFileSystemLifecycleTests() {
 
         await cellar.runLifecycle();
 
+        expect(evictionErrors, isEmpty);
         expect(await cellar.listKeys(''), [_key(3), _key(4)]);
       },
     );
@@ -100,7 +106,7 @@ void registerFileSystemLifecycleTests() {
       await cellar.write('fresh', _bytes(10));
       expect((await cellar.listKeys('')).length, 6);
 
-      // The first run only saves the clock (P2). A second run over the same
+      // The first run only saves the clock. A second run over the same
       // folder ages against that saved clock.
       await cellar.dispose();
       final (second, secondBackend) = await openAt(tempDir, lifecycle);
@@ -115,6 +121,7 @@ void registerFileSystemLifecycleTests() {
 
       await second.runLifecycle();
 
+      expect(evictionErrors, isEmpty);
       expect(await second.listKeys(''), ['fresh']);
     });
 
@@ -124,15 +131,16 @@ void registerFileSystemLifecycleTests() {
         Lifecycle(
           maxBytes: 20,
           runInterval: interval,
-          canEvict: (entry) {
-            asked.add(entry.key);
-            return entry.key != _key(0);
+          canEvict: (eviction) {
+            asked.add(eviction.entry.key);
+            return eviction.entry.key != _key(0);
           },
         ),
       );
 
       await cellar.runLifecycle();
 
+      expect(evictionErrors, isEmpty);
       expect(asked, contains(_key(0)));
       expect(await cellar.exists(_key(0)), isTrue);
       expect(await cellar.listKeys(''), [_key(0), _key(4)]);
@@ -144,6 +152,7 @@ void registerFileSystemLifecycleTests() {
       );
 
       expect(await cellar.shrinkTo(25), 20);
+      expect(evictionErrors, isEmpty);
       expect(await cellar.listKeys(''), [_key(3), _key(4)]);
       expect(await cellar.shrinkTo(0), 0);
       expect(await cellar.listKeys(''), isEmpty);

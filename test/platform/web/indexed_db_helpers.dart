@@ -13,6 +13,10 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../../tool/compat/web/idb_io.dart';
+import '../../batteries/hostile_record_battery.dart';
+import '../../harness/damageable_store.dart';
+
 /// Opens [databaseName] through the browser, runs [body] and closes it.
 Future<T> _withDb<T>(
   String databaseName,
@@ -114,6 +118,19 @@ Future<List<String>> rawStringKeys(String databaseName, String store) async => [
     (key! as JSString).toDart,
 ];
 
+/// The databases of the bucket [name]: its own, and each one its registry names,
+/// which are its volumes and the volumes it still has to remove. A browser that
+/// can list its databases is asked, since a list also shows one that no record
+/// names.
+Future<List<String>> databasesOf(String name) async {
+  if (listsDatabases) return databasesNamed(name);
+  return [
+    name,
+    for (final value in await rawAllValues(name, 'reserved'))
+      if (value.dartify() case {'name': final String volume}) volume,
+  ];
+}
+
 /// Every object record key, in key order.
 Future<List<String>> rawObjectKeys(String databaseName) =>
     rawStringKeys(databaseName, 'objects');
@@ -127,6 +144,51 @@ Future<Map<String, Object?>?> rawObjectRecord(
   if (value == null) return null;
   return (value.dartify()! as Map).cast<String, Object?>();
 }
+
+/// An IndexedDB store whose records a test can damage.
+DamageableStore damageableIndexedDb(String databaseName) => (
+  backend: IndexedDbBackend(databaseName: databaseName),
+  damage: (key, how) async {
+    final record = (await rawObjectRecord(databaseName, key))!;
+    await rawPut(
+      databaseName,
+      'objects',
+      key.toJS,
+      how == RecordDamage.whole
+          ? 'not a record'.toJS
+          : (record..remove('partCount')).jsify()!,
+    );
+  },
+  partsHeld: () async => (await rawPartRows(databaseName)).length,
+);
+
+/// [value] with the two marks of the hostile table as values of a row.
+Object? _hostileValue(Object? value) {
+  if (identical(value, hostileInfinity)) return double.infinity;
+  if (identical(value, hostileDeepList)) {
+    return [
+      [<Object?>[]],
+    ];
+  }
+  if (value is! Map) return value;
+  return {
+    for (final entry in value.entries) entry.key: _hostileValue(entry.value),
+  };
+}
+
+/// An IndexedDB store whose object rows a test can rewrite field by field.
+HostileStore hostileIndexedDb(String databaseName) => (
+  backend: IndexedDbBackend(databaseName: databaseName),
+  change: (key, change) async {
+    final row = change((await rawObjectRecord(databaseName, key))!);
+    await rawPut(
+      databaseName,
+      'objects',
+      key.toJS,
+      _hostileValue(row).jsify()!,
+    );
+  },
+);
 
 /// Every part row key of [databaseName] as `[key, generation, index]`, in key
 /// order.
@@ -274,6 +336,26 @@ Future<void> waitForOldStoreDrained(
   expect(await rawAllKeys(databaseName, 'files'), isEmpty);
 }
 
+/// Creates [databaseName] the way tag v1.0.0 made it: version 1 with its `files`
+/// store alone. A test plants its 1.0.0 rows here, before any build opens it:
+/// the first open by this build upgrades it, and its mark says born 1 by the
+/// real path.
+Future<void> makeOldStore(String databaseName) async {
+  final opened = Completer<void>();
+  final request = web.window.indexedDB.open(databaseName, 1);
+  request.onupgradeneeded = ((web.Event _) {
+    (request.result as web.IDBDatabase).createObjectStore('files');
+  }).toJS;
+  request.onsuccess = ((web.Event _) {
+    (request.result as web.IDBDatabase).close();
+    opened.complete();
+  }).toJS;
+  request.onerror = ((web.Event _) {
+    opened.completeError(StateError('the make of $databaseName failed'));
+  }).toJS;
+  await opened.future;
+}
+
 /// Creates the 2.0.0 stores of [databaseName] without writing a record, so a
 /// test can plant records straight through the browser.
 Future<void> ensureStoreSchema(String databaseName) async {
@@ -323,6 +405,11 @@ Future<void> plantPlainOldRecord(
 /// Puts in the 1.0.0 `files` store the records of [key] as its chunk layer
 /// left them: chunks `key__g<generation>__c<i>` and the manifest that names
 /// them.
+///
+/// Each chunk is a list of its own, as the streamed write of 1.0.0 stored it.
+/// With [asViews] each is a view of [bytes], as its `write` of a whole list
+/// stored it. A browser stores the whole buffer behind a view, so that is for
+/// small objects alone: 512 views of a 32 MiB list take 16 GiB of disk.
 Future<void> plantOldChunkedObject(
   String databaseName,
   String key,
@@ -332,6 +419,7 @@ Future<void> plantOldChunkedObject(
   DateTime? writtenAt,
   String? contentType,
   Map<String, String> metadata = const {},
+  bool asViews = false,
 }) async {
   final when = writtenAt ?? DateTime.utc(2024, 5, 6, 7, 8, 9);
   final count = bytes.isEmpty ? 0 : (bytes.length + chunkSize - 1) ~/ chunkSize;
@@ -345,7 +433,9 @@ Future<void> plantOldChunkedObject(
       'files',
       '${key}__g${generation}__c$i'.toJS,
       _fileRecord(
-        body: Uint8List.sublistView(bytes, start, end),
+        body: asViews
+            ? Uint8List.sublistView(bytes, start, end)
+            : bytes.sublist(start, end),
         contentType: null,
         metadata: const {},
         writtenAt: when,

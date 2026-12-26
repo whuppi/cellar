@@ -18,8 +18,12 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
 import 'package:cellar/src/format/record_check.dart' show Carried;
+import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/caller_stream.dart';
+import 'package:cellar/src/rules/error_rekeying.dart';
 
 /// The opening step every operation waits for, and the format mark.
 final class StoreOpening {
@@ -52,10 +56,6 @@ final class StoreOpening {
   /// Whether this instance has written or read the current format mark.
   bool formatMarked = false;
 
-  /// Whether the opening's schema rungs failed, so the first write must leave
-  /// the store at its old version and the next open retries them.
-  bool _rungsFailed = false;
-
   /// The format the store was born at, once its opening read the mark.
   int? storeBorn;
 
@@ -73,15 +73,18 @@ final class StoreOpening {
   Carried storeCarried = Carried.none;
 
   /// The one-time opening step, started by the first operation; every operation
-  /// waits for it.
-  Future<void> ready() => _opening ??= _runOpening();
+  /// waits for it, and a failure names [key], the key or prefix of its call. An
+  /// error about the format mark keeps the mark's own path.
+  Future<void> ready(String key) =>
+      namingFailedOpening(key, () => _opening ??= _runOpening());
 
   /// Runs the schema rungs, the open sweep and applies the backup setting,
   /// once. A failure clears the step so the next operation tries again.
   Future<void> _runOpening() async {
     _names.ranThisOpen = false;
     try {
-      await _failures.write('', () async {
+      await _failures.opening(() async {
+        await _gate.checkEpoch();
         await _runSchemaRungs();
         await _leftovers.sweep(atOpen: true);
         await _backup.applyAtOpen();
@@ -95,13 +98,14 @@ final class StoreOpening {
   /// Runs the schema rungs on an existing store and says whether it already
   /// carries the current format mark. A folder that does not exist yet gets
   /// its mark at its first write. A present mark that cannot be read throws
-  /// CorruptedMetadataError: the opening fails and the next operation retries
+  /// CorruptedRecordError: the opening fails and the next operation retries
   /// it, and nothing is written.
   Future<void> _runSchemaRungs() async {
     if (!await _context.os.folderExists(_context.baseDir)) return;
+    // A build that may not change the store leaves its names as they are.
+    if (await _gate.mayFillOrNull() == null) return;
     final rungs = await runFileSystemSchemaRungs(
       os: _context.os,
-      folder: _context.baseDir,
       reservedFolder: _paths.reservedFolder,
       namesRung: _names.renameAll,
       markRung: _markAfterNames,
@@ -110,33 +114,31 @@ final class StoreOpening {
     storeBorn = rungs.born;
     storeMinor = rungs.minor;
     storeCarried = rungs.carried;
-    final takeover = rungs.takeoverError;
-    if (takeover != null) {
-      // A takeover that failed leaves the store at its old version for the
-      // next open to try again.
-      _rungsFailed = true;
-      _context.onNotice?.call(
-        'cellar: could not take over the backup exclusion at ${_context.os.systemPath(_context.baseDir)}: $takeover',
-      );
-    }
   }
 
-  /// The mark part of rung 2, after the names were renamed and the takeover
-  /// succeeded. It runs under every stripe and the volume lock, after a re-read
+  /// The mark part of rung 2, after the names were renamed. It runs under
+  /// every stripe and the volume lock, after a re-read
   /// of the mark: a mark another instance wrote meanwhile stands. The renames
   /// were flushed before the locks were released, so the mark never reaches the
   /// disk ahead of a name it would hide. Answers whether the mark is there.
   Future<bool> _markAfterNames() async {
     var marked = false;
     try {
-      await _gate.underStripes(
+      await _gate.changing(
         [for (var i = 0; i <= CommitGate.stripeCount; i++) i],
-        (_) async {
+        (change) async {
           final mark = await readFileSystemFormatMark(
             _context.os,
             _paths.reservedFolder,
           );
-          if (mark.version < fileSystemFormatVersion) await ensureFormatMark();
+          if (mark.version < fileSystemFormatVersion) {
+            // The new mark says what the store was: the opening sets these only
+            // after its rungs, and this one writes before that.
+            storeBorn = mark.born;
+            storeMinor = mark.minor;
+            storeCarried = mark.carried;
+            await ensureFormatMark(held: change);
+          }
           marked = true;
         },
         wait: NamesUpgrade.lockWait,
@@ -145,8 +147,10 @@ final class StoreOpening {
       // The names are in their format: the mark is only a record of it, and a
       // later open or write writes it. A volume that cannot take it still
       // opens.
-      _context.onNotice?.call(
-        'cellar: could not write the format mark: $error',
+      tell(
+        () => _context.onNotice?.call(
+          StorageNotice('cellar: could not write the format mark: $error'),
+        ),
       );
     }
     return marked;
@@ -164,25 +168,66 @@ final class StoreOpening {
   }
 
   /// Writes the current format mark, after the bucket and reserved folders
-  /// exist and their names are flushed by [StoreFlush.baseNames]. The commit of
-  /// an object calls it under the key's lock, before the object's first rename.
-  /// A mark that cannot be written throws, and the commit fails with it.
-  Future<void> ensureFormatMark() async {
-    if (!formatMarked && !_rungsFailed) {
-      await _context.os.createFolder(_context.baseDir);
-      await _context.os.createFolder(_paths.reservedFolder);
+  /// exist and their names are flushed by [StoreFlush.baseNames]. A write calls
+  /// it before the object's first byte. A mark that cannot be written throws,
+  /// and the write fails with it.
+  ///
+  /// The mark is read and written under the volume lock, which every build
+  /// holds while it writes the mark: a mark another instance wrote first is
+  /// never replaced. A caller passes its token as [held]. One that holds the
+  /// volume lock writes under it, and one that holds no lock file (a fill) has
+  /// it taken here. For one that holds only key locks this answers false when
+  /// the mark still has to be written: it lets its locks go and asks for them
+  /// again together with the volume lock. Every other answer is true.
+  Future<bool> ensureFormatMark({MayChange? held}) async {
+    final change = held ?? await _gate.mayFill();
+    if (!formatMarked) {
+      await change.os.createFolder(_context.baseDir);
+      await change.os.createFolder(_paths.reservedFolder);
     }
     await _flusher.baseNames();
-    if (_rungsFailed) return;
-    if (formatMarked) return;
+    if (formatMarked) return true;
     // A name still under its old spelling is renamed by a later open: no mark
     // may say that every name is already in its format.
-    if (!_context.kept.isEmpty) return;
+    if (!_context.kept.isEmpty) return true;
+    switch (change.locks) {
+      case LocksHeld.volume:
+        await _markUnderVolumeLock(change);
+      case LocksHeld.none:
+        // The mark is read again under the lock, and what it says decides, so
+        // the epoch that only points to it is not asked for.
+        await _gate.underStripes([
+          CommitGate.volumeStripe,
+        ], (_) => _markUnderVolumeLock(change));
+      case LocksHeld.keys:
+        return false;
+    }
+    return true;
+  }
+
+  /// The part of [ensureFormatMark] that runs under the volume lock: a present mark of this major and at least this minor is never
+  /// rewritten, and this instance remembers what it found.
+  Future<void> _markUnderVolumeLock(MayChange change) async {
+    // Another write of this instance may have marked the store while this one
+    // waited for the lock.
+    if (formatMarked) return;
+    final present = await readFileSystemFormatMark(
+      _context.os,
+      _paths.reservedFolder,
+    );
+    if (present.present &&
+        present.version >= fileSystemFormatVersion &&
+        present.minor >= markMinor) {
+      storeMinor = present.minor;
+      storeCarried = present.carried;
+      formatMarked = true;
+      return;
+    }
     // The mark's temp carries this instance's id, so the owner file comes
     // first.
     await _owners.take();
     await writeFileSystemFormatMark(
-      _context.os,
+      change,
       _paths.reservedFolder,
       version: fileSystemFormatVersion,
       born: storeBorn ?? fileSystemFormatVersion,
@@ -197,26 +242,73 @@ final class StoreOpening {
   /// Runs [body], a write of the object (or prefix) [key]: a failed
   /// operation is a [StorageFullError] when the OS says the disk is full
   /// or over quota, else a [WriteError].
-  Future<T> writing<T>(String key, Future<T> Function() body) async {
-    await ready();
-    return _failures.write(key, body);
-  }
+  Future<T> writing<T>(String key, Future<T> Function() body) =>
+      _counted(() async {
+        await ready(key);
+        return _failures.write(key, body);
+      });
+
+  /// [writing] for a [body] that fills a file from [source], the caller's own
+  /// stream, whose errors reach the caller as they are.
+  Future<T> writingFrom<T>(
+    String key,
+    Stream<List<int>> source,
+    Future<T> Function(Stream<List<int>> carried) body,
+  ) => withCallerStream(source, (carried) => writing(key, () => body(carried)));
 
   /// Runs [body], a read of [key]: a failed operation is a [ReadError]. A
   /// missing key is the [ObjectNotFoundError] the body decides by existence,
   /// never this.
-  Future<T> reading<T>(String key, Future<T> Function() body) async {
-    await ready();
-    return _failures.read(key, body);
+  Future<T> reading<T>(String key, Future<T> Function() body) =>
+      _counted(() async {
+        await ready(key);
+        return _failures.read(key, body);
+      });
+
+  /// The calls of [writing] and [reading] that have not returned.
+  int _inFlight = 0;
+
+  /// Completes when [_inFlight] falls to zero; made by [waitIdle] and taken
+  /// away when it does.
+  Completer<void>? _idle;
+
+  /// Runs [run] as one call in flight.
+  Future<T> _counted<T>(Future<T> Function() run) async {
+    _inFlight++;
+    try {
+      return await run();
+    } finally {
+      _inFlight--;
+      if (_inFlight == 0) {
+        // The bound of a waitIdle may have completed this already.
+        final idle = _idle;
+        _idle = null;
+        if (idle != null && !idle.isCompleted) idle.complete();
+      }
+    }
+  }
+
+  /// Waits until no call is in flight, or until [bound] has passed, and says
+  /// whether none was in flight when it returned.
+  Future<bool> waitIdle(Duration bound) async {
+    if (_inFlight == 0) return true;
+    final idle = _idle ??= Completer<void>();
+    final timer = Timer(bound, () {
+      if (!idle.isCompleted) idle.complete();
+    });
+    await idle.future;
+    timer.cancel();
+    return _inFlight == 0;
   }
 
   /// Starts the opening step before a stream-returning operation returns. A
   /// disposed backend answers null, and the stream reports the error when it
-  /// is listened to.
-  Future<void>? forStream() {
+  /// is listened to. A failed opening is reported there too, and only there: a
+  /// stream that is listened to late, or never, leaves no uncaught error.
+  Future<void>? forStream(String key) {
     try {
       _context.checkNotDisposed();
-      return ready();
+      return ready(key)..ignore();
     } catch (_) {
       return null;
     }

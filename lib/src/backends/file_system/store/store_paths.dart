@@ -4,6 +4,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
+import 'package:cellar/src/contract/errors.dart' show InvalidKeyError;
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// The names of a store on its disk: where an object, its sidecar, a temp and
@@ -37,12 +38,18 @@ final class StorePaths {
   /// The name of the commit counter's file in the reserved folder.
   static const String clockName = 'clock';
 
-  /// The path of [key]. Every operation that takes a key reaches its file here,
-  /// so the key check runs once for all of them.
-  String file(String key) {
-    keys.validateBackendKey(key);
-    return pathOfNames(fsnames.pathOf(key));
+  /// The path of [key].
+  String file(String key) => pathOfNames(fsnames.pathOf(key));
+
+  /// The path of [key] for a call that would create it: a key with a name of
+  /// cellar's own files is refused.
+  String newFile(String key) {
+    keys.validateNewBackendKey(key);
+    return file(key);
   }
+
+  /// The name of a handle's own file for [key], see [fsnames.handleNameOf].
+  String handleNameOf(String key) => fsnames.handleNameOf(key);
 
   /// The path under the bucket of the names [names] (a folder chain, then the
   /// object's own file).
@@ -83,6 +90,26 @@ final class StorePaths {
     return keyOfListedPath(before);
   }
 
+  /// The key an earlier build's write of the temp at [path] was for, or null
+  /// when the name gives none. That build put the marker after the name of the
+  /// object's file, which was the last segment of the key as it is; the folders
+  /// may have their new names by now.
+  String? keyOfOlderTemp(String path) {
+    final names = path.substring(_context.baseDir.length + 1).split('/');
+    final at = names.last.lastIndexOf(keys.writeTempSuffix);
+    if (at < 1) return null;
+    final segment = names.removeLast().substring(0, at);
+    final folder = names.isEmpty ? '' : fsnames.keyOf(names);
+    if (folder == null) return null;
+    final key = folder.isEmpty ? segment : '$folder/$segment';
+    try {
+      keys.validateKey(key);
+      return key;
+    } on InvalidKeyError {
+      return null;
+    }
+  }
+
   /// Whether the entry of the top folder is a key's name or a split piece, the
   /// entries an empty prefix clears. A stranger's name is left alone.
   bool isKeyName(FolderEntry entry) {
@@ -94,14 +121,15 @@ final class StorePaths {
   /// The key a file of the folder [dirNames] belongs to, from its own name. A
   /// sidecar, a write temp and a tombstone belong to the key of their body, so
   /// their marker comes off the name before it is decoded. Null when no key
-  /// owns the file.
+  /// owns the file. An object an earlier build stored under a sidecar's name is
+  /// taken for the sidecar: `OwnFiles` tells the two apart.
   String? keyOfFileName(String name, List<String> dirNames) {
     var body = name;
     if (body.endsWith(keys.sidecarSuffix)) {
       body = body.substring(0, body.length - keys.sidecarSuffix.length);
-    } else {
+    } else if (keys.isTempName(name)) {
       for (final marker in [keys.writeTempSuffix, keys.tombstoneSuffix]) {
-        final at = body.indexOf(marker);
+        final at = body.lastIndexOf(marker);
         if (at >= 0) {
           body = body.substring(0, at);
           break;
@@ -112,17 +140,14 @@ final class StorePaths {
     return fsnames.keyOf([...dirNames, body]);
   }
 
+  /// The key of the object whose body is the file [name] of the folder
+  /// [dirNames], or null when no key gives those names.
+  String? keyOfBody(String name, List<String> dirNames) =>
+      fsnames.keyOf([...dirNames, name]);
+
   /// Whether [path], an entry of the bucket's root folder, is the folder of
   /// cellar's own files.
   bool isReservedName(String path) => nameOf(path) == keys.reservedFolderName;
-
-  /// Whether [path] is an object's body: no sidecar, tombstone or write temp.
-  bool isUserFile(String path) {
-    if (path.endsWith(keys.sidecarSuffix)) return false;
-    if (path.contains(keys.tombstoneSuffix)) return false;
-    if (path.contains(keys.writeTempSuffix)) return false;
-    return true;
-  }
 
   /// The name of the owners folder in the reserved folder.
   static const String ownersFolderName = 'owners';
@@ -140,11 +165,28 @@ final class StorePaths {
   static const String _trashFolderName = 'trash';
   static const String _stagingFolderName = 'staging';
 
+  static final RegExp _volumeWrapperName = RegExp(r'^\.v[0-9a-f]{16}$');
+
+  /// Whether [name] is the name of a volume's folder: `.v` and 16 lower-case
+  /// hex digits. A key's name never starts with a dot, so no key's folder is
+  /// one. The name alone makes no volume, see [volumeMarkerOf].
+  static bool isVolumeWrapperName(String name) =>
+      _volumeWrapperName.hasMatch(name);
+
+  /// The file that makes [wrapper] a volume. Its presence is the whole test:
+  /// cellar writes it last, beside the engine's folder, where nothing an engine
+  /// makes by its own path can lie.
+  static String volumeMarkerOf(String wrapper) => '$wrapper/made';
+
+  /// The folder of the engine inside [wrapper].
+  static String volumeDataOf(String wrapper) => '$wrapper/data';
+
   /// The folder of the bucket's volumes.
   String get volumesFolder => '$reservedFolder/$volumesFolderName';
 
-  /// Where a delete moves an incarnation, in one rename, before it removes
-  /// it, and where the sweep at open removes what a crash left.
+  /// Where a delete moves a volume's incarnation, and a prefix delete an object
+  /// folder, in one rename before it removes it, and where the sweep at open
+  /// removes what a crash left.
   String get trashFolder => '$reservedFolder/$_trashFolderName';
 
   /// Where a copy fills the new incarnation before it is renamed into place,

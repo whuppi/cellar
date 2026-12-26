@@ -9,8 +9,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 
 /// One object as the old chunk layout holds it: a manifest naming its
-/// generation, chunk count, size and checksum, and chunk records for its
-/// bytes.
+/// generation, chunk count and size, and chunk records for its bytes.
 final class OldChunkObject {
   /// Builds one old chunk-layout object.
   const OldChunkObject({
@@ -21,7 +20,6 @@ final class OldChunkObject {
     required this.contentType,
     required this.metadata,
     required this.lastModified,
-    this.crc32,
   });
 
   /// The object's key.
@@ -44,9 +42,6 @@ final class OldChunkObject {
 
   /// The time the object was last written.
   final DateTime lastModified;
-
-  /// The checksum the manifest kept, or null.
-  final String? crc32;
 }
 
 /// Frozen code that reads one old chunk layout over a [StorageBackend].
@@ -61,13 +56,12 @@ abstract interface class OldChunkReader {
   String chunkKey(String key, int generation, int index);
 
   /// The manifest metadata recording a write of [generation], [chunkCount]
-  /// and [totalSize] with user [metadata] and [crc32].
+  /// and [totalSize] with user [metadata].
   Map<String, String> manifestMetadata({
     required Map<String, String> metadata,
     required int generation,
     required int chunkCount,
     required int totalSize,
-    String? crc32,
   });
 
   /// The manifest held for [key] in [store], or null.
@@ -81,10 +75,10 @@ abstract interface class OldChunkReader {
   /// is not one.
   OldChunkObject? manifestOfEntry(String recordKey, ObjectInfo info);
 
-  /// The whole body of [object], checked against its size and checksum.
+  /// The whole body of [object]: every chunk its manifest counts.
   Future<Uint8List> read(StorageBackend store, OldChunkObject object);
 
-  /// The chunks of [object]'s body in order.
+  /// The chunks of [object]'s body in order, each read as a stream.
   Stream<Uint8List> body(StorageBackend store, OldChunkObject object);
 
   /// The bytes `[start, start+length)` of [object]'s body.
@@ -94,6 +88,11 @@ abstract interface class OldChunkReader {
     int start,
     int length,
   );
+
+  /// Throws a `CorruptedObjectError` when [object] has chunks that its manifest
+  /// does not count, since a caller's metadata replaced the count: a move of
+  /// what is counted would delete them.
+  Future<void> refuseUncounted(StorageBackend store, OldChunkObject object);
 
   /// Deletes the chunk records under [key] that [named] does not name; with
   /// [named] null, every chunk record under [key].

@@ -34,10 +34,7 @@ make check DART=dart FLUTTER=flutter
 make check
 ```
 
-Runs `lint-shell` + `analyze` (which resolves, formats and analyzes) +
-`analyze-floor` (lowest allowed deps) + `platforms` (pana attribution) +
-`test-guards` (mechanical test-suite rules) + `test` (VM + real-Chrome
-batteries) + `test-example` (the example's pinned output). Must pass.
+Runs the `check` target of the `Makefile`. Must pass.
 Don't suppress with `// ignore:` — fix the underlying issue.
 
 Touching `cellar_flutter` too? It depends on the published `cellar`
@@ -62,7 +59,7 @@ your fork / feature branch ──PR──► dev
 
 CI calls Makefile targets — same commands locally and in CI.
 
-You don't write changelog entries, bump versions, or touch `prod`.
+The maintainer writes the changelog entry and bumps versions. Don't touch `prod`.
 The maintainer handles releases.
 
 No AI co-author lines in commits: the maintainer is the author. Never force-push
@@ -75,12 +72,13 @@ No AI co-author lines in commits: the maintainer is the author. Never force-push
 - Match existing code in the repo.
 - No `dart:io` reachable from `lib/cellar.dart` on web — the barrel
   stays web-safe via the conditional exports in `default_backend/`
-  and the backend split. `dart:io` code lives behind `*_native.dart`
-  files only. Held by `make platforms`, which fails when pana drops
-  the web platform.
+  and the backend split. `dart:io` code lives behind `*_io.dart` files and `os/`
+  only; the other files of the filesystem backend may import
+  `FileSystemException` from it and nothing else. Held by `make platforms`, which fails when pana drops
+  the web platform, and by `make test-guards`.
 - **The core never guesses storage locations.** No environment reads,
-  no conventions, no plugin asks. Locations arrive via `roots:` /
-  `atPath` — autos belong to `cellar_flutter`. Held by the "construction
+  no conventions, no plugin asks. Locations arrive via `roots:`, or a `FileSystemBackend` given to
+  `Cellar.withBackends` — autos belong to `cellar_flutter`. Held by the "construction
   validation" and "open" groups in `test/batteries/cellar_battery.dart`.
 - Backends implement `StorageBackend` completely and pass the
   conformance battery — behavior is pinned in

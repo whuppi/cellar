@@ -5,8 +5,12 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_object_reads.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_read.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
@@ -21,7 +25,13 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
+
+/// Test hook: awaited after a verify has found an object with a checksum and
+/// before it pins the version it reads. Null outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeVerifyPin;
 
 /// One pinned version of an object: its record, its parts and the shared
 /// lease on its generation, which [release] lets go of.
@@ -37,6 +47,27 @@ final class ObjectVersion {
 
   /// Lets the generation go.
   final Future<void> Function() release;
+
+  /// The bytes from [start] to [end], which is not past the object's end: one
+  /// piece from each part that holds some of them. The part size is the row's
+  /// own, since another build may have cut the body.
+  Future<List<Uint8List>> pieces(int start, int end) async {
+    final out = <Uint8List>[];
+    final partSize = record.partSize;
+    for (var n = start ~/ partSize; n * partSize < end; n++) {
+      if (n >= parts.length) {
+        throw CorruptedObjectError(
+          record.key,
+          cause: 'missing part $n of generation ${record.generation}',
+        );
+      }
+      final partStart = n * partSize;
+      final lo = max(start, partStart) - partStart;
+      final hi = min(end, partStart + partSize) - partStart;
+      out.add(await parts[n].read(lo, hi));
+    }
+    return out;
+  }
 }
 
 /// Reads an object under the hold of its generation.
@@ -62,7 +93,7 @@ final class ObjectReads {
 
   /// What `IndexedDbStore.pin` does.
   Future<ObjectVersion> pin(String key) => _transactions.read(key, () async {
-    await _older.ensure();
+    await _older.ensure(key);
     while (true) {
       final first = await _records.read(key);
       if (first == null) throw ObjectNotFoundError(key);
@@ -106,7 +137,7 @@ final class ObjectReads {
   Future<({ParsedRecord? record, List<PartBody> parts, bool complete})>
   _readUnderLease(String key, ParsedRecord first) =>
       _transactions.read(key, () async {
-        final db = await _connection.toRead(key);
+        final db = await _connection.open(key);
         final tx = transactionOn(
           db,
           [indexedDbObjectsStore.toJS, indexedDbPartsStore.toJS].toJS,
@@ -128,7 +159,15 @@ final class ObjectReads {
         for (var i = 0; i < dartKeys.length; i++) {
           final cells = (dartKeys[i]!.dartify()! as List).cast<Object?>();
           final index = wholeNumberOf(cells[2]) ?? (cells[2]! as num).toInt();
-          final part = PartBody.stored(dartVals[i]);
+          final value = dartVals[i];
+          if (value == null) {
+            // Believed only with a count of 0: a browser may answer no value
+            // for a row that is there.
+            final count = await readRequest(parts.count(dartKeys[i]), key);
+            if ((count! as JSNumber).toDartInt == 0) continue;
+            throw ReadError(key, cause: noValueCause);
+          }
+          final part = PartBody.stored(value);
           if (part == null) {
             throw CorruptedObjectError(
               key,
@@ -161,10 +200,10 @@ final class ObjectReads {
     var size = 0;
     for (var i = 0; i < parts.length; i++) {
       size += parts[i].size;
-      if (i < parts.length - 1 && parts[i].size != bodyPartSize) {
+      if (i < parts.length - 1 && parts[i].size != record.partSize) {
         throw CorruptedObjectError(
           key,
-          cause: 'part $i has ${parts[i].size} bytes, not $bodyPartSize',
+          cause: 'part $i has ${parts[i].size} bytes, not ${record.partSize}',
         );
       }
     }
@@ -184,17 +223,17 @@ final class ObjectReads {
   /// What `IndexedDbStore.read` does.
   Future<Uint8List> read(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       for (var attempt = 0; attempt < 4; attempt++) {
         final found = await _records.find(key);
-        final rec = found.current;
+        final rec = found.current?.whole;
         final rung = _older.engine;
         if (rec == null) {
-          final info = found.old;
+          final info = found.old?.whole;
           if (rung != null && info != null) {
             try {
-              return await rung.readRange(key, start: 0, length: info.size);
+              return await rung.readWhole(key);
             } on ObjectNotFoundError {
               continue;
             }
@@ -223,28 +262,29 @@ final class ObjectReads {
   /// What `IndexedDbStore.readStream` does.
   Stream<List<int>> readStream(String key) async* {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     for (var attempt = 0; attempt < 4; attempt++) {
       final found = await _transactions.read(key, () => _records.find(key));
-      final rec = found.current;
+      final rec = found.current?.whole;
       final rung = _older.engine;
       if (rec == null) {
-        final info = found.old;
+        final info = found.old?.whole;
         if (rung != null && info != null) {
-          Uint8List bytes;
+          final OldRead read;
           try {
-            bytes = info.size == 0
-                ? Uint8List(0)
-                : await _transactions.read(
-                    key,
-                    () => rung.readRange(key, start: 0, length: info.size),
-                  );
+            read = await rung.openRead(key);
           } on ObjectNotFoundError {
             continue;
           }
-          for (var offset = 0; offset < bytes.length; offset += bodyPartSize) {
-            final end = min(offset + bodyPartSize, bytes.length);
-            yield bytes.sublist(offset, end);
+          try {
+            for (var offset = 0; ;) {
+              final bytes = await read.part(offset, bodyPartSize);
+              if (bytes.isEmpty) break;
+              offset += bytes.length;
+              yield bytes;
+            }
+          } finally {
+            await read.close();
           }
           return;
         }
@@ -294,23 +334,17 @@ final class ObjectReads {
     required int length,
   }) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       for (var attempt = 0; attempt < 4; attempt++) {
         final found = await _records.find(key);
-        final rec = found.current;
+        final rec = found.current?.whole;
         final rung = _older.engine;
         if (rec == null) {
-          final info = found.old;
-          if (rung != null && info != null) {
-            final end = min(start + length, info.size);
-            if (start >= info.size || end <= start) return Uint8List(0);
+          if (rung != null && found.old?.whole != null) {
+            if (length <= 0) return Uint8List(0);
             try {
-              return await rung.readRange(
-                key,
-                start: start,
-                length: end - start,
-              );
+              return await rung.readRange(key, start: start, length: length);
             } on ObjectNotFoundError {
               continue;
             }
@@ -323,18 +357,8 @@ final class ObjectReads {
           final end = min(start + length, size);
           if (start >= size || end <= start) return Uint8List(0);
           final builder = BytesBuilder(copy: false);
-          for (var n = start ~/ bodyPartSize; n * bodyPartSize < end; n++) {
-            final partStart = n * bodyPartSize;
-            final partEnd = min(partStart + bodyPartSize, size);
-            final lo = max(start, partStart) - partStart;
-            final hi = min(end, partEnd) - partStart;
-            if (n >= v.parts.length) {
-              throw CorruptedObjectError(
-                key,
-                cause: 'missing part $n of generation ${v.record.generation}',
-              );
-            }
-            builder.add(await v.parts[n].read(lo, hi));
+          for (final piece in await v.pieces(start, end)) {
+            builder.add(piece);
           }
           return builder.takeBytes();
         } finally {
@@ -348,20 +372,21 @@ final class ObjectReads {
   /// What `IndexedDbStore.head` does.
   Future<ObjectInfo?> head(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       final found = await _records.find(key);
-      if (found.current != null) return _rows.infoOf(found.current!);
-      return found.old;
+      final current = found.current;
+      if (current != null) return _rows.infoOf(current.whole);
+      return found.old?.whole;
     });
   }
 
   /// What `IndexedDbStore.exists` does.
   Future<bool> exists(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
-      final db = await _connection.toRead(key);
+      final db = await _connection.open(key);
       final store = transactionOn(
         db,
         indexedDbObjectsStore.toJS,
@@ -374,29 +399,34 @@ final class ObjectReads {
       final rung = _older.engine;
       if (rung == null) return false;
       if (await rung.recordOf(key) != null) return true;
-      return await _records.read(key) != null;
+      return (await _records.find(key)).current != null;
     });
   }
 
   /// What `IndexedDbStore.verify` does.
   Future<VerifyOutcome> verify(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       final found = await _records.find(key);
-      final rec = found.current;
+      final rec = found.current?.whole;
       if (rec == null) {
-        if (found.old != null) return VerifyOutcome.noChecksum;
+        if (found.old?.whole != null) return VerifyOutcome.noChecksum;
         throw ObjectNotFoundError(key);
       }
       if (rec.crc32 == null) return VerifyOutcome.noChecksum;
+      await debugBeforeVerifyPin?.call();
       final v = await pin(key);
       try {
+        // The checksum of the version the parts are of: a write may have landed
+        // since the lookup.
+        final kept = v.record.crc32;
+        if (kept == null) return VerifyOutcome.noChecksum;
         final crc = Crc32();
         for (final part in v.parts) {
           crc.add(await part.read());
         }
-        _expectChecksum(key, rec.crc32!, crc.value);
+        _expectChecksum(key, kept, crc.value);
         return VerifyOutcome.verified;
       } finally {
         await v.release();
@@ -417,20 +447,18 @@ final class ObjectReads {
   /// What `IndexedDbStore.materializeKey` does.
   Future<MaterializedUri> materializeKey(String key) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(key);
     return _transactions.read(key, () async {
       final rung = _older.engine;
       final rec = await _records.read(key);
       if (rec == null && rung != null) {
-        final info = await rung.recordOf(key);
+        final info = (await rung.recordOf(key))?.whole;
         if (info != null) {
           final moved = await _tryMoveNow(key, rung);
           if (!moved) {
             final Uint8List bytes;
             try {
-              bytes = info.size == 0
-                  ? Uint8List(0)
-                  : await rung.readRange(key, start: 0, length: info.size);
+              bytes = await rung.readWhole(key);
             } on ObjectNotFoundError {
               // Moved under the read: a new lookup finds it in the current
               // store.

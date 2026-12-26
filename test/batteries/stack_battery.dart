@@ -5,15 +5,15 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/rules/key_validation.dart' show stateKey;
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import 'key_namespace_battery.dart';
-import 'legacy_pair_battery.dart';
+import 'conflicting_pair_battery.dart';
+import '../harness/forwarding_part_store.dart';
+import '../harness/test_encryption.dart';
 
 /// Decorator composition tests: Encrypted over PartStoreBackend,
 /// PartStoreBackend over Encrypted, the Cellar facade over them, caller
@@ -27,23 +27,18 @@ void runStackBattery() {
   _volumeClaims();
   _forwardingDisposal();
   _keyNamespace();
-  _legacyPairs();
+  _conflictingPairs();
   group('Decorator stacks', () {
     Uint8List seq(int n) =>
         Uint8List.fromList(List.generate(n, (i) => i % 256));
 
     group('Encrypted over PartStoreBackend', () {
-      late MemoryPartStore store;
+      late ForwardingPartStore store;
       late StorageBackend stack;
 
       setUp(() {
-        store = MemoryPartStore(maxValueBytes: 64 * 1024);
-        stack = EncryptedBackend(
-          inner: partStoreBackend(store: store, partSize: 64),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-          encryptByDefault: true,
-        );
+        store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
+        stack = encryptedOver(partStoreBackend(store: store, partSize: 64));
       });
 
       test('round-trips bytes across boundary sizes', () async {
@@ -61,16 +56,14 @@ void runStackBattery() {
     });
 
     group('Cellar facade wraps the stack transparently', () {
-      late MemoryPartStore store;
+      late ForwardingPartStore store;
       late Cellar cellar;
 
       setUp(() async {
-        store = MemoryPartStore(maxValueBytes: 64 * 1024);
-        final stack = EncryptedBackend(
-          inner: partStoreBackend(store: store, partSize: 64),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-          encryptByDefault: true,
+        store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
+        final stack = encryptedOver(
+          bucket: 'main',
+          partStoreBackend(store: store, partSize: 64),
         );
         cellar = Cellar.withBackends(
           {'main': stack},
@@ -104,8 +97,8 @@ void runStackBattery() {
 
 /// A store written by an older version that holds `a` and `a/x` keeps working,
 /// over every stack that can hold such a store.
-void _legacyPairs() {
-  final stacks = <String, LegacyStack Function()>{
+void _conflictingPairs() {
+  final stacks = <String, ConflictingPairStack Function()>{
     'InMemory': () {
       final memory = InMemoryBackend();
       return (
@@ -115,7 +108,7 @@ void _legacyPairs() {
       );
     },
     'PartStoreBackend over MemoryPartStore': () {
-      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       return (
         stack: partStoreBackend(store: store, partSize: 64),
         plant: (String key, Uint8List bytes) =>
@@ -126,23 +119,15 @@ void _legacyPairs() {
     'Encrypted over InMemory': () {
       final memory = InMemoryBackend();
       return (
-        stack: EncryptedBackend(
-          inner: memory,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-        ),
+        stack: encryptedOver(memory),
         plant: (String key, Uint8List bytes) async => memory.plant(key, bytes),
         readable: false,
       );
     },
     'Encrypted over PartStoreBackend': () {
-      final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       return (
-        stack: EncryptedBackend(
-          inner: partStoreBackend(store: store, partSize: 64),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-        ),
+        stack: encryptedOver(partStoreBackend(store: store, partSize: 64)),
         plant: (String key, Uint8List bytes) =>
             plantPartObject(store, key, bytes),
         readable: false,
@@ -150,17 +135,17 @@ void _legacyPairs() {
     },
   };
   for (final entry in stacks.entries) {
-    runLegacyPairBattery(entry.key, entry.value);
+    runConflictingPairBattery(entry.key, entry.value);
   }
 }
 
 /// The rules of the key namespace hold over every stack, whatever it is
 /// built from.
 void _keyNamespace() {
-  final stacks = <String, StorageBackend Function()>{
+  final stacks = <String, StorageBackend Function(String bucket)>{
     ..._encryptedStacks,
-    'InMemory': InMemoryBackend.new,
-    'PartStoreBackend over MemoryPartStore': partStoreBackend,
+    'InMemory': (_) => InMemoryBackend(),
+    'PartStoreBackend over MemoryPartStore': (_) => partStoreBackend(),
   };
   for (final entry in stacks.entries) {
     runKeyNamespaceBattery(entry.key, entry.value);
@@ -232,16 +217,9 @@ void _volumeClaims() {
     final stacks = <String, StorageBackend Function()>{
       'InMemory': InMemoryBackend.new,
       'PartStoreBackend over MemoryPartStore': partStoreBackend,
-      'Encrypted over InMemory': () => EncryptedBackend(
-        inner: InMemoryBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-      ),
-      'Encrypted over PartStoreBackend': () => EncryptedBackend(
-        inner: partStoreBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-      ),
+      'Encrypted over InMemory': () => encryptedOver(InMemoryBackend()),
+      'Encrypted over PartStoreBackend': () =>
+          encryptedOver(partStoreBackend()),
     };
 
     for (final entry in stacks.entries) {
@@ -260,7 +238,7 @@ void _volumeClaims() {
           final scope = StorageScope(entry.value());
           final calls = <String, Future<Object?> Function()>{
             'create': () => scope.volumes.create('db'),
-            'list': () => scope.volumes.list(),
+            'list': () => scope.volumes.listKeys(''),
             'size': () => scope.volumes.size('db'),
             'delete': () => scope.volumes.delete('db'),
             'copy': () => scope.volumes.copy('db', 'db2'),
@@ -293,11 +271,7 @@ void _volumeClaims() {
         'by no forwarding wrapper that does not pass it on', () {
       final memory = InMemoryBackend();
       final engine = partStoreBackend();
-      final encrypted = EncryptedBackend(
-        inner: engine,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('stack'),
-      );
+      final encrypted = encryptedOver(engine);
 
       expect(memory.capabilities.storedBytes, isNotNull);
       expect(engine.capabilities.storedBytes, isNotNull);
@@ -318,13 +292,78 @@ void _volumeClaims() {
   });
 
   group('The mover', () {
-    test('is offered by a backend that renames and by the engine, which '
-        'moves two records and no part', () {
-      final memory = InMemoryBackend();
-      final engine = partStoreBackend();
+    /// Moves an object of several parts with the mover of [stack], and expects
+    /// it whole at its new key: its bytes, its record and the time it was
+    /// written, which [restamp] sets in the store.
+    Future<void> expectMoves(
+      StorageBackend stack,
+      void Function(String key, DateTime when) restamp,
+    ) async {
+      final body = Uint8List.fromList(List.generate(9000, (i) => i % 251));
+      await stack.write(
+        'from',
+        body,
+        const WriteOptions(contentType: 'x/y', metadata: {'tag': '1'}),
+      );
+      // An object written again would carry a later time.
+      final written = DateTime.utc(2026, 1, 2);
+      restamp('from', written);
+      final before = (await stack.head('from'))!;
+      expect(before.lastModified, written);
 
-      expect(memory.capabilities.mover, same(memory));
-      expect(engine.capabilities.mover, same(engine));
+      final mover = stack.capabilities.mover;
+      expect(mover, isNotNull);
+      await mover!.move('from', 'to');
+
+      expect(await stack.exists('from'), isFalse);
+      expect(await stack.read('to'), body);
+      final after = (await stack.head('to'))!;
+      expect(after.size, before.size);
+      expect(after.contentType, 'x/y');
+      expect(after.metadata, {'tag': '1'});
+      expect(after.encrypted, before.encrypted);
+      expect(after.lastModified, written);
+    }
+
+    test('of a backend that renames moves the object, and keeps what a move '
+        'keeps', () {
+      final memory = InMemoryBackend();
+      return expectMoves(memory, memory.setLastModified);
+    });
+
+    for (final encrypted in [false, true]) {
+      test('of the engine${encrypted ? ', under encryption,' : ''} moves two '
+          'records and no part', () async {
+        final store = ForwardingPartStore.memory();
+        final engine = partStoreBackend(store: store, partSize: 1024);
+        final StorageBackend stack = encrypted ? encryptedOver(engine) : engine;
+        await stack.write('from', Uint8List(9000));
+        final generations = store.partGenerations.toSet();
+        final puts = store.partPuts;
+        final deletes = store.partDeletes;
+
+        await stack.capabilities.mover!.move('from', 'to');
+
+        expect(store.partGenerations.toSet(), generations);
+        expect(store.partPuts, puts);
+        expect(store.partDeletes, deletes);
+        await stack.delete('to');
+        await expectMoves(stack, store.restampRecord);
+      });
+    }
+
+    test('is offered by the encryption layer exactly when the store below '
+        'offers one', () {
+      for (final store in <StorageBackend>[
+        InMemoryBackend(),
+        partStoreBackend(),
+      ]) {
+        expect(store.capabilities.mover, isNotNull);
+        expect(encryptedOver(store).capabilities.mover, isNotNull);
+        final without = CapabilityWrapper(store);
+        expect(without.capabilities.mover, isNull);
+        expect(encryptedOver(without).capabilities.mover, isNull);
+      }
     });
 
     test('is none for a ForwardingBackend until a subclass passes it on', () {
@@ -347,11 +386,8 @@ void _volumeClaims() {
 void _plantedCellarNames() {
   const planted = 'cellar.later';
   final bytes = Uint8List.fromList(List.generate(64, (i) => i));
-  StorageBackend encrypted(StorageBackend inner) => EncryptedBackend(
-    inner: inner,
-    encryptor: FakeEncryptor(),
-    keyResolver: const FixedKeyResolver('test-key'),
-  );
+  StorageBackend encrypted(StorageBackend inner) =>
+      encryptedOver(inner, bucket: 'main');
   final stacks =
       <String, ({StorageBackend stack, StorageBackend raw}) Function()>{
         'InMemory': () {
@@ -527,7 +563,7 @@ void _contendedMetadata() {
 void _patchValidatesSet() {
   const planted = 'cellar.later';
   group('patchMetadata validates set before it writes', () {
-    for (final name in [planted, 'encrypted']) {
+    for (final name in [planted, 'cellar.encrypted']) {
       test('a $name in set throws ArgumentError and writes nothing', () async {
         final store = InMemoryBackend();
         await store.write(
@@ -553,18 +589,13 @@ void _patchValidatesSet() {
   });
 }
 
-/// Every stack that holds encrypted objects, built fresh each call.
-final Map<String, StorageBackend Function()> _encryptedStacks = {
-  'Encrypted over InMemory': () => EncryptedBackend(
-    inner: InMemoryBackend(),
-    encryptor: FakeEncryptor(),
-    keyResolver: const FixedKeyResolver('test-key'),
-  ),
-  'Encrypted over PartStoreBackend': () => EncryptedBackend(
-    inner: partStoreBackend(),
-    encryptor: FakeEncryptor(),
-    keyResolver: const FixedKeyResolver('test-key'),
-  ),
+/// Every stack that holds encrypted objects, built fresh each call for the
+/// bucket it is given.
+final Map<String, StorageBackend Function(String bucket)> _encryptedStacks = {
+  'Encrypted over InMemory': (bucket) =>
+      encryptedOver(InMemoryBackend(), bucket: bucket),
+  'Encrypted over PartStoreBackend': (bucket) =>
+      encryptedOver(partStoreBackend(), bucket: bucket),
 };
 
 /// What a caller reads back is what the caller wrote: a layer's own names
@@ -577,7 +608,7 @@ void _callerMetadata() {
     for (final entry in _encryptedStacks.entries) {
       group(entry.key, () {
         late StorageBackend stack;
-        setUp(() => stack = entry.value());
+        setUp(() => stack = entry.value('main'));
 
         test('head and list hold exactly what the caller wrote', () async {
           await stack.write(
@@ -709,19 +740,10 @@ void _callerMetadata() {
       final plainStacks = <String, StorageBackend Function()>{
         'InMemory': InMemoryBackend.new,
         'PartStoreBackend over MemoryPartStore': partStoreBackend,
-        'Encrypted over InMemory, plaintext by default': () => EncryptedBackend(
-          inner: InMemoryBackend(),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-          encryptByDefault: false,
-        ),
+        'Encrypted over InMemory, plaintext by default': () =>
+            encryptedOver(InMemoryBackend(), mode: EncryptionMode.onRequest),
         'Encrypted over PartStoreBackend, plaintext by default': () =>
-            EncryptedBackend(
-              inner: partStoreBackend(),
-              encryptor: FakeEncryptor(),
-              keyResolver: const FixedKeyResolver('test-key'),
-              encryptByDefault: false,
-            ),
+            encryptedOver(partStoreBackend(), mode: EncryptionMode.onRequest),
       };
       for (final entry in plainStacks.entries) {
         test(entry.key, () async {
@@ -739,11 +761,9 @@ void _callerMetadata() {
       }
 
       test('while an explicit encrypt: true object says it is', () async {
-        final stack = EncryptedBackend(
-          inner: InMemoryBackend(),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('test-key'),
-          encryptByDefault: false,
+        final stack = encryptedOver(
+          InMemoryBackend(),
+          mode: EncryptionMode.onRequest,
         );
         await stack.write('p', bytes);
         await stack.write('e', bytes, const WriteOptions(encrypt: true));
@@ -759,8 +779,8 @@ void _callerMetadata() {
           late Cellar cellar;
           setUp(() async {
             cellar = Cellar.withBackends({
-              'one': entry.value(),
-              'two': entry.value(),
+              'one': entry.value('one'),
+              'two': entry.value('two'),
             }, defaultBucket: 'one');
             await cellar.open();
             await cellar.write(
@@ -804,12 +824,12 @@ void _callerMetadata() {
 /// metadata map, so `generation`, `chunkCount` and `totalSize` are the
 /// caller's again.
 void _reservedNames() {
-  final applicationRefused = [...reservedMetadataNames, 'cellar.x'];
+  final applicationRefused = [...encryptedMetadataNames, 'cellar.x'];
   final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
-  final stacks = <String, StorageBackend Function()>{
+  final stacks = <String, StorageBackend Function(String bucket)>{
     ..._encryptedStacks,
-    'InMemory': InMemoryBackend.new,
-    'PartStoreBackend over MemoryPartStore': partStoreBackend,
+    'InMemory': (_) => InMemoryBackend(),
+    'PartStoreBackend over MemoryPartStore': (_) => partStoreBackend(),
   };
 
   group('Reserved metadata names at the facade', () {
@@ -818,7 +838,7 @@ void _reservedNames() {
         late Cellar cellar;
         setUp(() async {
           cellar = Cellar.withBackends({
-            'main': entry.value(),
+            'main': entry.value('main'),
           }, defaultBucket: 'main');
           await cellar.open();
         });
@@ -875,11 +895,7 @@ void _reservedNames() {
     late EncryptedBackend encrypted;
     setUp(() {
       engine = partStoreBackend();
-      encrypted = EncryptedBackend(
-        inner: InMemoryBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-      );
+      encrypted = encryptedOver(InMemoryBackend());
     });
 
     for (final name in ['generation', 'chunkCount', 'totalSize']) {
@@ -947,12 +963,9 @@ void _reservedNames() {
       });
     }
 
-    test('a hand-built stack refuses the encryption names only', () async {
-      final stack = EncryptedBackend(
-        inner: partStoreBackend(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-      );
+    test('a hand-built stack refuses the layer\'s names, and takes the bare '
+        'names of 1.0.0 as the caller\'s', () async {
+      final stack = encryptedOver(partStoreBackend());
       await stack.write(
         'a',
         bytes,
@@ -960,15 +973,12 @@ void _reservedNames() {
       );
       expect((await stack.head('a'))!.metadata, {'generation': '1'});
       await stack.delete('a');
-      await expectLater(
-        stack.write(
-          'a',
-          bytes,
-          const WriteOptions(metadata: {'encrypted': '1'}),
-        ),
-        throwsA(isA<ArgumentError>()),
+      await stack.write(
+        'a',
+        bytes,
+        const WriteOptions(metadata: {'encrypted': '1'}),
       );
-      expect(await stack.exists('a'), isFalse);
+      expect((await stack.head('a'))!.metadata, {'encrypted': '1'});
     });
   });
 }

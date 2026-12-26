@@ -1,9 +1,15 @@
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:math';
-import 'dart:typed_data';
 
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
+    show globalLockManager;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:meta/meta.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
+import 'package:cellar/src/backends/indexed_db/format/standing_old_object.dart';
+import 'package:cellar/src/backends/indexed_db/format/old_read.dart';
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
@@ -14,10 +20,25 @@ import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/key_validation.dart';
+
+/// Test hook: awaited once the copy has pinned the source's version and before
+/// it reads that version's parts. Null outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeCopyBody;
+
+/// Test hook: awaited by a copy of an old object after it has read the object's
+/// first part and before it takes the destination's writer lease. Null outside
+/// tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeCopyLease;
+
+/// Test hook: awaited by a move after it has read both keys' rows and before
+/// its transaction. Null outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeMoveCommit;
 
 /// Copies and moves an object.
 final class ObjectTransfers {
@@ -43,7 +64,7 @@ final class ObjectTransfers {
 
   /// Commits the copy at [destKey] and answers what it replaced, with the size
   /// the transaction saw there (0 for no object).
-  Future<({ParsedRecord? replaced, int before})> _commitCopiedRecord({
+  Future<({StandingRow? replaced, int before})> _commitCopiedRecord({
     required String destKey,
     required String token,
     required int size,
@@ -54,18 +75,25 @@ final class ObjectTransfers {
     required String? crc32,
     required int noted,
   }) async {
-    ParsedRecord? replaced;
+    StandingRow? replaced;
     var before = 0;
+    var overOld = false;
     final rung = _older.engine;
+    final bare = globalLockManager() == null;
     await _transactions.write(
-      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      [
+        indexedDbObjectsStore,
+        indexedDbPartsStore,
+        if (bare) indexedDbReservedStore,
+        if (rung != null) ...rung.spaces,
+      ],
       destKey,
       (tx) => _host.partsKept(tx, destKey, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);
         tx.read(objects.get(destKey.toJS), (currentRaw) {
           final current = currentRaw == null
               ? null
-              : _rows.parse(destKey, currentRaw);
+              : _rows.standing(destKey, currentRaw);
           void place() {
             replaced = current;
             tx.put(
@@ -85,6 +113,9 @@ final class ObjectTransfers {
               ),
               destKey.toJS,
             );
+            if (bare && current != null) {
+              _leases.removeUnnamedIn(tx, destKey, current.generation);
+            }
           }
 
           if (current != null) {
@@ -93,11 +124,12 @@ final class ObjectTransfers {
             if (rung != null) rung.reapIn(tx, destKey);
             return;
           }
-          void whenOld(ObjectInfo? old) {
+          void whenOld(StandingOldObject? old) {
             if (old != null) {
               before = old.size;
               place();
               rung!.removeIn(tx, destKey);
+              overOld = true;
               return;
             }
             _records.checkKeyRuleInTx(tx, destKey, () {
@@ -115,95 +147,128 @@ final class ObjectTransfers {
       }),
       counts: !isStateKey(destKey),
     );
+    if (overOld) await _older.reapAfterChange(destKey);
     return (replaced: replaced, before: before);
+  }
+
+  /// How many parts a copy of [source] has. The row of a copy names no part
+  /// size, since this build never writes one, so its parts must have the size
+  /// that such a row means.
+  static int _partCountOfCopy(ObjectVersion source) =>
+      source.record.partSize == bodyPartSize
+      ? source.parts.length
+      : (source.record.size / bodyPartSize).ceil();
+
+  /// The part [index] of a copy of [source]: the source's own part, or its
+  /// bytes cut again when another build cut them into parts of another size.
+  static Future<PartBody> _partOfCopy(ObjectVersion source, int index) async {
+    if (source.record.partSize == bodyPartSize) {
+      return source.parts[index].owned();
+    }
+    final start = index * bodyPartSize;
+    final end = min(start + bodyPartSize, source.record.size);
+    return PartBody.of(await source.pieces(start, end), end - start);
   }
 
   /// What `IndexedDbStore.copy` does.
   Future<void> copy(String sourceKey, String destKey) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(destKey);
     final rung = _older.engine;
     final found = await _records.find(sourceKey);
-    final sourceRec = found.current;
+    final sourceRec = found.current?.whole;
     if (sourceRec == null) {
-      final old = found.old;
+      final old = found.old?.whole;
       if (old == null) throw ObjectNotFoundError(sourceKey);
-      final Uint8List bytes;
+      final OldRead read;
       try {
-        bytes = old.size == 0
-            ? Uint8List(0)
-            : await rung!.readRange(sourceKey, start: 0, length: old.size);
+        read = await rung!.openRead(sourceKey);
       } on ObjectNotFoundError {
-        // Moved under the read: a new lookup finds it in the current store.
+        // Moved under the open: a new lookup finds it in the current store.
         return copy(sourceKey, destKey);
       }
-      final token = newIncarnation();
-      final letGo = await _leases.holdWriter(token);
-      var released = false;
-      Future<void> releaseWriter() async {
-        if (released) return;
-        released = true;
-        await letGo?.call();
-      }
-
-      final put = <int>[];
       try {
-        await _records.precheckDest(destKey);
-        final noted = await _host.noteConnection(destKey);
-        var partCount = 0;
-        for (var offset = 0; offset < bytes.length; offset += bodyPartSize) {
-          final end = min(offset + bodyPartSize, bytes.length);
-          final piece = Uint8List.sublistView(bytes, offset, end);
-          final part = PartBody.of([piece], piece.length);
-          put.add(partCount);
-          await _leases.putPart(destKey, token, partCount++, part);
+        await debugBeforeCopyLease?.call();
+        final token = newIncarnation();
+        final letGo = await _leases.holdWriter(token);
+        var released = false;
+        Future<void> releaseWriter() async {
+          if (released) return;
+          released = true;
+          await letGo?.call();
         }
-        await _records.queue.run(destKey, () async {
-          final found = await _records.find(destKey);
-          final before = found.current?.size ?? found.old?.size ?? 0;
-          _records.reports.changing(destKey, before: before);
-          ParsedRecord? replaced;
-          try {
-            final committed = await _commitCopiedRecord(
-              destKey: destKey,
-              token: token,
-              size: old.size,
-              contentType: old.contentType,
-              metadata: old.metadata,
-              writtenAt: old.lastModified,
-              partCount: partCount,
-              crc32: null,
-              noted: noted,
+
+        final put = <int>[];
+        try {
+          await _records.precheckDest(destKey);
+          final noted = await _host.noteConnection(destKey);
+          var partCount = 0;
+          var offset = 0;
+          while (true) {
+            final piece = await _transactions.read(
+              sourceKey,
+              () => read.part(offset, bodyPartSize),
             );
-            replaced = committed.replaced;
-            _records.reports.changed(
+            if (piece.isEmpty) break;
+            put.add(partCount);
+            await _leases.putPart(
               destKey,
-              before: committed.before,
-              after: old.size,
+              token,
+              partCount++,
+              PartBody.of([piece], piece.length),
             );
-          } catch (error, stack) {
-            _records.reports.changed(destKey, before: before, after: before);
-            Error.throwWithStackTrace(error, stack);
+            offset += piece.length;
           }
-          if (replaced != null) {
-            await _leases.sweep(destKey, replaced.generation);
+          await _records.queue.run(destKey, () async {
+            final found = await _records.find(destKey);
+            final before = found.current?.size ?? found.old?.size ?? 0;
+            _records.reports.changing(destKey, before: before);
+            StandingRow? replaced;
+            try {
+              final committed = await _commitCopiedRecord(
+                destKey: destKey,
+                token: token,
+                size: offset,
+                contentType: old.contentType,
+                metadata: old.metadata,
+                writtenAt: old.lastModified,
+                partCount: partCount,
+                crc32: null,
+                noted: noted,
+              );
+              replaced = committed.replaced;
+              _records.reports.changed(
+                destKey,
+                before: committed.before,
+                after: offset,
+              );
+            } catch (error, stack) {
+              _records.reports.changed(destKey, before: before, after: before);
+              Error.throwWithStackTrace(error, stack);
+            }
+            if (replaced != null && globalLockManager() != null) {
+              await _leases.sweepReplaced(destKey, replaced.generation);
+            }
+          });
+        } catch (error, stack) {
+          for (final i in put) {
+            try {
+              await _leases.deletePart(destKey, token, i);
+            } catch (_) {
+              // The sweep removes what is left.
+            }
           }
-        });
-      } catch (error, stack) {
-        for (final i in put) {
-          try {
-            await _leases.deletePart(destKey, token, i);
-          } catch (_) {
-            // The sweep removes what is left.
-          }
+          Error.throwWithStackTrace(error, stack);
+        } finally {
+          await releaseWriter();
         }
-        Error.throwWithStackTrace(error, stack);
       } finally {
-        await releaseWriter();
+        await read.close();
       }
       return;
     }
     final v = await _reads.pin(sourceKey);
+    await debugBeforeCopyBody?.call();
     final token = newIncarnation();
     final letGo = await _leases.holdWriter(token);
     var released = false;
@@ -217,20 +282,25 @@ final class ObjectTransfers {
     try {
       await _records.precheckDest(destKey);
       final noted = await _host.noteConnection(destKey);
-      for (var i = 0; i < v.parts.length; i++) {
+      final partCount = _partCountOfCopy(v);
+      for (var i = 0; i < partCount; i++) {
         put.add(i);
         await _leases.putPart(
           destKey,
           token,
           i,
-          await _transactions.read(sourceKey, () => v.parts[i].owned()),
+          await _transactions.read(sourceKey, () => _partOfCopy(v, i)),
         );
       }
+      // Every part is copied: this call's own hold goes before the commit, which
+      // then removes the parts it un-names itself.
+      final bare = globalLockManager() == null;
+      if (bare) await v.release();
       await _records.queue.run(destKey, () async {
         final found = await _records.find(destKey);
         final before = found.current?.size ?? found.old?.size ?? 0;
         _records.reports.changing(destKey, before: before);
-        ParsedRecord? replaced;
+        StandingRow? replaced;
         try {
           final committed = await _commitCopiedRecord(
             destKey: destKey,
@@ -239,7 +309,7 @@ final class ObjectTransfers {
             contentType: v.record.contentType,
             metadata: v.record.metadata,
             writtenAt: v.record.writtenAt,
-            partCount: v.record.partCount,
+            partCount: partCount,
             crc32: v.record.crc32,
             noted: noted,
           );
@@ -254,8 +324,8 @@ final class ObjectTransfers {
           Error.throwWithStackTrace(error, stack);
         }
         await v.release();
-        if (replaced != null) {
-          await _leases.sweep(destKey, replaced.generation);
+        if (replaced != null && !bare) {
+          await _leases.sweepReplaced(destKey, replaced.generation);
         }
       });
     } catch (error, stack) {
@@ -273,22 +343,35 @@ final class ObjectTransfers {
     }
   }
 
-  /// Commits the move of [source] to [destKey] and answers the record it
+  /// Commits the move of [sourceKey] to [destKey] and answers the record it
   /// replaced there, with the size the transaction saw at [destKey].
-  Future<({ParsedRecord? replaced, int before})> _commitMovedRecord({
+  ///
+  /// The destination's row is made from the source's row as this transaction
+  /// reads it, never from an earlier read: a stamp keeps the etag, so another
+  /// tab's stamp since then does not show in [expectedEtag].
+  Future<({StandingRow? replaced, int before})> _commitMovedRecord({
     required String sourceKey,
     required String destKey,
     required String token,
-    required ParsedRecord source,
+    required int partCount,
     required String expectedEtag,
+    required int noted,
+    required Map<String, String> Function(Map<String, String> metadata) rewrite,
   }) async {
-    ParsedRecord? replaced;
+    StandingRow? replaced;
     var before = 0;
+    var overOld = false;
     final rung = _older.engine;
+    final bare = globalLockManager() == null;
     await _transactions.write(
-      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      [
+        indexedDbObjectsStore,
+        indexedDbPartsStore,
+        if (bare) indexedDbReservedStore,
+        if (rung != null) ...rung.spaces,
+      ],
       destKey,
-      (tx) {
+      (tx) => _host.partsKept(tx, destKey, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);
         tx.read(objects.get(sourceKey.toJS), (sourceRaw) {
           final srcNow = sourceRaw == null
@@ -304,28 +387,37 @@ final class ObjectTransfers {
             );
             return;
           }
+          final metadata = _rows.rewritten(srcNow, rewrite);
           tx.read(objects.get(destKey.toJS), (destRaw) {
-            final dest = destRaw == null ? null : _rows.parse(destKey, destRaw);
+            final dest = destRaw == null
+                ? null
+                : _rows.standing(destKey, destRaw);
             void place() {
               replaced = dest;
               tx.put(
                 indexedDbObjectsStore,
                 _rows.build(
-                  size: source.size,
+                  size: srcNow.size,
                   rev: newRev(),
-                  contentType: source.contentType,
-                  metadata: source.metadata,
-                  writtenAt: source.writtenAt,
-                  agedFrom: source.agedFrom,
+                  contentType: srcNow.contentType,
+                  metadata: metadata,
+                  writtenAt: srcNow.writtenAt,
+                  agedFrom: srcNow.agedFrom,
                   generation: token,
                   lease: token,
-                  partCount: source.partCount,
-                  crc32: source.crc32,
-                  carried: source.carried,
+                  partCount: srcNow.partCount,
+                  crc32: srcNow.crc32,
+                  carried: srcNow.carried,
                 ),
                 destKey.toJS,
               );
               tx.delete(indexedDbObjectsStore, sourceKey.toJS);
+              if (bare) {
+                if (dest != null) {
+                  _leases.removeUnnamedIn(tx, destKey, dest.generation);
+                }
+                _leases.removeUnnamedIn(tx, sourceKey, srcNow.generation);
+              }
               if (rung != null) rung.reapIn(tx, sourceKey);
             }
 
@@ -335,11 +427,12 @@ final class ObjectTransfers {
               if (rung != null) rung.reapIn(tx, destKey);
               return;
             }
-            void whenOld(ObjectInfo? old) {
+            void whenOld(StandingOldObject? old) {
               if (old != null) {
                 before = old.size;
                 place();
                 rung!.removeIn(tx, destKey);
+                overOld = true;
                 return;
               }
               _records.checkKeyRuleInTx(tx, destKey, () {
@@ -355,16 +448,28 @@ final class ObjectTransfers {
             }
           });
         });
-      },
+      }),
       counts: !isStateKey(destKey),
     );
+    if (overOld) await _older.reapAfterChange(destKey);
     return (replaced: replaced, before: before);
   }
 
-  /// What `IndexedDbStore.move` does.
-  Future<void> move(String sourceKey, String destKey) async {
+  /// What `IndexedDbStore.moveRewritingMetadata` does. [rewrite] runs inside
+  /// the transaction that moves the object, so it cannot wait for anything.
+  Future<void> move(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => thrownByRewrite(() => _move(sourceKey, destKey, rewrite));
+
+  Future<void> _move(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
     _connection.checkNotDisposed();
-    await _older.ensure();
+    await _older.ensure(destKey);
     if (sourceKey == destKey) {
       if (await _reads.exists(sourceKey)) return;
       throw ObjectNotFoundError(sourceKey);
@@ -393,8 +498,9 @@ final class ObjectTransfers {
 
       final put = <int>[];
       var retry = false;
-      String? replacedGen;
+      StandingRow? overwritten;
       try {
+        final noted = await _host.noteConnection(destKey);
         for (var i = 0; i < v.parts.length; i++) {
           put.add(i);
           await _leases.putPart(
@@ -404,27 +510,34 @@ final class ObjectTransfers {
             await _transactions.read(sourceKey, () => v.parts[i].owned()),
           );
         }
+        // Every part is copied: this call's own hold goes before the commit,
+        // which then removes the parts it un-names itself.
+        final bare = globalLockManager() == null;
+        if (bare) await v.release();
         await _records.queue.runAll([sourceKey, destKey], () async {
           final sourceNow = await _records.read(sourceKey);
           if (sourceNow == null || sourceNow.etag != v.record.etag) {
             retry = true;
             return;
           }
-          final destNow = await _records.read(destKey);
+          final destNow = (await _records.find(destKey)).current;
           final destBefore =
               destNow?.size ??
               (rung == null ? 0 : (await rung.recordOf(destKey))?.size ?? 0);
           final sourceSize = sourceNow.size;
+          await debugBeforeMoveCommit?.call();
           _records.reports.changing(destKey, before: destBefore);
           _records.reports.changing(sourceKey, before: sourceSize);
-          ParsedRecord? replaced;
+          StandingRow? replaced;
           try {
             final committed = await _commitMovedRecord(
               sourceKey: sourceKey,
               destKey: destKey,
               token: token,
-              source: sourceNow,
+              partCount: sourceNow.partCount,
               expectedEtag: v.record.etag,
+              noted: noted,
+              rewrite: rewrite,
             );
             replaced = committed.replaced;
             _records.reports.changed(
@@ -459,7 +572,7 @@ final class ObjectTransfers {
             );
             Error.throwWithStackTrace(error, stack);
           }
-          replacedGen = replaced?.generation;
+          overwritten = replaced;
         });
         await v.release();
         if (retry) {
@@ -472,9 +585,10 @@ final class ObjectTransfers {
           }
           continue;
         }
-        final replacedGenNow = replacedGen;
-        if (replacedGenNow != null) {
-          await _leases.sweep(destKey, replacedGenNow);
+        if (bare) return;
+        final gone = overwritten;
+        if (gone != null) {
+          await _leases.sweepReplaced(destKey, gone.generation);
         }
         await _leases.sweep(sourceKey, v.record.generation);
         return;
@@ -492,6 +606,6 @@ final class ObjectTransfers {
         await v.release();
       }
     }
-    throw WriteError(sourceKey, cause: 'the object kept changing');
+    throw WriteBusyError(sourceKey, cause: 'the object kept changing');
   }
 }

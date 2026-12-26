@@ -11,7 +11,11 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_opening.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/format/mark_law.dart'
+    show gateRefusal, mayRead, mayWrite;
 import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
@@ -21,6 +25,11 @@ import 'package:web/web.dart' as web;
 @visibleForTesting
 Future<void> Function()? debugBeforeFormatMark;
 
+/// Test hook: awaited after the look that decided a repair, and before the
+/// repair's versioned open. Null outside tests.
+@visibleForTesting
+Future<void> Function()? debugBeforeRepairOpen;
+
 /// How many opens a backend makes before it gives up on a database that does
 /// not hold every store of the current schema.
 const int _openRounds = 5;
@@ -28,6 +37,38 @@ const int _openRounds = 5;
 /// One open round's answer: the connection with the stores of the current
 /// schema it lacks, a VersionError, or a versionless open that found no
 /// database.
+/// Whether the mark [raw] forbids this build to change the store. A mark that
+/// does not read forbids nothing here: the read that follows refuses it.
+bool _forbidsWrite(JSAny? raw) {
+  if (raw == null) return false;
+  try {
+    final mark = readIndexedDbFormatMark(
+      (raw as JSObject).dartify(),
+      key: '$indexedDbReservedStore/$indexedDbFormatKey',
+    );
+    return !mayWrite('indexed_db', mark.writer);
+  } on Object {
+    return false;
+  }
+}
+
+/// The yes to change the store of one connection. Only [IdbConnection] makes
+/// one, after it has read the mark, and only the primitives of `idb_requests`
+/// take one. It names the connection's database, so it cannot be paired with
+/// another, and it holds a closed database once a `versionchange` closed the
+/// connection: a call with it then fails by itself.
+final class MayChange {
+  const MayChange._(this.db);
+
+  /// The connection's database, the one a primitive changes.
+  final web.IDBDatabase db;
+}
+
+/// A token over [db] for a test of [commit] that opens its own database. Only
+/// the browser tests call it, through this library's src path.
+@visibleForTesting
+MayChange mayChangeOverForTests(web.IDBDatabase db) => MayChange._(db);
+
 final class _OpenAnswer {
   _OpenAnswer._(this.db, this.missing, this.versionError);
 
@@ -77,7 +118,7 @@ final class IdbConnection with DisposeGuard {
   final Clock clock;
 
   /// Hears what the app should know and no operation fails for.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
 
   /// The longest a call waits for a store an older build holds, counted from
   /// the moment the hold was proven, or null for no limit.
@@ -141,11 +182,16 @@ final class IdbConnection with DisposeGuard {
     });
   }
 
+  /// Public here, since the parts of the store that share this connection check
+  /// it at the start of each call.
+  @override
+  void checkNotDisposed() => super.checkNotDisposed();
+
   /// What `IndexedDbStore.readyForOpen` does.
   Future<void> readyForOpen() async {
     checkNotDisposed();
     try {
-      await open(openFailure);
+      await open('');
     } catch (error, stack) {
       // Any other failure is reported by the first operation, as before.
       if (error is StoreHeldError ||
@@ -156,12 +202,10 @@ final class IdbConnection with DisposeGuard {
     }
   }
 
-  /// The open connection, opening it first when it is closed. A failure to
-  /// open is what [failed] makes of it: the caller says whether the operation
-  /// is a read or a write of its key.
-  Future<web.IDBDatabase> open(
-    StorageError Function(Object? failure) failed,
-  ) async {
+  /// The open connection, opening it first when it is closed, for a call on
+  /// [key]. A failure to open is what [mapOpenFailure] makes of it, for a read and
+  /// a write alike.
+  Future<web.IDBDatabase> open(String key) async {
     checkNotDisposed();
     final refusal = supersededOf(databaseName);
     if (refusal != null) throw refusal;
@@ -179,15 +223,24 @@ final class IdbConnection with DisposeGuard {
     }
     final request = runOpenRequest(
       databaseName,
-      (opening) => _requestDb(failed, opening),
-      notice: () => onNotice?.call(
-        _repairing
-            ? 'another tab of this application holds the store '
-                  '"$databaseName" open, so its repair waits; this open '
-                  'continues when that tab closes or reloads.'
-            : 'another tab of this application runs an older build and holds '
-                  'the store "$databaseName"; this open continues when that '
-                  'tab closes or reloads.',
+      (opening) => _requestDb(key, opening),
+      // The browser's blocked event runs in the root zone, and so does what it
+      // starts: the notice is bound to the zone of this open, where the
+      // application hears a throw of its callback.
+      notice: Zone.current.bindCallback(
+        () => tell(
+          () => onNotice?.call(
+            StorageNotice(
+              _repairing
+                  ? 'another tab of this application holds the store '
+                        '"$databaseName" open, so its repair waits; this open '
+                        'continues when that tab closes or reloads.'
+                  : 'another tab of this application runs an older build and '
+                        'holds the store "$databaseName"; this open continues '
+                        'when that tab closes or reloads.',
+            ),
+          ),
+        ),
       ),
       heldWait: heldStoreWait,
       clock: clock,
@@ -208,7 +261,7 @@ final class IdbConnection with DisposeGuard {
   /// answers the connection instead. A database of a newer schema supersedes
   /// the name. A repair never crosses into the next schema.
   Future<web.IDBDatabase> _requestDb(
-    StorageError Function(Object? failure) failed,
+    String key,
     IndexedDbOpening opening,
   ) async {
     opening.own(this);
@@ -219,9 +272,9 @@ final class IdbConnection with DisposeGuard {
       if (refusal != null) throw refusal;
       await awaitClosedConnections(databaseName);
       _repairing = version != databaseVersionOf(indexedDbSchemaVersion);
-      var answer = await _openRound(version, failed, opening);
+      var answer = await _openRound(version, key, opening);
       if (answer.versionError) {
-        answer = await _openRound(null, failed, opening);
+        answer = await _openRound(null, key, opening);
       }
       final db = answer.db;
       if (db == null) {
@@ -239,14 +292,21 @@ final class IdbConnection with DisposeGuard {
         throw error;
       }
       if (answer.missing.isEmpty) {
-        final kept = await _keep(db, failed, opening);
+        final kept = await _keep(db, key, opening);
         if (kept != null) return kept;
         version = databaseVersionOf(indexedDbSchemaVersion);
         continue;
       }
+      // A repair writes the stores and the mark: it waits for the mark's
+      // yes. A forbidding mark keeps this versionless connection for reads.
+      if (await _markForbidsRepair(db, key)) {
+        final kept = await _keep(db, key, opening);
+        if (kept != null) return kept;
+      }
       connectionClosed(db);
       if (isLastRepairOf(found)) {
         throw StoreOpenError(
+          key: key,
           causeMessage:
               'the database is at its last repair (version $found) and still '
               'lacks ${answer.missing.join(', ')}',
@@ -255,6 +315,7 @@ final class IdbConnection with DisposeGuard {
       version = nextRepairOf(found);
     }
     throw StoreOpenError(
+      key: key,
       causeMessage:
           'the database did not hold every store after $_openRounds opens',
     );
@@ -265,17 +326,20 @@ final class IdbConnection with DisposeGuard {
   /// a versionless open that found no database.
   Future<_OpenAnswer> _openRound(
     int? version,
-    StorageError Function(Object? failure) failed,
+    String key,
     IndexedDbOpening opening,
   ) async {
     final completer = Completer<Object?>();
+    var forbiddenInUpgrade = false;
+    StorageError failed(Object? failure) => mapOpenFailure(key, failure);
     final web.IDBOpenDBRequest request;
+    if (_repairing && version != null) await debugBeforeRepairOpen?.call();
     try {
       request = version == null
           ? indexedDb.open(databaseName)
-          : indexedDb.open(databaseName, version);
+          : openAtVersion(null, databaseName, version);
     } catch (error) {
-      throw openFailure(error);
+      throw failed(error);
     }
 
     request.onupgradeneeded = guarded(
@@ -297,7 +361,35 @@ final class IdbConnection with DisposeGuard {
         if (!db.objectStoreNames.contains(indexedDbFrom1FilesStore)) {
           born = indexedDbFormatVersion;
         }
+        // The mark is read again inside the upgrade, before any step: a mark
+        // that has come to forbid the change aborts it, and the open falls
+        // back to the versionless connection.
+        if (db.objectStoreNames.contains(indexedDbReservedStore)) {
+          final transaction = request.transaction!;
+          final mark = transaction
+              .objectStore(indexedDbReservedStore)
+              .get(indexedDbFormatKey.toJS);
+          mark.onsuccess = ((web.Event _) {
+            if (!_forbidsWrite(mark.result)) return;
+            forbiddenInUpgrade = true;
+            transaction.abort();
+          }).toJS;
+        }
         upgradeIndexedDbSchema(db);
+        // A database made here holds no mark yet: the mark is written by the
+        // upgrade itself, so no later instance has to guess its `born`.
+        if (event.oldVersion == 0) {
+          request.transaction!
+              .objectStore(indexedDbReservedStore)
+              .put(
+                encodeIndexedDbFormatMark(
+                      born: indexedDbFormatVersion,
+                      minor: indexedDbMarkMinor(0),
+                    ).jsify()!
+                    as JSObject,
+                indexedDbFormatKey.toJS,
+              );
+        }
       },
       // A step that failed leaves the schema half built: the upgrade must not
       // commit.
@@ -324,6 +416,12 @@ final class IdbConnection with DisposeGuard {
 
     request.onerror = guarded(completer, failed, (web.Event event) {
       final failure = request.error;
+      // An upgrade that the mark forbade is answered as a version refusal: the
+      // caller opens the versionless connection and keeps it for reads.
+      if (version != null && forbiddenInUpgrade) {
+        completer.complete(_OpenAnswer.versionError());
+        return;
+      }
       if (jsErrorName(failure) == 'VersionError') {
         completer.complete(_OpenAnswer.versionError());
         return;
@@ -332,10 +430,24 @@ final class IdbConnection with DisposeGuard {
         completer.complete(_OpenAnswer.none());
         return;
       }
-      completer.completeError(openFailure(failure));
+      completer.completeError(failed(failure));
     }).toJS;
 
     return (await completer.future) as _OpenAnswer;
+  }
+
+  /// Whether the database [db] holds a mark that forbids this build to change
+  /// it, read now. A database with no `reserved` store has no mark, so a
+  /// repair may create one.
+  Future<bool> _markForbidsRepair(web.IDBDatabase db, String key) async {
+    if (!db.objectStoreNames.contains(indexedDbReservedStore)) return false;
+    try {
+      await _checkFormatMark(db, key);
+    } catch (error, stack) {
+      connectionClosed(db);
+      Error.throwWithStackTrace(error, stack);
+    }
+    return _writeForbidden;
   }
 
   /// Keeps [db], a connection with every store of the current schema, as this
@@ -343,18 +455,16 @@ final class IdbConnection with DisposeGuard {
   /// page or the browser closed [db] meanwhile: the open then goes round again.
   Future<web.IDBDatabase?> _keep(
     web.IDBDatabase db,
-    StorageError Function(Object? failure) failed,
+    String key,
     IndexedDbOpening opening,
   ) async {
     try {
-      await _checkFormatMark(db);
-    } catch (error) {
+      await _checkFormatMark(db, key);
+    } catch (error, stack) {
       final closed = !isOpenConnection(db);
       connectionClosed(db);
       if (closed) return null;
-      throw error is StorageError || error is StateError
-          ? error
-          : failed(error);
+      Error.throwWithStackTrace(error, stack);
     }
     if (!isOpenConnection(db)) return null;
     // A backend disposed while its request ran keeps no connection.
@@ -408,7 +518,9 @@ final class IdbConnection with DisposeGuard {
       if (event.oldVersion != 0) return;
       request.transaction?.abort();
     }).toJS;
-    request.onsuccess = guarded(completer, openFailure, (web.Event _) {
+    request.onsuccess = guarded(completer, (f) => mapOpenFailure('', f), (
+      web.Event _,
+    ) {
       final db = request.result as web.IDBDatabase;
       connectionOpened(databaseName, db, onVersionChange: () {});
       final version = db.version;
@@ -421,22 +533,53 @@ final class IdbConnection with DisposeGuard {
     return completer.future;
   }
 
-  /// The error an open that the browser refused is reported as: a
-  /// [StoreOpenError] carrying the browser's own name and message.
-  static StoreOpenError openFailure(Object? failure) {
-    if (failure != null && failure.isA<JSObject>()) {
-      final name = jsErrorName(failure);
-      final message = jsErrorMessage(failure);
-      if (name != null || message != null) {
-        return StoreOpenError(causeName: name, causeMessage: message);
-      }
-    }
-    return StoreOpenError(causeMessage: failure?.toString());
+  /// Whether the mark forbids this build to change the store: its `writer` is
+  /// above this build's minor. Set at every open by [_checkFormatMark].
+  bool _writeForbidden = false;
+
+  /// The store's format major and the `writer` its mark named, as read by the
+  /// last open: the refusal of [_grant] names them.
+  int _markVersion = indexedDbFormatVersion;
+  int _markWriter = 0;
+
+  /// The yes to change the store for a call on [key], opening the connection
+  /// first. Throws
+  /// `IncompatibleStoreError` with `readable` true when the mark forbids it.
+  Future<MayChange> mayChange(String key) async => _grant(await open(key));
+
+  /// The yes to change the volume database [volume] of this bucket: the
+  /// bucket's mark rules it, so the same refusal applies.
+  Future<MayChange> mayChangeOfVolume(
+    web.IDBDatabase volume,
+    String key,
+  ) async {
+    await mayChange(key);
+    return _grant(volume);
   }
 
-  /// The open database for a read of [key], whose failure is a [ReadError].
-  Future<web.IDBDatabase> toRead(String key) =>
-      open((failure) => mapReadFailure(key, failure));
+  /// [mayChange] for background work: null, in silence, when the mark forbids.
+  Future<MayChange?> mayChangeOrNull(String key) async {
+    try {
+      return await mayChange(key);
+    } on IncompatibleStoreError catch (error, stack) {
+      if (error.readable) return null;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  MayChange _grant(web.IDBDatabase db) {
+    if (_writeForbidden) {
+      throw gateRefusal(
+        owner: 'indexed_db',
+        key: '$indexedDbReservedStore/$indexedDbFormatKey',
+        major: _markVersion,
+        oldestMajor: 1,
+        requiredMinor: _markWriter,
+        readable: true,
+      );
+    }
+    return MayChange._(db);
+  }
 
   /// Whether this instance has read or written the current format mark.
   bool formatMarked = false;
@@ -476,28 +619,64 @@ final class IdbConnection with DisposeGuard {
         as JSObject;
   }
 
+  /// Reads the format mark for an open of a call on [key], as [_readMark] does.
+  /// A read of it that the browser fails is a failure of the open.
+  Future<void> _checkFormatMark(web.IDBDatabase db, String key) async {
+    try {
+      await _readMark(db);
+    } catch (error, stack) {
+      // A StateError is the disposed backend's, not a failure of the store.
+      Error.throwWithStackTrace(
+        error is StateError ? error : mapOpenFailure(key, error),
+        stack,
+      );
+    }
+  }
+
   /// Reads the format mark and refuses a store newer than this build. A
   /// missing mark reads as version 1, as on the file system; a present row
-  /// that cannot be read throws CorruptedMetadataError.
-  Future<void> _checkFormatMark(web.IDBDatabase db) async {
+  /// that cannot be read throws CorruptedRecordError.
+  Future<void> _readMark(web.IDBDatabase db) async {
     await debugBeforeFormatMark?.call();
     final tx = transactionOn(db, indexedDbReservedStore.toJS, 'readonly');
     final raw = await readRequest(
       tx.objectStore(indexedDbReservedStore).get(indexedDbFormatKey.toJS),
       '',
     );
-    if (raw == null) return;
+    if (raw == null) {
+      // No mark: nothing this instance remembered of one still holds.
+      formatMarked = false;
+      _markMinor = 0;
+      markCarried = Carried.none;
+      born = 1;
+      _writeForbidden = false;
+      setReadOnly(databaseName, forbidden: false);
+      return;
+    }
     const key = '$indexedDbReservedStore/$indexedDbFormatKey';
     if (!raw.isA<JSObject>()) {
-      throw const CorruptedMetadataError(
-        key,
-        cause: 'the row is not an object',
-      );
+      throw const CorruptedRecordError(key, cause: 'the row is not an object');
     }
     final mark = readIndexedDbFormatMark((raw as JSObject).dartify(), key: key);
     born = mark.born;
     _markMinor = mark.minor;
     markCarried = mark.carried;
+    _markVersion = mark.version;
+    _markWriter = mark.writer;
     if (mark.version >= indexedDbFormatVersion) formatMarked = true;
+    _writeForbidden = !mayWrite('indexed_db', mark.writer);
+    setReadOnly(databaseName, forbidden: _writeForbidden);
+    if (!mayRead('indexed_db', mark.reader)) {
+      final error = gateRefusal(
+        owner: 'indexed_db',
+        key: key,
+        major: mark.version,
+        oldestMajor: 1,
+        requiredMinor: mark.reader,
+        readable: false,
+      );
+      supersede(databaseName, error);
+      throw error;
+    }
   }
 }

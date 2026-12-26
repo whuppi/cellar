@@ -17,11 +17,10 @@ import 'package:cellar/src/contract/store_access.dart';
 /// A caller never asks what type a backend is: it reads
 /// `backend.capabilities.volumes` and gets the host, or null.
 ///
-/// Every field is required in the full constructor. A capability added to
-/// cellar later stops every caller of that constructor from compiling until
-/// it decides what to offer, which is what keeps a wrapper from hiding one
-/// by forgetting it. A wrapper builds its value from its inner backend's
-/// and never offers what it cannot deliver.
+/// Every field is required in the full constructor. A capability added after
+/// 2.0.0 is an optional parameter that defaults to not offered. Not offered is
+/// always a correct answer. A wrapper builds its value from its inner
+/// backend's and never offers what it cannot deliver.
 final class BackendCapabilities {
   /// A backend that offers each capability named here, or null for the ones
   /// it does not.
@@ -30,6 +29,7 @@ final class BackendCapabilities {
     required this.mover,
     required this.storedBytes,
     required this.conditions,
+    required this.encryption,
     required this.otherWriters,
     required this.verifier,
     required this.materializer,
@@ -51,6 +51,7 @@ final class BackendCapabilities {
       mover = null,
       storedBytes = null,
       conditions = false,
+      encryption = false,
       otherWriters = null,
       verifier = null,
       materializer = null,
@@ -65,8 +66,8 @@ final class BackendCapabilities {
   /// engine opens in place.
   final VolumeHost? volumes;
 
-  /// The mover that moves an object to another key as one step of its store,
-  /// or null when a move must copy the object and delete the source.
+  /// The mover that moves an object to another key as one call of this backend,
+  /// or null when the caller must copy the object and delete the source.
   final ObjectMover? mover;
 
   /// What this backend says about the stored bytes of its objects as it
@@ -85,22 +86,30 @@ final class BackendCapabilities {
   /// condition to a backend that does.
   final bool conditions;
 
+  /// Whether this backend stores an object encrypted when a write asks for it
+  /// with `WriteOptions.encrypt` true: `EncryptedBackend` does. A backend that
+  /// answers false throws `CapabilityMissingError` for such a write, before a
+  /// byte is stored. A wrapper that passes the options of a write on answers
+  /// what its inner backend answers.
+  final bool encryption;
+
   /// What this backend knows of other instances that change the same store,
   /// or null when it cannot tell: a caller that keeps a total then works as
   /// it does for a store with one writer. A wrapper offers its inner backend's
-  /// object, unchanged.
+  /// object unchanged, or null.
   final OtherWriters? otherWriters;
 
   /// What removes the leftovers of dead work during a long run, or null when
   /// the backend has nothing to prove dead. A wrapper offers its inner
-  /// backend's object, unchanged: it does not change what the store holds.
+  /// backend's object. One that leaves leftovers of its own, as
+  /// `ChunkedBackendUpgrade` does, offers a sweeper that removes both.
   final LeftoverSweeper? leftovers;
 
-  /// What writes the time an object ages from, or null when the backend keeps
-  /// no stamp: its objects have no `ObjectInfo.agedFrom` and an age rule
-  /// counts them from `ObjectInfo.lastModified`. A wrapper offers its inner
-  /// backend's object only when it changes neither the keys nor the stored
-  /// bytes of the objects it describes.
+  /// What writes the time an object ages from on an object that is already
+  /// stored, or null when the backend cannot. An age rule counts an object
+  /// without a stamp from `ObjectInfo.lastModified`. A wrapper offers its inner
+  /// backend's object only when it changes neither the keys nor the etags of
+  /// the objects it describes. The encryption layer offers it.
   final AgeStamper? ageStamps;
 
   /// What checks one object's stored bytes against the checksum kept with
@@ -117,15 +126,17 @@ final class BackendCapabilities {
   /// What reads, and asks the system to grant, the persistence of the storage
   /// this backend writes to, or null when it cannot tell where its bytes
   /// live: the system's own rules for them are then unknown to a caller. A
-  /// wrapper offers its inner backend's object, unchanged: it does not change
-  /// where the bytes live.
+  /// wrapper offers its inner backend's object unchanged, since it does not
+  /// change where the bytes live, or null.
   final PersistencePermission? persistence;
 
-  /// What removes every object and the whole reserved space of this store,
-  /// strangers included, leaving an empty store a fresh open treats as new,
-  /// or null when this backend cannot: `Cellar.clearBucket` then removes the
-  /// objects and the known volumes, and its doc says so. A wrapper offers its
-  /// inner backend's object, unchanged.
+  /// What removes every object, every volume and what the reserved space of
+  /// this store holds (see [StoreClearer] for what stays), or null when this
+  /// backend cannot: `Cellar.clearBucket` then removes the objects and the
+  /// known volumes, and its doc says so. A wrapper that keeps a record of its
+  /// own in the store offers a clearer that clears the inner store and writes
+  /// that record again, as the encryption layer does; any other offers its
+  /// inner backend's object unchanged, or null.
   final StoreClearer? clearer;
 
   /// The locks on keys that hold between instances of this store, or null

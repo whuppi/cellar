@@ -1,8 +1,30 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
+import 'package:cellar/src/backends/file_system/os/store_lock.dart'
+    show WriterAtWork;
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/contract/errors.dart';
+
+/// The error of a store that [error] kept from opening for a call on [key]: a
+/// [StorageFullError] when [isFull], the system's word that the disk is full or
+/// over quota, else a [StoreOpenError] with the system's words.
+StorageError openFailureOf(
+  String key,
+  FileSystemException error, {
+  required bool isFull,
+}) {
+  if (isFull) return StorageFullError(key, cause: error);
+  // The text begins with the name of the exception's own class.
+  final text = '$error';
+  final named = text.indexOf(': ');
+  return StoreOpenError(
+    key: key,
+    causeName: named < 0 ? null : text.substring(0, named),
+    causeMessage: named < 0 ? text : text.substring(named + 2),
+    cause: error,
+  );
+}
 
 /// Turns a [FileSystemException] into a [StorageError]; nothing else does.
 ///
@@ -17,9 +39,23 @@ final class FailureMapping {
   FailureMapping({required this._context});
   final StoreContext _context;
 
+  /// Runs [body], the opening of the store, with a failure typed by
+  /// [openFailureOf]. No call is named yet: `StoreOpening.ready` names it.
+  Future<T> opening<T>(Future<T> Function() body) async {
+    try {
+      return await body();
+    } on FileSystemException catch (error, stack) {
+      Error.throwWithStackTrace(
+        openFailureOf('', error, isFull: _context.os.isStoreFull(error)),
+        stack,
+      );
+    }
+  }
+
   /// Runs [body], a write of the object (or prefix) [key], with its failures
   /// typed: a [StorageFullError] when the system says the disk is full or over
-  /// quota, a [KeyTooLongError] for a path it refuses, else a [WriteError].
+  /// quota, a [KeyTooLongError] for a path it refuses, a [WriteBusyError] when
+  /// another writer was in the way, else a [WriteError].
   Future<T> write<T>(String key, Future<T> Function() body) async {
     try {
       return await body();
@@ -32,6 +68,8 @@ final class FailureMapping {
             ? StorageFullError(key, cause: error)
             : _context.os.isPathTooLong(error)
             ? KeyTooLongError(key, length: key.length)
+            : error is WriterAtWork
+            ? WriteBusyError(key, cause: error)
             : WriteError(key, cause: error),
         stack,
       );
@@ -47,15 +85,24 @@ final class FailureMapping {
     }
   }
 
-  /// [source] with the failure of its reads typed as in `StoreOpening.reading`,
-  /// whenever it happens, so an error in the middle of a stream arrives typed.
-  Stream<List<int>> stream(String key, Stream<List<int>> source) async* {
+  /// [source], a stream that reads the store for [key], with the failure of its
+  /// reads typed as in `StoreOpening.reading`, whenever it happens, so an error
+  /// in the middle of a stream arrives typed. When it fails before its first
+  /// item, [onUnread], when given, is asked first and may throw the error that says why.
+  Stream<T> stream<T>(
+    String key,
+    Stream<T> source, {
+    Future<void> Function()? onUnread,
+  }) async* {
+    var begun = false;
     try {
       // Not `yield*`, which forwards an error without raising it here.
-      await for (final chunk in source) {
-        yield chunk;
+      await for (final item in source) {
+        begun = true;
+        yield item;
       }
     } on FileSystemException catch (error, stack) {
+      if (!begun && onUnread != null) await read(key, onUnread);
       Error.throwWithStackTrace(ReadError(key, cause: error), stack);
     }
   }

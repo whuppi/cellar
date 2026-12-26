@@ -22,21 +22,23 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/store_access.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:meta/meta.dart';
 
 /// Web file storage using IndexedDB.
 ///
-/// Each bucket is one database: an `objects` store holding one small record
-/// per object (size, etag, content type, metadata, dates, generation, part
-/// count) and a `parts` store holding its body in parts of 4 MiB, keyed
-/// by generation: a small part as bytes, a larger one as a Blob. A listing reads `objects` only; a read takes the parts of
-/// one generation under a shared Web Lock on that generation's lease, and a
-/// write fills a fresh generation part by part under its own exclusive lock
-/// and switches the record in its last transaction.
+/// Each bucket is one database: an `objects` store holding one small record per
+/// object (size, etag, content type, metadata, dates, generation, part count)
+/// and a `parts` store holding its body in parts of 4 MiB, keyed by generation:
+/// a small part as bytes, a larger one as a Blob. A listing never reads
+/// `parts`; a read takes the parts of one generation under a shared Web Lock on
+/// that generation's lease, and a write fills a fresh generation part by part
+/// under its own exclusive lock, then switches the record in one transaction.
 ///
 /// The `durability` argument is the durability hint every write transaction is
 /// opened with. Every window and worker of the origin that opens the same
@@ -44,38 +46,51 @@ import 'package:meta/meta.dart';
 /// context has no Web Locks: `onNotice` hears, once, that two tabs on the store
 /// are not coordinated. A page that cannot keep a materialized stream as a file
 /// of the origin private file system makes it a Blob in memory instead:
-/// `onNotice` hears that, once, too.
+/// `onNotice` hears that, once, too. A throw of `onNotice` goes once to the
+/// zone's uncaught-error handler and fails nothing.
 ///
 /// ## Volumes
 ///
 /// This backend offers a [VolumeHost] as `capabilities.volumes`. A volume is
 /// not an object: it is a whole IndexedDB database cellar names for the key,
 /// which an engine with an IndexedDB-backed virtual filesystem opens and pages
-/// through. Cellar names, sizes, copies and deletes that database and never
-/// reads what is inside it. The keys live in a registry object store beside
-/// the object records, which no object operation reads, so no listing, count
-/// or lifecycle pass sees a volume. A delete never waits for the engine:
-/// see [sweep].
-class IndexedDbBackend
-    with DisposeGuard
-    implements
-        StorageBackend,
-        ObjectMaterializer,
-        LeftoverSweeper,
-        StoreClearer {
+/// through, or, for `VolumeForm.directory`, a folder of the origin private file
+/// system. Cellar names, sizes, copies, moves and deletes a volume, and gives
+/// no meaning to what is inside it. The keys live in the `reserved` store,
+/// apart from the object records, so no listing, count or lifecycle pass sees a
+/// volume. A delete never waits for the engine: see `capabilities.leftovers`.
+final class IndexedDbBackend with DisposeGuard implements StorageBackend {
   /// Create a backend over the IndexedDB database [databaseName].
-  IndexedDbBackend({
+  factory IndexedDbBackend({
     required String databaseName,
     Durability durability = Durability.relaxed,
     bool checksum = false,
     bool verifyReads = false,
-    void Function(String message)? onNotice,
-    Clock? clock,
+    void Function(StorageNotice notice)? onNotice,
     Duration? heldStoreWait = const Duration(seconds: 10),
+  }) => IndexedDbBackend._seamed(
+    databaseName: databaseName,
+    durability: durability,
+    checksum: checksum,
+    verifyReads: verifyReads,
+    onNotice: onNotice,
+    clock: systemClock,
+    heldStoreWait: heldStoreWait,
+  );
+
+  /// The constructor the tests reach through [indexedDbBackendWithSeams].
+  IndexedDbBackend._seamed({
+    required String databaseName,
+    required Durability durability,
+    required bool checksum,
+    required bool verifyReads,
+    void Function(StorageNotice notice)? onNotice,
+    required Clock clock,
+    Duration? heldStoreWait,
   }) : _raw = IndexedDbStore(
          databaseName: databaseName,
          durability: durability,
-         clock: clock ?? systemClock,
+         clock: clock,
          checksum: checksum,
          verifyReads: verifyReads,
          onNotice: onNotice,
@@ -93,15 +108,18 @@ class IndexedDbBackend
     );
     _raw.onFirstOperation = _startOpening;
     if (globalLockManager() == null) {
-      try {
-        onNotice?.call(
-          'Web Locks are not available here (a page that is not a secure '
-          'context, or an old browser): other tabs and workers on the '
-          'database "$databaseName" are not coordinated with this one.',
-        );
-      } catch (_) {
-        // A notice is told, never a reason to fail the constructor.
-      }
+      tell(
+        () => onNotice?.call(
+          StorageNotice(
+            'Web Locks are not available here (a page that is not a secure '
+            'context, or an old browser): other tabs and workers on the '
+            'database "$databaseName" are not coordinated with this one, and '
+            'storage that a tab left behind is not freed here when it closed in '
+            'the middle of a write, or while it still read an object that it '
+            'removed.',
+          ),
+        ),
+      );
     }
   }
 
@@ -125,60 +143,19 @@ class IndexedDbBackend
   }
 
   /// Starts the open sweep: tombstone retries, handle folders of gone
-  /// instances, the older-layout check once, and the parts no record names.
-  /// A failure is ignored: the next commit or delete of a key removes what a
-  /// sweep would have.
+  /// instances, the older-layout check once, and the parts no record names. A
+  /// failure of the opening's run is ignored: the next sweep removes what this
+  /// one did not.
   Future<void> _sweepLeftovers({DateTime? deletionNow}) async {
-    await _raw.ensureOlder();
-    await _volumes.sweepTombstones(deletionNow: deletionNow);
-    await _raw.sweepGenerations();
-  }
-
-  /// The same sweep as [sweep], on the long run.
-  @override
-  Future<void> sweep({DateTime? deletionNow}) async {
-    checkNotDisposed();
-    final opening = _opening;
-    if (opening == null) {
-      final run = _sweepLeftovers(deletionNow: deletionNow);
-      _opening = _trackOpening(run);
-      return run;
+    try {
+      await _raw.ensureOlder();
+      await _volumes.sweepTombstones(deletionNow: deletionNow);
+      await _raw.sweepGenerations();
+    } on IncompatibleStoreError catch (error, stack) {
+      // A mark that forbids changes skips the sweep in silence.
+      if (!error.readable) Error.throwWithStackTrace(error, stack);
     }
-    await opening;
-    await _sweepLeftovers(deletionNow: deletionNow);
   }
-
-  /// Removes every object, volume and the whole reserved store, strangers
-  /// included, leaving the database at this build's format mark. A database
-  /// whose format is newer than this build is refused with
-  /// [IncompatibleStoreError] before anything changes: this build does not know
-  /// what a newer major keeps in the reserved store.
-  @override
-  Future<void> clear() async {
-    checkNotDisposed();
-    await _raw.ensureOlder();
-    final keys = await _raw.volumeKeys('');
-    final tombstones = await _raw.tombstones();
-    for (final key in keys) {
-      try {
-        await _volumes.delete(key);
-      } on CorruptedMetadataError {
-        // A volume of a form this build cannot read stays for the clear below.
-      }
-    }
-    for (final tombstone in tombstones) {
-      await _volumes.discard(tombstone.name, tombstone.form);
-    }
-    await _raw.clearStore();
-  }
-
-  /// Whether handles are Blob URLs even where the page has files; a test sets
-  /// it.
-  @visibleForTesting
-  static bool get handlesInBlobs => Handles.handlesInBlobs;
-
-  @visibleForTesting
-  static set handlesInBlobs(bool value) => Handles.handlesInBlobs = value;
 
   @override
   String get disposeLabel => 'IndexedDbBackend';
@@ -192,13 +169,14 @@ class IndexedDbBackend
     mover: _raw,
     storedBytes: _raw,
     conditions: true,
+    encryption: false,
     otherWriters: _raw,
     verifier: _raw,
-    materializer: this,
+    materializer: _IndexedDbMaterializer(this),
     persistence: _persistence,
-    leftovers: this,
+    leftovers: _IndexedDbSweeper(this),
     ageStamps: _raw,
-    clearer: this,
+    clearer: _IndexedDbClearer(this),
     keyLocks: _keyLocksOffer(),
     storeAccess: _storeAccess,
   );
@@ -231,6 +209,9 @@ class IndexedDbBackend
     await _raw.dispose();
   }
 
+  /// The check for the objects this backend offers in [capabilities].
+  void _checkForOffered() => checkNotDisposed();
+
   // ══════════════════════════════════════════════════════════════════════
   // STORAGE CONTRACT — every call goes to the store, after the older-layout
   // check once at the opening step.
@@ -243,7 +224,7 @@ class IndexedDbBackend
     WriteOptions options = const WriteOptions(),
   ]) {
     checkNotDisposed();
-    validateBackendKey(key);
+    validateNewBackendKey(key);
     return _raw.write(key, bytes, options);
   }
 
@@ -254,20 +235,18 @@ class IndexedDbBackend
     WriteOptions options = const WriteOptions(),
   ]) {
     checkNotDisposed();
-    validateBackendKey(key);
+    validateNewBackendKey(key);
     return _raw.writeStream(key, byteStream, options);
   }
 
   @override
   Stream<List<int>> readStream(String key) {
-    validateBackendKey(key);
     return _raw.readStream(key);
   }
 
   @override
   Future<Uint8List> read(String key) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.read(key);
   }
 
@@ -278,35 +257,30 @@ class IndexedDbBackend
     required int length,
   }) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.readRange(key, start: start, length: length);
   }
 
   @override
   Future<ObjectInfo?> head(String key) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.head(key);
   }
 
   @override
   Future<bool> exists(String key) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.exists(key);
   }
 
   @override
   Future<void> delete(String key, {String? ifMatch}) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.delete(key, ifMatch: ifMatch);
   }
 
   @override
   Future<void> deletePrefix(String prefix) {
     checkNotDisposed();
-    validateBackendPrefix(prefix);
     return _raw.deletePrefix(prefix);
   }
 
@@ -318,7 +292,6 @@ class IndexedDbBackend
     bool withInfo = false,
   }) {
     checkNotDisposed();
-    validateBackendPrefix(prefix);
     return _raw.listPage(
       prefix,
       cursor: cursor,
@@ -330,15 +303,13 @@ class IndexedDbBackend
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     checkNotDisposed();
-    validateBackendPrefix(prefix);
     return _raw.walk(prefix, withInfo: withInfo);
   }
 
   @override
   Future<void> copy(String sourceKey, String destKey) {
     checkNotDisposed();
-    validateBackendKey(sourceKey);
-    validateBackendKey(destKey);
+    validateNewBackendKey(destKey);
     return _raw.copy(sourceKey, destKey);
   }
 
@@ -350,7 +321,6 @@ class IndexedDbBackend
     String? ifMatch,
   }) {
     checkNotDisposed();
-    validateBackendKey(key);
     return _raw.replaceMetadata(
       key,
       contentType: contentType,
@@ -358,40 +328,36 @@ class IndexedDbBackend
       ifMatch: ifMatch,
     );
   }
-
-  // ══════════════════════════════════════════════════════════════════════
-  // MATERIALIZE
-  // ══════════════════════════════════════════════════════════════════════
-
-  /// Materialize on IndexedDB — returns a **Blob URL**.
-  ///
-  /// The handle is the object URL of a composite Blob of the object's stored
-  /// parts: no copy of the bytes of a large one, and the URL reads at any size. The
-  /// handle holds a shared lease on the object's generation until its
-  /// `dispose`, so a replace, a delete or a sweep leaves the bytes of the
-  /// version taken readable until then. An object an older layout still holds
-  /// is moved first when there is room; without room the handle is a Blob
-  /// built from a copy of its bytes.
-  @override
-  Future<MaterializedUri> materialize(
-    String key, {
-    bool decrypt = true,
-    bool privateCopy = false,
-  }) async {
-    checkNotDisposed();
-    validateBackendKey(key);
-    return _raw.materializeKey(key);
-  }
-
-  /// A handle of [stream]: a file of the origin private file system written as
-  /// the stream arrives, or a Blob of its parts where no file can be made.
-  /// Nothing is stored under [key]. This is the path decrypted handles take.
-  @override
-  Future<MaterializedUri> materializeStream(
-    Stream<List<int>> stream, {
-    required String key,
-  }) => _handles.materializeStream(stream, key: key);
 }
+
+/// An [IndexedDbBackend] whose clock is the caller's. Only the browser tests
+/// call it, through this library's src path: the public libraries never export
+/// it, as `fileSystemBackendWithSeams` is not exported.
+@visibleForTesting
+IndexedDbBackend indexedDbBackendWithSeams({
+  required String databaseName,
+  Durability durability = Durability.relaxed,
+  bool checksum = false,
+  bool verifyReads = false,
+  void Function(StorageNotice notice)? onNotice,
+  Clock? clock,
+  Duration? heldStoreWait = const Duration(seconds: 10),
+}) => IndexedDbBackend._seamed(
+  databaseName: databaseName,
+  durability: durability,
+  checksum: checksum,
+  verifyReads: verifyReads,
+  onNotice: onNotice,
+  clock: clock ?? systemClock,
+  heldStoreWait: heldStoreWait,
+);
+
+/// Makes every handle a Blob URL even where the page has files, while
+/// [inBlobs] is true. It holds for every backend of the page, so a test puts it
+/// back. Only the browser tests call it, through this library's src path.
+@visibleForTesting
+void indexedDbBackendPutHandlesInBlobs({required bool inBlobs}) =>
+    Handles.handlesInBlobs = inBlobs;
 
 /// Completes when the opening step of [backend] has ended, the older-layout
 /// check included. Only the browser tests call it, through this library's src
@@ -425,5 +391,104 @@ Future<void> indexedDbBackendSettled(Object backend) async {
   while (!b._raw.background.isIdle || !b._volumes.released.isIdle) {
     await b._raw.background.idle;
     await b._volumes.released.idle;
+  }
+}
+
+/// The materializer an [IndexedDbBackend] offers as `capabilities.materializer`.
+final class _IndexedDbMaterializer implements ObjectMaterializer {
+  _IndexedDbMaterializer(this._backend);
+
+  final IndexedDbBackend _backend;
+
+  /// Materialize on IndexedDB — returns a **Blob URL**.
+  ///
+  /// The handle is the object URL of a composite Blob of the object's stored
+  /// parts: no copy of the bytes of a large one, and the URL reads at any size. The
+  /// handle holds a shared lease on the object's generation until its
+  /// `dispose`, so a replace, a delete or a sweep leaves the bytes of the
+  /// version taken readable until then. An object an older layout still holds
+  /// is moved first when there is room; without room the handle is a Blob
+  /// built from a copy of its bytes.
+  @override
+  Future<MaterializedUri> materialize(
+    String key, {
+    bool decrypt = true,
+    bool privateCopy = false,
+  }) async {
+    _backend._checkForOffered();
+    return _backend._raw.materializeKey(key);
+  }
+
+  /// A handle of [stream]: a file of the origin private file system written as
+  /// the stream arrives, or a Blob of its parts where no file can be made.
+  /// Nothing is stored under [key]. This is the path decrypted handles take.
+  @override
+  Future<MaterializedUri> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) => _backend._handles.materializeStream(stream, key: key);
+}
+
+/// The sweeper an [IndexedDbBackend] offers as `capabilities.leftovers`.
+final class _IndexedDbSweeper implements LeftoverSweeper {
+  _IndexedDbSweeper(this._backend);
+
+  final IndexedDbBackend _backend;
+
+  /// Removes what dead work left: the databases and folders of deleted volumes,
+  /// those of volume copies that never finished, the handle files of instances
+  /// that are gone, and the parts that no record names. The first operation of
+  /// a backend starts one such sweep by itself.
+  ///
+  /// Web Locks prove what is dead. On a page without them the parts and the
+  /// handle files stay, and an unfinished copy goes only when it began more
+  /// than a day before [deletionNow]. Such a page frees the parts of what it
+  /// deletes or clears as a part of that change.
+  @override
+  Future<void> sweep({DateTime? deletionNow}) async {
+    _backend._checkForOffered();
+    final opening = _backend._opening;
+    if (opening == null) {
+      final run = _backend._sweepLeftovers(deletionNow: deletionNow);
+      _backend._opening = _backend._trackOpening(run);
+      return run;
+    }
+    await opening;
+    await _backend._sweepLeftovers(deletionNow: deletionNow);
+  }
+}
+
+/// The clearer an [IndexedDbBackend] offers as `capabilities.clearer`.
+final class _IndexedDbClearer implements StoreClearer {
+  _IndexedDbClearer(this._backend);
+
+  final IndexedDbBackend _backend;
+
+  /// Removes every object, volume and the whole reserved store, strangers
+  /// included, leaving the database at this build's format mark. The commit
+  /// counter is kept and counts this clear. The database of a volume that an
+  /// engine holds open goes when the engine closes it: this call waits at most
+  /// one second for a database the browser has not removed. A database whose
+  /// format is newer than this build is refused with [IncompatibleStoreError]
+  /// before anything changes: this build does not know what a newer major keeps
+  /// in the reserved store.
+  @override
+  Future<void> clear() async {
+    _backend._checkForOffered();
+    await _backend._raw.ensureOlder();
+    final keys = await _backend._raw.volumeKeys('');
+    final tombstones = await _backend._raw.tombstones();
+    for (final key in keys) {
+      try {
+        await _backend._volumes.delete(key);
+      } on CorruptedRecordError {
+        // A volume of a form this build cannot read stays for the clear below.
+      }
+    }
+    await Future.wait([
+      for (final tombstone in tombstones)
+        _backend._volumes.discard(tombstone.name, tombstone.form),
+    ]);
+    await _backend._raw.clearStore();
   }
 }

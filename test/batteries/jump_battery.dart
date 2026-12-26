@@ -3,8 +3,8 @@
 ///
 /// With a `trustedNow` nothing a right clock keeps is deleted by the jump.
 /// Without one the README's stated limit holds: one reading of the device's
-/// clock is never believed (P2), and a clock set back deletes nothing extra
-/// (P3, P4). Runs on every stack and in both runners.
+/// clock is never believed, and a clock set back deletes nothing
+/// extra. Runs on every stack and in both runners.
 library;
 
 import 'dart:typed_data';
@@ -122,44 +122,48 @@ void runJumpBattery(
       }
     }, timeout: t(30));
 
-    test('without a trustedNow, a clock four years behind deletes nothing extra (P3, P4)', () async {
-      final backend = create();
-      final scope = StorageScope(backend);
-      final clock = _DeviceClock(_now);
-      addTearDown(() async {
-        await backend.dispose();
-        await closeInner?.call();
-      });
+    test(
+      'without a trustedNow, a clock four years behind deletes nothing extra',
+      () async {
+        final backend = create();
+        final scope = StorageScope(backend);
+        final clock = _DeviceClock(_now);
+        addTearDown(() async {
+          await backend.dispose();
+          await closeInner?.call();
+        });
 
-      var runner = await _open(scope, clock);
-      await scope.write('fresh', _bytes(10));
-      await scope.write(
-        'recent',
-        _bytes(10),
-        WriteOptions(agedFrom: _now.subtract(const Duration(days: 3))),
-      );
-      await runner.dispose();
-
-      clock.wall = _now.subtract(_jump);
-      for (var look = 0; look < 2; look++) {
-        runner = await _open(scope, clock);
-        await runner.evaluate('b');
-        await _sweep(backend, clock.wall);
+        var runner = await _open(scope, clock);
+        await scope.write('fresh', _bytes(10));
+        await scope.write(
+          'recent',
+          _bytes(10),
+          WriteOptions(agedFrom: _now.subtract(const Duration(days: 3))),
+        );
         await runner.dispose();
-        expect(
-          await scope.exists('fresh'),
-          isTrue,
-          reason: 'a clock set back deletes nothing extra, look $look',
-        );
-        expect(
-          await scope.exists('recent'),
-          isTrue,
-          reason: 'a clock set back deletes nothing extra, look $look',
-        );
-      }
-    }, timeout: t(30));
 
-    test('without a trustedNow, the first look at a clock four years ahead is never believed (P2)', () async {
+        clock.wall = _now.subtract(_jump);
+        for (var look = 0; look < 2; look++) {
+          runner = await _open(scope, clock);
+          await runner.evaluate('b');
+          await _sweep(backend, clock.wall);
+          await runner.dispose();
+          expect(
+            await scope.exists('fresh'),
+            isTrue,
+            reason: 'a clock set back deletes nothing extra, look $look',
+          );
+          expect(
+            await scope.exists('recent'),
+            isTrue,
+            reason: 'a clock set back deletes nothing extra, look $look',
+          );
+        }
+      },
+      timeout: t(30),
+    );
+
+    test('without a trustedNow, the first look at a clock four years ahead is never believed', () async {
       final backend = create();
       final scope = StorageScope(backend);
       final clock = _DeviceClock(_now);

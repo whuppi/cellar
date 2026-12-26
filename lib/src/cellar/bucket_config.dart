@@ -1,5 +1,6 @@
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/encryption/encryption_mode.dart';
 
 /// Configuration for a bucket in `Cellar`.
 ///
@@ -16,7 +17,7 @@ import 'package:cellar/src/contract/durability.dart';
 /// BucketConfig(durability: Durability.strict)                 // survive power cuts
 /// BucketConfig(checksum: true, verifyReads: true)             // notice damage
 /// ```
-class BucketConfig {
+final class BucketConfig {
   /// Defaults: no lifecycle rules, kept in the system's backup, relaxed
   /// durability, no checksum.
   const BucketConfig({
@@ -25,6 +26,7 @@ class BucketConfig {
     this.durability = Durability.relaxed,
     this.checksum = false,
     this.verifyReads = false,
+    this.encryptionMode = EncryptionMode.required,
   });
 
   /// Eviction rules. Null means the bucket is permanent (no eviction).
@@ -40,18 +42,20 @@ class BucketConfig {
   /// Where the system cannot leave a bucket out, `onNotice` says so once, since
   /// the system may back the bucket up anyway. A bucket placed under
   /// `StorageRoots.noBackup` is left out by the place itself, where the system
-  /// has one. `docs/ARCHITECTURE.md` lists what each system does.
+  /// has one; a bucket that was under `StorageRoots.persistent` before that
+  /// root was given stays there until the app moves its folder.
+  /// `docs/ARCHITECTURE.md` lists what each system does.
   ///
   /// Independent of `Lifecycle.purgeable`: a permanent bucket can be kept out
   /// of the backup, and a cache can be backed up. Different axes.
   ///
-  /// Changing the setting holds from the bucket's next open: `true` excludes
-  /// the bucket's folder when it opens (or at its first write, when the folder
-  /// is not there yet), and `false` takes that exclusion off. Cellar takes off
-  /// only an exclusion it set itself, so one the app or the user set stays.
-  /// An exclusion set before cellar marked its own is taken over once, when
-  /// the store moves to its current format mark, and the setting above then
-  /// decides it. The bucket's folder is cellar's: the only other party that
+  /// A changed setting holds from the first call that uses the bucket after the
+  /// next open: `true` then excludes the bucket's folder (or at its first
+  /// write, when the folder is not there yet), and `false` takes that exclusion
+  /// off. With `false`, cellar takes off only an exclusion that is its own, so
+  /// one the app or the user set stays. With `true`, an exclusion that is on
+  /// the folder already becomes cellar's own, and a later `false` takes it off.
+  /// The bucket's folder is cellar's: the only other party that
   /// could exclude it is the app, and it does that through this flag.
   ///
   /// When the system refuses a change, `onNotice` names it once per failed
@@ -104,9 +108,19 @@ class BucketConfig {
   /// caller. An object with no checksum is read as without this flag.
   /// `readRange` and `materialize` are not checked: a handle is a link, a
   /// descriptor or a file the caller reads by itself, and nothing passes
-  /// through cellar. Allowed without [checksum]: it then checks whatever has
-  /// a checksum.
+  /// through cellar. The one exception is the decrypted copy of an encrypted
+  /// object, which `materialize` makes with a whole read. Allowed without
+  /// [checksum]: it then checks whatever has a checksum.
   final bool verifyReads;
+
+  /// What this bucket holds in a cellar that was given encryption; a cellar
+  /// without it stores every bucket plain.
+  ///
+  /// By default every object is encrypted, and an unencrypted one found in the
+  /// store is refused with `UnencryptedObjectError`: cellar cannot tell an
+  /// object written before the bucket was encrypted from one that another party
+  /// put there.
+  final EncryptionMode encryptionMode;
 }
 
 /// Default bucket name used when `Cellar` is constructed without a

@@ -19,7 +19,7 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart'
     show databaseVersionOf, indexedDbSchemaVersion;
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendSettled;
-import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart'
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart'
     show inlinePartLimit;
@@ -30,7 +30,7 @@ import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -566,7 +566,9 @@ void runIndexedDbStorageBattery() {
           final streamed = BytesBuilder();
           await backend.readStream(key).forEach(streamed.add);
           expect(streamed.takeBytes(), body);
-          final handle = await backend.materialize(key);
+          final handle = await backend.capabilities.materializer!.materialize(
+            key,
+          );
           expect(await _fetchUrl('${handle.uri}'), body);
           await handle.dispose();
         }
@@ -613,7 +615,10 @@ void runIndexedDbStorageBattery() {
           backend.readRange(key, start: 0, length: 2),
           corrupted,
         );
-        await expectLater(backend.materialize(key), corrupted);
+        await expectLater(
+          backend.capabilities.materializer!.materialize(key),
+          corrupted,
+        );
       }
     }, timeout: t(30));
 
@@ -687,11 +692,12 @@ void runIndexedDbStorageBattery() {
           .toList();
       expect(objectPuts, hasLength(1));
       final readwrite = opened.where((t) => t.mode == 'readwrite').toList();
-      expect(readwrite.where((t) => t.stores.contains('parts')), hasLength(2));
-      expect(
-        readwrite.where((t) => t.stores.contains('objects')),
-        hasLength(1),
-      );
+      // The commit holds the parts store too: it counts what it names.
+      expect(readwrite.map((t) => t.stores), [
+        ['parts'],
+        ['parts'],
+        ['objects', 'parts', 'reserved'],
+      ]);
       // The record's transaction is the last write transaction.
       expect(readwrite.last.stores, contains('objects'));
       expect(await backend.read('k'), data);
@@ -846,7 +852,9 @@ void runIndexedDbStorageBattery() {
         final lease = await _leaseOf(name, 'k');
         final lockName = _generationLock(name, lease);
 
-        final handle = await backend.materialize('k');
+        final handle = await backend.capabilities.materializer!.materialize(
+          'k',
+        );
         final held = await _locks(lockName);
         expect(held.where((l) => l.held && l.mode == 'shared'), hasLength(1));
 
@@ -931,7 +939,7 @@ void runIndexedDbStorageBattery() {
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       await backend.write('k', _bytes(10));
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materialize('k');
       addTearDown(handle.dispose);
 
       var deletes = 0;
@@ -989,10 +997,10 @@ void runIndexedDbStorageBattery() {
       timeout: t(30),
     );
 
-    test('row 8: handle full read, handle slice and reader range keep the '
+    test('a full read and a slice of a handle and a range of a reader keep the '
         'version taken across replace, delete, clearBucket, dispose and a '
         'second instance\'s sweep', () async {
-      final name = _name('row8');
+      final name = _name('kept_version');
       final backend = IndexedDbBackend(databaseName: name);
       final other = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
@@ -1005,7 +1013,7 @@ void runIndexedDbStorageBattery() {
 
       var checks = 0;
       var bad = 0;
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materialize('k');
       final parts = await rawPartBlobs(name);
       expect(parts, hasLength(2));
       final composite = web.Blob(
@@ -1189,6 +1197,63 @@ void runIndexedDbStorageBattery() {
     }, timeout: t(30));
   });
 
+  group('a store that cannot open names the call', () {
+    for (final (error, thrown) in [
+      ('UnknownError', false),
+      ('UnknownError', true),
+      ('QuotaExceededError', false),
+      ('QuotaExceededError', true),
+    ]) {
+      test('$error ${thrown ? 'thrown by open' : 'of the open request'}: a read '
+          'and a write give the same error, each with its own key and the '
+          'cause, and the next call opens it', () async {
+        final backend = IndexedDbBackend(
+          databaseName: _name('openkey$error$thrown'),
+        );
+        addTearDown(backend.dispose);
+        final proto = _prototype('IDBFactory');
+        final refusing = globalContext
+            .getProperty<JSFunction>('Function'.toJS)
+            .callAsConstructor<JSFunction>(
+              (thrown
+                      ? 'throw new DOMException("no room", "$error");'
+                      : 'var req = { error: new DOMException("no room", "$error") };'
+                            ' queueMicrotask(function () { if (req.onerror) req.onerror({}); });'
+                            ' return req;')
+                  .toJS,
+            );
+        final calls = <String, Future<void> Function()>{
+          'k': () => backend.read('k'),
+          'k2': () => backend.write('k2', _bytes(3)),
+          'k3': () => backend.readStream('k3').drain<void>(),
+          'd/': () => backend.listPage('d/', limit: 1),
+          '': () => backend.capabilities.clearer!.clear(),
+        };
+        for (final MapEntry(key: key, value: call) in calls.entries) {
+          _patch(proto, 'open', refusing);
+          await expectLater(
+            call(),
+            throwsA(
+              error == 'QuotaExceededError'
+                  ? isA<StorageFullError>()
+                        .having((e) => e.key, 'key', key)
+                        .having((e) => e.cause, 'cause', '$error: no room')
+                  : isA<StoreOpenError>()
+                        .having((e) => e.key, 'key', key)
+                        .having((e) => e.causeName, 'causeName', error)
+                        .having((e) => e.causeMessage, 'message', 'no room')
+                        .having((e) => e.cause, 'cause', '$error: no room'),
+            ),
+            reason: key,
+          );
+          _restorePatches();
+        }
+        await backend.write('k', _bytes(3));
+        expect(await backend.read('k'), _bytes(3));
+      }, timeout: t(30));
+    }
+  });
+
   group('a full store', () {
     test('a delete succeeds on a full store and a failed write leaves no '
         'record and the old object whole', () async {
@@ -1233,13 +1298,8 @@ void runIndexedDbStorageBattery() {
   group('a move', () {
     for (final encrypted in [false, true]) {
       final label = encrypted ? 'over EncryptedBackend' : 'on IndexedDbBackend';
-      StorageBackend wrap(IndexedDbBackend idb) => encrypted
-          ? EncryptedBackend(
-              inner: idb,
-              encryptor: FakeEncryptor(),
-              keyResolver: const FixedKeyResolver('move-time-key'),
-            )
-          : idb;
+      StorageBackend wrap(IndexedDbBackend idb) =>
+          encrypted ? encryptedOver(idb) : idb;
 
       test(
         '$label keeps the written time, metadata and content type',

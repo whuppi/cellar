@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
 import 'kill_store_check.dart';
@@ -83,6 +84,19 @@ Future<void> _checkAfterKill({
     isEmpty,
     reason: 'the open sweep after $at left a name whose owner is gone',
   );
+  // The bound: a sweep given a time 25 hours after the last change on the disk
+  // leaves no owner-named leftover, so a store never keeps one for ever.
+  final latest = await latestModified(left, _root);
+  if (latest != null) {
+    await fresh.capabilities.leftovers!.sweep(
+      deletionNow: latest.add(const Duration(hours: 25)),
+    );
+  }
+  expect(
+    await ownerNamedLeftovers(left, _root),
+    isEmpty,
+    reason: 'a sweep 25 hours on left a leftover of $at for ever',
+  );
 }
 
 /// Runs [act] once per mutation it performs, making that mutation throw
@@ -152,32 +166,66 @@ Future<void> forEveryThrowPoint({
   }
 }
 
+/// [states] with each disk once: two are one here only when no call can tell them
+/// apart ([VolatileFileSystem.image]).
+Iterable<VolatileFileSystem> differentDisks(
+  Iterable<VolatileFileSystem> states,
+) {
+  final seen = <String>{};
+  return states.where((state) => seen.add(state.image));
+}
+
 /// Like [forEveryKillPoint], and at each point also hands [check] a fresh
 /// backend over every disk state a power cut there could leave
-/// (`VolatileFileSystem.crashStates`). Its `returned` argument is true only for the
+/// (`VolatileFileSystem.crashStates`), each different disk once. Its `returned` argument is true only for the
 /// states after [act] completed.
 ///
 /// What [arrange] wrote is made durable before [act] runs, so a state
 /// differs from the arranged disk only by what [act] did.
+///
+/// A [slice] `(part, parts)` checks every state whose number leaves the rest
+/// `part`, so a run with many states can be several tests that together check
+/// each state once.
 ///
 /// [arrangeOnDisk] runs right after [arrange] on the same disk, for a
 /// fixture that must reach the disk without going through the backend, such
 /// as a file in a format the backend no longer writes. [now] is the disk's
 /// clock, for a test that needs two files to carry the same modification
 /// time.
+///
+/// [level] is the durability the backend runs at. Under `relaxed` the disk runs
+/// its barrier model ([FlushModel.barrier]), and under `strict` its durable one.
+///
+/// A null [level] is `relaxed` as Linux and Android run it: the backend runs at
+/// `relaxed`, and the disk's flush is durable, since the port calls a real
+/// `fsync` there at both levels. `relaxed` on Apple systems is the barrier.
 Future<void> forEveryCrashState({
   bool checksum = false,
+  Durability? level,
   required Future<void> Function(FileSystemBackend backend) arrange,
   Future<void> Function(VolatileFileSystem disk)? arrangeOnDisk,
   DateTime Function()? now,
   required Future<void> Function(FileSystemBackend backend) act,
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
+  Future<void> Function(VolatileFileSystem state, bool returned)? checkDisk,
+  bool oneOff = false,
+  (int part, int parts) slice = (0, 1),
 }) async {
-  final probe = VolatileFileSystem(now: now);
+  final (part, parts) = slice;
+  var met = 0;
+  bool mine() => met++ % parts == part;
+  VolatileFileSystem newDisk() => VolatileFileSystem(
+    now: now,
+    flushModel: level == Durability.relaxed
+        ? FlushModel.barrier
+        : FlushModel.durable,
+  );
+  final probe = newDisk();
   final probed = fileSystemBackendWithSeams(
     _root,
     os: probe,
     checksum: checksum,
+    durability: level ?? Durability.relaxed,
   );
   await arrange(probed);
   await arrangeOnDisk?.call(probe);
@@ -186,7 +234,12 @@ Future<void> forEveryCrashState({
   await act(probed);
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
-  for (final state in probe.crashStates()) {
+  for (final state
+      in oneOff
+          ? differentDisks(probe.oneOffStates())
+          : probe.differentCrashStates()) {
+    if (!mine()) continue;
+    await checkDisk?.call(state, true);
     await _checkAfterKill(
       left: state,
       checksum: checksum,
@@ -196,11 +249,12 @@ Future<void> forEveryCrashState({
   }
 
   for (var kill = 1; kill <= points; kill++) {
-    final disk = VolatileFileSystem(now: now);
+    final disk = newDisk();
     final backend = fileSystemBackendWithSeams(
       _root,
       os: disk,
       checksum: checksum,
+      durability: level ?? Durability.relaxed,
     );
     await arrange(backend);
     await arrangeOnDisk?.call(disk);
@@ -211,7 +265,12 @@ Future<void> forEveryCrashState({
       throwsA(isA<SimulatedCrash>()),
       reason: 'act survived a kill at mutation $kill of $points',
     );
-    for (final state in disk.crashStates()) {
+    for (final state
+        in oneOff
+            ? differentDisks(disk.oneOffStates())
+            : disk.differentCrashStates()) {
+      if (!mine()) continue;
+      await checkDisk?.call(state, false);
       await _checkAfterKill(
         left: state,
         checksum: checksum,

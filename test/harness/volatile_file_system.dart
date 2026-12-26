@@ -29,6 +29,17 @@ final class SimulatedCrash implements Exception {
   String toString() => 'SimulatedCrash(at mutation $mutation)';
 }
 
+/// What a flush makes of a file's pending bytes. [durable] makes them durable
+/// at once, as a full flush does. [barrier] only orders them, as Apple's
+/// `F_BARRIERFSYNC` does, of which `man 2 fcntl` says: "The barrier applies to
+/// I/O that have been flushed with fsync(2) on the same device before. These
+/// operations are guaranteed to be persisted before any other I/O that would
+/// follow the barrier". Nothing becomes durable. A rename of the file that
+/// survives a power cut keeps the bytes it was flushed with, whole, and a name
+/// change that survives keeps every one whose folder was flushed before it was
+/// made, on the same device.
+enum FlushModel { durable, barrier }
+
 /// An in-memory [FileSystemOs] that models what a disk may hold after a
 /// crash.
 ///
@@ -55,6 +66,11 @@ final class SimulatedCrash implements Exception {
 /// journaled filesystem: a crash state holds the old name or the new one,
 /// never both, and a flush of either parent makes it durable.
 ///
+/// A recursive delete of a folder is one call and one mutation, but each entry
+/// below the folder, and the folder's own name, is a removal that persists on
+/// its own: a crash state that keeps the folder may hold any subset of what was
+/// in it.
+///
 /// Each operation awaits [eventLoopTurn] first: otherwise a loop of operations
 /// never returns control to the event loop, so a timer of the test cannot fire
 /// and the loop is only stopped by the runner's own bound, with no name.
@@ -74,6 +90,7 @@ class VolatileFileSystem implements FileSystemOs {
     bool foldsCase = false,
     bool renameKeeps = false,
     bool windowsStyle = false,
+    FlushModel flushModel = FlushModel.durable,
   }) : this._(
          _Folder(),
          now ?? _counterClock(),
@@ -82,6 +99,7 @@ class VolatileFileSystem implements FileSystemOs {
          foldsCase,
          renameKeeps,
          windowsStyle,
+         flushModel,
        );
 
   VolatileFileSystem._(
@@ -92,7 +110,11 @@ class VolatileFileSystem implements FileSystemOs {
     this._foldsCase,
     this._renameKeeps,
     this._windowsStyle,
+    this.flushModel,
   );
+
+  /// How flushes treat pending bytes; see [FlushModel].
+  final FlushModel flushModel;
 
   int _roundTo;
 
@@ -181,7 +203,7 @@ class VolatileFileSystem implements FileSystemOs {
         );
 
   /// The most states [crashStates] builds.
-  static const int maxCrashStates = 4096;
+  static const int maxCrashStates = 16384;
 
   static DateTime Function() _counterClock() {
     var ticks = 0;
@@ -199,8 +221,16 @@ class VolatileFileSystem implements FileSystemOs {
   bool _crashed = false;
   int? _throwAt;
   FileSystemException? _throwError;
+  int _flushes = 0;
+  int? _throwAtFlush;
+  FileSystemException? _throwFlushError;
   final Map<String, FileSystemException> _readErrors = {};
   final Map<String, FileSystemException> _existenceErrors = {};
+
+  /// Makes the file at [path] one the system does not let be read. It is the
+  /// file, not the name: another file renamed over it reads as usual.
+  void makeUnreadable(String path) =>
+      (_lookup(path)! as _Inode).unreadable = true;
   int _tempCounter = 0;
 
   /// How many mutating calls have been made, a crashed one included.
@@ -210,6 +240,10 @@ class VolatileFileSystem implements FileSystemOs {
   /// `fileExists`, `folderExists`, `statFile`, `readFile`, `readFileRange`,
   /// `openRead` and `listFolder`.
   final Map<String, int> calls = {};
+
+  /// The path of every read of the content of a file, in order: `readFile`,
+  /// `readFileRange` and `openRead`.
+  final List<String> readPaths = [];
 
   /// Every file a flush named, in order, so a test can count flushes of one.
   final List<String> flushLog = [];
@@ -254,6 +288,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// Forgets the counts of calls made so far; the disk is untouched.
   void resetCounts() {
     calls.clear();
+    readPaths.clear();
     listings.clear();
     maxReadsInFlight = 0;
   }
@@ -274,6 +309,17 @@ class VolatileFileSystem implements FileSystemOs {
     _throwAt = _mutations + n;
     _throwError = error;
   }
+
+  /// Make the [n]-th flush from now, file or folder, throw [error] before it
+  /// does anything, as [throwAt] does for a mutation. The process lives on.
+  void throwAtFlush(int n, FileSystemException error) {
+    if (n < 1) throw ArgumentError.value(n, 'n', 'must be at least 1');
+    _throwAtFlush = _flushes + n;
+    _throwFlushError = error;
+  }
+
+  /// How many flushes, file and folder, have been called.
+  int get flushCount => _flushes;
 
   /// Make every read of the content of [path] throw [error]: [readFile],
   /// [readFileRange], [openRead] and, for a folder, [listFolder]. The file
@@ -348,6 +394,110 @@ class VolatileFileSystem implements FileSystemOs {
     _shortPrefixes[path] = bytes;
   }
 
+  // ── Order ──
+
+  int _devices = 0;
+
+  /// How many barriers the disk has taken.
+  int _barriers = 0;
+
+  /// The folders with a pending change that was flushed, and the files with
+  /// ordered bytes: what a full flush of their device makes durable.
+  final Set<_Folder> _flushedFolders = {};
+  final Set<_Inode> _orderedInodes = {};
+
+  /// Awaited before a full flush does anything, with the folders it names: what
+  /// a power cut could still lose just before is on the disk after it.
+  Future<void> Function(List<String> folders)? beforeFullFlush;
+
+  /// Makes the folder at [path] the root of a second device, as a mounted disk
+  /// is. A barrier or a full flush on one device says nothing of another, and
+  /// nothing is renamed between them.
+  Future<void> mount(String path) async {
+    await createFolder(path);
+    (_lookup(path)! as _Folder).device = ++_devices;
+  }
+
+  /// Adds [op] to the pending changes of [folder], stamped with the barriers
+  /// before it.
+  void _change(_Folder folder, _EntryOp op) {
+    op
+      ..madeAfter = _barriers
+      ..device = folder.device;
+    if (op is _Link && op.unlink == null) op.target.device = folder.device;
+    folder.pending.add(op);
+  }
+
+  /// Issues a barrier on [device]: every name change flushed there so far is on
+  /// the disk before any change made from now on.
+  void _barrier(int device) {
+    _barriers++;
+    for (final folder in _flushedFolders) {
+      if (folder.device != device) continue;
+      for (final op in folder.pending) {
+        if (op.flushed) op.flushedBy ??= _barriers;
+      }
+    }
+  }
+
+  /// Drains [device]: what was flushed there before is durable.
+  void _drain(int device) {
+    for (final folder in _flushedFolders.toList()) {
+      if (folder.device != device) continue;
+      _makeDurable(folder, [
+        for (final op in folder.pending)
+          if (op.flushed) op,
+      ]);
+      _flushedFolders.remove(folder);
+    }
+    for (final inode in _orderedInodes.toList()) {
+      if (inode.device != device) continue;
+      inode
+        ..durable = inode.ordered ?? inode.durable
+        ..ordered = null;
+      _orderedInodes.remove(inode);
+    }
+  }
+
+  /// Whether a crash state may keep [kept] of the pending changes [all]: the
+  /// two rename rules, and the order the barriers gave.
+  static bool _mayKeep(Set<_EntryOp> kept, Iterable<_EntryOp> all) {
+    // The first barrier, by device, that put a lost change before later ones.
+    final lost = <int, int>{};
+    for (final op in all) {
+      final by = op.flushedBy;
+      if (by == null || kept.contains(op)) continue;
+      final first = lost[op.device];
+      if (first == null || by < first) lost[op.device] = by;
+    }
+    for (final op in kept) {
+      final first = lost[op.device];
+      if (first != null && op.madeAfter >= first) return false;
+      // A rename never removes the old name before the new one is on disk: a
+      // state that keeps the unlink and loses its link is not one.
+      if (op is _Unlink &&
+          op.link != null &&
+          !kept.contains(op.link) &&
+          op.linkFolder!.pending.contains(op.link)) {
+        return false;
+      }
+      // An atomic rename keeps both halves or neither.
+      if (op is _Link &&
+          op.unlink != null &&
+          !kept.contains(op.unlink) &&
+          op.unlinkFolder!.pending.contains(op.unlink)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Whether the barriers put [earlier] on the disk before [later].
+  static bool _before(_EntryOp earlier, _EntryOp later) =>
+      earlier.device == later.device &&
+      earlier.flushedBy != null &&
+      earlier.flushedBy! <= later.madeAfter;
+
   // ── Crash states ──
 
   /// Every disk state the pending work allows, each an independent copy
@@ -355,11 +505,64 @@ class VolatileFileSystem implements FileSystemOs {
   ///
   /// For each folder, every subset of its pending operations is kept, in
   /// their original order; a kept operation that no longer applies is
-  /// skipped. For each inode with pending data: the durable data (empty when
+  /// skipped. Under [FlushModel.barrier] a state that loses a change keeps none
+  /// that was made after the barrier that ordered it. For each inode with
+  /// pending data: the durable data (empty when
   /// there is none), the pending data whole, or the pending data cut to half
   /// its length. The result is the product of these. Throws [StateError]
   /// when it would be more than [maxCrashStates].
-  List<VolatileFileSystem> crashStates() {
+  List<VolatileFileSystem> crashStates() => _crashStates(once: false).toList();
+
+  /// The disks of [crashStates], each once. A cut that loses the name of a
+  /// folder leaves the same disk whatever became of the names in it, so a tree
+  /// made or removed since the last flush gives most of its disks many times
+  /// over. A repeat is seen before it is built, by what can be reached from the
+  /// root; what is left is held apart by [image].
+  List<VolatileFileSystem> differentCrashStates() {
+    final seen = <String>{};
+    return [
+      for (final state in _crashStates(once: true))
+        if (seen.add(state.image)) state,
+    ];
+  }
+
+  /// The pending changes of [kept] and the picks of [picks] that a disk which
+  /// keeps them shows: those of the folders and files that can be reached from
+  /// the root. Two states with the same answer are one disk.
+  String _shown(
+    Set<_EntryOp> kept,
+    Map<_Node, int> picks,
+    Map<_EntryOp, int> numbers,
+  ) {
+    final out = StringBuffer();
+    final met = <_Node>{};
+    void look(_Node node) {
+      if (!met.add(node)) return;
+      switch (node) {
+        case _Inode():
+          final pick = picks[node];
+          if (pick != null) out.write('i$pick;');
+        case _Folder():
+          var entries = node.durable;
+          if (node.pending.isNotEmpty) {
+            entries = Map.of(entries);
+            for (final op in node.pending) {
+              if (!kept.contains(op)) continue;
+              out.write('${numbers[op]};');
+              op.apply(entries);
+            }
+          }
+          out.write('(');
+          entries.values.forEach(look);
+          out.write(')');
+      }
+    }
+
+    look(_root);
+    return out.toString();
+  }
+
+  Iterable<VolatileFileSystem> _crashStates({required bool once}) sync* {
     final folders = <_Folder>[];
     final inodes = <_Inode>[];
     _collect(_root, <_Node>{}, folders, inodes);
@@ -370,7 +573,7 @@ class VolatileFileSystem implements FileSystemOs {
     ];
     final inodeChoices = <_Inode>[
       for (final i in inodes)
-        if (i.pending != null) i,
+        if (i.pending != null || i.ordered != null) i,
     ];
     var total = 1;
     for (final f in folderChoices) {
@@ -378,61 +581,51 @@ class VolatileFileSystem implements FileSystemOs {
       total *= 1 << f.pending.length;
       if (total > maxCrashStates) throw _tooManyStates();
     }
-    for (final _ in inodeChoices) {
-      total *= 3;
+    for (final i in inodeChoices) {
+      total *= _choicesOf(i);
       if (total > maxCrashStates) throw _tooManyStates();
     }
 
-    final states = <VolatileFileSystem>[];
-    for (var index = 0; index < total; index++) {
-      var rest = index;
-      final masks = <_Folder, int>{};
-      for (final f in folderChoices) {
-        final radix = 1 << f.pending.length;
-        masks[f] = rest % radix;
-        rest ~/= radix;
-      }
-      final picks = <_Inode, int>{};
-      for (final i in inodeChoices) {
-        picks[i] = rest % 3;
-        rest ~/= 3;
-      }
-      bool kept(_Folder f, int opIndex) => (masks[f] ?? 0) >> opIndex & 1 == 1;
-      final keptOps = <_EntryOp>{
-        for (final f in folderChoices)
-          for (var i = 0; i < f.pending.length; i++)
-            if (kept(f, i)) f.pending[i],
+    final allOps = [for (final f in folderChoices) ...f.pending];
+    // The name changes a state may keep, found once: the barriers rule most of
+    // them out before any bytes are looked at.
+    final names = <Set<_EntryOp>>[];
+    for (var mask = 0; mask < 1 << allOps.length; mask++) {
+      final kept = <_EntryOp>{
+        for (var i = 0; i < allOps.length; i++)
+          if (mask >> i & 1 == 1) allOps[i],
       };
-      // A rename never removes the old name before the new one is on disk:
-      // a state that keeps the unlink and loses its link is not one.
-      final possible = [
-        for (final op in keptOps)
-          if (op is _Unlink && op.link != null)
-            keptOps.contains(op.link) ||
-                !op.linkFolder!.pending.contains(op.link),
-        // An atomic rename keeps both halves or neither.
-        for (final op in keptOps)
-          if (op is _Link && op.unlink != null)
-            keptOps.contains(op.unlink) ||
-                !op.unlinkFolder!.pending.contains(op.unlink),
-      ].every((ok) => ok);
-      if (!possible) continue;
-      states.add(
-        _copy(
-          keep: kept,
-          dataOf: (i) {
-            final pending = i.pending;
-            if (pending == null) return i.durable ?? Uint8List(0);
-            return switch (picks[i]) {
-              0 => i.durable ?? Uint8List(0),
-              1 => pending,
-              _ => Uint8List.sublistView(pending, 0, pending.length ~/ 2),
-            };
-          },
-        ),
-      );
+      if (_mayKeep(kept, allOps)) names.add(kept);
     }
-    return states;
+
+    final numbers = {for (var i = 0; i < allOps.length; i++) allOps[i]: i};
+    final shown = <String>{};
+    for (var index = 0; index < total >> allOps.length; index++) {
+      var rest = index;
+      final picks = <_Node, int>{};
+      for (final i in inodeChoices) {
+        final choices = _choicesOf(i);
+        picks[i] = rest % choices;
+        rest ~/= choices;
+      }
+      for (final kept in names) {
+        // A kept operation made after a flush keeps the bytes that flush
+        // ordered: only a state whose bytes are whole, or a pending choice,
+        // can hold such a name.
+        final possible = kept.every((op) {
+          final pick = picks[op.moved];
+          return !op.afterFlush ||
+              pick == null ||
+              _keepsOrdered(op.moved! as _Inode, pick);
+        });
+        if (!possible) continue;
+        if (once && !shown.add(_shown(kept, picks, numbers))) continue;
+        yield _copy(
+          keep: (folder, opIndex) => kept.contains(folder.pending[opIndex]),
+          dataOf: (i) => _bytesOf(i, picks[i] ?? 0),
+        );
+      }
+    }
   }
 
   /// The disk states a power cut leaves, for a disk with many pending units,
@@ -440,7 +633,9 @@ class VolatileFileSystem implements FileSystemOs {
   /// operation or one file with unflushed bytes, and a disk with n units gives
   /// at most 2n + 2 states: all durable, all lost, each unit alone lost with the
   /// rest durable, and each unit alone durable with the rest lost. A state that
-  /// the rename rules of [crashStates] forbid is skipped.
+  /// the rename rules of [crashStates] forbid is skipped. Under
+  /// [FlushModel.barrier] a unit is lost with every change a barrier put after
+  /// it, and kept with every change a barrier put before it.
   ///
   /// It does not cover a defect that needs two units lost together and a third
   /// kept, nor one that needs a unit lost in a particular partial length. A
@@ -455,6 +650,8 @@ class VolatileFileSystem implements FileSystemOs {
         if (i.pending != null) i,
     ];
     final units = <Object>[...entryOps, ...dataInodes];
+    bool ordered(Object earlier, Object later) =>
+        earlier is _EntryOp && later is _EntryOp && _before(earlier, later);
     final states = <VolatileFileSystem>[];
 
     void add(Set<Object> durable) {
@@ -462,24 +659,16 @@ class VolatileFileSystem implements FileSystemOs {
         for (final op in entryOps)
           if (durable.contains(op)) op,
       };
-      final possible = [
-        for (final op in keptOps)
-          if (op is _Unlink && op.link != null)
-            keptOps.contains(op.link) ||
-                !op.linkFolder!.pending.contains(op.link),
-        for (final op in keptOps)
-          if (op is _Link && op.unlink != null)
-            keptOps.contains(op.unlink) ||
-                !op.unlinkFolder!.pending.contains(op.unlink),
-      ].every((ok) => ok);
-      if (!possible) return;
+      if (!_mayKeep(keptOps, entryOps)) return;
       states.add(
         _copy(
           keep: (folder, opIndex) => keptOps.contains(folder.pending[opIndex]),
           dataOf: (i) {
             final pending = i.pending;
-            if (pending == null) return i.durable ?? Uint8List(0);
-            return durable.contains(i) ? pending : (i.durable ?? Uint8List(0));
+            if (pending == null) return i.ordered ?? i.durable ?? Uint8List(0);
+            return durable.contains(i)
+                ? pending
+                : (i.ordered ?? i.durable ?? Uint8List(0));
           },
         ),
       );
@@ -489,17 +678,72 @@ class VolatileFileSystem implements FileSystemOs {
     add(everything);
     add(<Object>{});
     for (final unit in units) {
-      add({...everything}..remove(unit));
-      add({unit});
+      add({
+        for (final other in units)
+          if (other != unit && !ordered(unit, other)) other,
+      });
+      add({
+        unit,
+        for (final other in units)
+          if (ordered(other, unit)) other,
+      });
     }
     return states;
+  }
+
+  /// The pending name changes in the folders whose path [relevant] accepts:
+  /// how many there are, and each disk that a power cut may leave of them. A
+  /// state keeps every change that is not counted, and the bytes a kept change
+  /// names are whole.
+  ///
+  /// The walk decides the changes in the order they were made, and leaves a
+  /// branch as soon as it is forbidden: it would keep a change after losing one
+  /// of the same device that a barrier had put on the disk before it. Nothing
+  /// further down that branch can be a state, so the walk visits the states of
+  /// [crashStates] and no more, and its length follows them, not the subsets.
+  ({int count, Iterable<VolatileFileSystem> states}) nameChanges({
+    required bool Function(String folder) relevant,
+  }) {
+    final paths = <_Folder, String>{};
+    void walk(_Folder folder, String path) {
+      if (paths.containsKey(folder)) return;
+      paths[folder] = path;
+      for (final MapEntry(key: name, value: node) in [
+        ...folder.durable.entries,
+        ...folder.view().entries,
+      ]) {
+        if (node is _Folder) walk(node, '$path/$name');
+      }
+    }
+
+    walk(_root, '');
+    final ops = [
+      for (final MapEntry(key: folder, value: path) in paths.entries)
+        if (relevant(path)) ...folder.pending,
+    ]..sort((a, b) => a.madeAfter.compareTo(b.madeAfter));
+    Iterable<VolatileFileSystem> from(int index, Set<_EntryOp> lost) sync* {
+      if (index == ops.length) {
+        // The changes left out are kept in every state, so they forbid none.
+        if (!_mayKeep(ops.toSet().difference(lost), ops)) return;
+        yield _copy(
+          keep: (folder, at) => !lost.contains(folder.pending[at]),
+          dataOf: (i) => i.pending ?? i.ordered ?? i.durable ?? Uint8List(0),
+        );
+        return;
+      }
+      final op = ops[index];
+      if (!lost.any((gone) => _before(gone, op))) yield* from(index + 1, lost);
+      yield* from(index + 1, {...lost, op});
+    }
+
+    return (count: ops.length, states: from(0, const {}));
   }
 
   /// The state after a process kill: everything pending applied, nothing
   /// lost.
   VolatileFileSystem afterKill() => _copy(
     keep: (folder, opIndex) => true,
-    dataOf: (i) => i.pending ?? i.durable ?? Uint8List(0),
+    dataOf: (i) => i.pending ?? i.ordered ?? i.durable ?? Uint8List(0),
   );
 
   /// The disk a killed process leaves: a copy in which every pending name and
@@ -516,9 +760,18 @@ class VolatileFileSystem implements FileSystemOs {
         _foldsCase,
         _renameKeeps,
         _windowsStyle,
+        flushModel,
       )
       ..dropsTrailingDots = dropsTrailingDots
-      ..lockSupported = lockSupported;
+      ..lockSupported = lockSupported
+      .._devices = _devices
+      .._barriers = _barriers
+      .._flushedFolders.addAll([
+        for (final folder in _flushedFolders) copier.node(folder) as _Folder,
+      ])
+      .._orderedInodes.addAll([
+        for (final inode in _orderedInodes) copier.node(inode) as _Inode,
+      ]);
   }
 
   /// Makes everything pending durable, as an orderly shutdown would, so a
@@ -535,11 +788,11 @@ class VolatileFileSystem implements FileSystemOs {
       folder.pending.clear();
     }
     for (final inode in inodes) {
-      final pending = inode.pending;
-      if (pending != null) {
-        inode.durable = pending;
-        inode.pending = null;
-      }
+      final visible = inode.pending ?? inode.ordered;
+      if (visible != null) inode.durable = visible;
+      inode.pending = null;
+      inode.ordered = null;
+      inode.dropped = false;
     }
   }
 
@@ -569,13 +822,19 @@ class VolatileFileSystem implements FileSystemOs {
         ..addAll(kept);
     }
     for (final inode in inodes) {
-      final pending = inode.pending;
-      if (pending != null) {
-        inode.durable = pending;
-        inode.pending = null;
-      }
+      final visible = inode.pending ?? inode.ordered;
+      if (visible != null) inode.durable = visible;
+      inode.pending = null;
+      inode.ordered = null;
+      inode.dropped = false;
     }
   }
+
+  FileSystemException _otherDevice(String path) => FileSystemException(
+    'Rename failed',
+    path,
+    const OSError('Invalid cross-device link', 18),
+  );
 
   StateError _tooManyStates() => StateError(
     'more than $maxCrashStates crash states: crash a smaller unit of work',
@@ -614,7 +873,8 @@ class VolatileFileSystem implements FileSystemOs {
       _Inode() =>
         _Inode()
           ..durable = Uint8List.fromList(dataOf(node))
-          ..modified = node.modified,
+          ..modified = node.modified
+          ..device = node.device,
     };
     final root = _copyFolder(_root, keep, copyNode);
     return VolatileFileSystem._(
@@ -625,9 +885,46 @@ class VolatileFileSystem implements FileSystemOs {
         _foldsCase,
         _renameKeeps,
         _windowsStyle,
+        flushModel,
       )
       ..dropsTrailingDots = dropsTrailingDots
       ..lockSupported = lockSupported;
+  }
+
+  /// Everything a call can learn from this disk: each folder and file that can
+  /// be reached from the root, in the order a listing gives them, with its time,
+  /// its device, its bytes, and which names are one file. Two disks of one test
+  /// with the same image, and with nothing pending, are the same disk to every
+  /// caller.
+  String get image {
+    final out = StringBuffer();
+    final numbers = <_Inode, int>{};
+    void add(String name, _Node node) {
+      out.write('${name.length}:$name');
+      switch (node) {
+        case _Folder():
+          out.write('/${node.modified.microsecondsSinceEpoch},${node.device}(');
+          node.view().forEach(add);
+          out.write(')');
+        case _Inode():
+          final known = numbers[node];
+          if (known != null) {
+            out.write('=$known;');
+            return;
+          }
+          numbers[node] = numbers.length;
+          final bytes = node.visible;
+          out
+            ..write(
+              '@${node.modified.microsecondsSinceEpoch},${node.device},'
+              '${bytes.length}:',
+            )
+            ..write(String.fromCharCodes(bytes));
+      }
+    }
+
+    add('', _root);
+    return out.toString();
   }
 
   _Folder _copyFolder(
@@ -639,7 +936,9 @@ class VolatileFileSystem implements FileSystemOs {
     for (var i = 0; i < folder.pending.length; i++) {
       if (keep(folder, i)) folder.pending[i].apply(entries);
     }
-    final copy = _Folder()..modified = folder.modified;
+    final copy = _Folder()
+      ..modified = folder.modified
+      ..device = folder.device;
     for (final entry in entries.entries) {
       copy.durable[entry.key] = copyNode(entry.value);
     }
@@ -648,47 +947,104 @@ class VolatileFileSystem implements FileSystemOs {
 
   // ── Flushes ──
 
-  /// Make the pending data of the file at [path] durable.
-  Future<void> flushFile(String path) async {
-    await eventLoopTurn();
-    _mutate();
-    final node = _lookup(path);
-    if (node is! _Inode) throw _missing(path);
-    final pending = node.pending;
-    if (pending != null) {
-      node.durable = pending;
-      node.pending = null;
+  /// Flushes the pending data of the file at [path], in a call of its own: under
+  /// [FlushModel.durable], and with [full], it becomes durable, else only
+  /// ordered. A barrier flush that an injected fault fails marks the file
+  /// dropped.
+  Future<void> flushFile(String path, {bool full = false}) async {
+    await _syncFile(path, full: full);
+    _endFlush({_lookup(path)?.device ?? 0}, full: full);
+  }
+
+  /// Flushes the pending entry operations of the folder at [path], in a call of
+  /// its own. Under [FlushModel.durable], and with [full], they become durable,
+  /// in order. Under [FlushModel.barrier] they stay pending, and are on the
+  /// disk before every later change on the same device.
+  Future<void> flushFolder(String path, {bool full = false}) async {
+    await _syncFolder(path);
+    _endFlush({_lookup(path)?.device ?? 0}, full: full);
+  }
+
+  /// Ends a flush call that named paths on [devices]: a barrier on each, or a
+  /// drain of each when the call is [full].
+  void _endFlush(Set<int> devices, {required bool full}) {
+    if (flushModel == FlushModel.durable) return;
+    for (final device in devices) {
+      if (full) _drain(device);
+      _barrier(device);
     }
   }
 
-  /// Make the pending entry operations of the folder at [path] durable, in
-  /// order.
-  Future<void> flushFolder(String path) async {
+  Future<void> _syncFile(String path, {required bool full}) async {
+    await eventLoopTurn();
+    if (flushModel == FlushModel.barrier &&
+        !readOnly &&
+        _throwAt == _mutations + 1) {
+      final failing = _lookup(path);
+      if (failing is _Inode) failing.dropped = true;
+    }
+    _countFlush();
+    _mutate();
+    final node = _lookup(path);
+    if (node is! _Inode) throw _missing(path);
+    if (node.dropped) return;
+    if (full || flushModel == FlushModel.durable) {
+      node
+        ..durable = node.pending ?? node.ordered ?? node.durable
+        ..ordered = null
+        ..pending = null;
+      return;
+    }
+    final pending = node.pending;
+    if (pending == null) return;
+    node
+      ..ordered = pending
+      ..pending = null;
+    _orderedInodes.add(node);
+  }
+
+  /// Under [FlushModel.barrier] the changes are only marked flushed, in a full
+  /// flush too: the drain that ends the call makes them durable together with
+  /// what a barrier ordered before them.
+  Future<void> _syncFolder(String path) async {
     await eventLoopTurn();
     await beforeFlush?.call(path);
+    _countFlush();
     _mutate();
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
-    for (final op in node.pending) {
-      // An unlink that completes a rename makes its link durable first.
-      if (op is _Unlink) {
-        final link = op.link;
-        final folder = op.linkFolder;
-        if (link != null && folder != null && folder.pending.remove(link)) {
-          link.apply(folder.durable);
-        }
+    if (flushModel == FlushModel.barrier) {
+      for (final op in node.pending) {
+        op.flushed = true;
       }
-      // The link of an atomic rename makes its unlink durable with it.
-      if (op is _Link) {
-        final unlink = op.unlink;
-        final folder = op.unlinkFolder;
-        if (unlink != null && folder != null && folder.pending.remove(unlink)) {
-          unlink.apply(folder.durable);
-        }
-      }
-      op.apply(node.durable);
+      _flushedFolders.add(node);
+      return;
     }
-    node.pending.clear();
+    _makeDurable(node, node.pending.toList());
+  }
+
+  /// Makes [ops], the first pending changes of [folder], durable in order.
+  void _makeDurable(_Folder folder, List<_EntryOp> ops) {
+    for (final op in ops) {
+      // An unlink that completes a rename makes its link durable first.
+      if (op is _Unlink) _otherHalf(op.linkFolder, op.link);
+      // The link of an atomic rename makes its unlink durable with it.
+      if (op is _Link) _otherHalf(op.unlinkFolder, op.unlink);
+      if (folder.pending.remove(op)) op.apply(folder.durable);
+    }
+  }
+
+  /// Makes [half], one half of a rename, durable in its folder [home]. What
+  /// happened to the same name there before goes with it: a name is not removed
+  /// on the disk and then made by an older change.
+  void _otherHalf(_Folder? home, _EntryOp? half) {
+    final at = half == null ? -1 : home!.pending.indexOf(half);
+    if (at < 0) return;
+    final names = half!.names;
+    for (final op in home!.pending.sublist(0, at + 1)) {
+      if (op != half && !op.names.any(names.contains)) continue;
+      if (home.pending.remove(op)) op.apply(home.durable);
+    }
   }
 
   // ── The port: mutations ──
@@ -699,7 +1055,7 @@ class VolatileFileSystem implements FileSystemOs {
     _mutate();
     final node = _lookup(path);
     if (node is! _Inode) return;
-    _parentOf(path)!.pending.add(_Unlink(_nameOf(path)));
+    _change(_parentOf(path)!, _Unlink(_nameOf(path)));
   }
 
   @override
@@ -715,6 +1071,7 @@ class VolatileFileSystem implements FileSystemOs {
     final fromParent = _parentOf(fromPath)!;
     final toParent = _parentOf(toPath);
     if (toParent == null) throw _missing(toPath);
+    if (fromParent.device != toParent.device) throw _otherDevice(fromPath);
     final existing = toParent.view()[_nameOf(toPath)];
     if (existing is _Folder) throw _notAFile(toPath);
     final fromName = _nameOf(fromPath);
@@ -723,7 +1080,7 @@ class VolatileFileSystem implements FileSystemOs {
     // new name, and any other rename between them does nothing.
     if (identical(existing, node)) {
       if (identical(fromParent, toParent) && toName != fromName) {
-        fromParent.pending.add(_Rename(fromName, toName));
+        _change(fromParent, _Rename(fromName, toName, node));
       }
       return;
     }
@@ -731,17 +1088,32 @@ class VolatileFileSystem implements FileSystemOs {
     // one as NTFS keeps it, else the entry's own as APFS keeps it.
     final target = _renameKeeps ? toName : _nameOf(toPath);
     if (target != _nameOf(toPath)) {
-      toParent.pending.add(_Unlink(_nameOf(toPath)));
+      _change(toParent, _Unlink(_nameOf(toPath)));
     }
     if (identical(fromParent, toParent)) {
-      fromParent.pending.add(_Rename(fromName, target));
+      _change(fromParent, _Rename(fromName, target, node));
     } else {
       final link = _Link(target, node);
-      toParent.pending.add(link);
-      fromParent.pending.add(
-        _Unlink(fromName, link: link, linkFolder: toParent),
-      );
+      _change(toParent, link);
+      _change(fromParent, _Unlink(fromName, link: link, linkFolder: toParent));
     }
+  }
+
+  /// Makes the newest pending change of the folder of [path] durable, as a
+  /// rename that is written through is, with the changes that gave a renamed
+  /// file its old name. Every other change stays pending.
+  void writeThrough(String path) {
+    final folder = _parentOf(path)!;
+    final last = folder.pending.lastOrNull;
+    if (last == null) return;
+    _makeDurable(folder, [
+      if (last case _Rename(:final from))
+        for (final op in folder.pending)
+          if ((op is _Link && op.name == from) ||
+              (op is _Rename && op != last && op.to == from))
+            op,
+      last,
+    ]);
   }
 
   @override
@@ -756,12 +1128,14 @@ class VolatileFileSystem implements FileSystemOs {
     if (node is! _Folder || fromParent == null) throw _missing(fromPath);
     final toParent = _parentOf(toPath);
     if (toParent == null) throw _missing(toPath);
+    if (fromParent.device != toParent.device) throw _otherDevice(fromPath);
     if (toParent.view().containsKey(_nameOf(toPath))) {
       throw FileSystemException('File exists', toPath);
     }
     toParent.modified = _folderNow();
+    _takeLinks(fromPath, toPath);
     if (identical(fromParent, toParent)) {
-      fromParent.pending.add(_Rename(_nameOf(fromPath), _nameOf(toPath)));
+      _change(fromParent, _Rename(_nameOf(fromPath), _nameOf(toPath), node));
       return;
     }
     final link = _Link(_nameOf(toPath), node);
@@ -769,8 +1143,8 @@ class VolatileFileSystem implements FileSystemOs {
     link
       ..unlink = unlink
       ..unlinkFolder = fromParent;
-    toParent.pending.add(link);
-    fromParent.pending.add(unlink);
+    _change(toParent, link);
+    _change(fromParent, unlink);
   }
 
   /// The fake numbers a refused folder rename as Windows numbers a sharing
@@ -785,7 +1159,25 @@ class VolatileFileSystem implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) =>
       error.osError?.errorCode == 18;
 
+  @override
+  Future<bool> keepsOrder(String first, {required String? then}) async {
+    if (flushModel == FlushModel.durable) return true;
+    final device = _lookup(first)?.device;
+    return then != null && device != null && device == _lookup(then)?.device;
+  }
+
   /// The fake's disk is a Mac's: a path too long answers `ENAMETOOLONG`, 63.
+  @override
+  bool isAbsent(FileSystemException error) => error is PathNotFoundException;
+
+  @override
+  bool isFolderGone(FileSystemException error) => isAbsent(error);
+
+  /// As on a Mac: `EINVAL` 22 is an answer for a folder that is being removed.
+  @override
+  bool mayBeFolderGoing(FileSystemException error) =>
+      error.osError?.errorCode == 22;
+
   @override
   bool isPathTooLong(FileSystemException error) =>
       error.osError?.errorCode == 63;
@@ -808,7 +1200,7 @@ class VolatileFileSystem implements FileSystemOs {
         _refuseLong('$lead${names.sublist(0, i + 1).join('/')}');
         final created = _Folder()..modified = _folderNow();
         folder.modified = created.modified;
-        folder.pending.add(_Link(names[i], created));
+        _change(folder, _Link(names[i], created));
         folder = created;
         made.add('$lead${names.sublist(0, i + 1).join('/')}');
       }
@@ -816,8 +1208,10 @@ class VolatileFileSystem implements FileSystemOs {
     return made;
   }
 
-  /// Flushes each file with [flushFile], then each folder with
-  /// [flushFolder]. [level] does not change what the fake makes durable.
+  /// Flushes each file, then each folder, as one call with one barrier on each
+  /// device it names.
+  /// At [Durability.strict] a flush makes its work durable under both models,
+  /// as a full flush does on a store that asks for barriers elsewhere.
   @override
   Future<void> flush({
     required List<String> files,
@@ -825,13 +1219,18 @@ class VolatileFileSystem implements FileSystemOs {
     required Durability level,
   }) async {
     await eventLoopTurn();
+    final full = level == Durability.strict;
+    if (full) await beforeFullFlush?.call(folders);
     for (final path in files) {
       flushLog.add(path);
-      await flushFile(path);
+      await _syncFile(path, full: full);
     }
     for (final path in folders) {
-      await flushFolder(path);
+      await _syncFolder(path);
     }
+    _endFlush({
+      for (final path in [...files, ...folders]) _lookup(path)?.device ?? 0,
+    }, full: full);
   }
 
   @override
@@ -852,7 +1251,7 @@ class VolatileFileSystem implements FileSystemOs {
       inode.pending = Uint8List(0);
     } else {
       inode = _Inode()..durable = Uint8List(0);
-      parent.pending.add(_Link(_nameOf(path), inode));
+      _change(parent, _Link(_nameOf(path), inode));
     }
     _mutate();
     inode.pending = Uint8List.fromList(bytes);
@@ -874,7 +1273,7 @@ class VolatileFileSystem implements FileSystemOs {
     inode.pending = Uint8List(0);
     inode.modified = _rounded(_now());
     if (existing is! _Inode) {
-      parent.pending.add(_Link(_nameOf(path), inode));
+      _change(parent, _Link(_nameOf(path), inode));
     }
     return _Writer(this, inode);
   }
@@ -901,7 +1300,7 @@ class VolatileFileSystem implements FileSystemOs {
       inode.pending = Uint8List(0);
     } else {
       inode = _Inode();
-      parent.pending.add(_Link(_nameOf(toPath), inode));
+      _change(parent, _Link(_nameOf(toPath), inode));
     }
     _mutate();
     inode.pending = Uint8List.fromList(source.visible);
@@ -958,7 +1357,7 @@ class VolatileFileSystem implements FileSystemOs {
       );
     }
     parent.modified = _folderNow();
-    parent.pending.add(_Link(_nameOf(linkPath), source));
+    _change(parent, _Link(_nameOf(linkPath), source));
   }
 
   /// How many locks were held, by any backend on this disk, at each
@@ -983,7 +1382,21 @@ class VolatileFileSystem implements FileSystemOs {
     if (!recursive && node.view().isNotEmpty) {
       throw FileSystemException('Directory not empty', path);
     }
-    parent.pending.add(_Unlink(_nameOf(path)));
+    if (recursive) {
+      _unlinkEntries(node);
+      _takeLinks(path, null);
+    }
+    _change(parent, _Unlink(_nameOf(path)));
+  }
+
+  /// Adds the removal of every entry below [folder], depth first. No system
+  /// removes a tree in one step: each name goes by its own call, in an order
+  /// the caller does not choose, so a crash state keeps any subset of them.
+  void _unlinkEntries(_Folder folder) {
+    for (final MapEntry(key: name, value: node) in folder.view().entries) {
+      if (node is _Folder) _unlinkEntries(node);
+      _change(folder, _Unlink(name));
+    }
   }
 
   @override
@@ -1056,6 +1469,7 @@ class VolatileFileSystem implements FileSystemOs {
   Future<Uint8List> readFile(String path) async {
     await eventLoopTurn();
     _count('readFile');
+    readPaths.add(path);
     _alive();
     if (path.length > pathLimit) {
       throw FileSystemException(
@@ -1081,6 +1495,7 @@ class VolatileFileSystem implements FileSystemOs {
   Stream<List<int>> openRead(String path) async* {
     await eventLoopTurn();
     _count('openRead');
+    readPaths.add(path);
     _alive();
     _readable(path);
     final run = hook;
@@ -1123,8 +1538,12 @@ class VolatileFileSystem implements FileSystemOs {
   }) async {
     await eventLoopTurn();
     _count('readFileRange');
+    readPaths.add(path);
     _alive();
     _readable(path);
+    final run = hook;
+    hook = null;
+    if (run != null) await run();
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
     final data = node.visible;
@@ -1166,6 +1585,32 @@ class VolatileFileSystem implements FileSystemOs {
     }
   }
 
+  /// The links on this disk, by path, as a test puts them there: [listFolder]
+  /// leaves them out and [linksUnder] gives them, as the real disk does. A rename
+  /// or a removal of a folder takes the links in it along. A crash state holds
+  /// none.
+  final Set<String> links = {};
+
+  @override
+  Stream<String> linksUnder(String path) async* {
+    await eventLoopTurn();
+    _count('linksUnder');
+    _alive();
+    _readableFolder(path);
+    for (final link in links.toList()..sort()) {
+      if (link.startsWith('${_in(path)}/')) yield link;
+    }
+  }
+
+  /// Moves the links under [from] to [to], or removes them where it is null.
+  void _takeLinks(String from, String? to) {
+    final prefix = '${_in(from)}/';
+    for (final link in links.where((l) => l.startsWith(prefix)).toList()) {
+      links.remove(link);
+      if (to != null) links.add('${_in(to)}/${link.substring(prefix.length)}');
+    }
+  }
+
   Stream<FolderEntry> _list(
     Map<String, _Node> entries,
     String prefix,
@@ -1187,7 +1632,10 @@ class VolatileFileSystem implements FileSystemOs {
   }
 
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     await eventLoopTurn();
     _alive();
   }
@@ -1253,6 +1701,9 @@ class VolatileFileSystem implements FileSystemOs {
   /// path without the long form. Off by default; a test turns it on.
   @override
   bool dropsTrailingDots = false;
+
+  @override
+  bool get olderWriteDeletedFirst => _windowsStyle;
 
   /// Whether this disk's system cleans its cache folder file by file.
   @override
@@ -1323,6 +1774,40 @@ class VolatileFileSystem implements FileSystemOs {
     });
   }
 
+  @override
+  Future<bool?> isLockFree(String path) async {
+    if (!lockSupported) return null;
+    if (_lookup(path) is! _Inode) return false;
+    try {
+      await (await lockFile(path, wait: Duration.zero)).release();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Holds the lock while it deletes, as the POSIX ports do.
+  @override
+  Future<bool> deleteFreeLock(String path) async {
+    if (!lockSupported) {
+      await deleteFile(path);
+      return true;
+    }
+    if (_lookup(path) is! _Inode) return false;
+    final StoreLock lock;
+    try {
+      lock = await lockFile(path, wait: Duration.zero);
+    } on FileSystemException {
+      return false;
+    }
+    try {
+      await deleteFile(path);
+    } finally {
+      await lock.release();
+    }
+    return true;
+  }
+
   /// One mutation: the bytes replace the first bytes of the file, pending
   /// until a flush, and a longer file keeps its tail.
   @override
@@ -1369,28 +1854,12 @@ class VolatileFileSystem implements FileSystemOs {
     return false;
   }
 
-  /// The folders whose backup exclusion was taken over, in order.
-  final List<String> backupTakeOvers = [];
-
-  /// When set, [takeOverBackupExclusion] throws it; tests use it to make a
-  /// failed takeover.
-  FileSystemException? backupTakeOverFailure;
-
   /// When set, [removeOwnExclusion] throws it; tests use it to make a failed
   /// removal.
   FileSystemException? backupRemovalFailure;
 
   /// How many times [removeOwnExclusion] was called.
   int backupRemovals = 0;
-
-  @override
-  Future<void> takeOverBackupExclusion(String directoryPath) async {
-    await eventLoopTurn();
-    _alive();
-    final failure = backupTakeOverFailure;
-    if (failure != null) throw failure;
-    backupTakeOvers.add(directoryPath);
-  }
 
   @override
   Future<void> removeOwnExclusion(String directoryPath) async {
@@ -1405,6 +1874,18 @@ class VolatileFileSystem implements FileSystemOs {
 
   void _alive() {
     if (_crashed) throw SimulatedCrash(_mutations);
+  }
+
+  /// Counts one flush, and throws the injected flush fault when it is the one.
+  void _countFlush() {
+    _alive();
+    _flushes++;
+    if (_throwAtFlush == _flushes) {
+      final error = _throwFlushError!;
+      _throwAtFlush = null;
+      _throwFlushError = null;
+      throw error;
+    }
   }
 
   void _mutate() {
@@ -1433,6 +1914,14 @@ class VolatileFileSystem implements FileSystemOs {
   void _readable(String path) {
     final error = _readErrors[path];
     if (error != null) throw error;
+    final node = _lookup(path);
+    if (node is _Inode && node.unreadable) {
+      throw FileSystemException(
+        'Cannot open file',
+        path,
+        const OSError('Permission denied', 13),
+      );
+    }
   }
 
   /// The error of a listing of [path]. Windows names the folder of a failed
@@ -1522,8 +2011,13 @@ class VolatileFileSystem implements FileSystemOs {
     }
   }
 
-  FileSystemException _missing(String path) =>
-      FileSystemException('No such file or directory', path);
+  /// A missing file or folder fails as `dart:io` fails it: a
+  /// [PathNotFoundException] with the OS error 2, so a catch of the base type
+  /// holds and a catch of the subtype holds too.
+  PathNotFoundException _missing(String path) => PathNotFoundException(
+    path,
+    const OSError('No such file or directory', 2),
+  );
 
   FileSystemException _notAFile(String path) =>
       FileSystemException('Is a directory', path);
@@ -1532,14 +2026,64 @@ class VolatileFileSystem implements FileSystemOs {
       FileSystemException('Not a directory', path);
 }
 
-sealed class _Node {}
+/// How many states an inode's bytes have in a crash state: a pending inode
+/// has four (see [_bytesOf]), an inode with only ordered bytes three.
+int _choicesOf(_Inode inode) => inode.pending != null ? 4 : 3;
+
+/// The bytes of [inode] in the crash state that takes choice [pick] of
+/// [_choicesOf]. With pending bytes the choices are: what the disk held before
+/// them (ordered, else durable, else empty), the first half of the pending
+/// bytes, the pending bytes whole, and the pending length in zero bytes. With
+/// ordered bytes only: what was durable, the first half of the ordered bytes,
+/// the ordered bytes whole. Ordered and durable bytes are never zero-filled.
+Uint8List _bytesOf(_Inode inode, int pick) {
+  final pending = inode.pending;
+  final ordered = inode.ordered;
+  if (pending == null && ordered == null) {
+    return inode.durable ?? Uint8List(0);
+  }
+  if (pending == null) {
+    final bytes = ordered!;
+    return switch (pick) {
+      0 => inode.durable ?? Uint8List(0),
+      1 => Uint8List.sublistView(bytes, 0, bytes.length ~/ 2),
+      _ => bytes,
+    };
+  }
+  final before = ordered ?? inode.durable ?? Uint8List(0);
+  return switch (pick) {
+    0 => before,
+    1 => Uint8List.sublistView(pending, 0, pending.length ~/ 2),
+    2 => pending,
+    _ => Uint8List(pending.length),
+  };
+}
+
+/// Whether a crash state that keeps a rename made after a flush can hold
+/// [inode] with choice [pick]: its bytes are whole, or some pending bytes are
+/// there, which the flush ordered before the rename.
+bool _keepsOrdered(_Inode inode, int pick) =>
+    inode.pending != null || pick == 2;
+
+sealed class _Node {
+  /// The device it lies on: 0, or the number [VolatileFileSystem.mount] gave.
+  int device = 0;
+}
 
 final class _Inode extends _Node {
   Uint8List? durable;
+  Uint8List? ordered;
   Uint8List? pending;
   DateTime modified = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
-  Uint8List get visible => pending ?? durable ?? Uint8List(0);
+  /// Set by a barrier flush that an injected fault failed: every later flush
+  /// of the file succeeds and does nothing.
+  bool dropped = false;
+
+  /// Set by [VolatileFileSystem.makeUnreadable]: every read of the file fails.
+  bool unreadable = false;
+
+  Uint8List get visible => pending ?? ordered ?? durable ?? Uint8List(0);
 }
 
 final class _Folder extends _Node {
@@ -1558,12 +2102,45 @@ final class _Folder extends _Node {
   }
 }
 
+/// Whether a bytes-only inode is flushed at this moment: its pending bytes are
+/// none and some bytes are ordered. An entry operation made now on it is
+/// [_EntryOp.afterFlush].
+bool _flushedAt(_Node? node) =>
+    node is _Inode && node.pending == null && node.ordered != null;
+
 sealed class _EntryOp {
   void apply(Map<String, _Node> entries);
+
+  /// The names of its folder that the operation makes or removes.
+  Set<String> get names;
+
+  /// The inode this operation makes visible, or null for an operation that
+  /// makes none visible.
+  _Node? get moved => null;
+
+  /// Whether the inode [moved] had its bytes ordered and no pending bytes when
+  /// the operation was made. A crash state that keeps the operation keeps
+  /// those bytes whole; see `crashStates`.
+  bool afterFlush = false;
+
+  /// The device the change was made on.
+  int device = 0;
+
+  /// How many barriers the disk had taken when the change was made.
+  int madeAfter = 0;
+
+  /// Whether the change's folder was flushed after it.
+  bool flushed = false;
+
+  /// The first barrier after that flush, or null. A crash state that loses the
+  /// change keeps none made after it on the same device.
+  int? flushedBy;
 }
 
 final class _Link extends _EntryOp {
-  _Link(this.name, this.target);
+  _Link(this.name, this.target) {
+    afterFlush = _flushedAt(target);
+  }
 
   final String name;
   final _Node target;
@@ -1574,7 +2151,13 @@ final class _Link extends _EntryOp {
   _Folder? unlinkFolder;
 
   @override
+  _Node get moved => target;
+
+  @override
   void apply(Map<String, _Node> entries) => entries[name] = target;
+
+  @override
+  Set<String> get names => {name};
 }
 
 final class _Unlink extends _EntryOp {
@@ -1589,19 +2172,33 @@ final class _Unlink extends _EntryOp {
 
   @override
   void apply(Map<String, _Node> entries) => entries.remove(name);
+
+  @override
+  Set<String> get names => {name};
 }
 
 final class _Rename extends _EntryOp {
-  _Rename(this.from, this.to);
+  _Rename(this.from, this.to, this.node) {
+    afterFlush = _flushedAt(node);
+  }
 
   final String from;
   final String to;
+
+  /// The node the rename moves: a file or a folder.
+  final _Node node;
+
+  @override
+  _Node get moved => node;
 
   @override
   void apply(Map<String, _Node> entries) {
     final node = entries.remove(from);
     if (node != null) entries[to] = node;
   }
+
+  @override
+  Set<String> get names => {from, to};
 }
 
 /// The count a lock holds a path with when it is exclusive.
@@ -1662,16 +2259,23 @@ final class _KilledCopy {
       case _Inode():
         final copy = _Inode()
           ..modified = node.modified
+          ..device = node.device
+          ..dropped = node.dropped
           ..durable = node.durable == null
               ? null
               : Uint8List.fromList(node.durable!)
+          ..ordered = node.ordered == null
+              ? null
+              : Uint8List.fromList(node.ordered!)
           ..pending = node.pending == null
               ? null
               : Uint8List.fromList(node.pending!);
         _nodes[node] = copy;
         return copy;
       case _Folder():
-        final copy = _Folder()..modified = node.modified;
+        final copy = _Folder()
+          ..modified = node.modified
+          ..device = node.device;
         _nodes[node] = copy;
         node.durable.forEach(
           (name, child) => copy.durable[name] = this.node(child),
@@ -1686,9 +2290,18 @@ final class _KilledCopy {
   _EntryOp op(_EntryOp op) {
     final known = _ops[op];
     if (known != null) return known;
+    return _opCopy(op)
+      ..madeAfter = op.madeAfter
+      ..flushed = op.flushed
+      ..flushedBy = op.flushedBy
+      ..device = op.device;
+  }
+
+  _EntryOp _opCopy(_EntryOp op) {
     switch (op) {
       case _Link():
         final copy = _Link(op.name, node(op.target));
+        copy.afterFlush = op.afterFlush;
         _ops[op] = copy;
         copy.unlink = op.unlink == null ? null : this.op(op.unlink!) as _Unlink;
         copy.unlinkFolder = op.unlinkFolder == null
@@ -1704,7 +2317,8 @@ final class _KilledCopy {
             : node(op.linkFolder!) as _Folder;
         return copy;
       case _Rename():
-        final copy = _Rename(op.from, op.to);
+        final copy = _Rename(op.from, op.to, node(op.node));
+        copy.afterFlush = op.afterFlush;
         _ops[op] = copy;
         return copy;
     }

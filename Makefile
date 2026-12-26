@@ -18,16 +18,16 @@ endif
 DART := $(FVM_FLOOR_DART)
 endif
 TEST_RESULTS_DIR ?= test-results
-# The row's machine factor, passed by the row as SLOWDOWN=<n>: 1 at a desk.
+# The row's machine factor, passed by the row as SLOWDOWN=<n>: 1 on the reference machine.
 SLOWDOWN ?= 1
 export SLOWDOWN
 TIMEOUT := --timeout=$(SLOWDOWN)x
 VERBOSE := $(if $(CI),--verbose,)
 
-.PHONY: check hooks support support-write support-lock \
-        analyze analyze-floor lint-shell platforms format test-guards words-guard \
-        test test-unit test-web test-compat-long test-cross-version compat-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
-        ask-mutation clean
+.PHONY: check hooks support support-write support-lock doc-samples doc-samples-write doc-samples-web \
+        analyze analyze-example analyze-floor lint-shell platforms format test-guards words-guard \
+        test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-web-fixtures compat-sealed-fixtures compat-manifest test-device test-tools test-downgrade test-example test-byob verify-example \
+        test-archive test-headroom ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -39,8 +39,22 @@ VERBOSE := $(if $(CI),--verbose,)
 # ═══════════════════════════════════════════════════════════════════
 
 # support:begin make-check
-check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-downgrade test-example test-byob test-web
+check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-downgrade analyze-example test-example test-byob test-web
 # support:end make-check
+	@if [ -s $(NOT_RUN_LOG) ]; then echo "=== make check: not green, these did not run ==="; cat $(NOT_RUN_LOG); exit 1; fi
+
+# A target that uses cellar_ciphers cannot run where that package cannot be
+# had (tool/resolve_cipher_package.sh). By itself it then fails with one line.
+# Under `make check` the rest runs on, and the check fails at its end with the
+# list of what did not run.
+NOT_RUN_LOG := $(TEST_RESULTS_DIR)/not-run
+IN_CHECK := $(filter check,$(MAKECMDGOALS))
+$(if $(IN_CHECK),$(shell rm -f $(NOT_RUN_LOG); mkdir -p $(TEST_RESULTS_DIR)))
+define WITH_CIPHERS
+rc=0; DART="$(DART)" NOT_RUN_LOG="$(if $(IN_CHECK),$(NOT_RUN_LOG))" bash tool/resolve_cipher_package.sh $@ $(1) || rc=$$?; \
+if [ $$rc -eq 3 ] && [ -n "$(IN_CHECK)" ]; then exit 0; fi; \
+if [ $$rc -ne 0 ]; then exit 1; fi
+endef
 
 # The support file against what was written from it: the jobs of checks.yml,
 # the `check:` line above and docs/SUPPORT.md. `make
@@ -105,23 +119,37 @@ FORMAT_DIRS := lib test example
 format:
 	@$(DART) format $(FORMAT_DIRS)
 
-# analyze_core.sh requires FLUTTER even in a pure-Dart package (it analyzes
-# a Flutter example when one exists; ours is one bare file, EXAMPLE_DIR="").
+# example_flutter is a Flutter package of its own, and test/example a Dart one.
+# Both use cellar_ciphers, so `analyze-example` reads each by itself. APP_FORMAT_DIRS
+# formats the app's Dart. lib/tour.dart is a byte copy of example/main.dart,
+# formatted with it: its analysis is the analysis of that file, which belongs
+# to no package.
+APP_FORMAT_DIRS := example_flutter/lib example_flutter/integration_test
+
 analyze:
 	@echo "=== Dart: pub get ==="
 	@$(DART) pub get
-	@rm -rf test/byob_example/.dart_tool test/readme_drift/.dart_tool test/downgrade_100/.dart_tool
+	@rm -rf test/byob_example/.dart_tool test/doc_samples/.dart_tool test/downgrade_100/.dart_tool test/example/.dart_tool
 	@cd test/byob_example && $(DART) pub get >/dev/null
-	@cd test/readme_drift && $(DART) pub get >/dev/null
+	@cd test/doc_samples && $(DART) pub get >/dev/null
 	@cd test/downgrade_100 && $(DART) pub get >/dev/null
 	@echo "=== Dart: format ==="
 	@if [ -n "$$CI" ]; then \
-	  $(DART) format --set-exit-if-changed $(FORMAT_DIRS); \
+	  $(DART) format --set-exit-if-changed $(FORMAT_DIRS) $(APP_FORMAT_DIRS); \
 	else \
-	  $(DART) format $(FORMAT_DIRS); \
+	  $(DART) format $(FORMAT_DIRS) $(APP_FORMAT_DIRS); \
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
-	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="" bash tool/ci_tool.sh tool/analyze_core.sh
+	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="lib test" EXAMPLE_DIR="" bash tool/ci_tool.sh tool/analyze_core.sh
+
+# The two packages of the example, which need cellar_ciphers: a target of its
+# own, so that `analyze` never passes over a part it did not read.
+analyze-example:
+	@echo "=== Dart: analyze (the example, on phones and on the VM) ==="
+	@$(call WITH_CIPHERS,example_flutter); \
+	(cd example_flutter && $(FLUTTER) pub get >/dev/null && $(FLUTTER) analyze --fatal-infos)
+	@$(call WITH_CIPHERS,test/example); \
+	(cd test/example && $(DART) analyze --fatal-infos)
 
 analyze-floor:
 	@$(DART) pub get >/dev/null
@@ -148,9 +176,10 @@ lint-shell:
 #                    - package:web / dart:js_interop only under
 #                      test/platform/web/ or the web suite (the VM
 #                      suites must compile without a browser target)
-#                    - no dart:ffi anywhere in test/ — FFI stays behind
+#                    - no dart:ffi in test/ outside
+#                      test/platform/native/win32_ffi/ — FFI stays behind
 #                      the FileSystemOs seam; tests drive the seam, not
-#                      the syscalls
+#                      the syscalls; that folder tests the Windows calls
 #                    - dart:io in lib/src/backends/file_system/ only under
 #                      os/ (the backend may import FileSystemException
 #                      alone, to catch what the port throws)
@@ -191,30 +220,53 @@ lint-shell:
 #                    - every battery imported by the native suite and
 #                      the web suite; a test/platform/web/ battery is
 #                      web-suite only; a test/platform/native/ battery
-#                      is native-file-system-runner only; a
-#                      test/example/ battery is
-#                      example-runner only; a test/stress/ battery is
+#                      is in one of the two native file system
+#                      runners and in no other; a
+#                      test/stress/ battery is
 #                      native-stress-runner only
+#                    - no test sets Directory.current — the runner files
+#                      are isolates of one process, with one current folder
+# make doc-samples   Every Dart sample of the README equals a region of a
+#                    file under test/doc_samples/ (part of test-guards).
+# make doc-samples-write  Fills the README's samples from those files.
+# make doc-samples-web    Builds the samples under web/ with dart2js
+#                    (part of test-guards).
 # ═══════════════════════════════════════════════════════════════════
+
+# The files that run the batteries of test/platform/native/, each battery in one.
+FILE_SYSTEM_RUNNERS := test/runners/native_file_system_runner_test.dart test/runners/native_earlier_stores_runner_test.dart
 
 words-guard:
 	@bash tool/ci_tool.sh tool/words_guard.sh
 
-test-guards: words-guard
+# `--only README.md` goes when the last document has moved to the tool.
+doc-samples:
+	@DART="$(DART)" bash tool/ci_tool.sh tool/doc_samples/doc_samples.sh check --only README.md
+doc-samples-write:
+	@DART="$(DART)" bash tool/ci_tool.sh tool/doc_samples/doc_samples.sh write --only README.md
+doc-samples-web:
+	@cd test/doc_samples && $(DART) pub get > /dev/null
+	@DART="$(DART)" bash tool/ci_tool.sh tool/doc_samples/doc_samples.sh web
+
+# Two guards read the published 1.0.0 out of the pub cache
+# (tool/compat/migration_samples.dart), so the target fetches it first.
+test-guards: words-guard doc-samples doc-samples-web
+	@cd test/downgrade_100 && $(DART) pub get > /dev/null
 	@$(DART) test $(TIMEOUT) test/guards -p vm --concurrency=1
 	@bash tool/ci_tool.sh tool/check_changelog_shape.sh
 	@./tool/check_migration.sh
 	@bad=$$(grep -rln "package:web/\|dart:js_interop" test/ --include="*.dart" \
 	  | grep -v "^test/runners/web_runner_test.dart" \
 	  | grep -v "^test/runners/web_no_writable_runner_test.dart" \
-	  | grep -v "^test/platform/web/" | grep -v "^test/readme_drift/" | grep -v "^test/downgrade_100/" || true); \
+	  | grep -v "^test/runners/web_no_blob_put_runner_test.dart" \
+	  | grep -v "^test/platform/web/" | grep -v "^test/doc_samples/" | grep -v "^test/downgrade_100/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
 	  echo "runner — everything else must compile without a browser:"; \
 	  echo "$$bad"; exit 1; fi
-	@bad=$$(grep -rln "dart:ffi" test/ --include="*.dart" || true); \
+	@bad=$$(grep -rln "dart:ffi" test/ --include="*.dart" | grep -v "^test/platform/native/win32_ffi/" || true); \
 	if [ -n "$$bad" ]; then \
-	  echo "dart:ffi in a test — FFI stays behind the FileSystemOs seam:"; \
+	  echo "dart:ffi in a test outside test/platform/native/win32_ffi/ — FFI stays behind the FileSystemOs seam; that folder tests the Windows calls themselves:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=$$(grep -rlE "import 'dart:io'" lib/src/backends/file_system --include="*.dart" \
 	  | grep -v "^lib/src/backends/file_system/os/" \
@@ -235,7 +287,7 @@ test-guards: words-guard
 	  echo "a platform library in the testing library — it is the same on"; \
 	  echo "every platform:"; \
 	  echo "$$bad"; exit 1; fi
-	@empty=$$(find lib test -type d -empty); \
+	@empty=$$(find lib test -name .dart_tool -prune -o -type d -empty -print); \
 	if [ -n "$$empty" ]; then \
 	  echo "empty directories — incomplete or superseded work, delete them:"; \
 	  echo "$$empty"; exit 1; fi
@@ -268,21 +320,27 @@ test-guards: words-guard
 	  echo "dart:io outside test/platform/native/ without a 'vm-only: <reason>'"; \
 	  echo "marker — a battery must compile for the browser:"; \
 	  echo "$$bad"; exit 1; fi
-	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/guards/*" ! -path "test/downgrade_100/*"); \
+	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/guards/*" ! -path "test/downgrade_100/*" ! -path "test/example/*"); \
 	if [ -n "$$bad" ]; then \
 	  echo "Test entry outside test/runners/ and test/guards/ — suites are"; \
 	  echo "batteries, runners are the only other *_test.dart entry points:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=""; \
-	for f in $$(find test -name "*_battery.dart" ! -path "test/example/*" ! -path "test/stress/*"); do \
+	for f in $$(find test -name "*_battery.dart" ! -path "test/stress/*"); do \
 	  rel=$${f#test/}; \
 	  case "$$f" in \
 	    test/platform/web/*) \
 	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
-	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart && bad="$$bad$$f (web-only battery in native file system runner)\n"; \
-	      grep -q "$$rel" test/runners/web_batteries.dart || bad="$$bad$$f (missing from web runner)\n"; ;; \
+	      grep -q "$$rel" $(FILE_SYSTEM_RUNNERS) && bad="$$bad$$f (web-only battery in a native file system runner)\n"; \
+	      grep -q "$$rel" test/runners/web_batteries.dart \
+	        || grep -q "$$rel" test/runners/web_no_blob_put_runner_test.dart \
+	        || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	    test/platform/native/*) \
-	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart || bad="$$bad$$f (missing from native file system runner)\n"; \
+	      case "$$(grep -l "$$rel" $(FILE_SYSTEM_RUNNERS) | wc -l | tr -d ' ')" in \
+	        1) ;; \
+	        0) bad="$$bad$$f (missing from the native file system runners)\n" ;; \
+	        *) bad="$$bad$$f (in both native file system runners)\n" ;; \
+	      esac; \
 	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
 	      grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
 	    *) \
@@ -293,15 +351,11 @@ test-guards: words-guard
 	if [ -n "$$bad" ]; then \
 	  echo "battery/runner completeness violation:"; \
 	  printf "$$bad"; exit 1; fi
-	@bad=""; \
-	for f in $$(find test/example -name "*_battery.dart"); do \
-	  rel=$${f#test/}; \
-	  grep -q "$$rel" test/runners/example_runner_test.dart || bad="$$bad$$f (missing from example runner)\n"; \
-	  grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
-	done; \
+	@bad=$$(grep -rnE "Directory\.current[[:space:]]*=[^=]" test/ --include="*.dart" || true); \
 	if [ -n "$$bad" ]; then \
-	  echo "example battery/runner violation:"; \
-	  printf "$$bad"; exit 1; fi
+	  echo "a test sets the current folder, which the runner files beside it share —"; \
+	  echo "name a file below the current folder instead:"; \
+	  echo "$$bad"; exit 1; fi
 	@bad=""; \
 	for f in $$(find test/stress -name "*_battery.dart"); do \
 	  rel=$${f#test/}; \
@@ -333,8 +387,9 @@ test-guards: words-guard
 	  echo "a type test, cast or pattern naming a capability interface —"; \
 	  echo "read the backend's capabilities value instead:"; \
 	  echo "$$bad"; exit 1; fi
-	@cd test/readme_drift && $(DART) pub get > /dev/null && $(DART) analyze --fatal-infos lib
-	@cd test/readme_drift && $(DART) compile js -O1 -o .dart_tool/volume_worker.dart.js lib/opfs_worker.dart > /dev/null
+# The worker of the README is a program: this build starts at its `main` and
+# generates its code, where doc-samples-web imports the file and calls nothing.
+	@cd test/doc_samples && $(DART) compile js -O1 -o .dart_tool/volume_worker.dart.js web/opfs_worker.dart > /dev/null
 	@echo "✓ test guards clean"
 
 # ═══════════════════════════════════════════════════════════════════
@@ -357,6 +412,12 @@ test-guards: words-guard
 #                  when that is set; CELLAR_COMPAT_SEEDS takes N, a..b or a,b.
 #                  The browser suite reads the same settings through a hybrid
 #                  file (test/platform/web/compat_seeds_hybrid.dart).
+# make compat-sealed-fixtures TAG=<tag>  Writes the committed stores of sealed
+#                  objects into test/fixtures/compat/<tag>/, from the code in
+#                  this tree: a folder and a part store on the VM, IndexedDB in
+#                  Chrome. Run by hand, once for each format; never in check.
+# make compat-manifest TAG=<tag>  Writes test/fixtures/compat/<tag>/MANIFEST.json,
+#                  or adds a row for each pack that has none.
 # ═══════════════════════════════════════════════════════════════════
 
 test: test-unit test-web
@@ -367,6 +428,72 @@ test-cross-version:
 	CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/cross-version $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -t cross-version
 	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome test/runners/cross_version_web_runner_test.dart -t cross-version
 	CELLAR_OLD_PAGE_JS=$(TEST_RESULTS_DIR)/cross-version/old_page/cellar_1_0_0.js $(DART) test $(TIMEOUT) -p chrome -c dart2wasm test/runners/cross_version_web_runner_test.dart -t cross-version
+	@$(MAKE) --no-print-directory migration-before DART="$(DART)" FLUTTER="$(FLUTTER)"
+	@$(MAKE) --no-print-directory migration-cases DART="$(DART)" FLUTTER="$(FLUTTER)"
+
+# make migration-before  The Before samples of docs/MIGRATION.md compile against
+#                  the 1.0.0 tag: tag_worktree.sh checks the tag out under the
+#                  test results, with the SDK its .fvmrc pins, the samples are
+#                  written into it and analysed there. Part of test-cross-version.
+# make migration-after  The After samples compile against lib/, as test-guards
+#                  checks them: written under .dart_tool and analysed.
+migration-before:
+	@set -e; \
+	mkdir -p $(TEST_RESULTS_DIR)/migration; \
+	tag=$(TEST_RESULTS_DIR)/migration/tag; \
+	git worktree remove --force $$tag >/dev/null 2>&1 || true; \
+	info=$$(bash tool/compat/tag_worktree.sh v1.0.0 $$tag); \
+	dir=$$(printf '%s\n' "$$info" | sed -n 1p); sdk=$$(printf '%s\n' "$$info" | sed -n 2p); \
+	out=$$dir/.dart_tool/migration_samples/before; \
+	$(DART) run tool/compat/migration_samples.dart before $$out; \
+	(cd $$dir && { $$sdk pub get --offline >/dev/null 2>&1 || $$sdk pub get >/dev/null; }); \
+	(cd $$dir && $$sdk analyze --format=machine $$out/*.dart > $(CURDIR)/$(TEST_RESULTS_DIR)/migration/before.log 2>&1 || true); \
+	git worktree remove --force $$tag >/dev/null 2>&1 || true; git worktree prune; \
+	if grep -q '^ERROR|' $(TEST_RESULTS_DIR)/migration/before.log; then \
+	  grep '^ERROR|' $(TEST_RESULTS_DIR)/migration/before.log; exit 1; fi; \
+	echo "migration-before: every Before sample compiles against v1.0.0"
+
+migration-after:
+	@set -e; \
+	mkdir -p $(TEST_RESULTS_DIR)/migration; \
+	out=.dart_tool/migration_samples/after; \
+	$(DART) run tool/compat/migration_samples.dart after $$out; \
+	$(DART) analyze --format=machine $$out/*.dart > $(TEST_RESULTS_DIR)/migration/after.log 2>&1 || true; \
+	if grep -q '^ERROR|' $(TEST_RESULTS_DIR)/migration/after.log; then \
+	  grep '^ERROR|' $(TEST_RESULTS_DIR)/migration/after.log; exit 1; fi; \
+	echo "migration-after: every After sample compiles against lib/"
+
+# make migration-cases  The store samples of docs/MIGRATION.md (tool/compat/
+#                  migration_cases.yaml) run twice over one seeded folder: the
+#                  Before on the 1.0.0 tag, the After on HEAD. Both print every
+#                  key with its length, hash and metadata; the outputs must match.
+#                  Not part of test-guards. A case not run says why on its line.
+migration-cases:
+	@set -e; \
+	out=$(TEST_RESULTS_DIR)/migration/cases; \
+	rm -rf $$out; mkdir -p $$out; \
+	tag=$$out/tag; \
+	info=$$(bash tool/compat/tag_worktree.sh v1.0.0 $$tag); \
+	dir=$$(printf '%s\n' "$$info" | sed -n 1p); sdk=$$(printf '%s\n' "$$info" | sed -n 2p); \
+	pkg=$$out/before_pkg; mkdir -p $$pkg/bin; \
+	sdkc=$$(sed -n 's/^ *sdk: *\(.*\)$$/\1/p' $$dir/pubspec.yaml | sed -n 1p); \
+	printf 'name: migration_before\npublish_to: none\nenvironment:\n  sdk: %s\ndependencies:\n  cellar:\n    path: %s\n' "$$sdkc" "$$dir" > $$pkg/pubspec.yaml; \
+	(cd $$pkg && { $$sdk pub get --offline >/dev/null 2>&1 || $$sdk pub get >/dev/null; }); \
+	ids=$$($(DART) run tool/compat/migration_samples.dart cases before $$pkg/bin); \
+	$(DART) run tool/compat/migration_samples.dart cases after .dart_tool/migration_samples/cases >/dev/null; \
+	fail=0; \
+	for id in $$(printf '%s\n' "$$ids" | grep -v '^skip'); do \
+	  folder=$(CURDIR)/$$out/$$id/store; mkdir -p $$out/$$id; \
+	  if ! (cd $$pkg && CASE_FOLDER=$$folder $$sdk run bin/$$id.dart > $(CURDIR)/$$out/$$id.before.txt 2> $(CURDIR)/$$out/$$id.before.err); then \
+	    echo "$$id: the Before did not run: $$(tail -2 $(CURDIR)/$$out/$$id.before.err)"; fail=1; continue; fi; \
+	  if ! CASE_FOLDER=$$folder $(DART) run .dart_tool/migration_samples/cases/$${id}_after.dart > $$out/$$id.after.txt 2> $$out/$$id.after.err; then \
+	    echo "$$id: the After did not run: $$(tail -2 $$out/$$id.after.err)"; fail=1; continue; fi; \
+	  if cmp -s $$out/$$id.before.txt $$out/$$id.after.txt; then echo "$$id: same keys on both sides"; \
+	  else echo "$$id: the keys differ"; diff $$out/$$id.before.txt $$out/$$id.after.txt | head -20; fail=1; fi; \
+	done; \
+	printf '%s\n' "$$ids" | grep '^skip' || true; \
+	git worktree remove --force $$tag >/dev/null 2>&1 || true; git worktree prune; \
+	exit $$fail
 
 # Writes the committed compat fixtures from the release tags' real code, by hand.
 # TAG=<tag> names one tag of tool/compat/core/fixture_stacks.dart; without it every
@@ -386,9 +513,27 @@ compat-web-fixtures:
 	  CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-web-fixtures bash tool/compat/web/run_compat_web.sh $$tag test/fixtures/compat/$$tag || exit 1; \
 	done
 
+# Writes the committed stores of sealed objects from the code in this tree, by hand,
+# with the frozen code before the first tag that has the format. TAG names the
+# folder. A store that is there is skipped: until the tag exists, remove the folder
+# to write it again, after a change under lib/. The MANIFEST.json names the git tree
+# of lib/ that wrote them. The folders' rows in tool/formats.yaml and the
+# tag's name in sealedFixtureTags (tool/compat/sealed/sealed_plan.dart) are added
+# with it.
+compat-sealed-fixtures:
+	@test -n "$(TAG)" || { echo "usage: make compat-sealed-fixtures TAG=<tag>" >&2; exit 2; }
+	$(DART) run tool/compat/make_sealed_fixtures.dart test/fixtures/compat/$(TAG)
+	CELLAR_SEALED_OUT=$(CURDIR)/test/fixtures/compat/$(TAG) $(DART) test $(TIMEOUT) -p $(BROWSER) tool/compat/sealed/web_generate_test.dart
+	$(DART) run tool/compat/make_manifest.dart $(TAG)
+
+# The manifest of a tag's committed stores. One that is there only gains rows.
+compat-manifest:
+	@test -n "$(TAG)" || { echo "usage: make compat-manifest TAG=<tag>" >&2; exit 2; }
+	$(DART) run tool/compat/make_manifest.dart $(TAG)
+
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat
-	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -n compat
+	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) $(FILE_SYSTEM_RUNNERS) -n compat
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart -n compat
 
 # Every offline test of the tool scripts: each *_test.sh under tool/ that git
@@ -407,7 +552,7 @@ test-downgrade:
 # runs in a lane of its own, after the parallel suites: two processes or
 # isolates on one real folder slow down beside everything else, and its
 # tests' bounds are hang guards sized for it alone.
-UNIT_TEST_DIRS := $(filter-out test/guards/ test/readme_drift/ test/byob_example/ test/downgrade_100/,$(sort $(wildcard test/*/)))
+UNIT_TEST_DIRS := $(filter-out test/guards/ test/doc_samples/ test/byob_example/ test/downgrade_100/ test/example/,$(sort $(wildcard test/*/)))
 
 test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
@@ -417,40 +562,70 @@ test-unit:
 	$(DART) test $(TIMEOUT) test/runners/native_stress_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/stress.json
 
 # The example is the integration surface for a pure-Dart package: its
-# output is pinned line by line by the example battery (every claim the
-# pub.dev Example tab makes is proven), and a shipping binary is proven to
-# link against the package (make verify-example compiles example/main.dart to
-# a release executable and runs it). CI runs both on Linux, macOS,
-# and Windows runners.
+# output is pinned line by line (every claim the pub.dev Example tab makes is
+# proven), and a shipping program is proven to run against the package. Both
+# run from test/example, a package of its own, since example/main.dart uses
+# cellar_ciphers. test/example/expected_output.txt holds the lines: the test
+# reads them, and the built program's output is compared with them.
+# example/README.md says why it is built with `dart build cli`. CI runs both on
+# Linux, macOS and Windows runners.
 test-example:
 	@echo "=== Example showcase (pinned output) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	@$(DART) test $(TIMEOUT) test/runners/example_runner_test.dart --file-reporter json:$(TEST_RESULTS_DIR)/example.json
+	@$(call WITH_CIPHERS,test/example); \
+	cd test/example && $(DART) test $(TIMEOUT) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/example.json
 
 test-byob:
 	@echo "=== Bring-your-own backend: the kit on test/byob_example ==="
 	@cd test/byob_example && $(DART) pub get >/dev/null && $(DART) test test/kit_check.dart
 	@find test -type d -empty -path '*/.dart_tool/*' -exec rmdir {} + 2>/dev/null || true
 
-# cellar's own suite inside a Flutter app on a phone: test_app/ runs
-# integration_test/suite_test.dart on the one phone that is booted. DEVICE is
+# cellar's own suite and the example tour inside a Flutter app on a phone:
+# example_flutter/ runs integration_test/suite_test.dart and
+# integration_test/tour_test.dart on the one phone that is booted. DEVICE is
 # the iOS simulator's UDID, which whuppi/ci's ios-simulator capability exports,
 # or else the serial of the Android emulator that adb lists as ready (the
 # android-emulator capability exports none, and puts adb on the target's path);
 # the target fails when neither is found.
+# The suite uses nothing of cellar_ciphers, but pub resolves the whole app, so
+# where that package cannot be had it gets an empty one of that name. The tour, which
+# uses it, then does not run, and one line says so.
 DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR > 1 && $$2 == "device" { print $$1; exit }'))
 
 test-device:
 	@test -n "$(DEVICE)" || { echo "test-device: no phone is booted; boot an iOS simulator or an Android emulator, or pass DEVICE=<id>"; exit 1; }
-	@echo "=== Device: cellar's suite in test_app on $(DEVICE) ==="
+	@echo "=== Device: cellar's suite in example_flutter on $(DEVICE) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	@cd test_app && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json
+	@had=0; DART="$(DART)" bash tool/resolve_cipher_package.sh "the example tour on a phone" example_flutter || had=$$?; \
+	case $$had in 0) ;; 3) \
+	  trap 'rm -f "$(CURDIR)/example_flutter/pubspec_overrides.yaml"' EXIT; \
+	  mkdir -p example_flutter/.dart_tool/no_ciphers; \
+	  printf 'name: cellar_ciphers\nenvironment:\n  sdk: ^3.14.0\n' > example_flutter/.dart_tool/no_ciphers/pubspec.yaml; \
+	  printf 'dependency_overrides:\n  cellar_ciphers:\n    path: .dart_tool/no_ciphers\n' > example_flutter/pubspec_overrides.yaml ;; \
+	*) exit 1 ;; esac; \
+	rc=0; cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json || rc=$$?; \
+	if [ $$had -eq 0 ]; then \
+	  echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="; \
+	  $(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json || rc=$$?; \
+	else \
+	  echo "=== Device: the example tour did not run. This run says something of cellar's suite only, and nothing of the example ==="; \
+	fi; \
+	rm -rf build/test; exit $$rc
+
+# The phone app's copy of the tour: a Flutter app cannot import example/main.dart
+# (a relative import out of lib/ does not resolve), so the app reads this byte
+# copy. test/guards/example_tour_guard_test.dart fails while the two differ.
+example-tour:
+	@cp example/main.dart example_flutter/lib/tour.dart
 
 verify-example:
-	@mkdir -p build
-	@case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) out=build/example_cli.exe ;; *) out=build/example_cli ;; esac; \
-	$(DART) compile exe example/main.dart -o "$$out" && "./$$out" && \
-	echo "✓ compiled release executable runs against cellar ($$out)"
+	@rm -rf build/example_cli && mkdir -p build
+	@$(call WITH_CIPHERS,test/example); \
+	case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac; \
+	(cd test/example && $(DART) build cli -t bin/tour.dart -o ../../build/example_cli) && \
+	"./build/example_cli/bundle/bin/tour$$exe" > build/example_cli/output && \
+	tr -d '\r' < build/example_cli/output | diff -u test/example/expected_output.txt - && \
+	echo "✓ the built program prints every pinned line (build/example_cli)"
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
 # Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names
@@ -462,14 +637,18 @@ BROWSER ?= chrome
 
 # VARIANT picks the runner: `normal` is every battery as it is; `no-writable-files`
 # runs them in a page whose file handles have no `createWritable`, the path
-# Safari before 26 takes. Its rows of the support file pass it as VARIANT.
+# Safari before 26 takes; `no-blob-put` runs its own battery in a page whose
+# `IDBObjectStore.put` refuses a Blob value. Its rows of the support file pass
+# it as VARIANT.
 VARIANT ?= normal
 ifeq ($(VARIANT),normal)
 WEB_RUNNER := test/runners/web_runner_test.dart
 else ifeq ($(VARIANT),no-writable-files)
 WEB_RUNNER := test/runners/web_no_writable_runner_test.dart
+else ifeq ($(VARIANT),no-blob-put)
+WEB_RUNNER := test/runners/web_no_blob_put_runner_test.dart
 else
-$(error VARIANT must be normal or no-writable-files, not $(VARIANT))
+$(error VARIANT must be normal, no-writable-files or no-blob-put, not $(VARIANT))
 endif
 
 # COMPILER picks what the suite compiles to: js (the default, what every row ran
@@ -486,6 +665,7 @@ endif
 
 test-web:
 	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER), variant $(VARIANT) (dart test) ==="
+	@bash tool/disk_free.sh "at the start"
 	@mkdir -p $(TEST_RESULTS_DIR)
 	@if [ "$(BROWSER)" = "chrome" ] && [ "$$(uname -s)" = "Linux" ] && [ -n "$$CI" ]; then \
 	  base="$${CHROME_EXECUTABLE:-$$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)}"; \
@@ -495,15 +675,50 @@ test-web:
 	fi; \
 	CI_ROOT=$$(bash tool/ci_tool.sh --root); \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
-	env PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json && \
-	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER)
+	rc=0; env PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json || rc=$$?; \
+	bash tool/disk_free.sh "at the end"; \
+	if [ $$rc -ne 0 ]; then echo "test-web: dart test ended with exit code $$rc"; $(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR); exit 1; fi; \
+	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER) || { echo "test-web: the check of the run's report failed"; exit 1; }
 
 # Names every test that started in a run and never finished, from the json
 # reporter files of the test targets: a bound that could not fire (a blocked
-# isolate, a browser that died) still leaves its name. Exits 0 always; it names
-# the hang and does not judge it.
+# isolate) still leaves its name. It also names the test in which a run was cut off:
+# its browser went away, or its time ran out. Exits 0 always; it names and does not judge.
 test-hung:
 	@$(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR)
+
+# make interface-members  Writes test/guards/interface_members.txt, the members
+#                     of every interface an application implements, from the
+#                     sources of lib, and prints each line it changed.
+#                     test-guards fails while the two differ. When the file may
+#                     change is in docs/UPDATING.md, S3c.
+interface-members:
+	@$(DART) run tool/interface_members.dart
+
+# make needs-write    Writes the generated blocks of README.md from
+#                     tool/needs.yaml. test-guards fails while they differ.
+needs-write:
+	@$(DART) run tool/needs.dart
+
+# make seal-vectors   Writes the seal format's test vectors, the JSON files and
+#                     their Dart copies. PYTHON names a Python that has the two
+#                     packages the script's header asks for.
+PYTHON ?= python3
+seal-vectors:
+	@$(PYTHON) tool/seal_vectors.py
+
+# make test-archive   What the published archive holds. test-guards runs the
+#                     same file; the release workflow runs it before it
+#                     publishes.
+test-archive:
+	@$(DART) pub get >/dev/null
+	@$(DART) test $(TIMEOUT) test/guards/archive_guard_test.dart
+
+# make test-headroom  Runs each runner file alone and names every test that uses
+#                     more than half of its bound. FILES picks the files. The
+#                     rule is in docs/UPDATING.md, "The bound of a test".
+test-headroom:
+	@$(DART) run tool/test_headroom.dart $(FILES)
 
 # make ask-mutation   Runs the ask mutation proof over every ask on a copy of
 #                     the tree: each ask's reads in lib/ are replaced with its
@@ -512,6 +727,23 @@ test-hung:
 #                     commit; it runs before a release.
 ask-mutation:
 	@$(DART) run tool/ask_mutation.dart
+
+# make bench-seal     Prints how fast the seal format's streams run, in MB/s, on
+#                     the VM and in Chrome from JavaScript and from WebAssembly,
+#                     each a release build. It asserts nothing. CIPHERS is the
+#                     folder of the cellar_ciphers package, which has the cipher
+#                     and the program that runs a build in headless Chrome;
+#                     CHROME_EXECUTABLE is the browser.
+CIPHERS ?= ../cellar_ciphers
+bench-seal:
+	@test -f "$(CIPHERS)/pubspec.yaml" || { echo "bench-seal: no cellar_ciphers in $(CIPHERS); pass CIPHERS=<its folder>"; exit 1; }
+	@CIPHERS_AT="$$(cd "$(CIPHERS)" && pwd)"; cd tool/bench/seal_stream && \
+	printf 'dependency_overrides:\n  cellar:\n    path: ../../..\n  cellar_ciphers:\n    path: %s\n' "$$CIPHERS_AT" > pubspec_overrides.yaml && \
+	$(DART) pub get > /dev/null && \
+	$(DART) build cli -t bin/seal_stream.dart -o .dart_tool/bench > /dev/null && \
+	echo "=== the VM, ahead of time ===" && .dart_tool/bench/bundle/bin/seal_stream && \
+	echo "=== Chrome, JavaScript ===" && $(DART) run "$$CIPHERS_AT/benchmark/run_in_chrome.dart" bin/seal_stream.dart js -O4 && \
+	echo "=== Chrome, WebAssembly ===" && $(DART) run "$$CIPHERS_AT/benchmark/run_in_chrome.dart" bin/seal_stream.dart wasm -O2
 
 # ═══════════════════════════════════════════════════════════════════
 # § 4 — Clean

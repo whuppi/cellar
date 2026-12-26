@@ -1,0 +1,4 @@
+# The example resolves cellar by path, so its lock file follows the working tree.
+pubspec.lock
+# Tool output of `dart pub get` and `dart test`.
+.dart_tool/

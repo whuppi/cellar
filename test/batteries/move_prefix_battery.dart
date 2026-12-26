@@ -4,6 +4,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import '../harness/real_time.dart';
 import '../harness/timeouts.dart';
 
 /// `copyPrefix` and `movePrefix` over the stack [create] builds: both work
@@ -13,8 +14,11 @@ import '../harness/timeouts.dart';
 /// source or at its destination, never in neither.
 ///
 /// Platform-blind, so every runner calls it with the stacks it can build.
-void runMovePrefixBattery(String label, StorageBackend Function() create) {
-  final hasMover = create().capabilities.mover != null;
+void runMovePrefixBattery(
+  String label,
+  StorageBackend Function(String bucket) create,
+) {
+  final hasMover = create('one').capabilities.mover != null;
   group('copyPrefix and movePrefix — $label', () {
     late List<StorageBackend> made;
     setUp(() => made = []);
@@ -23,8 +27,8 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
         await backend.dispose();
       }
     });
-    StorageBackend build() {
-      final backend = create();
+    StorageBackend build(String bucket) {
+      final backend = create(bucket);
       made.add(backend);
       return backend;
     }
@@ -33,7 +37,7 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
       'copyPrefix copies a prefix inside one bucket, metadata kept',
       () async {
         final cellar = Cellar.withBackends({
-          'one': build(),
+          'one': build('one'),
         }, defaultBucket: 'one');
         await cellar.open();
         try {
@@ -62,8 +66,8 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
 
     test('copyPrefix copies across buckets', () async {
       final cellar = Cellar.withBackends({
-        'one': build(),
-        'two': build(),
+        'one': build('one'),
+        'two': build('two'),
       }, defaultBucket: 'one');
       await cellar.open();
       try {
@@ -84,7 +88,7 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
       'movePrefix moves a prefix inside one bucket, metadata kept',
       () async {
         final cellar = Cellar.withBackends({
-          'one': build(),
+          'one': build('one'),
         }, defaultBucket: 'one');
         await cellar.open();
         try {
@@ -112,8 +116,8 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
 
     test('movePrefix moves a prefix across buckets', () async {
       final cellar = Cellar.withBackends({
-        'one': build(),
-        'two': build(),
+        'one': build('one'),
+        'two': build('two'),
       }, defaultBucket: 'one');
       await cellar.open();
       try {
@@ -139,8 +143,8 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
         final old = Uint8List.fromList([1, 2]);
         final fresh = Uint8List.fromList([7, 8, 9]);
         final cellar = Cellar.withBackends({
-          'one': _WriteOnDeleteBackend(build(), fresh),
-          'two': build(),
+          'one': _WriteOnDeleteBackend(build('one'), fresh),
+          'two': build('two'),
         }, defaultBucket: 'one');
         await cellar.open();
         try {
@@ -166,7 +170,7 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
         final old = Uint8List.fromList([1, 2]);
         final fresh = Uint8List.fromList([7, 8, 9]);
         final cellar = Cellar.withBackends({
-          'one': _WriteOnDeleteBackend(build(), fresh),
+          'one': _WriteOnDeleteBackend(build('one'), fresh),
         }, defaultBucket: 'one');
         await cellar.open();
         try {
@@ -189,8 +193,8 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
     test('a movePrefix that fails partway leaves every object at its source or '
         'at its destination, never in neither', () async {
       final cellar = Cellar.withBackends({
-        'one': build(),
-        'two': _FailNthWriteBackend(build(), failAt: 2),
+        'one': build('one'),
+        'two': _FailNthWriteBackend(build('two'), failAt: 2),
       }, defaultBucket: 'one');
       await cellar.open();
       try {
@@ -238,12 +242,12 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
       final fresh = Uint8List.fromList([7, 8, 9]);
       final cellar = Cellar.withBackends({
         'one': _ReplaceOnListenBackend(
-          build(),
+          build('one'),
           fresh,
           contentType: 'new/type',
           metadata: {'v': 'new'},
         ),
-        'two': build(),
+        'two': build('two'),
       }, defaultBucket: 'one');
       await cellar.open();
       try {
@@ -268,8 +272,8 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
     test('a cross-bucket copy whose source keeps changing fails with '
         'PreconditionFailedError naming the key', () async {
       final cellar = Cellar.withBackends({
-        'one': _ReplaceOnEveryListenBackend(build()),
-        'two': build(),
+        'one': _ReplaceOnEveryListenBackend(build('one')),
+        'two': build('two'),
       }, defaultBucket: 'one');
       await cellar.open();
       try {
@@ -286,9 +290,75 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
       }
     }, timeout: t(40));
 
+    for (final mover in [if (hasMover) true, false]) {
+      final store = mover ? 'with a mover' : 'without a mover';
+      for (final (name, call, isMove) in [
+        ('move', (Cellar c) => c.move('in/a', 'out/a'), true),
+        (
+          'move with ifAbsent',
+          (Cellar c) => c.move('in/a', 'out/a', ifAbsent: true),
+          true,
+        ),
+        (
+          'move into another bucket',
+          (Cellar c) => c.move('in/a', 'out/a', toBucket: 'two'),
+          true,
+        ),
+        ('movePrefix', (Cellar c) => c.movePrefix('in/', 'out/'), true),
+        (
+          'movePrefix into another bucket',
+          (Cellar c) => c.movePrefix('in/', 'out/', toBucket: 'two'),
+          true,
+        ),
+        ('copy', (Cellar c) => c.copy('in/a', 'out/a'), false),
+        ('copyPrefix', (Cellar c) => c.copyPrefix('in/', 'out/'), false),
+        (
+          'copyPrefix into another bucket',
+          (Cellar c) => c.copyPrefix('in/', 'out/', toBucket: 'two'),
+          false,
+        ),
+      ]) {
+        test('$name on a store $store '
+            '${isMove ? 'keeps the age' : 'starts a new age'}', () async {
+          StorageBackend stack(String bucket) =>
+              mover ? build(bucket) : _StampsWithoutMover(build(bucket));
+          final cellar = Cellar.withBackends({
+            'one': stack('one'),
+            'two': stack('two'),
+          }, defaultBucket: 'one');
+          await cellar.open();
+          try {
+            await cellar.write('in/a', Uint8List.fromList([1]));
+            final before = (await cellar.head('in/a'))!.agedFrom!;
+            // Each bucket stamps by itself: only inside one is a second stamp
+            // of the same clock step a later one.
+            await clockReadsLaterThan(before);
+
+            await call(cellar);
+
+            final after =
+                (await cellar.head('out/a') ??
+                        await cellar.head('out/a', bucket: 'two'))!
+                    .agedFrom!;
+            expect(
+              after,
+              isMove
+                  ? before
+                  : predicate<DateTime>(
+                      (t) => t.isAfter(before),
+                      'is later than $before, the age of the source',
+                    ),
+            );
+          } finally {
+            await cellar.dispose();
+          }
+        }, timeout: t(40));
+      }
+    }
+
     if (hasMover) {
       test('movePrefix inside one bucket uses the mover, not a copy', () async {
-        final spy = _MoverSpyBackend(build());
+        final spy = _MoverSpyBackend(build('one'));
         final cellar = Cellar.withBackends({'one': spy}, defaultBucket: 'one');
         await cellar.open();
         try {
@@ -307,6 +377,140 @@ void runMovePrefixBattery(String label, StorageBackend Function() create) {
       }, timeout: t(40));
     }
   });
+}
+
+/// A backend without a mover that keeps age stamps.
+/// `copyPrefix` and `movePrefix` inside one bucket when a target key is also a
+/// source key, over the stack [create] builds: refused with an `ArgumentError`
+/// before anything changes, whatever order the store walks its keys in. A
+/// prefix onto itself changes nothing and throws nothing.
+void runBulkOverlapBattery(
+  String label,
+  StorageBackend Function(String bucket) create,
+) {
+  group('copyPrefix and movePrefix onto an overlapping prefix — $label', () {
+    /// Runs [call] on a bucket that holds [keys], the i-th with the body `[i]`.
+    /// Answers what it threw, the bodies left, and the changes announced.
+    Future<(Object?, Map<String, int>, List<CellarChange>)> run(
+      List<String> keys,
+      Future<void> Function(Cellar cellar) call,
+    ) async {
+      final backend = create('one');
+      final cellar = Cellar.withBackends({
+        'one': backend,
+      }, defaultBucket: 'one');
+      await cellar.open();
+      try {
+        for (final (i, key) in keys.indexed) {
+          await cellar.write(key, Uint8List.fromList([i]));
+        }
+        final changes = <CellarChange>[];
+        final heard = cellar.changes.listen(changes.add);
+        Object? thrown;
+        try {
+          await call(cellar);
+        } catch (error) {
+          thrown = error;
+        }
+        await heard.cancel();
+        return (
+          thrown,
+          {
+            for (final key in await cellar.listKeys(''))
+              key: (await cellar.read(key)).single,
+          },
+          changes,
+        );
+      } finally {
+        await cellar.dispose();
+        await backend.dispose();
+      }
+    }
+
+    for (final MapEntry(key: name, value: bulk)
+        in <String, Future<void> Function(Cellar, String, String)>{
+          'copyPrefix': (cellar, from, to) => cellar.copyPrefix(from, to),
+          'movePrefix': (cellar, from, to) => cellar.movePrefix(from, to),
+        }.entries) {
+      for (final (from, to, keys) in [
+        ('a/b/', 'a/', ['a/b/x', 'a/b/b/x']),
+        ('a/', 'a/b/', ['a/x', 'a/b/x']),
+        ('photo', 'photos/', ['photo1', 'photos/photo1', 'photos/1']),
+        ('', 'a/', ['x', 'a/x']),
+      ]) {
+        test('$name("$from", "$to") is refused and changes nothing', () async {
+          final (thrown, left, changes) = await run(
+            keys,
+            (cellar) => bulk(cellar, from, to),
+          );
+          expect(left, {for (final (i, key) in keys.indexed) key: i});
+          expect(
+            thrown,
+            isA<ArgumentError>().having(
+              (error) => '$error',
+              'message',
+              allOf(contains('"$from"'), contains(to)),
+            ),
+          );
+          expect(changes, isEmpty);
+        }, timeout: t(40));
+      }
+
+      test('$name of a prefix onto itself changes nothing', () async {
+        final keys = ['a/x', 'a/b/x', 'c'];
+        for (final prefix in ['a/', '']) {
+          final (thrown, left, changes) = await run(
+            keys,
+            (cellar) => bulk(cellar, prefix, prefix),
+          );
+          expect(thrown, isNull, reason: 'prefix "$prefix"');
+          expect(left, {for (final (i, key) in keys.indexed) key: i});
+          expect(changes, isEmpty, reason: 'prefix "$prefix"');
+        }
+      }, timeout: t(40));
+
+      test('$name to a prefix that begins with the other goes on where no '
+          'target is a source', () async {
+        final (thrown, left, _) = await run([
+          'a/x',
+          'a/y',
+        ], (cellar) => bulk(cellar, 'a/', 'a/b/'));
+        expect(thrown, isNull);
+        expect(left, {
+          if (name == 'copyPrefix') ...{'a/x': 0, 'a/y': 1},
+          'a/b/x': 0,
+          'a/b/y': 1,
+        });
+      }, timeout: t(40));
+    }
+  });
+}
+
+/// A backend without a mover over [inner], so that a move copies and deletes.
+StorageBackend withoutMover(StorageBackend inner) => _StampsWithoutMover(inner);
+
+class _StampsWithoutMover extends ForwardingBackend {
+  _StampsWithoutMover(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    leftovers: null,
+    ageStamps: inner.capabilities.ageStamps,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
 }
 
 /// A backend without a mover that simulates a write to the key landing just
@@ -417,7 +621,11 @@ class _MoverSpyBackend extends ForwardingBackend {
   int deletes = 0;
 
   @override
-  BackendCapabilities get capabilities {
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = _capabilitiesOf();
+
+  BackendCapabilities _capabilitiesOf() {
     final innerCaps = inner.capabilities;
     final mover = innerCaps.mover;
     return BackendCapabilities(
@@ -425,6 +633,7 @@ class _MoverSpyBackend extends ForwardingBackend {
       mover: mover == null ? null : _SpyMover(this, mover),
       storedBytes: innerCaps.storedBytes,
       conditions: innerCaps.conditions,
+      encryption: innerCaps.encryption,
       otherWriters: innerCaps.otherWriters,
       verifier: innerCaps.verifier,
       materializer: innerCaps.materializer,

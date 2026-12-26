@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart' show WriteOptions;
+import 'package:cellar/backend.dart' show StorageBackend, WriteOptions;
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart' as kit;
 import 'package:cellar/src/testing/kit/suite.dart';
@@ -12,6 +14,7 @@ import 'package:test/test.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 
 /// The library behind `package:cellar/testing.dart`: its matchers agree with
@@ -22,6 +25,7 @@ void runTestingLibraryBattery() {
     _agreement();
     _collector();
     _reports();
+    _kitRules();
   });
 }
 
@@ -1390,10 +1394,10 @@ class _FirstChunkOnlyBackend extends InMemoryBackend {
 }
 
 SameKeyStack _sameKeyStack(InMemoryBackend backend) =>
-    (stack: backend, checkResidue: null, dispose: null);
+    SameKeyStack(backend: backend, checkResidue: null, dispose: null);
 
-ConditionsStack _stack({required bool conditions}) => (
-  stack: InMemoryBackend(conditions: conditions),
+ConditionsStack _stack({required bool conditions}) => ConditionsStack(
+  backend: InMemoryBackend(conditions: conditions),
   files: null,
   dispose: null,
 );
@@ -1402,7 +1406,11 @@ void _reports() {
   group('the reports', () {
     test('a backend that keeps every promise passes, and the total is the '
         'number of checks', () async {
-      final suite = StorageBackendConformance(create: InMemoryBackend.new);
+      final suite = StorageBackendConformance(
+        create: (_) => InMemoryBackend(),
+        damageObject: (backend, key) =>
+            (backend as InMemoryBackend).damageObject(key),
+      );
 
       final report = await suite.run();
 
@@ -1412,8 +1420,10 @@ void _reports() {
       expect(
         report.checks.where((check) => !check.applied).map((c) => c.name),
         [
+          'listPage a volume is in no listing and no page where the stack hosts one',
           'materialize a missing key throws ObjectNotFoundError',
           'materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key',
+          'materialize materializeStream takes a stream of a narrower type, a Stream<Uint8List>',
         ],
       );
       expect(report.toString(), startsWith('StorageBackend conformance: '));
@@ -1425,7 +1435,7 @@ void _reports() {
       'supported checks and passes the refused ones as not applicable',
       () async {
         final suite = ConditionsConformance(
-          create: () => _stack(conditions: true),
+          create: (_) => _stack(conditions: true),
         );
 
         final report = await suite.run();
@@ -1444,7 +1454,7 @@ void _reports() {
     test('the conditions suite over a store without conditions applies the '
         'refused checks', () async {
       final suite = ConditionsConformance(
-        create: () => _stack(conditions: false),
+        create: (_) => _stack(conditions: false),
       );
 
       final report = await suite.run();
@@ -1458,7 +1468,9 @@ void _reports() {
 
     test('a backend that breaks one promise fails the check that names it '
         'and the other checks still run', () async {
-      final suite = StorageBackendConformance(create: _CorruptingBackend.new);
+      final suite = StorageBackendConformance(
+        create: (_) => _CorruptingBackend(),
+      );
 
       final report = await suite.run();
 
@@ -1479,8 +1491,8 @@ void _reports() {
       'the same-key suite passes a backend that keeps every promise',
       () async {
         final suite = SameKeyConformance(
-          create: () => _sameKeyStack(InMemoryBackend()),
-          serialisesStreams: false,
+          create: (_) => _sameKeyStack(InMemoryBackend()),
+          serializesStreams: false,
           reportsProgress: false,
         );
 
@@ -1495,8 +1507,8 @@ void _reports() {
     test('the same-key suite fails the checks of a backend that is wrong '
         'about one key at once', () async {
       final suite = SameKeyConformance(
-        create: () => _sameKeyStack(_FirstChunkOnlyBackend()),
-        serialisesStreams: false,
+        create: (_) => _sameKeyStack(_FirstChunkOnlyBackend()),
+        serializesStreams: false,
         reportsProgress: false,
       );
 
@@ -1629,7 +1641,9 @@ void _reports() {
 
     test('a suite over a part-store engine passes, with the materialize check '
         'not applicable', () async {
-      final suite = StorageBackendConformance(create: () => partStoreBackend());
+      final suite = StorageBackendConformance(
+        create: (_) => partStoreBackend(),
+      );
 
       final report = await suite.run();
 
@@ -1650,13 +1664,218 @@ void _reports() {
       expect(report.toString(), contains('N/A   materialize'));
     }, timeout: t(30));
 
-    // The snippet of the README's "Bring your own backend" section, with
-    // `MyBackend.new` as `InMemoryBackend.new`.
+    // The snippet of the README's "Store somewhere else" section, with
+    // `MyBackend` as `InMemoryBackend`.
     test('the README example runs', () async {
       final report = await StorageBackendConformance(
-        create: InMemoryBackend.new,
+        create: (_) => InMemoryBackend(),
       ).run();
       if (!report.passed) throw StateError(report.toString());
     }, timeout: t(30));
+  });
+}
+
+/// The kit's own promises: the bucket each suite names, the checks a user counts
+/// on by name, and `memoryCellar`.
+void _kitRules() {
+  group('every suite names the bucket it builds a stack for', () {
+    /// The bucket each suite gives its factory, once per check.
+    Future<Set<String>> bucketsOf(
+      List<ContractCheck> Function(StorageBackend Function(String bucket) make)
+      checksOf,
+    ) async {
+      final given = <String>{};
+      final checks = checksOf((bucket) {
+        given.add(bucket);
+        return InMemoryBackend();
+      });
+      for (final check in checks.take(3)) {
+        await check.runWithReason();
+      }
+      return given;
+    }
+
+    test('it is one name, the same for all of them', () async {
+      final suites =
+          <
+            String,
+            List<ContractCheck> Function(StorageBackend Function(String) make)
+          >{
+            'StorageBackendConformance': (make) =>
+                StorageBackendConformance(create: make).checks,
+            'IdentityConformance': (make) =>
+                IdentityConformance(create: make).checks,
+            'ConditionsConformance': (make) => ConditionsConformance(
+              create: (bucket) => ConditionsStack(backend: make(bucket)),
+            ).checks,
+            'SameKeyConformance': (make) => SameKeyConformance(
+              create: (bucket) => SameKeyStack(backend: make(bucket)),
+              serializesStreams: false,
+              reportsProgress: false,
+            ).checks,
+            'KeyLocksConformance': (make) => KeyLocksConformance(
+              create: (bucket) => KeyLocksStack(
+                backend: make(bucket),
+                openSecond: () async => make(bucket),
+              ),
+            ).checks,
+          };
+      for (final MapEntry(key: suite, value: checksOf) in suites.entries) {
+        expect(await bucketsOf(checksOf), {conformanceBucket}, reason: suite);
+      }
+      expect(conformanceBucket, isNot(defaultBucketName));
+    }, timeout: t(30));
+
+    test('an encrypted stack that takes it keeps every promise', () async {
+      final report = await ConditionsConformance(
+        create: (bucket) => ConditionsStack(
+          backend: encryptedOver(InMemoryBackend(), bucket: bucket),
+        ),
+      ).run();
+      expect(report.passed, isTrue, reason: report.toString());
+    }, timeout: t(30));
+
+    test('an encrypted stack built for `default` is refused by each check that '
+        'opens a cellar, with an error that names both buckets', () async {
+      final report = await ConditionsConformance(
+        create: (_) => ConditionsStack(
+          backend: encryptedOver(InMemoryBackend(), bucket: defaultBucketName),
+        ),
+      ).run();
+      expect(report.passed, isFalse);
+      expect(
+        report.failures.map((check) => check.name),
+        everyElement(contains('Cellar')),
+      );
+      for (final failure in report.failures) {
+        expect(
+          failure.detail,
+          allOf(
+            contains('built for the bucket "$defaultBucketName"'),
+            contains('"$conformanceBucket"'),
+          ),
+          reason: failure.name,
+        );
+      }
+    }, timeout: t(30));
+  });
+  group('the kit says what it applied', () {
+    test(
+      'the identity suite over an EncryptedBackend whose inner backend moves '
+      'applies the move check',
+      () async {
+        final suite = IdentityConformance(
+          create: (bucket) => encryptedOver(InMemoryBackend(), bucket: bucket),
+        );
+        final check = suite.checks.singleWhere(
+          (check) => check.name.startsWith('a move gives'),
+        );
+        final (outcome, reason) = await check.runWithReason();
+        expect(outcome, isNot(CheckOutcome.notApplicable), reason: reason);
+      },
+    );
+
+    test('the identity suite over a store without conditions applies no check '
+        'and throws none', () async {
+      final suite = IdentityConformance(
+        create: (_) => InMemoryBackend(conditions: false),
+      );
+      for (final check in suite.checks) {
+        final (outcome, reason) = await check.runWithReason();
+        expect(
+          outcome,
+          CheckOutcome.notApplicable,
+          reason: '${check.name}: $reason',
+        );
+      }
+    });
+
+    test(
+      'the checks of a fixed capabilities object and of a range past the end '
+      'exist by name',
+      () {
+        final names = [
+          for (final check in StorageBackendConformance(
+            create: (_) => InMemoryBackend(),
+          ).checks)
+            check.name,
+        ];
+        expect(
+          names,
+          containsAll([
+            'capabilities is the same object on every read',
+            'readRange a start at or past the end answers no bytes',
+          ]),
+        );
+      },
+    );
+
+    test('memoryCellar opens, writes and reads', () async {
+      final cellar = memoryCellar();
+      addTearDown(cellar.dispose);
+      await cellar.open();
+      await cellar.write('k', Uint8List.fromList([1, 2, 3]));
+      expect(await cellar.read('k'), Uint8List.fromList([1, 2, 3]));
+    });
+
+    test('memoryCellar has the default bucket that Cellar has', () {
+      final cellar = memoryCellar();
+      expect(cellar.defaultBucket, Cellar(name: 'app').defaultBucket);
+      expect(cellar.bucketNames, [defaultBucketName]);
+    });
+
+    test('memoryCellar takes the configuration of an application', () async {
+      final failures = <LifecycleFailure>[];
+      final notices = <StorageNotice>[];
+      var asked = 0;
+      final cellar = memoryCellar(
+        buckets: {
+          'main': const BucketConfig(checksum: true, verifyReads: true),
+          'plain': const BucketConfig(
+            encryptionMode: EncryptionMode.none,
+            excludeFromBackup: true,
+            durability: Durability.strict,
+          ),
+          'cache': BucketConfig(
+            lifecycle: Lifecycle.cache(
+              maxBytes: 0,
+              canEvict: (_) => throw StateError('refused'),
+            ),
+          ),
+        },
+        defaultBucket: 'main',
+        keyPrefix: 'user/ada',
+        encryption: testEncryption(),
+        onLifecycleError: failures.add,
+        onNotice: notices.add,
+        trustedNow: () async {
+          asked++;
+          return DateTime.utc(2026);
+        },
+      );
+      addTearDown(cellar.dispose);
+      await cellar.open();
+      expect(cellar.bucketNames, ['main', 'plain', 'cache']);
+      expect(cellar.defaultBucket, 'main');
+      expect(cellar.keyPrefix, 'user/ada');
+      expect(notices, isEmpty);
+
+      final bytes = Uint8List.fromList([1, 2, 3]);
+      await cellar.write('k', bytes);
+      await cellar.write('k', bytes, bucket: 'plain');
+      await cellar.write('k', bytes, bucket: 'cache');
+      expect((await cellar.head('k'))!.encrypted, isTrue);
+      expect((await cellar.head('k', bucket: 'plain'))!.encrypted, isFalse);
+      expect(await cellar.verify('k'), VerifyOutcome.verified);
+      expect(
+        await cellar.verify('k', bucket: 'plain'),
+        VerifyOutcome.noChecksum,
+      );
+
+      await cellar.runLifecycle();
+      expect(await cellar.exists('k', bucket: 'cache'), isTrue);
+      expect(failures.map((f) => (f.bucket, f.key)).toSet(), {('cache', 'k')});
+      expect(asked, greaterThan(0));
+    });
   });
 }

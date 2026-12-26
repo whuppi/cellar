@@ -7,6 +7,8 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
@@ -14,6 +16,9 @@ import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:web/web.dart' as web;
 
 /// What the engine of the older objects may ask of the store.
@@ -37,20 +42,26 @@ final class StoreHost implements OldObjectsHost {
   @override
   bool get keepsChecksums => checksum;
 
+  /// Whether a drain may move objects now: false, in silence, when the mark
+  /// forbids a change.
+  @override
+  Future<bool> mayDrain() async =>
+      await _connection.mayChangeOrNull('') != null;
+
   /// The connection count now, once the connection is open: a write notes it
   /// before its first part.
   @override
   Future<int> noteConnection(String key) async {
-    await _connection.open(
-      (failure) => _transactions.writeFailed(key, failure),
-    );
+    await _connection.open(key);
     return _connection.connections;
   }
 
-  /// Runs [proceed] inside a commit's transaction. A commit on a connection
-  /// other than the one [noted] names first counts the parts of [generation]:
-  /// the store may have been deleted under the write, so fewer than [partCount]
-  /// fails the transaction and no record names parts that are gone.
+  /// Runs [proceed] inside a commit's transaction once that transaction has
+  /// counted the parts of [generation]: fewer than [partCount] fails it, so no
+  /// record names parts that are gone. A lock alone is no proof, since a
+  /// browser may take it from a page that it stops. [noted] is the connection
+  /// count at the first part and only chooses the error's words. The
+  /// transaction holds the parts store.
   @override
   void partsKept(
     OldTx tx,
@@ -60,10 +71,6 @@ final class StoreHost implements OldObjectsHost {
     int noted,
     void Function() proceed,
   ) {
-    if (noted == _connection.connections) {
-      proceed();
-      return;
-    }
     tx.read(
       tx
           .store(indexedDbPartsStore)
@@ -73,7 +80,10 @@ final class StoreHost implements OldObjectsHost {
           tx.fail(
             WriteError(
               key,
-              cause: 'the store was deleted while the object was written',
+              cause: noted == _connection.connections
+                  ? 'the parts of the object were removed before it was '
+                        'committed'
+                  : 'the store was deleted while the object was written',
             ),
           );
           return;
@@ -84,7 +94,7 @@ final class StoreHost implements OldObjectsHost {
   }
 
   @override
-  Future<web.IDBDatabase> rungDatabase(String key) => _connection.toRead(key);
+  Future<web.IDBDatabase> rungDatabase(String key) => _connection.open(key);
 
   @override
   Future<T> rungWrite<T>(
@@ -150,29 +160,44 @@ final class StoreHost implements OldObjectsHost {
   ) => _leases.putPart(key, token, index, PartBody.of(pieces, size));
 
   @override
-  Future<Uint8List> readParts(String key, String token, int partCount) async {
-    final db = await _connection.toRead(key);
-    final tx = transactionOn(db, indexedDbPartsStore.toJS, 'readonly');
-    final store = tx.objectStore(indexedDbPartsStore);
-    final requests = [
-      for (var i = 0; i < partCount; i++)
-        store.get(<JSAny>[key.toJS, token.toJS, i.toJS].toJS),
-    ];
-    final replies = await Future.wait([
-      for (final request in requests) readRequest(request, key),
-    ]);
-    final builder = BytesBuilder(copy: false);
-    for (var i = 0; i < replies.length; i++) {
-      final part = PartBody.stored(replies[i]);
+  Future<({int size, int crc})> readParts(
+    String key,
+    String token,
+    int partCount,
+    void Function(int length) onPart,
+  ) async {
+    final db = await _connection.open(key);
+    final crc = Crc32();
+    var size = 0;
+    for (var i = 0; i < partCount; i++) {
+      // A transaction for each part: the browser ends one that waits for the
+      // bytes of a Blob.
+      final store = transactionOn(
+        db,
+        indexedDbPartsStore.toJS,
+        'readonly',
+      ).objectStore(indexedDbPartsStore);
+      final id = <JSAny>[key.toJS, token.toJS, i.toJS].toJS;
+      final reply = await readRequest(store.get(id), key);
+      if (reply == null) {
+        final count = await readRequest(store.count(id), key);
+        if ((count! as JSNumber).toDartInt > 0) {
+          throw ReadError(key, cause: noValueCause);
+        }
+      }
+      final part = PartBody.stored(reply);
       if (part == null) {
         throw CorruptedObjectError(
           key,
           cause: 'part $i missing after the move',
         );
       }
-      builder.add(await part.read());
+      final bytes = await part.read();
+      onPart(bytes.length);
+      crc.add(bytes);
+      size += bytes.length;
     }
-    return builder.takeBytes();
+    return (size: size, crc: crc.value);
   }
 
   @override
@@ -204,11 +229,6 @@ final class StoreHost implements OldObjectsHost {
   );
 
   @override
-  void notice(String message) {
-    try {
-      _connection.onNotice?.call(message);
-    } catch (_) {
-      // A notice is told, never a reason to fail the work.
-    }
-  }
+  void notice(String message) =>
+      tell(() => _connection.onNotice?.call(StorageNotice(message)));
 }

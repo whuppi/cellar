@@ -273,7 +273,7 @@ void registerFolderChainRepairTests() {
       final a = open(disk);
       await a.write('a/x', body);
       disk.events.clear();
-      await a.clear();
+      await a.capabilities.clearer!.clear();
       expect(
         disk.events.where(
           (e) => e.startsWith('release ') && e.contains('/owners/'),

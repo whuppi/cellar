@@ -7,7 +7,9 @@ import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     as fsnames;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
+import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
@@ -27,14 +29,18 @@ final class ObjectListing {
     required this._context,
     required this._gate,
     required this._opening,
+    required this._ownFiles,
     required this._pairs,
     required this._paths,
+    required this._failures,
   });
   final StoreContext _context;
   final CommitGate _gate;
   final StoreOpening _opening;
+  final OwnFiles _ownFiles;
   final ObjectPairs _pairs;
   final StorePaths _paths;
+  final FailureMapping _failures;
 
   /// The nearest ancestor of [key] that is an object, or null. Called only
   /// after a write found a name on the way to be a file, so the common path
@@ -55,32 +61,55 @@ final class ObjectListing {
     return null;
   }
 
-  /// The information of one entry of a listing: null when it cannot be read,
-  /// so one unreadable sidecar leaves its entry without information and the
-  /// rest of the page whole. `head` of the key reports the failure.
-  Future<ObjectInfo?> _listedInfo(
+  /// The body's facts and the information of one entry of a listing, of one
+  /// version of the object: null when the object is gone. The information is null
+  /// when it cannot be read, so one unreadable sidecar leaves its entry without
+  /// information and the rest of the page whole. `head` of the key reports the
+  /// failure.
+  Future<({FileFacts facts, ObjectInfo? info})?> _listedInfo(
     String key,
     String path,
-    FileFacts stat, {
+    FileFacts facts, {
     required bool? sidecarListed,
   }) async {
     try {
-      return await _pairs.infoOf(key, path, stat, sidecarListed: sidecarListed);
+      final info = await _pairs.infoOf(
+        key,
+        path,
+        facts,
+        sidecarListed: sidecarListed,
+      );
+      return (facts: facts, info: info);
     } on Contended {
       // A listing holds no stripe. The entry is read again under the key's
       // stripe, from the body's facts taken there, so the listing never
-      // reports an entry it could read as one without its information. An
-      // error of that read is the listing's error.
+      // reports an entry it could read as one without its information.
       return _gate.underStripes({_gate.stripeOf(key)}, (_) async {
         final now = await _context.os.statFile(path);
         if (now == null) return null;
-        return _pairs.infoOf(key, path, now, sidecarListed: sidecarListed);
+        try {
+          // The folder listing is old by now, so the sidecar is looked for.
+          return (facts: now, info: await _pairs.infoOf(key, path, now));
+        } on StorageError {
+          return (facts: now, info: null);
+        } on FileSystemException {
+          return (facts: now, info: null);
+        }
       });
     } on StorageError {
-      return null;
+      return _unreadable(path);
     } on FileSystemException {
-      return null;
+      return _unreadable(path);
     }
+  }
+
+  /// The entry of the object at [path], whose information could not be read:
+  /// null when the object went meanwhile.
+  Future<({FileFacts facts, ObjectInfo? info})?> _unreadable(
+    String path,
+  ) async {
+    final now = await _context.os.statFile(path);
+    return now == null ? null : (facts: now, info: null);
   }
 
   /// What `FileSystemBackend.listPage` does.
@@ -91,7 +120,6 @@ final class ObjectListing {
     bool withInfo = false,
   }) async {
     _context.checkNotDisposed();
-    keys.validateBackendPrefix(prefix);
     validatePageLimit(limit);
     final after = _cursorKey(cursor, prefix);
     return _opening.reading(prefix, () async {
@@ -105,6 +133,7 @@ final class ObjectListing {
         keys.add(walked);
       }
       final entries = await _entriesOf(keys, withInfo: withInfo);
+      await _gate.checkEpoch();
       return ListPage(
         entries: entries,
         cursor: more ? '$_cursorTag${keys.last.key}' : null,
@@ -114,11 +143,10 @@ final class ObjectListing {
 
   /// What `FileSystemBackend.walk` does.
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
-    keys.validateBackendPrefix(prefix);
     return _walkEntries(
       prefix,
       withInfo: withInfo,
-      ready: _opening.forStream(),
+      ready: _opening.forStream(prefix),
     );
   }
 
@@ -131,10 +159,20 @@ final class ObjectListing {
     required bool withInfo,
     required Future<void>? ready,
   }) async* {
+    yield* _walkWithin(prefix, withInfo: withInfo, ready: ready);
+    // The walk's last answer is given under a mark this build may use.
+    await _opening.reading(prefix, _gate.checkEpoch);
+  }
+
+  Stream<ObjectEntry> _walkWithin(
+    String prefix, {
+    required bool withInfo,
+    required Future<void>? ready,
+  }) async* {
     _context.checkNotDisposed();
     if (ready != null) await ready;
     var pending = <WalkKey>[];
-    await for (final walked in keysUnder(prefix)) {
+    await for (final walked in _failures.stream(prefix, keysUnder(prefix))) {
       pending.add(walked);
       if (pending.length < _batch) continue;
       final batch = pending;
@@ -171,27 +209,29 @@ final class ObjectListing {
         for (final walked in batch)
           _context.os.statFile(_paths.file(walked.key)),
       ]);
-      final infos = await Future.wait<ObjectInfo?>([
+      final read = await Future.wait([
         for (var j = 0; j < batch.length; j++)
-          if (withInfo && facts[j] != null)
-            _listedInfo(
-              batch[j].key,
-              _paths.file(batch[j].key),
-              facts[j]!,
-              sidecarListed: batch[j].sidecar,
-            )
+          if (facts[j] case final fact?)
+            withInfo
+                ? _listedInfo(
+                    batch[j].key,
+                    _paths.file(batch[j].key),
+                    fact,
+                    sidecarListed: batch[j].sidecar,
+                  )
+                : Future.value((facts: fact, info: null))
           else
-            Future<ObjectInfo?>.value(null),
+            Future<({FileFacts facts, ObjectInfo? info})?>.value(),
       ]);
       for (var j = 0; j < batch.length; j++) {
-        final fact = facts[j];
-        if (fact == null) continue; // deleted since the walk saw it
+        final entry = read[j];
+        if (entry == null) continue; // deleted since the walk saw it
         entries.add(
           ObjectEntry(
             key: batch[j].key,
-            storedBytes: fact.size,
-            lastModified: fact.modified.toUtc(),
-            info: withInfo ? infos[j] : null,
+            storedBytes: entry.facts.size,
+            lastModified: entry.facts.modified.toUtc(),
+            info: entry.info,
           ),
         );
       }
@@ -295,6 +335,10 @@ final class ObjectListing {
     // The sidecar of a body is in the same folder listing: its name is known
     // here, so a listing never stats a sidecar to learn whether it exists.
     final siblings = {for (final (name, _) in entries) name};
+    final files = {
+      for (final (name, entry) in entries)
+        if (entry.isFile) name,
+    };
     // The cursor's sort key at this level: its name, or its name and `/` when
     // the cursor lies below this name.
     String? cursorKey;
@@ -317,7 +361,13 @@ final class ObjectListing {
       }
       final ended = pending.isEmpty ? [name] : [...pending, name];
       if (entry.isFile) {
-        if (!_paths.isUserFile(entry.path)) continue;
+        // A metadata file beside its object, the common case, costs no look.
+        if (name.endsWith(keys.sidecarSuffix) &&
+            files.contains(
+              name.substring(0, name.length - keys.sidecarSuffix.length),
+            )) {
+          continue;
+        }
         final String? key;
         if (pending.isEmpty && level == 0) {
           key = fsnames.keyOf([name]);
@@ -330,6 +380,10 @@ final class ObjectListing {
               : '$keyHead/$segment';
         }
         if (key == null || !key.startsWith(prefix)) continue;
+        if (OwnFiles.mayBe(key) &&
+            await _ownFiles.whose(entry.path) != FileOf.caller) {
+          continue;
+        }
         yield (
           key: key,
           sidecar: siblings.contains('$name${keys.sidecarSuffix}'),

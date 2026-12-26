@@ -8,6 +8,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:test/test.dart';
@@ -65,10 +67,22 @@ final Map<String, Future<void> Function(FileSystemBackend)> _operations = {
   'writeStream': (b) => b.writeStream('s', Stream.value([1])),
   'delete': (b) => b.delete('a'),
   'copy': (b) => b.copy('a', 'c'),
-  'move': (b) => b.move('b', 'd'),
+  'move': (b) => b.capabilities.mover!.move('b', 'd'),
   'replaceMetadata': (b) => b.replaceMetadata('a', metadata: {'k': 'v'}),
-  'stamp': (b) => b.stamp('a', agedFrom: DateTime.utc(2026), ifMatch: ''),
-  'clear': (b) => b.clear(),
+  'stamp': (b) => b.capabilities.ageStamps!.stamp(
+    'a',
+    agedFrom: DateTime.utc(2026),
+    ifMatch: '',
+  ),
+  'moveRewritingMetadata': (b) =>
+      (b.capabilities.mover! as MetadataRewritingMover).moveRewritingMetadata(
+        'b',
+        'd',
+        (metadata) => metadata,
+      ),
+  'stampCellarNames': (b) => (b.capabilities.ageStamps! as CellarNamesStamper)
+      .stampCellarNames('a', (metadata) => metadata),
+  'clear': (b) => b.capabilities.clearer!.clear(),
   'volume create': _createVolume,
 };
 

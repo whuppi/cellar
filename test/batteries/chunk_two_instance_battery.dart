@@ -7,6 +7,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
     show debugAfterMoveWrite, debugBeforeMoveWrite;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/testing.dart' show KeyLocksStack;
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
@@ -127,7 +128,7 @@ void runChunkTwoInstanceBattery(
         final mover = ChunkedBackendUpgrade(
           oldStore: s.oldFirst,
           current: s.currentFirst,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await gate.arrived.future;
         final other = ChunkedBackendUpgrade(
@@ -413,6 +414,86 @@ void runChunkTwoInstanceBattery(
       }
     }, timeout: t(30));
 
+    for (final keys in [
+      ['a', 'b', 'c'],
+      ['a'],
+    ]) {
+      test('a drain of ${keys.length} that meets a key the other instance '
+          'holds counts it in its notice', () async {
+        final s = await fresh();
+        try {
+          for (final key in keys) {
+            await writeOldTwoChunks(s.oldFirst, key, 0);
+          }
+          final gate = _pauseNextMove('before');
+          final mover = ChunkedBackendUpgrade(
+            oldStore: s.oldFirst,
+            current: s.currentFirst,
+          );
+          await gate.arrived.future;
+          final notices = <String>[];
+          final other = ChunkedBackendUpgrade(
+            oldStore: s.oldSecond,
+            current: s.currentSecond,
+            onNotice: (notice) => notices.add(notice.message),
+          );
+          await chunkedBackendUpgradeDrained(other);
+          expect(
+            notices.single,
+            endsWith(
+              '${keys.length == 1 ? 'older layout' : '2 were moved'}; 1 were '
+              'held by another instance and are left to it or to a later open',
+            ),
+          );
+          gate.released.complete();
+          await chunkedBackendUpgradeDrained(mover);
+          for (final key in keys) {
+            expect(await other.read(key), [1, 2, 3, 4]);
+          }
+          await mover.dispose();
+          await other.dispose();
+        } finally {
+          await s.close();
+        }
+      }, timeout: t(30));
+    }
+
+    test(
+      'a drain on a full store counts every object that stays old',
+      () async {
+        final s = await fresh();
+        try {
+          for (final key in ['a', 'b']) {
+            await writeOldTwoChunks(s.oldFirst, key, 0);
+          }
+          for (final gate in s.gates) {
+            gate.refuseWrites = true;
+          }
+          final notices = <String>[];
+          final up = ChunkedBackendUpgrade(
+            oldStore: s.oldFirst,
+            current: s.currentFirst,
+            onNotice: (notice) => notices.add(notice.message),
+          );
+          await chunkedBackendUpgradeDrained(up);
+          expect(
+            notices.single,
+            endsWith('0 were moved; 2 could not be moved'),
+          );
+          // The sweep tries again, and has nothing new to tell.
+          await up.capabilities.leftovers!.sweep();
+          expect(notices, hasLength(1));
+          for (final key in ['a', 'b']) {
+            expect(await up.read(key), [1, 2, 3, 4]);
+          }
+          await up.dispose();
+        } finally {
+          await s.close();
+        }
+      },
+      timeout: t(30),
+    );
+
     test('no key locks: one notice, once, when old objects exist', () async {
       final old = InMemoryBackend();
       final current = InMemoryBackend();
@@ -421,7 +502,7 @@ void runChunkTwoInstanceBattery(
       final up = ChunkedBackendUpgrade(
         oldStore: old,
         current: current,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await chunkedBackendUpgradeDrained(up);
       await up.capabilities.leftovers!.sweep();
@@ -434,7 +515,7 @@ void runChunkTwoInstanceBattery(
       final up = ChunkedBackendUpgrade(
         oldStore: InMemoryBackend(),
         current: InMemoryBackend(),
-        onNotice: (message) => fail('unexpected notice: $message'),
+        onNotice: (notice) => fail('unexpected notice: $notice'),
       );
       await chunkedBackendUpgradeDrained(up);
       await up.dispose();
@@ -512,7 +593,7 @@ void runChunkMemoryLockBatteries() {
 
   runKeyLocksBattery('MemoryKeyLocks', () {
     final table = MemoryKeyLocks();
-    return (
+    return KeyLocksStack(
       backend: InMemoryBackend(keyLocks: table),
       openSecond: () async => InMemoryBackend(keyLocks: table),
     );

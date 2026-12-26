@@ -14,34 +14,48 @@ import 'package:cellar/src/contract/write_options.dart';
 /// delay, record or transform; the rest of the contract is already
 /// forwarded. A member you override calls [checkNotDisposed] first, as the
 /// forwarded ones do. A decorator that changes which keys exist (hides one,
-/// renames one) overrides `listPage` and renames each entry's `info` key too.
+/// renames one) overrides `listPage` and `walk`, which are forwarded apart from
+/// each other, and renames each entry's `info` key too.
 ///
 /// ## Capabilities
 ///
 /// [capabilities] is [BackendCapabilities.none], whatever [inner] offers, but
-/// for `conditions`, `leftovers`, `ageStamps` and `clearer`: a write, a delete
-/// or a metadata change carries its condition to [inner] untouched, and every
-/// `ObjectInfo` it returns keeps the etag [inner] gave it; the sweep removes
-/// the leftovers of [inner], which this layer does not change; the age stamp
-/// writes on [inner]'s record, which is the object's; and clearing goes to
-/// [inner]'s own clear. A decorator that does not
+/// for `conditions`, `encryption`, `leftovers` and `storeAccess`: a write, a
+/// delete or a metadata change carries its condition to [inner] untouched, and
+/// every `ObjectInfo` it returns keeps the etag [inner] gave it; a write that
+/// asks for encryption reaches [inner] with that option; the sweep removes
+/// the leftovers of [inner], which this layer does not change; and the store
+/// is [inner]'s, so its access report is too. A decorator that does not
 /// understand any other capability must not offer it, since it may change
 /// what the capability's caller relies on. Override [capabilities] to pass one
-/// through, building
-/// the value from `inner.capabilities` with the full constructor so that a
-/// capability added to cellar later stops your decorator from compiling until
-/// you decide. A decorator that changes what a condition would see (it hides
+/// through, building the value from `inner.capabilities` with the full
+/// constructor. A capability added after 2.0.0 is an optional parameter that
+/// defaults to not offered. Not offered is always a correct answer. A decorator
+/// that changes what a condition would see (it hides
 /// or renames keys, or rewrites the stored bytes) overrides [capabilities]
 /// with `conditions: false` or handles the conditions itself.
 ///
 /// `keyLocks` is null here even though this layer forwards the keys: a
 /// subclass may rename keys, and a lock of a renamed key would exclude the
-/// wrong object. A subclass that keeps the keys passes `keyLocks` through.
+/// wrong object. A subclass that keeps the keys and the bytes of [inner]
+/// passes `clearer`, `ageStamps` and `keyLocks` through itself.
+///
+/// `ageStamps` is null here too, and a `Lifecycle.maxAge` over this layer then
+/// misses objects in a cellar with a `trustedNow`: one written without a stamp
+/// is never dated and never deleted by age, and `Cellar.open` tells `onNotice`
+/// so. A layer that keeps the keys and the etags of [inner] passes
+/// `ageStamps: inner.capabilities.ageStamps`; one that changes either offers an
+/// `AgeStamper` of its own that names [inner]'s key and etag.
 ///
 /// Handles are one of those capabilities: `materialize` is no method of
 /// [StorageBackend], so a decorator whose objects keep the keys and bytes of
 /// [inner] passes `materializer: inner.capabilities.materializer` through,
 /// and every other decorator leaves it null.
+///
+/// A move of an object between two buckets on two devices is safe against a
+/// power cut on cellar's own filesystem backend. This layer does not pass that
+/// on: with it in the stack, [inner] must make its writes durable itself, as
+/// the filesystem backend does at `Durability.strict`.
 ///
 /// ## Disposal
 ///
@@ -59,18 +73,19 @@ class ForwardingBackend with DisposeGuard implements StorageBackend {
   String get disposeLabel => 'ForwardingBackend';
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: null,
     persistence: null,
     leftovers: inner.capabilities.leftovers,
-    ageStamps: inner.capabilities.ageStamps,
-    clearer: inner.capabilities.clearer,
+    ageStamps: null,
+    clearer: null,
     keyLocks: null,
     storeAccess: inner.capabilities.storeAccess,
   );

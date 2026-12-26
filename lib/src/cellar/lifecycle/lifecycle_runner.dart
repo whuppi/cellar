@@ -3,13 +3,17 @@ import 'dart:async';
 import 'package:cellar/src/cellar/lifecycle/believed_time.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_records.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction.dart';
 import 'package:cellar/src/cellar/lifecycle/eviction_pass.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
+import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
+import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
 
@@ -22,16 +26,20 @@ import 'package:meta/meta.dart';
 ///
 /// ## A pass
 ///
-/// A pass walks one bucket once and never holds more than the [maxCandidates]
-/// oldest objects it may evict, and the keys
-/// whose eviction failed in this pass. When the runner knows the bucket's
+/// A pass walks one bucket and holds at most the [maxCandidates]
+/// oldest objects it may evict, the keys whose eviction failed in this pass,
+/// the [maxTouched] keys that changed during the walk, and, with a
+/// `Lifecycle.canEvict`, the heads of the objects it asked about. When the
+/// runner knows the bucket's
 /// size before a walk, the candidates are also only as many as the pass
 /// needs to reach its target. Before it deletes an object it looks at it
 /// again: an object that was rewritten since the walk saw it is kept.
 /// A pass that finds the bucket over its byte limit evicts down to the
 /// target (`Lifecycle.evictTo`), and a walk that leaves the bucket above the
-/// target is followed by another walk. The pass ends when the bucket is at or
-/// under the target, or a whole walk deleted nothing.
+/// target is followed by another walk when it passed over objects that may
+/// still go. The pass ends when the bucket is at or
+/// under the target, when a whole walk deleted nothing, or when eight deletes
+/// in a row failed.
 ///
 /// ## Two numbers per bucket
 ///
@@ -51,8 +59,10 @@ import 'package:meta/meta.dart';
 /// inside its own commit.
 ///
 /// Eviction goes on past a victim that fails to delete: it is reported
-/// via [onEvictionError] and SKIPPED for the rest of the pass —
+/// via [onLifecycleError] and SKIPPED for the rest of the pass —
 /// one stuck object must not shield everything newer from the size cap.
+/// After eight failures of the store in a row the pass stops, and the next one
+/// passes over those objects (see `RefusalRun`).
 ///
 /// ## One pass at a time
 ///
@@ -71,7 +81,7 @@ class LifecycleRunner {
     Clock? clock,
     DateTime Function()? now,
     Future<DateTime?> Function()? trustedNow,
-    this.onEvictionError,
+    this.onLifecycleError,
     this.onEvicted,
     this.maxCandidates = 8192,
     this.maxTouched = 1024,
@@ -91,13 +101,13 @@ class LifecycleRunner {
     clock: _clock,
     now: _now,
     stopped: _stopped,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
   );
   late final BucketRecords _records = BucketRecords(
     stopped: _stopped,
     stateInterval: stateInterval,
     timerStep: timerStep,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     exclusive: _exclusive,
   );
   late final EvictionPass _passes = EvictionPass(
@@ -109,7 +119,7 @@ class LifecycleRunner {
     stopped: _stopped,
     maxCandidates: maxCandidates,
     maxTouched: maxTouched,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     onEvicted: onEvicted,
   );
 
@@ -144,15 +154,14 @@ class LifecycleRunner {
   /// [_trustedSource] stops waiting and goes on with what it heard before.
   final Completer<void> _stopped = Completer<void>();
 
-  /// Invoked once per eviction failure. Null = failures are silent
-  /// (still retried next tick).
-  final EvictionErrorCallback? onEvictionError;
+  /// Invoked once per failure of an eviction, a pass, a sweep or a saved
+  /// record. Null = failures are silent (still retried next tick).
+  final void Function(LifecycleFailure failure)? onLifecycleError;
 
   /// Invoked once per object this runner deleted, before the bucket's own
   /// `Lifecycle.onEvicted`. The key is unprefixed, as the caller that wrote
   /// it spelled it.
-  final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
-  onEvicted;
+  final void Function(Eviction eviction)? onEvicted;
 
   /// The most objects a walk keeps as eviction candidates. A walk that knew
   /// the bucket's size before it began keeps no more than the pass needs.
@@ -192,8 +201,10 @@ class LifecycleRunner {
     bucket.stopListening = scope.storedBytes?.listen(
       (report) => _onReport(bucket, report),
     );
-    bucket.writers = scope.otherWriters;
-    scope.writeStamp = () => _time.stampForWrite(bucket);
+    bucket.writers = scope.backend.capabilities.otherWriters;
+    scope
+      ..writeStamp = (() => _time.stampForWrite(bucket))
+      ..agesByStoreDate = _trustedSource == null;
     _buckets[name] = bucket;
     _restartTimer();
   }
@@ -211,7 +222,8 @@ class LifecycleRunner {
   /// The stored bytes of the registered bucket [name] as far as the runner
   /// can tell, else null. Equal to [knownBytes] when that is not null. A
   /// walk that could not settle one deleted key leaves it off by at most that
-  /// key's size. It is null before the first walk, after a report that gives
+  /// key's size. It is null before the first walk when no saved record gave it,
+  /// after a report that gives
   /// no amount, and when the walk that last counted the bucket saw one
   /// arrive. A bucket whose backend reports nothing has none.
   int? estimatedBytes(String name) => _buckets[name]?.estimate;
@@ -244,6 +256,13 @@ class LifecycleRunner {
         final estimate = bucket.estimate;
         if (estimate != null) bucket.estimate = estimate + change;
         bucket.walk?.changed(report);
+        if ((bucket.estimate ?? 0) < 0 || (bucket.known ?? 0) < 0) {
+          // No store holds fewer than no bytes: another instance wrote what
+          // this one was not told of, so the count is wrong.
+          bucket.known = null;
+          bucket.estimate = null;
+          bucket.walk?.spoiled = true;
+        }
         if (change != 0) _records.changed(bucket);
         if (change > 0) _enforce(bucket);
       case StoredBytesChanging():
@@ -272,9 +291,12 @@ class LifecycleRunner {
   /// Loads the saved record of every bucket that keeps one: the marks and the
   /// bytes evicted since their last turn as they were, and the size and the
   /// object count as the runner's estimate only, never as the known total.
-  /// A record that cannot be read or does not parse is treated as absent; the
-  /// bucket starts as if it had none, and a read that fails goes to
-  /// [onEvictionError]. Called by `Cellar.open` after the clears.
+  /// A record that does not parse is treated as absent: the bucket starts as if
+  /// it had none. A read that fails goes to [onLifecycleError], and the next
+  /// pass reads the record again; only a store that another instance holds
+  /// ends the open with its error. Then it starts one pass for each bucket with
+  /// a rule, which the open does not wait for. Called by `Cellar.open` after
+  /// the clears.
   Future<void> loadStates() async {
     for (final bucket in _buckets.values.toList()) {
       if (!bucket.keepsState) continue;
@@ -305,8 +327,16 @@ class LifecycleRunner {
         bucket,
         () => _passes.run(bucket, _passes.rulesOf(bucket)),
       );
-    } catch (error) {
-      onEvictionError?.call(bucket.name, null, error);
+    } catch (error, stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
     }
   }
 
@@ -323,10 +353,18 @@ class LifecycleRunner {
 
   /// Asks for a pass that no caller waits for. A pass asked for while one
   /// runs becomes the bucket's one extra pass, whoever else asked for it. A
-  /// failure goes to [onEvictionError] with no key, once per pass.
+  /// failure goes to [onLifecycleError] with no key, once per pass.
   void _ask(BucketLedger bucket) {
-    void failed(Object error) {
-      onEvictionError?.call(bucket.name, null, error);
+    void failed(Object error, StackTrace stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
     }
 
     if (bucket.active != null) {
@@ -378,10 +416,31 @@ class LifecycleRunner {
         );
       }
     }
+    for (final bucket in _buckets.values) {
+      final sweep = bucket.sweeping;
+      if (sweep == null) continue;
+      await sweep.timeout(
+        stopBound,
+        onTimeout: () => throw LifecycleStopTimeoutError(
+          bucket: bucket.name,
+          step: 'sweeping the leftovers',
+          bound: stopBound,
+        ),
+      );
+    }
     // Every pass and save has ended and the backends are not disposed yet:
     // the last chance to save what changed since the last record.
     for (final bucket in _buckets.values) {
-      await _records.save(bucket);
+      await _records
+          .save(bucket)
+          .timeout(
+            stopBound,
+            onTimeout: () => throw LifecycleStopTimeoutError(
+              bucket: bucket.name,
+              step: 'saving the record',
+              bound: stopBound,
+            ),
+          );
     }
     _buckets.clear();
   }
@@ -392,10 +451,11 @@ class LifecycleRunner {
   /// Rethrows what fails the pass.
   ///
   /// [fromTimer] is set only by the interval timer; it is the one pass that may
-  /// move the bucket's stamp after a full interval (see `_pass`).
+  /// move the bucket's stamp after a full interval (see [EvictionPass.run]).
   Future<void> evaluate(String name, {bool fromTimer = false}) {
+    if (_disposing) return Future<void>.error(_disposed());
     final bucket = _buckets[name];
-    if (bucket == null || _disposing) return Future<void>.value();
+    if (bucket == null) return Future<void>.value();
     if (bucket.active != null) {
       bucket.extraFromCaller = true;
       if (fromTimer) bucket.extraFromTimer = true;
@@ -422,8 +482,9 @@ class LifecycleRunner {
   /// at most [bytes] stored bytes, or until nothing more may be evicted.
   /// Answers the stored bytes it holds afterwards. Waits for a running pass.
   Future<int> shrinkTo(String name, int bytes) async {
+    if (_disposing) throw _disposed();
     final bucket = _buckets[name];
-    if (bucket == null || _disposing) return 0;
+    if (bucket == null) return 0;
     return _exclusive(
       bucket,
       () => _passes.run(
@@ -437,16 +498,17 @@ class LifecycleRunner {
   /// runner has it and no other instance has committed since it was proven
   /// (one question to the backend), else what a walk that evicts nothing
   /// counts. The walk is a pass of its own, after any pass running now, and
-  /// settles the bucket's known and estimated bytes like any walk. Answers 0
-  /// once the runner is disposing.
+  /// settles the bucket's known and estimated bytes like any walk. Throws a
+  /// `StateError` once the runner is disposing.
   Future<int> countBytes(String name) async {
+    if (_disposing) throw _disposed();
     final bucket = _buckets[name];
-    if (bucket == null || _disposing) return 0;
+    if (bucket == null) return 0;
     return _exclusive(bucket, () async {
       final writers = bucket.writers;
       if (bucket.known != null &&
           writers != null &&
-          await writers.mark() != bucket.mark) {
+          await writers.commitToken() != bucket.commitToken) {
         bucket.known = null;
       }
       return bucket.known ??
@@ -462,17 +524,13 @@ class LifecycleRunner {
   Future<void> runClearOnOpen() async {
     for (final p in _buckets.values) {
       if (p.lifecycle?.clearOnOpen ?? false) {
-        try {
+        // A clear at open removes what this cellar can name. The store may
+        // hold the objects of other cellars, under other prefixes.
+        if (p.scope.keyPrefix == null) {
           await clearStore(p.scope.backend);
-        } on VolumeInUseError catch (error, stack) {
-          final prefix = p.scope.keyPrefix;
-          if (prefix == null) Error.throwWithStackTrace(error, stack);
-          throw VolumeInUseError([
-            for (final key in error.keys)
-              key.startsWith('$prefix/')
-                  ? key.substring(prefix.length + 1)
-                  : key,
-          ]);
+        } else {
+          await p.scope.deletePrefix('');
+          await p.scope.deleteVolumesUnder('');
         }
       }
     }
@@ -496,16 +554,31 @@ class LifecycleRunner {
   /// Sweeps the leftovers of [bucket], unless a sweep of it still runs: on a
   /// slow store sweeps started beside each other would only wait for one
   /// another, and everything else of the bucket for them.
-  Future<void> _sweepLeftovers(BucketLedger bucket) async {
+  Future<void> _sweepLeftovers(BucketLedger bucket) {
     final leftovers = bucket.scope.backend.capabilities.leftovers;
-    if (leftovers == null || _disposing || bucket.sweeping) return;
-    bucket.sweeping = true;
+    if (leftovers == null || _disposing || bucket.sweeping != null) {
+      return Future<void>.value();
+    }
+    final sweep = _sweepOnce(bucket, leftovers);
+    bucket.sweeping = sweep;
+    return sweep.whenComplete(() => bucket.sweeping = null);
+  }
+
+  Future<void> _sweepOnce(
+    BucketLedger bucket,
+    LeftoverSweeper leftovers,
+  ) async {
     try {
-      await leftovers.sweep(deletionNow: await _time.of(bucket));
-    } catch (e) {
-      onEvictionError?.call(bucket.name, null, e);
-    } finally {
-      bucket.sweeping = false;
+      final deletionNow = (await _time.of(bucket)).time;
+      // A dispose that began while the time was asked ends the sweep here.
+      if (_disposing) return;
+      await leftovers.sweep(deletionNow: deletionNow);
+    } catch (e, stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(bucket: bucket.name, error: e, stackTrace: stack),
+        ),
+      );
     }
   }
 
@@ -545,6 +618,7 @@ class LifecycleRunner {
 
   Future<void> _tick() async {
     for (final name in _buckets.keys.toList()) {
+      if (_disposing) return;
       final bucket = _buckets[name];
       if (bucket == null) continue;
       await _sweepLeftovers(bucket);
@@ -553,10 +627,17 @@ class LifecycleRunner {
       if (lifecycle.maxBytes == null && lifecycle.maxAge == null) continue;
       try {
         await evaluate(name, fromTimer: true);
-      } catch (e) {
+      } catch (e, stack) {
         // The pass itself failed (listing errored, backend down). Report
-        // and move to the next bucket; this one retries next tick.
-        onEvictionError?.call(name, null, e);
+        // and move to the next bucket; this one retries next tick. A dispose
+        // that began meanwhile is not a failure.
+        if (!_disposing) {
+          tell(
+            () => onLifecycleError?.call(
+              LifecycleFailure(bucket: name, error: e, stackTrace: stack),
+            ),
+          );
+        }
       }
     }
   }
@@ -607,6 +688,9 @@ class LifecycleRunner {
   /// The currently-active timer interval, for diagnostics. Null if no
   /// bucket has rules.
   Duration? get currentInterval => _interval;
+
+  static StateError _disposed() =>
+      StateError('the lifecycle runner is disposed');
 }
 
 /// Completes when the passes that open started have ended. Internal to the

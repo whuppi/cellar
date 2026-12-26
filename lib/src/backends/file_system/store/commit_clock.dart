@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
+    show StoreLock;
+import 'package:cellar/src/backends/file_system/os/store_lock.dart'
+    show LockBusy;
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
@@ -28,36 +32,35 @@ final class CommitClock {
   /// Serialises this instance's own reads and writes of the commit counter.
   final KeyQueue _clockQueue = KeyQueue();
 
-  /// The commit counter's file is sixteen bytes: the first eight are unused
-  /// and zero, and the second eight hold the number of commits, least
+  /// The commit counter's file is sixteen bytes: the first eight hold the
+  /// epoch, and the second eight hold the number of commits, least
   /// significant first. Frozen: stored files carry this shape.
 
   /// Counts one commit in the commit counter, which another writer reads
-  /// through [mark], under the stripe locks [held] proves. A commit that
+  /// through [commitToken], under the stripe locks [change] proves. A commit that
   /// [counts] raises the number of commits, and this instance's own share of
   /// it; a commit that does not (the record of the lifecycle runner) leaves it.
-  Future<void> count(HeldStripes held, {bool counts = true}) =>
+  /// The epoch the file holds is written back as it was read.
+  Future<void> count(MayChange change, {bool counts = true}) =>
       _clockQueue.run(_paths.clockPath, () async {
-        final lock = await _context.os.lockFile(
-          _paths.clockPath,
-          wait: _context.lockWait,
-        );
+        final lock = await _counterLock();
         try {
-          final commits = (await _readClockFile()).commits;
-          final raised = counts ? commits + 1 : commits;
+          final clock = await _readClockFile();
+          final raised = counts ? clock.commits + 1 : clock.commits;
           final bytes = encodeLayout(fileSystemClockLayout2_0, {
+            'epoch': clock.epoch,
             'commits': raised,
           });
           try {
-            await _context.os.overwriteFile(_paths.clockPath, bytes);
+            await change.os.overwriteFile(_paths.clockPath, bytes);
           } on FileSystemException catch (error, stack) {
             // Only a counter file that is gone is made again, with its folder.
             // Any other failure is the error to report.
             if (await _context.os.fileExists(_paths.clockPath)) {
               Error.throwWithStackTrace(error, stack);
             }
-            await _context.os.createFolder(_paths.reservedFolder);
-            await _context.os.writeFile(_paths.clockPath, bytes);
+            await change.os.createFolder(_paths.reservedFolder);
+            await change.os.writeFile(_paths.clockPath, bytes);
           }
           if (counts) _own++;
         } finally {
@@ -65,11 +68,30 @@ final class CommitClock {
         }
       });
 
+  /// The counter's lock, for a count. Each holder has it for one read and one
+  /// write, so one that keeps it for the whole wait is stuck, not at work, and
+  /// another try would meet it again: the failure is a plain one, with the words
+  /// of the [LockBusy]. A change of a volume also counts after its work is done,
+  /// so it could not say that nothing was stored.
+  Future<StoreLock> _counterLock() async {
+    try {
+      return await _context.os.lockFile(
+        _paths.clockPath,
+        wait: _context.lockWait,
+      );
+    } on LockBusy catch (busy, stack) {
+      Error.throwWithStackTrace(
+        FileSystemException(busy.message, busy.path),
+        stack,
+      );
+    }
+  }
+
   /// The commits this instance has counted in the clock's file.
   int _own = 0;
 
-  /// What `FileSystemBackend.mark` does.
-  Future<int> mark() async {
+  /// What `commitToken` of the other-writers object of `FileSystemBackend` does.
+  Future<int> commitToken() async {
     _context.checkNotDisposed();
     return _opening.reading('', () async {
       if (!await _context.os.folderExists(_context.baseDir)) return 0;
@@ -88,7 +110,7 @@ final class CommitClock {
     });
   }
 
-  /// What `FileSystemBackend.settle` does.
+  /// What `settle` of the other-writers object of `FileSystemBackend` does.
   Future<void> settle() async {
     _context.checkNotDisposed();
     await _opening.writing(
@@ -101,9 +123,9 @@ final class CommitClock {
     );
   }
 
-  /// The commits the counter holds, zero when the file is missing or short.
-  /// The caller holds the counter's lock.
-  Future<({int commits})> _readClockFile() async {
+  /// The epoch and the commits the counter holds, both zero when the file is
+  /// missing or short. The caller holds the counter's lock.
+  Future<({int epoch, int commits})> _readClockFile() async {
     final Uint8List bytes;
     try {
       bytes = await _context.os.readFile(_paths.clockPath);
@@ -112,10 +134,13 @@ final class CommitClock {
       if (await _context.os.fileExists(_paths.clockPath)) {
         Error.throwWithStackTrace(error, stack);
       }
-      return (commits: 0);
+      return (epoch: 0, commits: 0);
     }
-    if (bytes.length < fileSystemClockLayout2_0.length!) return (commits: 0);
-    return (commits: decodeLayout(fileSystemClockLayout2_0, bytes)['commits']!);
+    if (bytes.length < fileSystemClockLayout2_0.length!) {
+      return (epoch: 0, commits: 0);
+    }
+    final fields = decodeLayout(fileSystemClockLayout2_0, bytes);
+    return (epoch: fields['epoch']!, commits: fields['commits']!);
   }
 
   /// How many commits this bucket has had, as its counter holds them. Another

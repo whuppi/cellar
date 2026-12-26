@@ -2,10 +2,13 @@
 library;
 
 import 'dart:js_interop';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
+import 'package:cellar/src/foundation/instants.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaRemoved;
 
 import 'indexed_db_from_1_names.dart';
 
@@ -13,11 +16,7 @@ const Set<String> _layerNames = {
   indexedDbFrom1GenerationField,
   indexedDbFrom1ChunkCountField,
   indexedDbFrom1TotalSizeField,
-  indexedDbFrom1CrcField,
 };
-
-/// How 1.0.0 wrote a CRC-32: eight lower-case hex characters.
-final RegExp from1CrcText = RegExp(indexedDbFrom1CrcPattern);
 
 /// One object 1.0.0 stored, with what its records say of it.
 final class From1Record {
@@ -31,7 +30,7 @@ final class From1Record {
     required this.metadata,
     required this.writtenAt,
     required this.signature,
-    this.crc32,
+    this.removed = false,
     this.body,
   });
 
@@ -59,8 +58,9 @@ final class From1Record {
   /// What tells this version of the object from another.
   final String signature;
 
-  /// The checksum kept with it, or null.
-  final String? crc32;
+  /// Whether the record is a removal record: no object stands at [key], and
+  /// the chunks of [generation] below [chunkCount] are still its chunks.
+  final bool removed;
 
   /// The body, for a plain record.
   final Uint8List? body;
@@ -69,6 +69,11 @@ final class From1Record {
   String get etag => 't${writtenAt.millisecondsSinceEpoch}';
 
   /// The object as the engine of the older objects sees it.
+  ///
+  /// The key and the generation name one object for certain. Nothing in 2.0.0
+  /// writes an object into `files`: this reader reads, deletes, and turns a
+  /// manifest into a removal record. A 1.0.0 tab cannot open the database at
+  /// version 2000. So an old object can only stay or go.
   OldObject object() => OldObject(
     key: key,
     size: size,
@@ -83,6 +88,12 @@ final class From1Record {
 
 @JS()
 extension type _V1Record._(JSObject _) implements JSObject {
+  external factory _V1Record({
+    required JSAny? body,
+    required JSAny? contentType,
+    required JSObject? metadata,
+    required JSAny? writtenAt,
+  });
   external JSAny? get body;
   external JSAny? get contentType;
   external JSObject? get metadata;
@@ -92,46 +103,72 @@ extension type _V1Record._(JSObject _) implements JSObject {
 /// The bytes of the record [record].
 Uint8List bodyOf(String key, JSAny record) {
   final body = (record as _V1Record).body;
-  if (body.isA<JSUint8Array>()) return (body! as JSUint8Array).toDart;
+  // A copy: a view would keep the browser's own buffer, and a stream of
+  // parts must hold one part of the browser's values at a time.
+  if (body.isA<JSUint8Array>()) {
+    return Uint8List.fromList((body! as JSUint8Array).toDart);
+  }
   if (body.isA<JSArrayBuffer>()) {
-    return (body! as JSArrayBuffer).toDart.asUint8List();
+    return Uint8List.fromList((body! as JSArrayBuffer).toDart.asUint8List());
   }
   throw CorruptedObjectError(key, cause: 'Unexpected record body format');
 }
 
-/// The object of the manifest record [raw].
+/// The value [metaRemoved] holds in a removal record.
+const String _removalValue = '1';
+
+/// The removal record of [manifest], written over the manifest's own row when
+/// its object is replaced or deleted. It keeps the generation and the chunk
+/// count, so the chunks stay chunks until they are reaped. The manifest must
+/// name at least one chunk: 1.0.0 gave an object of no bytes no chunk, so a
+/// row of size 0 that names chunks is never an object of an application,
+/// whatever names its own metadata has.
+JSObject removalRecordOf(From1Record manifest) => _V1Record(
+  body: Uint8List(0).toJS,
+  contentType: null,
+  metadata:
+      <String, String>{
+            indexedDbFrom1GenerationField: '${manifest.generation}',
+            indexedDbFrom1ChunkCountField: '${manifest.chunkCount}',
+            indexedDbFrom1TotalSizeField: '0',
+            metaRemoved: _removalValue,
+          }.jsify()!
+          as JSObject,
+  writtenAt: manifest.writtenAt.millisecondsSinceEpoch.toJS,
+);
+
+/// What the manifest record [raw] says: the object of [key], or that it was
+/// removed (see [removalRecordOf]).
 From1Record parseOld(String key, JSAny raw) {
   final rec = raw as _V1Record;
-  final written = rec.writtenAt;
-  if (!written.isA<JSNumber>()) {
-    throw CorruptedObjectError(
-      key,
-      cause: 'IndexedDB record missing writtenAt — clear and rewrite.',
-    );
-  }
+  final writtenAt = _writtenAtOf(key, rec);
   final metadata = _textOf(key, rec);
   final generation =
       int.tryParse(metadata[indexedDbFrom1GenerationField] ?? '') ?? 0;
   final chunkCount =
       int.tryParse(metadata[indexedDbFrom1ChunkCountField] ?? '') ?? 0;
   final size = int.tryParse(metadata[indexedDbFrom1TotalSizeField] ?? '') ?? 0;
-  final crcRaw = metadata[indexedDbFrom1CrcField];
-  final crc32 = crcRaw != null && from1CrcText.hasMatch(crcRaw) ? crcRaw : null;
-  final userMetadata = {
-    for (final entry in metadata.entries)
-      if (!_layerNames.contains(entry.key)) entry.key: entry.value,
-  };
   String? contentType;
   final ct = rec.contentType;
   if (ct.isA<JSString>()) contentType = (ct! as JSString).toDart;
-  final writtenMs =
-      wholeNumberOf(written.dartify()) ?? (written! as JSNumber).toDartInt;
+  final removed =
+      size == 0 &&
+      chunkCount > 0 &&
+      contentType == null &&
+      metadata.length == _layerNames.length + 1 &&
+      metadata[metaRemoved] == _removalValue;
+  final userMetadata = {
+    if (!removed)
+      for (final entry in metadata.entries)
+        if (!_layerNames.contains(entry.key)) entry.key: entry.value,
+  };
+  final writtenMs = writtenAt.millisecondsSinceEpoch;
   final metaKey = [
     for (final entry in userMetadata.entries)
       '${entry.key}\u0001${entry.value}',
   ]..sort();
   final signature =
-      '$writtenMs|$generation|$chunkCount|$size|${crc32 ?? ''}|'
+      '$writtenMs|$generation|$chunkCount|$size|'
       '${contentType ?? '\u0000'}|${metaKey.join('\u0002')}';
   return From1Record(
     key: key,
@@ -140,9 +177,35 @@ From1Record parseOld(String key, JSAny raw) {
     size: size,
     contentType: contentType,
     metadata: userMetadata,
-    writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
+    writtenAt: writtenAt,
     signature: signature,
-    crc32: crc32,
+    removed: removed,
+  );
+}
+
+/// The object of [key] whose record [raw] cannot be read, for [damage], with
+/// the size and the time the record still tells.
+OldObject damagedObject(String key, JSAny raw, CorruptedObjectError damage) {
+  final rec = raw as _V1Record;
+  final size = _metadataOf(rec)[indexedDbFrom1TotalSizeField];
+  final writtenMs = wholeNumberOf(rec.writtenAt?.dartify());
+  return OldObject.damaged(
+    key: key,
+    size: size is String ? max(int.tryParse(size) ?? 0, 0) : 0,
+    writtenAt: instantOfMillis(writtenMs ?? 0) ?? DateTime.utc(1970),
+    damage: damage,
+  );
+}
+
+/// When the body of [rec] was written. A time that is no whole number of
+/// milliseconds, or that no [DateTime] holds, is damage: 1.0.0 wrote none.
+DateTime _writtenAtOf(String key, _V1Record rec) {
+  final milliseconds = wholeNumberOf(rec.writtenAt?.dartify());
+  final instant = milliseconds == null ? null : instantOfMillis(milliseconds);
+  if (instant != null) return instant;
+  throw CorruptedObjectError(
+    key,
+    cause: 'IndexedDB record missing writtenAt — clear and rewrite.',
   );
 }
 
@@ -188,8 +251,6 @@ From1Record parsePlain(String key, JSAny raw) {
   final rec = raw as _V1Record;
   final bytes = bodyOf(key, raw);
   final rawMeta = _textOf(key, rec);
-  final crcRaw = rawMeta[indexedDbFrom1CrcField];
-  final crc32 = crcRaw != null && from1CrcText.hasMatch(crcRaw) ? crcRaw : null;
   final metadata = {
     for (final entry in rawMeta.entries)
       if (!_layerNames.contains(entry.key)) entry.key: entry.value,
@@ -197,9 +258,8 @@ From1Record parsePlain(String key, JSAny raw) {
   String? contentType;
   final ct = rec.contentType;
   if (ct.isA<JSString>()) contentType = (ct! as JSString).toDart;
-  final writtenMs =
-      wholeNumberOf(rec.writtenAt.dartify()) ??
-      (rec.writtenAt! as JSNumber).toDartInt;
+  final writtenAt = _writtenAtOf(key, rec);
+  final writtenMs = writtenAt.millisecondsSinceEpoch;
   final metaKey = [
     for (final entry in metadata.entries) '${entry.key}\u0001${entry.value}',
   ]..sort();
@@ -210,11 +270,10 @@ From1Record parsePlain(String key, JSAny raw) {
     size: bytes.length,
     contentType: contentType,
     metadata: metadata,
-    writtenAt: DateTime.fromMillisecondsSinceEpoch(writtenMs, isUtc: true),
+    writtenAt: writtenAt,
     signature:
-        'p|$writtenMs|${bytes.length}|${crc32 ?? ''}|'
+        'p|$writtenMs|${bytes.length}|'
         '${contentType ?? '\u0000'}|${metaKey.join('\u0002')}',
-    crc32: crc32,
     body: bytes,
   );
 }
@@ -229,42 +288,4 @@ int? wholeNumberOf(Object? value) {
   }
   if (value is int) return value;
   return null;
-}
-
-/// The CRC-32 of 1.0.0, a frozen copy: a reader of a format imports no code
-/// that may change.
-final class From1Crc32 {
-  static final Uint32List _table = _buildTable();
-
-  static Uint32List _buildTable() {
-    final table = Uint32List(256);
-    for (var n = 0; n < 256; n++) {
-      var c = n;
-      for (var k = 0; k < 8; k++) {
-        c = c & 1 == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-      }
-      table[n] = c;
-    }
-    return table;
-  }
-
-  /// [value] as 1.0.0 wrote it.
-  static String text(int value) => value.toRadixString(16).padLeft(8, '0');
-
-  /// The CRC-32 of [bytes].
-  static int of(List<int> bytes) => (From1Crc32()..add(bytes)).value;
-
-  int _state = 0xFFFFFFFF;
-
-  /// Adds [bytes].
-  void add(List<int> bytes) {
-    var c = _state;
-    for (final byte in bytes) {
-      c = _table[(c ^ byte) & 0xFF] ^ (c >> 8);
-    }
-    _state = c;
-  }
-
-  /// The CRC-32 of the bytes added so far.
-  int get value => (_state ^ 0xFFFFFFFF) & 0xFFFFFFFF;
 }

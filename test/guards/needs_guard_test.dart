@@ -17,7 +17,7 @@ Set<String> _publicNames() {
   final names = <String>{};
   for (final entry in _libraries) {
     if (!File(entry).existsSync()) continue;
-    for (final name in exportedNames(entry)) {
+    for (final name in exportedNames(entry, includeInternal: false)) {
       names.add(name.full);
     }
   }
@@ -290,31 +290,33 @@ void main() {
     );
   });
 
-  test(
-    'guard 6: README Which call do I use is generated from tool/needs.yaml',
-    () {
+  test('guard 6: every README chooser row can be printed from the yaml', () {
+    final problems = needsProblems(loadNeeds());
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  });
+
+  for (final block in generatedBlocks) {
+    test('guard 6: README block $block is generated from tool/needs.yaml', () {
       final readme = File('README.md').readAsStringSync();
-      final begin = readme.indexOf(needsBegin);
-      final end = readme.indexOf(needsEnd);
+      final begin = needsBegin(block);
+      final end = needsEnd(block);
+      final start = readme.indexOf(begin);
+      final stop = readme.indexOf(end);
+      expect(start, greaterThanOrEqualTo(0), reason: 'README lacks $begin');
+      expect(stop, greaterThan(start), reason: 'README lacks $end');
       expect(
-        begin,
-        greaterThanOrEqualTo(0),
-        reason: 'README lacks $needsBegin',
-      );
-      expect(end, greaterThan(begin), reason: 'README lacks $needsEnd');
-      expect(
-        readme.indexOf(needsBegin, begin + 1),
+        readme.indexOf(begin, start + 1),
         -1,
-        reason: 'README holds more than one needs table',
+        reason: 'README holds more than one $block block',
       );
-      final actual = readme.substring(begin + needsBegin.length, end).trim();
+      final actual = readme.substring(start + begin.length, stop).trim();
       expect(
         actual,
-        renderCallTable(loadNeeds()).trim(),
-        reason: 'run dart run tool/needs.dart to regenerate the README table',
+        renderBlock(loadNeeds(), block).trim(),
+        reason: 'run `make needs-write`',
       );
-    },
-  );
+    });
+  }
 
   test('guard 7: a cost claim that states a number names its test', () {
     final hits = _costHits(loadNeeds());

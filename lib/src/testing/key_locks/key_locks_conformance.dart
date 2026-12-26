@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
@@ -18,10 +19,24 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// or a lock the process holds for all its isolates, which a second instance
 /// in the same isolate cannot tell apart from its own. A store shared only
 /// inside one isolate may return a second backend of that isolate.
-typedef KeyLocksStack = ({
-  StorageBackend backend,
-  Future<StorageBackend> Function() openSecond,
-});
+final class KeyLocksStack {
+  /// A stack for [KeyLocksConformance]: [backend] over an empty store, and
+  /// [openSecond], which opens a second instance of that same store.
+  ///
+  /// `openSecond` must return an instance that lives in another isolate or
+  /// process when the store is shared between them: that is the only case that
+  /// finds a lock which belongs to one isolate, such as a mutex in the backend,
+  /// or a lock the process holds for all its isolates, which a second instance
+  /// in the same isolate cannot tell apart from its own. A store shared only
+  /// inside one isolate may return a second backend of that isolate.
+  const KeyLocksStack({required this.backend, required this.openSecond});
+
+  /// The backend under test.
+  final StorageBackend backend;
+
+  /// Opens a second instance of the store [backend] is over.
+  final Future<StorageBackend> Function() openSecond;
+}
 
 /// The key locks a backend offers in `capabilities.keyLocks`, over a stack
 /// built by [create].
@@ -34,23 +49,28 @@ final class KeyLocksConformance {
   /// A suite over the stacks [create] makes.
   const KeyLocksConformance({
     required this.create,
-    this.checkBound = defaultCheckBound,
+    this.checkTimeout = const Duration(seconds: 30),
     this.timeFactor = 1,
   });
 
   /// A fresh stack for each check.
-  final FutureOr<KeyLocksStack> Function() create;
+  ///
+  /// Its argument is the name of the bucket the stack is built for: give it to
+  /// an encryption layer, which binds every object to it. A stack with no
+  /// encryption may ignore it.
+  final FutureOr<KeyLocksStack> Function(String bucket) create;
 
-  /// How long one check may run before it fails naming itself, at a desk.
-  final Duration checkBound;
+  /// How long one check may run before it fails, on the reference
+  /// machine: the one cellar's own tests are timed on.
+  final Duration checkTimeout;
 
-  /// Multiplies [checkBound], for a machine slower than a desk.
+  /// Multiplies [checkTimeout], for a machine slower than the reference machine.
   final double timeFactor;
 
   /// Every check, in order.
   List<ContractCheck> get checks => collectChecks(
     (suite) => keyLocksChecks(suite, create),
-    bound: checkBound * timeFactor,
+    bound: checkTimeout * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.
@@ -58,7 +78,10 @@ final class KeyLocksConformance {
 }
 
 /// Declares every check of the key locks on [s].
-void keyLocksChecks(Suite s, FutureOr<KeyLocksStack> Function() create) {
+void keyLocksChecks(
+  Suite s,
+  FutureOr<KeyLocksStack> Function(String bucket) create,
+) {
   final expect = s.expect;
   StorageBackend? backend;
   StorageBackend? other;
@@ -69,7 +92,7 @@ void keyLocksChecks(Suite s, FutureOr<KeyLocksStack> Function() create) {
   });
 
   s.setUp(() async {
-    final stack = await create();
+    final stack = await create(conformanceBucket);
     backend = stack.backend;
     other = await stack.openSecond();
     if (backend!.capabilities.keyLocks == null) {

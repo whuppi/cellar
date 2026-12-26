@@ -2,7 +2,7 @@
 /// and what it leaves behind.
 library;
 
-import 'dart:io' show Directory, File, FileSystemException;
+import 'dart:io' show Directory, File;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
@@ -90,11 +90,7 @@ void registerFileSystemMoveTests() {
     });
     tearDown(() async {
       await backend.dispose();
-      try {
-        await root.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
+      await deleteTempDir(root);
     });
 
     /// Every file under the root, relative, sorted.
@@ -108,7 +104,7 @@ void registerFileSystemMoveTests() {
     test('renames the body and its metadata, and leaves no file of the '
         'source', () async {
       await backend.write('a/src', bytes('payload'), opts);
-      await backend.move('a/src', 'b/dst');
+      await backend.capabilities.mover!.move('a/src', 'b/dst');
       expect(await backend.read('b/dst'), bytes('payload'));
       final info = (await backend.head('b/dst'))!;
       expect(info.contentType, 'c/t');
@@ -124,7 +120,7 @@ void registerFileSystemMoveTests() {
         const Duration(milliseconds: 25),
         so: 'the move sees a later modification time',
       );
-      await backend.move('src', 'dst');
+      await backend.capabilities.mover!.move('src', 'dst');
       expect((await backend.head('dst'))!.lastModified, written);
     });
 
@@ -135,7 +131,7 @@ void registerFileSystemMoveTests() {
         bytes('older bytes'),
         const WriteOptions(contentType: 'old/t', metadata: {'o': '2'}),
       );
-      await backend.move('src', 'dst');
+      await backend.capabilities.mover!.move('src', 'dst');
       expect(await backend.read('dst'), bytes('new'));
       final info = (await backend.head('dst'))!;
       expect(info.contentType, 'c/t');
@@ -148,7 +144,7 @@ void registerFileSystemMoveTests() {
       () async {
         await backend.write('src', bytes('new'));
         await backend.write('dst', bytes('old'), opts);
-        await backend.move('src', 'dst');
+        await backend.capabilities.mover!.move('src', 'dst');
         final info = (await backend.head('dst'))!;
         expect(info.contentType, isNull);
         expect(info.metadata, isEmpty);
@@ -164,11 +160,11 @@ void registerFileSystemMoveTests() {
       await backend.write('x', bytes('x'));
       await backend.write('dir/z', bytes('z'));
       await expectLater(
-        backend.move('src', 'x/y'),
+        backend.capabilities.mover!.move('src', 'x/y'),
         throwsA(isA<KeyConflictError>()),
       );
       await expectLater(
-        backend.move('src', 'dir'),
+        backend.capabilities.mover!.move('src', 'dir'),
         throwsA(isA<KeyConflictError>()),
       );
       expect(await backend.read('src'), bytes('payload'));
@@ -189,7 +185,7 @@ void registerFileSystemMoveTests() {
 
     test('a missing source throws ObjectNotFoundError and writes nothing', () {
       return expectLater(
-        backend.move('nope', 'dst'),
+        backend.capabilities.mover!.move('nope', 'dst'),
         throwsA(isA<ObjectNotFoundError>()),
       ).then((_) => expect(files(), isEmpty));
     });
@@ -221,7 +217,7 @@ void registerFileSystemMoveTests() {
         }
       };
 
-      await backend.move('src', 'dst');
+      await backend.capabilities.mover!.move('src', 'dst');
 
       expect(await backend.read('src'), bytes('another writer'));
       final kept = (await backend.head('src'))!;
@@ -256,8 +252,10 @@ void registerFileSystemMoveTests() {
       // The reads: the source's facts and its sidecar, the destination's
       // sidecar and facts, the source name after the rename (one read more
       // than a move that did not look), and the metadata file to delete. The
-      // second read of a file is the bucket's clock, and the look at a folder
-      // is the bucket's, before its lock files are taken. The source's
+      // clock file is read twice: once for the commit's permission (its epoch,
+      // under the stripes) and once for its tick (the counter), the table's two
+      // for a move. The look at a folder is the bucket's, before its lock files
+      // are taken. The source's
       // metadata file is looked at by its facts, which give its time to the
       // etag, not by whether it exists. The source's sidecar is read in one
       // prefix read (`readFilePrefix`), with no stat of it (its rev describes
@@ -265,7 +263,7 @@ void registerFileSystemMoveTests() {
       expect(disk.calls, {
         'statFile': 2,
         'fileExists': 3,
-        'readFile': 1,
+        'readFile': 2,
         'readFilePrefix': 1,
         'folderExists': 1,
       });
@@ -297,14 +295,15 @@ void registerFileSystemMoveTests() {
       await scope.move('src', 'dst');
 
       // Derived from the calls the move makes. The reads: the bucket's clock
-      // (1), and the source's sidecar, which the move reads for the entry it
+      // twice (the commit's permission and its tick: the table's two for a
+      // move), and the source's sidecar, which the move reads for the entry it
       // carries (1, new: the source has a sidecar now). The look at a folder:
       // the bucket's, before its lock files are taken (1). The source's folder
       // is in the chain of the new key, so it is not looked at.
       expect(disk.calls, {
         'statFile': 2,
         'fileExists': 3,
-        'readFile': 1,
+        'readFile': 2,
         'readFilePrefix': 1,
         'folderExists': 1,
       });

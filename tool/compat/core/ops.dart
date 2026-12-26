@@ -315,6 +315,20 @@ const List<int> chunk64Sizes = [
   300,
 ];
 
+/// The chunk size the encrypted stores of an api 2 tag are sealed in.
+const int apiTwoChunkSize = 4096;
+
+/// The edge sizes for the encrypted store of an api 2 tag, whose ciphertext does
+/// not compress: [edgeSizes] at a quarter, in the same order, so a seed draws the
+/// same ops. Each stays on the edge of [apiTwoChunkSize]: one byte either side of
+/// exactly 8 chunks, the 8-chunk body itself, and one byte over 12 chunks.
+const List<int> sealedEdgeSizes = [
+  8 * apiTwoChunkSize - 1,
+  8 * apiTwoChunkSize,
+  8 * apiTwoChunkSize + 1,
+  12 * apiTwoChunkSize + 1,
+];
+
 /// The second mix: its own keys and sizes, and a heavy writeStream weight so
 /// the encrypted streamed writes come up in its seeds.
 const OpMix edgeOpMix = OpMix(
@@ -330,6 +344,41 @@ const OpMix edgeOpMix = OpMix(
   keys: edgeKeyPool,
   sizes: edgeSizes,
   streamChunks: [7, 64, 65536],
+);
+
+/// [edgeOpMix] with [sealedEdgeSizes]. The long piece of a stream is a quarter too,
+/// so a body still comes in as many pieces, each of several chunks.
+const OpMix sealedEdgeOpMix = OpMix(
+  write: 20,
+  writeStream: 25,
+  read: 15,
+  head: 5,
+  delete: 5,
+  copy: 6,
+  move: 5,
+  replaceMetadata: 4,
+  listKeys: 4,
+  keys: edgeKeyPool,
+  sizes: sealedEdgeSizes,
+  streamChunks: [7, 64, 4 * apiTwoChunkSize],
+);
+
+/// The mix of the one-chunk seed of the encrypted stacks of api 2: an empty body,
+/// one chunk of [apiTwoChunkSize], and one byte either side of it, each whole and
+/// streamed.
+const OpMix oneChunkOpMix = OpMix(
+  write: 20,
+  writeStream: 25,
+  read: 15,
+  head: 5,
+  delete: 5,
+  copy: 6,
+  move: 5,
+  replaceMetadata: 4,
+  listKeys: 4,
+  keys: edgeKeyPool,
+  sizes: [0, apiTwoChunkSize - 1, apiTwoChunkSize, apiTwoChunkSize + 1],
+  streamChunks: [7, 64, apiTwoChunkSize],
 );
 
 /// The mix of the `chunkedEncrypted` seeds: the 64-byte sizes and edge keys, with

@@ -7,23 +7,28 @@ import 'package:cellar/src/testing/conditions/failed_condition_law.dart';
 import 'package:cellar/src/testing/conditions/if_absent_law.dart';
 import 'package:cellar/src/testing/conditions/if_match_law.dart';
 import 'package:cellar/src/testing/conditions/refused_conditions_law.dart';
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/report.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 
 /// A stack built for [ConditionsConformance], with what the suite cannot
 /// reach through the contract.
-typedef ConditionsStack = ({
-  StorageBackend stack,
+final class ConditionsStack {
+  /// A stack for [ConditionsConformance]: [backend] is the backend under test.
+  const ConditionsStack({required this.backend, this.files, this.dispose});
+
+  /// The backend under test.
+  final StorageBackend backend;
 
   /// Every file the stack keeps in its store, or null when it has no files to
   /// look at. A failed condition must leave the same files as before it.
-  Future<List<String>> Function()? files,
+  final Future<List<String>> Function()? files;
 
   /// Disposes what the stack constructed, or null when disposing the stack is
   /// enough.
-  Future<void> Function()? dispose,
-});
+  final Future<void> Function()? dispose;
+}
 
 /// Conditional changes (`ifAbsent`, `ifMatch`) and the etags they rest on,
 /// over a stack built by [create].
@@ -37,18 +42,23 @@ final class ConditionsConformance {
   /// A suite over the stacks [create] makes.
   const ConditionsConformance({
     required this.create,
-    this.checkBound = defaultCheckBound,
+    this.checkTimeout = const Duration(seconds: 30),
     this.timeFactor = 1,
   });
 
-  /// How long one check may run before it fails naming itself, at a desk.
-  final Duration checkBound;
+  /// How long one check may run before it fails, on the reference
+  /// machine: the one cellar's own tests are timed on.
+  final Duration checkTimeout;
 
-  /// Multiplies [checkBound], for a machine slower than a desk.
+  /// Multiplies [checkTimeout], for a machine slower than the reference machine.
   final double timeFactor;
 
   /// A fresh, empty stack for each check.
-  final FutureOr<ConditionsStack> Function() create;
+  ///
+  /// Its argument is the name of the bucket the stack is built for: give it to
+  /// an encryption layer, which binds every object to it. A stack with no
+  /// encryption may ignore it.
+  final FutureOr<ConditionsStack> Function(String bucket) create;
 
   /// Every check, in order.
   ///
@@ -58,7 +68,7 @@ final class ConditionsConformance {
   /// `create` gave it.
   List<ContractCheck> get checks => collectChecks(
     (suite) => conditionsChecks(suite, create),
-    bound: checkBound * timeFactor,
+    bound: checkTimeout * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.
@@ -72,13 +82,16 @@ const String supportedTag = 'supported';
 const String refusedTag = 'refused';
 
 /// Declares every check of the conditions on [s].
-void conditionsChecks(Suite s, FutureOr<ConditionsStack> Function() create) {
+void conditionsChecks(
+  Suite s,
+  FutureOr<ConditionsStack> Function(String bucket) create,
+) {
   late ConditionsStack built;
   late StorageBackend stack;
 
   s.setUp(() async {
-    built = await create();
-    stack = built.stack;
+    built = await create(conformanceBucket);
+    stack = built.backend;
   });
 
   s.tearDown(() => (built.dispose ?? stack.dispose)());

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
@@ -22,23 +23,28 @@ final class IdentityConformance {
   /// A suite over the backends [create] makes.
   const IdentityConformance({
     required this.create,
-    this.checkBound = defaultCheckBound,
+    this.checkTimeout = const Duration(seconds: 30),
     this.timeFactor = 1,
   });
 
-  /// How long one check may run before it fails naming itself, at a desk.
-  final Duration checkBound;
+  /// How long one check may run before it fails, on the reference
+  /// machine: the one cellar's own tests are timed on.
+  final Duration checkTimeout;
 
-  /// Multiplies [checkBound], for a machine slower than a desk.
+  /// Multiplies [checkTimeout], for a machine slower than the reference machine.
   final double timeFactor;
 
   /// A fresh, empty backend for each check.
-  final FutureOr<StorageBackend> Function() create;
+  ///
+  /// Its argument is the name of the bucket the backend is built for: give it to
+  /// an encryption layer, which binds every object to it. A stack with no
+  /// encryption may ignore it.
+  final FutureOr<StorageBackend> Function(String bucket) create;
 
   /// Every check, in order.
   List<ContractCheck> get checks => collectChecks(
     (suite) => identityChecks(suite, create),
-    bound: checkBound * timeFactor,
+    bound: checkTimeout * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.
@@ -46,17 +52,23 @@ final class IdentityConformance {
 }
 
 /// Declares every check of the identity contract on [s].
-void identityChecks(Suite s, FutureOr<StorageBackend> Function() create) {
+void identityChecks(
+  Suite s,
+  FutureOr<StorageBackend> Function(String bucket) create,
+) {
   late StorageBackend stack;
 
   s.setUp(() async {
-    stack = await create();
+    stack = await create(conformanceBucket);
   });
 
   s.tearDown(() => stack.dispose());
 
   s.check('no etag repeats for two states of a key over a generated run of '
       'writes, metadata changes, moves and deletes', () async {
+    if (!stack.capabilities.conditions) {
+      s.notApplicable('this backend checks no conditions');
+    }
     final random = Random(73);
     final keys = ['k0', 'k1', 'k2', 'k3'];
     final stateOfEtag = <String, String>{};
@@ -79,8 +91,9 @@ void identityChecks(Suite s, FutureOr<StorageBackend> Function() create) {
             );
           }
         case 2:
-          if (held != null && stack is ObjectMover && key != other) {
-            await (stack as ObjectMover).move(key, other);
+          final mover = stack.capabilities.mover;
+          if (held != null && mover != null && key != other) {
+            await mover.move(key, other);
           }
         case 3:
           if (held != null) await stack.delete(key);
@@ -105,14 +118,16 @@ void identityChecks(Suite s, FutureOr<StorageBackend> Function() create) {
   s.check(
     'a move gives the destination an etag no state of its key had',
     () async {
-      if (stack is! ObjectMover) {
-        s.notApplicable('this backend moves no object');
+      final mover = stack.capabilities.mover;
+      if (mover == null) s.notApplicable('this backend moves no object');
+      if (!stack.capabilities.conditions) {
+        s.notApplicable('this backend checks no conditions');
       }
       await stack.write('a', _bytes('moved'), const WriteOptions());
       final before = (await stack.head('a'))!.etag!;
       await stack.write('b', _bytes('older'));
       final earlier = (await stack.head('b'))!.etag!;
-      await (stack as ObjectMover).move('a', 'b');
+      await mover.move('a', 'b');
       final landed = (await stack.head('b'))!.etag!;
       expect(landed, isNot(before));
       expect(landed, isNot(earlier));

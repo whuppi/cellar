@@ -27,8 +27,10 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/file_of.dart';
+import '../../harness/handle_path.dart';
 import '../../harness/host_win32_calls.dart';
 import '../../harness/system_path.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -37,100 +39,6 @@ import '../../harness/timeouts.dart';
 
 Future<Directory> _makeTempDir(String prefix) =>
     Directory.systemTemp.createTemp('cellar_matrix_$prefix');
-
-/// Minimal fake encryptor with identifiable "ENC{...}" wrapping — sufficient
-/// to prove the encrypted path decrypts vs. not. Does NOT implement real
-/// cryptography; tests are about the materialize plumbing, not crypto
-/// correctness (that's covered by the real EncryptedBackend tests).
-class _FakeObjectEncryptor implements ObjectEncryptor {
-  static final _magic = Uint8List.fromList('ENC{'.codeUnits);
-  static final _close = Uint8List.fromList('}'.codeUnits);
-
-  @override
-  int get headerSize => _magic.length;
-
-  // The closing byte plays the part of the chunk's MAC, so the bytes alone
-  // say where the plaintext ends.
-  @override
-  int get chunkMacSize => _close.length;
-
-  @override
-  bool isEncrypted(Uint8List bytes) {
-    if (bytes.length < _magic.length) return false;
-    for (var i = 0; i < _magic.length; i++) {
-      if (bytes[i] != _magic[i]) return false;
-    }
-    return true;
-  }
-
-  @override
-  Future<Uint8List> encryptBytes(
-    Uint8List plain,
-    Object key, {
-    int chunkSize = 262144,
-  }) async {
-    return Uint8List.fromList([..._magic, ...plain, ..._close]);
-  }
-
-  @override
-  Future<Uint8List> decryptBytes(Uint8List bytes, Object key) async {
-    return Uint8List.fromList(
-      bytes.sublist(_magic.length, bytes.length - _close.length),
-    );
-  }
-
-  @override
-  Stream<List<int>> encryptStream(
-    Stream<List<int>> plain,
-    Object key, {
-    int chunkSize = 262144,
-  }) async* {
-    yield _magic;
-    await for (final chunk in plain) {
-      yield chunk;
-    }
-    yield _close;
-  }
-
-  @override
-  Stream<List<int>> decryptStream(
-    Stream<List<int>> ciphertext,
-    Object key,
-  ) async* {
-    // The encrypted adapter uses readRange + decryptChunk, not this
-    // method. Unused in tests; kept to satisfy the interface.
-    final builder = BytesBuilder();
-    await for (final chunk in ciphertext) {
-      builder.add(chunk);
-    }
-    yield (await decryptBytes(builder.takeBytes(), key)).toList();
-  }
-
-  @override
-  Future<Uint8List> decryptChunk(
-    Uint8List chunk,
-    Object key,
-    Uint8List nonce,
-    int index, {
-    required bool isFinalChunk,
-  }) async => Uint8List.sublistView(chunk, 0, chunk.length - _close.length);
-
-  @override
-  ({
-    int chunkSize,
-    int originalSize,
-    Uint8List nonce,
-    int headerSize,
-    int chunkCount,
-  })
-  parseHeader(Uint8List headerBytes) => (
-    originalSize: 0,
-    chunkSize: 1 << 20,
-    chunkCount: 0,
-    nonce: Uint8List(0),
-    headerSize: _magic.length,
-  );
-}
 
 /// The port of this system with its hard links refused, so a handle is the
 /// store's own file, not a link to it.
@@ -150,13 +58,6 @@ final class _WindowsNoLinksOs extends WindowsFileSystemOs
 
 FileSystemOs _noLinksOs() =>
     Platform.isWindows ? _WindowsNoLinksOs() : _PosixNoLinksOs();
-
-class _FixedKeyResolver implements EncryptionKeyResolver {
-  @override
-  Future<Object?> resolveKey(String key) async => 'test-key';
-  @override
-  void clearCache() {}
-}
 
 // ══════════════════════════════════════════════════════════════════════════
 // Tests
@@ -187,7 +88,10 @@ void registerMaterializeBehaviorTests() {
       test(
         'privateCopy=false returns a hard link of the file (no copy)',
         () async {
-          final handle = await adapter.materialize('hello', privateCopy: false);
+          final handle = await adapter.capabilities.materializer!.materialize(
+            'hello',
+            privateCopy: false,
+          );
           expect(
             handle.path,
             startsWith(systemPath('${baseDir.path}/.cellar/handles/')),
@@ -209,7 +113,10 @@ void registerMaterializeBehaviorTests() {
       test(
         'privateCopy=true returns a temp copy, release deletes it',
         () async {
-          final handle = await adapter.materialize('hello', privateCopy: true);
+          final handle = await adapter.capabilities.materializer!.materialize(
+            'hello',
+            privateCopy: true,
+          );
           expect(handle.path, isNot(systemPath('${baseDir.path}/hello')));
           expect(handle.uri, Uri.file(handle.path));
           expect(handle.isSnapshot, isTrue);
@@ -233,7 +140,9 @@ void registerMaterializeBehaviorTests() {
         final spaced = FileSystemBackend(root.path);
         addTearDown(spaced.dispose);
         await spaced.write('hello', Uint8List.fromList('world'.codeUnits));
-        final handle = await spaced.materialize('hello');
+        final handle = await spaced.capabilities.materializer!.materialize(
+          'hello',
+        );
         addTearDown(handle.dispose);
         expect(await File(handle.path).readAsBytes(), 'world'.codeUnits);
         expect(handle.uri.toFilePath(), handle.path);
@@ -250,7 +159,10 @@ void registerMaterializeBehaviorTests() {
       }, timeout: t(10));
 
       test('a second release does nothing more', () async {
-        final handle = await adapter.materialize('hello', privateCopy: true);
+        final handle = await adapter.capabilities.materializer!.materialize(
+          'hello',
+          privateCopy: true,
+        );
         final first = handle.dispose();
         expect(handle.dispose(), same(first));
         await first;
@@ -260,7 +172,7 @@ void registerMaterializeBehaviorTests() {
     });
 
     // ────────────────────────────────────────────────────────────────────
-    // Two instances over one store (plan A8, group 3)
+    // Two instances over one store
     // ────────────────────────────────────────────────────────────────────
     group('two instances over one store', () {
       test('never give a decrypt temp the name of an entry another left', () async {
@@ -271,13 +183,11 @@ void registerMaterializeBehaviorTests() {
           dir.path,
           os: _noLinksOs(),
         );
-        final first = EncryptedBackend(
-          inner: firstInner,
-          encryptor: _FakeObjectEncryptor(),
-          keyResolver: _FixedKeyResolver(),
-        );
+        final first = encryptedOver(firstInner);
         await first.write('k', Uint8List.fromList('one'.codeUnits));
-        final crashed = (await first.materialize('k')) as MaterializedFile;
+        final crashed = (await first.capabilities.materializer!.materialize(
+          'k',
+        )) as MaterializedFile;
         // The key changes after the crash, so the second instance writes other
         // bytes over the same name, if it takes it.
         await first.write('k', Uint8List.fromList('two'.codeUnits));
@@ -286,16 +196,14 @@ void registerMaterializeBehaviorTests() {
           dir.path,
           os: _noLinksOs(),
         );
-        final second = EncryptedBackend(
-          inner: secondInner,
-          encryptor: _FakeObjectEncryptor(),
-          keyResolver: _FixedKeyResolver(),
-        );
+        final second = encryptedOver(secondInner);
         MaterializedFile? next;
         try {
           // Without links the handle is the entry itself, so its path is the
           // name the instance chose for it.
-          next = (await second.materialize('k')) as MaterializedFile;
+          next = (await second.capabilities.materializer!.materialize(
+            'k',
+          )) as MaterializedFile;
           expect(
             next.path,
             isNot(crashed.path),
@@ -316,7 +224,7 @@ void registerMaterializeBehaviorTests() {
     // ────────────────────────────────────────────────────────────────────
     // Encrypted (wraps local)
     // ────────────────────────────────────────────────────────────────────
-    group('Encrypted + fake encryptor', () {
+    group('Encrypted', () {
       late Directory dataDir;
       late Directory cacheDir;
       late FileSystemBackend innerAdapter;
@@ -330,20 +238,14 @@ void registerMaterializeBehaviorTests() {
         innerAdapter = FileSystemBackend(dataDir.path);
         cacheAdapter = FileSystemBackend(cacheDir.path);
 
-        encryptedWithCache = EncryptedBackend(
-          inner: innerAdapter,
-          encryptor: _FakeObjectEncryptor(),
-          keyResolver: _FixedKeyResolver(),
-          plaintextMaterializer: cacheAdapter,
+        encryptedWithCache = encryptedOver(
+          innerAdapter,
+          plaintextStore: cacheAdapter,
         );
-        encryptedNoCache = EncryptedBackend(
-          inner: innerAdapter,
-          encryptor: _FakeObjectEncryptor(),
-          keyResolver: _FixedKeyResolver(),
-        );
+        encryptedNoCache = encryptedOver(innerAdapter);
 
-        // Write encrypted content via the encrypted decorator (the bytes
-        // on disk are ciphertext: "ENC{plaintext}").
+        // Write encrypted content via the encrypted decorator: the bytes on
+        // disk are ciphertext.
         await encryptedWithCache.write(
           'secret',
           Uint8List.fromList('plaintext'.codeUnits),
@@ -369,7 +271,10 @@ void registerMaterializeBehaviorTests() {
         'at the last release',
         () async {
           final h1 = fileOf(
-            await encryptedWithCache.materialize('secret', decrypt: true),
+            await encryptedWithCache.capabilities.materializer!.materialize(
+              'secret',
+              decrypt: true,
+            ),
           );
           final bytes1 = await File(h1.path).readAsBytes();
           expect(bytes1, Uint8List.fromList('plaintext'.codeUnits));
@@ -384,7 +289,10 @@ void registerMaterializeBehaviorTests() {
 
           // The next call decrypts again.
           final h2 = fileOf(
-            await encryptedWithCache.materialize('secret', decrypt: true),
+            await encryptedWithCache.capabilities.materializer!.materialize(
+              'secret',
+              decrypt: true,
+            ),
           );
           expect(await File(h2.path).readAsBytes(), bytes1);
           expect(await cacheAdapter.list(''), isEmpty);
@@ -396,7 +304,7 @@ void registerMaterializeBehaviorTests() {
       test('decrypt=true + privateCopy=true writes fresh plaintext; release '
           'deletes it', () async {
         final h = fileOf(
-          await encryptedWithCache.materialize(
+          await encryptedWithCache.capabilities.materializer!.materialize(
             'secret',
             decrypt: true,
             privateCopy: true,
@@ -415,11 +323,15 @@ void registerMaterializeBehaviorTests() {
         'decrypt=false returns the raw ciphertext path (no decryption)',
         () async {
           final h = fileOf(
-            await encryptedWithCache.materialize('secret', decrypt: false),
+            await encryptedWithCache.capabilities.materializer!.materialize(
+              'secret',
+              decrypt: false,
+            ),
           );
           final raw = await File(h.path).readAsBytes();
-          // Must START with the magic sentinel; decryption has NOT happened.
-          expect(raw.sublist(0, 4), Uint8List.fromList('ENC{'.codeUnits));
+          // The bytes the store holds; decryption has NOT happened.
+          expect(raw, await innerAdapter.read('secret'));
+          expect(raw, isNot(Uint8List.fromList('plaintext'.codeUnits)));
           await h.dispose();
         },
       );
@@ -428,7 +340,7 @@ void registerMaterializeBehaviorTests() {
         'the one-shot plaintext entry is gone while its handle is held',
         () async {
           final h = fileOf(
-            await encryptedNoCache.materialize(
+            await encryptedNoCache.capabilities.materializer!.materialize(
               'secret',
               decrypt: true,
               privateCopy: true,
@@ -459,7 +371,10 @@ void registerMaterializeBehaviorTests() {
         'no cache wired: decrypt=true works, fresh plaintext each call',
         () async {
           final h = fileOf(
-            await encryptedNoCache.materialize('secret', decrypt: true),
+            await encryptedNoCache.capabilities.materializer!.materialize(
+              'secret',
+              decrypt: true,
+            ),
           );
           expect(
             await File(h.path).readAsBytes(),
@@ -482,12 +397,8 @@ void registerMaterializeBehaviorTests() {
       late FileSystemBackend innerAdapter;
       late FileSystemBackend cacheAdapter;
 
-      EncryptedBackend build({StorageBackend? cache}) => EncryptedBackend(
-        inner: innerAdapter,
-        encryptor: _FakeObjectEncryptor(),
-        keyResolver: _FixedKeyResolver(),
-        plaintextMaterializer: cache,
-      );
+      EncryptedBackend build({StorageBackend? cache}) =>
+          encryptedOver(innerAdapter, plaintextStore: cache);
 
       setUp(() async {
         dataDir = await _makeTempDir('dec_data');
@@ -510,7 +421,12 @@ void registerMaterializeBehaviorTests() {
           'primary store', () async {
         final enc = build(cache: cacheAdapter);
         await enc.write('k', Uint8List.fromList('data'.codeUnits));
-        final h = fileOf(await enc.materialize('k', privateCopy: true));
+        final h = fileOf(
+          await enc.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
+        );
         expect(h.path.startsWith(systemPath(cacheDir.path)), isTrue);
         expect(
           (await innerAdapter.list(''))
@@ -525,7 +441,10 @@ void registerMaterializeBehaviorTests() {
       test('cacheless temps are not listed while held', () async {
         final enc = build();
         await enc.write('k', Uint8List.fromList('data'.codeUnits));
-        final h = await enc.materialize('k', privateCopy: true);
+        final h = await enc.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
 
         // The handle is a snapshot, so the temp left the inner store at once…
         expect(

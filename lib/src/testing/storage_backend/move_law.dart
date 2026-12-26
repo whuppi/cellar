@@ -1,5 +1,7 @@
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show AgeKeepingMover;
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/src/testing/kit/real_time.dart';
@@ -90,17 +92,74 @@ void moveLaw(Suite s, StorageBackend Function() backend) {
       });
     });
 
+    // An unencrypted object keeps its time over every mover. An encrypted one
+    // keeps it where the encryption layer says that the store below can;
+    // elsewhere it is written again, and may take the time of the move.
     s.check('keeps the time the object was written', () async {
       await run((mover) async {
-        await backend().write('from', bytes('x'));
-        final written = (await backend().head('from'))!.lastModified;
-        // Long enough that a copy would be stamped later.
-        await clockMovesOn(
-          const Duration(milliseconds: 25),
-          so: 'a copy stamped later would carry a later time',
+        final keepsSealed =
+            mover is! AgeKeepingMover || mover.keepsTimeOfSealed;
+        for (final (from, to, options) in [
+          ('from', 'to', const WriteOptions()),
+          if (backend().capabilities.encryption)
+            ('sealed', 'moved', const WriteOptions(encrypt: true)),
+        ]) {
+          await backend().write(from, bytes('x'), options);
+          final before = (await backend().head(from))!;
+          // Long enough that a copy would be stamped later.
+          await clockMovesOn(
+            const Duration(milliseconds: 25),
+            so: 'a copy stamped later would carry a later time',
+          );
+          await mover.move(from, to);
+          final after = (await backend().head(to))!.lastModified;
+          if (before.encrypted && !keepsSealed) {
+            expect(after.isBefore(before.lastModified), isFalse);
+          } else {
+            expect(after, before.lastModified);
+          }
+        }
+      });
+    });
+
+    s.check('onto its own key leaves the object as it is', () async {
+      await run((mover) async {
+        final data = sized(150 * 1024);
+        await backend().write(
+          'same',
+          data,
+          WriteOptions(
+            contentType: 'c/t',
+            metadata: const {'m': '1'},
+            agedFrom: backend().capabilities.ageStamps == null
+                ? null
+                : DateTime.utc(2025),
+          ),
         );
-        await mover.move('from', 'to');
-        expect((await backend().head('to'))!.lastModified, written);
+        final before = (await backend().head('same'))!;
+        await mover.move('same', 'same');
+        expect(await backend().exists('same'), isTrue);
+        expect(await backend().read('same'), equals(data));
+        final after = (await backend().head('same'))!;
+        expect(after.contentType, 'c/t');
+        expect(after.metadata, {'m': '1'});
+        expect(after.size, data.length);
+        expect(after.etag, before.etag);
+        expect(after.agedFrom, before.agedFrom);
+        expect(after.lastModified, before.lastModified);
+      });
+    });
+
+    s.check('a missing key onto itself throws ObjectNotFoundError naming it, '
+        'and stores nothing', () async {
+      await run((mover) async {
+        await expectLater(
+          mover.move('nope', 'nope'),
+          throwsA(
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope'),
+          ),
+        );
+        expect(await backend().exists('nope'), isFalse);
       });
     });
 

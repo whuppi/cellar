@@ -6,15 +6,31 @@ import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_door.dart';
+import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart'
+    show MayChange;
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/foundation/caller_stream.dart';
 import 'package:web/web.dart' as web;
 
-/// Runs [body] in one read-write transaction and completes when it has
-/// committed.
+/// Deletes the database [name]. Only a [MayChange] of the store makes one.
+web.IDBOpenDBRequest deleteDatabaseOf(MayChange leave, String name) =>
+    indexedDb.deleteDatabase(name);
+
+/// Opens the database [name] at [version]. A [MayChange] is the rule of its
+/// store; null is for the connection alone, after it has read the mark and
+/// found nothing that forbids the upgrade.
+web.IDBOpenDBRequest openAtVersion(
+  MayChange? leave,
+  String name,
+  int version,
+) => indexedDb.open(name, version);
+
+/// Runs [body] in one read-write transaction of [leave]'s database and completes
+/// when it has committed.
 Future<T> commit<T>(
-  web.IDBDatabase db,
+  MayChange leave,
   List<String> stores,
   String key,
   T Function(WriteTx tx) body, {
@@ -25,7 +41,7 @@ Future<T> commit<T>(
   final web.IDBTransaction tx;
   try {
     tx = transactionOn(
-      db,
+      leave.db,
       [for (final store in stores) store.toJS].toJS,
       'readwrite',
       web.IDBTransactionOptions(durability: durability.name),
@@ -194,6 +210,23 @@ class WriteTx implements OldTx {
     _tx.objectStore(indexedDbPartsStore).delete(range);
   }
 
+  /// Deletes the rows of the parts store from [first] to [last], both keys as
+  /// this transaction read them. The names of the two are checked; the caller
+  /// has seen every row between them.
+  void deletePartRun(JSArray<JSAny?> first, JSArray<JSAny?> last) {
+    for (final end in [first, last]) {
+      checkIndexedDbWrite(
+        _database,
+        indexedDbPartsStore,
+        end.dartify(),
+        call: 'deletePartRun',
+      );
+    }
+    _tx
+        .objectStore(indexedDbPartsStore)
+        .delete(web.IDBKeyRange.bound(first, last));
+  }
+
   @override
   void read(web.IDBRequest request, void Function(JSAny? value) then) {
     request.onsuccess = (web.Event event) {
@@ -231,6 +264,10 @@ Future<JSAny?> readRequest(web.IDBRequest request, String key) {
   return completer.future;
 }
 
+/// The cause of a [ReadError] for a row that counts as present and whose read
+/// answered no value.
+const String noValueCause = 'the browser returned no value for a stored row';
+
 /// Runs [body], a read of [key], with an error of the browser typed as a
 /// [ReadError].
 Future<T> readTyped<T>(String key, Future<T> Function() body) async {
@@ -244,6 +281,22 @@ Future<T> readTyped<T>(String key, Future<T> Function() body) async {
     Error.throwWithStackTrace(error, stack);
   } catch (error, stack) {
     Error.throwWithStackTrace(mapReadFailure(key, error), stack);
+  }
+}
+
+/// Runs [body], a write for [key], with an error of the browser typed as a
+/// [StorageFullError] or a [WriteError]. An error of the caller's own stream
+/// passes as it is.
+Future<T> writeTyped<T>(String key, Future<T> Function() body) async {
+  try {
+    return await body();
+  } catch (error, stack) {
+    Error.throwWithStackTrace(
+      error is StorageError || error is StateError || isOfCaller(error)
+          ? error
+          : mapWriteFailure(key, error),
+      stack,
+    );
   }
 }
 
@@ -299,6 +352,27 @@ WriteError mapWriteFailure(String key, Object? failure) {
   return name == 'QuotaExceededError'
       ? StorageFullError(key, cause: cause)
       : WriteError(key, cause: cause);
+}
+
+/// Maps a failed open for a call on [key], reads and writes alike: a full store
+/// when the browser refused for lack of quota, else a [StoreOpenError] with the
+/// browser's own name and message. A failed read of the format mark is a failed
+/// open too. A refusal that is typed already passes as it is.
+StorageError mapOpenFailure(String key, Object? failure) {
+  if (failure is StorageError && failure is! ReadError) return failure;
+  final cause = failure is ReadError ? failure.cause : failure;
+  final mapped = mapWriteFailure(key, cause);
+  if (mapped is StorageFullError) return mapped;
+  final name = jsErrorName(cause);
+  final message = cause != null && cause.isA<JSObject>()
+      ? jsErrorMessage(cause)
+      : null;
+  return StoreOpenError(
+    key: key,
+    causeName: name,
+    causeMessage: name == null && message == null ? cause?.toString() : message,
+    cause: mapped.cause,
+  );
 }
 
 /// Maps a failed read to [key] as a [ReadError] carrying what failed.

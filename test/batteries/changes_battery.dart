@@ -10,6 +10,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
@@ -19,6 +20,7 @@ void runChangesBattery() {
   _scoping();
   _touches();
   _closing();
+  _failedCalls();
 }
 
 /// Test helper: construct + open an in-memory Cellar in one await.
@@ -70,6 +72,7 @@ class _Recorder {
       out.add(switch (e) {
         KeyChanged(:final bucket, :final key) => '$bucket $key',
         PrefixChanged(:final bucket, :final prefix) => '$bucket $prefix*',
+        _ => fail('an event of no known kind: $e'),
       });
     }
     return out;
@@ -132,6 +135,7 @@ void _emissions() {
         heard.add(switch (change) {
           KeyChanged(:final key) => 'key:$key',
           PrefixChanged(:final prefix) => 'prefix:$prefix',
+          _ => fail('an event of no known kind: $change'),
         });
       });
       await cellar.write('a', Uint8List.fromList([1]));
@@ -336,7 +340,7 @@ void _emissions() {
         lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
       );
       // The first run saves the stamp; the second run's open pass ages against
-      // it (P1), so its eviction is announced on the second cellar's stream.
+      // it, so its eviction is announced on the second cellar's stream.
       final first = open0();
       await first.open();
       await first.write('old', Uint8List.fromList([1]));
@@ -381,7 +385,7 @@ void _emissions() {
         keyPrefix: 'user/u1',
         lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
       );
-      // The first run saves the stamp; the second run ages against it (P1).
+      // The first run saves the stamp; the second run ages against it.
       final first = open0();
       await first.open();
       await first.write('notes/draft', Uint8List.fromList([1]));
@@ -489,4 +493,411 @@ void _closing() {
       await sub.cancel();
     });
   });
+}
+
+void _failedCalls() {
+  group('Cellar.changes after a call that fails', () {
+    test(
+      'a write that commits and then throws announces its key once',
+      () async {
+        final cellar = await _build(
+          backends: {'default': _LosesReplyOn(InMemoryBackend(), 'lost')},
+        );
+        final recorder = _Recorder(cellar);
+        await expectLater(
+          cellar.write('lost', Uint8List.fromList([1])),
+          throwsA(isA<WriteError>()),
+        );
+        expect(await recorder.drain(), ['default lost']);
+        await recorder.stop();
+        await cellar.dispose();
+      },
+    );
+
+    test('a write whose condition fails announces nothing', () async {
+      final cellar = await _build();
+      final recorder = _Recorder(cellar);
+      await expectLater(
+        cellar.write('k', Uint8List.fromList([1]), ifMatch: 'no-such-etag'),
+        throwsA(isA<PreconditionFailedError>()),
+      );
+      expect(await recorder.drain(), isEmpty);
+      await recorder.stop();
+      await cellar.dispose();
+    });
+
+    test(
+      'a movePrefix that fails at its third key announces each side once',
+      () async {
+        final cellar = await _build(
+          backends: {
+            'one': InMemoryBackend(),
+            'two': FaultyBackend(InMemoryBackend())..failWriteAt(3),
+          },
+          defaultBucket: 'one',
+        );
+        for (final key in ['p/a', 'p/b', 'p/c']) {
+          await cellar.write(key, Uint8List.fromList([1]));
+        }
+        final recorder = _Recorder(cellar);
+        await expectLater(
+          cellar.movePrefix('p/', 'q/', bucket: 'one', toBucket: 'two'),
+          throwsA(isA<WriteError>()),
+        );
+        expect(await recorder.drain(), ['one p/*', 'two q/*']);
+        await recorder.stop();
+        await cellar.dispose();
+      },
+    );
+
+    // Each bulk call changes `a`, then a refusal of its own kind ends it.
+    for (final (name, refusal, events, call) in [
+      (
+        'copyPrefix',
+        isA<KeyConflictError>(),
+        ['one q/*'],
+        (Cellar c) => c.copyPrefix('p/', 'q/'),
+      ),
+      (
+        'copyPrefix into another bucket',
+        isA<KeyConflictError>(),
+        ['two q/*'],
+        (Cellar c) => c.copyPrefix('p/', 'q/', toBucket: 'two'),
+      ),
+      (
+        'movePrefix',
+        isA<KeyConflictError>(),
+        ['one p/*', 'one q/*'],
+        (Cellar c) => c.movePrefix('p/', 'q/'),
+      ),
+      (
+        'movePrefix into another bucket',
+        isA<KeyConflictError>(),
+        ['one p/*', 'two q/*'],
+        (Cellar c) => c.movePrefix('p/', 'q/', toBucket: 'two'),
+      ),
+      (
+        'moveBucket',
+        isA<KeyConflictError>(),
+        ['one *', 'three *'],
+        (Cellar c) => c.moveBucket(fromBucket: 'one', toBucket: 'three'),
+      ),
+    ]) {
+      test('$name that is refused after its first object announces', () async {
+        final cellar = await _build(
+          backends: {
+            'one': InMemoryBackend(),
+            'two': InMemoryBackend(),
+            'three': InMemoryBackend(),
+          },
+          defaultBucket: 'one',
+        );
+        await cellar.write('p/a', Uint8List.fromList([1]));
+        await cellar.write('p/b', Uint8List.fromList([1]));
+        // `b` cannot land: its target is the folder of another object.
+        await cellar.write('q/b/x', Uint8List(0));
+        await cellar.write('q/b/x', Uint8List(0), bucket: 'two');
+        await cellar.write('p/b/x', Uint8List(0), bucket: 'three');
+        final recorder = _Recorder(cellar);
+        await expectLater(call(cellar), throwsA(refusal));
+        expect(await recorder.drain(), events);
+        await recorder.stop();
+        await cellar.dispose();
+      });
+    }
+
+    test(
+      'a copyPrefix refused at its first object announces nothing',
+      () async {
+        final cellar = await _build();
+        await cellar.write('p/b', Uint8List.fromList([1]));
+        await cellar.write('q/b/x', Uint8List(0));
+        final recorder = _Recorder(cellar);
+        await expectLater(
+          cellar.copyPrefix('p/', 'q/'),
+          throwsA(isA<KeyConflictError>()),
+        );
+        expect(await recorder.drain(), isEmpty);
+        await recorder.stop();
+        await cellar.dispose();
+      },
+    );
+
+    test('a moveBucket whose filter throws at its first key announces '
+        'nothing', () async {
+      final cellar = await _build(
+        backends: {'one': InMemoryBackend(), 'two': InMemoryBackend()},
+        defaultBucket: 'one',
+      );
+      await cellar.write('a', Uint8List.fromList([1]));
+      final recorder = _Recorder(cellar);
+      await expectLater(
+        cellar.moveBucket(
+          fromBucket: 'one',
+          toBucket: 'two',
+          filter: (_) => throw const FormatException('filter'),
+        ),
+        throwsFormatException,
+      );
+      expect(await recorder.drain(), isEmpty);
+      await recorder.stop();
+      await cellar.dispose();
+    });
+
+    for (final reports in [true, false]) {
+      final store = reports ? 'that reports its bytes' : 'that reports nothing';
+      test('a deletePrefix and a clearBucket refused part way announce, on a '
+          'store $store', () async {
+        final cellar = await _build(
+          backends: {
+            'default': _RefusesPrefix(
+              InMemoryBackend(),
+              reports: reports,
+              afterDelete: true,
+            ),
+          },
+        );
+        await cellar.write('p/a', Uint8List.fromList([1]));
+        final recorder = _Recorder(cellar);
+        await expectLater(
+          cellar.deletePrefix('p/'),
+          throwsA(isA<IncompatibleStoreError>()),
+        );
+        expect(await cellar.exists('p/a'), isFalse);
+        await expectLater(
+          cellar.clearBucket('default'),
+          throwsA(isA<IncompatibleStoreError>()),
+        );
+        expect(await recorder.drain(), ['default p/*', 'default *']);
+        await recorder.stop();
+        await cellar.dispose();
+      });
+    }
+
+    test('a deletePrefix and a clearBucket refused before any change announce '
+        'nothing', () async {
+      final cellar = await _build(
+        backends: {
+          'default': _RefusesPrefix(
+            InMemoryBackend(),
+            reports: true,
+            afterDelete: false,
+          ),
+        },
+      );
+      await cellar.write('p/a', Uint8List.fromList([1]));
+      final recorder = _Recorder(cellar);
+      await expectLater(
+        cellar.deletePrefix('p/'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+      await expectLater(
+        cellar.clearBucket('default'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+      expect(await recorder.drain(), isEmpty);
+      await recorder.stop();
+      await cellar.dispose();
+    });
+
+    test('a move whose copy landed and whose delete is refused announces both '
+        'keys', () async {
+      final cellar = await _build(
+        backends: {
+          'one': _RefusesDelete(InMemoryBackend()),
+          'two': InMemoryBackend(),
+        },
+        defaultBucket: 'one',
+      );
+      await cellar.write('a', Uint8List.fromList([1]));
+      final recorder = _Recorder(cellar);
+      for (final to in ['one', 'two']) {
+        await expectLater(
+          cellar.move('a', 'b', toBucket: to),
+          throwsA(isA<IncompatibleStoreError>()),
+        );
+        expect(await cellar.exists('b', bucket: to), isTrue);
+      }
+      expect(await recorder.drain(), ['one a', 'one b', 'one a', 'two b']);
+      await recorder.stop();
+      await cellar.dispose();
+    });
+
+    test('a copy that landed and whose age stamp is refused announces its '
+        'key', () async {
+      final cellar = await _build(
+        backends: {'default': _RefusesStamp(InMemoryBackend())},
+      );
+      await cellar.write('a', Uint8List.fromList([1]));
+      final recorder = _Recorder(cellar);
+      await expectLater(
+        cellar.copy('a', 'b'),
+        throwsA(isA<IncompatibleStoreError>()),
+      );
+      expect(await cellar.exists('b'), isTrue);
+      expect(await recorder.drain(), ['default b']);
+      await recorder.stop();
+      await cellar.dispose();
+    });
+
+    test(
+      'a single-key call refused before its change announces nothing',
+      () async {
+        final cellar = await _build(
+          backends: {'one': InMemoryBackend(), 'two': InMemoryBackend()},
+          defaultBucket: 'one',
+        );
+        for (final bucket in ['one', 'two']) {
+          await cellar.write('a', Uint8List.fromList([1]), bucket: bucket);
+          await cellar.write('c', Uint8List.fromList([1]), bucket: bucket);
+        }
+        final recorder = _Recorder(cellar);
+        Future<void> refused<T>(Future<void> Function() call) =>
+            expectLater(call(), throwsA(isA<T>()));
+        final none = Uint8List(0);
+        await refused<KeyConflictError>(() => cellar.write('a/x', none));
+        await refused<KeyConflictError>(
+          () => cellar.writeStream('a/x', Stream.value(none)),
+        );
+        await refused<PreconditionFailedError>(
+          () => cellar.delete('a', ifMatch: 'no'),
+        );
+        await refused<ObjectNotFoundError>(() => cellar.replaceMetadata('no'));
+        await refused<ObjectNotFoundError>(() => cellar.patchMetadata('no'));
+        for (final to in ['one', 'two']) {
+          await refused<ObjectNotFoundError>(
+            () => cellar.copy('no', 'b', toBucket: to),
+          );
+          await refused<ObjectNotFoundError>(
+            () => cellar.move('no', 'b', toBucket: to),
+          );
+          await refused<KeyConflictError>(
+            () => cellar.copy('a', 'c/x', toBucket: to),
+          );
+          await refused<KeyConflictError>(
+            () => cellar.move('a', 'c/x', toBucket: to),
+          );
+          await refused<PreconditionFailedError>(
+            () => cellar.copy('a', 'c', toBucket: to, ifAbsent: true),
+          );
+          await refused<PreconditionFailedError>(
+            () => cellar.move('a', 'c', toBucket: to, ifAbsent: true),
+          );
+        }
+        expect(await recorder.drain(), isEmpty);
+        await recorder.stop();
+        await cellar.dispose();
+      },
+    );
+  });
+}
+
+IncompatibleStoreError _refusal() =>
+    IncompatibleStoreError(found: 9, opensOldest: 1, opensNewest: 2);
+
+/// A store that a newer build takes during a prefix delete, or, without
+/// [afterDelete], just before one.
+final class _RefusesPrefix extends ForwardingBackend {
+  _RefusesPrefix(
+    super.inner, {
+    required this.reports,
+    required this.afterDelete,
+  });
+
+  final bool reports;
+  final bool afterDelete;
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: reports ? inner.capabilities.storedBytes : null,
+    conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    leftovers: null,
+    ageStamps: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
+
+  @override
+  Future<void> deletePrefix(String prefix) async {
+    if (afterDelete) await inner.deletePrefix(prefix);
+    throw _refusal();
+  }
+}
+
+/// A store with no mover that a newer build takes before a delete.
+final class _RefusesDelete extends ForwardingBackend {
+  _RefusesDelete(super.inner);
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async => throw _refusal();
+}
+
+/// A store that a newer build takes between a copy and its age stamp.
+final class _RefusesStamp extends ForwardingBackend implements AgeStamper {
+  _RefusesStamp(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    leftovers: null,
+    ageStamps: this,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) async => throw _refusal();
+}
+
+/// A store that keeps every write of [_key], then fails its reply to the
+/// caller, as a store whose connection drops after the commit does.
+final class _LosesReplyOn extends ForwardingBackend {
+  _LosesReplyOn(super.inner, this._key);
+
+  final String _key;
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await inner.write(key, bytes, options);
+    if (key == _key) throw WriteError(key);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await inner.writeStream(key, byteStream, options);
+    if (key == _key) throw WriteError(key);
+  }
 }

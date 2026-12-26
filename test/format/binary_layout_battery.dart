@@ -26,13 +26,27 @@ const BinaryLayout _past = BinaryLayout(
   fields: [BinaryField('v', offset: 0, width: 2)],
 );
 
+/// A layout with a constant field, for the constant cases: the clock file's
+/// layout has none, so these tests build their own.
+const BinaryLayout _constant = BinaryLayout(
+  'constant',
+  length: 2,
+  fields: [
+    BinaryField('tag', offset: 0, width: 1, constant: 7),
+    BinaryField('v', offset: 1, width: 1),
+  ],
+);
+
 void registerBinaryLayoutTests() {
   group('the byte layout codec', () {
     test('the clock file round-trips: its commit count and its zero field', () {
-      final bytes = encodeLayout(fileSystemClockLayout2_0, {'commits': 258});
+      final bytes = encodeLayout(fileSystemClockLayout2_0, {
+        'epoch': 0,
+        'commits': 258,
+      });
       expect(bytes, hasLength(16));
       expect(decodeLayout(fileSystemClockLayout2_0, bytes), {
-        'unused': 0,
+        'epoch': 0,
         'commits': 258,
       });
       expect(layoutProblems(fileSystemClockLayout2_0, bytes), isEmpty);
@@ -70,13 +84,12 @@ void registerBinaryLayoutTests() {
 
     test('a given constant field is refused', () {
       expect(
-        () =>
-            encodeLayout(fileSystemClockLayout2_0, {'unused': 0, 'commits': 1}),
+        () => encodeLayout(_constant, {'tag': 7, 'v': 1}),
         throwsA(
           isA<FormatSpecViolation>().having(
             (e) => e.problems.join(),
             'problems',
-            contains('constant field unused is given'),
+            contains('constant field tag is given'),
           ),
         ),
       );
@@ -110,9 +123,9 @@ void registerBinaryLayoutTests() {
     });
 
     test('a wrong constant on read is reported, not thrown', () {
-      final bytes = Uint8List(16)..[0] = 7;
-      expect(layoutProblems(fileSystemClockLayout2_0, bytes), [
-        'clock file: field unused reads 7, and the spec fixes 0',
+      final bytes = Uint8List(2)..[0] = 3;
+      expect(layoutProblems(_constant, bytes), [
+        'constant: field tag reads 3, and the spec fixes 7',
       ]);
     });
 
@@ -120,7 +133,10 @@ void registerBinaryLayoutTests() {
     // different number, so byte order is applied on both sides.
     test('byte order is applied: a big-endian count by hand reads back as '
         'another number', () {
-      final written = encodeLayout(fileSystemClockLayout2_0, {'commits': 258});
+      final written = encodeLayout(fileSystemClockLayout2_0, {
+        'epoch': 0,
+        'commits': 258,
+      });
       expect(decodeLayout(fileSystemClockLayout2_0, written)['commits'], 258);
       final bigEndian = Uint8List(16)
         ..[15] = 0x02

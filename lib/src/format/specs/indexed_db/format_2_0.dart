@@ -1,6 +1,6 @@
 /// IndexedDB's format 2.0: every object store row, database and OPFS folder
-/// name a web bucket creates, and every record it writes, at database version
-/// 2 and format major 2, minor 0.
+/// name a web bucket creates, and every record it writes, at schema version 2
+/// (which opens database version 2000) and format major 2, minor 0.
 ///
 /// A record lists only the fields this build writes. A key the encoder always
 /// writes is required; a key it writes only sometimes is optional, and its
@@ -17,6 +17,11 @@ library;
 import 'package:cellar/src/format/spec_types.dart';
 
 // One `objects` row.
+//
+// Read by this build, never written by it, and kept as an unknown field when the
+// row is changed in place:
+//   partSize  a whole number of 1 or more: the size of every part of this body
+//             but the last. Absent means the constant `partSize` below.
 const _objectsRow = RecordSpec(
   'objects row',
   fields: [
@@ -57,6 +62,15 @@ const _objectsRow = RecordSpec(
 );
 
 // The format mark row `reserved/format`.
+//
+// Read and obeyed by this build, never written by it, and kept as an unknown
+// field through every rewrite of the mark:
+//   writer  a whole number: the lowest minor of this owner that may change the
+//           store. Absent means 0.
+//   reader  a whole number: the lowest minor of this owner that may use the
+//           store. Absent means 0.
+// They are no fields of the spec below, since a build cannot carry a field that
+// its spec lists.
 const _formatMark = RecordSpec(
   'format mark row',
   fields: [
@@ -70,7 +84,7 @@ const _formatMark = RecordSpec(
 const _volumeRow = RecordSpec(
   'volume row',
   fields: [
-    FieldSpec('databaseName', types: {JsonType.string}),
+    FieldSpec('name', types: {JsonType.string}),
     FieldSpec(
       'form',
       types: {JsonType.string},
@@ -85,7 +99,7 @@ const _volumeRow = RecordSpec(
 const _tombstoneRow = RecordSpec(
   'tombstone row',
   fields: [
-    FieldSpec('databaseName', types: {JsonType.string}),
+    FieldSpec('name', types: {JsonType.string}),
     FieldSpec('kind', types: {JsonType.string}, pattern: r'^(copy|delete)$'),
     FieldSpec('putAt', types: {JsonType.integer}, volatile: true),
     FieldSpec(
@@ -109,6 +123,42 @@ const indexedDbVolumeRow2_0 = _volumeRow;
 
 /// A tombstone row `reserved/volumes/.tombstone/<name>`.
 const indexedDbTombstoneRow2_0 = _tombstoneRow;
+
+/// The Web Lock names of the browser store and the modes each is taken in.
+/// A database name or key inside a name is `Uri.encodeComponent` of it: that
+/// leaves `!` and the characters `'()*~` as they are and encodes a space as
+/// `%20`, which the browser's own `encodeURIComponent` does not.
+const indexedDbLocks2_0 = [
+  (
+    name: 'handle',
+    pattern: r"^cellar h (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ \S+$",
+    modes: ['exclusive'],
+  ),
+  (
+    name: 'generation',
+    pattern: r"^cellar-gen:(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+:\S+$",
+    modes: ['exclusive', 'shared'],
+  ),
+  (
+    name: 'copy',
+    pattern:
+        r"^cellar c (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ "
+        r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive'],
+  ),
+  (
+    name: 'held',
+    pattern: r"^cellar held (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive', 'shared'],
+  ),
+  (
+    name: 'key',
+    pattern:
+        r"^cellar k (?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+ [a-z]+ "
+        r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+$",
+    modes: ['exclusive', 'shared'],
+  ),
+];
 
 const _bucketDatabaseName = r'^databases/(?!.*__volume__[0-9a-f]{16}$)[^/]+$';
 const _volumeDatabaseName = r'^databases/[^/]+__volume__[0-9a-f]{16}$';
@@ -142,8 +192,8 @@ const indexedDbFormat2_0 = StoreSpec(
     // A body is cut into parts of exactly `partSize` bytes; the last one holds
     // the rest, and an empty body has no part. The value of a part is a Blob, or
     // for a last part of at most `inlinePartCeiling` bytes a Uint8Array of its
-    // bytes, and nothing else. A full part is always a Blob: a reader gets every
-    // part of an object at once, and a Blob is a handle where bytes are memory.
+    // bytes, and nothing else. A writer stores a full part as a Blob where the
+    // browser stores Blobs, else as bytes; a reader takes either at any size.
     // Which of the two a small last part is, is the writer's choice, and a build
     // may choose otherwise with no new minor.
     NameRule(
@@ -173,6 +223,13 @@ const indexedDbFormat2_0 = StoreSpec(
       pattern: r'^reserved/volumes/\.tombstone/.+$',
       nameClass: NameClass.owned,
       record: _tombstoneRow,
+    ),
+    // A kept generation: the parts of the generation named by the row are never
+    // swept. This build never writes the row.
+    NameRule(
+      'kept',
+      pattern: r'^reserved/kept/[0-9a-f]{16}$',
+      nameClass: NameClass.reserved,
     ),
     NameRule(
       'bucketDatabase',
@@ -207,8 +264,15 @@ const indexedDbFormat2_0 = StoreSpec(
       nameClass: NameClass.transient,
     ),
   ],
-  // The 1.0.0 layout, read and drained by the 1.0.0 reader and never written by
-  // this build: its `files` store rows, manifests and chunk rows.
+  // The 1.0.0 layout, read and drained by the 1.0.0 reader: its `files` store
+  // rows, manifests and chunk rows. This build writes no object there. Its one
+  // write is the removal record, over the manifest of an object that a change
+  // replaced or deleted: the manifest's row shape with an empty body, no content
+  // type, the old `writtenAt`, and exactly four metadata names: the old
+  // `generation` and `chunkCount` (at least 1), `totalSize` `0`, and
+  // `cellar.removed` `1`. It says that no object stands at the key and that the
+  // rows it names are still chunks. Those rows and then the record are deleted
+  // under the generation's exclusive lock, once no reader holds it.
   carries: [
     NameRule('filesStore', pattern: r'^files$', nameClass: NameClass.transient),
     NameRule(

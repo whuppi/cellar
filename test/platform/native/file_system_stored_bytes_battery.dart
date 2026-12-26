@@ -64,13 +64,7 @@ void registerFileSystemStoredBytesTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('stored_bytes_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     FileSystemBackend realFolder({bool checksum = false}) {
       final backend = FileSystemBackend(
@@ -135,7 +129,10 @@ void registerFileSystemStoredBytesTests() {
       backend.capabilities.storedBytes!.listen(got.add);
       disk.armed = true;
 
-      await expectLater(backend.move('a', 'b'), throwsA(anything));
+      await expectLater(
+        backend.capabilities.mover!.move('a', 'b'),
+        throwsA(anything),
+      );
 
       expect(got, [
         const StoredBytesChanging('b', before: 0),
@@ -274,7 +271,8 @@ void registerFileSystemStoredBytesTests() {
             );
             await backend.write('other/b', _bytes(55));
           },
-          act: (backend) => backend.move('dir/a', 'other/b'),
+          act: (backend) =>
+              backend.capabilities.mover!.move('dir/a', 'other/b'),
         );
       });
     });

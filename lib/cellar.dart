@@ -45,16 +45,13 @@
 ///     'image_cache': BucketConfig(
 ///       lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
 ///     ),
-///     'pending_uploads': BucketConfig(
+///     'previews': BucketConfig(
 ///       lifecycle: Lifecycle.scratch(),
 ///     ),
 ///   },
 ///   defaultBucket: 'main',
 ///   keyPrefix: 'user/ada',
-///   encryption: CellarEncryption(
-///     encryptor: myEncryptor,
-///     keyResolver: myKeyResolver,
-///   ),
+///   encryption: CellarEncryption.withKey(myCipher, wrappingKeyBytes),
 /// );
 /// await cellar.open();
 ///
@@ -68,22 +65,25 @@
 /// `PartStoreBackend`, `StorageScope`). Compose your own stack and pass
 /// it to `Cellar.withBackends`, including a folder of your own: a
 /// `FileSystemBackend` per bucket, an `EncryptedBackend` with a
-/// `plaintextMaterializer` where the bucket is encrypted.
+/// `plaintextStore` where the bucket is encrypted.
 library;
 
 // ── The class ──────────────────────────────────────────────────────
 export 'src/cellar/cellar.dart' show Cellar;
 export 'src/cellar/cellar_change.dart'
     show CellarChange, KeyChanged, PrefixChanged;
-export 'src/cellar/cellar_encryption.dart' show CellarEncryption;
+export 'src/decorators/encrypted/cellar_encryption.dart'
+    show CellarEncryption, EncryptorFormat;
 export 'src/cellar/lifecycle/lifecycle.dart'
     show EvictionOrder, EvictionReason, Lifecycle;
-export 'src/cellar/lifecycle/eviction_callback.dart' show EvictionErrorCallback;
+export 'src/cellar/lifecycle/eviction.dart' show Eviction;
+export 'src/cellar/lifecycle/lifecycle_failure.dart' show LifecycleFailure;
 export 'src/cellar/storage_roots.dart';
 export 'src/cellar/bucket_config.dart' show BucketConfig, defaultBucketName;
 
 // ── Result + handle types you'll touch in regular use ───────────────
 export 'src/contract/object_info.dart' show ObjectInfo;
+export 'src/contract/object_seal.dart' show ObjectSeal;
 export 'src/contract/capabilities/object_verifier.dart' show VerifyOutcome;
 export 'src/contract/list_page.dart' show ListPage, ObjectEntry;
 export 'src/contract/materialized_object.dart'
@@ -100,13 +100,20 @@ export 'src/contract/durability.dart' show Durability;
 export 'src/contract/capabilities/storage_persistence.dart'
     show StoragePersistence;
 export 'src/contract/store_access.dart' show StoreAccess;
+export 'src/contract/storage_notice.dart' show StorageNotice;
 
 // ── Bring-your-own interfaces (encryption is optional) ──────────────
-export 'src/decorators/encrypted/object_encryptor.dart' show ObjectEncryptor;
+export 'src/decorators/encrypted/object_encryptor.dart'
+    show EncryptionHeader, ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
+export 'src/encryption/seal_cipher.dart'
+    show SealCipher, SealAuthenticationError, CipherKey;
+export 'src/encryption/encryption_mode.dart' show EncryptionMode;
+export 'src/encryption/wrapping_keys.dart'
+    show ObjectPlace, WrappingKey, WrappingKeys;
 
-// ── Errors — typed, sealed; pattern-match in catch blocks ───────────
+// ── Errors — typed, abstract; a switch over StorageError needs a default ──
 export 'src/contract/errors.dart';
 
 // ── Helpers apps may want ───────────────────────────────────────────

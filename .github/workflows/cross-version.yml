@@ -1,0 +1,65 @@
+# Cross-version — the real release tag's code runs against this tree, and the
+# committed compat fixtures are verified, on each desktop system. It runs on the
+# weekly schedule, by hand, and on a push that reaches the release workflow's
+# own triggers (the same branches and changelog paths as release.yml), so it
+# judges the commit the release tags.
+#
+# It is not a row of checks.yml on purpose: the support tool has no class that
+# runs only on the weekly schedule, so a generated row would run on every pull
+# request. It is not in the gate, so it blocks no release and no pull request;
+# its red runs are watched by unattended-failures.yml, which names it.
+name: Cross-version
+
+on:
+  push:
+    branches: [dev, prod]
+    paths:
+      - 'CHANGELOG.md'
+      - 'CHANGELOG.pre.md'
+  schedule:
+    - cron: '0 3 * * 1'  # weekly, on Monday at 03:00 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+# A run finishes: a second push does not cancel the one judging the first commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cross-version:
+    name: "cross-version: ${{ matrix.system }}"
+    permissions:
+      contents: read  # reads the checkout the rows run in
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: ubuntu-x64, runner: ubuntu-24.04 }
+          - { system: macos-arm64, runner: macos-15 }
+          - { system: windows-x64, runner: windows-2025-vs2026 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      # The steps of every generated rows job, as row-steps.yml writes them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # full history and tags: the release tag is read
+      - name: "Real 1.0.0 against this tree"
+        uses: whuppi/ci/actions/row@v15.1.0
+        with:
+          row: ${{ format('{{"name":"cross-version {0}","runner":"{1}","make":"test-cross-version","chrome":true,"timeout_minutes":60}}', matrix.system, matrix.runner) }}
+      - name: "Committed compat fixtures verified"
+        uses: whuppi/ci/actions/row@v15.1.0
+        with:
+          row: ${{ format('{{"name":"compat-fixtures {0}","runner":"{1}","make":"compat-fixtures","args":"VERIFY=1","timeout_minutes":30}}', matrix.system, matrix.runner) }}
+      - name: Keep the test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cross-version-${{ matrix.system }}
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 30

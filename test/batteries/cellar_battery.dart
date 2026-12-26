@@ -7,18 +7,23 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
+import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
+
 import '../harness/fake_time.dart';
+import '../harness/heard_by_zone.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
+import '../harness/test_encryption.dart';
 
 void runCellarBattery() {
   _facade();
   _bucketConfig();
   _lifecycleConfig();
   _lifecycleEviction();
+  _encryptedClear();
 }
 
 /// Test helper: construct + open an in-memory Cellar in one await.
@@ -760,12 +765,7 @@ void _facade() {
       test('over an encrypted bucket it is the sum of the entries stored '
           'bytes, and larger than the plain sum', () async {
         final cellar = Cellar.withBackends({
-          'main': EncryptedBackend(
-            inner: InMemoryBackend(),
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('test-key'),
-            encryptByDefault: true,
-          ),
+          'main': encryptedOver(InMemoryBackend(), bucket: 'main'),
         }, defaultBucket: 'main');
         await cellar.open();
         addTearDown(cellar.dispose);
@@ -850,6 +850,63 @@ void _facade() {
         expect(calls.last, payload.length);
         expect(await cellar.read('big'), payload);
       });
+
+      test('one that throws over a part-store stack goes to the zone once for '
+          'each call, and the write lands whole', () async {
+        final cellar = Cellar.withBackends({
+          'default': partStoreBackend(),
+        }, defaultBucket: 'default');
+        await cellar.open();
+        addTearDown(cellar.dispose);
+        final heard = await heardByZone(
+          () => cellar.writeStream(
+            'big',
+            Stream<List<int>>.fromIterable([
+              [1, 2],
+              [3],
+            ]),
+            onProgress: (written, total) => throw StateError('no'),
+          ),
+        );
+        expect(heard, hasLength(2));
+        expect(await cellar.read('big'), [1, 2, 3]);
+      });
+
+      for (final encrypted in [false, true]) {
+        test('a source stream that ends with an error stops the write over '
+            '${encrypted ? 'an encrypted' : 'a'} part-store stack: the write '
+            'ends with that error and nothing is stored', () async {
+          final store = MemoryPartStore();
+          final cellar = Cellar.withBackends(
+            {'default': PartStoreBackend(store: store, partSize: 4)},
+            defaultBucket: 'default',
+            encryption: encrypted ? testEncryption() : null,
+          );
+          await cellar.open();
+          addTearDown(cellar.dispose);
+          await cellar.write('old', Uint8List.fromList([7]));
+          final generations = await store.listGenerations(limit: 100);
+          final cancelled = StateError('cancelled');
+          Stream<List<int>> source() async* {
+            yield [1, 2, 3, 4, 5, 6];
+            throw cancelled;
+          }
+
+          for (final key in ['old', 'new']) {
+            await expectLater(
+              cellar.writeStream(key, source()),
+              throwsA(same(cancelled)),
+            );
+          }
+          expect(await cellar.read('old'), [7]);
+          expect(await cellar.exists('new'), isFalse);
+          expect(
+            (await store.listGenerations(limit: 100)).keys,
+            generations.keys,
+            reason: 'the parts of the stopped writes are gone',
+          );
+        });
+      }
     });
 
     group('open', () {
@@ -954,8 +1011,8 @@ void _facade() {
           },
         );
         await cellar.dispose();
-        // Subsequent runLifecycle doesn't crash (runner is null).
-        await cellar.runLifecycle();
+        // A disposed cellar refuses a pass, bucket or no bucket.
+        await expectLater(cellar.runLifecycle(), throwsA(isA<StateError>()));
       });
     });
   });
@@ -1225,7 +1282,7 @@ void _lifecycleEviction() {
         expect(await cellar.exists('old'), isTrue, reason: 'no stamp yet');
         await cellar.dispose();
 
-        // The next run ages against the stamp that first run saved (P1).
+        // The next run ages against the stamp that first run saved.
         final next = Cellar.withBackends(
           {'cache': backend},
           defaultBucket: 'cache',
@@ -1276,6 +1333,33 @@ void _lifecycleEviction() {
         await cellar.open();
 
         expect(backend.sizeOf('leftover'), isNull);
+
+        await cellar.dispose();
+      });
+
+      test('with a keyPrefix, clears the keys under it and leaves the objects '
+          'of every other cellar on the store', () async {
+        final backend = InMemoryBackend();
+        final mine = ['tmp/junk', 'tmp/a/b'];
+        final others = ['user/a/doc', 'tmpfile', 'top'];
+        for (final key in [...mine, ...others]) {
+          await backend.write(key, Uint8List(1));
+        }
+
+        final cellar = Cellar.withBackends(
+          {'scratch': backend},
+          defaultBucket: 'scratch',
+          keyPrefix: 'tmp',
+          lifecycles: {'scratch': const Lifecycle.scratch()},
+        );
+        await cellar.open();
+
+        for (final key in mine) {
+          expect(backend.sizeOf(key), isNull, reason: key);
+        }
+        for (final key in others) {
+          expect(backend.sizeOf(key), isNotNull, reason: key);
+        }
 
         await cellar.dispose();
       });
@@ -1348,7 +1432,7 @@ void _lifecycleEviction() {
         DateTime.now().toUtc().subtract(const Duration(days: 8)),
       );
 
-      // The first run saves its stamp; the next run ages against it (P1).
+      // The first run saves its stamp; the next run ages against it.
       await cellar.runLifecycle();
       expect(await cellar.exists('old'), isTrue, reason: 'no stamp yet');
       await cellar.dispose();
@@ -1408,8 +1492,8 @@ void _lifecycleEviction() {
         lifecycles: {
           'cache': const Lifecycle(maxBytes: 5, runInterval: Duration(days: 1)),
         },
-        onEvictionError: (bucket, key, error) =>
-            errors.add((bucket, key, error)),
+        onLifecycleError: (failure) =>
+            errors.add((failure.bucket, failure.key, failure.error)),
       );
       await cellar.open();
 
@@ -1472,4 +1556,63 @@ class ListCountingMemory extends InMemoryBackend {
       withInfo: withInfo,
     );
   }
+}
+
+/// `clearBucket` on an encrypted bucket goes through the encryption layer, so
+/// the mark of the store stays. The store is over an in-memory backend: the
+/// mark's logic is the same on every store.
+void _encryptedClear() {
+  test('clearBucket on an encrypted bucket keeps the encryption mark: a store '
+      'written by this build is born 2', () async {
+    final inner = InMemoryBackend();
+    Cellar open() => Cellar.withBackends(
+      {'main': inner},
+      defaultBucket: 'main',
+      encryption: testEncryption(),
+    );
+    final first = open();
+    await first.open();
+    await first.write('a', Uint8List.fromList([1]));
+    await first.clearBucket('main');
+    await first.write('b', Uint8List.fromList([2]));
+    await first.dispose();
+
+    expect((await readEncryptedFormatMark(inner)).born, 2);
+  });
+
+  test(
+    'a fresh store through Cellar is born 2 after open, after a first write, '
+    'and after a reopen',
+    () async {
+      final inner = InMemoryBackend();
+      Cellar open() => Cellar.withBackends(
+        {'main': inner},
+        defaultBucket: 'main',
+        encryption: testEncryption(),
+      );
+      final first = open();
+      await first.open();
+      expect(
+        (await readEncryptedFormatMark(inner)).born,
+        2,
+        reason: 'after open',
+      );
+      await first.write('a', Uint8List.fromList([1]));
+      expect(
+        (await readEncryptedFormatMark(inner)).born,
+        2,
+        reason: 'after a write',
+      );
+      await first.dispose();
+
+      final again = open();
+      await again.open();
+      expect(
+        (await readEncryptedFormatMark(inner)).born,
+        2,
+        reason: 'after a reopen',
+      );
+      await again.dispose();
+    },
+  );
 }

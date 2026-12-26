@@ -94,6 +94,12 @@ abstract interface class FileSystemOs {
   /// names as they were given, so its files lack the dots.
   bool get dropsTrailingDots;
 
+  /// Whether an earlier build deleted the object a streamed write replaced
+  /// before it renamed the new one into its place, as it did on Windows, where
+  /// a rename over a file was refused. A write that stopped between the two
+  /// left its temp as the only copy of the object.
+  bool get olderWriteDeletedFirst;
+
   /// The base folder in the form cellar uses: absolute, `/` between names, no
   /// trailing or doubled separator and no `.` name. The backend asks once, at
   /// its opening, and works with the answer.
@@ -126,6 +132,31 @@ abstract interface class FileSystemOs {
   /// copied.
   bool isCrossDevice(FileSystemException error);
 
+  /// Whether a change in the folder [first], flushed at `Durability.relaxed`,
+  /// survives every power cut that a later change in the folder [then]
+  /// survives. [then] is null for a place this system does not know.
+  ///
+  /// It does where a flushed change is on the disk, wherever the later one is.
+  /// Where a flush only orders, it does on one device alone: nothing orders the
+  /// writes of two.
+  Future<bool> keepsOrder(String first, {required String? then});
+
+  /// Whether [error], thrown by a read or a look at a path, says the path names
+  /// no file or folder. The system's own error for it differs; each OS class
+  /// answers for its own, so a store never has to know what a missing file looks
+  /// like.
+  bool isAbsent(FileSystemException error);
+
+  /// Whether [error], thrown by a call that puts a name into a folder, says that
+  /// a name on the way is absent. It is narrower than [isAbsent]: a name that the
+  /// system refuses is not absent.
+  bool isFolderGone(FileSystemException error);
+
+  /// Whether [error], thrown by a call that puts a name into a folder, is one the
+  /// system also gives while another call removes that folder. It has other
+  /// meanings, so it proves nothing until the folder is seen to be missing.
+  bool mayBeFolderGoing(FileSystemException error);
+
   /// Whether [error] says the system refused a path as too long: a name or a
   /// whole path over the limit the system keeps. The numbers differ between
   /// operating systems, so each OS class answers for its own.
@@ -139,21 +170,19 @@ abstract interface class FileSystemOs {
   /// not the file, and cellar never stores an object as a link.
   Future<bool> sameFile(String pathA, String pathB);
 
-  /// Reap deferred-delete leftovers under [baseDir], if this OS produces
-  /// any. Safe to call any time.
-  Future<void> sweepTombstones(String baseDir);
+  /// Deletes every file under [baseDir] that [isTombstone] says is a tombstone:
+  /// what a delete of an open file leaves on Windows. A file that is still open
+  /// stays for the next sweep. The port knows no name of its own here: the
+  /// caller asks the format.
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  });
 
   /// Exclude [directoryPath] from the OS backup mechanism (iCloud,
   /// Time Machine, …). Returns true when an exclusion was applied;
   /// false when this OS has no such concept.
   Future<bool> excludeFromBackup(String directoryPath);
-
-  /// Take over an exclusion already on [directoryPath]: when the folder is
-  /// excluded and carries no mark of cellar's, mark it as cellar's so
-  /// [removeOwnExclusion] can take it off. Throws a `FileSystemException` when
-  /// the OS refuses to mark it, leaving the takeover for the next open. A
-  /// no-op where the OS has no backup exclusion.
-  Future<void> takeOverBackupExclusion(String directoryPath);
 
   /// Take off the exclusion [excludeFromBackup] set on [directoryPath], but
   /// only when cellar set it: a folder excluded by someone else keeps its
@@ -217,6 +246,12 @@ abstract interface class FileSystemOs {
   /// are reported; links are not. A folder that is gone lists as empty, also
   /// one that goes while it is listed.
   Stream<FolderEntry> listFolder(String path, {required bool recursive});
+
+  /// The paths of the links under the folder at [path], at any depth: what
+  /// [listFolder] leaves out. A link is not followed. On Windows a junction is
+  /// one too. A folder that is gone has none. Asked where leaving a link out
+  /// loses it, as a copy of a tree does.
+  Stream<String> linksUnder(String path);
 
   /// Delete the folder at [path]; with [recursive], its content too.
   Future<void> deleteFolder(String path, {required bool recursive});
@@ -283,15 +318,35 @@ abstract interface class FileSystemOs {
   /// is held, asks again after a short pause that grows from 50 microseconds
   /// to 5 milliseconds. After [wait] it throws a [FileSystemException]: the
   /// store is busy. Where the system says it has no file locks, it answers a
-  /// handle that holds nothing and [lockSupported] becomes false.
+  /// handle that holds nothing and [lockSupported] becomes false. That is
+  /// decided before the first lock is answered and never after: a system that
+  /// has answered one lock has locks, and a later failure of a lock call is
+  /// this call's own error. `ENOLCK` alone may be a passing lack of memory, so
+  /// a first lock that gets it is asked for again for up to a second, also by a
+  /// caller that does not wait.
   ///
-  /// A lock file is never deleted: a lock on a file that another instance
-  /// deleted while it held it open would exclude nobody.
+  /// A lock on a file that another instance deleted while it was held open
+  /// excludes nobody. So a lock file is never deleted, but for an owner's: that
+  /// one goes through [deleteFreeLock] alone, and its owner looks for its name
+  /// once it holds the lock.
   Future<StoreLock> lockFile(
     String path, {
     Duration wait = storeLockWait,
     bool shared = false,
   });
+
+  /// Whether nobody holds the lock of the file at [path], asked without
+  /// waiting. It makes no file: a missing one, and one that cannot be asked,
+  /// is not known to be free, which answers false. Null where the system has
+  /// no file locks, so that nothing is known.
+  Future<bool?> isLockFree(String path);
+
+  /// Deletes the lock file at [path] when nobody holds its lock, and answers
+  /// whether it did. On POSIX it holds the lock while it deletes the name, so
+  /// an instance that is granted the lock either still has the file's name or
+  /// finds the name gone. On Windows a file that is open refuses the delete.
+  /// Where the system has no file locks it deletes the file.
+  Future<bool> deleteFreeLock(String path);
 
   /// False once [lockFile] found that the system has no file locks here.
   bool get lockSupported;

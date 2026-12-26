@@ -12,15 +12,17 @@ import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
         encodePartStoreFormatMark,
         partStoreFormatMarkKey;
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
-    show partStoreFormatMarkKey, partStoreSettled;
-import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
+    show partStoreDrawFrom, partStoreFormatMarkKey, partStoreSettled;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
+import '../harness/failing_part_store.dart';
 import '../harness/hold.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
+import '../harness/forwarding_part_store.dart';
 
 const _partSize = 64;
 const _limit = 64 * 1024;
@@ -42,10 +44,7 @@ final class _CountingPartStore implements PartStore {
   int get maxValueBytes => _inner.maxValueBytes;
 
   @override
-  bool get conditions => _inner.conditions;
-
-  @override
-  PartHolds? get holds => _inner.holds;
+  PartStoreCapabilities get capabilities => _inner.capabilities;
 
   @override
   Future<PartRecord?> readRecord(String key) => _inner.readRecord(key);
@@ -54,17 +53,17 @@ final class _CountingPartStore implements PartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
     changes++;
-    return _inner.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return _inner.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) {
+  Future<void> deleteRecord(String key, {String? ifMatch}) {
     changes++;
-    return _inner.deleteRecord(key, ifRev: ifRev);
+    return _inner.deleteRecord(key, ifMatch: ifMatch);
   }
 
   @override
@@ -81,13 +80,17 @@ final class _CountingPartStore implements PartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) =>
-      _inner.readPart(generation, index);
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) => _inner.readPart(generation, index, start: start, length: length);
 
   @override
-  Future<void> deletePart(String generation, int index) {
+  Future<void> deleteParts(String generation) {
     changes++;
-    return _inner.deletePart(generation, index);
+    return _inner.deleteParts(generation);
   }
 
   @override
@@ -96,7 +99,7 @@ final class _CountingPartStore implements PartStore {
 }
 
 /// Every record and every part of [store], as bytes.
-Future<Map<String, Object?>> _partStoreImage(MemoryPartStore store) async {
+Future<Map<String, Object?>> _partStoreImage(ForwardingPartStore store) async {
   final image = <String, Object?>{};
   for (final key in store.recordKeys) {
     final record = (await store.readRecord(key))!;
@@ -114,11 +117,11 @@ Future<Map<String, Object?>> _partStoreImage(MemoryPartStore store) async {
   return image;
 }
 
-/// A [MemoryPartStore] that can fail a chosen mutation, to prove the engine
+/// A [ForwardingPartStore] that can fail a chosen mutation, to prove the engine
 /// leaves every object whole and the sweep cleans up after a crash at any
 /// step.
-final class _FaultyPartStore extends MemoryPartStore {
-  _FaultyPartStore() : super(maxValueBytes: _limit);
+final class _FaultyPartStore extends ForwardingPartStore {
+  _FaultyPartStore() : super.memory(maxValueBytes: _limit);
 
   int? failAt;
   int mutations = 0;
@@ -142,51 +145,59 @@ final class _FaultyPartStore extends MemoryPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
     _tick();
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) {
+  Future<void> deleteRecord(String key, {String? ifMatch}) {
     _tick();
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 
   @override
-  Future<void> deletePart(String generation, int index) {
+  Future<void> deleteParts(String generation) {
     _tick();
-    return super.deletePart(generation, index);
+    return super.deleteParts(generation);
   }
 }
 
 /// A store whose holds are absent or can be held at part index 1.
-final class _ReadHoldStore extends MemoryPartStore {
-  _ReadHoldStore(this.withHolds) : super(maxValueBytes: _limit);
+final class _ReadHoldStore extends ForwardingPartStore {
+  _ReadHoldStore(this.withHolds) : super.memory(maxValueBytes: _limit);
 
   final bool withHolds;
   Hold? hold;
   bool held = false;
 
   @override
-  PartHolds? get holds => withHolds ? this : null;
+  PartStoreCapabilities get capabilities => PartStoreCapabilities(
+    conditions: super.capabilities.conditions,
+    holds: withHolds ? memory : null,
+  );
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     if (hold != null && index == 1 && !held) {
       held = true;
       await hold!.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 
-/// A [MemoryPartStore] that holds a record write and a generation listing so
+/// A [ForwardingPartStore] that holds a record write and a generation listing so
 /// a sweep's snapshot can be taken between a writer's part put and its commit.
-final class _SnapshotRaceStore extends MemoryPartStore {
-  _SnapshotRaceStore() : super(maxValueBytes: _limit);
+final class _SnapshotRaceStore extends ForwardingPartStore {
+  _SnapshotRaceStore() : super.memory(maxValueBytes: _limit);
 
   Hold? commitHold;
   Hold? listHold;
@@ -195,11 +206,11 @@ final class _SnapshotRaceStore extends MemoryPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     if (key == 'k' && commitHold != null) await commitHold!.arrive();
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
@@ -212,10 +223,10 @@ final class _SnapshotRaceStore extends MemoryPartStore {
   }
 }
 
-/// A [MemoryPartStore] that holds a read and a cleanup's first part delete,
+/// A [ForwardingPartStore] that holds a read and a cleanup's first part delete,
 /// and counts calls that arrive after the backend is closed.
-final class _SelfCleanupProbe extends MemoryPartStore {
-  _SelfCleanupProbe() : super(maxValueBytes: _limit);
+final class _SelfCleanupProbe extends ForwardingPartStore {
+  _SelfCleanupProbe() : super.memory(maxValueBytes: _limit);
 
   final Hold readGate = Hold();
   final Hold deleteGate = Hold();
@@ -229,29 +240,34 @@ final class _SelfCleanupProbe extends MemoryPartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     _note('readPart $index');
     if (gateRead && index == 0) {
       gateRead = false;
       await readGate.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 
   @override
-  Future<void> deletePart(String generation, int index) async {
-    _note('deletePart $index');
-    if (gateDelete && index == 0) {
+  Future<void> deleteParts(String generation) async {
+    _note('deleteParts');
+    if (gateDelete) {
       gateDelete = false;
       await deleteGate.arrive();
     }
-    return super.deletePart(generation, index);
+    return super.deleteParts(generation);
   }
 }
 
-/// A [MemoryPartStore] that counts record writes made with no condition.
-final class _CountingStore extends MemoryPartStore {
-  _CountingStore() : super(maxValueBytes: _limit);
+/// A [ForwardingPartStore] that counts record writes made with no condition.
+final class _CountingStore extends ForwardingPartStore {
+  _CountingStore() : super.memory(maxValueBytes: _limit);
 
   int unconditionalWrites = 0;
 
@@ -259,11 +275,11 @@ final class _CountingStore extends MemoryPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
-    if (ifRev == null && !ifAbsent) unconditionalWrites++;
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    if (ifMatch == null && !ifAbsent) unconditionalWrites++;
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 }
 
@@ -285,8 +301,8 @@ final class _ScriptedRandom implements Random {
 
 /// A store whose next record write or delete can run a hook first, as another
 /// instance writing just before this call lands does.
-final class _HookStore extends MemoryPartStore {
-  _HookStore() : super(maxValueBytes: _limit);
+final class _HookStore extends ForwardingPartStore {
+  _HookStore() : super.memory(maxValueBytes: _limit);
 
   Future<void> Function()? onWriteRecord;
   Future<void> Function()? onDeleteRecord;
@@ -295,62 +311,82 @@ final class _HookStore extends MemoryPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     final hook = onWriteRecord;
     onWriteRecord = null;
     if (hook != null) await hook();
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) async {
+  Future<void> deleteRecord(String key, {String? ifMatch}) async {
     final hook = onDeleteRecord;
     onDeleteRecord = null;
     if (hook != null) await hook();
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 }
 
 /// A store whose [failAtDelete]th record delete fails as a store error.
-final class _FailDeleteStore extends MemoryPartStore {
-  _FailDeleteStore() : super(maxValueBytes: _limit);
+final class _FailDeleteStore extends ForwardingPartStore {
+  _FailDeleteStore() : super.memory(maxValueBytes: _limit);
 
   int failAtDelete = 0;
   int deletes = 0;
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) async {
+  Future<void> deleteRecord(String key, {String? ifMatch}) async {
     if (failAtDelete > 0 && ++deletes == failAtDelete) {
       throw const WriteError('injected', cause: 'delete failed');
     }
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 }
 
 /// A store that holds the first delete of part 0 of [generation].
-final class _HoldSweepStore extends MemoryPartStore {
-  _HoldSweepStore(this.generation) : super(maxValueBytes: _limit);
+final class _HoldSweepStore extends ForwardingPartStore {
+  _HoldSweepStore(this.generation) : super.memory(maxValueBytes: _limit);
 
   final String generation;
   final Hold hold = Hold();
   bool held = false;
 
   @override
-  Future<void> deletePart(String generation, int index) async {
-    if (generation == this.generation && index == 0 && !held) {
+  Future<void> deleteParts(String generation) async {
+    if (generation == this.generation && !held) {
       held = true;
       await hold.arrive();
     }
-    return super.deletePart(generation, index);
+    return super.deleteParts(generation);
+  }
+}
+
+/// A store in which another writer replaces the object `k` before every read of
+/// its record.
+final class _ReplacedAtEveryLook extends ForwardingPartStore {
+  _ReplacedAtEveryLook() : super.memory();
+
+  Future<void> Function()? replace;
+  bool _replacing = false;
+
+  @override
+  Future<PartRecord?> readRecord(String key) async {
+    final run = replace;
+    if (run != null && !_replacing && key == 'k') {
+      _replacing = true;
+      await run();
+      _replacing = false;
+    }
+    return super.readRecord(key);
   }
 }
 
 /// A store that throws a failed condition on every conditional write of `k`
 /// once [refuse] is set.
-final class _AlwaysRefuseStore extends MemoryPartStore {
-  _AlwaysRefuseStore() : super(maxValueBytes: _limit);
+final class _AlwaysRefuseStore extends ForwardingPartStore {
+  _AlwaysRefuseStore() : super.memory(maxValueBytes: _limit);
 
   bool refuse = false;
   int refused = 0;
@@ -359,21 +395,21 @@ final class _AlwaysRefuseStore extends MemoryPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
-    if (refuse && key == 'k' && (ifRev != null || ifAbsent)) {
+    if (refuse && key == 'k' && (ifMatch != null || ifAbsent)) {
       refused++;
-      throw PreconditionFailedError(key, expected: ifRev);
+      throw PreconditionFailedError(key, expected: ifMatch);
     }
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 }
 
 /// A store that fails one chosen kind of call with an error naming a key the
 /// caller never used, as a backing's own row or record error does.
-final class _FaultingCallStore extends MemoryPartStore {
-  _FaultingCallStore() : super(maxValueBytes: _limit);
+final class _FaultingCallStore extends ForwardingPartStore {
+  _FaultingCallStore() : super.memory(maxValueBytes: _limit);
 
   String? failOn;
 
@@ -391,21 +427,21 @@ final class _FaultingCallStore extends MemoryPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
     if (failOn == 'writeRecord') {
       throw const WriteError(_row, cause: 'injected');
     }
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) {
+  Future<void> deleteRecord(String key, {String? ifMatch}) {
     if (failOn == 'deleteRecord') {
       throw const WriteError(_row, cause: 'injected');
     }
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 
   @override
@@ -429,17 +465,22 @@ final class _FaultingCallStore extends MemoryPartStore {
   }
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) {
     if (failOn == 'readPart') {
       throw const ReadError(_row, cause: 'injected');
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 
 /// The generations of parts that hold at least one part, after a sweep must
 /// be exactly the generations the store's records name.
-Future<void> _expectNoOrphanParts(MemoryPartStore store) async {
+Future<void> _expectNoOrphanParts(ForwardingPartStore store) async {
   final named = <String>{};
   for (final key in store.recordKeys) {
     if (key == partStoreFormatMarkKey) continue;
@@ -459,11 +500,11 @@ Future<void> _expectNoOrphanParts(MemoryPartStore store) async {
 /// ARCHITECTURE) and the engine's own basics. Runs on every platform.
 void runPartStoreBattery() {
   group('PartStoreBackend', () {
-    late MemoryPartStore store;
+    late ForwardingPartStore store;
     late PartStoreBackend backend;
 
     setUp(() {
-      store = MemoryPartStore(maxValueBytes: _limit);
+      store = ForwardingPartStore.memory(maxValueBytes: _limit);
       backend = PartStoreBackend(store: store, partSize: _partSize);
     });
 
@@ -539,7 +580,7 @@ void runPartStoreBattery() {
       expect(await backend.read('copy'), seq(300, 4));
       expect((await backend.head('copy'))!.metadata, {'m': '1'});
       final puts = store.partPuts;
-      await backend.move('from', 'copy2');
+      await backend.capabilities.mover!.move('from', 'copy2');
       expect(store.partPuts, puts, reason: 'a move copies no part');
       expect(await backend.read('copy2'), seq(300, 4));
       expect((await backend.head('copy2'))!.lastModified, written);
@@ -561,10 +602,10 @@ void runPartStoreBattery() {
           Uint8List.fromList(
             utf8.encode(jsonEncode({'v': 1, 'born': 1, 'minor': 1})),
           ),
-          ifRev: mark?.etag,
+          ifMatch: mark?.etag,
         );
 
-        await backend.clear();
+        await backend.capabilities.clearer!.clear();
 
         expect(
           (await store.readRecord(partStoreFormatMarkKey))!.value,
@@ -590,7 +631,7 @@ void runPartStoreBattery() {
       await store.writeRecord(
         key,
         Uint8List.fromList(utf8.encode(jsonEncode(raw))),
-        ifRev: record.etag,
+        ifMatch: record.etag,
       );
     }
 
@@ -605,7 +646,7 @@ void runPartStoreBattery() {
         await plant('a', {'futureField': 'kept'});
 
         await backend.replaceMetadata('a', metadata: {'m': '2'});
-        await backend.stamp(
+        await backend.capabilities.ageStamps!.stamp(
           'a',
           agedFrom: DateTime.utc(2024),
           ifMatch: (await backend.head('a'))!.etag!,
@@ -663,7 +704,7 @@ void runPartStoreBattery() {
         await backend.write('m', seq(50));
         await plant('m', {'other': 2});
 
-        await backend.move('a', 'm');
+        await backend.capabilities.mover!.move('a', 'm');
 
         final moved = await rawOf('m');
         expect(moved['futureField'], 'kept');
@@ -673,7 +714,7 @@ void runPartStoreBattery() {
     );
 
     test('F4: a record carries the part size it was written with', () async {
-      final small = MemoryPartStore(maxValueBytes: 64 * 1024);
+      final small = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       final writer = PartStoreBackend(store: small, partSize: 16);
       addTearDown(writer.dispose);
       final bytes = seq(100, 7);
@@ -701,11 +742,262 @@ void runPartStoreBattery() {
       await backend.write('a', seq(100));
       final before = (await backend.head('a'))!;
       final stamp = DateTime.utc(2024, 5, 6);
-      await backend.stamp('a', agedFrom: stamp, ifMatch: before.etag!);
+      await backend.capabilities.ageStamps!.stamp(
+        'a',
+        agedFrom: stamp,
+        ifMatch: before.etag!,
+      );
       final after = (await backend.head('a'))!;
       expect(after.etag, before.etag);
       expect(after.lastModified, before.lastModified);
       expect(after.agedFrom, stamp);
+    });
+
+    group('what a store of a given limit takes', () {
+      PartStoreBackend over(int limit) {
+        final small = PartStoreBackend(
+          store: ForwardingPartStore.memory(maxValueBytes: limit),
+        );
+        addTearDown(small.dispose);
+        return small;
+      }
+
+      for (final (limit, most) in [(1024, 473), (4096, 3545), (65536, 64985)]) {
+        test('$limit bytes take one metadata entry of $most characters and no '
+            'more', () async {
+          final small = over(limit);
+          WriteOptions entry(int length) =>
+              WriteOptions(metadata: {'k': 'x' * length});
+          await small.write('a', seq(10), entry(most));
+          await expectLater(
+            small.write('a', seq(10), entry(most + 1)),
+            throwsA(isA<WriteError>()),
+          );
+        });
+      }
+
+      test('545 bytes are the least that take an object with no '
+          'metadata', () async {
+        await over(545).write('a', seq(10));
+        for (final limit in [420, 544]) {
+          await expectLater(
+            over(limit).write('a', seq(10)),
+            throwsA(isA<WriteError>()),
+            reason: '$limit bytes',
+          );
+        }
+      });
+
+      // The room is kept for the longest seal entry, so the size of the object
+      // changes nothing.
+      test('809 bytes are the least that take an encrypted object, of one '
+          'chunk or of several', () async {
+        const least = 809;
+        for (final size in [10, 100, 1000, 9000]) {
+          for (final limit in [least, least - 1]) {
+            final layer = encryptedOver(over(limit));
+            addTearDown(layer.dispose);
+            final write = layer.write('a', seq(size));
+            if (limit == least) {
+              await write;
+            } else {
+              await expectLater(
+                write,
+                throwsA(isA<WriteError>()),
+                reason: '$size bytes at $limit',
+              );
+            }
+          }
+        }
+      });
+    });
+
+    group('a record keeps room for an age stamp', () {
+      const limit = 612;
+      final stamp = DateTime.utc(2024, 5, 6);
+      late ForwardingPartStore small;
+      late PartStoreBackend tight;
+
+      setUp(() {
+        small = ForwardingPartStore.memory(maxValueBytes: limit);
+        tight = PartStoreBackend(store: small);
+        addTearDown(tight.dispose);
+      });
+
+      Map<String, String> metadata(int length) => {'m': 'x' * length};
+
+      /// The longest metadata [accept] takes: one character more is a
+      /// `WriteError`.
+      Future<int> longest(Future<void> Function(int length) accept) async {
+        for (var length = 1; length < limit; length++) {
+          try {
+            await accept(length);
+          } on WriteError {
+            return length - 1;
+          }
+        }
+        fail('no metadata was refused');
+      }
+
+      Future<void> expectStamped(String key) async {
+        final etag = (await tight.head(key))!.etag!;
+        await tight.capabilities.ageStamps!.stamp(
+          key,
+          agedFrom: stamp,
+          ifMatch: etag,
+        );
+        expect((await tight.head(key))!.agedFrom, stamp);
+        expect(small.memory.largestValue, lessThanOrEqualTo(limit));
+      }
+
+      final body = seq(40000);
+      final writes = <String, Future<void> Function(String key, int length)>{
+        'write': (key, length) =>
+            tight.write(key, body, WriteOptions(metadata: metadata(length))),
+        'writeStream': (key, length) => tight.writeStream(
+          key,
+          Stream.value(body),
+          WriteOptions(metadata: metadata(length)),
+        ),
+      };
+      for (final MapEntry(key: name, value: write) in writes.entries) {
+        test('a $name with no room for one is refused and stores nothing; one '
+            'character less is written, and stamped', () async {
+          final most = await longest((length) => write('probe', length));
+          await tight.deletePrefix('');
+          await expectLater(
+            write('a', most + 1),
+            throwsA(isA<WriteError>().having((e) => e.key, 'key', 'a')),
+          );
+          expect(await tight.exists('a'), isFalse);
+          expect(small.memory.partCount, 0);
+          await write('a', most);
+          await expectStamped('a');
+        });
+      }
+
+      test('a metadata change with no room for one is refused and changes '
+          'nothing; one character less is made, and stamped', () async {
+        await tight.write('a', body);
+        final most = await longest(
+          (length) => tight.replaceMetadata('a', metadata: metadata(length)),
+        );
+        expect((await tight.head('a'))!.metadata, metadata(most));
+        await expectStamped('a');
+      });
+
+      test('the largest object is stamped, moved, stamped again and moved '
+          'back', () async {
+        await longest((length) => writes['write']!('a', length));
+        await expectStamped('a');
+        await tight.capabilities.mover!.move('a', 'b');
+        await expectStamped('b');
+        await tight.capabilities.mover!.move('b', 'a');
+        await expectStamped('a');
+      });
+
+      test('the largest object of an instance with checksums is copied by one '
+          'without, changed, stamped and moved', () async {
+        final summing = PartStoreBackend(store: small, checksum: true);
+        addTearDown(summing.dispose);
+        final most = await longest(
+          (length) => summing.write(
+            'a',
+            body,
+            WriteOptions(metadata: metadata(length)),
+          ),
+        );
+        final narrow = PartStoreBackend(store: small, partSize: 7);
+        addTearDown(narrow.dispose);
+        await narrow.copy('a', 'b');
+        await narrow.replaceMetadata('b', metadata: metadata(most));
+        expect((await tight.head('b'))!.metadata, metadata(most));
+        await expectStamped('b');
+        await narrow.capabilities.mover!.move('b', 'c');
+        await expectStamped('c');
+      });
+
+      test(
+        'a write that carries a stamp is refused before a part is put',
+        () async {
+          final most = await longest((length) => writes['write']!('a', length));
+          await tight.deletePrefix('');
+          final parts = small.memory.partPuts;
+          for (final write in [
+            (WriteOptions options) => tight.write('a', body, options),
+            (WriteOptions options) =>
+                tight.writeStream('a', Stream.value(body), options),
+          ]) {
+            await expectLater(
+              write(
+                WriteOptions(metadata: metadata(most + 1), agedFrom: stamp),
+              ),
+              throwsA(isA<WriteError>()),
+            );
+          }
+          expect(small.memory.partPuts, parts);
+          await tight.write(
+            'a',
+            body,
+            WriteOptions(metadata: metadata(most), agedFrom: stamp),
+          );
+          expect((await tight.head('a'))!.agedFrom, stamp);
+        },
+      );
+
+      test('the room kept for a later version is 256 bytes beyond every field '
+          'this one writes', () async {
+        final most = await longest((length) => writes['write']!('a', length));
+        await expectStamped('a');
+        await tight.capabilities.mover!.move('a', 'b');
+        await expectStamped('b');
+        final record = (await small.readRecord('b'))!;
+        // The room of a checksum, which this instance does not write, is there
+        // besides.
+        expect(record.value.length + 256 + 19, lessThanOrEqualTo(limit));
+        printOnFailure('$most characters of metadata at $limit bytes');
+      });
+
+      test('a copy of a record with no room for one is refused before a part '
+          'is put', () async {
+        await tight.write('a', body);
+        final record = (await small.readRecord('a'))!;
+        final known = (jsonDecode(utf8.decode(record.value)) as Map)
+            .cast<String, Object?>();
+        Uint8List of(int length) => Uint8List.fromList(
+          utf8.encode(jsonEncode({...known, 'metadata': metadata(length)})),
+        );
+        await small.writeRecord('a', of(limit - of(0).length));
+        final parts = small.memory.partPuts;
+        await expectLater(tight.copy('a', 'b'), throwsA(isA<WriteError>()));
+        expect(await tight.exists('b'), isFalse);
+        expect(small.memory.partPuts, parts);
+      });
+
+      test('a stamp of a record that a later build filled is a WriteError and '
+          'changes nothing', () async {
+        await tight.write('a', body);
+        final record = (await small.readRecord('a'))!;
+        final known = (jsonDecode(utf8.decode(record.value)) as Map)
+            .cast<String, Object?>();
+        Uint8List of(int length) => Uint8List.fromList(
+          utf8.encode(jsonEncode({...known, 'laterField': 'y' * length})),
+        );
+        await small.writeRecord('a', of(limit - of(0).length));
+        final before = (await tight.head('a'))!;
+        await expectLater(
+          tight.capabilities.ageStamps!.stamp(
+            'a',
+            agedFrom: stamp,
+            ifMatch: before.etag!,
+          ),
+          throwsA(isA<WriteError>().having((e) => e.key, 'key', 'a')),
+        );
+        final after = (await tight.head('a'))!;
+        expect(after.agedFrom, isNull);
+        expect(after.etag, before.etag);
+        expect(small.memory.largestValue, lessThanOrEqualTo(limit));
+      });
     });
 
     test('a restamped record reports its new written time at once', () async {
@@ -728,7 +1020,10 @@ void runPartStoreBattery() {
         );
         addTearDown(checked.dispose);
         await checked.write('a', seq(200));
-        expect(await checked.verify('a'), VerifyOutcome.verified);
+        expect(
+          await checked.capabilities.verifier!.verify('a'),
+          VerifyOutcome.verified,
+        );
         final record = await store.readRecord('a');
         final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
             .cast<String, Object?>();
@@ -738,15 +1033,18 @@ void runPartStoreBattery() {
           throwsA(isA<CorruptedObjectError>()),
         );
         await expectLater(
-          checked.verify('a'),
+          checked.capabilities.verifier!.verify('a'),
           throwsA(isA<CorruptedObjectError>()),
         );
         await backend.write('plain', seq(10));
-        expect(await backend.verify('plain'), VerifyOutcome.noChecksum);
+        expect(
+          await backend.capabilities.verifier!.verify('plain'),
+          VerifyOutcome.noChecksum,
+        );
       },
     );
 
-    group('the format mark (ruling b)', () {
+    group('the format mark', () {
       test('is one reserved record holding a map with the version, never '
           'listed, and written on the first write', () async {
         await backend.write('a', seq(10));
@@ -791,7 +1089,7 @@ void runPartStoreBattery() {
           await store.writeRecord(
             partStoreFormatMarkKey,
             Uint8List.fromList(utf8.encode(jsonEncode({'v': 2}))),
-            ifRev: mark!.etag,
+            ifMatch: mark!.etag,
           );
           final before = await _partStoreImage(store);
           final operations =
@@ -804,13 +1102,13 @@ void runPartStoreBattery() {
                 'head': (b) => b.head('a'),
                 'listPage': (b) => b.listPage('', limit: 10),
                 'walkKeys': (b) => b.walkKeys(),
-                'verify': (b) => b.verify('a'),
+                'verify': (b) => b.capabilities.verifier!.verify('a'),
                 'delete': (b) => b.delete('a'),
                 'copy': (b) => b.copy('a', 'c'),
                 'move': (b) => b.capabilities.mover!.move('a', 'c'),
                 'replaceMetadata': (b) =>
                     b.replaceMetadata('a', metadata: {'k': 'v'}),
-                'stamp': (b) => b.stamp(
+                'stamp': (b) => b.capabilities.ageStamps!.stamp(
                   'a',
                   agedFrom: DateTime.utc(2024, 5, 6),
                   ifMatch: 'x',
@@ -819,7 +1117,7 @@ void runPartStoreBattery() {
                 'clear': (b) => b.capabilities.clearer!.clear(),
               };
           for (final entry in operations.entries) {
-            final counted = _CountingPartStore(SpecCheckedPartStore(store));
+            final counted = _CountingPartStore(store);
             final newer = PartStoreBackend(store: counted, partSize: _partSize);
             await expectLater(
               entry.value(newer),
@@ -852,9 +1150,8 @@ void runPartStoreBattery() {
 
         await backend.capabilities.clearer!.clear();
         // The mark is the one record a clear leaves: it keeps the store's minor.
-        expect(store.recordCount, 1);
+        expect(store.recordKeys, [partStoreFormatMarkKey]);
         expect(store.partCount, 0);
-        expect(await store.readRecord(partStoreFormatMarkKey), isNotNull);
         await backend.write('b', seq(4));
         expect(await backend.read('b'), seq(4));
       });
@@ -863,7 +1160,7 @@ void runPartStoreBattery() {
     test(
       'law 2: metadata that cannot fit is refused before any part is put',
       () async {
-        final small = MemoryPartStore(maxValueBytes: 400);
+        final small = ForwardingPartStore.memory(maxValueBytes: 592);
         final tight = PartStoreBackend(store: small, partSize: 64);
         addTearDown(tight.dispose);
         final puts = small.partPuts;
@@ -871,7 +1168,7 @@ void runPartStoreBattery() {
           isA<WriteError>().having(
             (e) => e.toString(),
             'message',
-            allOf(contains('limit'), contains('400')),
+            allOf(contains('limit'), contains('592')),
           ),
         );
         await expectLater(
@@ -997,7 +1294,7 @@ void runPartStoreBattery() {
         final cb = PartStoreBackend(store: clean, partSize: _partSize);
         await cb.write('from', data);
         clean.mutations = 0;
-        await cb.move('from', 'to');
+        await cb.capabilities.mover!.move('from', 'to');
         final total = clean.mutations;
         await cb.dispose();
         expect(total, greaterThan(0));
@@ -1008,7 +1305,7 @@ void runPartStoreBattery() {
           faulty.mutations = 0;
           faulty.failAt = nth;
           try {
-            await b.move('from', 'to');
+            await b.capabilities.mover!.move('from', 'to');
           } on StorageError {
             // The injected fault.
           }
@@ -1046,9 +1343,43 @@ void runPartStoreBattery() {
       await _expectNoOrphanParts(shared);
     });
 
+    test('a store says what it can do in one value, and a hold of it is an '
+        'object that ends once', () async {
+      final holder = MemoryPartStore(conditions: false);
+      expect(holder.capabilities.conditions, isFalse);
+      expect(MemoryPartStore().capabilities.conditions, isTrue);
+      final PartHolds holds = holder.capabilities.holds!;
+
+      final PartHold first = await holds.holdShared('g');
+      final PartHold second = await holds.holdShared('g');
+      expect(await holds.tryHoldExclusive('g'), isNull);
+      await first.release();
+      await first.release();
+      expect(
+        await holds.tryHoldExclusive('g'),
+        isNull,
+        reason: 'the second release of one hold leaves the other hold alone',
+      );
+      await second.release();
+
+      final PartHold? alone = await holds.tryHoldExclusive('g');
+      expect(alone, isNotNull);
+      expect(await holds.tryHoldExclusive('g'), isNull);
+      final waiting = holds.holdShared('g');
+      await alone!.release();
+      final PartHold reader = await waiting;
+      await alone.release();
+      expect(await holds.tryHoldExclusive('g'), isNull);
+      await reader.release();
+      expect(await holds.tryHoldExclusive('g'), isNotNull);
+    });
+
     test('law 8: a store with no conditional write answers conditions false '
         'and refuses conditional calls', () async {
-      final plain = MemoryPartStore(maxValueBytes: _limit, conditions: false);
+      final plain = ForwardingPartStore.memory(
+        maxValueBytes: _limit,
+        conditions: false,
+      );
       final b = PartStoreBackend(store: plain, partSize: _partSize);
       addTearDown(b.dispose);
       expect(b.capabilities.conditions, isFalse);
@@ -1168,7 +1499,7 @@ void runPartStoreBattery() {
       await partStoreSettled(backend);
       await store.putPart('orphan-generation', 0, seq(10, 9));
       expect(store.partGenerations, contains('orphan-generation'));
-      final letGo = await store.tryExclusive('held-generation');
+      final letGo = await store.tryHoldExclusive('held-generation');
       expect(letGo, isNotNull);
       await store.putPart('held-generation', 0, seq(10, 8));
       await backend.capabilities.leftovers!.sweep();
@@ -1177,7 +1508,7 @@ void runPartStoreBattery() {
         contains('held-generation'),
         reason: 'a generation a filler holds is left to it',
       );
-      await letGo!();
+      await letGo!.release();
       await backend.capabilities.leftovers!.sweep();
       await _expectNoOrphanParts(store);
     });
@@ -1207,19 +1538,27 @@ void runPartStoreBattery() {
         final record = await store.readRecord('k');
         final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
             .cast<String, Object?>();
-        await store.deletePart(raw['generation']! as String, 1);
+        final holed = PartStoreBackend(
+          store: HoledPartStore(
+            store,
+            generation: raw['generation']! as String,
+            index: 1,
+          ),
+          partSize: _partSize,
+        );
+        addTearDown(holed.dispose);
         final error = throwsA(
           isA<CorruptedObjectError>()
               .having((e) => e.key, 'key', 'k')
               .having((e) => e.cause, 'cause', contains('Missing part 1')),
         );
-        await expectLater(backend.read('k'), error);
+        await expectLater(holed.read('k'), error);
         await expectLater(
-          backend.readStream('k').toList(),
+          holed.readStream('k').toList(),
           throwsA(isA<CorruptedObjectError>().having((e) => e.key, 'key', 'k')),
         );
         await expectLater(
-          backend.readRange('k', start: 70, length: 10),
+          holed.readRange('k', start: 70, length: 10),
           throwsA(isA<CorruptedObjectError>().having((e) => e.key, 'key', 'k')),
         );
       },
@@ -1394,15 +1733,22 @@ void runPartStoreBattery() {
       final drawStore = _HookStore();
       final b = PartStoreBackend(store: drawStore, partSize: _partSize);
       addTearDown(b.dispose);
-      final saved = PartStoreBackend.random;
-      addTearDown(() => PartStoreBackend.random = saved);
+      addTearDown(partStoreDrawFrom);
+      const fixedMs = 0x0123456789ab;
+      void script(List<int> values) => partStoreDrawFrom(
+        random: _ScriptedRandom(values),
+        generationTime: () =>
+            DateTime.fromMillisecondsSinceEpoch(fixedMs, isUtc: true),
+      );
       String token(int first) =>
-          '${first.toRadixString(16).padLeft(8, '0')}${'0' * 24}';
-      final letGo = await drawStore.tryExclusive(token(0));
+          '${fixedMs.toRadixString(16).padLeft(12, '0')}'
+          '${first.toRadixString(16).padLeft(2, '0')}${'0' * 18}';
+      List<int> draw(int first) => [first, for (var i = 1; i < 10; i++) 0];
+      final letGo = await drawStore.tryHoldExclusive(token(0));
       expect(letGo, isNotNull);
-      PartStoreBackend.random = _ScriptedRandom([
-        0, 0, 0, 0, // the held generation
-        1, 0, 0, 0, // the free one it draws next
+      script([
+        ...draw(0), // the held generation
+        ...draw(1), // the free one it draws next
         0, 0, 0, // the new record's revision
       ]);
       await b.writeStream('k', Stream.value(seq(100, 1)));
@@ -1411,17 +1757,15 @@ void runPartStoreBattery() {
           .cast<String, Object?>();
       expect(raw['generation'], token(1));
       expect(await b.read('k'), seq(100, 1));
-      await letGo!();
+      await letGo!.release();
 
-      final releases = <Future<void> Function()>[];
+      final holds = <PartHold>[];
       for (var i = 0; i < 8; i++) {
-        final release = await drawStore.tryExclusive(token(i));
-        expect(release, isNotNull);
-        releases.add(release!);
+        final hold = await drawStore.tryHoldExclusive(token(i));
+        expect(hold, isNotNull);
+        holds.add(hold!);
       }
-      PartStoreBackend.random = _ScriptedRandom([
-        for (var i = 0; i < 8; i++) ...[i, 0, 0, 0],
-      ]);
+      script([for (var i = 0; i < 8; i++) ...draw(i)]);
       await expectLater(
         b.writeStream('j', Stream.value(seq(10, 2))),
         throwsA(
@@ -1434,8 +1778,8 @@ void runPartStoreBattery() {
       );
       expect(await b.exists('j'), isFalse);
       expect(drawStore.partGenerations.where((g) => g != token(1)), isEmpty);
-      for (final release in releases) {
-        await release();
+      for (final hold in holds) {
+        await hold.release();
       }
     });
 
@@ -1640,7 +1984,34 @@ void runPartStoreBattery() {
       await _expectNoOrphanParts(failStore);
     });
 
-    test('a store that always fails the check gives a WriteError after 32 '
+    test('an object replaced at every look is a ReadError to a read and a '
+        'WriteBusyError to a copy', () async {
+      final store = _ReplacedAtEveryLook();
+      final b = PartStoreBackend(store: store, partSize: _partSize);
+      final other = PartStoreBackend(store: store, partSize: _partSize);
+      addTearDown(b.dispose);
+      addTearDown(other.dispose);
+      await b.write('k', seq(200, 1));
+      await other.exists('k');
+      store.replace = () => other.write('k', seq(200, 2));
+      await expectLater(
+        b.read('k'),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'k')),
+      );
+      await expectLater(
+        b.readStream('k').drain<void>(),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'k')),
+      );
+      await expectLater(
+        b.copy('k', 'to'),
+        throwsA(isA<WriteBusyError>().having((e) => e.key, 'key', 'k')),
+      );
+      store.replace = null;
+      expect(await b.exists('to'), isFalse);
+      expect(await b.read('k'), seq(200, 2));
+    });
+
+    test('a store that always fails the check gives a WriteBusyError after 32 '
         'rounds and leaves no part behind', () async {
       final refuseStore = _AlwaysRefuseStore();
       final b = PartStoreBackend(store: refuseStore, partSize: _partSize);
@@ -1652,7 +2023,7 @@ void runPartStoreBattery() {
       await expectLater(
         b.write('k', seq(200, 2)),
         throwsA(
-          isA<WriteError>().having(
+          isA<WriteBusyError>().having(
             (e) => e.cause,
             'cause',
             contains('kept changing'),
@@ -1669,7 +2040,7 @@ void runPartStoreBattery() {
 
     test('two instances that each add one to a counter make every increment '
         'count', () async {
-      final shared = MemoryPartStore(maxValueBytes: _limit);
+      final shared = ForwardingPartStore.memory(maxValueBytes: _limit);
       final a = PartStoreBackend(store: shared, partSize: _partSize);
       final b = PartStoreBackend(store: shared, partSize: _partSize);
       addTearDown(a.dispose);
@@ -1735,7 +2106,7 @@ void runPartStoreBattery() {
 
     test('patchMetadata of different names from two Cellars at once keeps '
         'both', () async {
-      final shared = MemoryPartStore(maxValueBytes: _limit);
+      final shared = ForwardingPartStore.memory(maxValueBytes: _limit);
       final a = PartStoreBackend(store: shared, partSize: _partSize);
       final b = PartStoreBackend(store: shared, partSize: _partSize);
       addTearDown(a.dispose);
@@ -1774,7 +2145,7 @@ void runPartStoreBattery() {
     for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
       test('N of $limit bytes: objects from 0 to many times N, largest '
           'value at most N', () async {
-        final store = MemoryPartStore(maxValueBytes: limit);
+        final store = ForwardingPartStore.memory(maxValueBytes: limit);
         final backend = PartStoreBackend(store: store);
         addTearDown(backend.dispose);
         final sizes = [0, 1, limit ~/ 2, limit, limit + 1, limit * 3 + 7];

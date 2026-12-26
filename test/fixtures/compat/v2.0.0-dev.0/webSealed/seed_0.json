@@ -1,0 +1,51 @@
+{
+  "bucket": "photos",
+  "chunkSize": 4096,
+  "objects": [
+    {
+      "contentType": null,
+      "key": "sealed/empty",
+      "metadata": {},
+      "plaintext": "byte i is i mod 251",
+      "runs": false,
+      "size": 0
+    },
+    {
+      "contentType": null,
+      "key": "sealed/one",
+      "metadata": {},
+      "plaintext": "byte i is i mod 251",
+      "runs": false,
+      "size": 1
+    },
+    {
+      "contentType": null,
+      "key": "sealed/chunk",
+      "metadata": {},
+      "plaintext": "byte i is i mod 251",
+      "runs": false,
+      "size": 4096
+    },
+    {
+      "contentType": "image/jpeg",
+      "key": "sealed/three",
+      "metadata": {
+        "album": "x"
+      },
+      "plaintext": "byte i is i mod 251",
+      "runs": false,
+      "size": 12288
+    },
+    {
+      "contentType": null,
+      "key": "user/u1/a.jpg",
+      "metadata": {},
+      "plaintext": "byte i is i mod 251",
+      "runs": true,
+      "size": 8193
+    }
+  ],
+  "suite": 1,
+  "wrappingKey": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "wrappingKeyId": "k1"
+}

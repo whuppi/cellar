@@ -40,7 +40,7 @@ final class SameKeyFixture {
   /// The fixture of the checks of one stack.
   const SameKeyFixture({
     required this.backend,
-    required this.serialisesStreams,
+    required this.serializesStreams,
     required this.reportsProgress,
   });
 
@@ -49,7 +49,7 @@ final class SameKeyFixture {
 
   /// Whether the stack holds a key from the start of a streamed write to its
   /// end.
-  final bool serialisesStreams;
+  final bool serializesStreams;
 
   /// Whether the stack reports the progress of a streamed write.
   final bool reportsProgress;
@@ -59,7 +59,7 @@ final class SameKeyFixture {
     backend(),
     sameKeyKey,
     bytes,
-    type: 'type/\$tag',
+    type: 'type/$tag',
     metadata: {'writer': tag},
     reportsProgress: reportsProgress,
   );
@@ -68,7 +68,7 @@ final class SameKeyFixture {
   Future<void> writeWhole(Uint8List bytes, String tag) => backend().write(
     sameKeyKey,
     bytes,
-    WriteOptions(contentType: 'type/\$tag', metadata: {'writer': tag}),
+    WriteOptions(contentType: 'type/$tag', metadata: {'writer': tag}),
   );
 
   /// Expects [sameKeyKey] to hold what the write tagged [tag] wrote.
@@ -76,7 +76,7 @@ final class SameKeyFixture {
     backend(),
     sameKeyKey,
     bytes,
-    type: 'type/\$tag',
+    type: 'type/$tag',
     metadata: {'writer': tag},
   );
 }

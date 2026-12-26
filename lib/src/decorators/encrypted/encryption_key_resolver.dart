@@ -1,27 +1,21 @@
-/// Resolves encryption keys for file operations.
+/// Gives the encryption keys of objects that an earlier release of your app
+/// encrypted: the key resolver of an `EncryptorFormat`.
 ///
-/// The app provides the implementation backed by its own data store.
-/// The resolver maps a storage key to an encryption key.
-///
-/// ## How it works
-///
-/// The `EncryptedBackend` calls [resolveKey] with the full
-/// storage key string (e.g. "user/u1/photos/sunset"). The resolver
-/// decides how to interpret the key — it might parse it to read an
-/// entity ID, or use a fixed key for all files, or anything else.
-///
-/// This is maximally flexible: the resolver is not coupled to any
-/// particular key format or database schema.
+/// cellar asks it when it reads such an object, with the whole storage key (for
+/// example "user/u1/photos/sunset"). An object that cellar encrypts now has its
+/// wrapping key from `WrappingKeys`.
 ///
 /// ## Example implementation
 ///
 /// ```dart
 /// class MyKeyResolver implements EncryptionKeyResolver {
+///   MyKeyResolver(this.db);
+///
 ///   final MyDatabase db;
 ///
 ///   @override
 ///   Future<Object?> resolveKey(String storageKey) async {
-///     // Parse the entity ID from the key
+///     // Parse the entity ID from the storage key
 ///     final parts = storageKey.split('/');
 ///     if (parts.length < 4) return null;
 ///     final entityId = parts[3];
@@ -32,9 +26,12 @@
 ///   }
 ///
 ///   @override
-///   void clearCache() { _cache.clear(); }
+///   void clearCache() {} // This resolver caches nothing.
 /// }
 /// ```
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 //
 // DESIGN NOTE — the resolver takes the full key string, not parsed parts.
 //
@@ -50,11 +47,13 @@ abstract interface class EncryptionKeyResolver {
   /// (e.g. `"user/u1/photos/sunset"`).
   ///
   /// Returns the encryption key, or null if encryption is not available
-  /// for this key. The return type is `Object?` on purpose — cellar
-  /// doesn't care what kind of key your `ObjectEncryptor` expects.
+  /// for this storage key. The return type is `Object?` on purpose — cellar
+  /// doesn't care what kind of encryption key your `ObjectEncryptor`
+  /// expects.
   Future<Object?> resolveKey(String storageKey);
 
-  /// Forget the cached keys (call on a user lock or switch); a resolver that
-  /// keeps none returns at once.
+  /// Forgets the cached encryption keys. cellar never calls it: call it yourself
+  /// when a user locks the app or another user signs in. A resolver that caches
+  /// nothing returns at once.
   void clearCache();
 }

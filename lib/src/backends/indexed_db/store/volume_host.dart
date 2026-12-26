@@ -9,6 +9,8 @@ import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart';
 import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_databases.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
+import 'package:cellar/src/backends/indexed_db/store/volume_registry.dart'
+    show VolumeRecord;
 import 'package:cellar/src/contract/capabilities/volume_host.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/volume.dart';
@@ -36,7 +38,7 @@ final class IndexedDbVolumes implements VolumeHost {
   Future<List<String>> keys(String prefix) => _backend._volumeKeys(prefix);
 
   @override
-  Future<int> size(String key) => _backend._volumeSize(key);
+  Future<int?> size(String key) => _backend._volumeSize(key);
 
   @override
   Future<void> delete(String key) => _backend.delete(key);
@@ -67,6 +69,12 @@ final class IndexedDbVolumes implements VolumeHost {
 @visibleForTesting
 Future<void> Function(String destKey)? volumeCopyBeforeCommit;
 
+/// Called by every size of a volume between the read of its record and the read
+/// of its database or folder, so a test can delete the volume there. Not
+/// exported by the package.
+@visibleForTesting
+Future<void> Function(String key)? volumeSizeBeforeRead;
+
 /// The volumes of a bucket: a database or a folder per key, its copies, and the
 /// removal of what a crash left.
 final class VolumeHostStore {
@@ -85,10 +93,28 @@ final class VolumeHostStore {
   /// The storage removals of deleted volumes the browser finishes on its own.
   final BackgroundWork released = BackgroundWork();
 
+  /// How long cellar waits for a removal the browser has not answered. A
+  /// request queued behind a blocked one answers only when its holder lets go,
+  /// so the wait is bounded; the removal itself still happens then.
+  static const Duration removalWait = Duration(seconds: 1);
+
+  /// The removal in flight for each database name: one request per name per
+  /// instance, until the browser answers it.
+  final Map<String, ({Future<void> settled, Future<void> removed})> _removals =
+      {};
+
   ({Future<void> settled, Future<void> removed}) _discard(String name) {
+    final inFlight = _removals[name];
+    if (inFlight != null) return inFlight;
+
     final settled = Completer<void>();
     final removed = Completer<void>();
-    released.add(removed.future);
+    // Completes when the handler that takes the tombstone off has run to its
+    // end, so a settled backend has no tombstone left to remove. A removal the
+    // browser has not answered stays tracked until it answers.
+    final handled = Completer<void>();
+    released.add(handled.future);
+    Timer? bound;
     void settle() {
       if (!settled.isCompleted) settled.complete();
     }
@@ -97,40 +123,65 @@ final class VolumeHostStore {
       if (!removed.isCompleted) removed.complete();
     }
 
-    void send() {
+    void answered() {
+      bound?.cancel();
+      _removals.remove(name);
+    }
+
+    void giveUp() {
+      settle();
+      finishRemoved();
+      if (!handled.isCompleted) handled.complete();
+    }
+
+    Future<void> send() async {
+      final leave = await _raw.mayChangeOrNull('');
+      if (leave == null) {
+        answered();
+        giveUp();
+        return;
+      }
       final web.IDBOpenDBRequest request;
       try {
-        request = indexedDb.deleteDatabase(name);
+        request = deleteDatabaseOf(leave, name);
       } catch (_) {
-        settle();
-        finishRemoved();
+        answered();
+        giveUp();
         return;
       }
       request.onblocked = (web.Event event) {
         settle();
       }.toJS;
       request.onerror = (web.Event event) {
-        settle();
-        finishRemoved();
+        answered();
+        giveUp();
       }.toJS;
       request.onsuccess = (web.Event event) {
+        answered();
         unawaited(
           _forget(name).whenComplete(() {
             settle();
             finishRemoved();
+            if (!handled.isCompleted) handled.complete();
           }),
         );
       }.toJS;
     }
 
+    final answer = (settled: settled.future, removed: removed.future);
+    _removals[name] = answer;
+    bound = Timer(removalWait, () {
+      settle();
+      finishRemoved();
+    });
     // At once, or after the page's closed connections of this name are gone,
     // as an open does.
     if (hasClosedConnections(name)) {
       unawaited(awaitClosedConnections(name).then((_) => send()));
     } else {
-      send();
+      unawaited(send());
     }
-    return (settled: settled.future, removed: removed.future);
+    return answer;
   }
 
   Future<void> _forget(String name) async {
@@ -145,6 +196,7 @@ final class VolumeHostStore {
   /// of gone instances.
   Future<void> sweepTombstones({DateTime? deletionNow}) async {
     checkNotDisposed();
+    final removals = <Future<void>>[];
     for (final tombstone in await _raw.tombstones()) {
       if (tombstone.copy) {
         await _sweepCopy(
@@ -154,9 +206,10 @@ final class VolumeHostStore {
           deletionNow: deletionNow,
         );
       } else {
-        await discard(tombstone.name, tombstone.form);
+        removals.add(discard(tombstone.name, tombstone.form));
       }
     }
+    await Future.wait(removals);
     await _handles.sweep();
   }
 
@@ -203,18 +256,22 @@ final class VolumeHostStore {
     String destName,
     String destKey,
   ) async {
-    final source = await VolumeOpfs.at(
-      VolumeOpfs.pathOf(_raw.databaseName, sourceName),
+    final source = await readTyped(
+      key,
+      () => VolumeOpfs.at(VolumeOpfs.pathOf(_raw.databaseName, sourceName)),
     );
     if (source == null) {
-      throw CorruptedMetadataError(
+      throw CorruptedRecordError(
         key,
         cause: 'the folder of this volume is missing; its record names it',
       );
     }
-    final target = await VolumeOpfs.at(
-      VolumeOpfs.pathOf(dest._raw.databaseName, destName),
-      create: true,
+    final target = await writeTyped(
+      destKey,
+      () => VolumeOpfs.at(
+        VolumeOpfs.pathOf(dest._raw.databaseName, destName),
+        create: true,
+      ),
     );
     if (target == null) {
       throw CapabilityMissingError(
@@ -224,10 +281,12 @@ final class VolumeHostStore {
         needed: 'the origin private file system, which this page does not have',
       );
     }
-    final before = await VolumeOpfs.stampsOf(source, key);
-    await VolumeOpfs.copy(source, target, key);
+    Future<Map<String, String>> stamps() =>
+        readTyped(key, () => VolumeOpfs.stampsOf(source, key));
+    final before = await stamps();
+    await writeTyped(destKey, () => VolumeOpfs.copy(source, target, key));
     await volumeCopyBeforeCommit?.call(destKey);
-    final after = await VolumeOpfs.stampsOf(source, key);
+    final after = await stamps();
     if (before.length == after.length &&
         before.entries.every((entry) => after[entry.key] == entry.value)) {
       return;
@@ -275,7 +334,7 @@ final class VolumeHostStore {
 
   Future<Volume> _volumeCreate(String key, VolumeForm? requested) async {
     checkNotDisposed();
-    validateKey(key);
+    validateNewKey(key);
     final form = requested ?? VolumeForm.indexedDb;
     if (form == VolumeForm.directory && !(await _forms()).contains(form)) {
       throw CapabilityMissingError(
@@ -292,7 +351,7 @@ final class VolumeHostStore {
     );
     if (made.form == VolumeForm.directory) {
       final path = VolumeOpfs.pathOf(_raw.databaseName, made.name);
-      await VolumeOpfs.at(path, create: true);
+      await writeTyped(key, () => VolumeOpfs.at(path, create: true));
       return VolumeOpfsDirectory(key: key, path: path);
     }
     return VolumeIndexedDb(key: key, databaseName: made.name);
@@ -319,18 +378,42 @@ final class VolumeHostStore {
     return _raw.volumeKeys(prefix);
   }
 
-  Future<int> _volumeSize(String key) async {
+  /// The record and the bytes are in two databases, or a database and a folder,
+  /// so no transaction holds both. The record is read again after the bytes: a
+  /// name is never used for a second volume, so the same name there says that the
+  /// bytes were this volume's. Another name, or none, is looked up anew.
+  Future<int?> _volumeSize(String key) async {
     checkNotDisposed();
     validateKey(key);
-    final record = await _raw.volumeName(key);
-    if (record == null) return 0;
-    if (record.form == VolumeForm.directory) {
+    while (true) {
+      final record = await _raw.volumeName(key);
+      if (record == null) return null;
+      await volumeSizeBeforeRead?.call(key);
+      Future<bool> stands() async =>
+          (await _raw.volumeName(key))?.name == record.name;
+      final int bytes;
+      try {
+        bytes = await _bytesOf(record, key);
+      } on StorageError catch (error, stack) {
+        if (await stands()) Error.throwWithStackTrace(error, stack);
+        continue;
+      }
+      if (await stands()) return bytes;
+    }
+  }
+
+  /// The bytes of the volume [record] names; 0 when its database or folder does
+  /// not exist, as before an engine has opened it.
+  Future<int> _bytesOf(VolumeRecord record, String key) async {
+    if (record.form != VolumeForm.directory) {
+      return volumeDbSize(record.name, key);
+    }
+    return readTyped(key, () async {
       final folder = await VolumeOpfs.at(
         VolumeOpfs.pathOf(_raw.databaseName, record.name),
       );
-      return folder == null ? 0 : VolumeOpfs.bytesOf(folder, key);
-    }
-    return volumeDbSize(record.name, key);
+      return folder == null ? 0 : await VolumeOpfs.bytesOf(folder, key);
+    });
   }
 
   /// Deletes the volume at [key]. Its database or folder goes after the answer.
@@ -349,7 +432,7 @@ final class VolumeHostStore {
     checkNotDisposed();
     dest.checkNotDisposed();
     validateKey(key);
-    validateKey(destKey);
+    validateNewKey(destKey);
     final source = await _raw.volumeName(key);
     if (source == null) throw ObjectNotFoundError(key);
     if (await dest._raw.volumeName(destKey) != null) {
@@ -376,12 +459,15 @@ final class VolumeHostStore {
       if (form == VolumeForm.directory) {
         await _copyVolumeFolder(key, source.name, dest, name, destKey);
       } else {
+        final leave = await dest._raw.mayChange(destKey);
         await copyVolumeDb(
           source.name,
           key,
           name,
           destKey,
           dest._raw.durability,
+          leave: leave,
+          volumeYes: (volume) => dest._raw.mayChangeOfVolume(volume, destKey),
         );
         await volumeCopyBeforeCommit?.call(destKey);
       }
@@ -404,7 +490,7 @@ final class VolumeHostStore {
     checkNotDisposed();
     dest.checkNotDisposed();
     validateKey(key);
-    validateKey(destKey);
+    validateNewKey(destKey);
     if (dest._raw.databaseName == _raw.databaseName) {
       await _raw.moveVolume(key, destKey);
       return;

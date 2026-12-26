@@ -2,14 +2,16 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Create a web (IndexedDB) [StorageBackend] for one bucket.
 ///
 /// Each bucket gets its own IndexedDB database named `{name}__{bucket}`,
 /// so the browser tracks buckets as separate storage units. (Note:
-/// `Cellar.clearBucket` currently clears records via `deletePrefix('')`
-/// rather than `indexedDB.deleteDatabase` — same end state, done through
-/// the backend interface.)
+/// `Cellar.clearBucket` deletes the records and the volumes through the
+/// backend's `clear`, not with `indexedDB.deleteDatabase`: the database stays,
+/// with its format mark.)
 ///
 /// `purgeable` is accepted for API uniformity with native but is a no-op
 /// on web — IndexedDB quota is origin-wide, not per-DB.
@@ -33,13 +35,17 @@ Future<StorageBackend> initBackendForBucket({
   bool checksum = false,
   bool verifyReads = false,
   StorageRoots? roots,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
   Duration? heldStoreWait,
 }) async {
   if (excludeFromBackup) {
-    onNotice?.call(
-      'cellar: a browser cannot keep the bucket ${name}__$bucket out of the '
-      'device backup, so the system may back it up',
+    tell(
+      () => onNotice?.call(
+        StorageNotice(
+          'cellar: a browser cannot keep the bucket ${name}__$bucket out of the '
+          'device backup, so the system may back it up',
+        ),
+      ),
     );
   }
   return IndexedDbBackend(
@@ -53,12 +59,13 @@ Future<StorageBackend> initBackendForBucket({
 }
 
 /// The store an encrypted bucket decrypts into for `materialize`: none on
-/// the web, so it keeps today's path (the plaintext goes into the bucket's
-/// own database) until the web handle is rebuilt.
+/// the web. The bucket's own backend makes the handle there: a file of the
+/// origin private file system, or a Blob in memory where the page cannot make
+/// files. The plaintext never goes into the bucket's database.
 Future<StorageBackend?> initPlaintextBackend({
   required String root,
   required String bucket,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) async => null;
 
 /// Return a platform-default [StorageBackend] suitable for consumers
@@ -70,7 +77,7 @@ Future<StorageBackend?> initPlaintextBackend({
 Future<StorageBackend> initDefaultBackend({
   required String name,
   StorageRoots? roots,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) async {
   return IndexedDbBackend(databaseName: name, onNotice: onNotice);
 }

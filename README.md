@@ -23,11 +23,26 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license: MIT"></a>
 </p>
 
-An object store for Dart & Flutter: buckets, keys and prefixes, over the native filesystem, IndexedDB, or a backend you bring yourself. Buckets clean themselves up on rules you set, keys can be scoped per user, encryption is yours to plug in, and every read and write streams, so a large object never sits in memory whole.
+cellar stores bytes under a key: images, audio, video, documents, downloads, model files, caches. On a phone, a desktop or a server the bytes are files. In a browser they are in IndexedDB. Your code for objects is the same on every platform.
 
-Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a desktop tool, a CLI, and a server. Writes are atomic, errors are typed values, streams never buffer a whole object, and nothing in your code ever branches on platform.
+cellar does what plain files leave to you. After a crash you find the old object or the new one, never half of one. A write can say "only if nobody changed it", so two writers do not replace each other's work. An encrypted object still streams. cellar is pure Dart: no Flutter SDK and no plugins.
 
-> **Building a Flutter app?** You want [`cellar_flutter`](https://github.com/whuppi/cellar_flutter) — one `openCellar()` call resolves the storage roots on every platform (on Android only the app itself can ask for them) and re-exports this entire API.
+> **Building a Flutter app?** Use [`cellar_flutter`](https://github.com/whuppi/cellar_flutter). Its `openCellar()` finds the folders of your app and gives you this whole API. Everything on this page applies to it.
+
+> **Upgrading from an older version?** Read the [migration guide](docs/MIGRATION.md) first. It shows each change with the code before and after. cellar opens the data that older versions stored.
+
+| | What you can do |
+|:---|:---|
+| **Store** | Keep bytes under a key, with a content type and your own metadata |
+| **Stream** | Write from a stream, read as a stream, read one range of bytes |
+| **Organise** | Group data in buckets, use prefixes as folders, give each user a prefix |
+| **Limit** | Set a size limit and an age limit for a bucket. cellar deletes the oldest objects |
+| **Change safely** | Rely on atomic writes. Write only if nobody else changed the object |
+| **Protect** | Encrypt objects, and still stream them and read any part. Find damaged objects with checksums |
+| **Give to other code** | Get a real file path or URL. Give a database engine, such as SQLite, a place |
+| **Store elsewhere** | Choose your own folders, or store in a place of your own |
+
+cellar is not a database, not a store for small settings and not a file picker. [Not in the box](#not-in-the-box) says what to use for those.
 
 > like it? a [⭐ star](https://github.com/whuppi/cellar) or [👍 like](https://pub.dev/packages/cellar) is the entire marketing budget. [Bugs & features →](https://github.com/whuppi/cellar/issues)
 
@@ -38,27 +53,28 @@ Pure Dart: no Flutter SDK, no plugins. The same package runs in a phone app, a d
 
 - [Install](#install)
 - [Quick start](#quick-start)
-- [The model](#the-model)
-  - [Keys](#keys)
-  - [Buckets](#buckets)
-  - [Tenant scoping with `keyPrefix`](#tenant-scoping-with-keyprefix)
-- [Which call do I use](#which-call-do-i-use)
+- [How your data is organised](#how-your-data-is-organised)
 - [Usage](#usage)
-  - [Store](#store)
-  - [Stream](#stream)
-  - [Change only if unchanged](#change-only-if-unchanged)
-  - [Lifecycle](#lifecycle)
+  - [Write](#write)
+  - [Read](#read)
+  - [Find and list](#find-and-list)
+  - [Delete](#delete)
+  - [Copy and move](#copy-and-move)
+  - [Know when something changes](#know-when-something-changes)
+  - [Write only if nobody else did](#write-only-if-nobody-else-did)
+  - [Keep a bucket within limits](#keep-a-bucket-within-limits)
+  - [Know what the system may delete](#know-what-the-system-may-delete)
+  - [Check for damage](#check-for-damage)
   - [Encrypt](#encrypt)
-  - [Materialize](#materialize)
-  - [Volumes](#volumes)
-  - [Your own folder — `FileSystemBackend`](#your-own-folder--filesystembackend)
-  - [Bring your own backend](#bring-your-own-backend)
-- [Error handling](#error-handling)
-- [Going back to an older build](#going-back-to-an-older-build)
-- [Platform support](#platform-support)
-- [What cellar is not](#what-cellar-is-not)
+  - [Give other code a file path or a URL](#give-other-code-a-file-path-or-a-url)
+  - [Give a database engine a place](#give-a-database-engine-a-place)
+  - [Choose the folder of each bucket](#choose-the-folder-of-each-bucket)
+- [On the web](#on-the-web)
+- [When something fails](#when-something-fails)
+- [What you can rely on](#what-you-can-rely-on)
+- [Where it runs](#where-it-runs)
 - [Not in the box](#not-in-the-box)
-- [For maintainers](#for-maintainers)
+- [Store somewhere else](#store-somewhere-else)
 - [Docs](#docs)
 
 </details>
@@ -72,141 +88,845 @@ dependencies:
   cellar:
 ```
 
-No platform setup, no permissions, no per-platform Dart.
+To store and read data, you need no setup step and no permissions.
 
-One rule up front: **the core never guesses where your data lives.** You pass a `roots:` pair on native, or hand `Cellar.withBackends` a `FileSystemBackend` over a folder of your own; web needs nothing (IndexedDB). Flutter apps skip even that — [`cellar_flutter`](https://github.com/whuppi/cellar_flutter)'s `openCellar()` resolves the locations on every platform. The split is deliberate: cellar knows *how* to store on each system, your app says *where*, and `cellar_flutter` is only the Flutter way of saying where ([How and where](https://github.com/whuppi/cellar/blob/dev/docs/ARCHITECTURE.md#how-and-where)).
+cellar never guesses where your data lives. You decide:
+
+| What you want | What you do |
+|:---|:---|
+| cellar finds the folders for me | In a Flutter app, call `openCellar()` from [`cellar_flutter`](https://github.com/whuppi/cellar_flutter) |
+| I give two folders: one for data, one for cache | Pass `roots:`, as in the [quick start](#quick-start) |
+| I choose the folder of each bucket | See [Choose the folder of each bucket](#choose-the-folder-of-each-bucket) |
+| My code runs in a browser | Nothing. A browser has no folders |
 
 ---
 
 ## Quick start
 
-Construct, open, use, dispose — the whole lifecycle:
+Open the cellar, put something on a shelf, and take it down again:
 
-```dart
+```dart @example /test/doc_samples/quick_start.dart#quick_start
 import 'package:cellar/cellar.dart';
 
 final cellar = Cellar(
-  name: 'my_tool',
+  name: 'jellyflix',
   roots: StorageRoots(
-    persistent: '/var/lib/my_tool',   // persistent buckets
-    purgeable: '/var/cache/my_tool',  // buckets the system may delete
+    // for data that must stay
+    persistent: '/var/lib/jellyflix',
+    // for data that the system may delete
+    purgeable: '/var/cache/jellyflix',
   ),
 );
 await cellar.open();
 
-await cellar.write('photos/sunset', imageBytes, contentType: 'image/png');
-final bytes = await cellar.read('photos/sunset');
-final exists = await cellar.exists('photos/sunset');
-await cellar.delete('photos/sunset');
+// the poster of tonight's film goes on the shelf
+await cellar.write(
+  'posters/spirited-away',
+  posterBytes,
+  contentType: 'image/jpeg',
+);
+final poster = await cellar.read('posters/spirited-away');
+final onShelf = await cellar.exists('posters/spirited-away');
+// pip would never delete this one. it is here to show you the call
+await cellar.delete('posters/spirited-away');
 
-await cellar.dispose(); // on shutdown, profile switch, etc.
+// when your program ends
+await cellar.dispose();
 ```
 
-That's the shape of every call: a `/`-separated key in, bytes or metadata out — `write`, `read`, `head`, `list`, `copy`, `move`, `materialize`.
+Call `open()` before any other call. A call before `open()` or after `dispose()` throws `StateError`. Await your own calls before `dispose()`: in a browser, `dispose()` does not wait for them.
 
-Same code on every platform: native lands in real files under the app's private directory, web lands in IndexedDB (large objects chunked automatically, so a 1 GB blob doesn't OOM the tab).
+In your own tests, use `memoryCellar()` from `package:cellar/testing.dart`: a cellar that keeps everything in memory. Give it the same `buckets`, `defaultBucket`, `keyPrefix` and `encryption` as your app.
 
 <details>
-<summary><b>🧩 the four lifecycle stages, precisely</b></summary>
+<summary><b>🧩 what happens at <code>open()</code> and <code>dispose()</code>?</b></summary>
 
 <br>
 
-1. **Construct** — `Cellar(...)`. Synchronous. Validates the configuration, stores it. No IO.
-2. **Open** — `await cellar.open()`. Creates bucket directories, applies OS attributes (backup exclusion), sweeps Windows tombstones, runs `clearOnOpen` rules, starts the lifecycle timer. Idempotent.
-3. **Use** — every data method, all async.
-4. **Dispose** — `await cellar.dispose()`. Stops the lifecycle, finishes what runs, disposes the backends it built. A disposed cellar can't be opened again — construct a new one.
+| Step | Call | What happens |
+|:---|:---|:---|
+| Construct | `Cellar(...)` | Checks your configuration. Reads and writes nothing. |
+| Open | `await cellar.open()` | Clears the scratch buckets, starts the lifecycle timer. The first write of a bucket creates its folder. |
+| Use | `write`, `read`, `list`, ... | Every call is asynchronous. |
+| Dispose | `await cellar.dispose()` | Stops the timer, waits for a lifecycle check that is running, and closes what cellar built. |
 
-Operations before `open()` or after `dispose()` throw `StateError` — the lifecycle can't be half-entered.
+A second `open()` returns at once. You cannot open a cellar again after `dispose()`: construct a new one.
 
 </details>
 
 ---
 
-## The model
+## How your data is organised
 
-Two organizational concepts. Everything else is a feature attached to them.
+| What you have | cellar's word |
+|:---|:---|
+| Some bytes with a name, a content type and your own metadata | an object |
+| The name. It can have parts with `/` between them: `photos/2026/sunset` | a key |
+| The start of a name, used like a folder: `photos/` | a prefix |
+| A kind of data with its own rules, for example a cache | a bucket |
+| The data of one user, kept separate from the other users | a `keyPrefix` |
+| A database file that an engine rewrites in place | a volume |
 
 ### Keys
 
-Keys are a grammar, not file paths: `/`-separated segments of `[a-zA-Z0-9][a-zA-Z0-9._-]*`. No traversal, no leading/trailing or doubled `/`, nothing Windows-unsafe. The same key works on every backend, and `validateKey` / `validatePrefix` are exported so you can pre-check user input. Letter case counts on every platform: `photos/a` and `Photos/a` are two objects. The file that holds an object has a name that cellar makes from the key, so never build a file path from a key: `materialize` gives you a path that other code can open.
-
-Two more rules apply to every key, and they are the same on every platform. A segment may not end in `.meta.json` or contain `.cellar_write.` or `.cellar_tombstone.`, because on the filesystem cellar keeps its own files under those names, so every operation that takes a key refuses such a key with `InvalidKeyError`, reads and deletes included. A key with one of these segments is not a key. And a key cannot be both an object and a folder of other objects: while `albums/summer` is an object, `albums/summer/1` is refused, and the other way round (`KeyConflictError`, naming both keys). An object lives at its key's path, and a path is a file or a folder, never both. Overwriting is fine, a key is free again after you delete the object in the way, and a web store that an earlier version filled with both keys keeps working for both.
-
-A key may have at most 320 characters, counted as the key the backend is given, a scope's prefix included, and the same on every platform. A call that would create a longer key is refused before anything is written, with `KeyTooLongError` (a kind of `InvalidKeyError` that names the key, its length and the limit): a write, a streamed write, a copy or move onto it, a volume, and a prefix copy or move whose one destination (an object or a volume) is too long, which moves nothing. A metadata change of a key that does not exist stays `ObjectNotFoundError`. Reads, listings, deletes and the source of a copy or move are never refused, and an object an older build stored under a longer key can still be overwritten. 320 characters fit every system when the bucket's folder is at most 250 characters long. A longer folder can make macOS refuse a key, with the same error; Windows takes about 32,000 characters for a whole path, so it does not.
-
-Listing and bulk deletion use **raw string prefixes**, S3-style: `list('photos')` matches `photos/a` *and* `photos_old/b` — end with `/` to scope to a pseudo-directory.
-
-### Buckets
-
-A bucket is a **named category of data with optional rules attached** — permanent vs cache vs scratch, backed-up vs excluded. Apps that don't need them use the default bucket implicitly.
-
-```dart
-final cellar = Cellar(
-  name: 'my_app',
-  roots: myRoots,   // your StorageRoots — see Quick start
-  buckets: {
-    'main': BucketConfig(),                                    // permanent, backed up
-    'image_cache': BucketConfig(
-      lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),    // 100 MB cap
-      excludeFromBackup: true,                                            // skip iCloud / Time Machine
-    ),
-    'pending_uploads': BucketConfig(lifecycle: Lifecycle.scratch()), // clear on open
-  },
-  defaultBucket: 'main',
-);
-await cellar.open();
-
-await cellar.write('messages/abc', bytes);                        // default bucket
-await cellar.write('thumb/abc', smallBytes, bucket: 'image_cache');
-await cellar.clearBucket('image_cache');                        // one atomic clear
-```
-
-`copy` and `move` with `toBucket:` stream across buckets with metadata; `copyPrefix` and `movePrefix` do the same for a whole key prefix, within one bucket or across two, and `moveBucket` migrates whole buckets (optionally filtered by key). `copy` and `move` take `ifAbsent: true` to throw `PreconditionFailedError` naming the destination rather than replace an object already there, including one that appears before the commit. A `move` inside one bucket renames the file on the filesystem, so it costs no copy of the object's bytes; across buckets, a move copies the object and then deletes the source, since two buckets are two backends.
-
-### Tenant scoping with `keyPrefix`
-
-One string stamps a namespace onto every key in the cellar — per-user data, test isolation, migration prefixes:
-
-```dart
-final cellar = Cellar(name: 'my_app', roots: myRoots, keyPrefix: 'user/$uid');
-
-await cellar.write('photos/cat', bytes);   // stored at user/<uid>/photos/cat
-final all = await cellar.list('');         // keys come back scope-relative: photos/cat
-```
-
-Results speak the same scope-relative keys you write with — a listed key round-trips into `read()` unchanged. The prefix exists only at rest.
+- A key has segments with `/` between them: `photos/sunset-1.png`.
+- A segment starts with a letter (`a` to `z`, `A` to `Z`) or a digit. After that it can have letters, digits, `.`, `_` and `-`.
+- Upper and lower case are different on every platform: `photos/a` and `Photos/a` are two objects.
+- A prefix is plain text. `list('photos')` also matches `photos_old/b`. End it with `/` to mean one folder.
+- Do not build a file path from a key. The file on disk can have another name.
 
 <details>
-<summary><b>🧩 buckets vs keyPrefix — which one do i want?</b></summary>
+<summary><b>🧰 every rule for a key, and the error for each</b></summary>
 
 <br>
 
-They're different axes. **Buckets** divide data by *kind* — what rules it lives under (does it expire? is it backed up? can I clear it wholesale?). **keyPrefix** divides data by *owner* — whose data it is.
+| If your key | You get |
+|:---|:---|
+| has an empty segment, or `/` at the start or at the end | `InvalidKeyError` |
+| has a character other than letters, digits, `.`, `_` and `-`, or a segment that starts with `.`, `_` or `-` | `InvalidKeyError` |
+| is longer than 320 characters with the `keyPrefix`, in a call that creates it | `KeyTooLongError` |
+| is already a folder of objects, or is under a key that is an object | `KeyConflictError` |
+| has a segment that ends in `.meta.json`, in a call that creates it | `InvalidKeyError` |
+| has a segment with `.cellar_write.` or `.cellar_tombstone.` in it, in a call that creates it | `InvalidKeyError` |
 
-One cellar has one `keyPrefix`; all its buckets share it. Need multiple namespaces alive at once — per-user data AND device-wide data? Open multiple cellars; each is its own closed universe, and there's no API that can accidentally cross tenants:
-
-```dart
-final accountCellar = Cellar(name: 'my_app', roots: myRoots, keyPrefix: 'user/$uid');
-final deviceCellar = Cellar(name: 'my_app_device', roots: myRoots);
-```
-
-The one crossover: `clearBucket` ignores the prefix — clearing is a bucket-level operation, across all tenants. Per-tenant deletion is `deletePrefix('')`, which honors it. Cross-namespace transfers aren't built in — stream-read from one cellar, stream-write to the other.
+Check a key from user input with `validateKey` or `validatePrefix`.
 
 </details>
 
+### Buckets
+
+A bucket is a kind of data with its own rules. If you need only one kind, use the default bucket and never name it.
+
+```dart @example /test/doc_samples/run/readme.dart#buckets
+final cellar = Cellar(
+  name: 'jellyflix',
+  roots: myRoots,
+  buckets: {
+    // the shelf: stays, and is backed up
+    'library': BucketConfig(),
+    // posters and thumbnails: at most 100 MB, not in the system's backup
+    'image_cache': BucketConfig(
+      lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
+      excludeFromBackup: true,
+    ),
+    // half-finished downloads: cleared at every open()
+    'downloading': BucketConfig(lifecycle: Lifecycle.scratch()),
+  },
+  defaultBucket: 'library',
+);
+await cellar.open();
+
+// no bucket named: this one goes to the default bucket
+await cellar.write('subtitles/one-piece/s01e03.en', subtitleBytes);
+await cellar.write('posters/one-piece', posterBytes, bucket: 'image_cache');
+```
+
+You can add `bucket:` to every call that takes a key.
+
+### One prefix per user
+
+Set `keyPrefix` to keep the data of each user, or of each profile, separate. cellar adds it to every key that you give, and returns keys without it.
+
+```dart @example /test/doc_samples/run/readme.dart#key_prefix
+// this cellar is dad's profile
+final cellar = Cellar(
+  name: 'jellyflix',
+  roots: myRoots,
+  keyPrefix: 'profile/dad',
+);
+await cellar.open();
+
+// stored at profile/dad/watchlist
+await cellar.write('watchlist', watchlistBytes);
+// dad gets his own keys back, without the prefix: watchlist
+final mine = await cellar.list('');
+```
+
+| You want to separate | Use | Example |
+|:---|:---|:---|
+| kinds of data with different rules | buckets | `library`, `image_cache` |
+| the data of each user or profile | `keyPrefix` | `profile/dad` |
+
+One cellar has one `keyPrefix`. For two profiles at the same time, open two cellars. One person can have two profiles in the same way: `profile/dad` and `profile/dad-late-night`.
+
+- A profile reaches only its own keys: `list`, `walk` and `deletePrefix` see nothing outside the prefix. `clearBucket` clears the bucket for every profile.
+- A prefix separates names, and it locks nothing. A person who can read the files of the device reads every profile. To lock a profile, [give it its own wrapping key](#give-each-profile-its-own-wrapping-key).
+
 ---
 
-## When your app is open in two tabs
+## Usage
 
-On the web, a new build of your app may need to upgrade the store while an older build still has it open in another tab. The browser then makes the new tab wait until that tab closes or reloads, and cellar cannot end that wait. What holds the store is usually an older build; a tab that hangs looks the same.
+The samples use an open `cellar`. The [API reference](https://pub.dev/documentation/cellar/latest/) has the full contract of every call.
 
-1. Listen to `storeAccessChanges` before you call `open()`, and show your first screen before you await `open()`. In Flutter, a `StreamBuilder` on `storeAccessChanges` can show a notice while `storeAccess` is `heldByOlderBuild`, and delete it when it is `free`.
-2. By default `open()` waits ten seconds, then throws `StoreHeldError`. Nothing was changed, and the same call succeeds once the hold ends. Pass `heldStoreWait: null` to wait without a limit instead.
-3. When `storeAccess` is `supersededByNewerBuild`, this tab runs an older build, and every call throws `IncompatibleStoreError`. Reload the page.
-4. A reload must fetch the new build. Serve `index.html` and `flutter_bootstrap.js` with a `Cache-Control` header that makes the browser check them on every load, as [Flutter's web FAQ](https://docs.flutter.dev/platform-integration/web/faq) shows.
+### Write
 
-<!-- readme-drift: lib/old_tab.dart -->
+```dart @example /test/doc_samples/run/readme.dart#write
+await cellar.write(
+  'subtitles/one-piece/s01e03.en',
+  subtitleBytes,
+  contentType: 'text/vtt',
+  metadata: {'lang': 'en', 'draft': 'yes'},
+);
+
+// from a stream: a download, a recording, a large file
+await cellar.writeStream(
+  'episodes/one-piece/s01e03',
+  downloadStream,
+  onProgress: (written, total) => updateBar(written),
+);
+
+// pip read the subtitles and found no mistake: change the metadata only.
+// the bytes and the content type stay as they are
+await cellar.patchMetadata(
+  'subtitles/one-piece/s01e03.en',
+  set: {'checkedBy': 'pip'},
+  remove: ['draft'],
+);
+```
+
+<!-- needs:begin write -->
+| I want to | Use | Good to know |
+|:---|:---|:---|
+| store bytes that I hold in memory | `write` | The whole object is in memory. |
+| store what a stream produces | `writeStream` | One piece at a time, whatever the size. |
+| change the metadata of an object and keep its bytes | `replaceMetadata`, `patchMetadata` | The bytes are not read. `patchMetadata` changes some entries. `replaceMetadata` replaces them all. |
+<!-- needs:end write -->
+
+- A write replaces the object at the key. It is atomic: see [What you can rely on](#what-you-can-rely-on).
+- Do not start a metadata name with `cellar.`. cellar keeps those names for itself, and a write with one throws `ArgumentError`.
+
+### Read
+
+```dart @example /test/doc_samples/run/readme.dart#read
+final subtitles = await cellar.read('subtitles/one-piece/s01e03.en');
+
+// a whole episode, a small part at a time
+await for (final chunk in cellar.readStream('episodes/one-piece/s01e03')) {
+  player.add(chunk);
+}
+
+// one range of bytes, for example to seek to minute 12
+final slice = await cellar.readRange(
+  'episodes/one-piece/s01e03',
+  start: 44100,
+  length: 8192,
+);
+```
+
+<!-- needs:begin read -->
+| I want to | Use | Good to know |
+|:---|:---|:---|
+| read a whole object into memory | `read` | The whole object is in memory. |
+| read a whole object in order, with bounded memory | `readStream` | One piece at a time. You cannot seek. |
+| read one range of bytes | `readRange` | Only the range is in memory. |
+| give a whole file or a URL to code that is not Dart | `materialize` | See [Give other code a file path or a URL](#give-other-code-a-file-path-or-a-url). |
+<!-- needs:end read -->
+
+A read of a missing key throws `ObjectNotFoundError`.
+
+### Find and list
+
+```dart @example /test/doc_samples/run/readme.dart#find_and_list
+// null when there is no object
+final info = await cellar.head('posters/spirited-away');
+print('${info?.size} bytes, ${info?.contentType}, ${info?.metadata}');
+
+// everything under a prefix, sorted by key
+final posters = await cellar.list('posters/');
+
+// a long series: one object at a time
+await for (final entry in cellar.walk('episodes/', withInfo: true)) {
+  print('${entry.key}: ${entry.info?.size} bytes');
+}
+```
+
+<!-- needs:begin list -->
+| I want to | Use | Good to know |
+|:---|:---|:---|
+| know whether an object exists | `exists` | No metadata is read. |
+| get the facts of one object | `head` | Size, content type, metadata, date, etag. No bytes of the object are read. |
+| get everything under a prefix at once | `list`, `listKeys` | The whole result is in memory, sorted by key. |
+| go through a large bucket | `walk` | One object at a time, in no promised order. |
+| get one page, and keep nothing between calls | `listPage` | You get a page and a cursor. A null cursor means the end. |
+| know how much is stored | `storedBytes` | For a bucket, or for a prefix. |
+<!-- needs:end list -->
+
+### Delete
+
+```dart @example /test/doc_samples/run/readme.dart#delete
+// one object. a missing key is not an error
+await cellar.delete('episodes/planet-earth/s01e03');
+// every object under the prefix: the whole series
+await cellar.deletePrefix('episodes/planet-earth/');
+// the whole bucket
+await cellar.clearBucket('image_cache');
+```
+
+<!-- needs:begin delete -->
+| I want to | Use | Good to know |
+|:---|:---|:---|
+| delete one object | `delete` | A missing key is not an error. |
+| delete everything under a prefix | `deletePrefix` | Objects only: volumes stay. Only the data of this `keyPrefix`. |
+| clear a whole bucket | `clearBucket` | Objects and volumes, for every `keyPrefix`. |
+<!-- needs:end delete -->
+
+### Copy and move
+
+```dart @example /test/doc_samples/run/readme.dart#copy_and_move
+await cellar.copy('watchlist', 'watchlist_backup');
+
+// a rename
+await cellar.move('posters/untitled', 'posters/re-zero');
+// the download is complete: out of 'downloading', onto the shelf
+await cellar.move(
+  'episodes/re-zero/s03e07',
+  'episodes/re-zero/s03e07',
+  bucket: 'downloading',
+  toBucket: 'library',
+);
+// every object under a prefix
+await cellar.movePrefix('episodes/new/', 'episodes/seen/');
+// never replaces an object
+await cellar.copy('watchlist', 'watchlist_2026', ifAbsent: true);
+```
+
+- A move inside one bucket on the filesystem is a rename. No bytes are copied, unless you pass `ifAbsent: true`.
+- A move into another bucket copies the object and then deletes the source.
+- With `ifAbsent: true`, cellar never replaces an object. It throws `PreconditionFailedError`.
+- An encrypted object stays encrypted when you copy or move it. Another bucket encrypts it again, and so does a place with another wrapping key.
+- If the other bucket has no encryption, the call throws `CapabilityMissingError` and stores nothing.
+- You also have `copyPrefix` and `moveBucket`.
+
+### Know when something changes
+
+Listen to `cellar.changes`. You get an event after this `Cellar` object stored a change.
+
+```dart @example /test/doc_samples/run/readme.dart#changes
+await for (final change in cellar.changes) {
+  // a new episode is on the shelf: show the shelf again
+  if (change.touches('episodes/re-zero/s03e07', bucket: 'library')) {
+    await refreshShelf();
+  }
+}
+```
+
+- `KeyChanged` is for one key: a write, a delete, a copy onto it, an eviction.
+- `PrefixChanged` is for everything under a prefix: `deletePrefix`, `clearBucket`, `copyPrefix`, `movePrefix`, `moveBucket`.
+- `changes` reports only what this `Cellar` object did. To see the changes of another tab or process, compare etags.
+
+### Write only if nobody else did
+
+Two writers read the same object. Both change it, and both write it back. The second write replaces the first, and nobody notices.
+
+Every object has an `etag`: a stamp that changes with every write. Give the stamp back with your write. cellar then writes only if the stamp is still the same.
+
+```dart @example /test/doc_samples/run/readme.dart#if_match
+// where dad stopped, as this window sees it now
+final info = await cellar.head('continue-watching/planet-earth');
+
+// ... this window plays ten more minutes ...
+
+// save the new position, but only if the other window saved none
+await cellar.write(
+  'continue-watching/planet-earth',
+  newPosition,
+  ifMatch: info!.etag,
+);
+```
+
+If the stamp has moved, the call throws `PreconditionFailedError`. Nothing was written: the object is as the other writer left it. Read it again, and decide with the new bytes.
+
+**Create only if it does not exist yet.** Pass `ifAbsent: true`:
+
+```dart @example /test/doc_samples/run/readme.dart#if_absent
+// the first writer wins. a second one gets PreconditionFailedError
+await cellar.write('watchlist', firstWatchlist, ifAbsent: true);
+```
+
+- cellar checks the condition inside the commit. So the check is correct when other isolates, processes or tabs write too.
+- `delete`, `replaceMetadata` and `patchMetadata` take `ifMatch` too.
+- A counter must try again when another writer was faster. The whole loop is below.
+
+<details>
+<summary><b>🧰 the whole loop: try again when another writer was faster</b></summary>
+
+<br>
+
+It reads, changes and writes back, and starts again after a `PreconditionFailedError`. It also covers the first write, when there is no object yet:
+
+```dart @example /test/doc_samples/run/readme.dart#count_play
+// pip pressed play again: count it.
+// read, change, write back. start again if another writer was faster
+while (true) {
+  final info = await cellar.head('rewatches/spirited-away');
+  final value = info == null
+      ? 0
+      : int.parse(utf8.decode(await cellar.read('rewatches/spirited-away')));
+  try {
+    await cellar.write(
+      'rewatches/spirited-away',
+      Uint8List.fromList(utf8.encode('${value + 1}')),
+      // only if the object still has this etag
+      ifMatch: info?.etag,
+      // only if there is still no object
+      ifAbsent: info == null,
+    );
+    break;
+  } on PreconditionFailedError {
+    // another writer changed the object first. nothing was written
+  }
+}
+```
+
+</details>
+
+#### Change several objects as one step
+
+cellar changes one object at a time. To change a set, write the new objects under new keys. Then change one small object that names the set. Readers read the small object first, so they see the old set or the new set, never a mix.
+
+```dart @example /test/doc_samples/run/readme.dart#change_set
+final pointer = await cellar.head('shelf/current');
+// a new random id for each set, so two writers never share one
+final next = 'shelf/${newRandomId()}';
+// the episode, its subtitles and its thumbnail, under new keys
+await cellar.write('$next/episode', episodeBytes);
+await cellar.write('$next/subtitles', subtitleBytes);
+await cellar.write('$next/thumbnail', thumbnailBytes);
+// one small write puts all three on the shelf, or none
+await cellar.write(
+  'shelf/current',
+  Uint8List.fromList(utf8.encode(next)),
+  ifMatch: pointer?.etag,
+  ifAbsent: pointer == null,
+);
+// afterwards, delete the objects of the old set
+```
+
+### Keep a bucket within limits
+
+Some things get better in a cellar with age. A cache does not. So give a bucket a size limit or an age limit. cellar checks the bucket on a timer and evicts (deletes) what is over the limit.
+
+```dart @example /test/doc_samples/run/readme.dart#limits
+final buckets = {
+  // posters: at most 100 MB. cellar evicts the oldest objects first
+  'image_cache': BucketConfig(
+    lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),
+  ),
+  // a download for a flight: cellar evicts it after 30 days
+  'downloads': BucketConfig(
+    lifecycle: Lifecycle(maxAge: Duration(days: 30)),
+  ),
+  // half-finished downloads: cleared at every open()
+  'downloading': BucketConfig(lifecycle: Lifecycle.scratch()),
+};
+```
+
+- Between two checks a bucket can be over its limit.
+- Call `runLifecycle()` to check now. Call `shrinkTo(bytes)` to make a bucket smaller now.
+- A bucket with `Lifecycle.scratch()` is cleared at every `open()`, also when another tab or process uses it.
+
+<details>
+<summary><b>🧰 every setting of <code>Lifecycle</code></b></summary>
+
+<br>
+
+| You want to | Set |
+|:---|:---|
+| keep the bucket under a size | `maxBytes` |
+| delete objects after some time | `maxAge` |
+| check the size limit after every write, not only on the timer | `enforceOnWrite: true` |
+| keep the objects that your app read recently | `order: EvictionOrder.unreadFirst` |
+| never evict some objects | `canEvict`, your function. It gets the bucket, the object and the reason |
+| know which objects were evicted | `onEvicted`, your function |
+| check more often, or less often | `runInterval` |
+| leave free room after a check | `evictTo` |
+| start with an empty bucket at every `open()` | `Lifecycle.scratch()` |
+| put the bucket in the cache folder, which the system may delete | `purgeable: true`. `Lifecycle.cache` sets it |
+
+If an eviction fails, cellar calls the `onLifecycleError` function that you gave to `Cellar`, with the bucket, the key and the error, and continues.
+
+</details>
+
+**`maxAge` and the clock.** `maxAge` deletes data, and the clock of a device can be wrong. So cellar never deletes by age after only one reading of the clock. If you have a better clock, for example the time from your server, give it as `trustedNow`. cellar then uses only that time for age.
+
+```dart @example /test/doc_samples/run/readme.dart#trusted_now
+final cellar = Cellar(
+  name: 'jellyflix',
+  roots: myRoots,
+  // a DateTime, or null if you have none now
+  trustedNow: () async => myServerTime(),
+);
+```
+
+Use `maxAge` only for data that you can lose. Full contract: `Lifecycle.maxAge` in the [API reference](https://pub.dev/documentation/cellar/latest/).
+
+### Know what the system may delete
+
+cellar deletes an object only when your code or your rules say so. But the system that holds the bytes can sometimes delete them too:
+
+| Your data is in | It can be deleted by |
+|:---|:---|
+| the cache folder of a phone (a bucket with `purgeable: true`) | the system, when the device has little space |
+| any other folder | only the user and your app |
+| a browser that has not granted persistence | the browser, when it has little space or the user stays away |
+| a browser that has granted persistence | only the user |
+
+A browser deletes everything of your site at once: every bucket and every volume.
+
+```dart @example /test/doc_samples/run/readme.dart#persistence
+// persistent, bestEffort or unknown
+final state = await cellar.persistence(bucket: 'library');
+
+if (state == StoragePersistence.bestEffort) {
+  // if the browser refuses, you get bestEffort again. it is not an error
+  await cellar.requestPersistence();
+}
+```
+
+cellar never asks for the grant by itself. Ask when the user saves something important, inside a click or a tap.
+
+### Check for damage
+
+A disk can return other bytes than you stored. Turn on a checksum for a bucket, and cellar can find such an object.
+
+```dart @example /test/doc_samples/run/readme.dart#checksum
+final cellar = Cellar(
+  name: 'jellyflix',
+  roots: myRoots,
+  buckets: {
+    'default': const BucketConfig(checksum: true, verifyReads: true),
+  },
+);
+await cellar.open();
+
+// VerifyOutcome.verified, or VerifyOutcome.noChecksum if the object has none.
+// if the bytes are damaged, verify throws CorruptedObjectError
+final outcome = await cellar.verify('episodes/planet-earth/s01e03');
+```
+
+- `checksum: true` stores a checksum with every object that you write from now on.
+- `verifyReads: true` checks every `read` and every `readStream`. It does not check `readRange` and `materialize`.
+- `verifyReads` does not check the checksum of an encrypted object of at most one chunk. Its encryption checks those bytes anyway.
+- A checksum finds damage. It does not protect you from a person who changes the bytes.
+
+### Encrypt
+
+Give cellar a cipher and a wrapping key: 32 secret bytes that your app keeps. cellar then encrypts every object that you write, in chunks. So you can still stream an encrypted object, and read any range of it. The cipher, AES-256-GCM, is in the package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers).
+
+<!-- sample: shown, it needs cellar_ciphers, which is not on pub.dev yet -->
 ```dart
+import 'package:cellar/cellar.dart';
+import 'package:cellar_ciphers/cellar_ciphers.dart';
+
+final cellar = Cellar(
+  name: 'jellyflix',
+  roots: myRoots,
+  encryption: CellarEncryption.withKey(aes256Gcm, wrappingKeyBytes),
+);
+await cellar.open();
+
+// what dad watched is nobody's business: stored encrypted
+await cellar.write('watch-history', historyBytes);
+// you get the plain bytes back
+final history = await cellar.read('watch-history');
+```
+
+- `wrappingKeyBytes` is 32 random bytes. Make them one time with `Random.secure()`, and keep them where the system keeps secrets, such as the Keychain or the Android Keystore.
+- A password is not a wrapping key, and a hash of a password is not one either.
+- If you lose the wrapping key, nobody can read the objects.
+
+The format of an encrypted object is cellar's own, and [the seal format](docs/ARCHITECTURE.md#the-seal-format) describes every byte of it.
+
+In a browser, encryption needs a page served over `https` (or `localhost`), because browsers offer their own encryption only there. `cellar_ciphers` also has a lowest Dart version of its own: see [its page](https://pub.dev/packages/cellar_ciphers).
+
+#### Stream an encrypted object
+
+```dart @example /test/doc_samples/run/readme.dart#stream_encrypted
+const episode = 'episodes/planet-earth/s01e03';
+
+// a download for the flight: in, and never the whole object in memory
+await cellar.writeStream(episode, download);
+// and out to the player, the same way
+await cellar.readStream(episode).forEach(player.add);
+
+// the plain size, as the store says it. this needs no wrapping key
+final size = (await cellar.head(episode))!.size;
+
+// dad fell asleep halfway, again. start there:
+// only the chunks of this range are read
+final part = await cellar.readRange(
+  episode,
+  start: size ~/ 2,
+  length: 1000,
+);
+```
+
+- `readRange` reads and decrypts only the chunks that hold the range. A player that jumps through a video needs only this call.
+- `readStream` checks each chunk before it gives it to you. It knows only at the end whether the object was cut off: the stream then ends with an error.
+- Use `read` for bytes that you must not use before all of them are checked.
+
+**Play while it downloads.** An object can be read when its write has ended, not before. So store a long download in parts, each part an object of its own. The player reads a part as soon as it is stored:
+
+```dart @example /test/doc_samples/run/readme.dart#play_while_downloading
+var part = 0;
+// the episode arrives in parts, for example 1 MB each
+await for (final bytes in episodeInParts) {
+  // the player can show this part as soon as it is stored
+  await cellar.write('parts/planet-earth/s01e03/${part++}', bytes);
+}
+```
+
+The [example](https://pub.dev/packages/cellar/example) runs this with a reader that starts before the download has ended.
+
+#### Choose which buckets are encrypted
+
+In a cellar with `encryption:`, every bucket holds only encrypted objects, unless its `encryptionMode` says something else:
+
+```dart @example /test/doc_samples/run/readme.dart#encryption_modes
+buckets: {
+  // no mode named: required
+  'library': BucketConfig(),
+  // a poster is no secret
+  'image_cache': BucketConfig(encryptionMode: EncryptionMode.onRequest),
+},
+```
+
+| You want | Set | An unencrypted object that is already in the bucket |
+|:---|:---|:---|
+| every object encrypted, and nothing else accepted | `required` (the default) | A read throws `UnencryptedObjectError`. `head` and listings show it. |
+| every write encrypted, unless it says `encrypt: false` | `byDefault` | is read |
+| only the writes that say `encrypt: true` encrypted | `onRequest` | is read |
+| nothing encrypted | `none` | is read |
+
+Keep `required` where you can. cellar cannot tell an unencrypted object that you wrote from one that somebody else put there, so only a `required` bucket refuses both.
+
+- To make a copy that is not encrypted, read the object and write it into a bucket that takes unencrypted objects.
+- If you later open the store without `encryption:`, a read of an encrypted object throws `EncryptionKeyMissingError`.
+
+#### Use more than one wrapping key
+
+Your wrapping key does not encrypt your bytes itself. For every write, cellar makes a new random data key and encrypts the object with it. It stores the data key with the object, encrypted ("wrapped") under your wrapping key. So a change of the wrapping key does not encrypt your bytes again.
+
+Give cellar the new wrapping key and the old ones:
+
+```dart @example /test/doc_samples/run/readme.dart#wrapping_key_ring
+encryption: CellarEncryption(
+  cipher: aes256Gcm,
+  wrappingKeys: WrappingKeys.ring(
+    // this year's wrapping key, for every new object
+    current: WrappingKey('2027', newKeyBytes),
+    // last year's: it still unwraps the data keys that it wrapped
+    retired: [WrappingKey('2026', oldKeyBytes)],
+  ),
+),
+```
+
+An object keeps its old wrapping key until you write, copy or move it. `head` and the listings say which wrapping key it has, in `info.seal`, and they need no wrapping key for that. So this loop finds the objects that still have the old wrapping key, and gives them the new one:
+
+```dart @example /test/doc_samples/run/readme.dart#key_change
+final unread = <String>[];
+await for (final object in cellar.walk('', withInfo: true)) {
+  final info = object.info;
+  if (info == null) {
+    // cellar could not read this record: keep the old wrapping key for it
+    unread.add(object.key);
+    continue;
+  }
+  if (info.seal?.wrappingKeyId == '2026') {
+    // onto itself: the bytes stay as they are
+    await cellar.copy(object.key, object.key);
+  }
+}
+```
+
+- Run the loop for each bucket, with a cellar that has no `keyPrefix`. If something else writes an object during its copy, the newer version stays.
+- The loop puts into `unread` every object whose record cellar could not read. Such an object can still need the old wrapping key.
+- Delete the old wrapping key only when the loop finds nothing more, `unread` is empty, and no other tab or process writes with it. A backup from before the change still needs it.
+
+**After a leak, this loop is not enough.** It wraps the same data key again. So a person who had the old wrapping key and an old record of an object can still read that object, and can replace it if they can change the store. Read each object and write it again: a write makes a new data key.
+
+#### Give each profile its own wrapping key
+
+On a shared phone, one profile's PIN must not open another profile's downloads. With a `keyPrefix` for each profile, every storage key starts with its profile: `profile/dad/...`. cellar asks your `WrappingKeys` for each object's place, so each profile can have a wrapping key of its own:
+
+```dart @example /test/doc_samples/run/profile_keys.dart
+import 'package:cellar/cellar.dart';
+
+/// Each profile's objects under that profile's own wrapping key. A profile
+/// that is locked has no entry in [unlocked], so nobody reads or writes its
+/// objects.
+final class ProfileKeys implements WrappingKeys {
+  ProfileKeys(this.unlocked);
+
+  /// The wrapping keys of the profiles that are unlocked now, by profile.
+  final Map<String, WrappingKey> unlocked;
+
+  // the storage key 'profile/dad/episodes/...' belongs to dad
+  WrappingKey? _of(ObjectPlace place) {
+    final parts = place.key.split('/');
+    if (parts.length < 3 || parts.first != 'profile') return null;
+    return unlocked[parts[1]];
+  }
+
+  @override
+  WrappingKey? current(ObjectPlace place) => _of(place);
+
+  // the id comes from the stored record, which another person can change:
+  // answer only the wrapping key of the profile that owns the place
+  @override
+  WrappingKey? withId(String id, ObjectPlace place) {
+    final wrappingKey = _of(place);
+    return wrappingKey?.id == id ? wrappingKey : null;
+  }
+}
+```
+
+Give it to the cellar: `CellarEncryption(cipher: aes256Gcm, wrappingKeys: ProfileKeys(unlocked))`.
+
+- While a profile is locked, give it no entry. A call for one of its objects then throws `EncryptionKeyMissingError`, and the store stays as it was.
+- A PIN is not a wrapping key. Keep each profile's wrapping key where the system keeps secrets, and let the PIN decide only whether your app fetches it.
+- A person with the files still sees names, sizes and metadata. So a title in a storage key is visible. Use an id there, such as `episodes/4821/s01e03`, if a profile's titles are private.
+- A copy or a move into another profile's place seals the object again, with a new data key. So a person with Dad's wrapping key cannot read or change Pip's copy.
+
+Full contract: `WrappingKeys` in the [API reference](https://pub.dev/documentation/cellar/latest/).
+
+#### What encryption protects
+
+In a `required` bucket, a person who can read and change your stored files, but does not have the wrapping key:
+
+- cannot read the bytes of an object
+- cannot make a read return bytes that you did not write under that name
+
+A chunk that was changed, moved or cut off fails its check. An object that was put under another storage key or into another bucket cannot be decrypted. This holds for a cellar that was given no `encryptorFormat`, and when no second store uses the same wrapping key.
+
+#### What encryption does not protect
+
+These limits matter when another person or program can read or change your stored files. Without the wrapping key, they can still:
+
+| They can | So |
+|:---|:---|
+| see the names of buckets and objects, the content type, the metadata, the size and the time of every object | put nothing secret into the name of an object or into metadata |
+| delete an object, or put back an older version of it | remember its `info.seal!.id` in a place that they cannot change, and compare it after a read without an error |
+| change the content type or the metadata | do not decide what to do with an object by its content type alone |
+| put an unencrypted object in the place of an encrypted one, in a bucket that is not `required` | keep `required` |
+
+Comparing the `seal!.id` finds an older version only while nobody changes the store between your read and your `head`.
+
+Three things stay yours:
+
+- Back up and restore the whole folder of a bucket. The record of an object (on the filesystem, the `.meta.json` file beside it) holds its wrapped data key. Without it, nobody can read the bytes.
+- Everybody who has the wrapping key can read and write every object that you use it for. Nothing says who wrote an object.
+- A volume is not encrypted, also in a `required` bucket.
+
+`materialize` writes decrypted bytes to a file: see [Give other code a file path or a URL](#give-other-code-a-file-path-or-a-url). The seal format has [more detail](docs/ARCHITECTURE.md#15-what-a-sealed-store-does-not-protect).
+
+### Give other code a file path or a URL
+
+Some code cannot take Dart bytes. It needs a file path or a URL: a native library, a plugin, a browser element with a `src`. Call `materialize` to get one.
+
+```dart @example /test/doc_samples/web/materialize.dart#materialize
+final handle = await cellar.materialize('episodes/planet-earth/s01e03');
+
+switch (handle) {
+  // a path on the filesystem
+  case MaterializedFile(:final path):
+    nativePlayer.open(path);
+  // in a browser: a blob: URL
+  case MaterializedUri(:final uri):
+    videoElement.src = '$uri';
+}
+
+await handle.dispose();
+```
+
+- Always call `dispose()`. Do not use the path or the URL after it.
+- cellar does not copy an object that is not encrypted. The path is a hard link to the stored file, or the path of an open file where the system refuses the link.
+- If you write or delete the key later, the handle still reads the old bytes. `isSnapshot` is false on the rare filesystem where this does not hold.
+- **For an encrypted object, cellar writes the decrypted bytes to a file on disk.** The file exists until you call `dispose()`. Pass `decrypt: false` to get the encrypted bytes.
+- After a crash the file stays until your app opens the bucket again with its encryption.
+
+### Give a database engine a place
+
+A database engine, such as SQLite, opens its file and rewrites it in place. cellar never changes an object in place. So for an engine, cellar has a volume: a place in a bucket, with a key. cellar never reads what the engine keeps in it.
+
+```dart @example /test/doc_samples/volume_switch.dart
+import 'package:cellar/cellar.dart';
+
+import 'indexed_db_form.dart';
+import 'native_form.dart';
+import 'opfs_form.dart';
+
+/// The one place in an app that asks for the form of a volume: it opens the
+/// engine that fits. A newer version can add a form, so the last line refuses
+/// any form the app does not know.
+Future<Object> openProfile(Cellar cellar) async {
+  final volume = await cellar.volumes.create('profiles/ada');
+  if (volume is VolumeDirectory) return openNativeDatabase(volume);
+  if (volume is VolumeIndexedDb) return openIndexedDbDatabase(volume);
+  if (volume is VolumeOpfsDirectory) return OpfsDatabase.open(volume);
+  throw UnsupportedError('no engine of this app opens $volume');
+}
+```
+
+| Your engine | cellar gives it | You get a |
+|:---|:---|:---|
+| opens files in a folder, on a phone, a desktop or a server | the path of a folder | `VolumeDirectory` |
+| keeps its pages in IndexedDB, in a browser (drift does this) | the name of a database | `VolumeIndexedDb` |
+| opens files in a worker of your own, in a browser | a folder of the origin private file system | `VolumeOpfsDirectory` |
+
+- Close every engine on a volume before you move, delete or copy it. cellar does not coordinate with an engine that has the volume's files open.
+- Ask `create` for the path each time, and do not keep it across a move.
+- A volume is not an object. Listings, limits and the encryption of the bucket do not apply to it.
+- A bucket in the cache folder (`purgeable: true`) cannot have a volume.
+
+The three functions that the sample calls are compiled, with drift and `package:sqlite3`:
+
+- [`native_form.dart`](test/doc_samples/native_form.dart)
+- [`indexed_db_form.dart`](test/doc_samples/indexed_db_form.dart)
+- [`opfs_form.dart`](test/doc_samples/opfs_form.dart), and [its worker](test/doc_samples/web/opfs_worker.dart)
+
+Full contract: `Volumes` in the [API reference](https://pub.dev/documentation/cellar/latest/).
+
+### Choose the folder of each bucket
+
+Create a `FileSystemBackend` for each bucket, with the folder that you want. Give the backends to `Cellar.withBackends`.
+
+```dart @example /test/doc_samples/folder_per_bucket.dart#folder_per_bucket
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
+
+final backends = {
+  'exports': FileSystemBackend('/var/lib/my_service/data/exports'),
+};
+final cellar = Cellar.withBackends(backends, defaultBucket: 'exports');
+await cellar.open();
+
+// ... use the cellar ...
+
+await cellar.dispose();
+for (final backend in backends.values) {
+  // you built it, so you close it
+  await backend.dispose();
+}
+```
+
+You close what you built. cellar closes what it built.
+
+---
+
+## On the web
+
+cellar does these things by itself:
+
+- It keeps your data in IndexedDB. You set up nothing to store and read.
+- It coordinates the tabs of your app, so two tabs can use one store.
+- It upgrades the store when a newer version of your app opens it.
+
+Only your app can do two things.
+
+**1. Open the store behind your first screen.** If an older version of your app holds the store in another tab, `open()` waits for that tab, and then throws `StoreHeldError`. `heldStoreWait` sets how long it waits. This sample waits until the other tab closes, and opens then:
+
+```dart @example /test/doc_samples/web/old_tab.dart
 import 'dart:async';
 
 import 'package:cellar/cellar.dart';
@@ -214,7 +934,7 @@ import 'package:cellar/cellar.dart';
 final cellar = Cellar(name: 'app');
 
 void main() {
-  // Show the first screen first; the store opens behind it.
+  // show the first screen first. the store opens behind it
   unawaited(openStore());
 }
 
@@ -232,790 +952,100 @@ Future<void> openStore() async {
 }
 ```
 
----
+If `storeAccess` becomes `StoreAccess.supersededByNewerBuild`, this tab is the old one. Reload the page.
 
-## Which call do I use
+**2. Ask the browser to keep your data.** Call `requestPersistence()` when the user saves something important. See [Know what the system may delete](#know-what-the-system-may-delete).
 
-Every call, by the need it serves. A cost names what is spent; a claim that states a number names the test that measures it. The table is generated from `tool/needs.yaml`, which is the API's spec; edit the map, not the table.
-
-<!-- needs:begin -->
-| If you need to… | Call | Cost | Row |
-|:---|:---|:---|:---|
-| store bytes I hold | `write(key, bytes, {contentType, metadata, encrypt, ifAbsent, ifMatch})` | plain: memory: the object; encrypted: memory: the object and a unit | W1 |
-| store what a stream produces | `writeStream(key, stream, {contentType, metadata, encrypt, ifAbsent, ifMatch})` | memory: a part and a unit, whatever the size | W2 |
-| change an object's metadata, not its bytes | `replaceMetadata(key, {contentType, metadata, ifMatch}); patchMetadata(key, {set, remove, ifMatch})` | the metadata commit only; the body is not read | W4 |
-| the whole object in memory | `read(key)` | memory: the object | R1 |
-| one part in memory | `readRange(key, start:, length:)` | plain: memory: the range; encrypted: only the units the range overlaps are read and decrypted | R2 |
-| the whole object, in order, with bounded memory | `readStream(key)` | memory: a part or a unit, not the whole object | R3 |
-| a whole local file or URL for a consumer that only takes a whole file | `materialize(key, {decrypt, privateCopy}) -> MaterializedFile, MaterializedUri` | plain: the object is not copied; a hard link of the stored file; encrypted: the whole object is decrypted before its handle returns; its plaintext is a file while the handle lives | R5 |
-| is there an object | `exists(key)` |  | L1 |
-| one object's facts | `head(key) -> ObjectInfo` | the metadata only; no body is read | L2 |
-| everything under a prefix, at once | `list(prefix) -> List<ObjectInfo>; listKeys(prefix) -> List<String>` | memory: the whole result; listKeys reads no metadata | L3 |
-| go through a large bucket | `walk(prefix, {withInfo})` | a pass over the listing, bounded memory | L4 |
-| one page, with nothing kept between calls | `listPage(prefix, {cursor, limit, withInfo}) -> ListPage` | each page re-reads the folders on the way to the cursor | L5 |
-| is the object undamaged | `verify(key) -> VerifyOutcome` | reads the body | L6 |
-| how much is stored | `storedBytes({bucket, prefix})` | a known total, or a walk | L7 |
-| will the system delete my data | `persistence(); requestPersistence() -> StoragePersistence` |  | L8 |
-| be told what this cellar changed | `changes -> Stream<CellarChange> (KeyChanged, PrefixChanged)` |  | L9 |
-| compare, copy, hash or print a value | `copyWith, ==, hashCode, toString` |  | F1 |
-| delete one object | `delete(key, {ifMatch})` |  | C1 |
-| delete all under a prefix | `deletePrefix(prefix)` |  | C2 |
-| clear a bucket | `clearBucket(bucket)` |  | C3 |
-| copy | `copy(from, to, {bucket, toBucket, ifAbsent}); copyPrefix(fromPrefix, toPrefix, {bucket, toBucket})` |  | C4 |
-| move or rename | `move(from, to, {bucket, toBucket, ifAbsent}); movePrefix(fromPrefix, toPrefix, {bucket, toBucket}); moveBucket(fromBucket:, toBucket:, filter:)` |  | C5 |
-| change only if nobody else did | `ifAbsent and ifMatch on write, writeStream, metadata changes, delete, copy and move` | checked inside the commit, with no separate round trip | C6 |
-| a place an engine opens and rewrites | `volumes.create(key, {bucket, form}), forms, list, size, delete, copy, move -> Volume` |  | V1 |
-| keep a bucket within limits | `BucketConfig(lifecycle: Lifecycle(...)): maxBytes, maxAge, canEvict, onEvicted, ...` |  | K1 |
-| apply the rules now | `runLifecycle({bucket})` |  | K2 |
-| get down to a size now | `shrinkTo(bytes, {bucket})` |  | K3 |
-| encrypt at rest with my own cipher | `CellarEncryption(encryptor:, keyResolver:); encrypt: on a write` |  | E1 |
-| how hard a commit is flushed | `Durability.relaxed, Durability.strict` |  | D1 |
-| make, open and close a store | `Cellar(name:, roots:, buckets:); Cellar.withBackends(backends); open(); dispose(); isOpen` |  | A1 |
-| check a key or metadata before use | `validateKey, validatePrefix, validateMetadata` |  | A2 |
-| tell that a store is held by an older tab, and stop waiting for it | `Cellar.storeAccess, Cellar.storeAccessChanges` |  | H1 |
-| tell failures apart | `StorageError and its subtypes; CapabilityMissingError` |  | A3 |
-<!-- needs:end -->
+Two things about your host: serve the app over https, and let the browser check `index.html` on every load, as [Flutter's web FAQ](https://docs.flutter.dev/platform-integration/web/faq) shows. Tabs coordinate only over https or on localhost.
 
 ---
 
-## Usage
+## When something fails
 
-Highlights below; every method and full signature lives in the [API reference](https://pub.dev/documentation/cellar/latest/).
+A failure of the store at run time is a `StorageError`. Catch the errors that you can handle, and catch `StorageError` for the others.
 
-### Store
-
-Bytes with optional content type and custom metadata; metadata reads never touch bodies:
-
-```dart
-await cellar.write(
-  'docs/report',
-  bytes,
-  contentType: 'application/pdf',
-  metadata: {'source': 'export', 'v': '2'},
-);
-
-final info = await cellar.head('docs/report');   // size, type, metadata, lastModified
-final all = await cellar.list('docs/');          // ObjectInfo per key, body-free
-await cellar.copy('docs/report', 'docs/report_backup');
-
-// Change metadata only: bytes and content type stay.
-await cellar.patchMetadata('docs/report', set: {'v': '3'}, remove: ['source']);
-
-await cellar.deletePrefix('docs/');              // bulk delete by prefix
-```
-
-`head` returns `null` for an absent key; `ObjectInfo.lastModified` is non-null on every backend, and `ObjectInfo.encrypted` says whether the object is stored encrypted.
-
-`list` returns every object under a prefix at once, which suits a small bucket. To walk a large one, ask for a page at a time; a null cursor ends the walk. A page reads no metadata unless you pass `withInfo: true`, and then each entry's `info` is what `head` answers for it:
-
-```dart
-String? cursor;
-do {
-  final page = await cellar.listPage('docs/', cursor: cursor, limit: 100, withInfo: true);
-  for (final entry in page.entries) {
-    print('${entry.key}: ${entry.info?.size ?? entry.storedBytes} bytes');
-  }
-  cursor = page.cursor;
-} while (cursor != null);
-```
-
-A page and a walk promise no order; `Cellar.list` and `Cellar.listKeys` sort by key, by UTF-16 code unit. A page may hold fewer entries than `limit`, and reads no object's metadata: an entry's size is what the object occupies in the store (for an encrypted object, as stored), and `head` gives the plain size. An object that exists for the whole walk is returned exactly once; one written or deleted during it may be seen or missed, and an entry for one that is replaced may carry either version's facts, or none of its metadata.
-
-`ObjectInfo.metadata` holds exactly what you wrote. `encrypted` and `originalSize` are cellar's own, and so is every name that begins `cellar.`: a write with one of them throws an `ArgumentError`, the same on every platform. `validateMetadata` runs the same check, so you can test a map before you write it. The names `generation`, `chunkCount` and `totalSize` are the caller's again.
-
-<details>
-<summary><b>🧰 the full facade — every method</b></summary>
-
-<br>
-
-Every call, by the need it serves: see [Which call do I use](#which-call-do-i-use) above.
-
-</details>
-
-
-### Stream
-
-For audio, video, model weights, downloads — anything that shouldn't live in memory:
-
-```dart
-// Write from a stream — only one chunk in memory at a time.
-await cellar.writeStream(
-  'models/llama-7b.gguf',
-  downloadStream,
-  onProgress: (written, total) => updateBar(written),
-);
-
-// Read as a stream — playback, processing, forwarding.
-await for (final chunk in cellar.readStream('models/llama-7b.gguf')) { /* … */ }
-
-// Read just a byte range — seeking in media, header parsing.
-final slice = await cellar.readRange('audio/song.mp3', start: 44100, length: 8192);
-```
-
-Memory stays constant regardless of object size, and `readRange` touches only the overlapping parts — encrypted objects included.
-
-<details>
-<summary><b>🧩 wait — what does "atomic" actually mean here?</b></summary>
-
-<br>
-
-A filesystem write goes to a temp file and is renamed into place; an IndexedDB write tags its parts with a generation and writes the record that names them last. Either way: a crash mid-write leaves the **previous** object fully intact, and a reader never sees a torn file. A `writeStream` whose source stream fails leaves the previous object untouched too — pinned by the conformance suite on every backend.
-
-A power cut is covered too, to the bucket's `Durability` level: with `relaxed` (the default) the last writes before the cut may be gone, each one whole; with `strict` a write that has returned is still there afterwards, at a higher cost per write on Apple platforms. The default backends hold this; a backend of your own says what its level means.
-
-Concurrent writes to the *same key* are safe too: the last one to commit wins whole, with its own bytes, content type and metadata. On native, that holds across a second isolate or a second process of your app that uses the same folder, through lock files held for the length of a commit. In the browser, more than one tab (and a worker) on one store is supported in a secure context: the tabs coordinate through Web Locks, so a streamed write in one tab, a read in another and an overwrite in a third never lose bytes. What stays yours: a network filesystem with no file locks (cellar works there as one instance does; a `FileSystemBackend` you build yourself tells its `onNotice` once), and a page served over plain http, which has no Web Locks (an `IndexedDbBackend` you build yourself tells its `onNotice` once, and two tabs on that store are not coordinated).
-
-</details>
-
-### Watch
-
-`cellar.changes` carries every write this cellar makes, as it lands. A reader that holds a key open re-reads on the event instead of waiting to be told:
-
-```dart
-Stream<Uint8List> avatarOf(String userId) async* {
-  final key = 'avatars/$userId';
-  yield await cellar.read(key);
-  await for (final change in cellar.changes) {
-    if (change.touches(key, bucket: cellar.defaultBucket)) yield await cellar.read(key);
-  }
-}
-```
-
-Two shapes arrive. `KeyChanged` is one key: a write, a metadata update, a delete, the target of a copy, one object a lifecycle pass evicted — eviction names its victims, so nothing re-reads for a pass that deleted nothing. `PrefixChanged` is everything under a prefix: `deletePrefix`, `clearBucket`, `moveBucket`, `copyPrefix`, `movePrefix`; its prefix is empty when the whole bucket moved. Both answer `touches(key, bucket:)`, and both speak the key you passed, before `keyPrefix` was applied.
-
-The event is added after the backend call returned, so the bytes are already there when it arrives. Volumes are the one gap: they are no objects, and cellar never writes what an engine keeps in one, so it announces nothing for them — the engine that holds one open is the only thing that knows.
-
-### Change only if unchanged
-
-Every object has an `etag`, an opaque string that changes with every write, metadata change and content-type change. A write, a delete and a metadata change can say "only if nobody changed it since I looked":
-
-```dart
-// Read, change, write back — and start over when someone else got there first.
-while (true) {
-  final info = await cellar.head('counter');
-  final value = info == null ? 0 : int.parse(utf8.decode(await cellar.read('counter')));
-  try {
-    await cellar.write(
-      'counter',
-      Uint8List.fromList(utf8.encode('${value + 1}')),
-      ifMatch: info?.etag, // null: nothing to match, so the object must not exist yet
-      ifAbsent: info == null, // "create once"
-    );
-    break;
-  } on PreconditionFailedError {
-    // Another writer changed it between the head and the write. Nothing was changed.
-  }
-}
-```
-
-`ifAbsent: true` writes only to a key that holds no object, which makes a write "create once". `delete` and `replaceMetadata` take `ifMatch` too, and `patchMetadata` retries by itself, so two patches of one object at once both land. A condition that does not hold throws `PreconditionFailedError` with the `expected` and `actual` etags and leaves the object as it was.
-
-The check is part of the commit, so it is exact against every isolate and process that uses the folder, and against every tab of the browser that uses the database. It is there on the native filesystem, on IndexedDB, on a part store, and on an encryption layer over any of them. On a backend of your own that offers none, `etag` is null and a conditional call throws `CapabilityMissingError` before it changes anything; read `backend.capabilities.conditions` to know.
-
-**Changing several objects as one step.** Write the new objects under new keys, then switch one small object that names them, with an `ifMatch` write. Readers read the small object first and follow it, so they see the old set or the new one, never a mix:
-
-```dart
-final pointer = await cellar.head('album/current');
-final next = 'album/v${DateTime.now().microsecondsSinceEpoch}';
-await cellar.write('$next/cover', coverBytes);
-await cellar.write('$next/tracks', tracksBytes);
-await cellar.write(
-  'album/current',
-  Uint8List.fromList(utf8.encode(next)),
-  ifMatch: pointer?.etag,
-  ifAbsent: pointer == null,
-);
-// Objects of the old set that nobody follows any more are deleted afterwards.
-```
-
-### Notice damage
-
-A disk can hand back other bytes than it was given: a bad sector, a write the filesystem tore. A bucket that keeps a checksum lets cellar tell:
-
-```dart
-final cellar = Cellar(
-  name: 'my_app',
-  roots: myRoots,
-  buckets: {
-    'default': const BucketConfig(checksum: true, verifyReads: true),
-  },
-);
-
-// Reads the stored bytes once and compares them with the checksum.
-final outcome = await cellar.verify('docs/a.pdf');
-// VerifyOutcome.verified, or VerifyOutcome.noChecksum for an object that has
-// none. A mismatch throws CorruptedObjectError.
-```
-
-`checksum` stores the CRC-32 of every object's stored bytes. On the filesystem every object already has a metadata file, which holds the CRC, so the checksum adds no file; on IndexedDB it is one more entry in the object's record. Every byte written is also walked once. `verifyReads` checks every whole `read` and `readStream` against the checksum: a read throws `CorruptedObjectError`, and a stream ends with it after it has delivered its bytes. `readRange` and `materialize` are not checked, because nothing passes through cellar when a caller reads a handle. A bucket that turns `checksum` on later has older objects with no checksum until they are written again, and one that turns it off keeps what is stored.
-
-A bucket with `checksum` takes no outside writers. The promise, for every object whose stored entry holds a CRC-32: a whole read with `verifyReads`, and `verify`, return the bytes the store committed for that object, or throw `CorruptedObjectError`, whatever any time says. A file that another program rewrote fails that check, on the filesystem as on every other store, and `verify` reports it as corrupted, never as `noChecksum`. To change such an object, write it through the store.
-
-A CRC-32 finds damage. It does not say who wrote the bytes, and it does not say whether two objects are equal, so it is no defence against a person who changes them. Cellar offers no content digest on purpose: a digest of the plaintext kept beside an encrypted object would say what the object is. In an encrypted bucket the checksum is of the ciphertext, which the encryption layer's own MACs check on every read as well.
-
-### Lifecycle
-
-Self-cleaning buckets. Rules run identically on every backend; a background timer per cellar evaluates them, and `runLifecycle()` runs a pass on demand:
-
-```dart
-'image_cache': BucketConfig(
-  lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024),  // oldest evicted first
-),
-'downloads': BucketConfig(
-  lifecycle: Lifecycle(maxAge: Duration(days: 30), runInterval: Duration(hours: 6)),
-),
-'scratch': BucketConfig(lifecycle: Lifecycle.scratch()), // cleared on every open()
-```
-
-A pass walks the bucket a page at a time, so its memory does not grow with the bucket, and `maxBytes` counts the bytes the bucket stores. Eviction failures surface through the cellar's `onEvictionError` callback and never wedge the pass.
-
-A `maxBytes` limit is met when a pass runs, so a bucket can grow past it between passes. Add `enforceOnWrite: true` to keep it within the limit as you write: a write that takes the bucket over starts a pass at once (it does not wait for it), and a write under the limit costs no listing. A pass evicts down to `evictTo`, nine tenths of `maxBytes` by default, so one walk makes room for many writes. `cellar.storedBytes()` answers how many bytes a bucket holds.
-
-```dart
-'image_cache': BucketConfig(
-  lifecycle: Lifecycle.cache(maxBytes: 100 * 1024 * 1024, enforceOnWrite: true),
-),
-```
-
-By default a pass evicts the oldest written object first, read or not: an image shown every day goes before one fetched once yesterday. Pick `EvictionOrder.unreadFirst` for a cache of things the application shows again and again. A `read`, `readStream`, `readRange` or `materialize` marks the key in memory (it writes nothing and costs one bit), and a marked object is kept while the bucket evicts the oldest unread ones. A mark lasts two turnovers of the bucket, one turnover being as many bytes evicted for size as the bucket's own target (`evictTo`, else `maxBytes` less the `enforceOnWrite` gap), so an object read at least once in two turnovers stays. The order is approximate in one direction: an unread object can share a bit with a read one and stay too, until the bit ages out. It is not a least-recently-used order, and `maxAge` still evicts a marked object. The marks and the bucket's size are saved in a small hidden record at `dispose` and a few minutes after a change, and loaded at the next `open`, so a restart keeps them and `enforceOnWrite` needs no counting walk; a process that dies without closing leaves the last saved record.
-
-```dart
-'image_cache': BucketConfig(
-  lifecycle: Lifecycle.cache(
-    maxBytes: 100 * 1024 * 1024,
-    order: EvictionOrder.unreadFirst,
-  ),
-),
-```
-
-To steer eviction, give the lifecycle a `canEvict` (return false to keep an object) or an `onEvicted` (called with the object and an `EvictionReason` after each delete), and call `cellar.shrinkTo(bytes)` to bring a bucket under a size on demand:
-
-```dart
-'image_cache': BucketConfig(
-  lifecycle: Lifecycle.cache(
-    maxBytes: 100 * 1024 * 1024,
-    canEvict: (entry) => !entry.key.startsWith('pinned/'),
-    onEvicted: (bucket, entry, reason) => print('evicted ${entry.key}: $reason'),
-  ),
-),
-```
-
-<details>
-<summary><b>🧩 the purgeable flag — which folder holds the bucket</b></summary>
-
-<br>
-
-`Lifecycle.cache` defaults to `purgeable: true`: the bucket's folder is under `roots.purgeable`; with `false` it is under `roots.persistent`, on every native platform. What the system does with its cache folder is the platform's: iOS and Android may delete it under storage pressure. With `Cellar.withBackends` and on the web there is no roots pair to choose from, so the flag is not read.
-
-Your `maxBytes` / `maxAge` rules run everywhere regardless; the system's deletion is not part of them.
-
-A `maxAge` rule is a deletion rule on the device's clock. Cellar keeps these promises about it:
-
-- **P1, it happens.** An object past its `maxAge` is deleted by the second time cellar looks at the clock after it became old: the first pass of the next run (the pass shortly after `open`), or the timer pass one `runInterval` after the last look while one run keeps going. This holds on a phone, in a tab and in a short session alike.
-- **P2, one reading is never believed.** A pass ages against a time an earlier look saved, never against a reading it sees for the first time. A first run with no saved time deletes nothing by age.
-- **P3, a clock set back deletes nothing extra.** The clock is believed at once, and objects age less, never more.
-- **P4, a clock put right undoes its claim.** A saved time ahead of the clock is replaced by the clock at once.
-- **P5, late is allowed, early is not.** With a `trustedNow`, an object is never deleted before its `maxAge` has passed since cellar could first vouch for it: the trusted time of its write, or of the first pass that saw it. Without one, an object is never deleted earlier than the device's own dates say; a date written while the device's clock was wrong is believed, since no device can tell it from a right one.
-
-**An object dated ahead of the clock** is deleted at most one `maxAge` after the first pass that sees it.
-
-Not promised: that an object is deleted the moment it is old, and, without a `trustedNow`, protection from a clock that is wrong at a write or at a look. A clock that is wrong at two looks is believed, since no device can tell a wrong clock from days that passed. An application that must not lose data to a wrong clock gives cellar a `trustedNow`, or sets no `maxAge` on that bucket: `maxAge` is for what may be lost.
-
-**A clock you trust.** By default `maxAge` runs on the device's clock, under the promises above. A device's clock can be wrong, and no device can tell a wrong clock from days that passed. An application that has a better source of time gives it to cellar:
-
-```dart
-Cellar(…, trustedNow: () async => myServerTime());
-```
-
-The function answers the current time from a source you trust, or null when you have none right now. With it, cellar deletes by age only on that time. The device's clock is not used for a deletion, whatever it says and however long it says it. When your source cannot answer, nothing new is deleted by age until it can; a size limit still holds. A call to your function that has not answered within 3 seconds is no answer for that pass: the pass goes on without it, and a later answer does not change that pass.
-
-It leaves everything else as it is: not the dates of your objects, not timers, not waits. Cellar never contacts a time service itself. Good sources: the time your own server sends with each answer, and on Android the system's network time or Google's TrustedTime.
-
-It protects against a clock that is wrong at a write and at a look: an object written while the device's clock was wrong ages from the trusted time, and one written before the source first answered ages from the first trusted pass that saw it, kept one more `maxAge`. The `lastModified` of your objects stays the store's own date, for display only. An object the source cannot stamp ages from the device's dates, as it does without one.
-
-</details>
-
-### What the system may delete
-
-A bucket's bytes are safe from your own code's mistakes, not always from the system that holds them:
-
-| Where the bytes live | Who may delete them without asking |
-|---|---|
-| iOS and Android cache folder (`Lifecycle(purgeable: true)`) | The system, when the device is short of space |
-| Any other native folder | Nobody but the user and your app |
-| A browser, without the grant | The browser, under storage pressure; Safari after seven days of use without a visit. It deletes the whole origin at once: every bucket and every volume |
-| A browser, with the grant | Only the user |
-
-Ask, and request the grant at the moment the user saves something they would not want to lose, from a user's action (a browser grants more readily there, and Firefox shows a prompt):
-
-```dart
-// persistent, bestEffort or unknown (a backend of your own, or a browser
-// without the Storage API).
-final state = await cellar.persistence(bucket: 'main');
-
-if (state == StoragePersistence.bestEffort) {
-  // A refusal is not an error: it answers bestEffort.
-  await cellar.requestPersistence();
-}
-```
-
-Cellar never requests on its own. `onNotice` hears once at `open()` when a bucket that is meant to last has no persistence grant on the web, so the browser may evict it.
-
-### Encrypt
-
-Cellar ships **zero cryptography**. Implement two small interfaces over the library of your choice (libsodium, Web Crypto, a vetted Dart cipher) and every write is encrypted transparently — streaming chunks, per-chunk MACs:
-
-```dart
-final cellar = Cellar(
-  name: 'my_app',
-  roots: myRoots,
-  encryption: CellarEncryption(
-    encryptor: myEncryptor,        // your ObjectEncryptor
-    keyResolver: myKeyResolver,    // your EncryptionKeyResolver
-    encryptByDefault: true,
-  ),
-);
-await cellar.open();
-
-await cellar.write('diary/today', entryBytes);   // stored as ciphertext
-final entry = await cellar.read('diary/today');  // decrypted automatically
-
-// Per-write override — plaintext for things that don't need it:
-await cellar.write('cache/thumb', data, encrypt: false);
-```
-
-<details>
-<summary><b>🧩 what the encrypted format buys you</b></summary>
-
-<br>
-
-Encrypted objects are **self-describing** — a magic header carries the nonce, chunk size, and original size, so identifying and decrypting a file never consults external state. Chunks carry individual MACs, which is what makes three things possible: true streaming decrypt (no read-everything-then-verify), `readRange` that decrypts only the overlapping chunks, and tamper detection that names the exact chunk (`ChunkVerificationError.chunkIndex`).
-
-`cellar.materialize` is the one call that puts plaintext on disk, for as long as its handle lives; see [Materialize](#materialize) for where.
-
-A missing key at read time is `EncryptionKeyMissingError` — never silently-returned ciphertext. And `copy` re-encrypts when source and destination resolve to different keys, so a cross-tenant copy can't produce bytes the destination can't read.
-
-The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example) contains a complete working `ObjectEncryptor` — implementing the seam takes exactly what you see there.
-
-</details>
-
-### Materialize
-
-Some consumers need a real path or URL, not Dart bytes: native libraries via FFI, plugins that take a `File`, browser elements taking a `src`.
-
-```dart
-final handle = await cellar.materialize('models/llama-7b.gguf');
-
-switch (handle) {
-  case MaterializedFile(:final path):     // native: a real filesystem path
-    nativeLib.loadModel(path);
-  case MaterializedUri(:final uri):       // web: a Blob URL
-    audioElement.src = '$uri';
-}
-
-await handle.dispose();                 // frees temps / revokes the URL
-```
-
-Decryption is transparent (pass `decrypt: false` for raw ciphertext); `privateCopy: true` gets you a private copy you may modify or delete. On a filesystem the handle is a hard link of the stored file, so nothing is copied. A write, a delete or an eviction of the key does not change what the handle reads, and `dispose()` deletes the link. Do not use the path after `dispose()`. On the web the handle is a Blob URL of the stored bytes, so a large object is not copied there either and it reads back at any size; `dispose()` revokes the URL. On Linux and Android, where links are refused, the handle is the path of a file descriptor that cellar keeps open (`/proc/<pid>/fd/<n>`), and it is a snapshot too; `dispose()` closes it. Where the filesystem makes no links on any other system, the handle is the stored file itself and `isSnapshot` is false.
-
-An encrypted object is different, since native code needs its plaintext: `materialize` writes the decrypted file to disk and keeps it for as long as its handle lives. It goes into `.cellar-plaintext/<bucket>/` under the cache folder of your `roots` (under the `plaintextMaterializer` folder you gave the `EncryptedBackend` of a `Cellar.withBackends` stack), outside the bucket's own folder and out of the system's backup where the system allows it. `dispose()` deletes it, and an `open()` deletes what a crashed process left once that process is gone. Two cellars on one folder each decrypt their own copy. The next `materialize` of the object decrypts it again. On the web the decrypted copy is a file in the browser's origin private file system, with the same rules; a page that cannot make such a file gets a Blob in memory, which may fail to read above a few hundred megabytes.
-
-<details>
-<summary><b>🧩 live handles vs deletion</b></summary>
-
-<br>
-
-Deleting or overwriting a key never invalidates a read that is open. POSIX systems give this for free (the file persists until the last descriptor closes). Windows allows it only when every open handle shares delete access, so cellar opens its own streamed reads that way, replaces a file with a rename that keeps open handles valid, and deletes by renaming the file to a tombstone, which is swept on the next `open()`. Tombstones are invisible to `list`/`head` and can't collide with real keys. A handle of `materialize` is a private hard link, so a program that holds it open, with or without delete sharing, stops neither a write nor a delete of the key, and keeps reading the bytes it opened. Such a program only keeps `dispose()` from deleting the link; the sweep deletes it later. A handle that is never disposed keeps its bytes on disk until its process has ended and the store is opened again.
-
-</details>
-
-### Volumes
-
-An object lands whole and is never edited where it sits. A database is not that: an engine opens it where it is and rewrites it as it goes. A **volume** is a space inside a bucket for such an engine. Cellar gives it a place and a lifetime, and never reads or writes what the engine keeps in it:
-
-The switch below is the one place an app names a platform. Each arm is quoted from code the test suite compiles (`test/readme_drift/`):
-
-<!-- readme-drift: lib/volume_switch.dart -->
-```dart
-import 'package:cellar/cellar.dart';
-
-import 'indexed_db_form.dart';
-import 'native_form.dart';
-import 'opfs_form.dart';
-
-/// The one switch an app holds: it opens the engine in the form the volume
-/// has. An app that never asks for the folder form writes that arm as a
-/// `throw`.
-Future<Object> openProfile(Cellar cellar) async {
-  final volume = await cellar.volumes.create('profiles/ada');
-  return switch (volume) {
-    VolumeDirectory native => openNativeDatabase(native),
-    VolumeIndexedDb indexedDb => await openIndexedDbDatabase(indexedDb),
-    VolumeOpfsDirectory folder => await OpfsDatabase.open(folder),
-  };
-}
-```
-
-`create` makes the volume when there is none, and answers a value: nothing to dispose. Its `form` chooses the form of a new volume, or null for the store's default: `VolumeForm.indexedDb` for a database, `VolumeForm.directory` for a folder. A key that has a volume answers that volume whatever `form` says, so an app that needs one form checks the type of the answer. A form the store cannot host throws `CapabilityMissingError`.
-
-**Choosing a form.** `cellar.volumes.forms()` answers the forms this store can host: the database form where the store is a database, and the folder form where the origin private file system answers or the store keeps files. It says what cellar can host, never what an engine can open, and it answers the same question for the bucket you name. Ask for the folder when your engine runs in a worker and opens files there, as SQLite's own build and the `sqlite3` package do. Ask for the database when the engine keeps its pages in IndexedDB or must run in a page. With drift, use the database form unless you write your own worker. `list`, `size`, `delete`, `copy` and `move` complete the set, and a volume key follows the rules of a write. A volume and an object may have the same key: they are two spaces. No object operation reaches a volume, so no listing, count, lifecycle pass or `storedBytes` total ever sees one.
-
-That one switch is the only place your app names a platform. A profile is an ordinary prefix, and `moveBucket`, `copyPrefix` and `movePrefix` carry the volumes under it after the objects, identical on every platform. `deletePrefix`, the empty prefix included, deletes objects only and leaves volumes and cellar's reserved space alone; `clearBucket` and `clearOnOpen` clear the whole store through the backend's `capabilities.clearer`, volumes and reserved space included. A file a person keeps in the `.cellar` folder of a bucket is deleted by that clear too, since cellar cannot tell it from a file a later version wrote there: keep your own files outside `.cellar`. A volume that refuses does not stop the rest: everything else is done, and one `VolumeInUseError` names those that stayed.
-
-**What a delete promises.** A delete or move of a volume that an engine holds open either succeeds and cuts that engine off, or throws `VolumeInUseError` having changed nothing. It never damages a volume and never waits on the engine. Each time a volume is made it gets a new incarnation (a new folder name, a new database name), so an engine still open on a deleted volume can never touch the volume that a later `create` makes. The promise is exact on safety, and it makes no promise about loudness: an engine with every file already open may go on writing into a deleted volume until it closes them. Close the engine before a delete.
-
-**What a bucket's settings mean for a volume.** Its backup flag and the `keyPrefix` apply. Its location must be outside the cache root: `create` throws an `ArgumentError` naming a bucket under it (`Lifecycle.cache`, `Lifecycle.scratch`), because the system may delete the files of that folder one at a time, and a database cut that way is corrupt. Its size limit, eviction, durability, encryption, checksums and etags do not: the engine encrypts its own file.
-
-**A consistent copy.** Cellar cannot make a copy of a live engine consistent. Close the engine first, or use the engine's own tool: SQLite's backup or `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint. On native a copy checks the size and modification time of every file before and after, and a file that changed fails the copy with `VolumeInUseError`; that is a net, not a promise. On web no such net exists.
-
-**Native, with drift.** The folder is a file the engine names:
-
-<!-- readme-drift: lib/native_form.dart -->
-```dart
-// vm-only: the native folder is a dart:io file, and this code runs on native.
-import 'dart:io';
-
-import 'package:cellar/cellar.dart';
-import 'package:drift/native.dart';
-
-/// The drift database of a native volume: the engine names its file in the
-/// folder.
-NativeDatabase openNativeDatabase(VolumeDirectory volume) =>
-    NativeDatabase(File('${volume.path}/app.db'));
-```
-
-**Web database form, with drift.** drift manages its own workers, and the database is the one cellar registered. Pass drift the volume's name through `probe` and `open`. Never pass it to `WasmDatabase.open`: that call picks its own place and puts the database at `drift_db/<name>` on a browser that has the folder API, a place cellar does not know and never deletes. When only `unsafeIndexedDb` is available, drift's own warning applies: it is not safe for multiple tabs of your app to access the same database.
-
-<!-- readme-drift: lib/indexed_db_form.dart -->
-```dart
-import 'package:cellar/cellar.dart';
-import 'package:drift/drift.dart';
-import 'package:drift/wasm.dart';
-
-/// The drift database of an IndexedDB volume. drift's managed workers open the
-/// database this volume registered, by the name the volume gives: the call
-/// takes that name, never `WasmDatabase.open`, which picks its own place.
-Future<DatabaseConnection> openIndexedDbDatabase(VolumeIndexedDb volume) async {
-  final probed = await WasmDatabase.probe(
-    sqlite3Uri: Uri.parse('sqlite3.wasm'),
-    driftWorkerUri: Uri.parse('drift_worker.dart.js'),
-    databaseName: volume.databaseName,
-  );
-  // Enum values are ordered by preference: sharedIndexedDb before
-  // unsafeIndexedDb.
-  final storages = [
-    for (final storage in probed.availableStorages)
-      if (storage.storageApi == WebStorageApi.indexedDb) storage,
-  ]..sort((a, b) => a.index.compareTo(b.index));
-  if (storages.isEmpty) {
-    throw StateError('This browser cannot keep the database.');
-  }
-  return probed.open(storages.first, volume.databaseName);
-}
-```
-
-**Web folder form, with the app's own worker.** The folder is opened in a worker that the app compiles with dart2js, and the page talks to that worker by messages. drift has no supported way to run its database in a worker over a folder you choose: its stable setup, `WasmDatabase.open`, chooses its own place (`drift_db/<name>` on the origin private file system), and its worker entrypoint, `WasmDatabase.workerMainForOpen`, runs that same managed storage. So this form uses package:sqlite3 directly, with one query at a time. Only one tab can hold the folder: a synchronous handle takes an exclusive lock on the file, so a second tab's `loadFromStorage` fails. An app with several tabs uses the database form.
-
-<!-- readme-drift: lib/opfs_form.dart -->
-```dart
-import 'dart:async';
-import 'dart:js_interop';
-
-import 'package:cellar/cellar.dart';
-import 'package:web/web.dart' as web;
-
-/// A database in a folder volume, run by the app's own worker over the folder.
-/// drift's stable setup, `WasmDatabase.open`, chooses its own place for the
-/// database, so this form runs package:sqlite3 directly. One query at a time.
-final class OpfsDatabase {
-  OpfsDatabase._(this._port);
-
-  final web.MessagePort _port;
-  Completer<String>? _pending;
-
-  /// Opens the database of [volume] in the worker. The worker's first answer
-  /// is `opened`, or the error that stopped it.
-  static Future<OpfsDatabase> open(VolumeOpfsDirectory volume) async {
-    final worker = web.Worker('volume_worker.dart.js'.toJS);
-    final channel = web.MessageChannel();
-    final database = OpfsDatabase._(channel.port1);
-    channel.port1.onmessage = (web.MessageEvent event) {
-      database._answer(event);
-    }.toJS;
-    final opened = database._expectAnswer();
-    worker.postMessage(volume.path.toJS, [channel.port2].toJS);
-    final answer = await opened;
-    if (answer != 'opened') {
-      throw StateError('the worker could not open ${volume.key}: $answer');
-    }
-    return database;
-  }
-
-  /// Runs [sql] in the worker and answers its rows as JSON: a list of rows,
-  /// each a list of text and numbers.
-  Future<String> query(String sql) {
-    final answer = _expectAnswer();
-    _port.postMessage(sql.toJS);
-    return answer;
-  }
-
-  Future<String> _expectAnswer() {
-    final answer = Completer<String>();
-    _pending = answer;
-    return answer.future;
-  }
-
-  void _answer(web.MessageEvent event) {
-    final pending = _pending;
-    _pending = null;
-    pending?.complete((event.data! as JSString).toDart);
-  }
-}
-```
-
-The worker is the other file of the form:
-
-<!-- readme-drift: lib/opfs_worker.dart -->
-```dart
-// The app's own worker, compiled with dart2js to `volume_worker.dart.js`. It
-// opens the folder volume the page sends by path, in this dedicated worker,
-// where a synchronous file handle is allowed.
-import 'dart:async';
-import 'dart:convert';
-import 'dart:js_interop';
-
-import 'package:sqlite3/wasm.dart';
-import 'package:web/web.dart' as web;
-
-void main() {
-  final scope = globalContext as web.DedicatedWorkerGlobalScope;
-  scope.onmessage = (web.MessageEvent event) {
-    final path = (event.data! as JSString).toDart;
-    final port = event.ports.toDart.first;
-    unawaited(_serve(path, port));
-  }.toJS;
-}
-
-Future<void> _serve(String path, web.MessagePort port) async {
-  try {
-    final sqlite3 = await WasmSqlite3.loadFromUrl(Uri.parse('sqlite3.wasm'));
-    // The folder holds two files only: the database and its journal.
-    final files = await SimpleOpfsFileSystem.loadFromStorage(path);
-    sqlite3.registerVirtualFileSystem(files, makeDefault: true);
-    final database = sqlite3.open('/database');
-    port.onmessage = (web.MessageEvent event) {
-      final sql = (event.data! as JSString).toDart;
-      try {
-        final rows = database.select(sql).rows;
-        port.postMessage(jsonEncode(rows).toJS);
-      } on Object catch (error) {
-        port.postMessage('error: $error'.toJS);
-      }
-    }.toJS;
-    port.postMessage('opened'.toJS);
-  } on Object catch (error) {
-    port.postMessage('error: $error'.toJS);
-  }
-}
-```
-
-**Moving an old drift database into a volume.** A database an app wrote with `WasmDatabase.open` lives at `drift_db/<name>` or in IndexedDB. drift's `probed.exportDatabase` and `probed.deleteDatabase` take an `ExistingDatabase`, the record `(WebStorageApi, String)`, to carry it over. That copy is the app's step.
-
-<details>
-<summary><b>🧩 what a key means on each substrate</b></summary>
-
-<br>
-
-On a filesystem a volume is a folder under the bucket's `.cellar` folder, where no key can lie: `.cellar/volumes/<key>/.v<16 hex digits>/`. The engine names its own files in it. The `.v…` folder is the incarnation. A delete renames it to `.cellar/trash` in one step and then deletes it, so a crash leaves the old volume or none. On POSIX the open files of an engine keep working after the rename, and the engine is cut off from the volume. On Windows the rename fails while a file is open, and the call throws `VolumeInUseError` with the volume untouched and still usable. `size` is the bytes of the files in the folder.
-
-On web a volume is one of two things. The database form is a whole IndexedDB database that an engine with an IndexedDB-backed virtual filesystem opens, named `<bucket database>__volume__<16 hex digits>`. The folder form is a folder of the origin private file system, `cellar-volumes/d-<bucket database>/v<16 hex digits>`, that a worker of the app's opens with package:sqlite3. A registry store beside the object records each key, its name and its form. A copy keeps the form of its source. A copy of a folder volume writes its files with `FileSystemWritableFileStream` (`createWritable`), which is Baseline 2025 (available in current browsers since September 2025); a page without it gets `CapabilityMissingError` from the copy, and its `create`, `size`, `delete` and move within one bucket still work. `delete` deletes the record and puts a tombstone for the database in one transaction, then asks the browser to delete the database. It returns after that transaction and never waits: the browser deletes the database when the last connection to it closes, and a tombstone that is left (a tab closed first) is retried by a sweep that `Cellar` starts without waiting each time it opens a bucket. The sweep leaves a copy alone while the copy holds its Web Lock, so opening a second tab never breaks a copy in flight. A page without Web Locks has nothing to ask, so there the sweep leaves a copy alone only until its tombstone is a day old; a copy that runs past that can be swept, and then fails with a `WriteError` instead of committing. `size` reads every record of the database, and is paid only there. The database does not exist until the engine first opens it, so its size is zero before.
-
-</details>
-
-### Your own folder — `FileSystemBackend`
-
-For a directory cellar doesn't resolve itself — Downloads, external storage, anything you obtained from the platform — build a `FileSystemBackend` per bucket and hand the map to `Cellar.withBackends`:
-
-```dart
-final backends = {
-  'exports': FileSystemBackend('/var/lib/my_service/data/exports'),
-};
-final cellar = Cellar.withBackends(
-  backends,
-  defaultBucket: 'exports',
-);
-await cellar.open();
-```
-
-For an encrypted bucket, wrap its backend in an `EncryptedBackend` with a `plaintextMaterializer` of its own, where `materialize` writes the decrypted copies:
-
-```dart
-final backends = {
-  'exports': EncryptedBackend(
-    inner: FileSystemBackend('/var/lib/my_service/data/exports'),
-    encryptor: myEncryptor,
-    keyResolver: myKeyResolver,
-    plaintextMaterializer: FileSystemBackend(
-      '/var/lib/my_service/data/.cellar-plaintext/exports',
-    ),
-  ),
-};
-final cellar = Cellar.withBackends(backends, defaultBucket: 'exports');
-await cellar.open();
-```
-
-`Cellar.withBackends` takes `onNotice` as the standard constructor does, and leaves the backends to you: dispose them when you are done.
-
-### Bring your own backend
-
-Write a backend of your own against the public libraries only: `package:cellar/cellar.dart`, `package:cellar/backend.dart` and `package:cellar/testing.dart`. Implement `StorageBackend` (or extend `ForwardingBackend` to wrap one), then run the whole conformance kit on it with `package:test`, one test per check: `StorageBackendConformance`, `IdentityConformance`, `ConditionsConformance` and `SameKeyConformance`, each with `checks`, and a check that does not apply to your backend is skipped, as the kit reports it. The working example is `test/byob_example/`: a small map-backed backend (`lib/map_backend.dart`) and its kit run (`test/byob_example/test/kit_check.dart`), its own package depending on cellar by path. `make test-byob` runs it.
-
-`package:cellar/backend.dart` exposes the raw pieces for hand-rolled stacks — every backend and decorator implements the same `StorageBackend` interface:
-
-```dart
-import 'package:cellar/cellar.dart';
-import 'package:cellar/backend.dart';
-
-final backend = EncryptedBackend(
-  inner: FileSystemBackend('/var/data/main'),
-  encryptor: myEncryptor,
-  keyResolver: myKeyResolver,
-);
-
-final cellar = Cellar.withBackends(
-  {'main': backend},
-  defaultBucket: 'main',
-  keyPrefix: 'user/alice',
-);
-await cellar.open();
-```
-
-A brand-new substrate (GCS, DynamoDB, an in-memory test double) is one class implementing `StorageBackend` — the whole facade (buckets, scoping, lifecycle, encryption) runs on top of it unchanged. The [example app](https://github.com/whuppi/cellar_flutter/tree/dev/example)'s Custom tab ships a complete in-memory backend; `package:cellar/testing.dart` has the checks a new backend must pass:
-
-```dart
-import 'package:cellar/testing.dart';
-
-Future<void> main() async {
-  final report = await StorageBackendConformance(create: MyBackend.new).run();
-  if (!report.passed) throw StateError(report.toString());
-}
-```
-
-The report lists every check as `PASS`, `FAIL` or `N/A`. `StorageBackendConformance(create: MyBackend.new).checks` gives the checks as a list, to run as one test each in the framework you use. Neither way needs a test framework in `dependencies`.
-
-A third suite, `SameKeyConformance`, checks what the backend does when several operations reach one key at the same time: a read that has started ends on one whole object, and the write that commits last leaves one whole object. It needs one answer no capability gives, whether a streamed write holds its key until it ends:
-
-```dart
-final report = await SameKeyConformance(
-  create: () => (stack: MyBackend(), checkResidue: null, dispose: null),
-  serialisesStreams: false,
-).run();
-```
-
-What a backend can do beyond that contract is a value, `capabilities`: volumes, a native move, stored-bytes reports, conditions, a verifier and handles (`materializer`, an `ObjectMaterializer`, for the `materialize` call). A method of `StorageBackend` works on every backend; what a backend may lack is a field of that value, present or absent, and a call that needs a missing one throws `CapabilityMissingError`, naming the capability. A backend that offers nothing extra answers `BackendCapabilities.none()`:
-
-```dart
-@override
-BackendCapabilities get capabilities => const BackendCapabilities.none();
-```
-
-A volume works through your stack only when every layer offers the host beneath it. `EncryptedBackend` does; a decorator of your own, built on `ForwardingBackend`, offers nothing until you pass the capability on:
-
-```dart
-class AuditedBackend extends ForwardingBackend {
-  AuditedBackend(super.inner);
-
-  @override
-  BackendCapabilities get capabilities => BackendCapabilities(
-    volumes: inner.capabilities.volumes,
-    mover: inner.capabilities.mover,
-    storedBytes: inner.capabilities.storedBytes,
-    conditions: inner.capabilities.conditions,
-    otherWriters: inner.capabilities.otherWriters,
-    verifier: inner.capabilities.verifier,
-    materializer: inner.capabilities.materializer,
-    persistence: inner.capabilities.persistence,
-    leftovers: inner.capabilities.leftovers,
-    ageStamps: inner.capabilities.ageStamps,
-    clearer: null,
-    keyLocks: inner.capabilities.keyLocks,
-    storeAccess: inner.capabilities.storeAccess,
-  );
-}
-```
-
-Over a stack that offers no host, every call of `cellar.volumes` throws `CapabilityMissingError`, and the bulk operations work on the objects alone. A backend that hands out handles implements `ObjectMaterializer` beside `StorageBackend` and offers itself as `materializer: this`; one that cannot has no `materialize` method and passes `materializer: null`.
-
-### A store that cannot hold a large value
-
-Some stores cap the size of one value. Implement `PartStore` for yours: a record space under the caller's keys and a part space under generations, with `maxValueBytes` the largest value the store takes. Give it to `PartStoreBackend`, which splits every object into parts, commits the record that names them with one conditional write, and copies no part on a move; the parts never appear among the caller's keys. When the service has an object store beside it, put large values there; this kit is for a store that does not.
-
----
-
-## Error handling
-
-A failure that can happen at run time is a subtype of the sealed `StorageError`, and is meant to be caught. A mistake of the calling code (`ArgumentError`, `StateError`, `CapabilityMissingError`) is thrown before anything is changed, and is not a `StorageError`: fix the call instead of catching it.
-
-```dart
+```dart @example /test/doc_samples/run/readme.dart#errors
 try {
-  await cellar.write('photos/sunset', bytes);
+  await cellar.write('posters/spirited-away', bytes);
 } on StorageFullError {
-  print('no room: free some space');
-} on ObjectNotFoundError catch (e) {
-  print('missing key: ${e.key}');
+  // there is no space. nothing was written. tell the user
 } on StorageError catch (e) {
-  print('storage error: $e');
+  print('storage failed: ${e.message}');
+}
+
+try {
+  await cellar.read('posters/spirited-away');
+} on ObjectNotFoundError catch (e) {
+  print('no object at ${e.key}');
 }
 ```
 
-<details>
-<summary><b>🧰 every error type</b></summary>
+A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `StateError` or `CapabilityMissingError` before cellar changes anything. Correct the call. Do not catch it.
 
-<br>
+| Error | It means |
+|:---|:---|
+| `ObjectNotFoundError` | The key has no object. |
+| `InvalidKeyError` | The key breaks a [key rule](#keys). |
+| `KeyTooLongError` | The call creates a key of more than 320 characters, or a path that the system refuses as too long. Nothing was written. |
+| `KeyConflictError` | The key is already a folder of objects, or is under a key that is an object. Or a volume goes to a key that has a volume. Nothing was written. |
+| `PreconditionFailedError` | An `ifAbsent` or `ifMatch` condition was false, and nothing was changed. Or another writer changed the source during a `copy` or a `move`. |
+| `WriteError` | The write failed, for example no permission, or a device error. |
+| `StorageFullError` | A `WriteError`: the disk or the browser's quota is full, at a write or when the store opens. Nothing was written. |
+| `WriteBusyError` | A `WriteError`: another writer is at work on the key. Nothing was written, and the store is whole. Try again later. |
+| `ReadError` | cellar could not read the store. A missing key is never this error. |
+| `CorruptedObjectError` | The object is damaged, its bytes do not match their checksum, or an encrypted object was cut. Write the key again to replace the object, or delete it. |
+| `CorruptedRecordError` | A record that cellar keeps about an object, the store or a volume is damaged, and cellar cannot build it again. |
+| `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your app gave no wrapping key for it. |
+| `EncryptionKeyRejectedError` | The wrapping key does not decrypt the object: it is another wrapping key, the record was changed, or the object is from another storage key or bucket. |
+| `UnencryptedObjectError` | An unencrypted object is in a bucket that holds only encrypted ones. |
+| `UnsupportedEncryptionError` | The object is encrypted in a way that this cellar was not set up for. `reason` says what is missing. |
+| `ChunkVerificationError` | A chunk of an encrypted object was changed. `chunkIndex` says which chunk. |
+| `InvalidHeaderError` | cellar cannot read the header of an encrypted object. |
+| `VolumeInUseError` | The system refused to move or delete the volume, because a file of it is open. Or a file of the volume changed during a copy. Nothing was changed. |
+| `StoreOpenError` | The system or the browser refused to open the store. |
+| `StoreHeldError` | An older version of your app in another tab has the store, and the wait ended. |
+| `IncompatibleStoreError` | A newer cellar wrote this store, and this one cannot use it or can only read it. Nothing was changed. |
+| `LifecycleStopTimeoutError` | `dispose()` waited for a lifecycle check, and the check did not stop. |
 
-| Error | Means |
-|---|---|
-| `ObjectNotFoundError` | Key doesn't exist |
-| `EncryptionKeyMissingError` | Encrypted object, but the resolver returned no key — never silent ciphertext |
-| `CorruptedObjectError` | Body data unrecoverable |
-| `CorruptedMetadataError` | Metadata present but broken, with no truth to rebuild from |
-| `ChunkVerificationError` | A chunk's MAC failed — carries the chunk index |
-| `InvalidHeaderError` | Encrypted-format header unparseable |
-| `InvalidKeyError` | Key violates the grammar, or a key has a segment that names one of cellar's own filesystem files (`.meta.json`, `.cellar_write.`, `.cellar_tombstone.`) |
-| `KeyTooLongError` | A call would create a key of more than 320 characters, or the system refused the path as too long; a kind of `InvalidKeyError`, carrying the key, its `length` and its `limit`, and nothing was written |
-| `KeyConflictError` | A write would make a key both an object and a folder of objects (`a` and `a/x`); carries `key` and `conflictsWith`, and nothing was written |
-| `PreconditionFailedError` | A write with `ifAbsent` or `ifMatch`, or a delete or metadata change with `ifMatch`, found the object in another state; carries `key`, `expected` and `actual` (the etag now, null for no object), and nothing was changed |
-| `WriteError` | The write itself failed (permission denied, a failed flush, a device error, the browser aborted the transaction); on the filesystem, any `FileSystemException` of a write, delete, copy or metadata change |
-| `StorageFullError` | A `WriteError` for a full store: on the filesystem, the disk has no room or the user is over their quota; on web, the origin's storage quota is used up. The write did not happen; free space or tell the user |
-| `StoreOpenError` | The system or the page refused to open the store; nothing was read or written |
-| `StoreHeldError` | An older build in another tab still holds the store, and the wait for it ran out; the same call works once that tab is gone |
-| `IncompatibleStoreError` | A newer version of cellar wrote this store; nothing in it was read or changed |
-| `VolumeInUseError` | An engine holds a volume open, so it was not moved or deleted; `keys` names each one |
-| `LifecycleStopTimeoutError` | `dispose` gave a running lifecycle pass its time and the pass did not stop; `step` says what it was doing |
-| `ReadError` | The store could not be read (permission denied, a device error, a closed browser connection). A key that is not there is never this: it is `ObjectNotFoundError` |
-
-</details>
-
-<details>
-<summary><b>🧩 what recovers silently, what throws</b></summary>
-
-<br>
-
-Recoverable situations recover silently instead of throwing: an unparseable metadata sidecar (the body is truth) is rebuilt on the next write; a failed backup-exclusion change is named to `onNotice`, is retried at the next open, and never fails a write — the bucket stays backed up when the exclusion could not be set and stays excluded when cellar's own exclusion could not be deleted.
-
-Plain `throw`s are reserved for programmer error — `StateError` for using a disposed cellar, `ArgumentError` for invalid configuration, and `CapabilityMissingError` for a call that needs an ability the backend does not offer (`capabilities.conditions`, `volumes`, `storedBytes`, `verifier` or `materializer`); it carries `capability`, `backend` and `needed`, and nothing was changed.
-
-</details>
+- `StorageError` is not sealed, and a newer version of cellar can add an error type under it. A `switch` over it needs a `default` case.
+- Never read the text of an error or of a notice in your code. A newer version can change the words.
+- A key that breaks a key rule is a `StorageError`, because keys often come from data. A metadata name that cellar does not accept, and a bucket that does not exist, are an `ArgumentError`.
+- One `CapabilityMissingError` depends on your data: a copy or a move of an encrypted object into a bucket without encryption. Catch it there.
+- A `copyPrefix`, `movePrefix` or `moveBucket` can meet that error after it carried other objects.
+- When another writer changed the source during a `copy` or a `move`, the older version can be at the destination.
 
 ---
 
-## Going back to an older build
+## What you can rely on
 
-**Going back to an older build.** A build with an older cellar 2 either opens a store that a newer cellar 2 has used, or refuses it with one error. Either way nothing is lost, and from one release to the one before it, it always opens. Going back to cellar 1.0.0 is not supported: in a browser it cannot use the store, and elsewhere it lists cellar's own files among yours and counts their size, so a size limit there may delete more of your objects than it would. It does not find an object whose key holds a capital letter, and it never deletes one. Nothing of cellar's and no volume is changed, and moving forward again finds everything else.
+| If this happens | You get |
+|:---|:---|
+| Your app crashes during a write | The old object or the new one, complete. You never get half an object. |
+| The stream of a `writeStream` fails | The old object, unchanged. |
+| The power fails | Every object is complete. The last writes before the failure can be lost. |
+| Two writes reach one key at the same time | One of them, complete: the one that commits last. |
+| Two isolates, processes or tabs use one store | cellar coordinates them with locks. |
+| A key is replaced or deleted while you read it | Your read gives you one complete version or an error, never a mix of two versions. |
+| You install a newer version of cellar | Every key, every byte and every metadata entry is as you wrote it. |
+| An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
+| Somebody reads or changes your stored files, and has no wrapping key | In a `required` bucket they cannot read an object, or make a read return bytes that you did not write under that name. [Its condition and its limits](#what-encryption-protects). |
+
+- To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
+- On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
+- cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
+
+From one version of cellar to the next:
+
+- An upgrade from an older major version has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them.
+- The row about an older build is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
+- Inside one major version, nothing public is deleted or renamed. A name that will go is marked as deprecated first, and stays until the next major version.
+- Inside one major version, no interface that you implement gets a new member, and no function that you pass gets a new parameter.
 
 ---
 
-## Platform support
+## Where it runs
+
+cellar runs on Android, iOS, macOS, Windows and Linux, and in the browsers below.
 
 <!-- support:begin readme -->
 | Target | Architectures | Supported versions |
@@ -1024,8 +1054,9 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a di
 | iOS | Arm64 | 15 to 27 |
 | macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) |
 | Windows | x64, Arm64 | 10, 11 |
-| Linux: Debian | x64, Arm64 | 10 to 13 |
-| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS |
+| Linux | x64 | glibc 2.28 and newer |
+| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer |
+| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer |
 | Chrome | JavaScript | 92 and newer |
 | Chrome on Android | JavaScript | 109 and newer |
 | Firefox | JavaScript | 111 and newer |
@@ -1038,69 +1069,77 @@ Plain `throw`s are reserved for programmer error — `StateError` for using a di
 Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
 <!-- support:end readme -->
 
-Supported means a bug there is ours to fix. A command-line tool or a server is the macOS, Windows and Linux lines. An Android or iOS app takes its folders from [`cellar_flutter`](https://github.com/whuppi/cellar_flutter), since on Android only the app itself can ask for them. In a browser the store is IndexedDB.
-
-<details>
-<summary><b>🧩 where the data lands</b></summary>
-
-<br>
-
-Exactly where you said. On native, `roots.persistent` holds persistent buckets and `roots.purgeable` holds `purgeable` ones (`<root>/<name>/<bucket>/…`); a `FileSystemBackend` passed to `Cellar.withBackends` stores under the folder you give it. On web, storage is IndexedDB — one database per bucket, no directories involved.
-
-Flutter apps don't pick paths at all: [`cellar_flutter`](https://github.com/whuppi/cellar_flutter)'s `openCellar` supplies the app's official support and cache directories on every platform.
-
-</details>
-
----
-
-## What cellar is not
-
-Cellar keeps named bytes. It owns how its bytes and records lie on a disk or in a browser store, the small record beside a body, its own leftovers, and moving its own records forward when they change. The application owns everything inside: what an object means, its key scheme, the meaning of its metadata and content type, and which version of its own data a body holds. A cellar upgrade gives back every key, every byte, every content type and every metadata entry exactly as written.
-
-In any version cellar never:
-
-- parses a body;
-- changes a key, a body, a content type or a metadata entry on its own;
-- knows the application's data version, or offers hooks to migrate it;
-- answers a question about objects beyond "what is under this prefix";
-- keeps an index, a schema, or a change across several keys that either all happen or none, beyond a copy or a move of one object.
+- The Linux rows are what the Dart SDK needs. cellar adds nothing to that. An app made with Flutter follows [Flutter's list](https://docs.flutter.dev/reference/supported-platforms) instead.
+- On Android and iOS, use [`cellar_flutter`](https://github.com/whuppi/cellar_flutter): only the app itself can ask Android for its folders.
+- The floor of a platform can rise in a newer version of cellar, when Flutter, Dart or the maker of a browser ends its support. The changelog names it. Your stores do not change.
 
 ---
 
 ## Not in the box
 
-Scope edges, each with a reasoned WONT_DO row in the [capability roadmap](docs/CAPABILITY_ROADMAP.md):
+cellar keeps the jar closed: it stores bytes under names, and never reads what is inside an object. It has no index and no schema.
 
-- **Queries / indexes** — use a database ([`drift`](https://pub.dev/packages/drift), [`hive`](https://pub.dev/packages/hive)) and map queries → cellar keys.
-- **Small key-value prefs** — [`shared_preferences`](https://pub.dev/packages/shared_preferences); cellar is for bytes.
-- **Per-key TTL** — give expiring data its own bucket (`maxAge`), or evict by key prefix.
-- **User-visible files** (Files app, Downloads, pickers, share sheets) — [`device_io`](https://pub.dev/packages/device_io); cellar stores the bytes those flows produce.
-- **Atomic changes of several keys** — a conditional write changes one object; change a set by writing the new objects under new keys and switching one pointer object with `ifMatch` ([Change only if unchanged](#change-only-if-unchanged)).
-- **Sync and remote backends** — implement `StorageBackend` over your remote of choice and run the same checks the built-ins pass, `StorageBackendConformance`, `ConditionsConformance` and `SameKeyConformance` (`package:cellar/testing.dart`).
-- **Compression** — `gzip.encode` before write (and before encrypting — ciphertext doesn't compress).
-- **Locking on a network filesystem** — cellar locks commits across isolates, processes and browser tabs; a filesystem with no file locks, and a page served over plain http, stay yours to serialize.
+**Use something else.** cellar will not do these:
+
+- Queries and indexes: use a database such as [`drift`](https://pub.dev/packages/drift), and keep the keys in it.
+- Small settings: use [`shared_preferences`](https://pub.dev/packages/shared_preferences).
+- Files that the user sees (Downloads, pickers, share sheets): use [`device_io`](https://pub.dev/packages/device_io).
+- Sync between devices: build it above cellar, or [store somewhere else](#store-somewhere-else).
+- Compression: call `gzip.encode` before you write. Compress first, then encrypt.
+- An expiry date for one object: use a bucket with `maxAge`.
+- A change of several keys in one step: use [this pattern](#change-several-objects-as-one-step).
+
+**May come later.** These are planned and not built:
+
+<!-- needs:begin later -->
+- A write that continues after your app restarts.
+- A reader for many ranges of one version of an object.
+- A URL that a video or audio player can read in ranges.
+- The same URL for another device on your network.
+<!-- needs:end later -->
+
+Do you need something else? [Open an issue](https://github.com/whuppi/cellar/issues).
 
 ---
 
-## For maintainers
+## Store somewhere else
 
-`make ask-mutation` runs the ask mutation proof over every ask: for each ask it replaces every read of it in `lib/` on a copy of the tree with the ask's default value (or, with no default, the other value in the test's `values`), runs that ask's test, and reports killed or survived. It is too slow for every commit, so it runs before a release, never on every commit; the release checklist is S6 in [Updating](docs/UPDATING.md).
+You can store objects in a place that cellar does not know, such as a cloud store or a database. Write one class that implements `StorageBackend`, and give it to `Cellar.withBackends`. cellar gives you the tests that its own backends pass:
+
+```dart @example /test/doc_samples/run/conformance.dart#conformance
+import 'package:cellar/testing.dart';
+
+Future<void> main() async {
+  final report = await StorageBackendConformance(
+    create: (_) => MyBackend(),
+  ).run();
+  if (!report.passed) throw StateError(report.toString());
+}
+```
+
+`create` receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
+
+- Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/). They have every argument and every test suite.
+- A newer version of cellar can add checks to these tests. So a class of yours that passed can fail until it keeps the new promise.
+- To use a cipher of your own, implement `SealCipher`. Its tests are `SealCipherConformance`.
 
 ---
 
 ## Docs
 
-| Doc | What's inside |
-|---|---|
-| [Architecture](docs/ARCHITECTURE.md) | How it's built: the contract, the tree, the platform seam, durability mechanics |
-| [Capabilities](docs/CAPABILITY_ROADMAP.md) | What's shipped, what's planned, what won't happen |
-| [Updating](docs/UPDATING.md) | Maintenance recipes and the pinned-behavior watchlist |
-| [Migration](docs/MIGRATION.md) | Upgrading from an earlier major, with before and after code |
-| [Contributing](CONTRIBUTING.md) | Setup, PR workflow, adding backends and decorators |
-| [Example](example/) | The whole tour in one runnable file, output checked by test |
+| You want to | Read |
+|:---|:---|
+| look up a call or a class | [API reference](https://pub.dev/documentation/cellar/latest/) |
+| see the main features run | [Example](https://pub.dev/packages/cellar/example) |
+| upgrade from an older version | [Migration](docs/MIGRATION.md) |
+| check your system or your browser | [Support](docs/SUPPORT.md) |
+| know what is planned, and what cellar will not do | [Capabilities](docs/CAPABILITY_ROADMAP.md) |
+| understand how cellar works inside | [Architecture](docs/ARCHITECTURE.md) |
+| work on cellar | [Contributing](CONTRIBUTING.md) |
 
 ---
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
