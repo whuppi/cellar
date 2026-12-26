@@ -398,6 +398,8 @@ void main() {
         'lib/src/backends/file_system/file_system_backend_io.dart',
         'lib/src/cellar/default_backend/default_backend_io.dart',
         'lib/src/cellar/default_backend/default_backend_web.dart',
+        'lib/src/foundation/chunk_buffer/chunk_buffer_io.dart',
+        'lib/src/foundation/chunk_buffer/chunk_buffer_web.dart',
         'lib/src/foundation/event_loop/event_loop_io.dart',
         'lib/src/foundation/event_loop/event_loop_web.dart',
         'lib/src/foundation/monotonic/monotonic_io.dart',
