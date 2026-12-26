@@ -201,30 +201,38 @@ void registerFileSystemSoakTests() {
       expect(value, lessThan(2 * counterRounds));
     }, timeout: t(15));
 
-    test(
-      'ten thousand commits of two processes on one bucket carry ten thousand '
-      'different revs, whatever their times',
-      () async {
-        final path = root.path;
-        final outputs = await Future.wait([
-          for (var writer = 0; writer < 2; writer++)
-            _process(['clock', path, '$writer', '5000']),
-        ]);
-        final all = <String>{};
-        for (final output in outputs) {
-          final revs = const LineSplitter().convert(output);
-          expect(revs, hasLength(5000));
-          all.addAll(revs);
-        }
-        expect(all, hasLength(10000));
-        final backend = FileSystemBackend(path);
-        try {
-          expect(await fileSystemBackendReadClock(backend), 10000);
-        } finally {
-          await backend.dispose();
-        }
-      },
-      timeout: t(25),
-    );
+    // Two processes that commit at once must often meet at the counter's lock.
+    // That is all the count is for: the counter is one number of eight bytes, a
+    // rev is random, and nothing in the backend changes at a number of commits.
+    const commitsOfEach = 2500;
+
+    /// The revs of [commitsOfEach] commits of each of two processes.
+    Future<List<String>> commits() async {
+      final outputs = await Future.wait([
+        for (var writer = 0; writer < 2; writer++)
+          _process(['clock', root.path, '$writer', '$commitsOfEach']),
+      ]);
+      return [
+        for (final output in outputs) ...const LineSplitter().convert(output),
+      ];
+    }
+
+    test('the counter loses none of five thousand commits of two '
+        'processes', () async {
+      expect(await commits(), hasLength(2 * commitsOfEach));
+      final backend = FileSystemBackend(root.path);
+      try {
+        expect(await fileSystemBackendReadClock(backend), 2 * commitsOfEach);
+      } finally {
+        await backend.dispose();
+      }
+    }, timeout: t(25));
+
+    test('five thousand commits of two processes on one bucket carry five '
+        'thousand different revs, whatever their times', () async {
+      final revs = await commits();
+      expect(revs, hasLength(2 * commitsOfEach));
+      expect(revs.toSet(), hasLength(2 * commitsOfEach));
+    }, timeout: t(25));
   });
 }
