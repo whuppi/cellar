@@ -38,10 +38,7 @@ class ForwardingPartStore implements PartStore {
   int get maxValueBytes => inner.maxValueBytes;
 
   @override
-  bool get conditions => inner.conditions;
-
-  @override
-  PartHolds? get holds => inner.holds;
+  PartStoreCapabilities get capabilities => inner.capabilities;
 
   @override
   Future<PartRecord?> readRecord(String key) => inner.readRecord(key);
@@ -50,13 +47,13 @@ class ForwardingPartStore implements PartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
-  }) => inner.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+  }) => inner.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) =>
-      inner.deleteRecord(key, ifRev: ifRev);
+  Future<void> deleteRecord(String key, {String? ifMatch}) =>
+      inner.deleteRecord(key, ifMatch: ifMatch);
 
   @override
   Future<PartKeyPage> listRecords(
@@ -85,12 +82,12 @@ class ForwardingPartStore implements PartStore {
       inner.listGenerations(cursor: cursor, limit: limit);
 
   /// The holds of the memory store at the core, as [MemoryPartStore] offers.
-  Future<Future<void> Function()> holdRead(String generation) =>
-      memory.holdRead(generation);
+  Future<PartHold> holdShared(String generation) =>
+      memory.holdShared(generation);
 
-  /// See [MemoryPartStore.tryExclusive].
-  Future<Future<void> Function()?> tryExclusive(String generation) =>
-      memory.tryExclusive(generation);
+  /// See [MemoryPartStore.tryHoldExclusive].
+  Future<PartHold?> tryHoldExclusive(String generation) =>
+      memory.tryHoldExclusive(generation);
 
   // ── Counters and contents of the memory store at the core ──────────────
 

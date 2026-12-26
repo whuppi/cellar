@@ -27,7 +27,10 @@ final class _AskedStore extends ForwardingPartStore {
   final List<(int, int, int?, int)> asked = [];
 
   @override
-  PartHolds? get holds => holdless ? null : memory;
+  PartStoreCapabilities get capabilities => PartStoreCapabilities(
+    conditions: super.capabilities.conditions,
+    holds: holdless ? null : memory,
+  );
 
   @override
   Future<Uint8List?> readPart(

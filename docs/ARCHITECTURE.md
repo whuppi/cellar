@@ -1787,8 +1787,9 @@ browser may also evict an origin's data whatever the level.
 A store that caps the size of one value keeps objects of any size by
 implementing `PartStore` (`lib/src/backends/part_store/part_store.dart`): a
 record space and a part space, `maxValueBytes` naming the largest value one
-put may carry, `conditions` saying whether the record space checks `ifRev` and
-`ifAbsent` in its own write and delete, and `holds` (a `PartHolds`, or null)
+put may carry, and `capabilities`, a `PartStoreCapabilities`: `conditions`
+says whether the record space checks `ifMatch` and
+`ifAbsent` in its own write and delete, and `holds` is a `PartHolds`, or null,
 when instances on the store must see each other's readers and fillers. A
 record is read, conditionally written and conditionally deleted by its key
 (`PartRecord`, `listRecords` by key page); a part is put and read by generation
@@ -1829,7 +1830,8 @@ write is filling and no read holds.
   refused with `IncompatibleStoreError` naming its key.
 - **Holds.** A reader holds its generation shared until it has read its
   parts; a writer holds the generation it fills exclusively; the sweep takes a
-  generation exclusively only when it is free (`PartHolds`; over IndexedDB
+  generation exclusively only when it is free (`PartHolds`, which answers a
+  `PartHold` with its `release`; over IndexedDB
   Web Locks named `cellar-gen:<database>:<lease>` in
   `lib/src/backends/indexed_db/browser/web_locks_coordination.dart`, and none when a
   store offers no holds, in which case one instance's own queue still

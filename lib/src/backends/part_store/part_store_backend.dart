@@ -63,7 +63,7 @@ final class PartStoreBackend
     this.checksum = false,
     this.verifyReads = false,
   }) : _store = SpecCheckedPartStore(store),
-       _conditional = store.conditions,
+       _conditional = store.capabilities.conditions,
        partSize = partSize ?? store.maxValueBytes {
     if (store.maxValueBytes < 1) {
       throw ArgumentError.value(

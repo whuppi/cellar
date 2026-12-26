@@ -124,7 +124,13 @@ export 'src/encryption/wrapping_keys.dart'
 // The part-store kit: a store of records and parts, and the engine that
 // turns it into a whole StorageBackend.
 export 'src/backends/part_store/part_store.dart'
-    show PartStore, PartRecord, PartKeyPage, PartHolds;
+    show
+        PartStore,
+        PartStoreCapabilities,
+        PartRecord,
+        PartKeyPage,
+        PartHold,
+        PartHolds;
 export 'src/backends/part_store/part_store_backend.dart' show PartStoreBackend;
 
 // Upgrades of a format a released version wrote.

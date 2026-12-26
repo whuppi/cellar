@@ -52,7 +52,7 @@ final class FaultyPartStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     if (_failNext) {
@@ -62,7 +62,7 @@ final class FaultyPartStore extends ForwardingPartStore {
     final rev = await super.writeRecord(
       key,
       value,
-      ifRev: ifRev,
+      ifMatch: ifMatch,
       ifAbsent: ifAbsent,
     );
     final n = turns?.call() ?? 0;

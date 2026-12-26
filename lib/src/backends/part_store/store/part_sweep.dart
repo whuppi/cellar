@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cellar/src/backends/part_store/part_store.dart';
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/backends/part_store/store/generation_holds.dart';
 import 'package:cellar/src/backends/part_store/store/part_records.dart';
@@ -91,7 +92,8 @@ final class PartSweep {
     await removeUnnamed(
       leave,
       spare: (generation) =>
-          _store.holds == null && !_oldEnough(generation, deletionNow),
+          _store.capabilities.holds == null &&
+          !_oldEnough(generation, deletionNow),
     );
   }
 
@@ -112,7 +114,7 @@ final class PartSweep {
       generations.addAll(page.keys);
       cursor = page.cursor;
     } while (cursor != null);
-    final held = <(String, Future<void> Function())>[];
+    final held = <(String, PartHold)>[];
     try {
       for (final generation in generations) {
         if (_holds.closing) return;
@@ -120,9 +122,9 @@ final class PartSweep {
         if (_holds.filling.contains(generation)) continue;
         if ((_holds.readers[generation] ?? 0) > 0) continue;
         if (spare?.call(generation) ?? false) continue;
-        final letGo = await _holds.tryExclusive(generation);
-        if (letGo == null) continue;
-        held.add((generation, letGo));
+        final hold = await _holds.tryHoldExclusive(generation);
+        if (hold == null) continue;
+        held.add((generation, hold));
       }
       if (held.isEmpty) return;
       final namedNow = await _namedGenerations();
@@ -134,8 +136,8 @@ final class PartSweep {
         await _store.deleteParts(leave, generation);
       }
     } finally {
-      for (final (_, letGo) in held.reversed) {
-        await letGo();
+      for (final (_, hold) in held.reversed) {
+        await hold.release();
       }
     }
   }

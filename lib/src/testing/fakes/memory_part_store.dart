@@ -17,22 +17,28 @@ import 'package:cellar/src/contract/list_page.dart';
 final class MemoryPartStore implements PartStore, PartHolds {
   /// A store that takes values up to [maxValueBytes] bytes.
   ///
-  /// With [conditions] true (the default) every record has a revision that
+  /// With `conditions` true (the default) every record has an etag that
   /// changes on every write, and conditional writes and deletes check it.
-  /// With it false a write is last-writer-wins and no revision is kept.
-  MemoryPartStore({this.maxValueBytes = 64 * 1024, this.conditions = true});
+  /// With it false a write is last-writer-wins and no etag is kept.
+  MemoryPartStore({this.maxValueBytes = 64 * 1024, this._conditions = true});
 
   @override
   final int maxValueBytes;
 
-  /// Whether this store checks the revision of a record in its own changes.
+  final bool _conditions;
+
+  /// The conditions this store was made with, and the store itself as its
+  /// holds.
   @override
-  final bool conditions;
+  late final PartStoreCapabilities capabilities = PartStoreCapabilities(
+    conditions: _conditions,
+    holds: this,
+  );
 
   final Map<String, Uint8List> _records = {};
-  final Map<String, String> _revs = {};
+  final Map<String, String> _etags = {};
   final Map<String, Uint8List> _parts = {};
-  int _revCounter = 0;
+  int _etagCounter = 0;
 
   /// The largest value, in bytes, this store has been given as a record or a
   /// part.
@@ -122,7 +128,7 @@ final class MemoryPartStore implements PartStore, PartHolds {
     if (value == null) return null;
     return PartRecord(
       value: Uint8List.fromList(value),
-      etag: conditions ? _revs[key] : null,
+      etag: _conditions ? _etags[key] : null,
     );
   }
 
@@ -130,46 +136,46 @@ final class MemoryPartStore implements PartStore, PartHolds {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
-    if (!conditions && (ifAbsent || ifRev != null)) {
-      throw PreconditionFailedError(key, expected: ifRev, actual: null);
+    if (!_conditions && (ifAbsent || ifMatch != null)) {
+      throw PreconditionFailedError(key, expected: ifMatch, actual: null);
     }
-    if (ifAbsent && ifRev != null) {
-      throw ArgumentError('ifAbsent and ifRev cannot be given together');
+    if (ifAbsent && ifMatch != null) {
+      throw ArgumentError('ifAbsent and ifMatch cannot be given together');
     }
-    if (conditions) {
-      final actual = _records.containsKey(key) ? _revs[key] : null;
+    if (_conditions) {
+      final actual = _records.containsKey(key) ? _etags[key] : null;
       if (ifAbsent && actual != null) {
         throw PreconditionFailedError(key, expected: null, actual: actual);
       }
-      if (ifRev != null && actual != ifRev) {
-        throw PreconditionFailedError(key, expected: ifRev, actual: actual);
+      if (ifMatch != null && actual != ifMatch) {
+        throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
       }
     }
     _checkSize(value.length);
     _records[key] = Uint8List.fromList(value);
     recordWrites++;
-    if (!conditions) return null;
-    final rev = '${++_revCounter}';
-    _revs[key] = rev;
-    return rev;
+    if (!_conditions) return null;
+    final etag = '${++_etagCounter}';
+    _etags[key] = etag;
+    return etag;
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) async {
-    if (!conditions && ifRev != null) {
-      throw PreconditionFailedError(key, expected: ifRev, actual: null);
+  Future<void> deleteRecord(String key, {String? ifMatch}) async {
+    if (!_conditions && ifMatch != null) {
+      throw PreconditionFailedError(key, expected: ifMatch, actual: null);
     }
-    if (conditions && ifRev != null) {
-      final actual = _records.containsKey(key) ? _revs[key] : null;
-      if (actual != ifRev) {
-        throw PreconditionFailedError(key, expected: ifRev, actual: actual);
+    if (_conditions && ifMatch != null) {
+      final actual = _records.containsKey(key) ? _etags[key] : null;
+      if (actual != ifMatch) {
+        throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
       }
     }
     _records.remove(key);
-    _revs.remove(key);
+    _etags.remove(key);
   }
 
   @override
@@ -259,36 +265,30 @@ final class MemoryPartStore implements PartStore, PartHolds {
   final Map<String, List<Completer<void>>> _waiting = {};
 
   @override
-  Future<Future<void> Function()> holdRead(String generation) async {
+  Future<PartHold> holdShared(String generation) async {
     while (_exclusive.contains(generation)) {
       final done = Completer<void>();
       _waiting.putIfAbsent(generation, () => []).add(done);
       await done.future;
     }
     _shared[generation] = (_shared[generation] ?? 0) + 1;
-    var released = false;
-    return () async {
-      if (released) return;
-      released = true;
+    return _MemoryHold(() {
       final left = _shared[generation]! - 1;
       if (left == 0) {
         _shared.remove(generation);
       } else {
         _shared[generation] = left;
       }
-    };
+    });
   }
 
   @override
-  Future<Future<void> Function()?> tryExclusive(String generation) async {
+  Future<PartHold?> tryHoldExclusive(String generation) async {
     if (_exclusive.contains(generation) || (_shared[generation] ?? 0) > 0) {
       return null;
     }
     _exclusive.add(generation);
-    var released = false;
-    return () async {
-      if (released) return;
-      released = true;
+    return _MemoryHold(() {
       _exclusive.remove(generation);
       final waiting = _waiting.remove(generation);
       if (waiting != null) {
@@ -296,9 +296,21 @@ final class MemoryPartStore implements PartStore, PartHolds {
           if (!waiter.isCompleted) waiter.complete();
         }
       }
-    };
+    });
   }
+}
+
+/// A hold in memory. Its end runs one time, however often it is released.
+final class _MemoryHold implements PartHold {
+  _MemoryHold(this._end);
+
+  final void Function() _end;
+  bool _released = false;
 
   @override
-  PartHolds? get holds => this;
+  Future<void> release() async {
+    if (_released) return;
+    _released = true;
+    _end();
+  }
 }

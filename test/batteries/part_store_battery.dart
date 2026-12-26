@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/part_store/format/part_store_format.dart'
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey, partStoreSettled;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/failing_part_store.dart';
@@ -43,10 +44,7 @@ final class _CountingPartStore implements PartStore {
   int get maxValueBytes => _inner.maxValueBytes;
 
   @override
-  bool get conditions => _inner.conditions;
-
-  @override
-  PartHolds? get holds => _inner.holds;
+  PartStoreCapabilities get capabilities => _inner.capabilities;
 
   @override
   Future<PartRecord?> readRecord(String key) => _inner.readRecord(key);
@@ -55,17 +53,17 @@ final class _CountingPartStore implements PartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
     changes++;
-    return _inner.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return _inner.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) {
+  Future<void> deleteRecord(String key, {String? ifMatch}) {
     changes++;
-    return _inner.deleteRecord(key, ifRev: ifRev);
+    return _inner.deleteRecord(key, ifMatch: ifMatch);
   }
 
   @override
@@ -147,17 +145,17 @@ final class _FaultyPartStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
     _tick();
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) {
+  Future<void> deleteRecord(String key, {String? ifMatch}) {
     _tick();
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 
   @override
@@ -176,7 +174,10 @@ final class _ReadHoldStore extends ForwardingPartStore {
   bool held = false;
 
   @override
-  PartHolds? get holds => withHolds ? memory : null;
+  PartStoreCapabilities get capabilities => PartStoreCapabilities(
+    conditions: super.capabilities.conditions,
+    holds: withHolds ? memory : null,
+  );
 
   @override
   Future<Uint8List?> readPart(
@@ -205,11 +206,11 @@ final class _SnapshotRaceStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     if (key == 'k' && commitHold != null) await commitHold!.arrive();
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
@@ -274,11 +275,11 @@ final class _CountingStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
-    if (ifRev == null && !ifAbsent) unconditionalWrites++;
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    if (ifMatch == null && !ifAbsent) unconditionalWrites++;
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 }
 
@@ -310,21 +311,21 @@ final class _HookStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     final hook = onWriteRecord;
     onWriteRecord = null;
     if (hook != null) await hook();
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) async {
+  Future<void> deleteRecord(String key, {String? ifMatch}) async {
     final hook = onDeleteRecord;
     onDeleteRecord = null;
     if (hook != null) await hook();
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 }
 
@@ -336,11 +337,11 @@ final class _FailDeleteStore extends ForwardingPartStore {
   int deletes = 0;
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) async {
+  Future<void> deleteRecord(String key, {String? ifMatch}) async {
     if (failAtDelete > 0 && ++deletes == failAtDelete) {
       throw const WriteError('injected', cause: 'delete failed');
     }
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 }
 
@@ -394,14 +395,14 @@ final class _AlwaysRefuseStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
-    if (refuse && key == 'k' && (ifRev != null || ifAbsent)) {
+    if (refuse && key == 'k' && (ifMatch != null || ifAbsent)) {
       refused++;
-      throw PreconditionFailedError(key, expected: ifRev);
+      throw PreconditionFailedError(key, expected: ifMatch);
     }
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 }
 
@@ -426,21 +427,21 @@ final class _FaultingCallStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
     if (failOn == 'writeRecord') {
       throw const WriteError(_row, cause: 'injected');
     }
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) {
+  Future<void> deleteRecord(String key, {String? ifMatch}) {
     if (failOn == 'deleteRecord') {
       throw const WriteError(_row, cause: 'injected');
     }
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 
   @override
@@ -601,7 +602,7 @@ void runPartStoreBattery() {
           Uint8List.fromList(
             utf8.encode(jsonEncode({'v': 1, 'born': 1, 'minor': 1})),
           ),
-          ifRev: mark?.etag,
+          ifMatch: mark?.etag,
         );
 
         await backend.clear();
@@ -630,7 +631,7 @@ void runPartStoreBattery() {
       await store.writeRecord(
         key,
         Uint8List.fromList(utf8.encode(jsonEncode(raw))),
-        ifRev: record.etag,
+        ifMatch: record.etag,
       );
     }
 
@@ -1070,7 +1071,7 @@ void runPartStoreBattery() {
           await store.writeRecord(
             partStoreFormatMarkKey,
             Uint8List.fromList(utf8.encode(jsonEncode({'v': 2}))),
-            ifRev: mark!.etag,
+            ifMatch: mark!.etag,
           );
           final before = await _partStoreImage(store);
           final operations =
@@ -1324,6 +1325,37 @@ void runPartStoreBattery() {
       await _expectNoOrphanParts(shared);
     });
 
+    test('a store says what it can do in one value, and a hold of it is an '
+        'object that ends once', () async {
+      final holder = MemoryPartStore(conditions: false);
+      expect(holder.capabilities.conditions, isFalse);
+      expect(MemoryPartStore().capabilities.conditions, isTrue);
+      final PartHolds holds = holder.capabilities.holds!;
+
+      final PartHold first = await holds.holdShared('g');
+      final PartHold second = await holds.holdShared('g');
+      expect(await holds.tryHoldExclusive('g'), isNull);
+      await first.release();
+      await first.release();
+      expect(
+        await holds.tryHoldExclusive('g'),
+        isNull,
+        reason: 'the second release of one hold leaves the other hold alone',
+      );
+      await second.release();
+
+      final PartHold? alone = await holds.tryHoldExclusive('g');
+      expect(alone, isNotNull);
+      expect(await holds.tryHoldExclusive('g'), isNull);
+      final waiting = holds.holdShared('g');
+      await alone!.release();
+      final PartHold reader = await waiting;
+      await alone.release();
+      expect(await holds.tryHoldExclusive('g'), isNull);
+      await reader.release();
+      expect(await holds.tryHoldExclusive('g'), isNotNull);
+    });
+
     test('law 8: a store with no conditional write answers conditions false '
         'and refuses conditional calls', () async {
       final plain = ForwardingPartStore.memory(
@@ -1449,7 +1481,7 @@ void runPartStoreBattery() {
       await partStoreSettled(backend);
       await store.putPart('orphan-generation', 0, seq(10, 9));
       expect(store.partGenerations, contains('orphan-generation'));
-      final letGo = await store.tryExclusive('held-generation');
+      final letGo = await store.tryHoldExclusive('held-generation');
       expect(letGo, isNotNull);
       await store.putPart('held-generation', 0, seq(10, 8));
       await backend.capabilities.leftovers!.sweep();
@@ -1458,7 +1490,7 @@ void runPartStoreBattery() {
         contains('held-generation'),
         reason: 'a generation a filler holds is left to it',
       );
-      await letGo!();
+      await letGo!.release();
       await backend.capabilities.leftovers!.sweep();
       await _expectNoOrphanParts(store);
     });
@@ -1694,7 +1726,7 @@ void runPartStoreBattery() {
           '${fixedMs.toRadixString(16).padLeft(12, '0')}'
           '${first.toRadixString(16).padLeft(2, '0')}${'0' * 18}';
       List<int> draw(int first) => [first, for (var i = 1; i < 10; i++) 0];
-      final letGo = await drawStore.tryExclusive(token(0));
+      final letGo = await drawStore.tryHoldExclusive(token(0));
       expect(letGo, isNotNull);
       PartStoreBackend.random = _ScriptedRandom([
         ...draw(0), // the held generation
@@ -1707,13 +1739,13 @@ void runPartStoreBattery() {
           .cast<String, Object?>();
       expect(raw['generation'], token(1));
       expect(await b.read('k'), seq(100, 1));
-      await letGo!();
+      await letGo!.release();
 
-      final releases = <Future<void> Function()>[];
+      final holds = <PartHold>[];
       for (var i = 0; i < 8; i++) {
-        final release = await drawStore.tryExclusive(token(i));
-        expect(release, isNotNull);
-        releases.add(release!);
+        final hold = await drawStore.tryHoldExclusive(token(i));
+        expect(hold, isNotNull);
+        holds.add(hold!);
       }
       PartStoreBackend.random = _ScriptedRandom([
         for (var i = 0; i < 8; i++) ...draw(i),
@@ -1730,8 +1762,8 @@ void runPartStoreBattery() {
       );
       expect(await b.exists('j'), isFalse);
       expect(drawStore.partGenerations.where((g) => g != token(1)), isEmpty);
-      for (final release in releases) {
-        await release();
+      for (final hold in holds) {
+        await hold.release();
       }
     });
 

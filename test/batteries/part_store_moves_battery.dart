@@ -350,9 +350,9 @@ void registerPartStoreMovesBattery() {
         final gen = (await _rawRecord(store, 'k'))['generation']! as String;
         store.failSecondReadOf('k');
         await expectLater(backend.read('k'), throwsA(isA<StateError>()));
-        final letGo = await store.tryExclusive(gen);
+        final letGo = await store.tryHoldExclusive(gen);
         expect(letGo, isNotNull);
-        await letGo!();
+        await letGo!.release();
       },
     );
 

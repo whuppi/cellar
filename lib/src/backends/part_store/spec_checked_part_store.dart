@@ -21,11 +21,8 @@ final class SpecCheckedPartStore {
   /// The largest value the store accepts.
   int get maxValueBytes => _inner.maxValueBytes;
 
-  /// Whether the store checks conditions in its own writes.
-  bool get conditions => _inner.conditions;
-
-  /// The holds of the store, or null when it has none.
-  PartHolds? get holds => _inner.holds;
+  /// What the store can do beyond its reads and writes.
+  PartStoreCapabilities get capabilities => _inner.capabilities;
 
   /// Refuses a change that a token made for another door would make.
   void _refuseForeign(MayChange leave) {
@@ -41,12 +38,12 @@ final class SpecCheckedPartStore {
     MayChange leave,
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) {
     _refuseForeign(leave);
     checkChangingName(partStoreFormat1_0, key, call: 'writeRecord');
-    return _inner.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return _inner.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 
   /// Deletes the record at [key]; see [PartStore.deleteRecord]. Only the
@@ -55,14 +52,14 @@ final class SpecCheckedPartStore {
   Future<void> deleteRecord(
     MayChange leave,
     String key, {
-    String? ifRev,
+    String? ifMatch,
     bool reserved = false,
   }) {
     _refuseForeign(leave);
     if (!reserved) {
       checkChangingName(partStoreFormat1_0, key, call: 'deleteRecord');
     }
-    return _inner.deleteRecord(key, ifRev: ifRev);
+    return _inner.deleteRecord(key, ifMatch: ifMatch);
   }
 
   /// Up to [limit] record keys that begin with [prefix], after [cursor].

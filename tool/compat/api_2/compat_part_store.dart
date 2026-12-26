@@ -1,5 +1,5 @@
 /// The part store the `partStore` fixtures run on: a map of records and parts, held
-/// in memory, with the contract's compare-and-set on each record's revision
+/// in memory, with the contract's compare-and-set on each record's etag
 /// (`PartStore` in lib/src/backends/part_store/part_store.dart). Its behaviour is
 /// MemoryPartStore's, so a run on it and a run on the memory store agree. After a
 /// run the driver packs it as a folder (`entries`), and a later run loads it back
@@ -10,7 +10,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
-    show PartHolds, PartKeyPage, PartRecord, PartStore;
+    show PartKeyPage, PartRecord, PartStore, PartStoreCapabilities;
 import 'package:cellar/cellar.dart' show PreconditionFailedError;
 
 /// The largest value a fixture store takes for one record or one part.
@@ -28,10 +28,10 @@ String _unhex(String hex) => utf8.decode([
     int.parse(hex.substring(i, i + 2), radix: 16),
 ]);
 
-/// A [PartStore] held in memory, with a revision on every record.
+/// A [PartStore] held in memory, with an etag on every record.
 final class CompatPartStore implements PartStore {
   /// A store holding the records and parts of [entries], which are the files
-  /// [entries] of a store wrote. Each record gets a new revision.
+  /// [entries] of a store wrote. Each record gets a new etag.
   factory CompatPartStore.fromEntries(
     Map<String, Uint8List> entries, {
     int maxValueBytes = compatPartMaxValueBytes,
@@ -62,12 +62,10 @@ final class CompatPartStore implements PartStore {
   @override
   final int maxValueBytes;
 
-  @override
-  bool get conditions => true;
-
   /// The store is held by one instance, so it sees no holds of another.
   @override
-  PartHolds? get holds => null;
+  PartStoreCapabilities get capabilities =>
+      const PartStoreCapabilities(conditions: true, holds: null);
 
   final Map<String, Uint8List> _records = {};
   final Map<String, String> _revs = {};
@@ -110,18 +108,18 @@ final class CompatPartStore implements PartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
-    if (ifAbsent && ifRev != null) {
-      throw ArgumentError('ifAbsent and ifRev cannot be given together');
+    if (ifAbsent && ifMatch != null) {
+      throw ArgumentError('ifAbsent and ifMatch cannot be given together');
     }
     final actual = _revs[key];
     if (ifAbsent && actual != null) {
       throw PreconditionFailedError(key, expected: null, actual: actual);
     }
-    if (ifRev != null && actual != ifRev) {
-      throw PreconditionFailedError(key, expected: ifRev, actual: actual);
+    if (ifMatch != null && actual != ifMatch) {
+      throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
     }
     _checkSize(value.length);
     _records[key] = Uint8List.fromList(value);
@@ -131,10 +129,10 @@ final class CompatPartStore implements PartStore {
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) async {
+  Future<void> deleteRecord(String key, {String? ifMatch}) async {
     final actual = _revs[key];
-    if (ifRev != null && actual != ifRev) {
-      throw PreconditionFailedError(key, expected: ifRev, actual: actual);
+    if (ifMatch != null && actual != ifMatch) {
+      throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
     }
     _records.remove(key);
     _revs.remove(key);
