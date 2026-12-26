@@ -356,102 +356,117 @@ void registerFileSystemFolderConflictTests() {
     }
   }
 
-  for (final MapEntry(key: how, value: put) in _puts.entries) {
-    test('a $how to a/c makes the folder again when it went under the call, '
-        'whatever the system calls that', () async {
-      final disk = _Going();
-      final store = fileSystemBackendWithSeams('/s', os: disk);
-      await store.write('src', _under);
-      // What macOS answers for a new name in a folder that is being removed.
-      disk.goes = _invalid;
-      expect(await _told(put(store)), isNull);
-      expect(disk.goes, isNull, reason: 'the folder went');
-      expect(await store.read('a/c'), _under);
-    });
-
-    test('a $how to a/c goes on when the folder went under the call and '
-        'another call has made it again', () async {
-      final disk = _Going()..comesBack = true;
-      final store = fileSystemBackendWithSeams('/s', os: disk);
-      await store.write('src', _under);
-      disk.goes = _absent;
-      expect(await _told(put(store)), isNull);
-      expect(disk.goes, isNull, reason: 'the folder went');
-      expect(await store.read('a/c'), _under);
-    });
-  }
-
-  for (final MapEntry(key: how, value: put) in _puts.entries) {
-    test('an "Invalid argument" with the folder there is told at once by a '
-        '$how, as it is', () async {
-      final disk = _Going()
-        ..stays = true
-        ..always = true
-        ..goes = _invalid;
-      final store = fileSystemBackendWithSeams('/s', os: disk);
-      await store.write('src', _under);
-      final error = await _told(put(store));
-      expect(_causeOf(error).osError!.errorCode, 22);
-      expect(_causeOf(error).message, 'Cannot open file');
-      expect(disk.tries, 1);
-    });
-  }
-
-  for (final (what, error, comesBack) in [
-    ('an "Invalid argument" whose folder is gone each time', _invalid, false),
-    ('a missing name whose folder is there each time', _absent, true),
+  for (final (name, FileSystemOs system, code) in [
+    ('macOS', MacosFileSystemOs(), 22),
+    ('Windows', WindowsFileSystemOs(calls: hostWin32Calls()), 5),
   ]) {
-    test('$what is told as it is after sixteen rounds', () async {
-      final disk = _Going()
-        ..comesBack = comesBack
-        ..always = true
-        ..goes = error;
-      final store = fileSystemBackendWithSeams('/s', os: disk);
-      await store.write('src', _under);
-      final told = _causeOf(await _told(store.write('a/c', _under)));
-      expect(told.osError, error('').osError);
-      expect(told.message, error('').message);
-      expect(disk.tries, 16);
+    // What the system answers at times for a new name in a folder that is being
+    // removed, and always for what it really refuses.
+    FileSystemException refused(String path) =>
+        FileSystemException('Cannot open file', path, OSError('no', code));
+
+    group('a folder that goes under a call, as $name answers:', () {
+      for (final MapEntry(key: how, value: put) in _puts.entries) {
+        test(
+          'a $how to a/c makes the folder again when it went under the call, '
+          'whatever the system calls that',
+          () async {
+            final disk = _Going(system);
+            final store = fileSystemBackendWithSeams('/s', os: disk);
+            await store.write('src', _under);
+            // What macOS answers for a new name in a folder that is being removed.
+            disk.goes = refused;
+            expect(await _told(put(store)), isNull);
+            expect(disk.goes, isNull, reason: 'the folder went');
+            expect(await store.read('a/c'), _under);
+          },
+        );
+
+        test('a $how to a/c goes on when the folder went under the call and '
+            'another call has made it again', () async {
+          final disk = _Going(system)..comesBack = true;
+          final store = fileSystemBackendWithSeams('/s', os: disk);
+          await store.write('src', _under);
+          disk.goes = _absent;
+          expect(await _told(put(store)), isNull);
+          expect(disk.goes, isNull, reason: 'the folder went');
+          expect(await store.read('a/c'), _under);
+        });
+      }
+
+      for (final MapEntry(key: how, value: put) in _puts.entries) {
+        test('a refusal with the folder there is told at once by a '
+            '$how, as it is', () async {
+          final disk = _Going(system)
+            ..stays = true
+            ..always = true
+            ..goes = refused;
+          final store = fileSystemBackendWithSeams('/s', os: disk);
+          await store.write('src', _under);
+          final error = await _told(put(store));
+          expect(_causeOf(error).osError!.errorCode, code);
+          expect(_causeOf(error).message, 'Cannot open file');
+          expect(disk.tries, 1);
+        });
+      }
+
+      for (final (what, error, comesBack) in [
+        ('a refusal whose folder is gone each time', refused, false),
+        ('a missing name whose folder is there each time', _absent, true),
+      ]) {
+        test('$what is told as it is after sixteen rounds', () async {
+          final disk = _Going(system)
+            ..comesBack = comesBack
+            ..always = true
+            ..goes = error;
+          final store = fileSystemBackendWithSeams('/s', os: disk);
+          await store.write('src', _under);
+          final told = _causeOf(await _told(store.write('a/c', _under)));
+          expect(told.osError!.errorCode, error('').osError!.errorCode);
+          expect(told.message, error('').message);
+          expect(disk.tries, 16);
+        });
+      }
+
+      test('a failure of another cause is told at once, the folder there or '
+          'not', () async {
+        for (final back in [true, false]) {
+          final disk = _Going(system)
+            ..comesBack = back
+            ..always = true
+            ..goes = (path) => FileSystemException(
+              'Cannot open file',
+              path,
+              const OSError('another cause', 28),
+            );
+          final store = fileSystemBackendWithSeams('/s', os: disk);
+          await store.write('src', _under);
+          final error = await _told(store.write('a/c', _under));
+          expect(_causeOf(error).osError!.errorCode, 28);
+          expect(disk.tries, 1);
+        }
+      });
+
+      test('a folder that goes while the next one is made in it is made '
+          'again', () async {
+        final disk = _Going(system)..folderGoes = true;
+        final store = fileSystemBackendWithSeams('/s', os: disk);
+        expect(await _told(store.write('a/b/c', _under)), isNull);
+        expect(disk.folderTries, 2);
+        expect(await store.read('a/b/c'), _under);
+      });
+
+      test('a folder whose name the system refuses is told as it is, after one '
+          'more try', () async {
+        final disk = _Going(system)..refusesFolder = true;
+        final store = fileSystemBackendWithSeams('/s', os: disk);
+        final error = await _told(store.write('a/b/c', _under));
+        expect(_causeOf(error).osError!.errorCode, code);
+        expect(_causeOf(error).message, 'Creation failed');
+        expect(disk.folderTries, 2);
+      });
     });
   }
-
-  test('a failure of another cause is told at once, the folder there or '
-      'not', () async {
-    for (final back in [true, false]) {
-      final disk = _Going()
-        ..comesBack = back
-        ..always = true
-        ..goes = (path) => FileSystemException(
-          'Cannot open file',
-          path,
-          const OSError('Permission denied', 13),
-        );
-      final store = fileSystemBackendWithSeams('/s', os: disk);
-      await store.write('src', _under);
-      final error = await _told(store.write('a/c', _under));
-      expect(_causeOf(error).osError!.errorCode, 13);
-      expect(disk.tries, 1);
-    }
-  });
-
-  test('a folder that goes while the next one is made in it is made '
-      'again', () async {
-    final disk = _Going()..folderGoes = true;
-    final store = fileSystemBackendWithSeams('/s', os: disk);
-    expect(await _told(store.write('a/b/c', _under)), isNull);
-    expect(disk.folderTries, 2);
-    expect(await store.read('a/b/c'), _under);
-  });
-
-  test('a folder whose name the system refuses is told as it is, after one '
-      'more try', () async {
-    final disk = _Going()..refusesFolder = true;
-    final store = fileSystemBackendWithSeams('/s', os: disk);
-    final error = await _told(store.write('a/b/c', _under));
-    expect(_causeOf(error).osError!.errorCode, 22);
-    expect(_causeOf(error).message, 'Creation failed');
-    expect(disk.folderTries, 2);
-  });
 
   test('each system says which numbers mean that a folder is gone, and which '
       'may', () {
@@ -462,12 +477,7 @@ void registerFileSystemFolderConflictTests() {
       ('iOS', IosFileSystemOs(), {2}, {22}),
       ('Linux', LinuxFileSystemOs(), {2}, <int>{}),
       ('Android', AndroidFileSystemOs(), {2}, <int>{}),
-      (
-        'Windows',
-        WindowsFileSystemOs(calls: hostWin32Calls()),
-        {2, 3},
-        <int>{},
-      ),
+      ('Windows', WindowsFileSystemOs(calls: hostWin32Calls()), {2, 3}, {5}),
     ]) {
       expect(
         {
@@ -568,14 +578,6 @@ final class _Locks extends VolatileFileSystem {
 FileSystemException _causeOf(Object? error) =>
     (error! as WriteError).cause! as FileSystemException;
 
-/// What macOS answers at times for a new name in a folder that is being
-/// removed, and any system for an argument it refuses.
-FileSystemException _invalid(String path) => FileSystemException(
-  'Cannot open file',
-  path,
-  const OSError('Invalid argument', 22),
-);
-
 FileSystemException _absent(String path) => PathNotFoundException(
   path,
   const OSError('No such file or directory', 2),
@@ -585,6 +587,18 @@ FileSystemException _absent(String path) => PathNotFoundException(
 /// A disk whose folder `/s/a` another call removes, empty, under the first call
 /// that puts a name into it: that call fails with what [goes] gives.
 final class _Going extends VolatileFileSystem {
+  _Going(this.system);
+
+  /// Says what an error means.
+  final FileSystemOs system;
+
+  @override
+  bool isFolderGone(FileSystemException error) => system.isFolderGone(error);
+
+  @override
+  bool mayBeFolderGoing(FileSystemException error) =>
+      system.mayBeFolderGoing(error);
+
   FileSystemException Function(String path)? goes;
 
   /// Whether the folder is there again before the call has its answer.
@@ -631,7 +645,7 @@ final class _Going extends VolatileFileSystem {
     throw FileSystemException(
       'Creation failed',
       path,
-      const OSError('Invalid argument', 22),
+      OSError('no', system is WindowsFileSystemOs ? 5 : 22),
     );
   }
 

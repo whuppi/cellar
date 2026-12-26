@@ -210,8 +210,13 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     return code == 2 || code == 3;
   }
 
+  /// Access denied. Measured on Windows 11 (build 26100) with NTFS, no page says
+  /// it: a rename into a folder that another process is removing answers it for
+  /// about a third of the time, a folder made in one rarely, and path-not-found
+  /// else; the folder is then gone.
   @override
-  bool mayBeFolderGoing(FileSystemException error) => false;
+  bool mayBeFolderGoing(FileSystemException error) =>
+      error.osError?.errorCode == windowsAccessDenied;
 
   @override
   bool isPathTooLong(FileSystemException error) {

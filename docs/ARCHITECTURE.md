@@ -1128,6 +1128,14 @@ moment earlier or later.
   in it. When `a` is an object now, that is a `KeyConflictError` that names it;
   else the call makes the folder again and repeats the step, at most sixteen
   times. A stream that has begun is not taken a second time.
+  What the system answers for a new name in a folder that is being removed
+  differs. "Not found" (`ENOENT`; 2 and 3 on Windows) says it by itself. Two
+  other answers have other meanings too, so they count only once the folder is
+  seen to be missing, and are told to the caller at once when it is there:
+  `EINVAL` on macOS and iOS, and access denied (5) on Windows. Seen in runs on
+  macOS 27.3 (APFS), Windows 11 (NTFS) and Linux 6.8 in a container (overlay),
+  which gave `ENOENT` alone. Not run: iOS, taken from macOS; Android, taken from
+  Linux; Linux on ext4.
 - With no file locks a metadata file or a temp of another instance cannot be
   told from a leftover, nor can a temp whose owner's file is gone, so the write of `a` stays a plain `WriteError`, which
   says so: it is not known that a writer is at work.
