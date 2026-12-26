@@ -1312,10 +1312,12 @@ Going back is not supported. On the filesystem a 1.0.0 build opens a store that 
 
 - On the filesystem and on web there is no way back after the first open of 2.0.0. Ship every process and tab on 2.0.0 together.
 - A 1.0.0 build does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one.
+- Its `list('')` and `listKeys('')` show more than your objects, in a cellar with no `keyPrefix`: the files in cellar's own folder, as keys that begin `.cellar/`, and each object that has an encoded file name, under that name (`!photos/a`).
+- Its `maxBytes` counts those entries too, the files of your volumes included, so a pass evicts more of your other objects to get under the limit. It cannot delete the entries themselves: each try fails with an `InvalidKeyError`, which `onEvictionError` gets, and nothing under `.cellar/` changes.
 - For an encrypted object that 2.0.0 wrote, every read of a 1.0.0 build gives the stored, encrypted bytes, `head` gives the stored size, and nothing throws. A 1.0.0 build does not know the format.
 - An encrypted object that a 1.0.0 build writes is read by a 2.0.0 cellar with `encryptorFormat:`, also in a store that 2.0.0 created.
 - A 1.0.0 build that reads an object that `ChunkedBackendUpgrade` moved sees `cellar.carriedEtag` in its metadata.
-- On web, a 1.0.0 build cannot open a database that 2.0.0 has upgraded: it fails with a version error.
+- On web, a 1.0.0 build cannot open a database that 2.0.0 has upgraded. Its `open()` returns, and the first use throws a `StateError` with the browser's version error. Nothing in the database changes.
 - Never run both versions on one store at the same time.
 
 To go back, keep a copy of each store folder, or of the browser's database, taken before the first open of 2.0.0. Put that copy back, and run only the 1.0.0 build on it. Anything written to the store since the first open is lost with the copy.
