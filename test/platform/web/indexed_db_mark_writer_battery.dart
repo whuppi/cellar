@@ -10,7 +10,6 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_schema.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
-import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
