@@ -5,7 +5,7 @@ import 'package:cellar/cellar.dart';
 final cellar = Cellar(name: 'app');
 
 void main() {
-  // Show the first screen first; the store opens behind it.
+  // show the first screen first. the store opens behind it
   unawaited(openStore());
 }
 
