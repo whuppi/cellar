@@ -26,6 +26,9 @@ const _denied = FileSystemException('denied', 'x', OSError('denied', 5));
 Future<Object?> _told(Future<void> call) =>
     call.then<Object?>((_) => null, onError: (Object error) => error);
 
+int _since(DateTime started) =>
+    DateTime.now().difference(started).inMilliseconds;
+
 Matcher _refused([int code = 5]) => isA<WriteError>().having(
   (e) => (e.cause! as FileSystemException).osError!.errorCode,
   'code',
@@ -48,7 +51,7 @@ void registerWindowsPendingFolderTests() {
 
     test('ends with its own refusal when the folder stays past the '
         'wait', () async {
-      final watch = Stopwatch()..start();
+      final started = DateTime.now();
       final error = await _told(
         retryWhilePending(
           () async => throw _denied,
@@ -58,7 +61,7 @@ void registerWindowsPendingFolderTests() {
         ),
       );
       expect(error, same(_denied));
-      expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(60));
+      expect(_since(started), greaterThanOrEqualTo(60));
     });
 
     test('with no folder pending is a real refusal, told after one more '
@@ -140,18 +143,18 @@ void registerWindowsPendingFolderTests() {
       test('a $how waits until it is gone', () async {
         final timer = pending().releaseAfter(const Duration(milliseconds: 200));
         addTearDown(timer.cancel);
-        final watch = Stopwatch()..start();
+        final started = DateTime.now();
         expect(await _told(call(store)), isNull);
-        expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(190));
+        expect(_since(started), greaterThanOrEqualTo(190));
         expect(await store.read(key), _one);
       });
 
       test('a $how fails with the system\'s refusal when it stays', () async {
         final hold = pending();
-        final watch = Stopwatch()..start();
+        final started = DateTime.now();
         // Windows says of the name itself that it is a folder.
         expect(await _told(call(store)), _refused(key == 'a' ? 336 : 5));
-        final waited = watch.elapsedMilliseconds;
+        final waited = _since(started);
         expect(waited, greaterThanOrEqualTo(900));
         expect(waited, lessThan(6000));
         hold.release();
@@ -193,9 +196,9 @@ void registerWindowsPendingFolderTests() {
         ('move', () => store.move('src', 'ro/c')),
         ('write below it', () => store.write('ro/x/c', _one)),
       ]) {
-        final watch = Stopwatch()..start();
+        final started = DateTime.now();
         expect(await _told(call()), _refused(), reason: how);
-        expect(watch.elapsedMilliseconds, lessThan(500), reason: how);
+        expect(_since(started), lessThan(500), reason: how);
       }
       expect(await store.read('src'), _one);
     });

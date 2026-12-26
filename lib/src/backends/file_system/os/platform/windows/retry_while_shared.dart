@@ -19,7 +19,6 @@ Future<T> retryWhileShared<T>(
   required Set<int> codes,
   Duration wait = const Duration(seconds: 1),
 }) async {
-  const longest = Duration(milliseconds: 20);
   final started = systemClock.monotonic();
   var pause = const Duration(milliseconds: 1);
   while (true) {
@@ -32,8 +31,7 @@ Future<T> retryWhileShared<T>(
         Error.throwWithStackTrace(error, stack);
       }
     }
-    await Future<void>.delayed(pause);
-    pause = pause * 2 > longest ? longest : pause * 2;
+    pause = await _after(pause);
   }
 }
 
@@ -52,7 +50,6 @@ Future<T> retryWhilePending<T>(
   required Future<bool> Function() isPending,
   Duration wait = const Duration(seconds: 1),
 }) async {
-  const longest = Duration(milliseconds: 20);
   final started = systemClock.monotonic();
   var pause = const Duration(milliseconds: 1);
   var wasReal = false;
@@ -69,7 +66,14 @@ Future<T> retryWhilePending<T>(
       wasReal = isReal;
       if (isReal) continue;
     }
-    await Future<void>.delayed(pause);
-    pause = pause * 2 > longest ? longest : pause * 2;
+    pause = await _after(pause);
   }
+}
+
+/// Waits [pause], and answers the next one: twice as long, up to twenty
+/// milliseconds.
+Future<Duration> _after(Duration pause) async {
+  const longest = Duration(milliseconds: 20);
+  await Future<void>.delayed(pause);
+  return pause * 2 > longest ? longest : pause * 2;
 }

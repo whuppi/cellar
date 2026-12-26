@@ -456,6 +456,21 @@ void registerFileSystemFolderConflictTests() {
         expect(await store.read('a/b/c'), _under);
       });
 
+      test(
+        'a folder that goes while the next one is made in it, with an object '
+        'put in its place, is a conflict with that object',
+        () async {
+          final disk = _Going(system)
+            ..folderGoes = true
+            ..objectTakesPlace = true;
+          final store = fileSystemBackendWithSeams('/s', os: disk);
+          expect(
+            await _told(store.write('a/b/c', _under)),
+            _conflict('a/b/c', 'a'),
+          );
+        },
+      );
+
       test('a folder whose name the system refuses is told as it is, after one '
           'more try', () async {
         final disk = _Going(system)..refusesFolder = true;
@@ -616,6 +631,9 @@ final class _Going extends VolatileFileSystem {
   /// Whether `/s/a` goes under the first call that makes `/s/a/b`.
   bool folderGoes = false;
 
+  /// Whether an object `a` is there when `/s/a` has gone so.
+  bool objectTakesPlace = false;
+
   /// Whether the system refuses the name `/s/a/b`.
   bool refusesFolder = false;
 
@@ -641,6 +659,7 @@ final class _Going extends VolatileFileSystem {
     if (!folderGoes && !refusesFolder) return super.createFolder(path);
     await super.createFolder('/s/a');
     if (folderGoes) await super.deleteFolder('/s/a', recursive: false);
+    if (objectTakesPlace) await super.writeFile('/s/a', _name);
     folderGoes = false;
     throw FileSystemException(
       'Creation failed',

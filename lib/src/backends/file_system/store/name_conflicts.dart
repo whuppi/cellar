@@ -49,6 +49,13 @@ final class NameConflicts {
     throw KeyConflictError(_paths.keyOfPath(path), conflictsWith: older);
   }
 
+  /// Throws [KeyConflictError] when an object stands above the key of [path].
+  Future<void> refuseBelowObject(String path) async {
+    final key = _paths.keyOfPath(path);
+    final above = await _listing.objectAbove(key);
+    if (above != null) throw KeyConflictError(key, conflictsWith: above);
+  }
+
   /// Called with the [error] of a step that needs the folder of [path], which
   /// this call had made, before the commit point. A write of a key that is this
   /// folder's path, or of one above it, takes the folder away while it is empty.
@@ -67,9 +74,7 @@ final class NameConflicts {
     final os = _context.os;
     final wasGone = os.isFolderGone(error);
     if (!wasGone && await os.folderExists(parentOf(path))) return;
-    final key = _paths.keyOfPath(path);
-    final above = await _listing.objectAbove(key);
-    if (above != null) throw KeyConflictError(key, conflictsWith: above);
+    await refuseBelowObject(path);
     if (wasGone || os.mayBeFolderGoing(error)) throw FolderTaken(error, stack);
   }
 

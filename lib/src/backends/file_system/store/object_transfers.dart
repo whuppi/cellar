@@ -152,7 +152,7 @@ final class ObjectTransfers {
         },
       );
       if (!await _opening.ensureFormatMark(held: change)) return false;
-      if (await _commits.createFolderOf(dest, held: change)) {
+      if (await _commits.folders.create(dest, held: change)) {
         _opening.forget();
         await _owners.forget();
         return false;

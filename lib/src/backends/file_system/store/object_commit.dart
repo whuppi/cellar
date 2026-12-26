@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/file_system/store/body_times.dart';
 import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/filled_body.dart';
+import 'package:cellar/src/backends/file_system/store/key_folders.dart';
 import 'package:cellar/src/backends/file_system/store/name_conflicts.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
@@ -59,6 +60,16 @@ final class ObjectCommit {
 
   late final BodyTimes _times = BodyTimes(context: _context, pairs: _pairs);
 
+  /// Makes the folders of the keys this commits.
+  late final KeyFolders folders = KeyFolders(
+    context: _context,
+    conflicts: _conflicts,
+    flusher: _flusher,
+    gate: _gate,
+    opening: _opening,
+    owners: _owners,
+  );
+
   /// Replaces the object at [path] with [body], and gives the new object
   /// [contentType] and [metadata]. It is the one way a body is replaced, so a
   /// body never lands without its sidecar. The call returns only when the new
@@ -91,7 +102,8 @@ final class ObjectCommit {
   ///    stays;
   /// 5. the sidecar of a moved body's source is deleted, unless a different
   ///    file holds that name. It needs no flush: with or without the delete,
-  ///    the reader answers the same.
+  ///    the reader answers the same. A damaged one does at `strict`, since
+  ///    alone it would be listed as an object.
   ///
   /// Every commit writes a sidecar, since it holds the rev the etag is read
   /// from.
@@ -195,7 +207,7 @@ final class ObjectCommit {
     // The format mark is durable before the object's first byte: a store that
     // holds an object always holds its mark, and no mark means format 1.
     await _opening.ensureFormatMark(held: fill);
-    if (await createFolderOf(path, held: fill)) {
+    if (await folders.create(path, held: fill)) {
       _opening.forget();
       await _owners.forget();
       await _opening.ensureFormatMark(held: fill);
@@ -234,52 +246,6 @@ final class ObjectCommit {
       ifMatch: ifMatch,
     );
     await (held ? commit() : _gate.queue.run(path, commit));
-  }
-
-  /// Creates the folder of [path], and answers whether this call made the
-  /// bucket itself: then the store this instance knew is gone, see
-  /// [StoreOpening.forget].
-  Future<bool> createFolderOf(String path, {MayChange? held}) async {
-    final change = held ?? await _gate.mayFill();
-    try {
-      final created = await change.os.createFolder(parentOf(path));
-      return created.contains(_context.baseDir);
-    } on FileSystemException catch (error, stack) {
-      // A path the system refuses as too long goes up unchanged to the one
-      // mapping place in `FailureMapping.write`.
-      if (_context.os.isPathTooLong(error)) {
-        Error.throwWithStackTrace(error, stack);
-      }
-      if (_context.os.mayBeFolderGoing(error) &&
-          !await _isNameRefused(change, parentOf(path))) {
-        throw FolderTaken(error, stack);
-      }
-      // A name on the way is an object, or a folder on the way went between
-      // two steps of making the chain.
-      if (_context.os.isFolderGone(error) ||
-          !_context.os.mayBeFolderGoing(error)) {
-        await _conflicts.refuseTaken(path, error, stack);
-      }
-      Error.throwWithStackTrace(error, stack);
-    }
-  }
-
-  /// Whether the system refuses a name on the way to [folder]. A folder that
-  /// could not be made is missing either way, so each one is made once more, by
-  /// itself: a name is refused when the folder it goes into is there.
-  Future<bool> _isNameRefused(MayChange change, String folder) async {
-    for (final level in _flusher.chainOf(folder).reversed) {
-      try {
-        final created = await change.os.createFolder(level);
-        if (created.contains(_context.baseDir)) {
-          _opening.forget();
-          await _owners.forget();
-        }
-      } on FileSystemException {
-        return _context.os.folderExists(parentOf(level));
-      }
-    }
-    return false;
   }
 
   /// Steps 2 to 5 of [replace] for a filled body: the commit of the temp
