@@ -26,7 +26,7 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 ## What the encryption layer does not cover
 
-Keys, content types, your own metadata, sizes and dates are stored in the clear. So are the bucket's state record and everything in a volume. A handle from `materialize(decrypt: true)` is a plain file until its `dispose()`, or until the next open after a crash. Whoever can change the store can delete an object, or put back an older version of it with its record, and cellar does not detect the older version.
+Keys, content types, your own metadata, sizes and dates are stored in the clear. So are the bucket's state record and everything in a volume. A handle from `materialize(decrypt: true)` is a plain file until its `dispose()`, or, after a crash, until the bucket is next opened with its encryption. Whoever can change the store can delete an object, or put back an older version of it with its record, and cellar does not detect the older version.
 
 An encrypted object is bound to the name of its bucket and to its storage key. Put under another storage key or into another bucket, it does not decrypt, and the read throws `EncryptionKeyRejectedError`. The binding does not name the store: two stores that are opened with one wrapping key can exchange the objects of one bucket name and one storage key. It also does not cover an object that the caller's `ObjectEncryptor` reads. While a cellar has an `encryptorFormat`, such an object can be put under any storage key, and the read returns what that encryptor accepts.
 
