@@ -90,6 +90,36 @@ final class _Watched extends ForwardingBackend {
   }
 }
 
+/// 2^40, no shift: one works on 32 bits once compiled to JavaScript.
+const int _pow2of40 = 1099511627776;
+
+/// A store that says every body is [_size] bytes long, and answers zeros for
+/// what is not there, as a sparse file does.
+final class _Claims extends ForwardingBackend {
+  _Claims(super.inner, this._size);
+
+  final int _size;
+
+  /// The most bytes one ranged read asked for.
+  int most = 0;
+
+  @override
+  Future<ObjectInfo?> head(String key) async =>
+      (await super.head(key))?.copyWith(size: _size);
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    if (length > most) most = length;
+    if (length > 64 << 20) throw StateError('asked for $length bytes at once');
+    final there = await super.readRange(key, start: start, length: length);
+    return Uint8List(length)..setAll(0, there);
+  }
+}
+
 /// Cipher 1, counting its imports and its opens.
 final class _Counting implements SealCipher {
   int imports = 0;
@@ -418,6 +448,45 @@ void runSealedObjectsBattery(
       await sealed.readRange('a', start: 3 * 4096, length: 1);
       expect(inner.calls, ['head', 'range 12336+116'], reason: 'proven');
     });
+
+    test('a range over a body that claims to be longer asks for 16 MiB at a '
+        'time, and ends at the first false chunk', () async {
+      await write('a', 10000);
+      final claims = _Claims(made.store, _pow2of40);
+      final long = SealedObjects(
+        inner: claims,
+        bucket: 'photos',
+        cipher: cipher,
+        wrappingKeys: keys,
+        chunkExponent: 12,
+      );
+      addTearDown(long.dispose);
+      await expectLater(
+        long.readRange('a', start: 0, length: _pow2of40),
+        throwsA(
+          isA<ChunkVerificationError>().having((e) => e.chunkIndex, 'chunk', 2),
+        ),
+      );
+      expect(claims.most, inInclusiveRange(1, 16 << 20));
+    });
+
+    test('a long range is what was written, whatever steps it is read '
+        'in', () async {
+      const length = (16 << 20) + 3 * 4096 + 5;
+      final whole = _plaintext(length);
+      await write('a', length);
+      inner.calls.clear();
+      expect(
+        await sealed.readRange('a', start: 4000, length: length),
+        whole.sublist(4000),
+      );
+      expect(inner.calls.where((c) => c.startsWith('range')), hasLength(2));
+      const some = (16 << 20) + 200;
+      expect(
+        await sealed.readRange('a', start: 4000, length: some),
+        whole.sublist(4000, 4000 + some),
+      );
+    }, timeout: t(30));
 
     test('ranges at once open one grant', () async {
       await write('a', 8 * 4096);

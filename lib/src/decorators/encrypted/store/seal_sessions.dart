@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
@@ -71,10 +72,12 @@ final class OpenSeal {
 
   /// The plaintext from [start], at most [length] bytes and never past the end.
   ///
-  /// It reads the chunks that cover the range, in one read. A range that
-  /// touches the last chunk or reaches the end proves the length too, unless
-  /// that is done. Throws what the codec throws; a store that answers fewer
-  /// bytes than asked is a [SealEndFailure].
+  /// It reads the chunks that cover the range, at most [_mostAtOnce] stored
+  /// bytes in one read, and the answer grows as they open: the length is the
+  /// store's claim, and a false one ends the read at the first chunk that is not
+  /// there. A range that touches the last chunk or reaches the end proves the
+  /// length too, unless that is done. Throws what the codec throws; a store that
+  /// answers fewer bytes than asked is a [SealEndFailure].
   Future<Uint8List> readRange({required int start, required int length}) async {
     if (length <= 0) return Uint8List(0);
     final total = frame.plaintextLength;
@@ -87,24 +90,40 @@ final class OpenSeal {
     final first = frame.chunkOf(start);
     final last = frame.chunkOf(end - 1);
     final proves = !_lengthProven && last == frame.chunkCount - 1;
-    final chunks = await _open(first, last, withEnd: proves);
+    final step = max(1, _mostAtOnce ~/ (frame.chunkSize + sealTagLength));
+    final parts = <Uint8List>[];
+    for (var at = first; at <= last; at += step) {
+      final to = min(at + step - 1, last);
+      final chunks = await _open(at, to, withEnd: proves && to == last);
+      final partStart = max(start, at * frame.chunkSize);
+      final part = Uint8List(min(end, (to + 1) * frame.chunkSize) - partStart);
+      for (final (i, chunk) in chunks.indexed) {
+        final chunkStart = (at + i) * frame.chunkSize;
+        final from = max(0, start - chunkStart);
+        part.setRange(
+          chunkStart + from - partStart,
+          min(end, chunkStart + chunk.length) - partStart,
+          chunk,
+          from,
+        );
+        chunk.fillRange(0, chunk.length, 0);
+      }
+      parts.add(part);
+    }
+    if (parts.length == 1) return parts.single;
     final out = Uint8List(end - start);
-    for (final (i, chunk) in chunks.indexed) {
-      final chunkStart = (first + i) * frame.chunkSize;
-      final from = start > chunkStart ? start - chunkStart : 0;
-      final to = end < chunkStart + chunk.length
-          ? end - chunkStart
-          : chunk.length;
-      out.setRange(
-        chunkStart + from - start,
-        chunkStart + to - start,
-        chunk,
-        from,
-      );
-      chunk.fillRange(0, chunk.length, 0);
+    var filled = 0;
+    for (final part in parts) {
+      out.setAll(filled, part);
+      filled += part.length;
+      part.fillRange(0, part.length, 0);
     }
     return out;
   }
+
+  /// The most stored bytes that one read of a range asks for, unless a single
+  /// chunk is longer: the size of the largest chunk there is.
+  static const int _mostAtOnce = 16777216;
 
   /// Opens the last chunk and the end mark, unless that is done.
   Future<void> proveLength() async {
