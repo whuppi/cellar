@@ -160,19 +160,57 @@ List<String> manifestProblems({
   return problems;
 }
 
+/// The field of a manifest whose stores were written before their tag existed:
+/// the git tree of `lib/` whose code wrote them.
+const libTreeField = 'libTree';
+
+/// What is wrong with the code that wrote the stores of [tag], or null.
+///
+/// A release tag's own code writes its folder, and nothing is to be checked. The
+/// stores of a new format are written before the tag, so their [manifest] names
+/// the git tree of `lib/` that wrote them ([libTreeField]; [mustName] says that
+/// the folder holds such stores). It is the tree of the tag, [tagTree], or, while
+/// the tag does not exist, the one the tag would be made from, [headTree]. A tree
+/// is the same after a merge and after a squash, which a commit is not.
+String? libTreeProblem({
+  required String tag,
+  required Map<String, Object?> manifest,
+  required bool mustName,
+  required String? tagTree,
+  required String headTree,
+}) {
+  final wrote = manifest[libTreeField];
+  if (wrote == null) {
+    if (!mustName) return null;
+    return '$tag/$manifestName has no $libTreeField: name the git tree of lib/ '
+        'whose code wrote its stores of sealed objects';
+  }
+  if (wrote == (tagTree ?? headTree)) return null;
+  if (tagTree != null) {
+    return 'the lib/ of $tag is tree $tagTree, and its stores were written by '
+        'tree $wrote: they are not the stores of that code';
+  }
+  return 'lib/ is tree $headTree, and the stores of $tag were written by tree '
+      '$wrote: before the tag is made, write them again '
+      '(make compat-sealed-fixtures TAG=$tag) or put lib/ back';
+}
+
 /// The manifest text of [tag], as written into its folder: the release's
 /// commit, the Dart SDK that wrote the packs, the host that wrote them, and
-/// one row per pack.
+/// one row per pack. [libTree] is for stores that were written before the tag:
+/// see [libTreeProblem].
 String manifestText({
   required String tag,
   required String commit,
   required String dartSdk,
   required String host,
   required Map<String, String> hashes,
+  String? libTree,
 }) {
   final json = const JsonEncoder.withIndent('  ').convert({
     'tag': tag,
     'commit': commit,
+    libTreeField: ?libTree,
     'dartSdk': dartSdk,
     'host': host,
     'packs': hashes,

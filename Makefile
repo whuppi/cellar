@@ -476,14 +476,16 @@ compat-web-fixtures:
 	done
 
 # Writes the committed stores of sealed objects from the code in this tree, by hand,
-# at the frozen commit before the first tag that has the format. TAG names the
-# folder. A store that is there is never written again. Its MANIFEST.json, its row
-# in tool/formats.yaml and its name in sealedFixtureTags
-# (tool/compat/sealed/sealed_plan.dart) are added with it.
+# with the frozen code before the first tag that has the format. TAG names the
+# folder. A store that is there is never written again. The MANIFEST.json names the
+# git tree of lib/ that wrote them. The folders' rows in tool/formats.yaml and the
+# tag's name in sealedFixtureTags (tool/compat/sealed/sealed_plan.dart) are added
+# with it.
 compat-sealed-fixtures:
 	@test -n "$(TAG)" || { echo "usage: make compat-sealed-fixtures TAG=<tag>" >&2; exit 2; }
 	$(DART) run tool/compat/make_sealed_fixtures.dart test/fixtures/compat/$(TAG)
 	CELLAR_SEALED_OUT=$(CURDIR)/test/fixtures/compat/$(TAG) $(DART) test $(TIMEOUT) -p $(BROWSER) tool/compat/sealed/web_generate_test.dart
+	$(DART) run tool/compat/sealed/make_manifest.dart $(TAG)
 
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat

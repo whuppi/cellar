@@ -2257,6 +2257,13 @@ The fixtures are under `test/fixtures/compat/<tag>/<stack>/`, one folder for eac
 stack a release tag's own code wrote, and the tag's code writes them, with the one
 exception of F10.
 
+`test/fixtures/cut_1_0_0/` lies outside that folder. It holds stores that real
+1.0.0 left cut, moved or half written, and one, `later`, that today's code made and
+1.0.0 then wrote an encrypted object into. They show how what 1.0.0 leaves is read
+and stand for no release, so no guard freezes them: `later` may be made again when
+today's code writes another record. The object that 1.0.0 wrote there stays as
+1.0.0's.
+
 `IncompatibleStoreError` is only for a store **newer** than this build: a
 format number above the one this code knows (a format mark, the IndexedDB
 database version or a reserved format row, or a record whose `v` is above it).
