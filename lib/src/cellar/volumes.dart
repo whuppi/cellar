@@ -112,7 +112,9 @@ final class Volumes {
   /// backup or `VACUUM INTO`, LMDB's copy, RocksDB's checkpoint). Where the
   /// volume is a folder the copy is checked as a net, not a promise: a file
   /// that changed while it was copied fails the copy with
-  /// [VolumeInUseError]. Where it is a database no such net exists.
+  /// [VolumeInUseError]. Where it is a database no such net exists. A folder
+  /// that holds a file whose name is no text, which some systems allow, is
+  /// refused with a `WriteError`, since a copy cannot carry the file.
   Future<void> copy(
     String from,
     String to, {

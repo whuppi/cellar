@@ -131,62 +131,68 @@ void registerFileSystemDeletePrefixTests() {
   // returned delete may come back, whole.
   for (final level in [null, Durability.relaxed]) {
     for (final MapEntry(key: name, value: (prefix, keys)) in cases.entries) {
-      test('$name${level == null ? '' : ', on a barrier disk'}', () async {
-        await forEveryCrashState(
-          level: level,
-          arrange: (b) async {
-            for (final key in keys) {
-              await b.write(key, _bytes('body of $key'), _options);
-            }
-            await b.write('other/z', _bytes('kept'), _options);
-          },
-          arrangeOnDisk: _makeStripeLocks,
-          act: (b) => b.deletePrefix(prefix),
-          check: (fresh, returned) async {
-            final listed = await fresh.list('');
-            if (prefix.isEmpty || prefix.endsWith('/')) {
-              // A whole folder goes in one rename.
-              final inFolder = [
-                for (final key in keys)
-                  if (key.startsWith('dir/')) key,
-              ];
-              expect(
-                [
-                  for (final info in listed)
-                    if (info.key.startsWith('dir/')) info.key,
-                ],
-                anyOf(isEmpty, unorderedEquals(inFolder)),
-                reason: 'a part of the folder is gone',
-              );
-            }
-            for (final key in keys) {
-              final found = [
-                for (final info in listed)
-                  if (info.key == key) info,
-              ];
-              if (found.isEmpty) continue;
-              if (level != Durability.relaxed) {
+      // The empty prefix takes every folder, so it has the most states.
+      final parts = prefix.isEmpty ? 4 : 1;
+      for (var part = 0; part < parts; part++) {
+        test('$name${level == null ? '' : ', on a barrier disk'}'
+            '${parts == 1 ? '' : ', part ${part + 1} of $parts'}', () async {
+          await forEveryCrashState(
+            level: level,
+            slice: (part, parts),
+            arrange: (b) async {
+              for (final key in keys) {
+                await b.write(key, _bytes('body of $key'), _options);
+              }
+              await b.write('other/z', _bytes('kept'), _options);
+            },
+            arrangeOnDisk: _makeStripeLocks,
+            act: (b) => b.deletePrefix(prefix),
+            check: (fresh, returned) async {
+              final listed = await fresh.list('');
+              if (prefix.isEmpty || prefix.endsWith('/')) {
+                // A whole folder goes in one rename.
+                final inFolder = [
+                  for (final key in keys)
+                    if (key.startsWith('dir/')) key,
+                ];
                 expect(
-                  returned,
-                  isFalse,
-                  reason: '$key is back after the call',
+                  [
+                    for (final info in listed)
+                      if (info.key.startsWith('dir/')) info.key,
+                  ],
+                  anyOf(isEmpty, unorderedEquals(inFolder)),
+                  reason: 'a part of the folder is gone',
                 );
               }
-              expect(
-                found.single.contentType,
-                'image/png',
-                reason: '$key is listed without the content type it had',
-              );
-              expect(found.single.metadata, {
-                'a': 'b',
-              }, reason: '$key is listed without the metadata it had');
-            }
-            if (prefix.isEmpty) return;
-            final kept = (await fresh.head('other/z'))!;
-            expect(kept.metadata, {'a': 'b'});
-          },
-        );
-      }, timeout: level == null ? null : t(20));
+              for (final key in keys) {
+                final found = [
+                  for (final info in listed)
+                    if (info.key == key) info,
+                ];
+                if (found.isEmpty) continue;
+                if (level != Durability.relaxed) {
+                  expect(
+                    returned,
+                    isFalse,
+                    reason: '$key is back after the call',
+                  );
+                }
+                expect(
+                  found.single.contentType,
+                  'image/png',
+                  reason: '$key is listed without the content type it had',
+                );
+                expect(found.single.metadata, {
+                  'a': 'b',
+                }, reason: '$key is listed without the metadata it had');
+              }
+              if (prefix.isEmpty) return;
+              final kept = (await fresh.head('other/z'))!;
+              expect(kept.metadata, {'a': 'b'});
+            },
+          );
+        }, timeout: level == null ? null : t(20));
+      }
     }
   }
 }
