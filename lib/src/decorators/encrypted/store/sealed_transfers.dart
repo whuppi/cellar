@@ -13,6 +13,7 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
 import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
 import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
+import 'package:cellar/src/rules/object_version.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// The source changed while it was copied or moved. Never leaves the layer.
@@ -147,15 +148,16 @@ final class SealedTransfers {
     );
   }
 
-  /// Whether [now] is the version [info] describes: by the etags, and on a
-  /// store that keeps none by the seal entry, which every write makes anew,
-  /// with the size and the time for an object that has no entry.
+  /// Whether [now], what the store says, is the version [info] describes. The
+  /// layer may have judged the record of an object of the encryptor format, so
+  /// without etags its metadata is not compared.
   static bool _isVersionOf(ObjectInfo info, ObjectInfo now) =>
-      info.etag != null && now.etag != null
-      ? now.etag == info.etag
-      : now.metadata[metaSeal] == info.metadata[metaSeal] &&
-            now.size == info.size &&
-            now.lastModified == info.lastModified;
+      info.metadata.containsKey(metaSeal)
+      ? isSameVersion(info, now)
+      : isSameVersion(
+          info.copyWith(metadata: const {}),
+          now.copyWith(metadata: const {}),
+        );
 
   /// Whether a record holds a name that the encryption layer alone writes.
   static bool _hasSeal(Map<String, String> metadata) => metadata.keys.any(

@@ -6,8 +6,10 @@ import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
+import 'package:cellar/src/rules/object_version.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 
 /// Copies and moves objects within a bucket and between two.
@@ -96,7 +98,7 @@ final class BucketTransfers {
     required String toKey,
     bool ifAbsent = false,
   }) async {
-    final etag = await _copyAcrossBuckets(
+    final read = await _copyAcrossBuckets(
       steps,
       fromBucket: fromBucket,
       fromKey: fromKey,
@@ -108,7 +110,7 @@ final class BucketTransfers {
     final src = _scopeFor(fromBucket);
     await durablePointOf(_scopeFor(toBucket).backend)
         ?.reach(source: durablePointOf(src.backend));
-    await steps.step(() => src.delete(fromKey, ifMatch: etag));
+    await steps.step(() => src.deleteVersion(fromKey, read));
   }
 
   /// How many attempts a cross-bucket copy makes when the source changes
@@ -117,16 +119,16 @@ final class BucketTransfers {
 
   /// The copy itself, without announcing it. Bulk callers announce one
   /// prefix change for the whole run instead of one event per key. Answers
-  /// the etag of the version it read, or null on a backend that keeps none.
+  /// the head of the version it read.
   ///
-  /// The body and the metadata come from one version of the source: the head
-  /// that names the metadata carries the etag the body is checked against at
-  /// its end. A source that changed meanwhile is read again, in at most
+  /// The body and the metadata come from one version of the source: the body is
+  /// checked at its end against the head that names the metadata
+  /// ([isSameVersion]). A source that changed meanwhile is read again, in at most
   /// [_copyAcrossBucketsAttempts] attempts, and then the copy fails with
   /// [PreconditionFailedError] naming the key. With [ifAbsent] the
   /// destination is written only when [toKey] holds no object: one that is
   /// there, or that appears before the commit, fails with
-  /// [PreconditionFailedError] naming [toKey]. The source's etag is read again
+  /// [PreconditionFailedError] naming [toKey]. The source's head is read again
   /// after the body's last chunk, before the destination commits, so a source
   /// that changed by then commits nothing. It is read once more after the
   /// commit, and a source that changed by then is copied again. With [keepAge]
@@ -135,7 +137,7 @@ final class BucketTransfers {
   /// An encrypted object stays encrypted: the destination encrypts it under its
   /// own key, or the call fails before the body is read. The destination's
   /// default decides only for a source that is not encrypted.
-  Future<String?> _copyAcrossBuckets(
+  Future<ObjectInfo> _copyAcrossBuckets(
     ChangeSteps steps, {
     required String fromBucket,
     required String fromKey,
@@ -174,12 +176,11 @@ final class BucketTransfers {
           );
         }
       }
-      final etag = head.etag;
       try {
         await steps.step(
           () => dst.writeStream(
             toKey,
-            _bodyWhileUnchanged(src, fromKey, etag),
+            _bodyWhileUnchanged(src, fromKey, head),
             WriteOptions(
               encrypt: head.encrypted ? true : null,
               contentType: head.contentType,
@@ -192,33 +193,31 @@ final class BucketTransfers {
           unchanged: (error) => error is _SourceMoved,
         );
       } on _SourceMoved {
-        expected = etag;
+        expected = head.etag;
         actual = (await src.head(fromKey))?.etag;
         if (ifAbsent) destEtag = (await dst.head(toKey))?.etag;
         continue;
       }
-      if (etag == null) return null;
       final after = await src.head(fromKey);
-      if (after != null && after.etag == etag) return etag;
-      expected = etag;
+      if (after != null && isSameVersion(head, after)) return head;
+      expected = head.etag;
       actual = after?.etag;
       if (ifAbsent) destEtag = (await dst.head(toKey))?.etag;
     }
     throw PreconditionFailedError(fromKey, expected: expected, actual: actual);
   }
 
-  /// The body of [fromKey] as the version [etag] names it. A version that has
+  /// The body of [fromKey] as the version [read] describes it. A version that has
   /// moved by the end of the body fails the stream, so the destination's write
   /// commits nothing.
   Stream<List<int>> _bodyWhileUnchanged(
     StorageScope src,
     String fromKey,
-    String? etag,
+    ObjectInfo read,
   ) async* {
     yield* src.readStream(fromKey);
-    if (etag != null && (await src.head(fromKey))?.etag != etag) {
-      throw const _SourceMoved();
-    }
+    final now = await src.head(fromKey);
+    if (now == null || !isSameVersion(read, now)) throw const _SourceMoved();
   }
 
   /// What `Cellar.copyPrefix` does.

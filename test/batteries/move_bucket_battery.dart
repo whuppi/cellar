@@ -4,6 +4,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import '../harness/no_etags_backend.dart';
 import '../harness/timeouts.dart';
 
 /// `moveBucket` over a bucket of several pages, on the backend [create]
@@ -83,6 +84,84 @@ void runMoveBucketBattery(
         );
         expect(await cellar.read('k/0', bucket: 'one'), [9]);
         expect(await cellar.read('k/0', bucket: 'two'), [1]);
+      } finally {
+        await cellar.dispose();
+      }
+    }, timeout: t(40));
+
+    test('from a bucket with no etags, a write on a source key after its copy '
+        'is not lost: the copy is made again', () async {
+      final store = create('one');
+      final target = NoEtagsBackend(create('two'));
+      final cellar = Cellar.withBackends({
+        'one': NoEtagsBackend(store),
+        'two': target,
+      }, defaultBucket: 'one');
+      await cellar.open();
+      try {
+        await cellar.write('k', Uint8List.fromList([1]));
+        target.afterWrite = () => store.write('k', Uint8List.fromList([9, 9]));
+        await cellar.move('k', 'k', toBucket: 'two');
+        expect(await cellar.exists('k', bucket: 'one'), isFalse);
+        expect(await cellar.read('k', bucket: 'two'), [9, 9]);
+      } finally {
+        await cellar.dispose();
+      }
+    }, timeout: t(40));
+
+    test('from a bucket with no etags, a write on a source key right before '
+        'its delete is kept, and the call throws', () async {
+      final store = create('one');
+      final source = NoEtagsBackend(store);
+      final cellar = Cellar.withBackends({
+        'one': source,
+        'two': create('two'),
+      }, defaultBucket: 'one');
+      await cellar.open();
+      try {
+        await cellar.write('k', Uint8List.fromList([1]));
+        // The copy looks three times: before the body, at its end, and after
+        // the commit.
+        var looks = 0;
+        source.afterHead = () async {
+          if (++looks == 3) await store.write('k', Uint8List.fromList([9, 9]));
+        };
+        await expectLater(
+          cellar.move('k', 'k', toBucket: 'two'),
+          throwsA(
+            isA<PreconditionFailedError>().having((e) => e.key, 'key', 'k'),
+          ),
+        );
+        expect(await cellar.read('k', bucket: 'one'), [9, 9]);
+        expect(await cellar.read('k', bucket: 'two'), [1]);
+      } finally {
+        await cellar.dispose();
+      }
+    }, timeout: t(40));
+
+    test('from a bucket with no etags, the bytes and the metadata of a copy '
+        'are of one version', () async {
+      final store = create('one');
+      final source = NoEtagsBackend(store);
+      final cellar = Cellar.withBackends({
+        'one': source,
+        'two': create('two'),
+      }, defaultBucket: 'one');
+      await cellar.open();
+      try {
+        await cellar.write(
+          'k',
+          Uint8List.fromList([1]),
+          metadata: const {'n': '1'},
+        );
+        source.beforeBody = () => store.write(
+          'k',
+          Uint8List.fromList([2, 2]),
+          const WriteOptions(metadata: {'n': '2'}),
+        );
+        await cellar.copy('k', 'k', toBucket: 'two');
+        expect(await cellar.read('k', bucket: 'two'), [2, 2]);
+        expect((await cellar.head('k', bucket: 'two'))!.metadata, {'n': '2'});
       } finally {
         await cellar.dispose();
       }

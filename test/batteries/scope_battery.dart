@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 
 import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/no_etags_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/forwarding_part_store.dart';
 
@@ -659,6 +660,41 @@ final class _PrefixedBackend extends ForwardingBackend {
 /// A write of the source that lands inside that delete must survive it.
 void _moveWithoutMover() {
   group('move without a mover', () {
+    for (final (what, change) in <(String, Future<void> Function(StorageScope))>[
+      // Another length: a write of the same one in the same millisecond is not
+      // told apart without etags.
+      ('write', (scope) => scope.write('a', Uint8List.fromList([2, 2]))),
+      (
+        'change of the metadata',
+        (scope) => scope.replaceMetadata('a', metadata: {'n': '2'}),
+      ),
+    ]) {
+      test('over a store with no etags, a $what of the source after the copy '
+          'survives, and the move ends with PreconditionFailedError', () async {
+        final store = InMemoryBackend();
+        final backend = NoEtagsBackend(store, moves: false);
+        final scope = StorageScope(backend, keyPrefix: 'test');
+        final other = StorageScope(store, keyPrefix: 'test');
+        await scope.write('a', Uint8List.fromList([1]));
+        backend.afterWrite = () => change(other);
+        await expectLater(
+          scope.move('a', 'b'),
+          throwsA(
+            isA<PreconditionFailedError>().having((e) => e.key, 'key', 'a'),
+          ),
+        );
+        expect(await scope.exists('a'), isTrue);
+        expect(await scope.read('b'), Uint8List.fromList([1]));
+
+        final now = (await scope.head('a'))!;
+        final bytes = await scope.read('a');
+        await scope.move('a', 'b');
+        expect(await scope.exists('a'), isFalse);
+        expect(await scope.read('b'), bytes);
+        expect((await scope.head('b'))!.metadata, now.metadata);
+      });
+    }
+
     test('a write that lands on the source during the delete survives it, and '
         'the move ends with PreconditionFailedError', () async {
       final backend = FaultyBackend(InMemoryBackend());

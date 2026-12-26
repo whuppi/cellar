@@ -768,7 +768,8 @@ final class Cellar {
   /// A null [toBucket], or the bucket the object is in, copies within one
   /// bucket. Another bucket is another backend, so the object's bytes are read
   /// and written again. Such a copy reads one version of the source, by its
-  /// etag: it starts over when the source changes between the head and the end
+  /// etag, or on a backend that keeps none by all that its head says: it starts
+  /// over when the source changes between the head and the end
   /// of the body, and after three attempts it throws
   /// [PreconditionFailedError] naming the key.
   ///
@@ -911,8 +912,10 @@ final class Cellar {
   /// deleted with `ifMatch` on the etag the copy read, so a write that lands
   /// on the source meanwhile is not lost: that object stays at its source
   /// with the new version, the copy holds the version before it, and the call
-  /// ends there with a [PreconditionFailedError]. A backend that keeps no etags
-  /// cannot make that check. A volume
+  /// ends there with a [PreconditionFailedError]. On a backend that keeps no
+  /// etags the source is looked at once more right before the delete. A write is
+  /// lost there when it lands between that look and the delete, or when it left
+  /// the size, the time and the metadata as they were. A volume
   /// that refuses (see [VolumeInUseError]) does not stop the rest, and one
   /// error names those that were not moved.
   ///

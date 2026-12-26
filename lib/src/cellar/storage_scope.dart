@@ -21,6 +21,7 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/metadata_validation.dart';
+import 'package:cellar/src/rules/object_version.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:meta/meta.dart';
 
@@ -623,14 +624,17 @@ final class StorageScope {
   /// A backend that offers `capabilities.mover` moves the object as one
   /// operation, which costs no copy of its bytes where the store can rename an
   /// object, and the object keeps the time it was written. The exceptions are
-  /// an encrypted object over a mover of an application's own, and one that an
-  /// earlier release encrypted: these are written again. Any other backend copies, then deletes the
+  /// an encrypted object over a mover of an application's own or to a place
+  /// with another wrapping key, and one that an earlier release encrypted: these
+  /// are written again. Any other backend copies, then deletes the
   /// source, and a crash between the two steps leaves both: the copy's time is
   /// then its own. Either way a move keeps the object's age, as `Cellar.move`
   /// says. A write of the source that lands between the copy and the delete stays at the source,
   /// the older content is at the destination, and the call ends there with
-  /// `PreconditionFailedError` naming that key. A backend that keeps no etags
-  /// cannot make that check.
+  /// `PreconditionFailedError` naming that key. On a backend that keeps no etags
+  /// the source is looked at once more right before the delete. A write is lost
+  /// there when it lands between that look and the delete, or when it left the
+  /// size, the time and the metadata as they were.
   ///
   /// A move onto the same key does nothing to the object: it stays as it
   /// is, and a missing object still throws `ObjectNotFoundError`.
@@ -669,8 +673,9 @@ final class StorageScope {
       );
       return;
     }
-    final sourceInfo = await _forCaller(() => _backend.head(source));
-    final carried = sourceInfo == null ? null : ageToKeep(sourceInfo);
+    final read = await head(fromKey);
+    if (read == null) throw ObjectNotFoundError(fromKey);
+    final carried = ageToKeep(read);
     await steps.step(() => _forCaller(() => _backend.copy(source, dest)));
     final stamper = _backend.capabilities.ageStamps;
     if (carried != null && stamper != null) {
@@ -685,10 +690,24 @@ final class StorageScope {
         }
       }
     }
-    await steps.step(
-      () =>
-          _forCaller(() => _backend.delete(source, ifMatch: sourceInfo?.etag)),
-    );
+    await steps.step(() => deleteVersion(fromKey, read));
+  }
+
+  /// Deletes the object at [key] while it is the version [read] describes,
+  /// what [head] answered before it was copied. Another version stays, and the
+  /// call throws a [PreconditionFailedError].
+  ///
+  /// The store checks the etag inside the delete. One that keeps no etags is
+  /// asked right before it, so a change that lands between the two is lost.
+  @internal
+  Future<void> deleteVersion(String key, ObjectInfo read) async {
+    if (read.etag == null) {
+      final now = await head(key);
+      if (now != null && !isSameVersion(read, now)) {
+        throw PreconditionFailedError(key, actual: now.etag);
+      }
+    }
+    await delete(key, ifMatch: read.etag);
   }
 
   /// Copy into another scope — the backends must share a
