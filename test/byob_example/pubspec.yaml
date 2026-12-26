@@ -3,7 +3,7 @@ description: A backend of its own, run against cellar's conformance kit from out
 publish_to: none
 
 environment:
-  sdk: ">=3.13.0 <4.0.0"
+  sdk: ">=3.13.3 <4.0.0"
 
 dependencies:
   cellar:
