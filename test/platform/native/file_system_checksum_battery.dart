@@ -152,6 +152,16 @@ mixin _HoldsBodyReads on FileSystemOs {
     await _park(path);
     yield* super.openRead(path);
   }
+
+  @override
+  Future<Uint8List> readFileRange(
+    String path, {
+    required int start,
+    required int length,
+  }) async {
+    await _park(path);
+    return super.readFileRange(path, start: start, length: length);
+  }
 }
 
 final class _HoldingPosixOs extends LinuxFileSystemOs with _HoldsBodyReads {}
