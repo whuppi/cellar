@@ -27,7 +27,7 @@ VERBOSE := $(if $(CI),--verbose,)
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-sealed-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
-        ask-mutation bench-seal migration-before migration-after migration-cases clean
+        ask-mutation interface-members bench-seal migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -623,6 +623,14 @@ test-web:
 # the hang and does not judge it.
 test-hung:
 	@$(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR)
+
+# make interface-members  Writes test/guards/interface_members.txt, the members
+#                     of every interface an application implements, from the
+#                     sources of lib, and prints each line it changed.
+#                     test-guards fails while the two differ. When the file may
+#                     change is in docs/UPDATING.md, S3c.
+interface-members:
+	@$(DART) run tool/interface_members.dart
 
 # make ask-mutation   Runs the ask mutation proof over every ask on a copy of
 #                     the tree: each ask's reads in lib/ are replaced with its

@@ -65,7 +65,7 @@ const int _infoBatch = 32;
 /// it walks. An entry whose object [head] no longer finds is left out; one
 /// whose information cannot be read stays with a null info, and the walk goes
 /// on. That is an error about the object and what is stored for it: a
-/// [CorruptedObjectError], [CorruptedMetadataError], [InvalidHeaderError],
+/// [CorruptedObjectError], [CorruptedRecordError], [InvalidHeaderError],
 /// [ChunkVerificationError], [IncompatibleStoreError] or [ReadError]. Any other
 /// error of [head] ends the call.
 Future<ListPage> fillInfo(
@@ -115,7 +115,7 @@ Future<({bool present, ObjectInfo? info})> _readInfo(
 /// object cannot be read: a listing then keeps the entry with a null info.
 bool isUnreadableInfo(StorageError error) =>
     error is CorruptedObjectError ||
-    error is CorruptedMetadataError ||
+    error is CorruptedRecordError ||
     error is InvalidHeaderError ||
     error is ChunkVerificationError ||
     error is IncompatibleStoreError ||

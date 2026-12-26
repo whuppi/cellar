@@ -339,7 +339,7 @@ never used for another.
 | object | Bytes stored under a key, with metadata; described by `ObjectInfo` (`lib/src/contract/object_info.dart`). |
 | filesystem | The files and folders the operating system keeps, and one of them where its rules matter: whether it has file locks, whether a rename stays inside it, what a flush asks of it. A network share is a filesystem. One word, never "file system". |
 | disk | The hardware under a filesystem: where a flush makes data arrive, the cache it keeps, the room it has. Never "drive", except in a vendor's own words. |
-| volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Sealed type `Volume` (`lib/src/contract/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
+| volume | A space inside a bucket that an engine opens in place and rewrites, never an object. Type `Volume` (`lib/src/contract/volume.dart`); capability `VolumeHost`; the doors are `Cellar.volumes` and `StorageScope.volumes` (`lib/src/cellar/volumes.dart`). |
 | incarnation | The identity a volume gets when it is made: a random id in the folder name on native and in the database name on web. A delete removes it, and a later `create` makes a new one. |
 | capability | Something a backend may lack, offered as a field of `BackendCapabilities` (`lib/src/contract/backend_capabilities.dart`): the object to call, or null (`volumes`, `mover`, `storedBytes`, `otherWriters`, `verifier`, `materializer`, `persistence`, `leftovers`, `ageStamps`, `clearer`, `keyLocks`, `storeAccess`; `conditions` and `encryption` are bools). Read from `StorageBackend.capabilities`, never found by a type test. A call that needs a missing one throws `CapabilityMissingError`. |
 | persistence | Whether the system may delete a bucket's bytes on its own, as the enum `StoragePersistence` (`lib/src/contract/capabilities/storage_persistence.dart`): `persistent` (only the user or the application deletes them), `bestEffort` (the system may delete them to free space) or `unknown` (cellar cannot tell). Asked with `Cellar.persistence`, requested with `Cellar.requestPersistence`. |
@@ -1203,7 +1203,7 @@ locks, but instances there are not coordinated with each other. An instance that
 opens the store removes every write temp it finds, since it cannot tell a live
 one, so a write of another instance that is under way can fail with a
 `WriteError`. It stores nothing, and no stored object is touched. `Cellar(name:)` passes its own `onNotice` to every backend it
-builds; a backend given to `Cellar.withBackends` keeps the one it was built
+builds, and adds the bucket's name to each notice; a backend given to `Cellar.withBackends` keeps the one it was built
 with. A network filesystem may also give locks of another
 kind than `flock`'s. Linux emulates it over CIFS with byte-range locks on the
 whole file, and there "any IO on a locked file will always fail with EACCES when
@@ -1803,7 +1803,7 @@ generation in the part space. The record is a JSON map of named fields (F1):
 `writtenAt`, `agedFrom`, and `crc32` when the engine keeps a checksum. A field
 a later build adds is kept through a rewrite (F3). The store's format mark is
 the reserved record `.cellar/format`, a map named by `lib/src/format/specs/part_store/format_1_0.dart`; a differently keyed
-or unreadable mark is `CorruptedMetadataError`, a mark above this build's
+or unreadable mark is `CorruptedRecordError`, a mark above this build's
 version refuses the store with `IncompatibleStoreError` and changes nothing;
 `deletePrefix('')` leaves the mark, and so does `clear()`
 (`capabilities.clearer`), which removes every other record and every part that no
@@ -2329,7 +2329,7 @@ to 1.0.0 from pub.dev) asserts what 1.0.0 is, measured:
   replaces and deletes work.
 - A lifecycle limit above the store's total evicts nothing. With a tight
   limit, every delete of a `.cellar/` entry is refused with `InvalidKeyError`
-  through `onEvictionError`; `.cellar/` is unchanged (hashed), its volume files
+  through `onLifecycleError`; `.cellar/` is unchanged (hashed), its volume files
   are byte for byte, and the objects it evicts are only the app's own objects.
   The `.cellar/` entries do enter 1.0.0's total, volumes included, so a size
   rule evicts more objects than it would on its own store.
@@ -2822,7 +2822,7 @@ For each of suites 1, 2 and 3 and each object case, in hex: the header; `prk`; t
 
 A failure that can happen at run time is a subtype of `StorageError`, an `abstract final` class that implements `Exception`, and is meant to be caught. A programmer's mistake is an `ArgumentError`, a `StateError` or another real `Error`, thrown before anything is changed and outside `StorageError`. The names stay `…Error` for both.
 
-The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `EncryptionKeyRejectedError`, `UnsupportedEncryptionError`, `UnencryptedObjectError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its two kinds `StorageFullError` and `WriteBusyError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the system's or the browser's own name and message (a store that cannot open for lack of room is a `StorageFullError`), and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
+The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedRecordError`, `ChunkVerificationError`, `InvalidHeaderError`, `EncryptionKeyRejectedError`, `UnsupportedEncryptionError`, `UnencryptedObjectError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its two kinds `StorageFullError` and `WriteBusyError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the system's or the browser's own name and message (a store that cannot open for lack of room is a `StorageFullError`), and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
 
 `CapabilityMissingError`, `ArgumentError` and `StateError` are mistakes of the calling code and are not caught: `on StorageError` does not catch them, and a caller who may meet a missing capability reads `capabilities` first. Because `CapabilityMissingError` is outside the family, a layer that turns a record's key back into the caller's key handles it beside `StorageError` (`rekeyedCapability`), so it names the key the caller used too.
 
@@ -3393,7 +3393,8 @@ No object operation, listing, count, lifecycle pass, stored-bytes report or
 commit count reaches a volume, and a volume and an object may have the same
 key: they are two spaces.
 
-`Volume` is sealed and has three forms. `VolumeDirectory`
+`Volume` has three forms today, and is not sealed, so that a minor can add
+one. `VolumeDirectory`
 carries the absolute path of a folder the engine names its own files in.
 `VolumeIndexedDb` carries the name of an IndexedDB database cellar owns for
 the key, which an engine with an IndexedDB-backed virtual filesystem opens.
@@ -3407,8 +3408,8 @@ A consumer switches on the type exactly once, where it opens the engine;
 everything above that holds a `Volume` and names no platform.
 
 `VolumeHost` is the capability: `create` (makes the volume at a key when there
-is none, does nothing when it exists), `keys` (by raw prefix, sorted), `size`,
-`delete`, `copyTo` and `moveTo`. It is deliberately NOT part of `StorageBackend`
+is none, does nothing when it exists), `keys` (by raw prefix, sorted), `size`
+(null for a key with none), `delete`, `copyTo` and `moveTo`. It is deliberately NOT part of `StorageBackend`
 — a remote object store cannot host a space an engine holds open, and the
 `StorageBackend` contract is what every backend can honor. A caller finds the
 host by reading `backend.capabilities.volumes`: the host, or null.
@@ -3451,8 +3452,8 @@ etags do not. An app that needs the contents encrypted asks the engine to
 encrypt them.
 
 **The doors and the bulk operations.** `Cellar.volumes` and
-`StorageScope.volumes` answer one small object, `Volumes`, with `create`, `list`,
-`size`, `delete`, `copy` and `move`; on a `Cellar` each takes `bucket:` (and
+`StorageScope.volumes` answer one small object, `Volumes`, with `create`,
+`listKeys`, `size`, `delete`, `copy` and `move`; on a `Cellar` each takes `bucket:` (and
 `copy` and `move` `toBucket:`), and on a scope those are null. `copy` and
 `move` of one key are volume operations and do not look at objects, and the
 object `copy` and `move` do not look at volumes. `deletePrefix`, the empty
@@ -3872,7 +3873,7 @@ and the estimate is known and at or under `maxBytes`, it ends with no listing.
 A pass a caller asked for (`runLifecycle`, the timer, `shrinkTo`,
 `storedBytes`) always runs whole, and so does the one extra pass when a caller
 is among those who want it. A
-pass that fails goes to `onEvictionError` with a null key, once, and the next
+pass that fails goes to `onLifecycleError` with a null key, once, and the next
 growing write asks again. The target of such a pass is `evictTo`, or nine
 tenths of `maxBytes` when unset: a bucket evicted exactly to its limit would
 walk for every write after that, while the gap lets one walk buy room for a
@@ -3918,14 +3919,14 @@ one the walk saw was rewritten, and it is kept and still counted. The
 pass deletes an object on the etag of the head it judged, then announces it to `Cellar.changes` and
 to `Lifecycle.onEvicted` with its reason (`maxAge`, `maxBytes` or
 `shrinkTo`) and the key the caller wrote. A delete that fails is reported
-through `onEvictionError` once for the pass, the key is skipped for the rest of
+through `onLifecycleError` once for the pass, the key is skipped for the rest of
 it, and its bytes stay counted, so newer objects are evicted in its place; a
 pass in which every candidate fails ends after one walk. `canEvict` is asked
 before an object becomes a candidate or is evicted for age; a kept object
 still counts toward the limit, so a bucket whose objects all stay ends over
 the limit without an error. A `canEvict` that throws, or gives no answer within
-three seconds, keeps its object, and the error goes to `onEvictionError` with
-the object's key. An `onEvicted` or an `onEvictionError` that throws fails
+three seconds, keeps its object, and the error goes to `onLifecycleError` with
+the object's key. An `onEvicted` or an `onLifecycleError` that throws fails
 nothing: the error goes once to the zone's uncaught-error handler, and the pass
 goes on. Held by the "the walk", "bounded memory and order" and "Lifecycle
 callbacks" groups of the lifecycle battery, which run over the in-memory
@@ -4021,12 +4022,12 @@ Held by the "a field a later build adds to the bucket's record" group of
 estimate only, never as the known total, since nothing proves they equal a
 walk. After a restart `enforceOnWrite` therefore needs no counting walk,
 `Cellar.storedBytes` still counts once, and every walk corrects the estimate.
-A load that fails is reported through `onEvictionError` and is not an error of
+A load that fails is reported through `onLifecycleError` and is not an error of
 `open`. The runner saves as the bucket's own exclusive job, like a pass: at
 `Cellar.dispose` before any backend is disposed, when something changed, and
 while the cellar is open `stateInterval` (five minutes) after the first change
 since the last save, by a one-shot timer armed only when there is something to
-save, in steps of `timerStep`. A failed save goes to `onEvictionError` with a
+save, in steps of `timerStep`. A failed save goes to `onLifecycleError` with a
 null key and is tried again after the next change. A process that dies
 without closing leaves the last saved record: marks a few minutes old and an
 estimate that misses what was written since. That is what a hint is.
@@ -4048,7 +4049,7 @@ those callers completes when that extra pass has ended. `Cellar.dispose` stops
 the timer, then waits for every running pass to stop before any backend is
 disposed; a pass looks at the closing flag before each page and each eviction,
 so no call reaches a backend once `dispose` has returned. A pass that fails as
-a whole is reported through `onEvictionError` with a null key on the timer and
+a whole is reported through `onLifecycleError` with a null key on the timer and
 retried at the next tick, and is thrown to the caller of `runLifecycle` or
 `shrinkTo`. Held by the "one at a time, and close" and "one more pass, never
 two" groups of the lifecycle battery.

@@ -6,9 +6,11 @@ import 'package:cellar/src/cellar/default_backend/default_backend.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
 import 'package:cellar/src/encryption/encryption_mode.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 
 /// Checks the buckets an app asks for and builds the backend of each.
@@ -29,7 +31,7 @@ final class CellarAssembly {
   final StorageRoots? _roots;
 
   /// Hears what the app should know and no operation fails for.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
 
   /// How long an open waits for a store another build holds.
   final Duration? heldStoreWait;
@@ -89,7 +91,7 @@ final class CellarAssembly {
           checksum: checksum,
           verifyReads: verifyReads,
           roots: _roots,
-          onNotice: onNotice,
+          onNotice: _noticesOf(bucket),
           heldStoreWait: heldStoreWait,
         );
       case CellarOrigin.withBackends:
@@ -111,7 +113,19 @@ final class CellarAssembly {
       case CellarOrigin.withBackends:
         return Future.value();
     }
-    return initPlaintextBackend(root: root, bucket: bucket, onNotice: onNotice);
+    return initPlaintextBackend(
+      root: root,
+      bucket: bucket,
+      onNotice: _noticesOf(bucket),
+    );
+  }
+
+  /// [onNotice] for the backend of [bucket], which does not know that name.
+  void Function(StorageNotice notice)? _noticesOf(String bucket) {
+    final onNotice = this.onNotice;
+    if (onNotice == null) return null;
+    return (notice) =>
+        tell(() => onNotice(StorageNotice(notice.message, bucket: bucket)));
   }
 
   /// The buckets the app asked for, checked, with the default one among them.

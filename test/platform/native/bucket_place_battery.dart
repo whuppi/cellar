@@ -34,12 +34,14 @@ void registerBucketPlaceTests() {
   group('the place of a bucket', () {
     late String base;
     late List<String> notices;
+    late Set<String?> noticeBuckets;
 
     setUp(() async {
       final folder = await makeTempDir('cellar_place_');
       addTearDown(() => folder.delete(recursive: true));
       base = folder.path;
       notices = [];
+      noticeBuckets = {};
     });
 
     StorageRoots roots({bool noBackup = false}) => StorageRoots(
@@ -66,7 +68,10 @@ void registerBucketPlaceTests() {
                 : null,
           ),
         },
-        onNotice: notices.add,
+        onNotice: (notice) {
+          notices.add(notice.message);
+          noticeBuckets.add(notice.bucket);
+        },
       );
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -127,6 +132,8 @@ void registerBucketPlaceTests() {
         expect(told, hasLength(1), reason: '$notices');
         expect(told.single, contains(shown('p')));
         expect(told.single, contains(shown('n')));
+        // The backup's own notice too, which the backend tells.
+        expect(noticeBuckets, {'main'});
         // Apple's exclusion works on any folder, so the backend was asked for
         // it; Android has none, and the notice above is all there is.
         expect(os.wouldBackUp(folder('p')), system == BackupSystem.android);
@@ -272,8 +279,10 @@ void registerBucketPlaceTests() {
         roots: roots(noBackup: true),
         buckets: const {'main': BucketConfig(excludeFromBackup: true)},
         defaultBucket: 'main',
-        onNotice: (message) {
-          if (message.startsWith('cellar: the bucket "')) throw _Thrown();
+        onNotice: (notice) {
+          if (notice.message.startsWith('cellar: the bucket "')) {
+            throw _Thrown();
+          }
         },
       );
       addTearDown(cellar.dispose);

@@ -9,7 +9,7 @@ StorageError	abstract final
 ObjectNotFoundError	final
 EncryptionKeyMissingError	final
 CorruptedObjectError	final
-CorruptedMetadataError	final
+CorruptedRecordError	final
 ChunkVerificationError	final
 InvalidHeaderError	final
 EncryptionKeyRejectedError	final
@@ -56,3 +56,8 @@ MemoryPartStore	final
 ConditionsStack	final
 SameKeyStack	final
 KeyLocksStack	final
+
+# Types a minor version may add a subtype to: a sealed one makes that a compile
+# error in the application's switch.
+Volume	abstract final
+CellarChange	abstract final

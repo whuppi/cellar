@@ -60,6 +60,9 @@ extension ScopeVolumes on StorageScope {
         key: key,
         path: path,
       ),
+      _ => throw StateError(
+        'a ${volume.runtimeType} cannot be given the key of its scope',
+      ),
     };
   }
 
@@ -81,8 +84,8 @@ extension ScopeVolumes on StorageScope {
     ];
   }
 
-  /// The bytes the volume at the scoped key holds; 0 when it has none.
-  Future<int> volumeSize(String key) async {
+  /// The bytes the volume at the scoped key holds; null when it has none.
+  Future<int?> volumeSize(String key) async {
     validateKey(key);
     final host = _volumeHost(key: key);
     return _forCaller(() => host.size(backendKey(key)));

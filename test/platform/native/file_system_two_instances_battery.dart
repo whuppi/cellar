@@ -355,7 +355,7 @@ void registerFileSystemTwoInstancesTests() {
         final backend = fileSystemBackendWithSeams(
           '/store',
           os: bare,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await backend.write('k', _bytes(10, 1), _by('a'));
         await backend.write('k', _bytes(20, 2), _by('b'));

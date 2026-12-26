@@ -471,7 +471,7 @@ void runChunkDrainRaceBattery() {
       final up = ChunkedBackendUpgrade(
         oldStore: old,
         current: current,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await chunkedBackendUpgradeDrained(up);
       expect(await inner.exists('a'), isFalse);
@@ -613,7 +613,7 @@ void runChunkDrainRaceBattery() {
           final up = ChunkedBackendUpgrade(
             oldStore: old,
             current: current,
-            onNotice: notices.add,
+            onNotice: (notice) => notices.add(notice.message),
           );
           await chunkedBackendUpgradeDrained(up);
           await current.openStream(up);
@@ -656,7 +656,7 @@ void runChunkDrainRaceBattery() {
           final up = ChunkedBackendUpgrade(
             oldStore: old,
             current: current,
-            onNotice: notices.add,
+            onNotice: (notice) => notices.add(notice.message),
           );
           await chunkedBackendUpgradeDrained(up);
           await current.openStream(up, commitsInGap: false);
@@ -696,7 +696,7 @@ void runChunkDrainRaceBattery() {
           final up = ChunkedBackendUpgrade(
             oldStore: old,
             current: current,
-            onNotice: notices.add,
+            onNotice: (notice) => notices.add(notice.message),
           );
           await chunkedBackendUpgradeDrained(up);
           expect(await keysOf(inner), isNotEmpty, reason: 'its removal failed');

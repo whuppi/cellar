@@ -81,7 +81,7 @@ void registerIndexedDbRowVolumeTests() {
 
       await expectLater(
         volumes.size('db/a'),
-        throwsA(isA<CorruptedMetadataError>()),
+        throwsA(isA<CorruptedRecordError>()),
       );
     });
   });

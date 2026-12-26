@@ -326,7 +326,7 @@ void registerFileSystemQuirksTests() {
         final before = fileSystemBackendWithSeams(
           folder,
           os: os,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(before.dispose);
         await before.exists('a');
@@ -336,7 +336,7 @@ void registerFileSystemQuirksTests() {
           folder,
           os: os,
           excludeFromBackup: true,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(on.dispose);
         await on.exists('a');
@@ -345,7 +345,7 @@ void registerFileSystemQuirksTests() {
         final off = fileSystemBackendWithSeams(
           folder,
           os: os,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(off.dispose);
         await off.exists('a');
@@ -447,7 +447,7 @@ void registerFileSystemQuirksTests() {
         final refused = FileSystemBackend(
           root,
           excludeFromBackup: true,
-          onNotice: notes.add,
+          onNotice: (notice) => notes.add(notice.message),
         );
         await refused.exists('a');
         await refused.dispose();
@@ -462,7 +462,7 @@ void registerFileSystemQuirksTests() {
         final marked = FileSystemBackend(
           root,
           excludeFromBackup: true,
-          onNotice: notes.add,
+          onNotice: (notice) => notes.add(notice.message),
         );
         await marked.exists('a');
         await marked.dispose();
@@ -525,7 +525,7 @@ void registerFileSystemQuirksTests() {
         final first = fileSystemBackendWithSeams(
           folder,
           os: os,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(first.dispose);
         await first.exists('a');
@@ -541,7 +541,7 @@ void registerFileSystemQuirksTests() {
         final second = fileSystemBackendWithSeams(
           folder,
           os: os,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(second.dispose);
         await second.exists('a');
@@ -561,7 +561,7 @@ void registerFileSystemQuirksTests() {
           folder,
           os: os,
           excludeFromBackup: true,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(on.dispose);
         await on.exists('a');
@@ -570,7 +570,7 @@ void registerFileSystemQuirksTests() {
         final off = fileSystemBackendWithSeams(
           folder,
           os: os,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(off.dispose);
         await off.exists('a');
@@ -599,13 +599,13 @@ void registerFileSystemQuirksTests() {
         final first = fileSystemBackendWithSeams(
           folder,
           os: os,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(first.dispose);
         final second = fileSystemBackendWithSeams(
           folder,
           os: os,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(second.dispose);
         await Future.wait([first.exists('a'), second.exists('a')]);

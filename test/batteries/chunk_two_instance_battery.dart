@@ -128,7 +128,7 @@ void runChunkTwoInstanceBattery(
         final mover = ChunkedBackendUpgrade(
           oldStore: s.oldFirst,
           current: s.currentFirst,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await gate.arrived.future;
         final other = ChunkedBackendUpgrade(
@@ -435,7 +435,7 @@ void runChunkTwoInstanceBattery(
           final other = ChunkedBackendUpgrade(
             oldStore: s.oldSecond,
             current: s.currentSecond,
-            onNotice: notices.add,
+            onNotice: (notice) => notices.add(notice.message),
           );
           await chunkedBackendUpgradeDrained(other);
           expect(
@@ -473,7 +473,7 @@ void runChunkTwoInstanceBattery(
           final up = ChunkedBackendUpgrade(
             oldStore: s.oldFirst,
             current: s.currentFirst,
-            onNotice: notices.add,
+            onNotice: (notice) => notices.add(notice.message),
           );
           await chunkedBackendUpgradeDrained(up);
           expect(
@@ -502,7 +502,7 @@ void runChunkTwoInstanceBattery(
       final up = ChunkedBackendUpgrade(
         oldStore: old,
         current: current,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await chunkedBackendUpgradeDrained(up);
       await up.capabilities.leftovers!.sweep();
@@ -515,7 +515,7 @@ void runChunkTwoInstanceBattery(
       final up = ChunkedBackendUpgrade(
         oldStore: InMemoryBackend(),
         current: InMemoryBackend(),
-        onNotice: (message) => fail('unexpected notice: $message'),
+        onNotice: (notice) => fail('unexpected notice: $notice'),
       );
       await chunkedBackendUpgradeDrained(up);
       await up.dispose();

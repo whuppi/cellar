@@ -69,7 +69,7 @@ Future<(Cellar, List<Object>)> _openEviction(String folder) async {
       ),
     },
     defaultBucket: 'cache',
-    onEvictionError: (bucket, key, error) => errors.add(error),
+    onLifecycleError: (failure) => errors.add(failure.error),
   );
   await cellar.open();
   return (cellar, errors);

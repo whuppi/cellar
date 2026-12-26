@@ -3,6 +3,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 
 /// Create a native (dart:io) [StorageBackend] for one bucket.
 ///
@@ -46,7 +47,7 @@ Future<StorageBackend> initBackendForBucket({
   bool checksum = false,
   bool verifyReads = false,
   StorageRoots? roots,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
   Duration? heldStoreWait,
 }) async {
   if (roots == null) {
@@ -112,7 +113,7 @@ Future<StorageBackend> initBackendForBucket({
 Future<StorageBackend?> initPlaintextBackend({
   required String root,
   required String bucket,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) async {
   return FileSystemBackend(
     await BucketFolders(bucket)
@@ -135,7 +136,7 @@ Future<StorageBackend?> initPlaintextBackend({
 Future<StorageBackend> initDefaultBackend({
   required String name,
   StorageRoots? roots,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) async {
   if (roots == null) {
     throw StateError(

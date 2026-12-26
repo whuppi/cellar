@@ -57,7 +57,7 @@ Future<(Cellar, InMemoryBackend, InMemoryBackend)> _two({
   Map<String, Lifecycle>? lifecycles,
   bool encrypted = false,
   String? keyPrefix,
-  EvictionErrorCallback? onEvictionError,
+  void Function(LifecycleFailure failure)? onLifecycleError,
 }) async {
   final a = InMemoryBackend();
   final b = InMemoryBackend();
@@ -70,7 +70,7 @@ Future<(Cellar, InMemoryBackend, InMemoryBackend)> _two({
         ? {'a': EncryptionMode.byDefault, 'b': EncryptionMode.byDefault}
         : null,
     keyPrefix: keyPrefix,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
   );
   await cellar.open();
   await cellar.runLifecycle();
@@ -306,18 +306,18 @@ void _registerWithBackendsAsks() {
   );
 
   _ask(
-    'ask: Cellar.withBackends.onEvictionError',
-    <Object?>[null, (String bucket, String? key, Object error) {}],
+    'ask: Cellar.withBackends.onLifecycleError',
+    <Object?>[null, (LifecycleFailure failure) {}],
     (value) async {
       final errors = <String>[];
       final cellar = Cellar.withBackends(
         {'a': _NoDelete(InMemoryBackend())},
         defaultBucket: 'a',
         lifecycles: {'a': const Lifecycle(maxBytes: 5)},
-        onEvictionError: value == null
+        onLifecycleError: value == null
             ? null
-            : (bucket, key, error) {
-                errors.add('$bucket/$key');
+            : (failure) {
+                errors.add('${failure.bucket}/${failure.key}');
               },
       );
       await cellar.open();
@@ -1429,13 +1429,13 @@ void _registerLifecycleAsks() {
 
   _ask(
     'ask: Lifecycle.canEvict',
-    <Object?>[null, (ObjectEntry entry) => false],
+    <Object?>[null, (Eviction eviction) => false],
     (value) async {
       final (cellar, _, _) = await _two(
         lifecycles: {
           'a': Lifecycle(
             maxBytes: 10,
-            canEvict: value as FutureOr<bool> Function(ObjectEntry)?,
+            canEvict: value as FutureOr<bool> Function(Eviction)?,
           ),
         },
       );
@@ -1446,30 +1446,25 @@ void _registerLifecycleAsks() {
     },
   );
 
-  _ask(
-    'ask: Lifecycle.onEvicted',
-    <Object?>[
-      null,
-      (String bucket, ObjectEntry entry, EvictionReason reason) {},
-    ],
-    (value) async {
-      final evicted = <String>[];
-      final (cellar, _, _) = await _two(
-        lifecycles: {
-          'a': Lifecycle(
-            maxBytes: 10,
-            onEvicted: value == null
-                ? null
-                : (bucket, entry, reason) => evicted.add(entry.key),
-          ),
-        },
-      );
-      await cellar.write('k1', _bytes(10));
-      await cellar.write('k2', _bytes(10));
-      await cellar.runLifecycle();
-      return AskSeen(evicted.isEmpty ? 'none' : 'heard');
-    },
-  );
+  _ask('ask: Lifecycle.onEvicted', <Object?>[null, (Eviction eviction) {}], (
+    value,
+  ) async {
+    final evicted = <String>[];
+    final (cellar, _, _) = await _two(
+      lifecycles: {
+        'a': Lifecycle(
+          maxBytes: 10,
+          onEvicted: value == null
+              ? null
+              : (eviction) => evicted.add(eviction.entry.key),
+        ),
+      },
+    );
+    await cellar.write('k1', _bytes(10));
+    await cellar.write('k2', _bytes(10));
+    await cellar.runLifecycle();
+    return AskSeen(evicted.isEmpty ? 'none' : 'heard');
+  });
 
   _ask('ask: Lifecycle.clearOnOpen', <Object?>[false, true], (value) async {
     final store = InMemoryBackend();
@@ -1583,13 +1578,13 @@ void _registerLifecycleAsks() {
 
   _ask(
     'ask: Lifecycle.cache.canEvict',
-    <Object?>[null, (ObjectEntry entry) => false],
+    <Object?>[null, (Eviction eviction) => false],
     (value) async {
       final (cellar, _, _) = await _two(
         lifecycles: {
           'a': Lifecycle.cache(
             maxBytes: 10,
-            canEvict: value as FutureOr<bool> Function(ObjectEntry)?,
+            canEvict: value as FutureOr<bool> Function(Eviction)?,
           ),
         },
       );
@@ -1602,10 +1597,7 @@ void _registerLifecycleAsks() {
 
   _ask(
     'ask: Lifecycle.cache.onEvicted',
-    <Object?>[
-      null,
-      (String bucket, ObjectEntry entry, EvictionReason reason) {},
-    ],
+    <Object?>[null, (Eviction eviction) {}],
     (value) async {
       final evicted = <String>[];
       final (cellar, _, _) = await _two(
@@ -1614,7 +1606,7 @@ void _registerLifecycleAsks() {
             maxBytes: 10,
             onEvicted: value == null
                 ? null
-                : (bucket, entry, reason) => evicted.add(entry.key),
+                : (eviction) => evicted.add(eviction.entry.key),
           ),
         },
       );

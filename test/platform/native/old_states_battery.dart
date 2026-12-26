@@ -28,7 +28,7 @@ Future<Cellar> _open(
   String folder, {
   String? keyPrefix,
   Lifecycle? lifecycle,
-  void Function(String)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) async {
   final backend = FileSystemBackend(folder, onNotice: onNotice);
   final cellar = Cellar.withBackends(
@@ -291,7 +291,10 @@ void registerOldStatesTests() {
       final folder = await planted('reservedNames');
       final notices = <String>[];
       for (var opened = 0; opened < 2; opened++) {
-        final cellar = await _open(folder, onNotice: notices.add);
+        final cellar = await _open(
+          folder,
+          onNotice: (notice) => notices.add(notice.message),
+        );
         expect(await cellar.exists('m/o.meta.json'), isFalse);
         expect(File('$folder/m/o.meta.json').existsSync(), isFalse);
       }
@@ -515,7 +518,7 @@ void registerOldStatesTests() {
         backend = fileSystemBackendWithSeams(
           root,
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(backend.dispose);
         expect(

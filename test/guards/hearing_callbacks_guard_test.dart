@@ -19,7 +19,7 @@ import 'package:test/test.dart';
 const _hearing = {
   'onNotice',
   'onEvicted',
-  'onEvictionError',
+  'onLifecycleError',
   'onProgress',
   'notice',
 };
@@ -129,7 +129,7 @@ void main() {
       'options.onProgress?.call(1, null);',
       'options.onProgress!(1, null);',
       'if (onNotice != null) onNotice("m");',
-      'bucket.lifecycle?.onEvicted?.call("b", e, r);',
+      'bucket.lifecycle?.onEvicted?.call(e);',
       'try { onNotice?.call("m"); } catch (_) {}',
       'final hear = onNotice; hear?.call("m");',
     ]) {

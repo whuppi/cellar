@@ -2,6 +2,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Create a web (IndexedDB) [StorageBackend] for one bucket.
@@ -34,14 +35,16 @@ Future<StorageBackend> initBackendForBucket({
   bool checksum = false,
   bool verifyReads = false,
   StorageRoots? roots,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
   Duration? heldStoreWait,
 }) async {
   if (excludeFromBackup) {
     tell(
       () => onNotice?.call(
-        'cellar: a browser cannot keep the bucket ${name}__$bucket out of the '
-        'device backup, so the system may back it up',
+        StorageNotice(
+          'cellar: a browser cannot keep the bucket ${name}__$bucket out of the '
+          'device backup, so the system may back it up',
+        ),
       ),
     );
   }
@@ -62,7 +65,7 @@ Future<StorageBackend> initBackendForBucket({
 Future<StorageBackend?> initPlaintextBackend({
   required String root,
   required String bucket,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) async => null;
 
 /// Return a platform-default [StorageBackend] suitable for consumers
@@ -74,7 +77,7 @@ Future<StorageBackend?> initPlaintextBackend({
 Future<StorageBackend> initDefaultBackend({
   required String name,
   StorageRoots? roots,
-  void Function(String message)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) async {
   return IndexedDbBackend(databaseName: name, onNotice: onNotice);
 }

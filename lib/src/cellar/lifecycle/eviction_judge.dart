@@ -1,38 +1,44 @@
 import 'dart:async';
 
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
-import 'package:cellar/src/cellar/lifecycle/deletion_now.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction.dart';
 import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/lifecycle/unanswered_run.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 
+/// How long a pass waits for one answer of `Lifecycle.canEvict` before it keeps
+/// the object and goes on.
+const Duration canEvictWait = Duration(seconds: 3);
+
 /// Says of one object whether a pass may evict it, from the object as it is
 /// now, never from its listing entry alone.
 final class EvictionJudge {
-  /// Reports what it could not read to [onEvictionError].
-  EvictionJudge(this.onEvictionError);
+  /// Reports what it could not read to [onLifecycleError].
+  EvictionJudge(this.onLifecycleError);
 
   /// Hears what a pass could not do.
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
 
-  /// Asks `canEvict` about [entry]. When it is asked, the object's head is read
-  /// first and kept in [heads]: the eviction deletes on the etag that head
-  /// carries, so an object rewritten after the question is never evicted. With
-  /// no `canEvict` nothing is read here; the eviction reads the head itself. An
-  /// object whose head cannot be read is reported, kept and added to [failed].
-  /// Once [questions] says that the callback does not answer, it is not asked
-  /// and the object is kept; the objects of that run join [failed], which the
-  /// next pass of [bucket] passes over.
+  /// Asks `canEvict` about [entry], which goes for [reason]. When it is asked,
+  /// the object's head is read first and kept in [heads]: the eviction deletes
+  /// on the etag that head carries, so an object rewritten after the question
+  /// is never evicted. With no `canEvict` nothing is read here; the eviction
+  /// reads the head itself. An object whose head cannot be read is reported,
+  /// kept and added to [failed]. Once [questions] says that the callback does
+  /// not answer, it is not asked and the object is kept; the objects of that
+  /// run join [failed], which the next pass of [bucket] passes over.
   Future<bool> mayEvict(
     BucketLedger bucket,
     ObjectEntry entry,
     HeadsSeen heads,
     Set<String> failed,
     UnansweredRun questions, {
+    required EvictionReason reason,
     DateTime? cutoff,
     required bool trusted,
   }) async {
@@ -45,8 +51,8 @@ final class EvictionJudge {
       read = await headNow(bucket, entry);
     } on IncompatibleStoreError catch (error, stack) {
       Error.throwWithStackTrace(error, stack);
-    } catch (error) {
-      keepFailed(bucket, entry, error, failed);
+    } catch (error, stack) {
+      keepFailed(bucket, entry, error, stack, failed);
       return false;
     }
     final head = read;
@@ -60,7 +66,9 @@ final class EvictionJudge {
     final may = await ask(
       () async {
         try {
-          return await canEvict(entryOf(head));
+          return await canEvict(
+            Eviction(bucket: bucket.name, entry: entryOf(head), reason: reason),
+          );
         } catch (error, stack) {
           threw = true;
           Error.throwWithStackTrace(error, stack);
@@ -68,10 +76,18 @@ final class EvictionJudge {
           cameBack = true;
         }
       },
-      bound: trustedNowWait,
+      bound: canEvictWait,
       safe: false,
-      report: (error) =>
-          tell(() => onEvictionError?.call(bucket.name, entry.key, error)),
+      report: (error, stack) => tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            key: entry.key,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      ),
     );
     if (!cameBack) {
       questions.unanswered(entry.key);
@@ -95,8 +111,8 @@ final class EvictionJudge {
     bucket.step = 'reading ${entry.key} again';
     try {
       return await headNow(bucket, entry) != null;
-    } catch (error) {
-      keepFailed(bucket, entry, error, failed);
+    } catch (error, stack) {
+      keepFailed(bucket, entry, error, stack, failed);
       return false;
     }
   }
@@ -107,10 +123,20 @@ final class EvictionJudge {
     BucketLedger bucket,
     ObjectEntry entry,
     Object error,
+    StackTrace stack,
     Set<String> failed,
   ) {
     failed.add(entry.key);
-    tell(() => onEvictionError?.call(bucket.name, entry.key, error));
+    tell(
+      () => onLifecycleError?.call(
+        LifecycleFailure(
+          bucket: bucket.name,
+          key: entry.key,
+          error: error,
+          stackTrace: stack,
+        ),
+      ),
+    );
   }
 
   /// The object now, as one head answers it; null when it is gone.

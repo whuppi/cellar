@@ -160,8 +160,9 @@ object store cannot, and stays a plain backend.
    decorator is not a host: it offers its inner backend's `volumes`.
    Answer the `Volume` form the backend speaks (a folder, an IndexedDB
    database and an OPFS folder ship). A backend that is truly a fourth kind
-   adds a subtype of the sealed `Volume`: a minor version may do that, since
-   the type's doc promises no closed set. The changelog names it.
+   adds a subtype of `Volume`: a minor version may do that, since the type is
+   not sealed. Give it a branch in `ScopeVolumes.volumeCreate`, and name it in
+   the changelog.
 2. `create` makes the volume when there is none and answers the same volume
    when asked again, also when two instances ask at once: decide it in one
    step of the store (a lock, a transaction), never by looking and then
@@ -232,6 +233,14 @@ the first one. Cellar asks for the second by type, in one place
 (`AgeKeepingMover` over `ObjectMover`, in `StorageScope.move`, is the shipped
 example). `test/guards/interface_members.txt` holds the members of every such
 interface, and its guard refuses a change of one.
+
+`make interface-members` writes that file from the sources, and prints each line
+it changed. Nothing else writes it: not a gate, not a hook, not an edit by hand.
+A new interface adds lines, and that is no break. When a pull request changes or
+removes a line that a release has, its reviewer asks two questions. Is this the
+next major version? If it is not, why is the new ability no new capability and no
+second interface? Without an answer to the second, the sources go back and the
+file with them. A line that no release has yet can change freely.
 
 ## S3d — Add a check to the conformance, conditions or same-key suite
 

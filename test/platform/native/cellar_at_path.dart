@@ -31,8 +31,8 @@ Cellar cellarAtPath(
   String defaultBucket = defaultBucketName,
   String? keyPrefix,
   CellarEncryption? encryption,
-  EvictionErrorCallback? onEvictionError,
-  void Function(String message)? onNotice,
+  void Function(LifecycleFailure failure)? onLifecycleError,
+  void Function(StorageNotice notice)? onNotice,
   FileSystemOs? os,
 }) {
   final configs = buckets ?? {defaultBucket: const BucketConfig()};
@@ -88,7 +88,7 @@ Cellar cellarAtPath(
     defaultBucket: defaultBucket,
     keyPrefix: keyPrefix,
     lifecycles: lifecycles,
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     onNotice: onNotice,
   );
   _built[cellar] = built;

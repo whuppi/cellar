@@ -211,7 +211,7 @@ void runChunkRemovalBattery() {
         final up = ChunkedBackendUpgrade(
           oldStore: old,
           current: current,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await chunkedBackendUpgradeDrained(up);
         expect(await current.read('b'), [1, 2, 3, 4]);
@@ -364,7 +364,7 @@ void runChunkRemovalBattery() {
         final up = ChunkedBackendUpgrade(
           oldStore: inner,
           current: VerifyingStore(copies, 'a'),
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await chunkedBackendUpgradeDrained(up);
         expect(await copies.exists('a'), isFalse);

@@ -543,7 +543,7 @@ void runIndexedDbMigrationsBattery() {
         final notices = <String>[];
         final before = IndexedDbBackend(
           databaseName: name,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         try {
           expect(await before.exists('__probe__'), isFalse);
@@ -559,7 +559,7 @@ void runIndexedDbMigrationsBattery() {
 
         final after = IndexedDbBackend(
           databaseName: name,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         try {
           expect(await after.exists('__probe__'), isFalse);
@@ -596,7 +596,7 @@ void runIndexedDbMigrationsBattery() {
       final heard = await heardByZone(() async {
         final backend = IndexedDbBackend(
           databaseName: name,
-          onNotice: (message) => throw StateError(message),
+          onNotice: (notice) => throw StateError(notice.message),
         );
         addTearDown(backend.dispose);
         expect(await backend.exists('__probe__'), isFalse);
@@ -959,7 +959,7 @@ void runIndexedDbMigrationsBattery() {
       final notices = <String>[];
       final backend = IndexedDbBackend(
         databaseName: name,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       try {
         expect(await backend.exists('mystery'), isFalse);
@@ -2115,7 +2115,10 @@ void runIndexedDbMigrationsBattery() {
       final drainGo = Completer<void>();
       debugBeforeDrain = () => drainGo.future;
       final notices = <String>[];
-      final again = IndexedDbBackend(databaseName: name, onNotice: notices.add);
+      final again = IndexedDbBackend(
+        databaseName: name,
+        onNotice: (notice) => notices.add(notice.message),
+      );
       try {
         expect(await again.exists('k'), isFalse);
         expect(await again.exists('k__g0__c0'), isFalse);
@@ -2147,7 +2150,7 @@ void runIndexedDbMigrationsBattery() {
           }
           final third = IndexedDbBackend(
             databaseName: name,
-            onNotice: notices.add,
+            onNotice: (notice) => notices.add(notice.message),
           );
           try {
             expect(await third.exists('k'), isFalse);
@@ -2678,7 +2681,7 @@ void runIndexedDbMigrationsBattery() {
       final notices = <String>[];
       final backend = IndexedDbBackend(
         databaseName: name,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       try {
         expect(await backend.exists('__probe__'), isFalse);
@@ -2748,7 +2751,7 @@ void runIndexedDbMigrationsBattery() {
       final notices = <String>[];
       final backend = IndexedDbBackend(
         databaseName: name,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       try {
         final reading = backend.read('k');
@@ -2808,7 +2811,10 @@ void runIndexedDbMigrationsBattery() {
       };
       final notices = <String>[];
       final one = IndexedDbBackend(databaseName: name);
-      final two = IndexedDbBackend(databaseName: name, onNotice: notices.add);
+      final two = IndexedDbBackend(
+        databaseName: name,
+        onNotice: (notice) => notices.add(notice.message),
+      );
       try {
         expect(await one.exists('__probe__'), isFalse);
         await moving.future.boundedStep(_bound, 'the first tab moves a');
@@ -2836,7 +2842,10 @@ void runIndexedDbMigrationsBattery() {
         final notices = <String>[];
         final tabs = [
           for (var i = 0; i < 2; i++)
-            IndexedDbBackend(databaseName: name, onNotice: notices.add),
+            IndexedDbBackend(
+              databaseName: name,
+              onNotice: (notice) => notices.add(notice.message),
+            ),
         ];
         try {
           await Future.wait([for (final tab in tabs) tab.exists('__probe__')]);
@@ -3190,7 +3199,7 @@ void runIndexedDbMigrationsBattery() {
         final notices = <String>[];
         final backend = IndexedDbBackend(
           databaseName: name,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(backend.dispose);
         return (backend, notices);

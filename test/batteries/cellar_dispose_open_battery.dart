@@ -220,7 +220,7 @@ void runCellarDisposeOpenBattery() {
           lifecycles: {
             'main': Lifecycle(
               maxBytes: 4,
-              canEvict: (ObjectEntry entry) async {
+              canEvict: (_) async {
                 if (!reached.isCompleted) reached.complete();
                 await release.future;
                 return true;

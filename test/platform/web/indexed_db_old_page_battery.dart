@@ -36,8 +36,8 @@ Future<String> _builtPage() async {
 }
 
 /// Counts the notices of a held store, which say `older build`.
-void Function(String) _heldNotices(void Function() onHeld) => (String message) {
-  if (message.contains('older build')) onHeld();
+void Function(StorageNotice) _heldNotices(void Function() onHeld) => (notice) {
+  if (notice.message.contains('older build')) onHeld();
 };
 
 /// A database name no other test uses.
@@ -47,7 +47,7 @@ String _nameFor(String label) => 'cellar_old_page_${label}_${_databases++}';
 Cellar _today(
   String name, {
   required Duration? heldStoreWait,
-  void Function(String)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) => Cellar(name: name, heldStoreWait: heldStoreWait, onNotice: onNotice);
 
 /// The 1.0.0 page, started on [name] with one object written by 1.0.0.

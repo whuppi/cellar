@@ -161,7 +161,7 @@ Future<void> _runModel(
   final scopeB = StorageScope(store.b, keyPrefix: 'model');
   final errors = <String?>[];
   final runner = LifecycleRunner(
-    onEvictionError: (bucket, key, error) => errors.add(key),
+    onLifecycleError: (failure) => errors.add(failure.key),
   );
   runner.register(
     'm',
@@ -286,7 +286,7 @@ Future<void> _runEnforce(TwoWriterStore store, int seed) async {
   final errors = <String?>[];
   LifecycleRunner runnerOf(StorageScope scope) {
     final runner = LifecycleRunner(
-      onEvictionError: (bucket, key, error) => errors.add(key),
+      onLifecycleError: (failure) => errors.add(failure.key),
     );
     runner.register(
       'm',

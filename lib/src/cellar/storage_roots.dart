@@ -12,7 +12,7 @@
 /// `persistent` when `noBackup` is added opens where it is, and a new one is
 /// made under `noBackup`. A changed `Lifecycle.purgeable` opens the root it
 /// names, and the objects under the other root are not in the bucket. At each
-/// open `Cellar.onNotice` hears of a folder that is not where the settings
+/// open `Cellar(onNotice:)` hears of a folder that is not where the settings
 /// say.
 ///
 /// The core never guesses these — no HOME/XDG/APPDATA conventions, no

@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 
@@ -259,10 +260,12 @@ final class Handles {
     _linksNoticed = true;
     tell(
       () => _context.onNotice?.call(
-        'The filesystem of ${_context.os.systemPath(_context.baseDir)} makes no hard links and this system '
-        'gives an open file no path: the path that materialize hands out is '
-        'the stored file itself, so a write of the key changes it and a '
-        'delete of the key removes it.',
+        StorageNotice(
+          'The filesystem of ${_context.os.systemPath(_context.baseDir)} makes no hard links and this system '
+          'gives an open file no path: the path that materialize hands out is '
+          'the stored file itself, so a write of the key changes it and a '
+          'delete of the key removes it.',
+        ),
       ),
     );
   }

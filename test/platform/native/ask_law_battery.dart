@@ -55,7 +55,7 @@ Future<AskSeen> _excludeSeen(BackupSystem system, Object? value) async {
         roots: roots,
         buckets: {'main': BucketConfig(excludeFromBackup: value! as bool)},
         defaultBucket: 'main',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open();
       await cellar.write('k', Uint8List.fromList([1]));
@@ -148,8 +148,9 @@ void _registerTrustedNowAsk() {
         },
         defaultBucket: 'main',
         trustedNow: source,
-        onEvictionError: (bucket, key, error) =>
-            evictionErrors.add('$bucket/$key: $error'),
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.open();
       try {
@@ -216,8 +217,8 @@ Future<Cellar> _openDefault(
   String? keyPrefix,
   CellarEncryption? encryption,
   StorageRoots? roots,
-  EvictionErrorCallback? onEvictionError,
-  void Function(String message)? onNotice,
+  void Function(LifecycleFailure failure)? onLifecycleError,
+  void Function(StorageNotice notice)? onNotice,
 }) async {
   final cellar = Cellar(
     name: name,
@@ -231,7 +232,7 @@ Future<Cellar> _openDefault(
           persistent: '${base.path}/support',
           purgeable: '${base.path}/cache',
         ),
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     onNotice: onNotice,
   );
   await cellar.open();
@@ -343,8 +344,8 @@ void _registerDefaultConstructorAsks() {
   );
 
   _askNative(
-    'ask: Cellar.onEvictionError',
-    <Object?>[null, (String bucket, String? key, Object error) {}],
+    'ask: Cellar.onLifecycleError',
+    <Object?>[null, (LifecycleFailure failure) {}],
     (value) => withFileSystemOs(VolatileFileSystem(), () async {
       final errors = <String>[];
       final heard = Completer<void>();
@@ -356,15 +357,18 @@ void _registerDefaultConstructorAsks() {
             lifecycle: Lifecycle(
               maxBytes: 10,
               runInterval: const Duration(milliseconds: 20),
-              canEvict: (entry) => throw StateError('refused'),
+              canEvict: (_) => throw StateError('refused'),
             ),
           ),
         },
         defaultBucket: 'main',
-        onEvictionError: value == null
+        onLifecycleError: value == null
             ? null
-            : (bucket, key, error) {
-                errors.add('$bucket/${key ?? 'null'}/${error.runtimeType}');
+            : (failure) {
+                errors.add(
+                  '${failure.bucket}/${failure.key ?? 'null'}/'
+                  '${failure.error.runtimeType}',
+                );
                 if (!heard.isCompleted) heard.complete();
               },
       );
@@ -384,7 +388,7 @@ void _registerDefaultConstructorAsks() {
 
   _askNative(
     'ask: Cellar.onNotice',
-    <Object?>[null, (String m) {}],
+    <Object?>[null, (StorageNotice notice) {}],
     (value) => withFileSystemOs(VolatileFileSystem(), () async {
       final notices = <String>[];
       final cellar = Cellar(
@@ -392,7 +396,9 @@ void _registerDefaultConstructorAsks() {
         roots: StorageRoots(persistent: '/p', purgeable: '/c'),
         buckets: {'main': const BucketConfig(excludeFromBackup: true)},
         defaultBucket: 'main',
-        onNotice: value == null ? null : notices.add,
+        onNotice: value == null
+            ? null
+            : (notice) => notices.add(notice.message),
       );
       await cellar.open();
       await cellar.write('k', Uint8List(1));
@@ -471,8 +477,9 @@ void _registerBucketConfigAsks() {
       final cellar = await _openDefault(
         base,
         buckets: {'main': BucketConfig(lifecycle: value as Lifecycle?)},
-        onEvictionError: (bucket, key, error) =>
-            evictionErrors.add('$bucket/$key: $error'),
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.runLifecycle();
       await cellar.write('k1', Uint8List(10));
@@ -725,34 +732,24 @@ void _registerVolumeParameterAsks() {
     (value) => _inBase((base) async {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('v', bucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
   );
 
   _askNative(
-    'ask: Volumes.list.bucket',
+    'ask: Volumes.listKeys.bucket',
     <Object?>['a', 'b'],
     (value) => _inBase((base) async {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('x', bucket: 'a');
       await volumes.create('y', bucket: 'b');
-      final listed = (await volumes.list(bucket: value! as String)).join(',');
-      await cellar.dispose();
-      return AskSeen(listed);
-    }),
-  );
-
-  _askNative(
-    'ask: Volumes.list.prefix',
-    <Object?>['x', ''],
-    (value) => _inBase((base) async {
-      final (cellar, volumes) = await volumeCellar(base);
-      await volumes.create('x/1', bucket: 'a');
-      await volumes.create('y/2', bucket: 'a');
-      final listed = (await volumes.list(prefix: value! as String)).join(',');
+      final listed = (await volumes.listKeys(
+        '',
+        bucket: value! as String,
+      )).join(',');
       await cellar.dispose();
       return AskSeen(listed);
     }),
@@ -783,8 +780,8 @@ void _registerVolumeParameterAsks() {
       await volumes.create('v', bucket: 'a');
       await volumes.create('v', bucket: 'b');
       await volumes.delete('v', bucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
@@ -816,8 +813,8 @@ void _registerVolumeParameterAsks() {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('src', bucket: 'a');
       await volumes.copy('src', 'dst', bucket: 'a', toBucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
@@ -836,7 +833,7 @@ void _registerVolumeParameterAsks() {
       } on ObjectNotFoundError {
         outcome = 'missing';
       }
-      final a = (await volumes.list(bucket: 'a')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
       await cellar.dispose();
       return AskSeen('$a:$outcome');
     }),
@@ -849,8 +846,8 @@ void _registerVolumeParameterAsks() {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('src', bucket: 'a');
       await volumes.move('src', 'dst', bucket: 'a', toBucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
@@ -1116,17 +1113,17 @@ void _registerWithBackendsNoticeAsk() {
   test('ask: Cellar.withBackends.onNotice', () async {
     final outcome = await askLaw(
       'Cellar.withBackends.onNotice',
-      values: <Object?>[null, (String message) {}],
+      values: <Object?>[null, (StorageNotice notice) {}],
       observe: (value) async {
         final notices = <String>[];
-        final callback = value as void Function(String)?;
+        final callback = value as void Function(StorageNotice)?;
         final cellar = Cellar.withBackends(
           {'main': _BestEffortWrapper(InMemoryBackend())},
           defaultBucket: 'main',
           onNotice: callback == null
               ? null
-              : (String message) {
-                  notices.add(message);
+              : (notice) {
+                  notices.add(notice.message);
                 },
         );
         await cellar.open();

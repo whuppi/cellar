@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/cellar/lifecycle/eviction.dart';
 import 'package:meta/meta.dart';
 
 /// Why the lifecycle runner deleted an object.
@@ -87,7 +87,7 @@ enum EvictionOrder {
 /// For custom rules, use the base constructor directly.
 ///
 /// An object the system refuses to delete is skipped for that pass and
-/// reported through `onEvictionError`; a newer object may go in its place,
+/// reported through `onLifecycleError`; a newer object may go in its place,
 /// since the size limit is the promise and the order is not.
 final class Lifecycle {
   /// A policy with no [maxBytes], [maxAge], or [clearOnOpen] has no rules
@@ -199,7 +199,7 @@ final class Lifecycle {
   /// later (see [order]). A write that takes it
   /// over starts a pass that does not block the write; any number of writes
   /// during a pass make one more pass. A pass that fails is reported through
-  /// `Cellar.onEvictionError` with a null key, and the next write that grows
+  /// `Cellar(onLifecycleError:)` with a null key, and the next write that grows
   /// the bucket asks again.
   ///
   /// With several instances on one store (tabs, processes), each instance
@@ -339,24 +339,21 @@ final class Lifecycle {
   /// [maxBytes], every new object is evicted as soon as it is written, at the
   /// cost of one walk for each write. Keep less than the cap.
   ///
-  /// The entry's key is the key the caller wrote. The runner asks for many
-  /// objects on every pass, so the answer should be cheap. A call that
-  /// throws, or has not answered after 3 seconds, keeps the object:
-  /// `Cellar.onEvictionError` hears of it with the object's key, and the pass
-  /// goes on. An object it keeps never ends a pass, however many there are: the
-  /// pass goes past each and evicts newer ones.
+  /// The runner asks for many objects on every pass, so the answer should be
+  /// cheap. A call that throws, or has not answered after 3 seconds, keeps the
+  /// object: `Cellar(onLifecycleError:)` hears of it with the object's key, and
+  /// the pass goes on. An object it keeps never ends a pass, however many there
+  /// are: the pass goes past each and evicts newer ones.
   ///
   /// After eight calls in a row that have not answered in time the pass asks no
   /// more and keeps every object it would have asked about; the next pass asks
   /// again, from the object after those eight.
-  final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
+  final FutureOr<bool> Function(Eviction eviction)? canEvict;
 
-  /// Called once for each object the runner deleted, after the delete, with
-  /// the bucket's name and the key the caller wrote. A callback that throws
-  /// is handed to the zone's uncaught-error handler, once; it does not stop
-  /// the pass.
-  final void Function(String bucket, ObjectEntry entry, EvictionReason reason)?
-  onEvicted;
+  /// Called once for each object the runner deleted, after the delete. A
+  /// callback that throws is handed to the zone's uncaught-error handler, once;
+  /// it does not stop the pass.
+  final void Function(Eviction eviction)? onEvicted;
 
   /// True if any rule is configured. Used internally: a bucket with no rules
   /// needs no timer and gets no pass after open.

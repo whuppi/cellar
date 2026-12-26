@@ -36,7 +36,7 @@ void main() {
       final notices = <String>[];
       final backend = IndexedDbBackend(
         databaseName: 'cellar_no_writable_probe',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       addTearDown(backend.dispose);
       final materialized = await backend.capabilities.materializer!

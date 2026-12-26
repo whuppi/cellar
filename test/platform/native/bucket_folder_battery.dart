@@ -259,7 +259,7 @@ void registerBucketFolderTests() {
           purgeable: '/closed',
           noBackup: '/kept',
         ),
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       addTearDown(cellar.dispose);
 

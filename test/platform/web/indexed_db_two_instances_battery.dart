@@ -228,7 +228,7 @@ void runIndexedDbTwoInstancesBattery() {
 
       final backend = IndexedDbBackend(
         databaseName: 'cellar_no_locks_${_databases++}',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       addTearDown(backend.dispose);
       await backend.write('k', Uint8List(100));
@@ -246,7 +246,7 @@ void runIndexedDbTwoInstancesBattery() {
       final notices = <String>[];
       final cellar = Cellar(
         name: 'cellar_notice_${_databases++}',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open();
       await cellar.write('k', Uint8List(10));

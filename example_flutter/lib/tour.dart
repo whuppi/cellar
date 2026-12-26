@@ -334,7 +334,7 @@ Future<List<String>> volumeShowcase(String path) async {
     ..writeAsBytesSync([1, 2, 3, 4]);
   final lines = [
     'volume.form: ${volume.runtimeType}',
-    'volume.listed: ${(await cellar.volumes.list()).join(',')}',
+    'volume.listed: ${(await cellar.volumes.listKeys('')).join(',')}',
     'volume.size: ${await cellar.volumes.size('profiles/ada')}',
     'volume.objects: ${(await cellar.listKeys('')).length}',
   ];

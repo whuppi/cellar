@@ -62,7 +62,7 @@ final class _Rig {
     scope = StorageScope(store);
     runner = LifecycleRunner(
       now: now ?? DateTime.now,
-      onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+      onEvicted: (eviction) => evicted.add(eviction.entry.key),
     );
     runner.register('b', scope, lifecycle);
     addTearDown(runner.dispose);
@@ -134,7 +134,7 @@ void _clockMoves() {
     Future<void> open() async {
       runner = LifecycleRunner(
         clock: clock,
-        onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+        onEvicted: (eviction) => evicted.add(eviction.entry.key),
       );
       runner.register(
         'b',
@@ -328,7 +328,7 @@ Future<List<String>> _run(
   final runner = LifecycleRunner(
     clock: clock,
     now: () => clock.now(),
-    onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+    onEvicted: (eviction) => evicted.add(eviction.entry.key),
   );
   runner.register('b', StorageScope(store), lifecycle);
   await runner.loadStates();
@@ -416,7 +416,7 @@ void _ageRule() {
         final runner = LifecycleRunner(
           clock: clock,
           now: () => clock.now(),
-          onEvicted: (bucket, entry, reason) => evicted.add(entry.key),
+          onEvicted: (eviction) => evicted.add(eviction.entry.key),
         );
         runner.register('b', scope, sevenDays);
         await runner.loadStates();
@@ -555,8 +555,8 @@ void _order() {
         Lifecycle(
           maxBytes: 15,
           runInterval: const Duration(days: 30),
-          canEvict: (entry) async {
-            seen.add(entry);
+          canEvict: (eviction) async {
+            seen.add(eviction.entry);
             return true;
           },
         ),
@@ -813,8 +813,8 @@ void _rules() {
           maxBytes: 70,
           order: EvictionOrder.unreadFirst,
           runInterval: const Duration(days: 30),
-          canEvict: (entry) {
-            asked.add(entry.key);
+          canEvict: (eviction) {
+            asked.add(eviction.entry.key);
             return true;
           },
         ),
@@ -856,7 +856,7 @@ void _rules() {
       // The next run ages against the stamp that run saved.
       final next = LifecycleRunner(
         now: () => now,
-        onEvicted: (bucket, entry, reason) => rig.evicted.add(entry.key),
+        onEvicted: (eviction) => rig.evicted.add(eviction.entry.key),
       );
       next.register(
         'b',

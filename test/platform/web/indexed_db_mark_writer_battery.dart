@@ -290,7 +290,7 @@ void registerIndexedDbMarkWriterTests() {
       final notices = <String>[];
       final backend = IndexedDbBackend(
         databaseName: name,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       addTearDown(backend.dispose);
       await indexedDbBackendOpening(backend);

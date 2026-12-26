@@ -44,7 +44,7 @@ void registerLockedFilesTests() {
                 ),
               )
             : null,
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -132,7 +132,7 @@ void registerLockedFilesTests() {
 
           // No header says what these bytes are, and the record that could is
           // damaged: they may be ciphertext, so no read hands them out.
-          final damaged = throwsA(isA<CorruptedMetadataError>());
+          final damaged = throwsA(isA<CorruptedRecordError>());
           await expectLater(cellar.read('open'), damaged);
           await expectLater(cellar.readStream('open').drain<void>(), damaged);
           await expectLater(
@@ -185,7 +185,7 @@ void registerLockedFilesTests() {
           await cellar.move('secret', 'moved');
           await expectLater(
             cellar.move('open', 'open2'),
-            throwsA(isA<CorruptedMetadataError>()),
+            throwsA(isA<CorruptedRecordError>()),
           );
 
           for (final key in ['copied', 'moved']) {
@@ -203,7 +203,7 @@ void registerLockedFilesTests() {
           await (await opened(encrypted: true)).dispose();
           notices.clear();
           final cellar = await opened(encrypted: false);
-          final damaged = throwsA(isA<CorruptedMetadataError>());
+          final damaged = throwsA(isA<CorruptedRecordError>());
 
           for (final key in ['secret', 'open']) {
             final stored = File(body(key)).readAsBytesSync();
