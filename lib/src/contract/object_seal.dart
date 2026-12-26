@@ -7,7 +7,9 @@
 /// Nothing has proven it: `head` and a listing read the record alone, with no
 /// key, and a person who can change the store can change it. Remember the
 /// [id], and trust it only for an object that was then read: a read fails
-/// when the record is not the one the object was sealed with.
+/// when the record is not the one the object was sealed with. The read and the
+/// `head` that gives the [id] are two looks at the store, so comparing the two
+/// finds an older copy only while nobody changes the store between them.
 final class ObjectSeal {
   /// The seal a record describes.
   const ObjectSeal({
