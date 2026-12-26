@@ -161,13 +161,16 @@ void main() {
 
     // A reserved name written as a string outside reserved_metadata.dart
     // would be a second spelling of a stored name; a frozen old layout under
-    // a from_N/ folder keeps its own copy.
+    // a from_N/ folder keeps its own copy. The test vectors hold stored names
+    // on purpose: a second program wrote them, so they prove the constants.
+    const vectorText = 'lib/src/testing/cipher_suite/seal_vectors.dart';
     final spellings = <String>[];
     final cellarName = RegExp(
       '[\'"](${RegExp.escape(reservedMetadataPrefix)}[A-Za-z0-9]+)[\'"]',
     );
     for (final path in _dartFilesUnder('lib')) {
       if (path == 'lib/src/rules/reserved_metadata.dart') continue;
+      if (path == vectorText) continue;
       if (_isOldLayout(path)) continue;
       final lines = File(path).readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
