@@ -376,6 +376,11 @@ Future<void> plantPlainOldRecord(
 /// Puts in the 1.0.0 `files` store the records of [key] as its chunk layer
 /// left them: chunks `key__g<generation>__c<i>` and the manifest that names
 /// them.
+///
+/// Each chunk is a list of its own, as the streamed write of 1.0.0 stored it.
+/// With [asViews] each is a view of [bytes], as its `write` of a whole list
+/// stored it. A browser stores the whole buffer behind a view, so that is for
+/// small objects alone: 512 views of a 32 MiB list take 16 GiB of disk.
 Future<void> plantOldChunkedObject(
   String databaseName,
   String key,
@@ -385,6 +390,7 @@ Future<void> plantOldChunkedObject(
   DateTime? writtenAt,
   String? contentType,
   Map<String, String> metadata = const {},
+  bool asViews = false,
 }) async {
   final when = writtenAt ?? DateTime.utc(2024, 5, 6, 7, 8, 9);
   final count = bytes.isEmpty ? 0 : (bytes.length + chunkSize - 1) ~/ chunkSize;
@@ -398,7 +404,9 @@ Future<void> plantOldChunkedObject(
       'files',
       '${key}__g${generation}__c$i'.toJS,
       _fileRecord(
-        body: Uint8List.sublistView(bytes, start, end),
+        body: asViews
+            ? Uint8List.sublistView(bytes, start, end)
+            : bytes.sublist(start, end),
         contentType: null,
         metadata: const {},
         writtenAt: when,
