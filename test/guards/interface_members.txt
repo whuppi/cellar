@@ -1,6 +1,7 @@
 # The members of every public interface an application implements: the name, a
 # tab, and the member as declared. A change of a line is a major version (the
-# guard beside this file says what to do instead).
+# guard beside this file says what to do instead). Written by
+# `make interface-members`.
 
 AgeStamper	Future<void> stamp(String key, {required DateTime agedFrom, required String ifMatch});
 CipherSuite	FutureOr<SuiteKey> importKey(Uint8List keyBytes);

@@ -234,6 +234,14 @@ the first one. Cellar asks for the second by type, in one place
 example). `test/guards/interface_members.txt` holds the members of every such
 interface, and its guard refuses a change of one.
 
+`make interface-members` writes that file from the sources, and prints each line
+it changed. Nothing else writes it: not a gate, not a hook, not an edit by hand.
+A new interface adds lines, and that is no break. When a pull request changes or
+removes a line that a release has, its reviewer asks two questions. Is this the
+next major version? If it is not, why is the new ability no new capability and no
+second interface? Without an answer to the second, the sources go back and the
+file with them. A line that no release has yet can change freely.
+
 ## S3d — Add a check to the conformance, conditions or same-key suite
 
 1. Write the check in the law file that holds its law: `lib/src/testing/<suite>/<law>_law.dart`. A law file holds one `void xLaw(Suite s, …)` and nothing else; guard T1 refuses another top-level declaration. A new law gets its own file, named for what it proves, and its suite's orchestrator calls it where the check runs: `storageBackendChecks` in `storage_backend_conformance.dart`, `conditionsChecks` in `conditions_conformance.dart`, `sameKeyChecks` in `same_key_conformance.dart`. Write the groups with `s.group`, `s.check` and `s.setUp`, and the law's own `expect` alias (`final expect = s.expect;`). A helper that laws share goes in a file that does not end `_law.dart`.
