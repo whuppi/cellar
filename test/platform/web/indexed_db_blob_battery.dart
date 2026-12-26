@@ -12,7 +12,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     as web_backend
-    show IndexedDbBackend, indexedDbBackendCanCreateWritable;
+    show indexedDbBackendCanCreateWritable, indexedDbBackendPutHandlesInBlobs;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker;
 import 'package:test/test.dart';
@@ -326,7 +326,7 @@ void runIndexedDbBlobBattery() {
           List<int>.generate(100000, (i) => i & 0xFF),
         );
 
-        web_backend.IndexedDbBackend.handlesInBlobs = true;
+        web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: true);
         final MaterializedObject first;
         final MaterializedObject second;
         try {
@@ -339,7 +339,7 @@ void runIndexedDbBlobBattery() {
             key: 'k',
           );
         } finally {
-          web_backend.IndexedDbBackend.handlesInBlobs = false;
+          web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: false);
         }
         expect(first.uri.scheme, 'blob');
         expect(first.isSnapshot, isTrue);
@@ -356,8 +356,10 @@ void runIndexedDbBlobBattery() {
 
     test('a notice of Blob handles that throws goes to the zone once, and the '
         'handle is handed out', () async {
-      web_backend.IndexedDbBackend.handlesInBlobs = true;
-      addTearDown(() => web_backend.IndexedDbBackend.handlesInBlobs = false);
+      web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: true);
+      addTearDown(
+        () => web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: false),
+      );
       final heard = await heardByZone(() async {
         final backend = IndexedDbBackend(
           databaseName: 'cellar_blob_notice_throws',

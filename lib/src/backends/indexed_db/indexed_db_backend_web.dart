@@ -210,14 +210,6 @@ final class IndexedDbBackend
     await _raw.clearStore();
   }
 
-  /// Whether handles are Blob URLs even where the page has files; a test sets
-  /// it.
-  @visibleForTesting
-  static bool get handlesInBlobs => Handles.handlesInBlobs;
-
-  @visibleForTesting
-  static set handlesInBlobs(bool value) => Handles.handlesInBlobs = value;
-
   @override
   String get disposeLabel => 'IndexedDbBackend';
 
@@ -441,6 +433,13 @@ IndexedDbBackend indexedDbBackendWithSeams({
   clock: clock ?? systemClock,
   heldStoreWait: heldStoreWait,
 );
+
+/// Makes every handle a Blob URL even where the page has files, while
+/// [inBlobs] is true. It holds for every backend of the page, so a test puts it
+/// back. Only the browser tests call it, through this library's src path.
+@visibleForTesting
+void indexedDbBackendPutHandlesInBlobs({required bool inBlobs}) =>
+    Handles.handlesInBlobs = inBlobs;
 
 /// Completes when the opening step of [backend] has ended, the older-layout
 /// check included. Only the browser tests call it, through this library's src
