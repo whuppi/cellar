@@ -2143,6 +2143,7 @@ void runEncryptedBattery() {
         );
         // An encrypted object of one chunk is read as a range, a longer one as
         // a stream, and a plain one whole.
+        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
         final failing = encryptedOver(_FailsBodyReads(faulty));
         await expectLater(failing.read('dir/a'), failed);
         await over.write('dir/a', seqBytes(9000));
