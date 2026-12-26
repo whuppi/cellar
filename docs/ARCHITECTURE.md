@@ -2976,8 +2976,9 @@ reads and requests whether the system may delete the bytes without asking, see
 their own, the encryption layer its inner backend's unchanged, and the in-memory
 backend and `ForwardingBackend` null), and `leftovers` (a `LeftoverSweeper`, the
 sweep a long run offers, offered by the filesystem backend, the raw IndexedDB
-store and `PartStoreBackend` and passed through by the encryption layer and
-`ForwardingBackend`) and `ageStamps` (an `AgeStamper`, which writes an object's
+store and `PartStoreBackend`, passed through by `ForwardingBackend`, and offered
+by the encryption layer over its inner backend's and its plaintext store's) and
+`ageStamps` (an `AgeStamper`, which writes an object's
 age stamp ([The facade](#the-facade)), offered by the filesystem backend, the
 raw IndexedDB store and the part-store engine and passed through by the
 encryption layer) and `clearer` (a `StoreClearer`,
@@ -3035,7 +3036,7 @@ has false.
 | `FileSystemBackend` (web stub) | null | null | null | false | false | null | null | null | null | null | null | null | null | null |
 | `IndexedDbBackend` | a host of its own | its own: records of a new generation, written time kept | its own reports | true | false | its own | its own | its own | its own: a `BrowserPersistence` over `navigator.storage` | its own | its own | its own | its own: a Web Lock per key and space; null where the page has no lock manager | its own |
 | `PartStoreBackend` | null | its own: the destination's record, no part copied | its own reports | the store's `conditions` | false | null | its own | null | null | its own | its own when `conditions`, else null | its own | null | null |
-| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | its own when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and writes its own mark again | the inner backend's | the inner backend's |
+| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | its own when the inner backend offers one, else null | the inner backend's | the inner backend's and the plaintext store's together | the inner backend's | its own when the inner offers one, else null; clears the inner store and writes its own mark again | the inner backend's | the inner backend's |
 | `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | the inner backend's | the inner backend's | null, likewise | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise | null, likewise | the inner backend's |
 | `InMemoryBackend` (test helper) | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | false | null | null | null | null | null | itself | null | null | null |
 
@@ -4260,7 +4261,7 @@ system to leave it out of a backup, and that the bucket's `list`, stored total
 and `bucketNames` never show. A decrypted handle is a file in that store's
 handles folder, made by the store's own `materializeStream`. The instance that
 made it owns it under the store's owner lock: its `dispose()` removes the file,
-and a sweep at open removes it once that instance is gone. A shared handle is
+and a sweep removes it once that instance is gone. A shared handle is
 one decrypt of one version of the object, held by the callers of one instance; a
 later version of the object gets a handle of its own, and the fill checks the
 etag after it reads, so a write that landed in between starts the materialize
@@ -4269,24 +4270,33 @@ builds the encryption layer itself (`Cellar.withBackends`), the caller gives it
 a `plaintextStore` of their own. Without one, the layer hands its
 plaintext to the inner backend's `materializeStream`: the decrypted file is then
 in the bucket's own handles folder (`.cellar/handles/`), so a backup of the
-bucket's folder can hold it. After a crash, a decrypted file stays until the
-store it is in is opened again. A shared handle is given only to a caller for
-whom the application answers a wrapping key. The layer's own hidden
-mark (`.cellar-state-encrypted`, `lib/src/rules/key_validation.dart`) is left
-out of listings, stored totals and reports. A version 1.0.0 leftover in the
-bucket, a decrypted temp under the reserved marker with the source
-`decrypt-fresh`, or with no metadata at all when a kill came before its metadata
-file, is removed by the encryption layer's opening step
-(`lib/src/decorators/encrypted/format/encrypted_ladder.dart`, through the frozen
-reader `format/from_1/encrypted_from_1_leftovers.dart`), which looks for such
-leftovers in the plaintext store too and then writes the mark; later opens find
-the mark and walk nothing. The cost is one sentence: an encrypted object is
-decrypted again at the first `materialize` after its last handle was disposed,
-which is the price of leaving no plaintext at rest. On the web the handle is a
-file of the page's private file system, or a Blob where the page cannot make
-files, and it lives until its `dispose()`. Held by the plaintext handles group
-of `test/platform/native/plaintext_handles_battery.dart` and the encryption
-groups of `test/platform/native/cellar_at_path_battery.dart`.
+bucket's folder can hold it. After a crash a decrypted file stays until a sweep.
+The opening step of the encryption layer sweeps the plaintext store, and so does
+the layer's `capabilities.leftovers`; a file goes once its owner's lock is free.
+An age counts only when the owner's file is missing: the decrypted file then
+goes once nothing has changed for 24 hours, in a sweep that was given a time. A
+sweep that fails at the opening fails no call, and the periodic sweep tries
+again. A cellar opened without `encryption:` and a bucket with
+`EncryptionMode.none` build no plaintext store, so they sweep none. On the web
+the bucket's own store makes the file, and the first operation of that store
+starts the sweep and does not wait for it. Where the system has no file locks,
+the opening of a second instance removes a file that the first still holds. A
+shared handle is given only to a caller for whom the application answers a
+wrapping key. The layer's own hidden mark (`.cellar-state-encrypted`,
+`lib/src/rules/key_validation.dart`) is left out of listings, stored totals and
+reports. A version 1.0.0 leftover in the bucket, a decrypted temp under the
+reserved marker with the source `decrypt-fresh`, or with no metadata at all when
+a kill came before its metadata file, is removed by the encryption layer's
+opening step (`lib/src/decorators/encrypted/format/encrypted_ladder.dart`,
+through the frozen reader `format/from_1/encrypted_from_1_leftovers.dart`),
+which looks for such leftovers in the plaintext store too and then writes the
+mark; later opens find the mark and walk nothing. The cost is one sentence: an
+encrypted object is decrypted again at the first `materialize` after its last
+handle was disposed, which is the price of leaving no plaintext at rest. On the
+web the handle is a file of the page's private file system, or a Blob where the
+page cannot make files, and it lives until its `dispose()`. Held by the
+plaintext handles group of `test/platform/native/plaintext_handles_battery.dart`
+and the encryption groups of `test/platform/native/cellar_at_path_battery.dart`.
 
 **Changes.** `changes` is a broadcast stream the facade adds to after
 each mutating call returns — `KeyChanged` for one key, `PrefixChanged`
