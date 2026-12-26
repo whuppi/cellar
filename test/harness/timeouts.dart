@@ -1,7 +1,7 @@
 import 'package:test/test.dart';
 
 /// The bound of one test, in seconds on the reference machine. CI multiplies it
-/// by the row's `SLOW`, the factor of its machine, so the same number holds on
+/// by the row's `SLOWDOWN`, the factor of its machine, so the same number holds on
 /// every row.
 ///
 /// Every test is bounded. `dart_test.yaml` gives a test with no bound of its

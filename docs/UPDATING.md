@@ -270,6 +270,19 @@ file with them. A line that no release has yet can change freely.
    `example/main.dart` and its pinned lines in
    `test/example/expected_output.txt`; the gate is `make check`.
 
+## The bound of a test
+
+A test has 5 seconds, or the `t(N)` it states, on the reference machine with its
+file run alone. The bound finds a hang and a test that grew, so it moves by one
+thing only: `SLOWDOWN`, which a row or a person on a slow machine states. A test
+may use at most half of its bound there. `make test-headroom` names each one that
+uses more. Cut it into smaller tests that prove the same together; never raise
+its number, excuse it or run it again until it passes. On a busy machine only a
+run that names nothing counts, so judge a named test again when the machine is
+quiet: the line of its file gives the load.
+
+---
+
 ## S5 — Add an OS quirk
 
 One new override of a `FileSystemOs` port member on the subclass for that
@@ -307,7 +320,9 @@ the failure table.
 6. Run `make ask-mutation`: every ask test must be killed and none may
    survive. It is too slow for `make check`, so it runs here, before a
    release.
-7. Follow the prerelease or the stable steps in **Release mechanics**.
+7. Run `make test-headroom` on a quiet machine: it must name no test (see
+   [The bound of a test](#the-bound-of-a-test)).
+8. Follow the prerelease or the stable steps in **Release mechanics**.
    The gate is `make check` green on the pull request. A new tag also needs
    its committed stores: follow **After a release tag**.
 

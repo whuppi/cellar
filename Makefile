@@ -27,7 +27,7 @@ VERBOSE := $(if $(CI),--verbose,)
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-example analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-web-fixtures compat-sealed-fixtures compat-manifest test-device test-tools test-downgrade test-example test-byob verify-example \
-        test-archive ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
+        test-archive test-headroom ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -663,6 +663,12 @@ seal-vectors:
 test-archive:
 	@$(DART) pub get >/dev/null
 	@$(DART) test $(TIMEOUT) test/guards/archive_guard_test.dart
+
+# make test-headroom  Runs each runner file alone and names every test that uses
+#                     more than half of its bound. FILES picks the files. The
+#                     rule is in docs/UPDATING.md, "The bound of a test".
+test-headroom:
+	@$(DART) run tool/test_headroom.dart $(FILES)
 
 # make ask-mutation   Runs the ask mutation proof over every ask on a copy of
 #                     the tree: each ask's reads in lib/ are replaced with its
