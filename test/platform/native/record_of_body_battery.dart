@@ -171,8 +171,10 @@ void registerRecordOfBodyTests() {
     });
 
     for (final state in ['write-kill', 'stale']) {
-      test('a move writes the truth and keeps the time ($state)', () async {
+      test('a move writes the truth and takes the time of the move, and a move '
+          'of the sealed object keeps it ($state)', () async {
         final folder = laid(state);
+        File('$folder/secret').setLastModifiedSync(DateTime.utc(2020));
         final at = await openedAt(folder);
         final before = (await at.cellar.head('secret'))!;
         await at.cellar.move('secret', 'moved');
@@ -182,12 +184,21 @@ void registerRecordOfBodyTests() {
         expect(at.reads.count, 0);
         expect(info.encrypted, isTrue);
         expect(info.size, _secret.length);
-        expect(info.lastModified, before.lastModified);
+        // The move sealed what 1.0.0 encrypted, so its bytes are new ones.
+        expect(before.lastModified, DateTime.utc(2020));
+        expect(info.lastModified.isAfter(before.lastModified), isTrue);
         expect(await at.cellar.read('moved'), _secret);
         final record = jsonDecode(
           File('$folder/moved.meta.json').readAsStringSync(),
         ) as Map<String, Object?>;
         expect((record['metadata']! as Map).keys, [metaSeal]);
+
+        // A sealed object is moved by its store, which keeps its time.
+        await at.cellar.move('moved', 'again');
+        final again = (await at.cellar.head('again'))!;
+        expect(again.lastModified, info.lastModified);
+        expect(again.encrypted, isTrue);
+        expect(await at.cellar.read('again'), _secret);
       });
 
       test('a metadata change settles the object ($state)', () async {
