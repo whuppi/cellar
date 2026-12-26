@@ -13,9 +13,15 @@ import 'package:cellar/backend.dart'
     show Durability, KeyConflictError, WriteBusyError, WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/android/android_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/ios/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
+import '../../harness/host_win32_calls.dart';
 import '../../harness/step_log.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -357,11 +363,7 @@ void registerFileSystemFolderConflictTests() {
       final store = fileSystemBackendWithSeams('/s', os: disk);
       await store.write('src', _under);
       // What macOS answers for a new name in a folder that is being removed.
-      disk.goes = (path) => FileSystemException(
-        'Cannot open file',
-        path,
-        const OSError('Invalid argument', 22),
-      );
+      disk.goes = _invalid;
       expect(await _told(put(store)), isNull);
       expect(disk.goes, isNull, reason: 'the folder went');
       expect(await store.read('a/c'), _under);
@@ -372,36 +374,124 @@ void registerFileSystemFolderConflictTests() {
       final disk = _Going()..comesBack = true;
       final store = fileSystemBackendWithSeams('/s', os: disk);
       await store.write('src', _under);
-      disk.goes = (path) => PathNotFoundException(
-        path,
-        const OSError('No such file or directory', 2),
-      );
+      disk.goes = _absent;
       expect(await _told(put(store)), isNull);
       expect(disk.goes, isNull, reason: 'the folder went');
       expect(await store.read('a/c'), _under);
     });
   }
 
-  test('a failure that has nothing to do with the folder is told as it is, '
-      'the folder there or not', () async {
+  for (final MapEntry(key: how, value: put) in _puts.entries) {
+    test('an "Invalid argument" with the folder there is told at once by a '
+        '$how, as it is', () async {
+      final disk = _Going()
+        ..stays = true
+        ..always = true
+        ..goes = _invalid;
+      final store = fileSystemBackendWithSeams('/s', os: disk);
+      await store.write('src', _under);
+      final error = await _told(put(store));
+      expect(_causeOf(error).osError!.errorCode, 22);
+      expect(_causeOf(error).message, 'Cannot open file');
+      expect(disk.tries, 1);
+    });
+  }
+
+  for (final (what, error, comesBack) in [
+    ('an "Invalid argument" whose folder is gone each time', _invalid, false),
+    ('a missing name whose folder is there each time', _absent, true),
+  ]) {
+    test('$what is told as it is after sixteen rounds', () async {
+      final disk = _Going()
+        ..comesBack = comesBack
+        ..always = true
+        ..goes = error;
+      final store = fileSystemBackendWithSeams('/s', os: disk);
+      await store.write('src', _under);
+      final told = _causeOf(await _told(store.write('a/c', _under)));
+      expect(told.osError, error('').osError);
+      expect(told.message, error('').message);
+      expect(disk.tries, 16);
+    });
+  }
+
+  test('a failure of another cause is told at once, the folder there or '
+      'not', () async {
     for (final back in [true, false]) {
       final disk = _Going()
         ..comesBack = back
-        ..always = true;
+        ..always = true
+        ..goes = (path) => FileSystemException(
+          'Cannot open file',
+          path,
+          const OSError('Permission denied', 13),
+        );
       final store = fileSystemBackendWithSeams('/s', os: disk);
       await store.write('src', _under);
-      disk.goes = (path) => FileSystemException(
-        'Cannot open file',
-        path,
-        const OSError('Permission denied', 13),
-      );
       final error = await _told(store.write('a/c', _under));
-      expect(error, isA<WriteError>());
+      expect(_causeOf(error).osError!.errorCode, 13);
+      expect(disk.tries, 1);
+    }
+  });
+
+  test('a folder that goes while the next one is made in it is made '
+      'again', () async {
+    final disk = _Going()..folderGoes = true;
+    final store = fileSystemBackendWithSeams('/s', os: disk);
+    expect(await _told(store.write('a/b/c', _under)), isNull);
+    expect(disk.folderTries, 2);
+    expect(await store.read('a/b/c'), _under);
+  });
+
+  test('a folder whose name the system refuses is told as it is, after one '
+      'more try', () async {
+    final disk = _Going()..refusesFolder = true;
+    final store = fileSystemBackendWithSeams('/s', os: disk);
+    final error = await _told(store.write('a/b/c', _under));
+    expect(_causeOf(error).osError!.errorCode, 22);
+    expect(_causeOf(error).message, 'Creation failed');
+    expect(disk.folderTries, 2);
+  });
+
+  test('each system says which numbers mean that a folder is gone, and which '
+      'may', () {
+    FileSystemException of(int code) =>
+        FileSystemException('x', '/s', OSError('x', code));
+    for (final (name, os, gone, going) in [
+      ('macOS', MacosFileSystemOs(), {2}, {22}),
+      ('iOS', IosFileSystemOs(), {2}, {22}),
+      ('Linux', LinuxFileSystemOs(), {2}, <int>{}),
+      ('Android', AndroidFileSystemOs(), {2}, <int>{}),
+      (
+        'Windows',
+        WindowsFileSystemOs(calls: hostWin32Calls()),
+        {2, 3},
+        <int>{},
+      ),
+    ]) {
       expect(
-        ((error! as WriteError).cause! as FileSystemException)
-            .osError!
-            .errorCode,
-        13,
+        {
+          for (var code = 0; code < 400; code++)
+            if (os.isFolderGone(of(code))) code,
+        },
+        gone,
+        reason: name,
+      );
+      expect(
+        {
+          for (var code = 0; code < 400; code++)
+            if (os.mayBeFolderGoing(of(code))) code,
+        },
+        going,
+        reason: name,
+      );
+      // The SDK gives this type to a refused name on Windows (123).
+      expect(
+        os.isFolderGone(
+          const PathNotFoundException('/s', OSError('refused', 123)),
+        ),
+        isFalse,
+        reason: name,
       );
     }
   });
@@ -475,6 +565,23 @@ final class _Locks extends VolatileFileSystem {
   }
 }
 
+FileSystemException _causeOf(Object? error) =>
+    (error! as WriteError).cause! as FileSystemException;
+
+/// What macOS answers at times for a new name in a folder that is being
+/// removed, and any system for an argument it refuses.
+FileSystemException _invalid(String path) => FileSystemException(
+  'Cannot open file',
+  path,
+  const OSError('Invalid argument', 22),
+);
+
+FileSystemException _absent(String path) => PathNotFoundException(
+  path,
+  const OSError('No such file or directory', 2),
+  'Cannot open file',
+);
+
 /// A disk whose folder `/s/a` another call removes, empty, under the first call
 /// that puts a name into it: that call fails with what [goes] gives.
 final class _Going extends VolatileFileSystem {
@@ -483,16 +590,49 @@ final class _Going extends VolatileFileSystem {
   /// Whether the folder is there again before the call has its answer.
   bool comesBack = false;
 
-  /// Whether it goes under every such call, not only the first.
+  /// Whether the call fails with the folder left where it is.
+  bool stays = false;
+
+  /// Whether every such call fails, not only the first.
   bool always = false;
+
+  /// The calls that failed so.
+  int tries = 0;
+
+  /// Whether `/s/a` goes under the first call that makes `/s/a/b`.
+  bool folderGoes = false;
+
+  /// Whether the system refuses the name `/s/a/b`.
+  bool refusesFolder = false;
+
+  /// The calls that made `/s/a/b`, or tried to.
+  int folderTries = 0;
 
   Future<void> _put(String path) async {
     final error = goes;
     if (error == null || !path.startsWith('/s/a/')) return;
     if (!always) goes = null;
-    await super.deleteFolder('/s/a', recursive: false);
+    tries++;
+    if (!stays) await super.deleteFolder('/s/a', recursive: false);
     if (comesBack) await super.createFolder('/s/a');
     throw error(path);
+  }
+
+  @override
+  Future<List<String>> createFolder(String path) async {
+    if (path != '/s/a/b' || await folderExists(path)) {
+      return super.createFolder(path);
+    }
+    folderTries++;
+    if (!folderGoes && !refusesFolder) return super.createFolder(path);
+    await super.createFolder('/s/a');
+    if (folderGoes) await super.deleteFolder('/s/a', recursive: false);
+    folderGoes = false;
+    throw FileSystemException(
+      'Creation failed',
+      path,
+      const OSError('Invalid argument', 22),
+    );
   }
 
   @override

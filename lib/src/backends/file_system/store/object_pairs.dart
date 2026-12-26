@@ -69,10 +69,8 @@ final class ObjectPairs {
   Future<String?> _etagAt(String path) async {
     final body = await _context.os.statFile(path);
     if (body == null) return null;
-    final (:entry, :sidecarModified, carried: _, damaged: _) = await readEntry(
-      path,
-      body,
-    );
+    final (:entry, :sidecarModified, carried: _, damaged: _, raw: _) =
+        await readEntry(path, body);
     return etagOf(body, entry, sidecarModified);
   }
 
@@ -239,11 +237,8 @@ final class ObjectPairs {
     FileFacts stat, {
     bool? sidecarListed,
   }) async {
-    final (:entry, :sidecarModified, carried: _, :damaged) = await readEntry(
-      path,
-      stat,
-      sidecarListed: sidecarListed,
-    );
+    final (:entry, :sidecarModified, carried: _, :damaged, raw: _) =
+        await readEntry(path, stat, sidecarListed: sidecarListed);
     if (damaged) _tellOfDamage(key);
     final etag = etagOf(stat, entry, sidecarModified);
     // The record is of this body when it names one of this size. The time is
@@ -325,6 +320,7 @@ final class ObjectPairs {
   /// `carried` is the top-level fields of the sidecar's record that this build
   /// does not know. It also answers the modification time of the sidecar it
   /// read, in microseconds since the epoch, null when there is none.
+  /// `raw` is the content of that sidecar.
   ///
   /// [sidecarListed] says whether the folder listing showed the sidecar: false
   /// means it did not, and the sidecar is not read; null and true read it.
@@ -337,7 +333,13 @@ final class ObjectPairs {
   /// two different sidecars. A bounded number of rounds, then a `Contended`
   /// that the read's caller answers (`CommitGate.readingPair`).
   Future<
-    ({SidecarEntry entry, int? sidecarModified, Carried carried, bool damaged})
+    ({
+      SidecarEntry entry,
+      int? sidecarModified,
+      Carried carried,
+      bool damaged,
+      Uint8List? raw,
+    })
   >
   readEntry(String path, FileFacts facts, {bool? sidecarListed}) async {
     if (sidecarListed == false) {
@@ -346,6 +348,7 @@ final class ObjectPairs {
         sidecarModified: null,
         carried: Carried.none,
         damaged: false,
+        raw: null,
       );
     }
     final sidecarPath = _paths.sidecarOf(path);
@@ -357,6 +360,7 @@ final class ObjectPairs {
           sidecarModified: null,
           carried: Carried.none,
           damaged: false,
+          raw: null,
         );
       }
       // A read that comes back short does not parse, and would count as no
@@ -384,6 +388,7 @@ final class ObjectPairs {
           sidecarModified: null,
           carried: carried,
           damaged: false,
+          raw: raw,
         );
       }
       final sidecarModified = (await _context.os.statFile(sidecarPath))
@@ -396,6 +401,7 @@ final class ObjectPairs {
           sidecarModified: sidecarModified,
           carried: carried,
           damaged: sidecar == null,
+          raw: raw,
         );
       }
       if (round == weakRounds) {

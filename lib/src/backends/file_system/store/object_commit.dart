@@ -8,6 +8,8 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/backup_setting.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart'
+    show isCellarOwnedSidecar;
 import 'package:cellar/src/backends/file_system/store/body_times.dart';
 import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
@@ -19,6 +21,7 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
@@ -237,8 +240,8 @@ final class ObjectCommit {
   /// bucket itself: then the store this instance knew is gone, see
   /// [StoreOpening.forget].
   Future<bool> createFolderOf(String path, {MayChange? held}) async {
+    final change = held ?? await _gate.mayFill();
     try {
-      final change = held ?? await _gate.mayFill();
       final created = await change.os.createFolder(parentOf(path));
       return created.contains(_context.baseDir);
     } on FileSystemException catch (error, stack) {
@@ -247,11 +250,36 @@ final class ObjectCommit {
       if (_context.os.isPathTooLong(error)) {
         Error.throwWithStackTrace(error, stack);
       }
+      if (_context.os.mayBeFolderGoing(error) &&
+          !await _isNameRefused(change, parentOf(path))) {
+        throw FolderTaken(error, stack);
+      }
       // A name on the way is an object, or a folder on the way went between
       // two steps of making the chain.
-      await _conflicts.refuseTaken(path, error, stack);
+      if (_context.os.isFolderGone(error) ||
+          !_context.os.mayBeFolderGoing(error)) {
+        await _conflicts.refuseTaken(path, error, stack);
+      }
       Error.throwWithStackTrace(error, stack);
     }
+  }
+
+  /// Whether the system refuses a name on the way to [folder]. A folder that
+  /// could not be made is missing either way, so each one is made once more, by
+  /// itself: a name is refused when the folder it goes into is there.
+  Future<bool> _isNameRefused(MayChange change, String folder) async {
+    for (final level in _flusher.chainOf(folder).reversed) {
+      try {
+        final created = await change.os.createFolder(level);
+        if (created.contains(_context.baseDir)) {
+          _opening.forget();
+          await _owners.forget();
+        }
+      } on FileSystemException {
+        return _context.os.folderExists(parentOf(level));
+      }
+    }
+    return false;
   }
 
   /// Steps 2 to 5 of [replace] for a filled body: the commit of the temp
@@ -326,6 +354,8 @@ final class ObjectCommit {
   /// moved body has a path of its own: with [bodyPath] and [path] one, the last
   /// step would remove the object it had just committed, so that is refused.
   ///
+  /// [movedSidecar] is the content of a moved object's metadata file.
+  ///
   /// Two signals ask the caller to call again, with nothing changed at [path]:
   /// [UnfinishedInTheWay], under the lock files of all keys and never when
   /// [change] holds them, with the temps kept; and, for a moved body alone,
@@ -344,6 +374,7 @@ final class ObjectCommit {
     bool ifAbsent = false,
     String? ifMatch,
     DateTime? agedFrom,
+    Uint8List? movedSidecar,
     Carried incomingCarried = Carried.none,
     BodyIdentity? movedBody,
   }) async {
@@ -545,6 +576,14 @@ final class ObjectCommit {
       final sourceSidecar = _paths.sidecarOf(bodyPath);
       if (await _context.os.fileExists(sourceSidecar)) {
         await change.os.deleteFile(sourceSidecar);
+        // Cellar's own metadata that a power cut brings back is no object, and
+        // the next open removes it. Damaged metadata would be one, and at this
+        // level what a call did stays done once it has returned.
+        if (_context.durability == Durability.strict &&
+            movedSidecar != null &&
+            !isCellarOwnedSidecar(movedSidecar)) {
+          await _flusher.folders({parentOf(sourceSidecar)});
+        }
       }
     }
   }

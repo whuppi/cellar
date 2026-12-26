@@ -49,25 +49,28 @@ final class NameConflicts {
     throw KeyConflictError(_paths.keyOfPath(path), conflictsWith: older);
   }
 
-  /// Called with the [error] of a step that needs the folder of [path], before
-  /// the commit point. A write of a key that is this folder's path, or of one
-  /// above it, takes the folder away while it is empty. When that object is
-  /// there now, this throws [KeyConflictError]; when nothing is there and the
-  /// step failed for that, [FolderTaken]. For any other failure it returns.
+  /// Called with the [error] of a step that needs the folder of [path], which
+  /// this call had made, before the commit point. A write of a key that is this
+  /// folder's path, or of one above it, takes the folder away while it is empty.
+  /// When that object is there now, this throws [KeyConflictError]; when nothing
+  /// is there and the step failed for that, [FolderTaken]. For any other failure
+  /// it returns, and the caller is told of it at once.
   ///
-  /// A folder that is there now proves nothing when the step says that it was
-  /// gone: another call can have made it again since.
+  /// An answer that has other meanings too counts only with the folder missing.
+  /// One that says a name was absent counts with the folder there as well:
+  /// another call can have made it again since.
   Future<void> refuseTaken(
     String path,
     FileSystemException error,
     StackTrace stack,
   ) async {
-    final wasGone = _context.os.isFolderGone(error);
-    if (!wasGone && await _context.os.folderExists(parentOf(path))) return;
+    final os = _context.os;
+    final wasGone = os.isFolderGone(error);
+    if (!wasGone && await os.folderExists(parentOf(path))) return;
     final key = _paths.keyOfPath(path);
     final above = await _listing.objectAbove(key);
     if (above != null) throw KeyConflictError(key, conflictsWith: above);
-    if (wasGone) throw FolderTaken(error, stack);
+    if (wasGone || os.mayBeFolderGoing(error)) throw FolderTaken(error, stack);
   }
 
   /// Runs [step], a rename onto the name [folder] for the object of [key]. When

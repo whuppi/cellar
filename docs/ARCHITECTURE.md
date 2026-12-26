@@ -1513,8 +1513,11 @@ cellar's own file:
   that goes between two looks is a third answer: it is nobody's, a listing leaves
   it out, and its key is missing (`OwnFiles.whose`). Damaged metadata of `x` is
   not what cellar writes, so once `x` is gone the file is taken for an object: for
-  good when a crash cut the delete or the move of `x` before it took the file, and
-  by a listing or a read that comes between those two steps;
+  good when a crash cut the delete or the move of `x` before it took the file, or
+  a power cut came just after a move at `relaxed`, and by a listing or a read that
+  comes between those two steps. A `strict` call that has returned leaves no such
+  file: a delete flushes the folder after it took the file, and a move does when
+  the file is not what cellar writes;
 - a write of `x` while the object `x.meta.json`, or an object below a folder of
   that name, stands throws `KeyConflictError`: the metadata of `x` needs the name.
 

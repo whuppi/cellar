@@ -202,6 +202,17 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     return error is PathNotFoundException || code == 2 || code == 3;
   }
 
+  /// The numbers alone decide: the SDK also gives [PathNotFoundException] to a
+  /// name that Windows refuses (123, 161) and to one that is too long (206).
+  @override
+  bool isFolderGone(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    return code == 2 || code == 3;
+  }
+
+  @override
+  bool mayBeFolderGoing(FileSystemException error) => false;
+
   @override
   bool isPathTooLong(FileSystemException error) {
     final code = error.osError?.errorCode;

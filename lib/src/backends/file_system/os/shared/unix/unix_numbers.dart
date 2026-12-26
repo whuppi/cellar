@@ -49,7 +49,7 @@ final class UnixNumbers {
   final List<int> flushRefusals;
 
   /// The error numbers, besides `ENOENT`, of a new name in a folder that another
-  /// call is removing at that moment.
+  /// call is removing at that moment. Each has other meanings too.
   final Set<int> folderGoing;
 
   /// The calling thread's error number, read right after a call. Each C

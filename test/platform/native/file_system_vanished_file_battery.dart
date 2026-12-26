@@ -6,10 +6,12 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException, OSError;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show
+        Durability,
         InvalidKeyError,
         KeyConflictError,
         ObjectNotFoundError,
@@ -221,6 +223,67 @@ void registerFileSystemVanishedFileTests() {
     }
   });
 
+  group('a power cut after a strict call has returned leaves no damaged '
+      'metadata alone:', () {
+    final calls = <String, Future<void> Function(FileSystemBackend store)>{
+      'move': (store) => store.move('d/src', 'dst'),
+      'move in one folder': (store) => store.move('d/src', 'd/dst'),
+      'delete': (store) => store.delete('d/src'),
+      'copy, then delete': (store) async {
+        await store.copy('d/src', 'dst');
+        await store.delete('d/src');
+      },
+      'write over it': (store) => store.write('d/src', _other),
+      'deletePrefix of a part of the name': (store) =>
+          store.deletePrefix('d/sr'),
+      'deletePrefix of the folder': (store) => store.deletePrefix('d/'),
+      'clear': (store) => store.clear(),
+    };
+    for (final MapEntry(key: how, value: call) in calls.entries) {
+      for (final model in FlushModel.values) {
+        for (final fileByFile in [
+          false,
+          if (how.endsWith('the folder') || how == 'clear') true,
+        ]) {
+          test('$how, a ${model.name} disk'
+              '${fileByFile ? ', file by file' : ''}', () async {
+            for (final damaged in ['{"conte', '{"contentType":5,"mine":1}']) {
+              final disk = _KeepsFolders(flushModel: model)
+                ..keepsFolders = fileByFile;
+              final store = fileSystemBackendWithSeams(
+                '/s',
+                os: disk,
+                durability: Durability.strict,
+              );
+              await store.write('d/src', _body);
+              await store.write('d/other', _other);
+              // The sixteen lock files are there before the cut.
+              await store.deletePrefix('none/');
+              await disk.writeFile('/s/d/src.meta.json', _bytes(damaged));
+              disk.settle();
+              await call(store);
+              var states = 0;
+              for (final state in disk.differentCrashStates()) {
+                states++;
+                final next = fileSystemBackendWithSeams('/s', os: state);
+                final page = await next.listPage('', limit: 100);
+                expect(
+                  [
+                    for (final entry in page.entries)
+                      if (entry.key.endsWith('.meta.json')) entry.key,
+                  ],
+                  isEmpty,
+                  reason: damaged,
+                );
+              }
+              expect(states, greaterThan(0));
+            }
+          });
+        }
+      }
+    }
+  });
+
   group('a key that ends in .meta.json and is an object of 1.0.0:', () {
     late _Between disk;
     late FileSystemBackend store;
@@ -323,4 +386,24 @@ void registerFileSystemVanishedFileTests() {
       }
     }
   });
+}
+
+/// A disk that can refuse the rename of a folder, as Windows does while a file
+/// in it is open: a prefix delete then goes file by file.
+final class _KeepsFolders extends VolatileFileSystem {
+  _KeepsFolders({super.flushModel});
+
+  bool keepsFolders = false;
+
+  @override
+  Future<void> renameFolder(String fromPath, String toPath) async {
+    if (keepsFolders) {
+      throw FileSystemException(
+        'Rename failed',
+        fromPath,
+        const OSError('Access is denied', 5),
+      );
+    }
+    return super.renameFolder(fromPath, toPath);
+  }
 }

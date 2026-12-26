@@ -27,9 +27,9 @@ const int xnuNoSpace = 28;
 const int xnuOverQuota = 69;
 
 /// `EINVAL`, "Invalid argument" (`#define EINVAL 22`). Measured on macOS 27.3 with
-/// APFS, no page says it: a file made in a folder, or renamed into it, while
-/// another process removes the folder fails with this number at times, and with
-/// `ENOENT` at others.
+/// APFS, no page says it: a file or a folder made in a folder, linked into it or
+/// renamed into it while another process removes that folder fails with this
+/// number at times, and with `ENOENT` at others; the folder is then gone.
 const int xnuInvalidArgument = 22;
 
 /// `EPERM` 1, `EACCES` 13, `EINVAL` 22, `ENOTTY` 25, `EROFS` 30, `ENOTSUP` 45 and
