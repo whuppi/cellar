@@ -15,17 +15,18 @@ import 'test_encryption.dart';
 void runPureKeyLengthBatteries() {
   runKeyLengthBattery(
     'InMemoryBackend',
-    () async => keyLengthStackOf(InMemoryBackend()),
+    (_) async => keyLengthStackOf(InMemoryBackend()),
   );
   runKeyLengthBattery(
     'PartStoreBackend over MemoryPartStore',
-    () async => keyLengthStackOf(partStoreBackend()),
+    (_) async => keyLengthStackOf(partStoreBackend()),
   );
   runKeyLengthBattery(
     'EncryptedBackend over InMemory',
-    () async => keyLengthStackOf(encryptedOver(InMemoryBackend())),
+    (bucket) async =>
+        keyLengthStackOf(encryptedOver(InMemoryBackend(), bucket: bucket)),
   );
-  runKeyLengthBattery('ChunkedBackendUpgrade over InMemory', () async {
+  runKeyLengthBattery('ChunkedBackendUpgrade over InMemory', (_) async {
     final oldStore = InMemoryBackend();
     final current = InMemoryBackend();
     final upgrade = ChunkedBackendUpgrade(oldStore: oldStore, current: current);

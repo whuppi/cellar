@@ -85,11 +85,11 @@ typedef KeyLengthStack = ({
 KeyLengthStack keyLengthStackOf(StorageBackend backend) =>
     (backend: backend, close: backend.dispose);
 
-/// Runs the length checks over the stack [create] builds, a fresh one for each
-/// test, under the name [label].
+/// Runs the length checks over the stack [create] builds for the bucket it is
+/// given, a fresh one for each test, under the name [label].
 void runKeyLengthBattery(
   String label,
-  Future<KeyLengthStack> Function() create,
+  Future<KeyLengthStack> Function(String bucket) create,
 ) {
   group('a key of at most 320 characters on $label', () {
     late KeyLengthStack stack;
@@ -97,7 +97,7 @@ void runKeyLengthBattery(
     late StorageScope scope;
 
     setUp(() async {
-      stack = await create();
+      stack = await create('main');
       backend = _CountingBackend(stack.backend);
       scope = StorageScope(backend);
     });
@@ -333,12 +333,12 @@ void runKeyLengthBattery(
 
     test('a copy of 321 characters into another bucket is refused, and the '
         'source stays', () async {
-      final second = await create();
+      final second = await create('b');
       addTearDown(second.close);
       final cellar = Cellar.withBackends({
-        'a': stack.backend,
+        'main': stack.backend,
         'b': second.backend,
-      }, defaultBucket: 'a');
+      }, defaultBucket: 'main');
       addTearDown(cellar.dispose);
       await cellar.open();
       await cellar.write('src', _bytes('s'));
@@ -353,12 +353,12 @@ void runKeyLengthBattery(
 
     test('a move of 321 characters into another bucket is refused, and the '
         'source stays', () async {
-      final second = await create();
+      final second = await create('b');
       addTearDown(second.close);
       final cellar = Cellar.withBackends({
-        'a': stack.backend,
+        'main': stack.backend,
         'b': second.backend,
-      }, defaultBucket: 'a');
+      }, defaultBucket: 'main');
       addTearDown(cellar.dispose);
       await cellar.open();
       await cellar.write('src', _bytes('s'));

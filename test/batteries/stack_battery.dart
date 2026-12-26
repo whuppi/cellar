@@ -142,10 +142,10 @@ void _legacyPairs() {
 /// The rules of the key namespace hold over every stack, whatever it is
 /// built from.
 void _keyNamespace() {
-  final stacks = <String, StorageBackend Function()>{
+  final stacks = <String, StorageBackend Function(String bucket)>{
     ..._encryptedStacks,
-    'InMemory': InMemoryBackend.new,
-    'PartStoreBackend over MemoryPartStore': partStoreBackend,
+    'InMemory': (_) => InMemoryBackend(),
+    'PartStoreBackend over MemoryPartStore': (_) => partStoreBackend(),
   };
   for (final entry in stacks.entries) {
     runKeyNamespaceBattery(entry.key, entry.value);
@@ -591,10 +591,10 @@ void _patchValidatesSet() {
 
 /// Every stack that holds encrypted objects, built fresh each call for the
 /// bucket it is given.
-final Map<String, StorageBackend Function({String bucket})> _encryptedStacks = {
-  'Encrypted over InMemory': ({String bucket = 'main'}) =>
+final Map<String, StorageBackend Function(String bucket)> _encryptedStacks = {
+  'Encrypted over InMemory': (bucket) =>
       encryptedOver(InMemoryBackend(), bucket: bucket),
-  'Encrypted over PartStoreBackend': ({String bucket = 'main'}) =>
+  'Encrypted over PartStoreBackend': (bucket) =>
       encryptedOver(partStoreBackend(), bucket: bucket),
 };
 
@@ -608,7 +608,7 @@ void _callerMetadata() {
     for (final entry in _encryptedStacks.entries) {
       group(entry.key, () {
         late StorageBackend stack;
-        setUp(() => stack = entry.value());
+        setUp(() => stack = entry.value('main'));
 
         test('head and list hold exactly what the caller wrote', () async {
           await stack.write(
@@ -779,8 +779,8 @@ void _callerMetadata() {
           late Cellar cellar;
           setUp(() async {
             cellar = Cellar.withBackends({
-              'one': entry.value(bucket: 'one'),
-              'two': entry.value(bucket: 'two'),
+              'one': entry.value('one'),
+              'two': entry.value('two'),
             }, defaultBucket: 'one');
             await cellar.open();
             await cellar.write(
@@ -826,10 +826,10 @@ void _callerMetadata() {
 void _reservedNames() {
   final applicationRefused = [...encryptedMetadataNames, 'cellar.x'];
   final bytes = Uint8List.fromList(List.generate(200, (i) => i % 256));
-  final stacks = <String, StorageBackend Function()>{
+  final stacks = <String, StorageBackend Function(String bucket)>{
     ..._encryptedStacks,
-    'InMemory': InMemoryBackend.new,
-    'PartStoreBackend over MemoryPartStore': partStoreBackend,
+    'InMemory': (_) => InMemoryBackend(),
+    'PartStoreBackend over MemoryPartStore': (_) => partStoreBackend(),
   };
 
   group('Reserved metadata names at the facade', () {
@@ -838,7 +838,7 @@ void _reservedNames() {
         late Cellar cellar;
         setUp(() async {
           cellar = Cellar.withBackends({
-            'main': entry.value(),
+            'main': entry.value('main'),
           }, defaultBucket: 'main');
           await cellar.open();
         });
