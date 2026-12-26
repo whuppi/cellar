@@ -6,12 +6,10 @@
 /// ## Encryption control
 ///
 /// The [encrypt] field gives callers explicit per-write control:
-/// - `true`: always encrypt. Fails if no encryptor is configured.
-/// - `false`: always plaintext, even when encryption is configured.
-/// - `null` (default): defer to the `EncryptedBackend.encryptByDefault`
-///   decorator's policy, which in turn comes from
-///   `CellarEncryption.encryptByDefault` passed to the `Cellar`
-///   constructor.
+/// - `true`: encrypt. Fails where there is no encryption.
+/// - `false`: store as plain. Fails in a bucket that holds only encrypted
+///   objects.
+/// - `null` (default): what the bucket's `EncryptionMode` says.
 ///
 /// ## Examples
 ///
@@ -19,10 +17,10 @@
 /// // Encrypt explicitly (fails if encryption not configured):
 /// backend.write(key, bytes, WriteOptions(encrypt: true));
 ///
-/// // Plaintext, regardless of default:
+/// // Plain, in a bucket that takes plain objects:
 /// backend.write(key, bytes, const WriteOptions.plaintext());
 ///
-/// // Defer to the configured default:
+/// // What the bucket's mode says:
 /// backend.write(key, bytes);
 /// ```
 //
@@ -32,9 +30,9 @@
 // to encrypt (e.g. keys containing "media/" were encrypted). That
 // coupled the backend to a specific key-naming convention and made it
 // impossible to write a plaintext cache file under a "media/" prefix.
-// Now the caller decides explicitly. `encrypt: null` defers to the
-// EncryptedBackend's `encryptByDefault`, so apps that encrypt
-// everything don't need to pass WriteOptions on every call.
+// Now the caller decides explicitly. `encrypt: null` defers to the bucket's
+// mode, so apps that encrypt everything don't need to pass WriteOptions on
+// every call.
 final class WriteOptions {
   /// Defaults: defer encryption to the backend policy, no content type,
   /// no metadata, no progress reporting, no condition.
@@ -67,7 +65,7 @@ final class WriteOptions {
          'ifAbsent and ifMatch cannot be given together',
        );
 
-  /// Write encrypted — explicitly request encryption with resolved key.
+  /// Write encrypted, whatever the bucket's mode says.
   const WriteOptions.encrypted({
     this.contentType,
     this.metadata = const {},
@@ -99,12 +97,14 @@ final class WriteOptions {
 
   /// Whether to encrypt this object.
   ///
-  /// - `true`: always encrypt. A stack with no encryption layer throws
-  ///   `CapabilityMissingError`, and a layer whose resolver has no key throws
-  ///   `EncryptionKeyMissingError`; nothing is stored.
-  /// - `false`: always plaintext.
-  /// - `null`: defer to the `EncryptedBackend`'s default policy. If no
-  ///   `EncryptedBackend` is in the stack at all, this is plaintext.
+  /// - `true`: encrypt. A stack with no encryption layer throws
+  ///   `CapabilityMissingError`, and a place the application gives no wrapping
+  ///   key for throws `EncryptionKeyMissingError`; nothing is stored.
+  /// - `false`: store as plain. A bucket of `EncryptionMode.required` throws an
+  ///   [ArgumentError], and nothing is stored.
+  /// - `null`: encrypt in a bucket of `EncryptionMode.required` or `byDefault`,
+  ///   and store as plain in one of `onRequest`. With no encryption layer in the
+  ///   stack, this is plain.
   final bool? encrypt;
 
   /// Content type (MIME type, e.g. "image/png", "audio/mpeg").

@@ -53,6 +53,10 @@ dev_dependencies:
   # under `dart test`
   test: ^1.33.0
 
+  # The cipher of example/main.dart. It depends on this package, so until both
+  # are published it comes from a checkout, through pubspec_overrides.yaml
+  cellar_ciphers: any
+
   # A pure-Dart AEAD, for tests only
   cryptography: ^2.9.0
 

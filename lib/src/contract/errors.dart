@@ -45,14 +45,15 @@ final class ObjectNotFoundError extends StorageError {
   String toString() => 'ObjectNotFoundError($key)';
 }
 
-/// No key could be resolved for an object that must be encrypted or decrypted.
+/// The application gave no key for an object that must be encrypted or
+/// decrypted.
 ///
 /// Thrown by a write that encrypts, by a read of an encrypted object, and by a
-/// copy or a move of an encrypted object when a key does not resolve for either
-/// of the two places. A cellar with no encryption throws it for a read, a copy
+/// copy or a move of one, when the application answers no wrapping key for a
+/// place. A cellar with no encryption throws it for a read, a copy
 /// or a move of an object that a cellar with encryption stored encrypted.
 final class EncryptionKeyMissingError extends StorageError {
-  /// [key] is the object whose encryption key failed to resolve.
+  /// [key] is the object that has no key now.
   const EncryptionKeyMissingError(String key)
     : super('Encryption requested but no key available', key: key);
 
@@ -97,8 +98,9 @@ final class CorruptedMetadataError extends StorageError {
       'CorruptedMetadataError($key${cause != null ? ', cause: $cause' : ''})';
 }
 
-/// Per-chunk MAC verification failed — chunk has been tampered with
-/// or the wrong key was used.
+/// A chunk of an encrypted object does not open: it was changed, moved or
+/// damaged. For an object that the application's old encryptor reads, it can also
+/// mean another encryption key.
 final class ChunkVerificationError extends StorageError {
   /// [key] is the object; [chunkIndex] the chunk that failed its MAC.
   const ChunkVerificationError(String key, this.chunkIndex)

@@ -1,17 +1,9 @@
-/// Resolves encryption keys for file operations.
+/// Gives the encryption keys of objects that an earlier release of your app
+/// encrypted: the key resolver of a `LegacyEncryption`.
 ///
-/// The app provides the implementation backed by its own data store.
-/// The resolver maps a storage key to an encryption key.
-///
-/// ## How it works
-///
-/// The `EncryptedBackend` calls [resolveKey] with the full
-/// storage key string (e.g. "user/u1/photos/sunset"). The resolver
-/// decides how to interpret the key — it might parse it to read an
-/// entity ID, or use a fixed key for all files, or anything else.
-///
-/// This is maximally flexible: the resolver is not coupled to any
-/// particular key format or database schema.
+/// cellar asks it when it reads such an object, with the whole storage key (for
+/// example "user/u1/photos/sunset"). An object that cellar encrypts now has its
+/// key from `WrappingKeys`.
 ///
 /// ## Example implementation
 ///
@@ -53,11 +45,6 @@ abstract interface class EncryptionKeyResolver {
   ///
   /// [storageKey] is the full key string as it reaches the backend
   /// (e.g. `"user/u1/photos/sunset"`).
-  ///
-  /// For two storage keys that share one encryption key, return the same object,
-  /// or two objects that are equal by `==`. A move between them is then a rename.
-  /// Two lists with the same bytes are not equal by `==`, so with those a move
-  /// decrypts the object and encrypts it again.
   ///
   /// Returns the encryption key, or null if encryption is not available
   /// for this key. The return type is `Object?` on purpose — cellar

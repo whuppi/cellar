@@ -758,11 +758,11 @@ final class Cellar {
   /// of the body, and after three attempts it throws
   /// [PreconditionFailedError] naming the key.
   ///
-  /// An encrypted object stays encrypted. The destination encrypts it under its
-  /// own key, or the call fails before a byte is stored and the source is
-  /// untouched. cellar never decrypts it on the way without being asked:
-  /// [CapabilityMissingError] when the destination has no encryption,
-  /// `EncryptionKeyMissingError` when its resolver has no key.
+  /// An encrypted object stays encrypted, or the call fails before a byte is
+  /// stored and the source is untouched: [CapabilityMissingError] when the
+  /// destination has no encryption, `EncryptionKeyMissingError` when the
+  /// application gives no wrapping key for one of the two places. Another bucket
+  /// encrypts the object again.
   ///
   /// With [ifAbsent] the copy lands only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,

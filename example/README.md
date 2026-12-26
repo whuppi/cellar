@@ -2,7 +2,7 @@
 
 A console tour of ten parts of cellar: storing and listing objects,
 streaming and range reads, buckets with lifecycle rules, key-prefix
-scoping, the changes stream, bring-your-own encryption, materialized
+scoping, the changes stream, encryption, materialized
 paths, volumes, a hand-built backend stack and typed errors.
 Everything runs on the VM against a throwaway directory that the tour
 deletes at the end, so it needs no setup and leaves nothing behind.
@@ -41,7 +41,7 @@ Ten sections, one per part of the tour:
 | **buckets** | `BucketConfig`, `Lifecycle`, `clearBucket` | A size-capped cache bucket evicts, a cleared bucket empties, the main bucket stays |
 | **scope** | `keyPrefix` | Keys come back scope-relative while the object rests under `user/ada/` |
 | **watch** | `Cellar.changes` | `KeyChanged` for a write, `PrefixChanged` for a prefix delete |
-| **encrypt** | `CellarEncryption`, `ObjectEncryptor`, `EncryptionKeyResolver` | A toy cipher behind both seams: reads decrypt, bytes at rest are ciphertext, `encrypt: false` stays plain |
+| **encrypt** | `CellarEncryption`, `aes256Gcm`, `readRange`, `writeStream` | Four bytes read out of an encrypted megabyte, a download that plays before it has ended, and another key that opens nothing |
 | **materialize** | `materialize`, `MaterializedObject.dispose` | A real file path for code that cannot take Dart bytes |
 | **volume** | `Cellar.volumes`, `VolumeDirectory` | A space an engine rewrites in place; cellar makes, lists, sizes and deletes it, and no object listing sees it |
 | **backend** | `Cellar.withBackends`, `PartStoreBackend` | A hand-built stack under a key prefix |
@@ -53,11 +53,12 @@ The whole tour lives in `main.dart` because pub.dev renders that file as
 the package's Example tab; splitting it would hide everything else from
 that page.
 
-## The cipher is a toy
+## The cipher and the key
 
-The encryption section uses an XOR cipher with a checksum per chunk, only
-to show the two seams. It is not secure. Real code implements
-`ObjectEncryptor` over libsodium, Web Crypto or another vetted library.
+The encryption section uses `aes256Gcm` of `package:cellar_ciphers`. The first
+run downloads its native library. The key is random and is forgotten when the
+tour ends. A real app makes its key one time and keeps it where the system
+keeps secrets.
 
 ## Native only on purpose
 
