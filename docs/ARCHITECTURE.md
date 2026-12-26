@@ -277,9 +277,9 @@ Each names the test, or says that none exists.
    of the one wrapped data key its record holds, so a chunk of another version
    does not open. When one does not, the record is read again: a read that has
    handed out no byte starts over on the new version, four times at most, and
-   any other ends with `ReadError`. Held by
-   `test/batteries/key_queue_battery.dart` (the per-key queue) and
-   `test/batteries/same_key_battery.dart`, run over every
+   any other ends with `ReadError`, or with `ObjectNotFoundError` when the
+   object is gone. Held by `test/batteries/key_queue_battery.dart` (the per-key
+   queue) and `test/batteries/same_key_battery.dart`, run over every
    stack, and, for the instances of one machine,
    `test/platform/native/file_system_two_instances_battery.dart`,
    `file_system_lock_battery.dart` and `stress/file_system_soak_battery.dart`.
@@ -2735,7 +2735,7 @@ sealed = grantCipher.seal(grantKey, nonce: all zero, D, associated data: aad)
 
 **The id is a security decision.** The id in a grant is written by whoever wrote the record, and it selects the key that opens the grant. `withId(id, place)` therefore answers a key only if that key is allowed to seal objects at that place, and null otherwise. A key source that answers by id alone lets every holder of one of its keys write objects that read as valid at every place it serves. An id is untrusted text, and an application never uses it as a path.
 
-**Hints.** A name that begins `cellar.enc.hint.` is carried with the body by a move, a carried copy and a metadata change, up to the bound of section 2: a prefix of the hints in order of name by code unit, which the first that does not fit ends; it is never believed and never a reason to refuse. A hint name does not make an object sealed. A new write starts with none. 2.0.0 writes none.
+**Hints.** A name that begins `cellar.enc.hint.` is carried with the body by a move, a carried copy (a copy onto the object's own key too) and a metadata change, up to the bound of section 2: a prefix of the hints in order of name by code unit, which the first that does not fit ends; it is never believed and never a reason to refuse. A hint name does not make an object sealed. A new write starts with none. 2.0.0 writes none.
 
 #### 9. What vouches for what
 
@@ -2780,9 +2780,9 @@ The checks run in this order. Inside a row the parts are judged in the order wri
 | 11 | Chunk `i` does not open | below; else `ChunkVerificationError(key, i)` |
 | 12 | The last 16 bytes do not open as the end mark at counter `n` | below; else `CorruptedObjectError` |
 
-Checks 0 to 7 need no key. No number from storage sizes a buffer before check 4 bounds it to 16 MiB. In a mode other than `required`, a record with no seal entry that passed check 0 is an unencrypted object, whatever hints it has.
+Checks 0 to 7 need no key. No length that the store claims sizes a buffer: check 4 bounds a chunk to 16 MiB, and a range read asks for a few chunks at a time and grows its answer as they open. In a mode other than `required`, a record with no seal entry that passed check 0 is an unencrypted object, whatever hints it has.
 
-**When 11 or 12 fails**, the record is read again. If its seal entry or `L` changed and no plaintext byte of this read has been handed out, the read starts over, four times at most. If a byte has been handed out, the read never starts over: it ends with `ReadError` (the object changed while it was read) when the entry or `L` changed, else with the row's error.
+**When 11 or 12 fails**, the record is read again. If the object is gone, the read ends with `ObjectNotFoundError`, also when a byte has been handed out. If its seal entry or `L` changed and no plaintext byte of this read has been handed out, the read starts over, four times at most. If a byte has been handed out, the read never starts over: it ends with `ReadError` (the object changed while it was read) when the entry or `L` changed, else with the row's error.
 
 **A cipher's failure.** `SealAuthenticationError` from `open` is the only thing that means "does not open". Any other exception from a cipher reaches the caller as it is: never as success, never as a damaged object.
 
@@ -2840,15 +2840,17 @@ So the body of an object written in one run is STREAM's output for that segmente
 
 **Visible** to anyone who can read the store: bucket names and key names; the exact size of every object; content types and the caller's metadata; how many objects there are and when each changed; which wrapping key id sealed which object; the cipher and the chunk size; that two objects are copies; that a move, a key change or a resumed write happened. In a bucket with `maxAge`, `enforceOnWrite` or `EvictionOrder.unreadFirst` that is not cleared at each open, the bucket's state record shows about how many bytes and objects the bucket holds, and when cellar last worked on it. In an `unreadFirst` bucket it also holds marks of which objects were probably read lately; an `oldestFirst` bucket keeps no such marks.
 
-**Possible** for anyone who can change the store: delete an object; put back an older copy with its record; change a content type or metadata; make reads fail; make `head` and the listings show a wrong size, which a read that reaches the end of the object finds; in a bucket whose mode is not `required`, replace an object with an unencrypted one; and, while the cellar is given an `encryptorFormat`, put an encryptor-format object at any key, where the read returns whatever the application's encryptor accepts. The promise of a `required` bucket holds for a cellar that was given no `encryptorFormat`.
+**Possible** for anyone who can change the store: delete an object; put back an older copy with its record; change a content type or metadata; make reads fail; make `head` and the listings show a wrong size, which a read that reaches the end of the object finds; exchange an object with the one that has the same bucket name and storage key in another store opened with the same wrapping key; in a bucket whose mode is not `required`, replace an object with an unencrypted one; and, while the cellar is given an `encryptorFormat`, put an encryptor-format object at any key, where the read returns whatever the application's encryptor accepts. The promise of a `required` bucket holds for a cellar that was given no `encryptorFormat`.
 
 **A body carries no mark of its own.** Without its record it cannot be recognised as sealed, and nobody can open it. In a bucket whose mode is not `required`, a sealed object whose seal entry was lost reads, without an error, as an unencrypted object whose content is the encrypted bytes. Copy and back up the record together with the body.
 
-cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember: `ObjectInfo.seal.id`, trusted only for an object that was then read. It names content against a person without the wrapping key. Every write gives an object a new seal id, and a copy, a move and a change of the wrapping key keep it. `head` only repeats what the record says.
+cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember: `ObjectInfo.seal.id`, trusted only for an object that was then read. The id comes from a `head` and the bytes from a read, and those are two looks at the store. So the comparison finds an older copy only while nobody changes the store between the two: a person who does can show the old object to the read and the current one to the `head`. The id names content against a person without the wrapping key. Every write gives an object a new seal id, and a copy, a move and a change of the wrapping key keep it. `head` only repeats what the record says.
 
 **A store opened without encryption.** After a cellar with encryption has used a bucket, a mark in the store says so, and a cellar without encryption throws `EncryptionKeyMissingError` for the encrypted objects of that bucket. A bucket whose mode is `none`, in a cellar that has encryption, does so with or without the mark. In a store that never had the mark, for example one into which somebody copied the files of an encrypted object, a cellar without encryption reads the encrypted bytes.
 
-**Possible** for anyone who holds a wrapping key: read and write every object at every place that key is answered for, with no proof of who wrote, and write other content with the same seal id. A wrapping key is bytes in the application's memory for as long as the application answers it; a keystore can protect it at rest. A re-wrap does not shut out a person who copied an old grant and holds the old wrapping key; only sealing the object again does. The same bucket name and key in two stores opened with one wrapping key are interchangeable.
+**Possible** for anyone who holds a wrapping key: read and write every object at every place that key is answered for, with no proof of who wrote, and write other content with the same seal id. A wrapping key is bytes in the application's memory for as long as the application answers it; a keystore can protect it at rest. The chunk keys of the objects read last, at most 32 for each bucket, stay in memory too. When the application answers null for a wrapping key, every kept chunk key that came through it goes, so after a lock they stay until the next read that asks for that wrapping key. A re-wrap does not shut out a person who copied an old grant and holds the old wrapping key; only sealing the object again does.
+
+**Never encrypted.** A volume is stored as its engine writes it, also in a bucket whose mode is `required`. A decrypted file from `materialize` stays until its `dispose()` or, after a crash, until the bucket is next opened with its encryption.
 
 **A rule for a later grant layout:** a wrap that does not prove its maker held a secret must be refused in a `required` bucket.
 

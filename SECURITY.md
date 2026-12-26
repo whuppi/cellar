@@ -10,6 +10,8 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 - **The encryption layer misbehaving** — cellar makes the format of an encrypted object, over the cipher (`SealCipher`) and the wrapping keys that the caller gives it. An `ObjectEncryptor` of the caller only reads the objects that it encrypted itself. If cellar ever writes plaintext where the configuration said encrypt, returns ciphertext as if it were plaintext instead of throwing `EncryptionKeyMissingError`, or skips the check of a chunk on a read path, that's a security report.
 
+- **An encrypted object that does not hold against a person with the stored files** — the encryption layer is built against a person who can read and change the files or the browser database of a store and has no wrapping key. If such a person can read the bytes of an encrypted object, or can make a read return bytes that were not written under that key, that's a security report. The limits by design are not: see [What a sealed store does not protect](docs/ARCHITECTURE.md#15-what-a-sealed-store-does-not-protect).
+
 - **Tenant scoping leaks** — `keyPrefix` is a tenant boundary. Any operation that lets one scoped cellar read, list, or overwrite another scope's objects (other than the documented `clearBucket` cross-tenant clear) is a security issue.
 
 - **Key-grammar bypass** — the key validator exists to make path traversal impossible. A key or prefix that reaches the filesystem with `..`, absolute segments, or Windows-reserved names got past a security control.
@@ -20,7 +22,7 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 - **The strength of your crypto** — the cipher, the wrapping keys and the place where they are kept are the caller's. A weak `SealCipher` or `ObjectEncryptor` implementation is not a cellar vulnerability.
 
-- **OS-level access to the storage directories** — cellar stores app-private data where the caller points it. An attacker with filesystem access to those directories is outside the model; at-rest protection is what encryption is for.
+- **Availability and unencrypted data, against a person with the stored files** — whoever can change the files of a store can delete objects and make reads fail, and can read and change everything that is not encrypted. cellar stores app-private data where the caller points it, and the system guards that place.
 
 - **Network attacks** — cellar makes no network requests; a remote backend you implement owns its own transport security.
 
@@ -30,7 +32,7 @@ Keys, content types, your own metadata, sizes and dates are stored in the clear.
 
 An encrypted object is bound to the name of its bucket and to its storage key. Put under another storage key or into another bucket, it does not decrypt, and the read throws `EncryptionKeyRejectedError`. The binding does not name the store: two stores that are opened with one wrapping key can exchange the objects of one bucket name and one storage key. It also does not cover an object that the caller's `ObjectEncryptor` reads. While a cellar has an `encryptorFormat`, such an object can be put under any storage key, and the read returns what that encryptor accepts.
 
-The README has the whole list: [What encryption does not protect](README.md#what-encryption-does-not-protect).
+The seal format has the whole list: [What a sealed store does not protect](docs/ARCHITECTURE.md#15-what-a-sealed-store-does-not-protect).
 
 ## Operational notes (known, accepted)
 
