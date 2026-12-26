@@ -4,12 +4,14 @@ library;
 
 import 'dart:io';
 
+import 'package:cellar/src/testing/cipher_suite/seal_vectors.dart';
 import 'package:test/test.dart';
 
 import '../vectors/seal_1.dart';
 
-/// The batteries read the vectors of the seal format from Dart strings, since a
-/// browser and a phone cannot open a file. The strings are the committed files.
+/// The testing library and the batteries read the vectors of the seal format from
+/// Dart strings, since a browser and a phone cannot open a file. The JSON files
+/// are for a program in another language. Both are written by one tool.
 void main() {
   for (final (name, text) in [
     ('seal_1.json', sealVectorsJson),

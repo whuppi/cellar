@@ -187,3 +187,7 @@ CipherSuiteConformance	a key that is not 32 bytes and a nonce of another length 
 CipherSuiteConformance	two streams of chunks under two keys, in turn and all at once, are what each is alone
 CipherSuiteConformance	dispose of a key takes a second call, and another key of the same bytes goes on working
 CipherSuiteConformance	a suite that cellar numbers gives the published answers
+CipherSuiteConformance	a suite that cellar numbers seals the bodies of the test vectors to the published bytes, and opens them
+CipherSuiteConformance	a suite that cellar numbers seals an end mark after more than 2^32 chunks to the published bytes, and opens it
+CipherSuiteConformance	a suite that cellar numbers seals the data keys of the test vectors to the published bytes, and opens them
+CipherSuiteConformance	the suite passes the test that cellar runs when it opens

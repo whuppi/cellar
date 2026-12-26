@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/sealed/seal_known_answers.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/suite_self_test.dart';
 import 'package:cellar/src/encryption/cipher_suite.dart';
 import 'package:cellar/src/testing/cipher_suite/cipher_suite_known_answers.dart';
+import 'package:cellar/src/testing/cipher_suite/seal_vectors_law.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
@@ -15,6 +17,21 @@ import 'package:crypto/crypto.dart';
 /// Run it before the suite seals an object that matters: a suite that breaks a
 /// promise here writes objects that cannot be read, or reads objects that were
 /// changed. The checks need no backend and store nothing.
+///
+/// A suite numbered 1, 2 or 3 is also held to published bytes: the answers of
+/// its cipher's own document, and cellar's test vectors, which are whole sealed
+/// bodies, the end mark of a very long one and sealed data keys. So a package
+/// that brings such a suite needs one call to test it, here with the names of
+/// `package:test`:
+///
+/// ```dart
+/// for (final check in CipherSuiteConformance(create: () => mySuite).checks) {
+///   test(check.name, check.run);
+/// }
+/// ```
+///
+/// For a suite of an application's own the checks of published bytes end as
+/// not applicable.
 ///
 /// The checks cannot see where a suite puts its tag: for suites 1 to 3 the
 /// known answers hold the order "ciphertext, then tag", and for an
@@ -597,4 +614,11 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
       reason: "the SHA-256 of a chunk of 4,096 bytes in cellar's seal format",
     );
   });
+
+  sealVectorsLaw(s, () => suite);
+
+  s.check(
+    'the suite passes the test that cellar runs when it opens',
+    () => selfTestSuite(suite),
+  );
 }

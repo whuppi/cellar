@@ -24,8 +24,9 @@
 ///   around a chunk come back, one changed bit of the ciphertext, the tag, the
 ///   nonce, the associated data or the key is refused, the key is copied, no
 ///   call leaves a trace in another, and a suite that cellar numbers gives the
-///   published answers of its cipher. It needs no backend. It cannot tell
-///   whether a cipher of your own is secure.
+///   published answers of its cipher and the published bytes of cellar's seal
+///   format. It needs no backend. It cannot tell whether a cipher of your own
+///   is secure.
 ///
 /// A suite asserts nothing. It builds a fresh backend for each check, runs the
 /// check, and leaves the verdict to the caller, in one of two ways. A report,
