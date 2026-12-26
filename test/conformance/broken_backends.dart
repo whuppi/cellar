@@ -131,6 +131,13 @@ enum Fault {
   /// A handle to a missing key is handed out instead of an error.
   missingKeyHandle,
 
+  /// A streamed write binds its transformer to the stream's own type, so a
+  /// stream of a narrower type fails.
+  narrowStreamRefused,
+
+  /// [narrowStreamRefused], in the maker of handles.
+  narrowHandleRefused,
+
   /// A delete never completes: the backend never answers it.
   hangsForever,
 
@@ -528,9 +535,11 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
       encryption: real.encryption,
       otherWriters: null,
       verifier: null,
-      materializer: fault == Fault.missingKeyHandle
-          ? _FaultMaterializer()
-          : null,
+      materializer: switch (fault) {
+        Fault.missingKeyHandle => _FaultMaterializer(),
+        Fault.narrowHandleRefused => _NarrowMaterializer(_memory),
+        _ => null,
+      },
       persistence: null,
       leftovers: null,
       ageStamps: null,
@@ -791,7 +800,10 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     _latestStarted = seq;
     _fillsOpen++;
     try {
-      await for (final chunk in byteStream) {
+      final source = fault == Fault.narrowStreamRefused
+          ? _transformed(byteStream)
+          : byteStream;
+      await for (final chunk in source) {
         got.add(chunk);
       }
     } on Object catch (error, stack) {
@@ -1757,6 +1769,45 @@ final class _FaultVolumes implements VolumeHost {
   @override
   Future<void> moveTo(String key, VolumeHost dest, String destKey) =>
       throw UnsupportedError('the volume check makes no move');
+}
+
+/// [source] through a transformer of its parameter's type, which Dart checks
+/// against the type the stream has: a `Stream<Uint8List>` is a [TypeError].
+Stream<List<int>> _transformed(Stream<List<int>> source) =>
+    source.transform(StreamTransformer<List<int>, List<int>>.fromHandlers());
+
+/// The handle maker a [BrokenBackend] offers under `narrowHandleRefused`: whole
+/// but for the type of the stream it takes.
+final class _NarrowMaterializer implements ObjectMaterializer {
+  _NarrowMaterializer(this._memory);
+
+  final InMemoryBackend _memory;
+
+  MaterializedObject _handle(String key) => MaterializedUri(
+    uri: Uri.parse('blob:$key'),
+    key: key,
+    isSnapshot: true,
+    dispose: () async {},
+  );
+
+  @override
+  Future<MaterializedObject> materialize(
+    String key, {
+    bool decrypt = true,
+    bool privateCopy = false,
+  }) async {
+    if (!await _memory.exists(key)) throw ObjectNotFoundError(key);
+    return _handle(key);
+  }
+
+  @override
+  Future<MaterializedObject> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) async {
+    await _transformed(stream).drain<void>();
+    return _handle(key);
+  }
 }
 
 /// The handle maker a [BrokenBackend] offers under `missingKeyHandle`: it

@@ -159,6 +159,31 @@ void runIndexedDbPlaintextHandlesBattery() {
         await privateCopy.dispose();
       });
 
+      test('a handle made of a stream of a narrower type serves its '
+          'bytes', () async {
+        final backend = _Layer(_name('narrower'));
+        addTearDown(backend.inner.dispose);
+        addTearDown(backend.plain.dispose);
+        final data = Uint8List.fromList([
+          for (var i = 0; i < 300 * 1024; i++) i % 251,
+        ]);
+        // As a decrypted copy is streamed, and as a caller's own stream.
+        Stream<Uint8List> narrower() async* {
+          for (var at = 0; at < data.length; at += 100 * 1024) {
+            yield Uint8List.sublistView(data, at, at + 100 * 1024);
+          }
+        }
+
+        for (final maker in [
+          backend.plain.capabilities.materializer!,
+          backend.layer.capabilities.materializer!,
+        ]) {
+          final handle = await maker.materializeStream(narrower(), key: 'made');
+          expect(await _bytesAt(handle), data);
+          await handle.dispose();
+        }
+      });
+
       test(
         'a handle folder whose owner holds no lock goes at the next sweep',
         () async {

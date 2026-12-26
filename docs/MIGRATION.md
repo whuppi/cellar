@@ -492,6 +492,8 @@ await cellar.write('albums/summer/1', photoBytes);
 
 A custom `StorageBackend` throws `KeyConflictError` in `write`, `writeStream` and `copy` when the key's ancestor is an object or the key is the folder of an object, and `StorageBackendConformance` from `package:cellar/testing.dart` checks that.
 
+A custom `StorageBackend` takes a `Stream<Uint8List>` in `writeStream`, and in `materializeStream` if it has one. In Dart `byteStream.transform(transformer)` throws a `TypeError` for such a stream → read the stream with `await for`, or write `transformer.bind(byteStream)`. The conformance suite checks this too.
+
 ### Volumes
 
 Volumes are new in 2.0.0, so nothing migrates. Three things a consumer meets:

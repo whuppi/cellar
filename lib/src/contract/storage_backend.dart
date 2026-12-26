@@ -126,6 +126,10 @@ abstract interface class StorageBackend {
   /// `capabilities.conditions` is false throws `CapabilityMissingError`
   /// for a write that carries one. Both together is an [ArgumentError].
   ///
+  /// [byteStream] may be of a narrower type, as a `Stream<Uint8List>` is. Dart
+  /// checks `byteStream.transform` against the type the stream has, so read it
+  /// with `await for`, or bind the transformer: `transformer.bind(byteStream)`.
+  ///
   /// An object that cannot be read is an object like any other here: a write
   /// with no condition replaces it, `ifAbsent` finds it there, and `ifMatch`
   /// fails, since its etag cannot be compared. The same holds for [delete], and

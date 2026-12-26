@@ -444,6 +444,12 @@ final Map<Fault, Set<String>> _table = {
     'materialize a missing key throws ObjectNotFoundError',
     'materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key',
   },
+  Fault.narrowStreamRefused: {
+    'round-trip writeStream takes a stream of a narrower type, a Stream<Uint8List>',
+  },
+  Fault.narrowHandleRefused: {
+    'materialize materializeStream takes a stream of a narrower type, a Stream<Uint8List>',
+  },
   Fault.disposeTwice: {'dispose is idempotent'},
   Fault.disposeReadsLive: {
     'dispose every operation throws StateError afterwards',
