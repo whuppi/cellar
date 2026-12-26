@@ -18,8 +18,8 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/fake_encryptor.dart';
 import '../../harness/heard_by_zone.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -387,12 +387,7 @@ void runIndexedDbBlobBattery() {
       const databaseName = 'cellar_blob_encrypted';
       final inner = IndexedDbBackend(databaseName: databaseName);
       addTearDown(inner.dispose);
-      final backend = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('test-key'),
-        encryptByDefault: true,
-      );
+      final backend = encryptedOver(inner);
       final data = Uint8List.fromList(
         List<int>.generate(1000, (i) => i & 0xFF),
       );

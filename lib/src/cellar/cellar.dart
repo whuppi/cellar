@@ -615,7 +615,7 @@ final class Cellar {
   /// Where the bucket's backend has `capabilities.conditions` it is also safe
   /// against another writer of the same key: two patches at once both land,
   /// and a change that lands between the read and the write makes the patch
-  /// start over. After 16 attempts it throws a `WriteError`. With [ifMatch]
+  /// start over. After 16 attempts it throws a `WriteBusyError`. With [ifMatch]
   /// it is one attempt on that etag: a missing object or another etag
   /// throws `PreconditionFailedError`. On a backend without conditions it is
   /// a read and a write, and a change made between them is lost.
@@ -758,11 +758,20 @@ final class Cellar {
   /// of the body, and after three attempts it throws
   /// [PreconditionFailedError] naming the key.
   ///
-  /// An encrypted object stays encrypted. The destination encrypts it under its
-  /// own key, or the call fails before a byte is stored and the source is
-  /// untouched. cellar never decrypts it on the way without being asked:
-  /// [CapabilityMissingError] when the destination has no encryption,
-  /// `EncryptionKeyMissingError` when its resolver has no key.
+  /// An encrypted object stays encrypted, or the call fails before a byte is
+  /// stored and the source is untouched: [CapabilityMissingError] when the
+  /// destination has no encryption, `EncryptionKeyMissingError` when the
+  /// application gives no wrapping key for one of the two places. Another bucket
+  /// encrypts the object again.
+  ///
+  /// Onto its own key, the copy of an encrypted object seals it again under the
+  /// current wrapping key, and one that 1.0.0 encrypted moves to the format of
+  /// this version. A write that lands meanwhile is never put back: the copy
+  /// starts over from it, and after three attempts it throws [WriteBusyError]. A
+  /// backend with no conditions cannot promise that. An object already in this
+  /// version's format keeps its bytes and its times: on cellar's own backends
+  /// only its record changes, however large the object is, and that change is as
+  /// durable as a write in the bucket.
   ///
   /// With [ifAbsent] the copy lands only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,

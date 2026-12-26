@@ -19,11 +19,11 @@ import 'package:cellar/src/contract/store_access.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/fake_encryptor.dart';
 import '../../harness/heard_by_zone.dart';
 import '../../harness/real_time.dart';
 import '../../harness/sha256.dart';
 import '../../harness/step_log.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_fixture_loader.dart';
 import 'indexed_db_helpers.dart' show blobOfPart;
@@ -1787,10 +1787,7 @@ void _registerCellarTests() {
     addTearDown(tab.terminate);
     final cellar = Cellar(
       name: name,
-      encryption: CellarEncryption(
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      ),
+      encryption: testEncryption(),
       heldStoreWait: const Duration(seconds: 2),
     );
     addTearDown(cellar.dispose);

@@ -30,7 +30,7 @@ import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -1291,13 +1291,8 @@ void runIndexedDbStorageBattery() {
   group('a move', () {
     for (final encrypted in [false, true]) {
       final label = encrypted ? 'over EncryptedBackend' : 'on IndexedDbBackend';
-      StorageBackend wrap(IndexedDbBackend idb) => encrypted
-          ? EncryptedBackend(
-              inner: idb,
-              encryptor: FakeEncryptor(),
-              keyResolver: const FixedKeyResolver('move-time-key'),
-            )
-          : idb;
+      StorageBackend wrap(IndexedDbBackend idb) =>
+          encrypted ? encryptedOver(idb) : idb;
 
       test(
         '$label keeps the written time, metadata and content type',

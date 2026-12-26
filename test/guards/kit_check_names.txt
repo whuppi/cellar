@@ -2,6 +2,7 @@ StorageBackendConformance	round-trip write then read returns the same bytes
 StorageBackendConformance	round-trip empty object round-trips
 StorageBackendConformance	round-trip multi-chunk object round-trips (200 KiB)
 StorageBackendConformance	round-trip writeStream then readStream returns the same bytes
+StorageBackendConformance	round-trip writeStream takes a stream of a narrower type, a Stream<Uint8List>
 StorageBackendConformance	round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had
 StorageBackendConformance	round-trip overwrite replaces the prior content
 StorageBackendConformance	concurrent and cancelled operations parallel writes to distinct keys all land intact
@@ -53,6 +54,8 @@ StorageBackendConformance	move through a scope a missing source throws ObjectNot
 StorageBackendConformance	move through a scope a missing key onto itself throws ObjectNotFoundError
 StorageBackendConformance	the mover capability moves the bytes, the content type and the metadata
 StorageBackendConformance	the mover capability keeps the time the object was written
+StorageBackendConformance	the mover capability onto its own key leaves the object as it is
+StorageBackendConformance	the mover capability a missing key onto itself throws ObjectNotFoundError naming it, and stores nothing
 StorageBackendConformance	the mover capability leaves no object at the source
 StorageBackendConformance	the mover capability replaces a destination, and its content type and metadata with it
 StorageBackendConformance	the mover capability gives a destination with metadata the none of a source with none
@@ -68,6 +71,7 @@ StorageBackendConformance	readRange an over-length read clamps to the available 
 StorageBackendConformance	readRange a start at or past the end answers no bytes
 StorageBackendConformance	materialize a missing key throws ObjectNotFoundError
 StorageBackendConformance	materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key
+StorageBackendConformance	materialize materializeStream takes a stream of a narrower type, a Stream<Uint8List>
 StorageBackendConformance	a key is never both an object and a folder of objects write refuses a key below an object, naming both
 StorageBackendConformance	a key is never both an object and a folder of objects write refuses the key of a folder of objects, naming both
 StorageBackendConformance	a key is never both an object and a folder of objects write names an object far below the key
@@ -166,25 +170,20 @@ SameKeyConformance	deletes while a write is filling a prefix delete that complet
 IdentityConformance	no etag repeats for two states of a key over a generated run of writes, metadata changes, moves and deletes
 IdentityConformance	a move gives the destination an etag no state of its key had
 IdentityConformance	an etag is compared for equality: its own copy meets its condition, and the text with one character changed does not
-ObjectEncryptorConformance	headerSize and chunkMacSize are above 0
-ObjectEncryptorConformance	encryptBytes frames an empty plaintext as a header and one final chunk that holds only its MAC
-ObjectEncryptorConformance	encryptBytes makes a ciphertext whose length tells the plaintext size, and gives the plaintext back
-ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when it was cut to its header
-ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when it was cut at a chunk edge
-ObjectEncryptorConformance	encryptBytes makes another header and another ciphertext each time, of the same bytes
-ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when a chunk was changed, moved or taken out
-ObjectEncryptorConformance	encryptBytes makes a ciphertext whose chunks are refused in another ciphertext of the same encryption key
-ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused with another encryption key
-ObjectEncryptorConformance	encryptBytes makes a ciphertext of which decryptStream gives no byte from the first refused chunk on
-ObjectEncryptorConformance	encryptBytes makes a ciphertext that is refused when a byte of its header was changed
-ObjectEncryptorConformance	encryptStream frames an empty plaintext as a header and one final chunk that holds only its MAC
-ObjectEncryptorConformance	encryptStream makes a ciphertext whose length tells the plaintext size, and gives the plaintext back
-ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when it was cut to its header
-ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when it was cut at a chunk edge
-ObjectEncryptorConformance	encryptStream makes another header and another ciphertext each time, of the same bytes
-ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when a chunk was changed, moved or taken out
-ObjectEncryptorConformance	encryptStream makes a ciphertext whose chunks are refused in another ciphertext of the same encryption key
-ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused with another encryption key
-ObjectEncryptorConformance	encryptStream makes a ciphertext of which decryptStream gives no byte from the first refused chunk on
-ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when a byte of its header was changed
-ObjectEncryptorConformance	bytes that are no header are not taken for one
+CipherSuiteConformance	id and nonceLength are ones that cellar takes
+CipherSuiteConformance	seal answers exactly 16 bytes more than the plaintext, and open gives the plaintext back
+CipherSuiteConformance	an empty plaintext with no associated data is a tag, which another nonce or a changed bit refuses
+CipherSuiteConformance	the same call gives the same bytes
+CipherSuiteConformance	open refuses a ciphertext with a bit of any byte changed
+CipherSuiteConformance	open refuses a tag with a bit of any byte changed
+CipherSuiteConformance	open refuses a nonce with a bit of any byte changed
+CipherSuiteConformance	open refuses associated data that was changed, cut, made longer or left out
+CipherSuiteConformance	open refuses a key with a bit of any byte changed
+CipherSuiteConformance	open refuses a ciphertext that was cut or made longer
+CipherSuiteConformance	importKey copies the bytes it is given
+CipherSuiteConformance	seal and open neither change nor keep a list they are given, and answer a list that shares no memory with an input or with another answer
+CipherSuiteConformance	an input that is a view into a larger buffer gives what a copy of it gives
+CipherSuiteConformance	a key that is not 32 bytes and a nonce of another length are an ArgumentError
+CipherSuiteConformance	two streams of chunks under two keys, in turn and all at once, are what each is alone
+CipherSuiteConformance	dispose of a key takes a second call, and another key of the same bytes goes on working
+CipherSuiteConformance	a suite that cellar numbers gives the published answers

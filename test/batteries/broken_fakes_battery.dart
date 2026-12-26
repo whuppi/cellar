@@ -20,7 +20,7 @@ void runBrokenFakesBattery() {
         'on it, naming it, and every check gets a fresh backend', () async {
       var made = 0;
       final report = await StorageBackendConformance(
-        create: () {
+        create: (_) {
           made++;
           return BrokenBackend(InMemoryBackend(), Fault.hangsForever);
         },
@@ -78,21 +78,23 @@ void runBrokenFakesBattery() {
 Set<String> _allChecks() {
   final names = <String>{};
   for (final check in StorageBackendConformance(
-    create: InMemoryBackend.new,
+    create: (_) => InMemoryBackend(),
   ).checks) {
     names.add(check.name);
   }
-  for (final check in IdentityConformance(create: InMemoryBackend.new).checks) {
+  for (final check in IdentityConformance(
+    create: (_) => InMemoryBackend(),
+  ).checks) {
     names.add(check.name);
   }
   for (final check in ConditionsConformance(
-    create: () =>
+    create: (_) =>
         ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
   ).checks) {
     names.add(check.name);
   }
   for (final check in SameKeyConformance(
-    create: () => SameKeyStack(
+    create: (_) => SameKeyStack(
       stack: InMemoryBackend(),
       checkResidue: null,
       dispose: null,
@@ -103,7 +105,7 @@ Set<String> _allChecks() {
     names.add(check.name);
   }
   for (final check in KeyLocksConformance(
-    create: () => KeyLocksStack(
+    create: (_) => KeyLocksStack(
       backend: InMemoryBackend(),
       openSecond: () async => InMemoryBackend(),
     ),
@@ -124,18 +126,18 @@ Future<Set<String>> _failuresOf(Fault fault) async {
 
   await collect(
     StorageBackendConformance(
-      create: () => BrokenBackend(InMemoryBackend(), fault),
+      create: (_) => BrokenBackend(InMemoryBackend(), fault),
       damageObject: (backend, key) =>
           (backend as BrokenBackend).damageObject(key),
     ).run(),
   );
   await collect(
-    IdentityConformance(create: () => BrokenBackend(InMemoryBackend(), fault))
+    IdentityConformance(create: (_) => BrokenBackend(InMemoryBackend(), fault))
         .run(),
   );
   await collect(
     ConditionsConformance(
-      create: () => ConditionsStack(
+      create: (_) => ConditionsStack(
         stack: BrokenBackend(InMemoryBackend(), fault),
         files: null,
         dispose: null,
@@ -144,7 +146,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   );
   await collect(
     ConditionsConformance(
-      create: () => ConditionsStack(
+      create: (_) => ConditionsStack(
         stack: BrokenBackend(InMemoryBackend(conditions: false), fault),
         files: null,
         dispose: null,
@@ -153,7 +155,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   );
   await collect(
     SameKeyConformance(
-      create: () => SameKeyStack(
+      create: (_) => SameKeyStack(
         stack: BrokenBackend(InMemoryBackend(), fault),
         checkResidue: null,
         dispose: null,
@@ -164,7 +166,7 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   );
   await collect(
     KeyLocksConformance(
-      create: () {
+      create: (_) {
         final memory = InMemoryBackend();
         return KeyLocksStack(
           backend: BrokenBackend(memory, fault),
@@ -420,6 +422,9 @@ final Map<Fault, Set<String>> _table = {
     'the mover capability leaves no object at the source',
     'move through a scope to another key leaves the destination and no source',
   },
+  Fault.moveOntoItselfRemoves: {
+    'the mover capability onto its own key leaves the object as it is',
+  },
   Fault.moveLosesTime: {
     'the mover capability keeps the time the object was written',
   },
@@ -431,6 +436,7 @@ final Map<Fault, Set<String>> _table = {
     'the mover capability gives a destination with metadata the none of a source with none',
   },
   Fault.moveMissingSilent: {
+    'the mover capability a missing key onto itself throws ObjectNotFoundError naming it, and stores nothing',
     'the mover capability a missing source throws ObjectNotFoundError naming it, and the destination stays as it was',
     'move through a scope a missing source throws ObjectNotFoundError',
   },
@@ -443,6 +449,12 @@ final Map<Fault, Set<String>> _table = {
   Fault.missingKeyHandle: {
     'materialize a missing key throws ObjectNotFoundError',
     'materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key',
+  },
+  Fault.narrowStreamRefused: {
+    'round-trip writeStream takes a stream of a narrower type, a Stream<Uint8List>',
+  },
+  Fault.narrowHandleRefused: {
+    'materialize materializeStream takes a stream of a narrower type, a Stream<Uint8List>',
   },
   Fault.disposeTwice: {'dispose is idempotent'},
   Fault.disposeReadsLive: {

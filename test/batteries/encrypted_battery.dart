@@ -330,9 +330,16 @@ final class _ReplacesOnFirstRange extends ForwardingBackend {
   }
 }
 
-/// A store whose streamed reads fail.
-final class _FailsReadStream extends ForwardingBackend {
-  _FailsReadStream(super.inner);
+/// A store whose ranged and streamed reads of a body fail.
+final class _FailsBodyReads extends ForwardingBackend {
+  _FailsBodyReads(super.inner);
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async => throw ReadError(key, cause: 'injected');
 
   @override
   Stream<List<int>> readStream(String key) =>
@@ -590,8 +597,8 @@ void runEncryptedBattery() {
       expect(info.metadata, isEmpty);
     });
 
-    test('replacing the metadata of an object of a store born at 1 keeps it '
-        'encrypted: it is sealed, and none of its old names stays', () async {
+    test('replacing the metadata of an object of a store born at 1 leaves its '
+        "body, and the names that say it is encrypted are cellar's", () async {
       final inner = InMemoryBackend();
       await bornAt(inner, 1);
       final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
@@ -605,7 +612,12 @@ void runEncryptedBattery() {
       final enc = layer(inner);
       await enc.replaceMetadata('a', metadata: {'x': '1'});
       final stored = await inner.head('a');
-      expect(stored!.metadata.keys, unorderedEquals(['x', metaSeal]));
+      expect(stored!.metadata, {
+        'x': '1',
+        metaEncrypted: 'true',
+        metaOriginalSize: '${plain.length}',
+      });
+      expect(await inner.read('a'), cipher);
       expect(await enc.read('a'), plain);
       expect((await enc.head('a'))!.encrypted, isTrue);
       expect((await enc.head('a'))!.metadata, {'x': '1'});
@@ -709,6 +721,7 @@ void runEncryptedBattery() {
         final enc = layer(counting);
         await enc.write('p', oldPlain, const WriteOptions(encrypt: false));
         await enc.write('e', secret);
+        await enc.write('long', Uint8List(3 * 4096));
 
         // A plain body is known to be the one its record describes by a head on
         // each side of it. A sealed one says it itself.
@@ -721,9 +734,12 @@ void runEncryptedBattery() {
           ('p', 'read', ['head', 'read', 'head']),
           ('p', 'readStream', ['head', 'readStream', 'head']),
           ('p', 'readRange', ['head', 'readRange', 'head']),
-          ('e', 'read', ['head', 'readStream']),
-          ('e', 'readStream', ['head', 'readStream']),
+          ('e', 'read', ['head', 'readRange']),
+          ('e', 'readStream', ['head', 'readRange']),
           ('e', 'readRange', ['head', 'readRange']),
+          ('long', 'read', ['head', 'readStream']),
+          ('long', 'readStream', ['head', 'readStream']),
+          ('long', 'readRange', ['head', 'readRange']),
         ]) {
           counting.reads.clear();
           await calls[call]!(key);
@@ -1627,8 +1643,8 @@ void runEncryptedBattery() {
       }
 
       test(
-        '$how, cut after its second chunk: no copy and no move of it lands, no '
-        'change of its metadata does, and it stays',
+        '$how, cut after its second chunk: no copy and no move of it lands, a '
+        'change of its metadata hides nothing, and it stays',
         () async {
           await write();
           await changed((cipher) => cipher.sublist(0, 32 + 136));
@@ -1636,13 +1652,22 @@ void runEncryptedBattery() {
           final mover = enc.capabilities.mover!;
           await expectLater(mover.move('k', 'moved'), damaged);
           await expectLater(enc.copy('k', 'moved'), damaged);
-          await expectLater(
-            enc.replaceMetadata('k', metadata: {'m': '1'}),
-            damaged,
-          );
           expect(await inner.exists('moved'), isFalse);
-          expect((await inner.head('k'))!.etag, before.etag);
+          final change = enc.replaceMetadata('k', metadata: {'m': '1'});
+          if (before.metadata.containsKey(metaEncryptionChunkSize)) {
+            // Its record names no size, so only a read of the body tells the
+            // cut. The change reads none, and leaves what the record says.
+            await change;
+            expect((await inner.head('k'))!.metadata, {
+              ...before.metadata,
+              'm': '1',
+            });
+          } else {
+            await expectLater(change, damaged);
+            expect((await inner.head('k'))!.etag, before.etag);
+          }
           await expectLater(enc.read('k'), damaged);
+          await expectLater(enc.copy('k', 'moved'), damaged);
         },
       );
 
@@ -2006,8 +2031,9 @@ void runEncryptedBattery() {
     for (final kind in ['an encrypted object', 'an object of 1.0.0']) {
       test('a streamed read of $kind over a store that fills one buffer again '
           'returns the bytes', () async {
+        // More than one chunk, so that the store's stream is what is read.
         final data = Uint8List.fromList([
-          for (var i = 0; i < 1000; i++) (i * 7 + i ~/ 256) & 0xFF,
+          for (var i = 0; i < 9000; i++) (i * 7 + i ~/ 256) & 0xFF,
         ]);
         final inner = InMemoryBackend();
         if (kind == 'an object of 1.0.0') await _plant(inner, 'k', data);
@@ -2126,15 +2152,16 @@ void runEncryptedBattery() {
           throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/a')),
         );
         faulty.heal();
-        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
         final failed = throwsA(
           isA<ReadError>().having((e) => e.key, 'key', 'dir/a'),
         );
-        // An encrypted object is read as a stream, a plain one whole.
-        await expectLater(
-          encryptedOver(_FailsReadStream(faulty)).read('dir/a'),
-          failed,
-        );
+        // An encrypted object of one chunk is read as a range, a longer one as
+        // a stream, and a plain one whole.
+        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
+        final failing = encryptedOver(_FailsBodyReads(faulty));
+        await expectLater(failing.read('dir/a'), failed);
+        await over.write('dir/a', seqBytes(9000));
+        await expectLater(failing.read('dir/a'), failed);
         await over.write(
           'dir/a',
           Uint8List.fromList([1, 2, 3]),
@@ -2968,6 +2995,12 @@ void runEncryptedBattery() {
         await small.writeStream('k', Stream<List<int>>.value(plain));
         counting.reads.clear();
         expect(await small.read('k'), plain);
+        expect(counting.reads, ['head', 'readRange']);
+        // More than one chunk is read as a stream.
+        final long = seqBytes(3 * 4096);
+        await small.writeStream('k', Stream<List<int>>.value(long));
+        counting.reads.clear();
+        expect(await small.read('k'), long);
         expect(counting.reads, ['head', 'readStream']);
       });
 

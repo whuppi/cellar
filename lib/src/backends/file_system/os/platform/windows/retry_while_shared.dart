@@ -1,5 +1,6 @@
 import 'dart:io' show FileSystemException;
 
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_calls.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
 import 'package:cellar/src/foundation/clock.dart';
 
@@ -11,7 +12,8 @@ import 'package:cellar/src/foundation/clock.dart';
 /// program has it without sharing, for example a virus scanner. The refusal
 /// says nothing about the file, so the open is tried again after a pause that
 /// grows from one millisecond to twenty. After [wait] the last refusal is
-/// rethrown. Every other error is thrown at once.
+/// rethrown. Every other error is thrown at once, and so is a
+/// [RenameNotFlushed], whose file has moved already.
 Future<T> retryWhileShared<T>(
   Future<T> Function() open, {
   required Set<int> codes,
@@ -24,7 +26,8 @@ Future<T> retryWhileShared<T>(
     try {
       return await open();
     } on FileSystemException catch (error, stack) {
-      if (!codes.contains(error.osError?.errorCode) ||
+      if (error is RenameNotFlushed ||
+          !codes.contains(error.osError?.errorCode) ||
           systemClock.monotonic() - started >= wait) {
         Error.throwWithStackTrace(error, stack);
       }

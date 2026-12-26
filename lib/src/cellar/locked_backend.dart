@@ -337,7 +337,7 @@ final class LockedBackend extends ForwardingBackend
         // it the object's content.
         if (attempt >= _replaceAttempts) {
           Error.throwWithStackTrace(
-            WriteError(key, cause: 'the object kept being replaced'),
+            WriteBusyError(key, cause: 'the object kept being replaced'),
             stack,
           );
         }

@@ -92,7 +92,7 @@ void registerFileSystemQuirksTests() {
       test('removes a leftover tombstone file when called', () async {
         // Drop a fake tombstone into the directory.
         final fake = File(
-          '${tempDir.path}/leftover${FileSystemBackend.tombstoneSuffix}deadbeef',
+          '${tempDir.path}/leftover${FileSystemBackend.tombstoneSuffix}0123456789abc',
         );
         await fake.writeAsBytes([0]);
         expect(await fake.exists(), isTrue);
@@ -109,7 +109,7 @@ void registerFileSystemQuirksTests() {
         // Write a real file and a fake tombstone in the same directory.
         await backend.write('real', Uint8List.fromList([1]));
         final fake = File(
-          '${tempDir.path}/real${FileSystemBackend.tombstoneSuffix}deadbeef',
+          '${tempDir.path}/real${FileSystemBackend.tombstoneSuffix}0123456789abc',
         );
         await fake.writeAsBytes([0]);
 

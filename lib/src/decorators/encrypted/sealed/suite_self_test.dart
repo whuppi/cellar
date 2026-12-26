@@ -31,6 +31,8 @@ Future<void> selfTestSuite(CipherSuite suite) async {
     await _testLists(suite);
     await _testBehaviour(suite);
     await _testKeyIsCopied(suite);
+    await _testCallsStandAlone(suite);
+    await _testKeysStandAlone(suite);
     await _testKnownAnswers(suite);
   } on _Failed catch (failed) {
     throw _failure(suite, failed.what);
@@ -223,6 +225,86 @@ Future<void> _testKeyIsCopied(CipherSuite suite) async {
     _expect(
       _same(await suite.seal(key, nonce, plaintext, Uint8List(0)), before),
       'its key changes with the list it was imported from',
+    );
+  });
+}
+
+/// The same bytes as [bytes], as a view into a larger buffer.
+Uint8List _viewOf(Uint8List bytes) {
+  final larger = Uint8List(bytes.length + 12)
+    ..fillRange(0, bytes.length + 12, 0xA5)
+    ..setAll(5, bytes);
+  return Uint8List.sublistView(larger, 5, 5 + bytes.length);
+}
+
+/// An answer stays as it is through the next call, a list is read anew by
+/// every call, and of a view into a buffer only its own bytes are read.
+Future<void> _testCallsStandAlone(CipherSuite suite) async {
+  final nonce = _bytes(suite.nonceLength, 65);
+  final plaintext = _bytes(33, 97);
+  final data = _bytes(5, 161);
+  await _withKey(suite, _bytes(sealKeyLength, 1), (key) async {
+    final sealed = await suite.seal(key, nonce, plaintext, data);
+    final kept = Uint8List.fromList(sealed);
+    final otherPlaintext = _bytes(33, 5);
+    final other = await suite.seal(key, nonce, otherPlaintext, data);
+    _expect(_same(sealed, kept), 'an answer shares memory with the next one');
+    final opened = await suite.open(key, nonce, kept, data);
+    await suite.open(key, nonce, other, data);
+    _expect(
+      _same(opened, plaintext),
+      'an answer shares memory with the next one',
+    );
+
+    _expect(
+      _same(
+            await suite.seal(
+              key,
+              _viewOf(nonce),
+              _viewOf(plaintext),
+              _viewOf(data),
+            ),
+            kept,
+          ) &&
+          _same(
+            await suite.open(key, _viewOf(nonce), _viewOf(kept), _viewOf(data)),
+            plaintext,
+          ),
+      'it reads past a view into a larger buffer',
+    );
+
+    final fresh = await suite.seal(
+      key,
+      _flipped(nonce, 0),
+      otherPlaintext,
+      _flipped(data, 0),
+    );
+    nonce[0] ^= 1;
+    plaintext.setAll(0, otherPlaintext);
+    data[0] ^= 1;
+    _expect(
+      _same(await suite.seal(key, nonce, plaintext, data), fresh),
+      'it keeps a list it was given before',
+    );
+  });
+}
+
+/// A key goes on working after another one of the same bytes is disposed.
+Future<void> _testKeysStandAlone(CipherSuite suite) async {
+  // Bytes no other step imports: a suite that shares its keys gives a disposed
+  // one again, and two of those agree with each other.
+  final keyBytes = _bytes(sealKeyLength, 129);
+  final nonce = _bytes(suite.nonceLength, 65);
+  final plaintext = _bytes(33, 97);
+  final empty = Uint8List(0);
+  await _withKey(suite, keyBytes, (key) async {
+    late final Uint8List sealed;
+    await _withKey(suite, keyBytes, (gone) async {
+      sealed = await suite.seal(gone, nonce, plaintext, empty);
+    });
+    _expect(
+      _same(await suite.seal(key, nonce, plaintext, empty), sealed),
+      'its key stops working when another key of the same bytes is disposed',
     );
   });
 }

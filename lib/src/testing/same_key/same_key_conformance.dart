@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/report.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
@@ -54,7 +55,11 @@ final class SameKeyConformance {
   });
 
   /// A fresh, empty stack for each check.
-  final FutureOr<SameKeyStack> Function() create;
+  ///
+  /// Its argument is the name of the bucket the stack is built for: give it to
+  /// an encryption layer, which binds every object to it. A stack with no
+  /// encryption may ignore it.
+  final FutureOr<SameKeyStack> Function(String bucket) create;
 
   /// How long one check may run before it fails, at a desk.
   final Duration checkBound;
@@ -99,7 +104,7 @@ final class SameKeyConformance {
 /// Declares every check of operations on one key at the same time on [s].
 void sameKeyChecks(
   Suite s,
-  FutureOr<SameKeyStack> Function() create, {
+  FutureOr<SameKeyStack> Function(String bucket) create, {
   required bool serialisesStreams,
   required bool reportsProgress,
 }) {
@@ -107,7 +112,7 @@ void sameKeyChecks(
   late StorageBackend backend;
 
   s.setUp(() async {
-    built = await create();
+    built = await create(conformanceBucket);
     backend = built.stack;
   });
 

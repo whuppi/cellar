@@ -26,8 +26,9 @@ platforms:
 environment:
   # 3.13 is the first Dart whose file API keeps a file's modification time to
   # the microsecond. Before it, Linux kept milliseconds, macOS wrote whole
-  # seconds, and Windows read and wrote whole seconds.
-  sdk: ">=3.13.0 <4.0.0"
+  # seconds, and Windows read and wrote whole seconds. The patch version is the
+  # one package:boring asks for, which cellar_ciphers brings.
+  sdk: ">=3.13.3 <4.0.0"
 
 # Pure Dart on purpose — no Flutter SDK, no plugins. Flutter apps use
 # package:cellar_flutter, which resolves storage roots via path_provider
@@ -52,6 +53,10 @@ dev_dependencies:
   # Test program — VM suites and the Chrome web suite both execute
   # under `dart test`
   test: ^1.33.0
+
+  # The cipher of example/main.dart. It depends on this package, so until both
+  # are published it comes from a checkout, through pubspec_overrides.yaml
+  cellar_ciphers: any
 
   # A pure-Dart AEAD, for tests only
   cryptography: ^2.9.0

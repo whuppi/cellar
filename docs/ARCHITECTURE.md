@@ -73,10 +73,10 @@ Each names the test, or says that none exists.
    Routing is by bucket and encryption is per-write via `WriteOptions`,
    never by what a key looks like. Two rules go beyond the grammar, and both
    are the same on every platform (see [The key rule](#the-key-rule)):
-   every operation that takes a key refuses a key with a segment that names
-   one of cellar's own filesystem files (`validateKey`, `InvalidKeyError`),
-   reads and listings included, and a write refuses a key that would be both
-   an object and a folder of objects (`KeyConflictError`). Held by
+   an operation that would create a key refuses a segment that names one of
+   cellar's own filesystem files (`InvalidKeyError`), and a write refuses a key
+   that would be both an object and a folder of objects (`KeyConflictError`).
+   Held by
    `test/batteries/core_battery.dart`, by
    `test/batteries/key_namespace_battery.dart` (the first rule and the
    conflict through the facade, over every stack, the filesystem and the
@@ -211,22 +211,24 @@ Each names the test, or says that none exists.
    by the "dispose" group of `dispose_law.dart` and
    `cellar_battery.dart`. What a caller must do after `dispose` is in
    [the guide](MIGRATION.md#behaviour-that-changes-without-a-compile-error).
-8. **No cryptography shipped.** Encryption is a seam: the app
-   implements `ObjectEncryptor` + `EncryptionKeyResolver`, and the
-   `EncryptedBackend` decorator applies them with streaming chunks and
-   per-chunk MACs. Encrypted files are self-describing (magic header);
-   identifying a file never consults external state. An encrypted streamed
-   write is one commit of the inner backend: its plaintext size is not known
-   until the stream ends, but follows from the stored length and the chunk
-   size, which the encryptor's header carries before the first byte is
-   stored, so that chunk size goes into the commit's metadata
-   (`cellar.encryptionChunkSize`) and `head` and `list` derive the size with
-   no byte read. An encryptor may choose its own chunk size: the stored one
-   is the header's. An object an older version stored (a size in
-   `originalSize`, or no size at all) is read as before. Held by
-   `test/batteries/encrypted_battery.dart` and
-   `test/batteries/encrypted_one_commit_battery.dart`, which run against a
-   fake encryptor from `test/harness/`.
+8. **The format is cellar's, the cipher is the application's.** The package
+   ships no cipher: an application gives a `CipherSuite` and a source of
+   `WrappingKeys`, and the `EncryptedBackend` decorator seals objects with
+   them. What a sealed object is, byte by byte, and what a read refuses is in
+   [The seal format](#the-seal-format) and nowhere else. The record says that
+   an object is sealed; the body has no mark of its own. A sealed write is one
+   commit of the inner backend, and `head` and `list` compute the plaintext
+   size from the stored length and the chunk size in the record, with no byte
+   read and no key. The cipher is tested when the layer opens, and one that
+   fails throws `StateError` before any object is read or written. An object
+   that 1.0.0 encrypted is read through the application's old
+   `ObjectEncryptor` and `EncryptionKeyResolver`, given as
+   `CellarEncryption.legacy`; the layer never writes a body in that format.
+   A write, a copy (also onto its own key) and a move of such an object seal
+   it; a metadata change writes its record alone and leaves it in its format. Held by
+   `test/batteries/seal_format_battery.dart`,
+   `test/batteries/sealed_objects_battery.dart` and
+   `test/batteries/sealed_layer_battery.dart`.
 9. **Operations on one key at the same time are safe on one machine for the
    filesystem, across every window and worker of the origin for IndexedDB in a
    secure context, and inside one process for everything else.** On the
@@ -252,8 +254,7 @@ Each names the test, or says that none exists.
    that has started sees one object from start to end, the one it started on,
    even when the key is overwritten or deleted meanwhile; a long fill never
    holds a key, since a stream being written takes no lock while it fills and
-   only the commit is serialised (the exceptions are a streamed write through
-   the encryption layer, which holds its key until its stream ends, and
+   only the commit is serialised (the exception is
    a `move`, which holds both keys from the read of its source
    to the end of its commit on the part-store engine (`part_changes.dart`), and from the re-read of its source to the end of its commit on IndexedDB (`object_transfers.dart`)); and `deletePrefix` while a write
    under it is filling leaves the key with no object or a whole one, the write
@@ -268,11 +269,11 @@ Each names the test, or says that none exists.
    stream: a streamed write that a prefix delete crosses ends as the inner
    backend's own streamed write
     does (over the part-store engine, with `WriteError`).
-   Encrypted reads see one object too: `readStream` and `read` consume one read
-   of the inner object and cut it into chunks themselves, and `readRange`, which
-   needs several inner calls, is checked against the inner head before and after
-   and starts over (at most four attempts, then `ReadError`) when the object
-   changed under it. Held by `test/batteries/key_queue_battery.dart` (the
+   Encrypted reads see one object too: a sealed object is opened with the keys
+   of the one grant its record holds, so a chunk of another version does not
+   open. When one does not, the record is read again: a read that has handed
+   out no byte starts over on the new version, four times at most, and any other
+   ends with `ReadError`. Held by `test/batteries/key_queue_battery.dart` (the
    per-key queue) and `test/batteries/same_key_battery.dart`, run over every
    stack, and, for the instances of one machine,
    `test/platform/native/file_system_two_instances_battery.dart`,
@@ -367,7 +368,8 @@ lib/
   testing.dart               ← the checks for a backend of your own (no test framework)
   src/
     foundation/              ← small pure tools, below everything: clock, crc32, key_queue,
-                                rev, random_hex; event_loop/ and monotonic/ are its two switches
+                                rev, random_hex; chunk_buffer/, event_loop/ and monotonic/ are its
+                                three switches
     contract/                ← what a backend implements and an app sees: storage_backend,
                                 errors, object_info, volume, write_options, key_locks
       capabilities/          ← the optional parts a backend may offer, one file each
@@ -414,7 +416,8 @@ lib/
       part_store/                      ← a backend over any store that caps one value
     decorators/              ← wrap any backend
       chunked_upgrade/       ← the retired 1.0.0 chunk layout and its upgrade
-      encrypted/             ← transparent encryption and the two interfaces you bring
+      encrypted/             ← the encryption layer: sealed/ is the format, store/ the calls,
+                                format/ the state mark and the reader of 1.0.0's leftovers
       forwarding/            ← ForwardingBackend, the base for your own decorator
     cellar/                  ← the product: the facade, scopes, volumes, bucket forms
       default_backend/       ← what the plain Cellar() builds
@@ -461,9 +464,9 @@ Composition rules (inconsistencies are bugs):
 
 Decisions considered and rejected, kept so they aren't relitigated:
 hoisting `cellar/cellar.dart` up one level (it would collide with the
-   entrypoint `lib/cellar.dart`); moving the crypto interfaces to `contract/`
-(they're the encryption contract, not the storage contract — one
-folder is the entire seam); splitting `errors.dart` (the `StorageError`
+   entrypoint `lib/cellar.dart`); moving the cipher and key interfaces to
+`contract/` (they are what an application brings to encryption, not the
+storage contract, so they have `encryption/`); splitting `errors.dart` (the `StorageError`
 family is `abstract final` and must live in one library); a fixed `Shelf` enum instead of named
 buckets (carried two dimensions in one enum and froze the taxonomy —
 apps name their own buckets and migrate freely via `moveBucket`).
@@ -517,9 +520,10 @@ on each file and folder, at both levels. macOS and iOS call `fsync` on each, and
 on the last path of each device `fcntl(F_BARRIERFSYNC)` at `relaxed` and
 `fcntl(F_FULLFSYNC)` at `strict` instead: one such call also covers what the
 same device was given by `fsync` before it (`man 2 fcntl`), so a list costs one
-device flush. Windows flushes each file, the last with `FlushFileBuffers` for
-the whole call, and does nothing for a folder, because the SDK renames with
-`MOVEFILE_WRITE_THROUGH`. The POSIX calls go through `dart:ffi`
+device flush. Windows flushes each file with `NtFlushBuffersFileEx`, the last with
+a sync of the device for the whole call, and does nothing for a folder, because
+each rename is put on the disk by itself (see
+[Limits of the durability promise](#limits-of-the-durability-promise)). The POSIX calls go through `dart:ffi`
 (`lib/src/backends/file_system/os/shared/unix/unix_sync.dart`), which blocks the
 isolate that makes them for a few milliseconds, so `flush` runs its whole list on
 the helper isolate (`os/helper_isolate.dart`), and the caller's isolate never
@@ -582,6 +586,7 @@ the facade.
 |---|---|---|
 | The OS seam, `lib/src/backends/file_system/os/` | the calls that differ between native systems | yes: it is the only code that does |
 | The event loop seam, `lib/src/foundation/event_loop/` | one turn of the event loop, by a port message on native and a MessageChannel on the web, never a timer | native against web |
+| The chunk buffer seam, `lib/src/foundation/chunk_buffer/` | the buffer the seal format gathers a chunk in: a plain list on native, and one the browser made on the web, which WebCrypto reads with no copy | native against web |
 | The elapsed-time seam, `lib/src/foundation/monotonic/` | the reading behind `Clock.monotonic`: a `Stopwatch` on native, and `performance.now()` on the web, since a compiled `Stopwatch` reads the wall clock in a worker | native against web |
 | A backend, `lib/src/backends/` | one substrate; it says what it can do in `BackendCapabilities`, by need | its own substrate |
 | The switch, `lib/src/cellar/default_backend/` | the one choice between native and web, by conditional import; its functions return backends and nothing else | native against web |
@@ -746,7 +751,12 @@ never trusts a folder it finds.
   outside cellar removed it, the instance forgets the store it knew and writes
   the format mark, the owner file and these flushes afresh.
 - A delete flushes the key's folder only: a folder lost with its name takes
-  the deleted object with it.
+  the deleted object with it. When another call took the folder away meanwhile
+  (a write of the key that is the folder's path), the nearest folder above it
+  that is there is flushed in its place: were the folder's name to come back
+  after a power cut, the deleted object would come back in it. The look for the
+  folder comes after the flush, so an undisturbed delete makes no call more. A
+  move treats the folder it moved out of the same way.
 
 Held by `test/platform/native/folder_chain_battery.dart` and
 `test/platform/native/folder_chain_repair_battery.dart`.
@@ -805,8 +815,14 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   keeping copies of its superblock that "hold the state of the container at past
   points in time" (Apple File System Reference). No test here can observe a real
   disk.
-- Windows has no flush of a folder here, so the order of its renames rests on
-  the SDK. In the source of Dart 3.14.0, `File.rename` sets
+- Windows has no flush of a folder here, so each rename has to reach the disk by
+  itself. A rename over a key goes through `NtSetInformationFile` with POSIX
+  semantics, then a normal `NtFlushBuffersFileEx` of the renamed file on the same
+  handle; a flush that fails fails the write, at both levels. No page of
+  Microsoft says that this flush carries the file's new name to the disk; it is
+  what cellar takes NTFS to do. A volume that refuses the POSIX rename, the
+  rename to a tombstone and the rename of a folder go through the SDK. In the
+  source of Dart 3.14.0, `File.rename` sets
   `DWORD flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING;`
   (`runtime/bin/file_win.cc`) and `Directory.rename` sets
   `DWORD flags = MOVEFILE_WRITE_THROUGH;` (`runtime/bin/directory_win.cc`),
@@ -818,8 +834,10 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   supported (`barrierUnsupportedErrnos`). Any other failure fails the flush.
   A plain `fsync` orders nothing in the disk's cache.
 - `F_FULLFSYNC` exists on HFS, FAT, UDF and APFS alone (`man 2 fcntl`). Where
-  the system refuses it, the full flush of a prefix delete and of the sweep
-  is a flush at the bucket's level at `relaxed`, and fails at `strict`.
+  the system refuses it, the full flush of a prefix delete, of the sweep and
+  of the durable stamp of cellar's own names ends as a write of the same bucket
+  does: at `relaxed` it is a flush at the bucket's level, and at `strict` it
+  fails, for the stamp with a `WriteError`.
 - `strict` fails rather than promise what the disk cannot do: a failed
   `F_FULLFSYNC` fails the flush, and the message says the disk could not
   make the write durable to the `strict` level and names the path.
@@ -840,10 +858,8 @@ Held by `test/platform/native/folder_chain_battery.dart` and
 - A body changed or restored from outside cellar, so that it matches
   neither identity in its sidecar, keeps the metadata last written.
 - Two replaces of one key with the same size inside one tick of the file
-  system's clock and with different metadata cost one extra read of a body
-  to compute a checksum that is missing: in the writer for a side that was
-  copied by the operating system or written by 1.0.0, and in a reader that
-  meets a crash between the sidecar and the body.
+  system's clock cost the second one a change of its body's time, by the
+  smallest step the disk keeps, so no two generations ever tie.
 
 ### The filesystem sidecar
 
@@ -881,11 +897,9 @@ the disk keeps, at most two seconds, and fails when the disk keeps none.
    under 1.0.0 can);
 2. the body matches `previous`'s size and time and not the current
    identity: the previous content type and metadata;
-3. the body matches both and they differ in content type or metadata: when
-   both carry a `crc32`, the one that matches the CRC-32 of the body, the
-   current one if neither does;
-4. anything else, a body that matches neither included: the current
-   content type and metadata.
+3. anything else, a body that matches neither included: the current
+   content type and metadata. No commit leaves two generations that one body
+   matches, and the reader never reads the body's bytes to choose.
 
 **A record that does not describe its body.** 1.0.0 stored a body and then its
 sidecar, with nothing that joins the two, so a write of 1.0.0 that was
@@ -894,7 +908,9 @@ before it. 2.0.0 joins them: its sidecar has the mark `v` and names the size and
 the time of its body. A record describes its body when it names one of the size
 the body has. Every other record does not: there is no sidecar, it does not
 parse, it has no mark, or it names another size. The backend then answers an
-`UnboundObjectInfo`, and the encryption layer looks at the object's first bytes:
+`UnboundObjectInfo`. When the record has a seal entry, the entry stands, and the
+read proves it. For every other one the encryption layer looks at the object's
+first bytes:
 a header that the encryptor accepts means an encrypted object, anything else a
 plain one, whatever the record says. One record keeps its word: a marked one that
 says encrypted, over bytes with no header, since the bytes may be a cut
@@ -909,7 +925,9 @@ ciphertext. That is a `CorruptedObjectError`.
   marked record over another body of exactly the same stored size is believed.
 - **The cost.** `head` and a listing with information read the header's bytes of
   each such object, until it is written again. The read calls have those bytes
-  already, except `readRange`. An object that 2.0.0 wrote costs nothing.
+  already, except `readRange`. The walk of a lifecycle pass reads none; an
+  object it asks about or evicts costs one `head`. An object that 2.0.0 wrote
+  costs nothing.
 - **Nothing is settled at the upgrade.** The names rung has no encryptor, a
   rewritten sidecar would change an etag by cellar's own work, and a 1.0.0 build
   that writes afterwards makes such objects again.
@@ -966,12 +984,15 @@ after it.
 and flushes a body temp, then commits a sidecar describing both outcomes
 (a temp, flushed, renamed over, its folder flushed), then renames the body
 temp over the key (the commit point) and flushes the folders. When the
-new body has the same size and modification time as the one it replaces
-and the metadata differs, the writer first computes the checksum of each
-side that has none, so the reader can always tell them apart. Every commit
+new body has the same size and modification time as the one it replaces, the
+writer first moves the new body's time a step on, so the reader can always
+tell them apart. Every commit
 writes its sidecar first, with the new `rev`, even when the new object has no
-metadata; a failed commit removes the sidecar it committed. A sidecar is never
-rewritten in place.
+metadata. A commit that fails after that leaves the new sidecar: the old body
+matches its `previous` and keeps its own metadata, and one with no body beside it
+is ignored and swept. The sidecar of a new key is removed at once when the key
+turns out to be a folder. A commit that fails at its last flush has replaced the
+object already. A sidecar is never rewritten in place.
 `replaceMetadata` commits a sidecar the same way, with a new `rev`, even when
 the new metadata is empty, and throws `ObjectNotFoundError` for a key
 with no object. `delete` removes the body and flushes, then removes the
@@ -999,15 +1020,17 @@ What keeps a sidecar's removal from reaching the disk before its body's, in
 |---|---|
 | Linux, Android | `fsync` of the folder, at both levels |
 | macOS, iOS | `fcntl` on the folder: `F_BARRIERFSYNC` at `relaxed`, `F_FULLFSYNC` at `strict` |
-| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused, the file is deleted directly, with no write-through |
-| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds: a power cut can leave an object without its metadata, or leave a deleted folder in place |
+| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused (the folder takes no new name: a full disk, a right to delete and not to add), the file is deleted in place with POSIX semantics through a handle opened with `FILE_WRITE_THROUGH`; Microsoft: "A write-through request via FILE_FLAG_WRITE_THROUGH also causes NTFS to flush any metadata changes, such as a time stamp update or a rename operation, that result from processing the request". That a delete is such a change is cellar's reading |
+| a volume that stores a coarser time than it answers | nothing, for one case: the sidecar names a body by the time the system answered for it. When the volume stores a coarser one, a remount changes the time of every body, and a power cut during a replace can then leave the old object with the new content type and metadata, since the old body matches neither identity. Every etag of the store also turns to its weak form at the remount. Linux cuts a FAT time in memory at once, so its `stat` answers the same before and after; the other systems, their exFAT drivers and network servers are not measured |
+| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds, a plain delete in place on Windows included: a power cut can leave an object without its metadata, or leave a deleted folder in place |
 
 Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
 `test/platform/native/names_rung_battery.dart`. That no act at `relaxed`, and no
 copy that then removes its source inside one device, loses a body or its
 metadata on a barrier disk is held by
-`test/platform/native/file_system_order_battery.dart`, which also pins the one
-known loss: the delete in place on Windows.
+`test/platform/native/file_system_order_battery.dart`, which also pins the loss
+that is left on Windows: the plain delete in place, on a volume that takes no
+POSIX delete.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
@@ -1082,13 +1105,56 @@ sixteen, always in index order. Every operation that changes what a reader can
 see takes them: a write, a copy, a streamed write, a delete, a metadata change, a
 move and a prefix delete. A body's fill takes none. A change of a volume takes
 one more file, `.cellar/locks/10`, for its whole length (see
-[Volumes](#volumes)); no object change takes it. A move and a metadata change
+[Volumes](#volumes)). So does a write of the format mark: the mark is read again
+and then written under that lock, so a mark that another instance or a newer
+build wrote first is never replaced. An object change takes it for that alone,
+in a store whose mark its instance has not seen: a fill takes it before it makes
+its temp and lets it go, and a move takes it together with the stripes of its
+keys, since a holder of stripes that asked for it later could wait on its own
+instance. A move and a metadata change
 read the object they change inside the lock, so what they read is what they
 change. Locks are taken after the instance's own queue for the key and in this
 order only: the key queue, the stripe locks, then the clock's lock. Two holders
 therefore never wait on each other. Within one instance, the holders of one
 stripe also wait in a queue of their own, so they never poll for a lock their
 own instance holds.
+
+**An object and a folder of one name.** A write of `a` and a call for `a/c` hold
+the stripes of two keys, so neither waits for the other, and one can meet the
+other between two of its steps. Each is told what it would have been told a
+moment earlier or later.
+
+- *The write of `a`* finds a folder at its path with no object in it and a file
+  it cannot prove dead. It lets its stripe go, takes all sixteen as
+  `deletePrefix` does, holding nothing while it waits, and is made once more.
+  Then no commit, delete or move is in progress in any instance. An object under
+  `a/` is a `KeyConflictError` that names it. A metadata file with no object
+  beside it is what a crash left, and goes. A file that is not cellar's is a
+  `WriteError` that names it. One thing holds no stripe: the temp of a write that
+  is still filling, whose name does not say which key it is for. That is a
+  `WriteBusyError`: another try can succeed once that write has ended.
+  The name of the metadata file of `a` can be a folder too, of objects that 1.0.0
+  stored under `a.meta.json/`; it is cleared by the same steps.
+- *The call for `a/c`* finds that the folder it made is gone before anything was
+  in it. When `a` is an object now, that is a `KeyConflictError` that names it;
+  else the call makes the folder again and repeats the step, at most sixteen
+  times. A stream that has begun is not taken a second time.
+- With no file locks a metadata file or a temp of another instance cannot be
+  told from a leftover, nor can a temp whose owner's file is gone, so the write of `a` stays a plain `WriteError`, which
+  says so: it is not known that a writer is at work.
+
+Held by `test/platform/native/file_system_folder_conflict_battery.dart` and
+`file_system_folder_race_battery.dart`, and at random by
+`test/stress/file_system_collision_battery.dart`.
+
+**A write that meets another instance's prefix delete.** Within one instance a
+buffered write holds its key's queue from its first step, so a prefix delete
+waits for it. Between two instances only the stripe is shared, and a write takes
+it after its body is in a temp. A `deletePrefix` of the other instance whose
+prefix covers the key's folder and that runs while the body fills removes the
+temp with the folder, on POSIX; the write then fails with `WriteError` and stores nothing. A streamed write
+can fail so within one instance too. On Windows the open temp refuses the delete,
+and the write commits after it.
 
 **Key locks.** `capabilities.keyLocks` takes a hold on one key in one of two
 spaces, `change` and `pins` (`lib/src/contract/key_locks.dart`). A hold is a lock
@@ -1107,21 +1173,44 @@ for the commit and released when the commit ends, on every way out. The owner
 lock of an instance is held while the instance is open (see **Owners (native)**
 under [The key rule](#the-key-rule)). iOS ends a suspended app that holds a
 file lock on a file in a container that processes share, so a lock held for
-longer than a commit would end the app. A lock file is never deleted, not by
-`deletePrefix('')` nor by a sweep: a lock file deleted while another instance
-holds it open would silently stop excluding anyone. A descriptor whose isolate
+longer than a commit would end the app. The file of a stripe, of the clock or of
+a key lock is never deleted, not by `deletePrefix('')` nor by a sweep: a lock
+file deleted while another instance holds it open would silently stop excluding
+anyone. An owner file is deleted, by its owner at `dispose` and by a sweep that
+finds the owner gone, and a sweep deletes it only while it holds the file's lock
+(`FileSystemOs.deleteFreeLock`). An owner makes its file and locks it in two
+steps, so a sweep can still delete the file between them: once an owner holds
+the lock it looks for the file's name, and makes the file again when the name is
+gone. Android may delete the files of a cache folder one at a time, the oldest
+first, and a bucket there has its lock files among them: two instances on such a
+bucket are then not coordinated, and nothing reports it. A descriptor whose isolate
 was killed in the middle of a commit stays open, and its lock with it, until
 the process ends.
 
-**Where locks are not supported** (a network filesystem answers `ENOLCK`,
-`EOPNOTSUPP` or `ENOSYS`), `lockFile` answers a handle that holds nothing,
-`FileSystemOs.lockSupported` turns false, and the backend works as a single
-instance does: the queue and the clock still run in the process. The first
-commit tells the `onNotice` callback of the constructor once. No write fails
-because a lock is missing; instances on such a filesystem are not coordinated with
-each other. `Cellar(name:)` passes its own `onNotice` to every backend it
+**Where locks are not supported** (a network filesystem answers `EOPNOTSUPP` or
+`ENOSYS`, or `ENOLCK` to every call), `lockFile` answers a handle that holds
+nothing, `FileSystemOs.lockSupported` turns false, and the backend works as a
+single instance does: the queue and the clock still run in the process. The first
+commit tells the `onNotice` callback of the constructor once. This is decided
+before the system has answered the instance's first lock, granted or held, and
+never after. `ENOLCK` is also what a kernel answers that has no memory for a lock
+record, which passes: a first lock that gets it is asked for again for up to one
+second, also by a caller that does not wait, and only when every answer is
+`ENOLCK` are there no locks. After the first answered lock an `ENOLCK` fails the
+one call that got it, a write with `WriteError`, and a sweep that gets it leaves
+the leftover it asked about. No write is refused because a filesystem has no
+locks, but instances there are not coordinated with each other. An instance that
+opens the store removes every write temp it finds, since it cannot tell a live
+one, so a write of another instance that is under way can fail with a
+`WriteError`. It stores nothing, and no stored object is touched. `Cellar(name:)` passes its own `onNotice` to every backend it
 builds; a backend given to `Cellar.withBackends` keeps the one it was built
-with. The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
+with. A network filesystem may also give locks of another
+kind than `flock`'s. Linux emulates it over CIFS with byte-range locks on the
+whole file, and there "any IO on a locked file will always fail with EACCES when
+done from a separate file descriptor" (flock(2)): the commit counter is locked
+and then read through a descriptor of its own, so a commit is expected to fail
+on such a mount. Cellar is not tested on a network filesystem.
+The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
 workers of one origin through Web Locks (**Two tabs on one store**), and a page
 without them coordinates one instance only.
 
@@ -1133,10 +1222,11 @@ folder).
 
 ### The commit counter
 
-`.cellar/clock` is the bucket's commit counter. It is 16 bytes, in the shape
-1.0.0 wrote, so a bucket that a 1.0.0 build wrote reads the same: the first eight
-bytes are unused and zero, and the second eight hold the number of commits, least
-significant byte first. Nothing in it is a time. A commit holds its stripes, takes
+`.cellar/clock` is the bucket's commit counter, which 1.0.0 does not have. It is
+16 bytes: the first eight hold the store's epoch, which a build raises when it
+changes what the format mark lets other builds do, and the second eight the number
+of commits, each least significant byte first. A commit writes the epoch back as
+it read it. Nothing in it is a time. A commit holds its stripes, takes
 the counter's lock, reads the count, writes count plus one in place (one write at
 offset 0, `FileSystemOs.overwriteFile`, never truncating the file), and releases the
 lock, without a flush. A counter file that is missing or short counts zero. Another
@@ -1209,7 +1299,7 @@ so `ifMatch` on a key that holds no object is `PreconditionFailedError` with
 
 **Times.** A body is given the device's time at the write. A move keeps the body's time, and a commit moves a time only off a tie (see [The filesystem sidecar](#the-filesystem-sidecar)). `lastModified` is that device time, a label; `agedFrom` is cellar's own age stamp, written at a write or a pass and kept in the sidecar, and every age rule counts from it ([The facade](#the-facade)); nothing compares times to decide what an object is.
 
-**Every object has a sidecar.** A write with no metadata writes a sidecar too, holding its `rev`. A clear of metadata writes a sidecar with a new `rev` and never removes one. A failed write removes the sidecar it committed.
+**Every object has a sidecar.** A write with no metadata writes a sidecar too, holding its `rev`. A clear of metadata writes a sidecar with a new `rev` and never removes one. A failed write may leave the sidecar it committed, which names the old object as its `previous`.
 
 **Reads.** `list` reads each object's sidecar once, since its metadata and etag come from it. Measured with the fake disk on 100 objects: `statFile` 200 and `readFile` 100, which is one read per sidecar and no second one. `listPage` reads no sidecar. It stats each body it returns, and its folder read holds the sidecars as well, so the folder read is twice the names. Measured with the fake disk on 100 bare objects, one page walk makes the same calls as before the change: `folderExists` 1, `listFolder` 1, `statFile` 100. Measured on one Mac with 3,000 objects, each with the sidecar the design writes beside it: a walk with no information at a page of 1,000 took a median of 49 ms and at 256 took 121 ms; a walk with information at 1,000 took 142 ms, and `Cellar.list` (which walks at 1,000) took 155 ms. A resumed page re-lists the folder its cursor is in, which is why the page size matters. The sidecar read per object is the floor of a walk with information, about 120 ms of the 142.
 
@@ -1360,7 +1450,7 @@ etag read afterwards is the one the write made.
 **`patchMetadata`** is a read and a conditional write where the backend has
 conditions: it reads the object, builds the merged metadata and writes it with
 `ifMatch` of the etag it read; when that fails it reads again, at most 16
-times, then throws a `WriteError` that says the object kept changing. Two
+times, then throws a `WriteBusyError` that says the object kept changing. Two
 patches of different names started together both land. With `ifMatch` it makes
 one attempt. Where the backend has no conditions it is the read and the write it
 was, and two patches at once can lose one.
@@ -1399,23 +1489,45 @@ platform, because an app built in a browser must not fail on a phone.
 `x.meta.json` beside it, a write fills `.cellar_write.<hex>` in the same folder
 and renames it over `x`, and a Windows delete renames `x` to
 `.cellar_tombstone.<hex>`; 1.0.0 put the name of `x` in front of the last two. A
-key `x.meta.json` would be overwritten by the metadata file of `x`, a key that is
-a write temp's name would be renamed away, and a listing hides all three. `validateKey` (in
-`lib/src/rules/key_validation.dart`) throws `InvalidKeyError` naming the segment
-when any segment ends in `.meta.json` or contains `.cellar_write.` or
-`.cellar_tombstone.`, and every operation that takes a key runs it: the
-facade's calls (`StorageScope` and `Cellar`, including the destinations of
-`copy`, `move`, `copyToScope`, `copyVolumeToScope`, `moveVolumeToScope` and the
-`toBucket` calls), and on each backend every key-taking method, whose file is
-reached through `StorePaths.file` on the filesystem and through a check on each facade
-method on web. A prefix is checked the same way by `validatePrefix`, which runs
-`validateKey` on the prefix. The three strings are declared there and the
-filesystem backend takes them from there; the "frozen strings" test pins their
-text. An object that an earlier version stored under such a key is unreachable
-from this version on every platform. A key that starts with a dot passes the
-backend check through `validateBackendKey`, since the layers above a backend
-read and write the bucket's own records there. Held by
+key `x.meta.json` would be overwritten by the metadata file of `x`, and a key that
+is a write temp's name would be renamed away. Every call that would create a key
+throws `InvalidKeyError` naming the segment when any segment ends in `.meta.json`
+or contains `.cellar_write.` or `.cellar_tombstone.`: a write, the destination of
+a copy or a move, the prefix operations and `volumes.create`.
+`StorageScope.checkCreatable` makes the check for the facade, and each backend
+makes it again (`validateNewBackendKey` in `lib/src/rules/key_validation.dart`,
+reached through `StorePaths.newFile` on the filesystem), which lets a key that
+starts with a dot pass, since the layers above a backend read and write the
+bucket's own records there. The three
+strings are declared in `lib/src/rules/reserved_key_names.dart`; the "frozen
+strings" test pins their text. Held by
 `test/batteries/key_namespace_battery.dart`.
+
+**Objects 1.0.0 stored under such names.** 1.0.0 refused none of these keys, so an
+object can stand under one. It is read, listed, deleted, and copied or moved away
+like any other, on every backend. On the filesystem `OwnFiles` tells it from
+cellar's own file:
+
+- a write temp or a tombstone has the marker and then a stamp of 13, 16 or 32 hex
+  digits at the end of its name (`isTempName`); any other name with a marker is an
+  object's. 1.0.0 wrote tombstones on Windows only, and its write temps carry the
+  key in their name. The sweep removes such a temp, since its object is whole or
+  absent; on Windows only when an object is at the key, because 1.0.0 deleted it
+  there before the rename (`olderWriteDeletedFirst`). A temp that stays is told of
+  at each open;
+- `x.meta.json` is the metadata of `x` while an object `x` is beside it, and every
+  call refuses that key with `InvalidKeyError`. With no `x`, it is an object,
+  unless its content is what cellar writes in such a file and it has no metadata
+  file of its own. Then it cannot be told from the metadata file a cut delete of
+  1.0.0 left: every call refuses the key, and the open sweep removes the file. The
+  sweep tells `onNotice` how many files of 1.0.0's shape it removed;
+- a write of `x` while the object `x.meta.json`, or an object below a folder of
+  that name, stands throws `KeyConflictError`: the metadata of `x` needs the name.
+
+A last segment with a dot before `.meta.json`, or one whose encoded name has 246 to
+255 characters, gets another name from the names rung than its own key gives, and
+is not found. Held by
+`test/platform/native/old_states_battery.dart`, whose stores real 1.0.0 wrote.
 
 A family of names belongs to cellar's layers: a backend key whose last segment
 begins with `.cellar-` (`isStateKey`), under any prefix. This build writes two:
@@ -1496,7 +1608,8 @@ backend and stack to it:
   system has no file locks the opening step removes it, and nothing else does. A
   metadata file is dead when the stripe lock of its key is free and it still has
   no object beside it: every commit and every delete of the key holds that lock
-  while it moves the two. No age decides either. Cellar removes a file only when
+  while it moves the two. An age decides for one leftover alone, one that
+  names an owner whose owner file is missing (see the owners paragraph below). Cellar removes a file only when
   it can tell the file is its own, since version 1.0.0 let a caller store an
   object under a key that looks like one of cellar's files. A write temp is one
   when its name ends with the temp marker and 16 lower-case hex digits (a
@@ -1507,9 +1620,9 @@ backend and stack to it:
   marker or ending, is kept and stops the write with an error that names it. The
   limit: a caller's 1.0.0 object under such a key whose content is, byte for
   byte, the shape of cellar's own metadata file cannot be told apart, and is
-  treated as cellar's. A file whose lock is held stops the write, since it
-  belongs to an operation in flight (a move's prepared metadata file has no temp
-  beside it). A crash between the two deletes of a `delete`, or between a move's
+  treated as cellar's. A file whose lock is held belongs to an operation in
+  flight: the write waits for it and is made again (**An object and a folder of
+  one name** under [The commit lock](#the-commit-lock)). A crash between the two deletes of a `delete`, or between a move's
   rename and its last delete, can leave such a metadata file, and a dead process
   leaves its temp; without this, the key would stay blocked for ever. The sweep
   removes such a metadata file and such a write temp by the same rule, and never
@@ -1523,8 +1636,11 @@ backend and stack to it:
   handle folder, and the lock is held for life; `dispose` removes the file and
   gives the lock up. Each such leftover carries its owner's id in its name. A
   sweep removes another owner's leftover only when that owner's lock is free,
-  and never its own while the object lives. Where the system has no file
-  locks an owner cannot be told gone, so the age rule above decides. Held by
+  and never its own while the object lives. A leftover whose owner file is
+  missing goes once it has not changed for 24 hours, and only in a sweep that
+  was given a time. Where the system has no file locks an owner cannot be told
+  gone and no age is read: the opening step removes the leftovers of every
+  other instance, and a later sweep none. Held by
   `platform/native/file_system_liveness_battery.dart` and
   `platform/native/file_system_handle_battery.dart`.
 - `IndexedDbBackend` checks a condition and the key rule inside the commit
@@ -1753,12 +1869,22 @@ engine, the capped fake that refuses a value above N bytes, and F3/F4) and
 `test/platform/native/chunk_upgrade_battery.dart` (the 1.0.0 fixtures, the
 reader, a fault at every write, a fresh store runs no reader).
 
-An old object whose chunks do not add up to the size its manifest names is
-refused by every whole read, and the drain leaves it where it is and counts it
-among those that could not be moved. A range read asks for the lengths of the
-first and the last chunk and refuses every range when they do not fit the
-manifest's size; a chunk between them is checked when a range reads it. Held by
-`test/batteries/chunk_short_body_battery.dart`.
+A caller's metadata could replace the names of the 1.0.0 layer in the manifest, so
+an old object is judged by its chunks. It is damaged when a counted chunk is
+missing, when one before the last is not as long as the first, or when the last is
+empty or longer than the first, unless the chunks add up to the stated size. Every
+read refuses such an object, and the drain leaves it where it is and counts it
+among those that could not be moved. A stated size that disagrees with whole
+chunks is taken for the caller's: whole reads and ranges go by the bytes the chunks
+hold, `head` and listings give the stated size until the move, and the moved
+object has its true one. So bytes lost from the last chunk are not seen, as 1.0.0
+did not see them. A chunk after the counted ones, where the counted ones do not add
+up to the stated size, says that the count is the caller's: a whole read goes by
+the count and a range by the size, as 1.0.0's did, and the object is neither moved
+nor reaped. A range asks for the lengths of the first and the last chunk, and of
+the ones between only where the size disagrees. Held by
+`test/batteries/chunk_short_body_battery.dart` and
+`test/platform/native/old_states_battery.dart`.
 
 A move writes the copy, reads it back against the old object's bytes, and only
 then removes the old object. A crash in between leaves both. The next move of
@@ -2128,7 +2254,8 @@ the value it must parse to, plus the F3 unknown-field survival check. The
 corpus only grows (wall 13).
 
 The fixtures are under `test/fixtures/compat/<tag>/<stack>/`, one folder for each
-stack a release tag's own code wrote, and the tag's code writes them (F10).
+stack a release tag's own code wrote, and the tag's code writes them, with the one
+exception of F10.
 
 `IncompatibleStoreError` is only for a store **newer** than this build: a
 format number above the one this code knows (a format mark, the IndexedDB
@@ -2170,8 +2297,9 @@ is asked. That set is closed: the S3 guard in
 member until its table says why.
 S4. **A build changes inside the reserved space only what it knows by name.**
 Anything else there stays byte for byte. The one exception is an explicit
-whole-bucket clear (`clearBucket`, `clearOnOpen`), which removes every object
-and the whole reserved space, strangers included.
+whole-bucket clear (`clearBucket`, and `clearOnOpen` of a cellar with no
+`keyPrefix`), which removes every object and the whole reserved space,
+strangers included.
 S5. **No caller key can enter it.** The key grammar refuses a segment that
 begins with a dot (`.cellar`, `.cellar-state`, every reserved kind).
 S6. **Refusal has one trigger, the format number.** It rises only in the
@@ -2237,7 +2365,7 @@ and identity), the encryption framing, and the place a volume holds. Adding a
 fifth is the user's decision. Native bodies are plain files and volumes are
 plain folders, so the things that can need a converter are the web body
 layout, the two record forms (which change by adding fields) and the
-encryption framing (which carries its own header). A reader is needed only when
+encryption framing (whose header is in the record). A reader is needed only when
 a **layout** changes; the rules below make every other change an absent field.
 
 ### The format rules
@@ -2247,16 +2375,16 @@ law for every converter.
 
 | # | Rule | Held by |
 |---|---|---|
-| F1 | Every record is a map of named fields; a binary form begins with a mark and a version byte. | `frozen: what lands on disk` (sidecar, part-store record, format marks), the IndexedDB objects row field-name pin, the format-rules guard |
+| F1 | Every record is a map of named fields; a binary form begins with a mark and a version byte. The body of a sealed object is the one exception: it is chunks from its first byte, and its header, with the mark and the version byte, is in the seal entry of its record, where the grant proves it. | `frozen: what lands on disk` (sidecar, part-store record, format marks), the IndexedDB objects row field-name pin, the format-rules guard |
 | F2 | Add only: a new field is optional and has a stated meaning when absent; a field's meaning and type never change; a name is never reused. | the F3 laws, the pinned stored names, the fixture lock |
 | F3 | Code that changes a record in place keeps the fields it does not know; a write over a key starts with none, a copy of an object starts with none, and a move carries the source's own (a format mark keeps `born` and its unknown fields). A field inside a sidecar's `body` goes with that identity: it is kept while the body's size and time are unchanged, and it goes with the old identity when they change. A `previous` entry keeps its fields while it is there, and `replaceMetadata`, a stamp and a move drop or replace the entry whole. A volume row keeps its fields through a copy too, since a volume is copied whole: a field of the row must be true of any byte copy of the volume. Tombstones are only written and deleted; no build reads a field of one. | laws on every record form: the sidecar, the IndexedDB `objects` and `volumes` rows, the part-store record; the bucket state record is a hint and is dropped on mismatch (G8) |
-| F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the encryption header carries its sizes and chunk size |
+| F4 | Everything needed to read a record is in the record: sizes, counts, the name of an algorithm. | the part-store record carries its part size; the sidecar carries the body's size, time and checksum; the seal entry of an encrypted object carries its suite, its chunk size, its salt and the id of its wrapping key |
 | F5 | A new layout gets a new space; an old space is never written again, except to remove from it: the removal record (`cellar.removed`, written over a key's own old manifest), and a write of a key of an old reserved shape or of one that cannot move, which stay in the old layout. | after a fixture's drain, new writes leave no old-layout name (the `F5:` laws in the chunk and IndexedDB migration batteries) |
 | F6 | Cellar's own names live in a reserved space: the `cellar.` prefix for metadata, the `.cellar` reserved folder for files, the `reserved` IndexedDB store for rows that are not objects or parts. | the format-rules guard: reserved metadata names begin `cellar.` (or are the frozen 1.0.0 pair `encrypted`, `originalSize`) and are spelled only in `reserved_metadata.dart`; `reservedFolderName` is `.cellar`; the S3 guard keeps the names outside a reserved space closed |
 | F7 | A store carries a version number, its minor and `writer`, the lowest minor that may write, in one map. A build never lowers a mark's `minor`, a clear included; `writer` and `reader` may go down. | each mark is a JSON map: this build writes `v`, `born` and `minor`, and reads, obeys and carries `writer` and `reader`, which it never writes (`lib/src/format/mark_law.dart`), each stack's mark named by its spec file under `lib/src/format/specs/`: the filesystem format mark, the IndexedDB reserved `format` row, the encryption state mark, the part-store mark; the IndexedDB database version; a newer mark refuses with `IncompatibleStoreError` |
 | F8 | Derived data is dropped, never migrated. A hint of a newer version is left alone and not used. | the G8 state-record law; a hint or leftover of another version is discarded |
 | F9 | A new layout needs a written reason why F1 to F4 cannot carry the change, in the same change as its reader and fixture; the list of truths is four. | `tool/formats.yaml`: every format row states its reason, every `from_N/` folder is a row's reader, and a new one fails wall 1 until added with its reason |
-| F10 | A format that a release tag's code writes has committed stores written by that code, one folder per stack; the set only grows. | `test/guards/format_rules_guard_test.dart`, `test/guards/compat_fixtures_guard_test.dart` |
+| F10 | A format that a release tag's code writes has committed stores written by that code, one folder per stack; the set only grows. One exception: the stores of a format that is new in a release are written at the frozen commit just before the release's first tag, in that tag's folder and with that commit in its manifest, because a format must be protected by committed stores before its first tag exists, and no tag's own code can write them earlier. The code of each later tag writes that tag's folder. | `test/guards/format_rules_guard_test.dart`, `test/guards/compat_fixtures_guard_test.dart` |
 | F11 | Read before write: the release before a layout's writer reads it fully and never creates or converts one. In a store of the new layout it reads, writes and deletes. | the downgrade law (`make test-downgrade`), S6 |
 | F12 | A converter deletes or hides a record only when it can prove the record is the old format's: the old format's own index names it, or the converter keeps the old format's key shapes reserved in that store, so that no current writer can make one. It deletes only under the guard the old writer held while it wrote, rechecked in the same atomic step as the delete, or, where the old store has no such guard, only by the old format's own reclaim rule. A record it cannot prove is the old format's is left where it is and shown as what it is. A leftover is a cost; lost or hidden data is a failure. | `test/batteries/chunk_rung_battery.dart`, wall 14 in `test/platform/native/chunk_upgrade_battery.dart` and `test/platform/web/indexed_db_migrations_battery.dart` |
 
@@ -2344,7 +2472,9 @@ ladder, and `from_1/` with the 1.0.0 chunk reader).
 
 The format marks are: `<bucket>/.cellar/format`, a JSON map in which
 this build writes `v`, `born` and `minor` and reads and obeys `writer` and
-`reader` (an absent mark reads as version 1; F7 has the rule); the IndexedDB `reserved` store's
+`reader` (an absent mark reads as version 1; F7 has the rule), and which a build
+writes only while it holds `.cellar/locks/10`, after it read the mark under that
+lock; the IndexedDB `reserved` store's
 `format` row, the same map; the encryption state mark `.cellar-state-encrypted`
 in the inner backend, the same map (named by
 `lib/src/format/specs/encryption/format_2_0.dart`); the part-store mark at the
@@ -2547,23 +2677,23 @@ The checks run in this order. Inside a row the parts are judged in the order wri
 |---|---|---|
 | 0 | A name that begins `cellar.enc.` and is neither `cellar.enc.seal` nor a hint (the name `cellar.enc.hint`, with no final dot, is not a hint). This holds for every record, sealed or not | `UnsupportedEncryptionError`, `laterFormat` |
 | 1 | The bucket's mode is `required`, and the record has no `cellar.enc.seal` name and is not an object cellar 1.0.0 encrypted. Hint names do not count | `PlainObjectError` |
-| 2 | The entry's first field is a whole number above 1 with no leading zero (`02` is a malformed entry, check 3) | `UnsupportedEncryptionError`, `laterFormat` |
+| 2 | The entry's first field is a whole number above 1 | `UnsupportedEncryptionError`, `laterFormat` |
 | 3 | The entry does not match its pattern, or a field's base64url text is not canonical | `CorruptedObjectError` |
-| 4 | The header: the mark differs (`InvalidHeaderError`); then the version is not 1 (`laterFormat`, `found` the version); then a flag bit is set (`laterFormat`, `found` null, since the version is 1 there); then the suite's number is not assigned, 0 or 4 to 127 (`suiteNotGiven`, `found` the number); then `e` is outside 12 to 24 (`InvalidHeaderError`) | as stated |
+| 4 | The header: the mark differs (`InvalidHeaderError`); then the version is not 1 or a flag bit is set (`laterFormat`, `found` the version); then the suite is 0 or 4 to 127, or one the cellar was not given (`suiteNotGiven`, `found` the number); then `e` is outside 12 to 24 (`InvalidHeaderError`) | as stated |
 | 5 | The grant: its layout is not 1, or a flag bit other than 0 and 1 is set, or bit 0 is clear (`laterFormat`); then its suite, as in check 4; then its length is not `84 + k`, or its id is outside the rule (`CorruptedObjectError`) | as stated |
 | 6 | The run table: bit 1 without a table or a table without bit 1; a length that is not `2 + 21 * count`; a count of 0 or above 32; a start of 0; starts that do not rise; two equal salts | `CorruptedObjectError` |
-| 7 | The body's suite, then the grant's, is one the cellar was not given (`suiteNotGiven`, `found` the number); then the frame refuses `L`, or a run's start is above the frame's `n` (`CorruptedObjectError`) | as stated |
+| 7 | The frame refuses `L`, or a run's start is above the frame's `n` | `CorruptedObjectError` |
 | 8 | `wrappingKeys.withId(id, place)` answers null | `EncryptionKeyMissingError` |
 | 9 | The grant does not open | `EncryptionKeyRejectedError` |
 | 10 | The commitment computed from `D` differs from header bytes 24 to 55 | `EncryptionKeyRejectedError` |
 | 11 | Chunk `i` does not open | below; else `ChunkVerificationError(key, i)` |
 | 12 | The last 16 bytes do not open as the end mark at counter `n` | below; else `CorruptedObjectError` |
 
-Checks 0 to 7 need no key. A malformed header, grant or table is refused as malformed whatever suite it names; only a well-formed entry is refused for a suite that was not given. No number from storage sizes a buffer before check 4 bounds it to 16 MiB. In a mode other than `required`, a record with no seal entry that passed check 0 is a plain object, whatever hints it has.
+Checks 0 to 7 need no key. No number from storage sizes a buffer before check 4 bounds it to 16 MiB. In a mode other than `required`, a record with no seal entry that passed check 0 is a plain object, whatever hints it has.
 
 **When 11 or 12 fails**, the record is read again. If its seal entry or `L` changed and no plaintext byte of this read has been handed out, the read starts over, four times at most. If a byte has been handed out, the read never starts over: it ends with `ReadError` (the object changed while it was read) when the entry or `L` changed, else with the row's error.
 
-**A suite's failure.** `SealAuthenticationError` from `open` is the only thing that means "does not open". Any other exception from a suite reaches the caller as it is: never as success, never as a damaged object. A suite that answers another length than the format has (a data key of 32 bytes, a chunk 16 bytes longer or shorter than what it was made from, an empty end mark) does not work: a read and a write fail with the `StateError` that names the suite, as a failed self-test does, and the write stores nothing.
+**A suite's failure.** `SealAuthenticationError` from `open` is the only thing that means "does not open". Any other exception from a suite reaches the caller as it is: never as success, never as a damaged object.
 
 - **A whole read** runs 0 to 12 and takes exactly `L` bytes: a body that ends sooner or goes on after the end mark, and an inner range that answers fewer bytes than asked, are `CorruptedObjectError`. A buffered read returns nothing before 12 passes.
 - **A streamed read** releases each chunk after its own check and ends with an error when 11 or 12 fails; it never ends cleanly on such a body. It may therefore hand out a true prefix of the object, cut at a chunk edge, before it ends with an error. A consumer that acts on bytes before the stream ends (runs them, unpacks them, applies them record by record, leaves a file behind) acts on a cut object; use a buffered read for anything that must be whole.
@@ -2623,7 +2753,7 @@ So the body of an object written in one run is STREAM's output for that segmente
 
 **A body carries no mark of its own.** Without its record it cannot be recognised as sealed, and nobody can open it. In a bucket whose mode is not `required`, a sealed object whose seal entry was lost reads, without an error, as a plain object whose content is the encrypted bytes. Copy and back up the record together with the body.
 
-cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember. It names content against a person without the wrapping key.
+cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember: `ObjectInfo.seal.sealId`, trusted only for an object that was then read. It names content against a person without the wrapping key.
 
 **Possible** for anyone who holds a wrapping key: read and write every object at every place that key is answered for, with no proof of who wrote, and write other content with the same seal id. A wrapping key is bytes in the application's memory for as long as the application answers it; a keystore can protect it at rest. A re-wrap does not shut out a person who copied an old grant and holds the old wrapping key; only sealing the object again does. The same bucket name and key in two stores opened with one wrapping key are interchangeable.
 
@@ -2634,15 +2764,16 @@ cellar keeps nothing outside the store, so it cannot tell an older, once-valid c
 - `N` is at most 2^48. Under suite 1 the distinguishing advantage against one object is at most `(N/16)^2 / 2^129`: 2^-77 at 1 GiB and 2^-41 at 2^48 bytes; it reaches 2^-32 at about 2^52.5 bytes, and an application that wants 2^-50 keeps objects below about 12 TB (draft-irtf-cfrg-aead-limits-13, section 6.2).
 - At 64 KiB chunks, a forgery with a chance of 2^-32 needs more than 2^64 failed opens under suite 1 and about 2^59 under suites 2 and 3 (the same draft's integrity bounds).
 - At most 33 runs in one object.
+- No professional cryptographer has reviewed this format.
 
 #### 17. The self-test
 
 When a cellar with encryption opens, for every suite given to it; a failure throws `StateError` naming the suite, before any object is read or written.
 
 1. **Behaviour, every suite.** Seal 33 bytes with 5 bytes of associated data: 49 bytes come back, and the first 33 differ from the plaintext; they open to the input; sealing twice gives the same bytes. The result does not open, with `SealAuthenticationError`, after one bit is flipped in each byte of the nonce in turn, in each of the 16 tag bytes, in a ciphertext byte, or in the associated data; nor under a key that differs in any one byte, each of the 32 in turn. Inputs of 0 and 15 bytes to `open` are refused with `SealAuthenticationError`. An empty plaintext with empty associated data seals to 16 bytes, opens, and does not open with one bit flipped or under another nonce. This step cannot see where a suite puts its tag: for suites 1 to 3 the known answers hold the order "ciphertext, then tag", and for an application's own suite a sealed chunk is the suite's output, exactly 16 bytes longer than its plaintext and opened by the same suite, whose inner layout is the suite's own.
-2. **The lists.** A `seal` and an `open` change none of the lists they are given, and an answer stays as it is when its input is overwritten after the call. **The key is copied.** Import a key, overwrite the caller's list with zeros, seal: the result equals the one made before the overwrite.
+2. **The lists.** A `seal` and an `open` change none of the lists they are given, and an answer stays as it is when its input is overwritten after the call, and when the next call answers. The same bytes as a view into a larger buffer give the same answers, and a list given again with other bytes in it gives the answer of those bytes. **The key is copied.** Import a key, overwrite the caller's list with zeros, seal: the result equals the one made before the overwrite. **Keys stand alone.** Import the same bytes twice, dispose one key: the other seals as before. What the self-test leaves to `CipherSuiteConformance`, since no object is at risk from it: an `ArgumentError` for a key or a nonce of another length, and a second `dispose` of one key. It also leaves two things that would cost time at every open: a chunk of more than 4,096 bytes, and many calls at once.
 3. **Known answers, suites 1 to 3.** Suite 1: test cases 13 (an empty message) and 16 of McGrew and Viega, "The Galois/Counter Mode of Operation"; suite 2: RFC 8439, section 2.8.2; suite 3: draft-irtf-cfrg-xchacha-03, appendix A.3.1; and for each, one full 4 KiB chunk of the vector file by its SHA-256.
-4. **The hash, once.** RFC 4231, test case 2; and RFC 5869, test case 1 (the first 32 bytes of its output), for the object's schedule.
+4. **The hash, once for each suite.** RFC 4231, test case 2; and RFC 5869, test case 1 (the first 32 bytes of its output), for the object's schedule.
 
 The bytes of these vectors are copied from the documents and checked by the vector script.
 
@@ -2675,10 +2806,10 @@ For each of suites 1, 2 and 3 and each object case, in hex: the header; `prk`; t
 **`test/vectors/seal_1_refusals.json`**: from the `N = 4097` case of suite 1 (`L` = 4,145), one stated change each. Each row gives the outcome of a whole read and of a range read of byte 0.
 
 - The body: cut to nothing; cut to 4,112 (the first chunk edge); cut to 4,128; chunk 1 removed with the true end mark kept (also 4,128 bytes); one byte removed from the last chunk; one byte added with `L` raised; one byte added with `L` unchanged; chunks 0 and 1 swapped; one bit of chunk 1 changed; one bit of the end mark changed; the end mark of the `N = 4096` case.
-- The header in the entry: `e` set to 13; the version set to 2; the version set to 2 and `e` to 99 (which must be `laterFormat`); a flag set; suite 9; suite 9 and `e` to 99 (which must be `suiteNotGiven`); suite 130, an application's own number that the reader was not given, and `e` to 99 (which must be `InvalidHeaderError`); one bit of the salt changed; one bit of the commitment changed.
+- The header in the entry: `e` set to 13; the version set to 2; the version set to 2 and `e` to 99 (which must be `laterFormat`); a flag set; suite 9; one bit of the salt changed; one bit of the commitment changed.
 - The grant: the grant of the second object; flags `0x05`; layout 2 with a wrong length (which must be `laterFormat`); the id changed by one letter; one bit of the grant salt, of the sealed key and of its tag changed; the place changed to bucket `photo`.
-- Runs, from case A: a table added without bit 1; the same with suite 130 in the header (which must be `CorruptedObjectError`); bit 1 without a table; a count of 0; a start of 0; equal starts; falling starts; 33 runs; a start above `n`; two equal salts; one salt bit changed; the end mark sealed under `chunkKey_0`; chunk 2 sealed under run 1's key.
-- Names: `cellar.enc.later` added; `cellar.enc.hint` added; `cellar.enc.hint.x` added (which must pass); base64url text with a non-zero unused bit. The entry's first field: `2` and `10` (which must be `laterFormat`); `02`, `0` and nothing (which must be `CorruptedObjectError`).
+- Runs, from case A: a table added without bit 1; bit 1 without a table; a count of 0; a start of 0; equal starts; falling starts; 33 runs; a start above `n`; two equal salts; one salt bit changed; the end mark sealed under `chunkKey_0`; chunk 2 sealed under run 1's key.
+- Names: `cellar.enc.later` added; `cellar.enc.hint` added; `cellar.enc.hint.x` added (which must pass); base64url text with a non-zero unused bit.
 - For the layer's battery: a plain body whose record has only `cellar.enc.hint.x`, in a `required` bucket (`PlainObjectError`) and in a `byDefault` bucket (reads as plain); a plain body whose record has `cellar.enc.later`, in both (`laterFormat`); a streamed read whose object is replaced after its second chunk (an error, never a mix).
 
 **`test/vectors/seal_1_resumes.json`**: the writer's rule 3 as rows of (old table, new start, new salt, resulting table): `[(5, A)]`, 5, `B` gives `[(5, B)]`; `[(10, A)]`, 8, `B` gives `[(8, B)]`; `[(3, A), (10, B)]`, 10, `C` gives `[(3, A), (10, C)]`; the same at 3 gives `[(3, C)]`; a new start of 0 is "a new write"; a 33rd entry is "a new write". 2.0.0 has no writer of tables: the rule's code is in the test that reads this file, and the later writer must pass the same rows.
@@ -2689,7 +2820,7 @@ For each of suites 1, 2 and 3 and each object case, in hex: the header; `prk`; t
 
 A failure that can happen at run time is a subtype of `StorageError`, an `abstract final` class that implements `Exception`, and is meant to be caught. A programmer's mistake is an `ArgumentError`, a `StateError` or another real `Error`, thrown before anything is changed and outside `StorageError`. The names stay `…Error` for both.
 
-The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `EncryptionKeyRejectedError`, `UnsupportedEncryptionError`, `PlainObjectError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its `StorageFullError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the system's or the browser's own name and message (a store that cannot open for lack of room is a `StorageFullError`), and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
+The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `EncryptionKeyRejectedError`, `UnsupportedEncryptionError`, `PlainObjectError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its two kinds `StorageFullError` and `WriteBusyError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the system's or the browser's own name and message (a store that cannot open for lack of room is a `StorageFullError`), and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
 
 `CapabilityMissingError`, `ArgumentError` and `StateError` are mistakes of the calling code and are not caught: `on StorageError` does not catch them, and a caller who may meet a missing capability reads `capabilities` first. Because `CapabilityMissingError` is outside the family, a layer that turns a record's key back into the caller's key handles it beside `StorageError` (`rekeyedCapability`), so it names the key the caller used too.
 
@@ -2760,12 +2891,12 @@ store and `PartStoreBackend` and passed through by the encryption layer and
 `ForwardingBackend`) and `ageStamps` (an `AgeStamper`, which writes an object's
 age stamp ([The facade](#the-facade)), offered by the filesystem backend, the
 raw IndexedDB store and the part-store engine and passed through by the
-encryption layer and `ForwardingBackend`) and `clearer` (a `StoreClearer`,
+encryption layer) and `clearer` (a `StoreClearer`,
 `clear()`, which removes every object and the whole reserved space, strangers
 included, leaving an empty store a fresh open treats as new: offered by the
-filesystem backend, `IndexedDbBackend` and `PartStoreBackend`, passed through by
-`ForwardingBackend`, and by the encryption layer whose clearer also clears its
-own mark). The value is fixed for the life of the backend and built once, in its
+filesystem backend, `IndexedDbBackend` and `PartStoreBackend`, and by the
+encryption layer, whose clearer clears the inner store and writes the layer's own
+mark again). The value is fixed for the life of the backend and built once, in its
 constructor.
 
 `storeAccess` (a `StoreAccessReporter`, `lib/src/contract/store_access.dart`)
@@ -2810,7 +2941,7 @@ null for the rest of the table below.
 | `FileSystemBackend` (web stub) | null | null | null | false | false | null | null | null | null | null | null | null | null | null |
 | `IndexedDbBackend` | a host of its own | itself: records of a new generation, written time kept | its own reports | true | false | itself | itself | itself | its own: a `BrowserPersistence` over `navigator.storage` | itself | itself | itself | itself: a Web Lock per key and space; null where the page has no lock manager | its own |
 | `PartStoreBackend` | null | itself: the destination's record, no part copied | its own reports | the store's `conditions` | false | null | itself | null | null | itself | itself when `conditions`, else null | itself | null | null |
-| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | itself when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and its own mark | the inner backend's | the inner backend's |
+| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | itself when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and writes its own mark again | the inner backend's | the inner backend's |
 | `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | the inner backend's | the inner backend's | null, likewise | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise | null, likewise | the inner backend's |
 | `InMemoryBackend` (test helper) | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | false | null | null | null | null | null | itself | null | null | null |
 
@@ -2830,20 +2961,24 @@ and deletes the source record in one transaction, and sweeps both old
 generations; a crash before that step leaves the source whole and an orphan
 generation that the sweep removes, and after it the destination only. In a
 part-store engine a move writes the destination record naming the same parts
-generation and deletes the source record, copying no part. A move that
-re-encrypts (two different keys) writes new bytes and takes a new
-`lastModified`; it keeps the object's age, as every move does.
+generation and deletes the source record, copying no part. A move of a
+sealed object is the same move, with a new grant in the record that it writes,
+so it keeps the time too. Two moves of an encrypted object write it anew at its
+new place, and its time is then the move's: one over a store whose mover cannot
+rewrite a record within its move, as an application's own backend may be, and
+one of an object that 1.0.0 encrypted. The move of a plain object keeps the time
+over every mover, and every move keeps the object's age.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
 offers one, and copies then deletes the source when not; both go through the
 scope's error wrapper, and `Cellar.move` announces the same keys either way.
-A move that copies or re-encrypts gives the destination the source's age stamp;
+A move that copies or writes the object again gives the destination the source's age stamp;
 an object with no stamp ages from its store date, which new bytes do not keep,
 so the destination gets that date as its stamp. With a trusted source such an
 object has no age yet: after the move it ages from the first trusted time it is
 given, at the move or at a later pass, and never from its store date. The scope
 hands this rule to the encryption layer's mover (`AgeKeepingMover`), which knows
-when it re-encrypts and stamps in that commit, so no move reads a head for it.
+when it writes the object again and stamps in that commit, so no move reads a head for it.
 `ObjectMover`'s promise: afterwards the destination holds the object with its
 content type, metadata and last-modified time and the source holds none (a move
 writes no bytes, so the time the object was written stays, as it does for a
@@ -2852,17 +2987,19 @@ the destination or both, never neither, and never a destination that holds one
 object's bytes with another's metadata; a missing source throws
 `ObjectNotFoundError` naming it and changes nothing; the key rule of a write
 applies to the destination, and a refused move leaves the source as it was.
-`EncryptedBackend` moves by the keys its resolver gives, as `copy` decides:
-an object that is not encrypted and the same key on both sides are the inner
-backend's move, since the ciphertext does not depend on the storage key; a key
-that does not resolve, for one side or for both, throws
-`EncryptionKeyMissingError` and moves nothing; two different keys re-encrypt
-into the destination and then delete the source; that move writes new bytes,
-so it is the one move that takes a new `lastModified`. Held by the "the mover
+`EncryptedBackend` opens the source's grant, seals the data key again for the
+destination, and the store's own move writes the new grant inside its commit
+(`MetadataRewritingMover`, which every store of cellar's own offers), so no body
+is opened. Over any other mover the layer copies the stored bytes beside the new
+grant and then deletes the source. A place with no wrapping
+key throws `EncryptionKeyMissingError`, and nothing moves. A `copy` writes the
+stored bytes beside a grant of its own in the same way. A plain object is the
+inner backend's move, and an object that 1.0.0 encrypted is sealed at the
+destination and then deleted at the source. Held by
+`test/batteries/sealed_transfers_battery.dart` and, for the promise above, by "the mover
    capability" group of `move_law.dart` (every backend that
 offers one), the "move over …" groups of `batteries/scope_battery.dart` (one
-result whether the stack renames or copies), the "move key-resolution matrix"
-group of `batteries/encrypted_battery.dart`, the "The mover" group of
+result whether the stack renames or copies), "The mover" group of
 `batteries/stack_battery.dart`, `batteries/move_time_battery.dart` (the time,
 the records left, over a part store on the VM and over IndexedDB, plain and
 encrypted, in Chrome), the "a move" group of
@@ -3198,7 +3335,10 @@ carries it into the sidecar it writes. `crcIfSame` answers what the file's
 CRC-32 is when the entry names the body by size and time, which needs no read:
 the commit path uses it for the `previous` identity, and hashes the file when
 that answer is null. A restore does nothing to the checksum: its times move,
-and the committed CRC still names the bytes.
+and the committed CRC still names the bytes. `crcOfCopy` is the
+committed one for a copy of the body, which has the size the entry names: a
+checksum taken from the copied bytes would call the copy of a damaged object
+whole.
 After a mismatch it stats again: another size or modification time means the
 object was replaced meanwhile, and the check starts over, at most four times,
 then `ReadError` whose cause says the object kept changing; the same identity
@@ -3315,8 +3455,11 @@ encrypt them.
 `move` of one key are volume operations and do not look at objects, and the
 object `copy` and `move` do not look at volumes. `deletePrefix`, the empty
 prefix included, deletes objects only and leaves volumes and the reserved
-space alone, at the `Cellar` and scope level and in a backend. `clearBucket`
-and `clearOnOpen` clear the whole store through `capabilities.clearer` when
+space alone, at the `Cellar` and scope level and in a backend. `clearOnOpen` of
+a cellar with a `keyPrefix` removes the objects and the volumes under the
+prefix, and nothing else: other cellars may keep theirs in the same bucket.
+`clearBucket`, and `clearOnOpen` with no `keyPrefix`, clear the whole store
+through `capabilities.clearer` when
 the backend offers one: every object, every volume and the whole reserved
 space, strangers included; a stack without one deletes its objects and the
 volumes it knows. `moveBucket` (its `filter` sees volume keys too) and
@@ -3378,7 +3521,7 @@ The one place the two backends genuinely differ.
 | `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed. The key's `.v…` folders with no `made` that hold at most `data` go after it, and one that cannot go is left for the sweep | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
 | `move` to another bucket | the same rename; across filesystems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
-| `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
+| `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder. A link (a junction on Windows too), a pipe, or a file that its path does not reach (Linux takes a name that is no text) fails it with a `WriteError` that names it: a copy never leaves one out in silence, since a move to another filesystem then deletes the source. Links are asked for with `linksUnder`; no listing shows them | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
 | `size` | the bytes of the files under the incarnation, without `made` | a cursor walk over the records of the database, paid here and nowhere else |
 | what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone. A `.v…` folder with no `made` that holds at most `data`, from a create that was cut or an engine that made its old path again, goes at the open with the key folders it empties | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
 | time, commit count, stored-bytes report | none: a volume change is no object change | none: the registry writes count no commit |
@@ -3501,7 +3644,11 @@ every constructor:
 - **`Cellar.withBackends({...})`** — ready-made backends per bucket
   (the low-level kit's entry; caller disposes what it provided). A folder
   of your own is a `FileSystemBackend` per bucket here, and an encrypted
-  bucket an `EncryptedBackend` with a `plaintextMaterializer` of its own.
+  bucket an `EncryptedBackend` with a `plaintextStore` of its own. With
+  `encryption:`, `encryptionModes:` gives the mode of each bucket, and one it
+  does not name is `required`. An `EncryptedBackend` built for another
+  bucket's name, and one beside `encryption:`, are refused with an
+  `ArgumentError`.
 
 Decorator application per constructor: `Cellar(name:)` and
 `Cellar.withBackends` apply only `EncryptedBackend` (when `encryption:` is
@@ -3516,7 +3663,7 @@ The structural model — two organizational concepts:
 
 - **Buckets** divide data by category. A bucket is a NAME with
   optional rules attached (`BucketConfig`: lifecycle, encryption
-  default, backup opt-out). Names match `[a-z][a-z0-9_]*`; `system_`
+  mode, backup opt-out). Names match `[a-z][a-z0-9_]*`; `system_`
   is reserved; validated at construction. Backends know nothing about
   buckets — the facade holds one `StorageScope` per bucket and
   routes by the optional `bucket:` parameter (present on every data
@@ -3569,7 +3716,9 @@ under storage pressure. It has no effect with `Cellar.withBackends` and on web.
 Cellar's own rules run everywhere regardless; the system's deletion is never the
 load-bearing story.
 
-*A pass* walks one bucket with `walk('', withInfo: true)`, and never calls
+*A pass* walks the store's own entries with their information (past a layer
+that would add to them, `StoredEntries`: a pass counts stored bytes and ages,
+and what `canEvict` and `onEvicted` hear of an object comes from a head), and never calls
 `list` or `listPage`. It adds each entry's `storedBytes` to a total, so
 `maxBytes` counts what the bucket takes in the store, an encrypted object's
 stored size included. With information the walk carries each object's age
@@ -3994,7 +4143,7 @@ sizes above are Chrome's; the suite runs both paths in every browser. Held by
 The plaintext of an encrypted object never goes among its bucket's objects.
 `Cellar(name:, roots:)` gives each encrypted bucket on native a store of its own for it,
 `.cellar-plaintext/<bucket>/` under the cache root of `Cellar(name:, roots:)`
-(`<cache>/<name>/`), or under the `plaintextMaterializer` of an
+(`<cache>/<name>/`), or under the `plaintextStore` of an
 `EncryptedBackend` in `Cellar.withBackends`: a `FileSystemBackend` that asks the
 system to leave it out of a backup, and that the bucket's `list`, stored total
 and `bucketNames` never show. A decrypted handle is a file in that store's
@@ -4006,12 +4155,12 @@ later version of the object gets a handle of its own, and the fill checks the
 etag after it reads, so a write that landed in between starts the materialize
 again. Two instances on one folder each decrypt their own copy. Where an engine
 builds the encryption layer itself (`Cellar.withBackends`), the caller gives it
-a `plaintextMaterializer` of their own. Without one, the layer hands its
+a `plaintextStore` of their own. Without one, the layer hands its
 plaintext to the inner backend's `materializeStream`: the decrypted file is then
 in the bucket's own handles folder (`.cellar/handles/`), so a backup of the
 bucket's folder can hold it. After a crash, a decrypted file stays until the
 store it is in is opened again. A shared handle is given only to a caller for
-whom the resolver answers an encryption key. The layer's own hidden
+whom the application answers a wrapping key. The layer's own hidden
 mark (`.cellar-state-encrypted`, `lib/src/rules/key_validation.dart`) is left
 out of listings, stored totals and reports. A version 1.0.0 leftover in the
 bucket, a decrypted temp under the reserved marker with the source
@@ -4275,11 +4424,18 @@ IndexedDB) run in the rows of `checks.yml`.
 `package:cellar/testing.dart` ships the checks a backend of the
 application's own must pass: `StorageBackendConformance`,
 `ConditionsConformance`, `KeyLocksConformance`, `SameKeyConformance` and
-`IdentityConformance`; and the checks an encryptor of its own must pass,
-`ObjectEncryptorConformance`. Each is a list of
+`IdentityConformance`; and the checks a cipher of its own must pass,
+`CipherSuiteConformance`. Each is a list of
 `ContractCheck` (a name, an optional bound, a `run()`) and a `run()` that
 reports. A suite asserts nothing; the caller decides what to require, by the
 report or by one test per check.
+
+Every suite that takes a stack gives `create` the name of the bucket it is for,
+`conformanceBucket` (`lib/src/testing/kit/conformance_bucket.dart`), and a check
+that opens a cellar puts the stack under that name. An encryption layer built
+for another name is refused there. The shape is the same in the suites that open
+no cellar, since a later minor may add a check that does, and the type of
+`create` cannot change then.
 
 `SameKeyConformance` holds the checks that need only the backend: the writes of
 one key while another write is filling, the reads while the key is overwritten,

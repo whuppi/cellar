@@ -4,7 +4,6 @@
 // claim on the Example tab stays proven. When the showcase gains a section,
 // pin its lines here in the same commit.
 
-import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 
 import '../../example/main.dart';
@@ -23,21 +22,13 @@ void registerExampleTests() {
     };
   });
 
-  for (final check in const ObjectEncryptorConformance(
-    create: XorEncryptor.new,
-    encryptionKey: 'key',
-    otherEncryptionKey: 'other',
-  ).checks) {
-    test('its encryptor: ${check.name}', check.run);
-  }
-
   test('showcase covers every section with unique labels', () {
     expect(
       lines.keys,
       hasLength(output.length),
       reason: 'duplicate showcase labels would hide a pinned line',
     );
-    expect(output, hasLength(33));
+    expect(output, hasLength(35));
   });
 
   test('store — write, head, copy, list, deletePrefix', () {
@@ -73,11 +64,14 @@ void registerExampleTests() {
     expect(lines['watch.prefix'], 'avatars/');
   });
 
-  test('encrypt — transparent round trip, ciphertext at rest', () {
+  test('encrypt — a sealed object, one chunk of a large one, and a download '
+      'that plays before it ends', () {
     expect(lines['encrypt.read'], 'Dear diary');
-    expect(lines['encrypt.stored'], '46');
-    expect(lines['encrypt.overhead'], '36');
-    expect(lines['encrypt.plainStored'], '10');
+    expect(lines['encrypt.size'], '10');
+    expect(lines['encrypt.stored'], '42');
+    expect(lines['encrypt.range'], '[212, 213, 214, 215]');
+    expect(lines['encrypt.played'], 'beginning, middle, end');
+    expect(lines['encrypt.otherKey'], 'EncryptionKeyRejectedError');
   });
 
   test('materialize — a real file for non-Dart code', () {

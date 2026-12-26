@@ -14,7 +14,7 @@ export 'package:cellar/testing.dart' show ConditionsStack;
 
 /// Runs the conditional changes (`ifAbsent`, `ifMatch`) and the etags they
 /// rest on (`ConditionsConformance`, in `lib/src/testing/`) as one test per
-/// check, over a stack built by [create].
+/// check, over a stack built by [create] for the bucket it is given.
 ///
 /// [conditions] is what the stack must answer in `capabilities.conditions`:
 /// the tests then are the cases of a stack that checks conditions, or the
@@ -22,12 +22,12 @@ export 'package:cellar/testing.dart' show ConditionsStack;
 /// so every runner calls it with the stacks it can build.
 void runConditionsBattery(
   String label,
-  ConditionsStack Function() create, {
+  ConditionsStack Function(String bucket) create, {
   required bool conditions,
 }) {
   group('conditions — $label', () {
     test('the stack answers the capability it is expected to', () async {
-      final built = create();
+      final built = create('one');
       try {
         expect(built.stack.capabilities.conditions, conditions);
       } finally {
@@ -53,8 +53,8 @@ void runConditionsBattery(
     }
 
     Future<(Cellar, List<ConditionsStack>)> openTwo() async {
-      final one = create();
-      final two = create();
+      final one = create('one');
+      final two = create('two');
       final cellar = Cellar.withBackends({
         'one': one.stack,
         'two': two.stack,
@@ -204,8 +204,8 @@ void runConditionsBattery(
         'the commit', () async {
       if (!conditions) return;
       for (final across in [false, true]) {
-        final one = create();
-        final two = create();
+        final one = create('one');
+        final two = create('two');
         final wrapped = _DestinationAppearsBackend(
           (across ? two : one).stack,
           _cmBytes(9),

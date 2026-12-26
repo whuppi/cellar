@@ -1,0 +1,440 @@
+{
+  "twoPrefixes": {
+    "files": {
+      "tmp/junk1": "of tmp",
+      "user/a/doc": "of a"
+    },
+    "answers": {
+      "user/a/doc": {
+        "read": "of a",
+        "size": 4
+      },
+      "tmp/junk0": {
+        "read": "FileNotFoundError",
+        "size": null
+      },
+      "tmp/junk1": {
+        "read": "of tmp",
+        "size": 6
+      },
+      "list": [
+        "tmp/junk1",
+        "user/a/doc"
+      ]
+    }
+  },
+  "reservedNames": {
+    "files": {
+      "U/Big.meta.json": "hello Big",
+      "U/Meta.meta.json": "hello Meta",
+      "U/Meta.meta.json.meta.json": "{\"contentType\":null,\"metadata\":{\"k\":\"v\"}}",
+      "V/Up.cellar_write.Y": "hello Up",
+      "c": "hello c",
+      "c.meta.json/x": "hello cx",
+      "d.meta.json/x": "hello d",
+      "f.meta.json": "hello f",
+      "f/y": "hello fy",
+      "m/a.meta.json": "hello a",
+      "m/b": "body b",
+      "m/b.meta.json": "{\"mine\":1}",
+      "m/m.meta.json": "hello m",
+      "m/m.meta.json.meta.json": "{\"contentType\":\"text/m\",\"metadata\":{\"k\":\"v\"}}",
+      "m/o.meta.json": "{\"contentType\":null,\"metadata\":{\"a\":\"b\"}}",
+      "m/p.meta.json": "{\"contentType\":null,\"metadata\":{}}",
+      "m/p.meta.json.meta.json": "{\"contentType\":null,\"metadata\":{\"k\":\"v\"}}",
+      "w/x.cellar_write.y": "hello w",
+      "w/z.cellar_tombstone.1": "hello t"
+    },
+    "answers": {
+      "m/a.meta.json": {
+        "read": "hello a",
+        "size": 7
+      },
+      "m/m.meta.json": {
+        "read": "hello m",
+        "size": 7
+      },
+      "m/b": {
+        "read": "body b",
+        "size": 6
+      },
+      "m/b.meta.json": {
+        "read": "{\"mine\":1}",
+        "size": 10
+      },
+      "m/o.meta.json": {
+        "read": "{\"contentType\":null,\"metadata\":{\"a\":\"b\"}}",
+        "size": 41
+      },
+      "U/Big.meta.json": {
+        "read": "hello Big",
+        "size": 9
+      },
+      "d.meta.json/x": {
+        "read": "hello d",
+        "size": 7
+      },
+      "w/x.cellar_write.y": {
+        "read": "hello w",
+        "size": 7
+      },
+      "w/z.cellar_tombstone.1": {
+        "read": "hello t",
+        "size": 7
+      },
+      "V/Up.cellar_write.Y": {
+        "read": "hello Up",
+        "size": 8
+      },
+      "U/Meta.meta.json": {
+        "read": "hello Meta",
+        "size": 10
+      },
+      "m/p.meta.json": {
+        "read": "{\"contentType\":null,\"metadata\":{}}",
+        "size": 34
+      },
+      "c.meta.json/x": {
+        "read": "hello cx",
+        "size": 8
+      },
+      "c": {
+        "read": "hello c",
+        "size": 7
+      },
+      "f/y": {
+        "read": "hello fy",
+        "size": 8
+      },
+      "f.meta.json": {
+        "read": "hello f",
+        "size": 7
+      },
+      "list": [
+        "c",
+        "c.meta.json/x",
+        "d.meta.json/x",
+        "f/y",
+        "m/b"
+      ]
+    }
+  },
+  "chunkNames": {
+    "files": {
+      "countLess__g0__c0": "0123",
+      "countLess__g0__c1": "4567",
+      "countLess__g0__c2": "89",
+      "countLess__manifest": "",
+      "countLess__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"1\",\"totalSize\":\"10\"}}",
+      "countText__g0__c0": "0123",
+      "countText__g0__c1": "4567",
+      "countText__g0__c2": "89",
+      "countText__manifest": "",
+      "countText__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"x\",\"totalSize\":\"10\"}}",
+      "generationNumber__g0__c0": "0123",
+      "generationNumber__g0__c1": "4567",
+      "generationNumber__g0__c2": "89",
+      "generationNumber__manifest": "",
+      "generationNumber__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"3\",\"chunkCount\":\"3\",\"totalSize\":\"10\"}}",
+      "generationText__g0__c0": "0123",
+      "generationText__g0__c1": "4567",
+      "generationText__g0__c2": "89",
+      "generationText__manifest": "",
+      "generationText__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"v2\",\"chunkCount\":\"3\",\"totalSize\":\"10\"}}",
+      "k.meta.json__g0__c0": "0123",
+      "k.meta.json__g0__c1": "4567",
+      "k.meta.json__g0__c2": "89",
+      "k.meta.json__manifest": "",
+      "k.meta.json__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"10\",\"owner\":\"ada\"}}",
+      "oneLarger__g0__c0": "abc",
+      "oneLarger__manifest": "",
+      "oneLarger__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"1\",\"totalSize\":\"7\"}}",
+      "oneSmaller__g0__c0": "abc",
+      "oneSmaller__manifest": "",
+      "oneSmaller__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"1\",\"totalSize\":\"2\"}}",
+      "plain__g0__c0": "0123",
+      "plain__g0__c1": "4567",
+      "plain__g0__c2": "89",
+      "plain__manifest": "",
+      "plain__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"10\",\"owner\":\"ada\"}}",
+      "sizeEqual__g0__c0": "0123",
+      "sizeEqual__g0__c1": "4567",
+      "sizeEqual__g0__c2": "89",
+      "sizeEqual__manifest": "",
+      "sizeEqual__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"10\"}}",
+      "sizeInLast__g0__c0": "0123",
+      "sizeInLast__g0__c1": "4567",
+      "sizeInLast__g0__c2": "89",
+      "sizeInLast__manifest": "",
+      "sizeInLast__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"9\"}}",
+      "sizeJustOver__g0__c0": "0123",
+      "sizeJustOver__g0__c1": "4567",
+      "sizeJustOver__g0__c2": "89",
+      "sizeJustOver__manifest": "",
+      "sizeJustOver__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"12\"}}",
+      "sizeLarger__g0__c0": "0123",
+      "sizeLarger__g0__c1": "4567",
+      "sizeLarger__g0__c2": "89",
+      "sizeLarger__manifest": "",
+      "sizeLarger__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"999\"}}",
+      "sizeNumber__g0__c0": "0123",
+      "sizeNumber__g0__c1": "4567",
+      "sizeNumber__g0__c2": "89",
+      "sizeNumber__manifest": "",
+      "sizeNumber__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"5\"}}",
+      "sizeText__g0__c0": "0123",
+      "sizeText__g0__c1": "4567",
+      "sizeText__g0__c2": "89",
+      "sizeText__manifest": "",
+      "sizeText__manifest.meta.json": "{\"contentType\":null,\"metadata\":{\"generation\":\"0\",\"chunkCount\":\"3\",\"totalSize\":\"12 MB\",\"owner\":\"ada\"}}"
+    },
+    "answers": {
+      "plain": {
+        "read": "0123456789",
+        "size": 10
+      },
+      "sizeText": {
+        "read": "0123456789",
+        "size": 0
+      },
+      "sizeNumber": {
+        "read": "0123456789",
+        "size": 5
+      },
+      "sizeEqual": {
+        "read": "0123456789",
+        "size": 10
+      },
+      "sizeLarger": {
+        "read": "0123456789",
+        "size": 999
+      },
+      "sizeInLast": {
+        "read": "0123456789",
+        "size": 9
+      },
+      "sizeJustOver": {
+        "read": "0123456789",
+        "size": 12
+      },
+      "generationText": {
+        "read": "0123456789",
+        "size": 10
+      },
+      "generationNumber": {
+        "read": "CorruptedFileError",
+        "size": 10
+      },
+      "countText": {
+        "read": "",
+        "size": 10
+      },
+      "countLess": {
+        "read": "0123",
+        "size": 10
+      },
+      "k.meta.json": {
+        "read": "0123456789",
+        "size": 10
+      },
+      "oneSmaller": {
+        "read": "abc",
+        "size": 2
+      },
+      "oneLarger": {
+        "read": "abc",
+        "size": 7
+      },
+      "list": [
+        "countLess",
+        "countText",
+        "generationNumber",
+        "generationText",
+        "k.meta.json",
+        "oneLarger",
+        "oneSmaller",
+        "plain",
+        "sizeEqual",
+        "sizeInLast",
+        "sizeJustOver",
+        "sizeLarger",
+        "sizeNumber",
+        "sizeText"
+      ],
+      "ranges": {
+        "plain": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "sizeText": {
+          "0+2": "",
+          "1+100": "",
+          "6+3": "",
+          "9+1": ""
+        },
+        "sizeNumber": {
+          "0+2": "01",
+          "1+100": "1234",
+          "6+3": "",
+          "9+1": ""
+        },
+        "sizeEqual": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "sizeLarger": {
+          "0+2": "01",
+          "1+100": "CorruptedFileError",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "sizeInLast": {
+          "0+2": "01",
+          "1+100": "12345678",
+          "6+3": "678",
+          "9+1": ""
+        },
+        "sizeJustOver": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "generationText": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "generationNumber": {
+          "0+2": "CorruptedFileError",
+          "1+100": "CorruptedFileError",
+          "6+3": "CorruptedFileError",
+          "9+1": "CorruptedFileError"
+        },
+        "countText": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "countLess": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "k.meta.json": {
+          "0+2": "01",
+          "1+100": "123456789",
+          "6+3": "678",
+          "9+1": "9"
+        },
+        "oneSmaller": {
+          "0+2": "ab",
+          "1+100": "b",
+          "6+3": "",
+          "9+1": ""
+        },
+        "oneLarger": {
+          "0+2": "ab",
+          "1+100": "CorruptedFileError",
+          "6+3": "CorruptedFileError",
+          "9+1": ""
+        }
+      }
+    }
+  },
+  "decryptedTemp": {
+    "files": {
+      "d/secret": "FAKE\u000e\u0000\u0000\u0000\u0000\u0000\u0000\u0000@\u0000\u0000\u0000\u0003\u0014%6GXiz­¾Ïàñ\u0002\u0017\u0007\bP\u0011\u0018L\u0002\u000bY\u0017\n\u0015\u0004\u0000\u0000\b³",
+      "d/secret.__decrypted.1798242532082594-0": "the plain text",
+      "d/secret.meta.json": "{\"contentType\":null,\"metadata\":{\"encrypted\":\"true\",\"originalSize\":\"14\"}}"
+    },
+    "answers": {
+      "d/secret": {
+        "read": "the plain text",
+        "size": 14
+      },
+      "list": [
+        "d/secret"
+      ]
+    }
+  },
+  "writeTemp": {
+    "files": {
+      "d/fresh.cellar_write.6637df758df02": "half of d/fresh",
+      "d/kept": "whole",
+      "d/kept.cellar_write.6637df758de95": "half of d/kept"
+    },
+    "answers": {
+      "d/kept": {
+        "read": "whole",
+        "size": 5
+      },
+      "list": [
+        "d/kept"
+      ]
+    }
+  },
+  "prefixForms": {
+    "files": {
+      ".dot/doc": "under .dot",
+      "a b/doc": "under a b",
+      "plain/doc": "under plain",
+      "slash/doc": "under slash/",
+      "two/parts/doc": "under two//parts"
+    },
+    "answers": {
+      "slash/": {
+        "doc": {
+          "read": "under slash/",
+          "size": 12
+        },
+        "list": [
+          "doc"
+        ]
+      },
+      ".dot": {
+        "doc": {
+          "read": "under .dot",
+          "size": 10
+        },
+        "list": [
+          "doc"
+        ]
+      },
+      "two//parts": {
+        "doc": {
+          "read": "under two//parts",
+          "size": 16
+        },
+        "list": [
+          "doc"
+        ]
+      },
+      "a b": {
+        "doc": {
+          "read": "under a b",
+          "size": 9
+        },
+        "list": [
+          "doc"
+        ]
+      },
+      "plain": {
+        "doc": {
+          "read": "under plain",
+          "size": 11
+        },
+        "list": [
+          "doc"
+        ]
+      }
+    }
+  }
+}

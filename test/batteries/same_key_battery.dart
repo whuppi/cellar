@@ -71,12 +71,15 @@ void runSameKeyBattery(
 }) {
   group('same key at once: $label', () {
     const key = 'photos/one';
-    final older = patternBytes(300, 3);
-    final newer = patternBytes(500, 11);
+    // Three and four chunks of an encrypted stack, whose chunks are of 4,096
+    // bytes, and one body that ends exactly where a chunk does.
+    final older = patternBytes(9000, 3);
+    final newer = patternBytes(13000, 11);
+    final onTheEdge = patternBytes(8192, 7);
 
     final suite = SameKeyConformance(
       timeFactor: kitTimeFactor,
-      create: () async {
+      create: (_) async {
         final built = await create();
         return SameKeyStack(
           stack: built.backend,
@@ -225,14 +228,22 @@ void runSameKeyBattery(
     }
 
     if (holdsRangeRead) {
-      for (final plaintext in [false, if (encrypts) true]) {
+      // From the first chunk to the last byte of the second.
+      const start = 4000;
+      const end = 8192;
+      for (final (plaintext, first, which) in [
+        for (final plaintext in [false, if (encrypts) true]) ...[
+          (plaintext, older, ''),
+          (plaintext, onTheEdge, ', one that ends where a chunk does,'),
+        ],
+      ]) {
         test(
-          'a range read of ${plaintext ? 'a plaintext' : 'an'} object whose '
-          'key is overwritten while it reads gives one whole range',
+          'a range read of ${plaintext ? 'a plaintext' : 'an'} object$which '
+          'whose key is overwritten while it reads gives one whole range',
           () async {
             await backend.write(
               key,
-              older,
+              first,
               WriteOptions(
                 contentType: 'type/a',
                 metadata: const {'writer': 'a'},
@@ -241,7 +252,7 @@ void runSameKeyBattery(
             );
             final held = stack.holdNextRangeRead!();
             final range = backend
-                .readRange(key, start: 10, length: 200)
+                .readRange(key, start: start, length: end - start)
                 .then<Object>((v) => v, onError: (Object e) => e);
             await held.reached.boundedStep(
               sameKeyBound,
@@ -252,8 +263,8 @@ void runSameKeyBattery(
             expect(
               await range.boundedStep(sameKeyBound, 'the ranged read finishes'),
               anyOf(
-                equals(older.sublist(10, 210)),
-                equals(newer.sublist(10, 210)),
+                equals(first.sublist(start, end)),
+                equals(newer.sublist(start, end)),
               ),
               reason: 'one whole range, never an error and never a mix',
             );

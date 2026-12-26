@@ -1,4 +1,4 @@
-/// Makes a store with today's code, for 1.0.0 to write into: one encrypted
+/// Makes a store with today's code, for 1.0.0 to write into: one sealed
 /// object, under the root and names states.dart.in uses.
 library;
 
@@ -6,15 +6,8 @@ import 'dart:convert';
 
 import 'package:cellar/cellar.dart';
 
+import '../../../test/harness/test_encryption.dart';
 import '../api_2/encryptor.dart';
-
-final class _OneKey implements EncryptionKeyResolver {
-  @override
-  Future<Object?> resolveKey(String storageKey) async => 'key';
-
-  @override
-  void clearCache() {}
-}
 
 Future<void> main(List<String> args) async {
   final root = args.single;
@@ -23,9 +16,8 @@ Future<void> main(List<String> args) async {
     roots: StorageRoots(persistent: '$root/p', purgeable: '$root/c'),
     buckets: const {'main': BucketConfig()},
     defaultBucket: 'main',
-    encryption: CellarEncryption(
-      encryptor: const TestObjectEncryptorV2(),
-      keyResolver: _OneKey(),
+    encryption: testEncryption(
+      legacy: testLegacy(encryptor: const TestObjectEncryptorV2(), key: 'key'),
     ),
   );
   await cellar.open();

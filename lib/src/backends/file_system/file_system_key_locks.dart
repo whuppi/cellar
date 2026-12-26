@@ -12,7 +12,7 @@ import 'package:cellar/src/contract/key_locks.dart';
 /// lock as well, by polling; no queue of this instance serialises them.
 ///
 /// A take that finds the lock held answers null when it does not wait, and
-/// waits [lockWait] when it does, then throws the `WriteError` of [typed]. Any
+/// waits [lockWait] when it does, then throws the `WriteBusyError` of [typed]. Any
 /// other failure of a take is a `WriteError` too.
 final class FileSystemKeyLocks implements KeyLocks {
   /// The locks of the bucket whose port is [os].

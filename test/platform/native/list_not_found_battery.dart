@@ -22,7 +22,7 @@ void registerListNotFoundTests() {
       try {
         final folder = '${root.path}/store/sub';
         Directory(folder).createSync(recursive: true);
-        final leftover = File('$folder/a.cellar_tombstone.0123456789abcdef');
+        final leftover = File('$folder/a.cellar_tombstone.0123456789abc');
         leftover.writeAsBytesSync(const [1]);
         final keeper = File('$folder/a');
         keeper.writeAsBytesSync(const [2]);

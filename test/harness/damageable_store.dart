@@ -61,8 +61,14 @@ StorageBackend damageableBackend(
 ]) => damageable(store.backend, (key) => store.damage(key, how));
 
 /// An encryption layer over [inner], damaged where [inner] is.
-EncryptedBackend damageableEncrypted(StorageBackend inner) =>
-    damageable(encryptedOver(inner), (key) => damageObject(inner, key));
+/// It is built for [bucket].
+EncryptedBackend damageableEncrypted(
+  StorageBackend inner, {
+  required String bucket,
+}) => damageable(
+  encryptedOver(inner, bucket: bucket),
+  (key) => damageObject(inner, key),
+);
 
 /// A part store whose records a test can damage.
 DamageableStore damageablePartStore({

@@ -10,6 +10,7 @@ final class UnixNumbers {
   const UnixNumbers({
     required this.wouldBlock,
     required this.unsupported,
+    required this.noLockRecord,
     required this.closeOnExec,
     required this.pathTooLong,
     required this.noSpace,
@@ -23,6 +24,11 @@ final class UnixNumbers {
 
   /// The error numbers that say the filesystem has no file locks.
   final Set<int> unsupported;
+
+  /// `ENOLCK`: the kernel had no memory for a lock record, which passes, or a
+  /// network filesystem has no lock service, which stays. One answer cannot
+  /// tell the two apart.
+  final int noLockRecord;
 
   /// `O_CLOEXEC`: the descriptor is closed in a process this one starts, so a
   /// child can never keep a lock alive.

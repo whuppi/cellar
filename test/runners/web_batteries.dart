@@ -6,7 +6,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/cellar.dart' show Cellar;
+import 'package:cellar/cellar.dart' show BucketConfig, Cellar;
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
 
@@ -35,9 +35,10 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/damaged_record_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
-import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_types_battery.dart';
+import '../batteries/cipher_suite_battery.dart';
 import '../batteries/seal_format_battery.dart';
 import '../batteries/sealed_move_time_battery.dart';
 import '../batteries/sealed_objects_battery.dart';
@@ -45,6 +46,7 @@ import '../batteries/encryption_mark_clear_battery.dart';
 import '../batteries/header_read_battery.dart';
 import '../batteries/locked_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
+import '../batteries/chunk_buffer_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
 import '../batteries/eviction_order_model_battery.dart';
@@ -65,6 +67,7 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/later_minor_cellar_state_battery.dart';
 import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
+import '../batteries/own_key_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/own_records_battery.dart';
 import '../batteries/part_store_battery.dart';
@@ -80,6 +83,7 @@ import '../format/name_check_battery.dart';
 import '../format/part_store_spec_battery.dart';
 import '../format/record_build_battery.dart';
 import '../format/store_validator_battery.dart';
+import '../platform/web/chunk_buffer_web_battery.dart';
 import '../platform/web/later_minor_indexed_db_battery.dart';
 import '../platform/web/indexed_db_mark_writer_battery.dart';
 import '../platform/web/indexed_db_mark_born_battery.dart';
@@ -107,6 +111,9 @@ import '../batteries/callbacks_battery.dart';
 import '../batteries/cellar_names_stamp_battery.dart';
 import '../batteries/gate_refusal_battery.dart';
 import '../batteries/move_rewriting_battery.dart';
+import '../batteries/readme_encryption_claims_battery.dart';
+import '../batteries/sealed_layer_battery.dart';
+import '../batteries/sealed_transfers_battery.dart';
 import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
 import '../batteries/two_writers_battery.dart';
@@ -146,6 +153,7 @@ import '../platform/web/indexed_db_stranger_battery.dart';
 import '../platform/web/indexed_db_transferred_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/indexed_db_volume_key_path_battery.dart';
+import '../platform/web/sealed_format_web.dart';
 import '../platform/web/support_probe_battery.dart';
 import '../platform/web/volumes_battery.dart';
 import '../harness/forwarding_part_store.dart';
@@ -157,12 +165,16 @@ void runWebBatteries() {
   registerIdbDumpCodecTests();
   registerIdbDumpTests();
   registerCompatWebFixturesBattery();
+  registerSealedFormatWebTests();
   registerCompatSharedTests(
     selection: compatSeedsFromHybrid,
     replay: compatWebReplay,
   );
   // ── The same contract runs, byte-identical to the VM ──
-  runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
+  runStorageBackendConformance(
+    'InMemoryBackend',
+    create: (_) => InMemoryBackend(),
+  );
   runRevLaw('InMemoryBackend', InMemoryBackend.new);
   runMoveRewritingBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarNamesStampBattery('InMemoryBackend', InMemoryBackend.new);
@@ -177,14 +189,14 @@ void runWebBatteries() {
   for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
     runStorageBackendConformance(
       'PartStoreBackend on a capped fake of $limit bytes',
-      create: () => damageableBackend(
+      create: (_) => damageableBackend(
         damageablePartStore(partSize: limit, maxValueBytes: limit),
       ),
     );
   }
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
-    create: () => damageableEncrypted(InMemoryBackend()),
+    create: (bucket) => damageableEncrypted(InMemoryBackend(), bucket: bucket),
   );
 
   // ── What each stack declares, and what a scope does without it ──
@@ -215,6 +227,8 @@ void runWebBatteries() {
   runFakeTimeCanary();
   runFakeTimeBattery();
   runCoreBattery();
+  runChunkBufferBattery();
+  registerChunkBufferWebBattery();
   runEventLoopBattery();
   runRethrowBattery();
   runWholeNumberBattery();
@@ -267,17 +281,23 @@ void runWebBatteries() {
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
   runEncryptedBattery();
-  runObjectEncryptorBattery();
+  runEncryptedGeometryBattery();
   runEncryptionTypesBattery();
+  runCipherSuiteBattery();
   runSealFormatBattery();
-  runSealedObjectsBattery(
-    'InMemoryBackend',
-    () => (store: InMemoryBackend(), close: () async {}),
-  );
-  runSealedObjectsBattery(
-    'PartStoreBackend over MemoryPartStore',
-    () => (store: partStoreBackend(partSize: 1024), close: () async {}),
-  );
+  for (final (name, create) in <(String, SealedStore Function())>[
+    ('InMemoryBackend', () => (store: InMemoryBackend(), close: () async {})),
+    (
+      'PartStoreBackend over MemoryPartStore',
+      () => (store: partStoreBackend(partSize: 1024), close: () async {}),
+    ),
+  ]) {
+    runSealedObjectsBattery(name, create);
+    runSealedLayerBattery(name, create);
+    runSealedTransfersBattery(name, create);
+  }
+  runSealedRecordRoomBattery();
+  runReadmeEncryptionLayerClaims();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
     () => (store: InMemoryBackend(), close: () async {}),
@@ -309,10 +329,10 @@ void runWebBatteries() {
     closeInner: () => encryptedJumpMemory.dispose(),
   );
   runAskLawBattery();
-  runWalkBattery('InMemoryBackend', InMemoryBackend.new);
+  runWalkBattery('InMemoryBackend', (_) => InMemoryBackend());
   runWalkBattery(
     'PartStoreBackend over MemoryPartStore',
-    () => partStoreBackend(partSize: 64),
+    (_) => partStoreBackend(partSize: 64),
   );
   runListContractBattery();
   runEvictionOrderBattery();
@@ -378,31 +398,43 @@ void runWebBatteries() {
   }
   runKeyLengthBattery(
     'IndexedDbBackend',
-    () async => keyLengthStackOf(
+    (_) async => keyLengthStackOf(
       IndexedDbBackend(databaseName: 'cellar_key_length_${dbCounter++}'),
     ),
   );
   runKeyLengthBattery(
     'EncryptedBackend over IndexedDbBackend',
-    () async => keyLengthStackOf(
+    (bucket) async => keyLengthStackOf(
       encryptedOver(
         IndexedDbBackend(databaseName: 'cellar_key_length_${dbCounter++}'),
+        bucket: bucket,
       ),
     ),
   );
+  runOwnKeyBattery('InMemoryBackend', InMemoryBackend.new);
+  runOwnKeyBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 64),
+  );
+  runOwnKeyBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_own_key_${dbCounter++}'),
+    volumes: true,
+  );
   runWalkBattery(
     'IndexedDbBackend',
-    () => IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
+    (_) => IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
   );
   runWalkBattery(
     'EncryptedBackend over IndexedDbBackend',
-    () => encryptedOver(
+    (bucket) => encryptedOver(
       IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
+      bucket: bucket,
     ),
   );
   runStorageBackendConformance(
     'IndexedDbBackend',
-    create: () => damageableBackend(
+    create: (_) => damageableBackend(
       damageableIndexedDb('cellar_conformance_${dbCounter++}'),
     ),
     supportsMaterialize: true,
@@ -555,10 +587,14 @@ void runWebBatteries() {
     holdsRangeRead: true,
     encrypts: true,
   );
-  runSealedObjectsBattery('IndexedDbBackend', () {
+  SealedStore sealedIndexedDb() {
     final idb = IndexedDbBackend(databaseName: 'cellar_sealed_${dbCounter++}');
     return (store: idb, close: idb.dispose);
-  });
+  }
+
+  runSealedObjectsBattery('IndexedDbBackend', sealedIndexedDb);
+  runSealedLayerBattery('IndexedDbBackend', sealedIndexedDb);
+  runSealedTransfersBattery('IndexedDbBackend', sealedIndexedDb);
   runEncryptedOneCommitBattery('IndexedDbBackend', () {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_one_commit_${dbCounter++}',
@@ -567,16 +603,17 @@ void runWebBatteries() {
   });
   runKeyNamespaceBattery(
     'IndexedDbBackend',
-    () => IndexedDbBackend(databaseName: 'cellar_namespace_${dbCounter++}'),
+    (_) => IndexedDbBackend(databaseName: 'cellar_namespace_${dbCounter++}'),
   );
   runConditionsBattery(
     'InMemoryBackend',
-    () => ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
+    (_) =>
+        ConditionsStack(stack: InMemoryBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'InMemoryBackend without conditions',
-    () => ConditionsStack(
+    (_) => ConditionsStack(
       stack: InMemoryBackend(conditions: false),
       files: null,
       dispose: null,
@@ -585,13 +622,13 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore',
-    () =>
+    (_) =>
         ConditionsStack(stack: partStoreBackend(), files: null, dispose: null),
     conditions: true,
   );
   runConditionsBattery(
     'PartStoreBackend over MemoryPartStore without conditions',
-    () => ConditionsStack(
+    (_) => ConditionsStack(
       stack: partStoreBackend(conditions: false),
       files: null,
       dispose: null,
@@ -600,8 +637,8 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory',
-    () => ConditionsStack(
-      stack: encryptedOver(InMemoryBackend()),
+    (bucket) => ConditionsStack(
+      stack: encryptedOver(InMemoryBackend(), bucket: bucket),
       files: null,
       dispose: null,
     ),
@@ -609,25 +646,25 @@ void runWebBatteries() {
   );
   runConditionsBattery(
     'EncryptedBackend over InMemory without conditions',
-    () => ConditionsStack(
-      stack: encryptedOver(InMemoryBackend(conditions: false)),
+    (bucket) => ConditionsStack(
+      stack: encryptedOver(InMemoryBackend(conditions: false), bucket: bucket),
       files: null,
       dispose: null,
     ),
     conditions: false,
   );
-  runConditionsBattery('IndexedDbBackend', () {
+  runConditionsBattery('IndexedDbBackend', (_) {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_conditions_${dbCounter++}',
     );
     return ConditionsStack(stack: idb, files: null, dispose: idb.dispose);
   }, conditions: true);
-  runConditionsBattery('EncryptedBackend over IndexedDbBackend', () {
+  runConditionsBattery('EncryptedBackend over IndexedDbBackend', (bucket) {
     final idb = IndexedDbBackend(
       databaseName: 'cellar_conditions_${dbCounter++}',
     );
     return ConditionsStack(
-      stack: encryptedOver(idb),
+      stack: encryptedOver(idb, bucket: bucket),
       files: null,
       dispose: idb.dispose,
     );
@@ -664,20 +701,21 @@ void runWebBatteries() {
   });
   runMoveBucketBattery(
     'IndexedDbBackend',
-    () => IndexedDbBackend(databaseName: 'cellar_move_bucket_${dbCounter++}'),
+    (_) => IndexedDbBackend(databaseName: 'cellar_move_bucket_${dbCounter++}'),
   );
   runMovePrefixBattery(
     'IndexedDbBackend',
-    () => IndexedDbBackend(databaseName: 'cellar_move_prefix_${dbCounter++}'),
+    (_) => IndexedDbBackend(databaseName: 'cellar_move_prefix_${dbCounter++}'),
   );
   runBulkOverlapBattery(
     'IndexedDbBackend',
-    () => IndexedDbBackend(databaseName: 'cellar_overlap_${dbCounter++}'),
+    (_) => IndexedDbBackend(databaseName: 'cellar_overlap_${dbCounter++}'),
   );
   runBulkOverlapBattery(
     'EncryptedBackend over IndexedDbBackend',
-    () => encryptedOver(
+    (bucket) => encryptedOver(
       IndexedDbBackend(databaseName: 'cellar_overlap_${dbCounter++}'),
+      bucket: bucket,
     ),
   );
   runLegacyPairBattery('IndexedDbBackend', () {
@@ -747,4 +785,24 @@ void runWebBatteries() {
     );
   }, seeds: 4);
   runVolumesBattery();
+  runReadmeEncryptionClaimsBattery('Cellar over IndexedDB', () async {
+    final app = 'cellar_readme_claims_${dbCounter++}';
+    return (
+      open:
+          (
+            Map<String, BucketConfig> buckets,
+            CellarEncryption? encryption,
+          ) async {
+            final cellar = Cellar(
+              name: app,
+              buckets: buckets,
+              defaultBucket: 'main',
+              encryption: encryption,
+            );
+            await cellar.open();
+            return cellar;
+          },
+      loseRecord: null,
+    );
+  });
 }

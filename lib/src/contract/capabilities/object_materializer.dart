@@ -37,7 +37,9 @@ abstract interface class ObjectMaterializer {
   /// [privateCopy] — if `true`, the caller gets a private copy they may
   /// modify or delete. If `false`, the caller gets shared access; on the
   /// filesystem this is a hard link to the stored file (no copy), which a
-  /// write or a delete of the key does not change. Default: `false`.
+  /// write or a delete of the key does not change. Open it for reading only: a
+  /// program that writes into it changes the stored object itself. Default:
+  /// `false`.
   ///
   /// ## Behavior matrix
   ///
@@ -93,6 +95,7 @@ abstract interface class ObjectMaterializer {
   /// caller asked for: it names the handle, and nothing is stored under it.
   ///
   /// A stream that fails part-way leaves no file, and its error is rethrown.
+  /// [stream] may be of a narrower type, as in `StorageBackend.writeStream`.
   Future<MaterializedObject> materializeStream(
     Stream<List<int>> stream, {
     required String key,

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
 
+import 'package:cellar/src/backends/file_system/os/store_lock.dart'
+    show WriterAtWork;
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/contract/errors.dart';
 
@@ -52,7 +54,8 @@ final class FailureMapping {
 
   /// Runs [body], a write of the object (or prefix) [key], with its failures
   /// typed: a [StorageFullError] when the system says the disk is full or over
-  /// quota, a [KeyTooLongError] for a path it refuses, else a [WriteError].
+  /// quota, a [KeyTooLongError] for a path it refuses, a [WriteBusyError] when
+  /// another writer was in the way, else a [WriteError].
   Future<T> write<T>(String key, Future<T> Function() body) async {
     try {
       return await body();
@@ -65,6 +68,8 @@ final class FailureMapping {
             ? StorageFullError(key, cause: error)
             : _context.os.isPathTooLong(error)
             ? KeyTooLongError(key, length: key.length)
+            : error is WriterAtWork
+            ? WriteBusyError(key, cause: error)
             : WriteError(key, cause: error),
         stack,
       );
@@ -82,14 +87,22 @@ final class FailureMapping {
 
   /// [source], a stream that reads the store for [key], with the failure of its
   /// reads typed as in `StoreOpening.reading`, whenever it happens, so an error
-  /// in the middle of a stream arrives typed.
-  Stream<T> stream<T>(String key, Stream<T> source) async* {
+  /// in the middle of a stream arrives typed. When it fails before its first
+  /// item, [onUnread], when given, is asked first and may throw the error that says why.
+  Stream<T> stream<T>(
+    String key,
+    Stream<T> source, {
+    Future<void> Function()? onUnread,
+  }) async* {
+    var begun = false;
     try {
       // Not `yield*`, which forwards an error without raising it here.
       await for (final item in source) {
+        begun = true;
         yield item;
       }
     } on FileSystemException catch (error, stack) {
+      if (!begun && onUnread != null) await read(key, onUnread);
       Error.throwWithStackTrace(ReadError(key, cause: error), stack);
     }
   }

@@ -23,7 +23,6 @@ void _writeOptions() {
       final stamp = DateTime.utc(2026, 3, 1);
       final base = WriteOptions(
         encrypt: true,
-        encryptionKey: 'key',
         contentType: 'image/png',
         metadata: const {'a': 'b'},
         onProgress: progress,
@@ -33,7 +32,6 @@ void _writeOptions() {
       final copy = base.copyWith(agedFrom: stamp);
 
       expect(copy.encrypt, isTrue, reason: 'encrypt');
-      expect(copy.encryptionKey, 'key', reason: 'encryptionKey');
       expect(copy.contentType, 'image/png', reason: 'contentType');
       expect(copy.metadata, const {'a': 'b'}, reason: 'metadata');
       expect(
@@ -97,6 +95,7 @@ void _metadataValidation() {
         'cellar.encrypted',
         'cellar.originalSize',
         'cellar.encryptionChunkSize',
+        'cellar.enc.seal',
       });
     });
 
@@ -183,6 +182,16 @@ void _errors() {
       expect(e.toString(), 'StorageFullError(photos/x, cause: quota)');
     });
 
+    test('WriteBusyError is a WriteError carrying key + cause', () {
+      const e = WriteBusyError('photos/x', cause: 'another write');
+      expect(e, isA<WriteError>());
+      expect(e, isNot(isA<StorageFullError>()));
+      expect(e.key, 'photos/x');
+      expect(e.cause, 'another write');
+      expect(e.toString(), 'WriteBusyError(photos/x, cause: another write)');
+      expect(const WriteBusyError('k').toString(), 'WriteBusyError(k)');
+    });
+
     test('ReadError is a StorageError carrying key + cause', () {
       const e = ReadError('photos/x', cause: 'device error');
       expect(e, isA<StorageError>());
@@ -211,6 +220,7 @@ void _errors() {
         InvalidKeyError('a', 'reason'),
         WriteError('a'),
         StorageFullError('a'),
+        WriteBusyError('a'),
         ReadError('a'),
       ];
       for (final e in errs) {

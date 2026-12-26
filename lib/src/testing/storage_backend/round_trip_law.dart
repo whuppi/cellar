@@ -37,6 +37,26 @@ void roundTripLaw(Suite s, StorageBackend Function() backend) {
       expect(await drain(backend().readStream('s')), equals(data));
     });
 
+    s.check('writeStream takes a stream of a narrower type, a '
+        'Stream<Uint8List>', () async {
+      final data = sized(200 * 1024);
+      // A Dart stream keeps its own type: a `transform` of it is checked against
+      // that type, not against the parameter's.
+      Stream<Uint8List> narrower() async* {
+        for (var at = 0; at < data.length; at += 64 * 1024) {
+          final end = at + 64 * 1024;
+          yield Uint8List.sublistView(
+            data,
+            at,
+            end < data.length ? end : data.length,
+          );
+        }
+      }
+
+      await backend().writeStream('narrower', narrower());
+      expect(await backend().read('narrower'), equals(data));
+    });
+
     s.check('a stream that fills one buffer again for each chunk stores the '
         'bytes each chunk had', () async {
       // No two chunks are alike, so a buffer that is kept shows.

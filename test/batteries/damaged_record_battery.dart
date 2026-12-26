@@ -20,11 +20,11 @@ import 'package:cellar/src/testing/storage_backend/storage_backend_conformance.d
 import 'package:test/test.dart';
 
 import '../harness/damageable_store.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/kit_time.dart';
 import '../harness/part_stacks.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'chunk_drain_race_battery.dart' show keysOf, writeOldTwoChunks;
 
@@ -40,7 +40,7 @@ Matcher _damaged(String key) =>
 /// [create] builds, which the harness's `damageObject` can damage.
 void runDamagedObjectChecks(FutureOr<StorageBackend> Function() create) {
   final suite = StorageBackendConformance(
-    create: create,
+    create: (_) => create(),
     timeFactor: kitTimeFactor,
     damageObject: damageObject,
   );
@@ -445,6 +445,17 @@ void runDamagedRecordBattery(String label, DamageableStore Function() create) {
           expect(await backend.read('b'), _bytes('old-c'));
         }, timeout: t(15));
 
+        test('a move onto its own key leaves it as it is, through the mover '
+            'as through a scope', () async {
+          await plant(how);
+          final held = await store.partsHeld();
+          await backend.capabilities.mover!.move('b', 'b');
+          await move('b', 'b');
+          expect(await backend.exists('b'), isTrue);
+          await expectLater(backend.head('b'), _damaged('b'));
+          expect(await store.partsHeld(), held);
+        }, timeout: t(15));
+
         test('it stands in the way of a key below it, as any object '
             'does', () async {
           await plant(how);
@@ -468,11 +479,7 @@ void runDamagedRecordBattery(String label, DamageableStore Function() create) {
               oldStore: InMemoryBackend(),
               current: backend,
             ),
-            EncryptedBackend(
-              inner: backend,
-              encryptor: FakeEncryptor(),
-              keyResolver: const FixedKeyResolver('key'),
-            ),
+            encryptedOver(backend),
           ];
           for (final layer in layers) {
             for (final withInfo in [false, true]) {

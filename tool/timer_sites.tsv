@@ -10,6 +10,7 @@ lib/src/cellar/lifecycle/lifecycle_runner.dart	timer	1	the scheduled pass
 lib/src/cellar/lifecycle/lifecycle_runner.dart	timeout	3	the bounds on a pass, a sweep and the last save at dispose
 lib/src/cellar/lifecycle/deletion_now.dart	timer	1	the bound on the trusted source
 lib/src/backends/file_system/os/store_lock.dart	delayed	1	another process holds the lock and sends no event
+lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	delayed	1	a lock record that the kernel gets back sends no event
 lib/src/backends/file_system/os/platform/windows/retry_while_shared.dart	delayed	1	a sharing violation sends no event
 lib/src/testing/kit/contract_check.dart	timeout	1	the bound of a check
 lib/src/foundation/callbacks.dart	timeout	1	the bound of an asking callback in background work: a call that never completes sends no event
@@ -36,6 +37,7 @@ tool/ask_mutation.dart	timeout	1	the bound on a child test process, which is kil
 tool/bench/age_pass.dart	stopwatch	2	a benchmark measures real time
 tool/bench/eviction_candidates.dart	stopwatch	1	a benchmark measures real time
 tool/bench/layers.dart	stopwatch	1	a benchmark measures real time
+tool/bench/seal_stream/bin/seal_stream.dart	stopwatch	1	a benchmark measures real time
 tool/compat/native/cross_version.dart	timeout	1	the bound of a run of a release tag: the process sends no event when it hangs
 tool/compat/native/cross_version.dart	delayed	1	the poll of a release run's process tree until none is alive: the processes send no event when they end
 test/platform/native/compat_cross_version_battery.dart	delayed	1	the poll for a spawned release run to start: the process sends no event when it starts

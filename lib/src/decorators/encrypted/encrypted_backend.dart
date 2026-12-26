@@ -7,6 +7,7 @@ import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/store_clearer.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
+import 'package:cellar/src/contract/capabilities/stored_entries.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
@@ -90,7 +91,7 @@ import 'package:meta/meta.dart';
 //    the new place, and the stored bytes go as they are.
 final class EncryptedBackend
     with DisposeGuard
-    implements StorageBackend, ObjectMaterializer {
+    implements StorageBackend, ObjectMaterializer, StoredEntries {
   /// Wraps `inner` so that objects are sealed and opened by `encryption`, as
   /// the bucket named `bucket`.
   ///
@@ -337,6 +338,16 @@ final class EncryptedBackend
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
       _reads.walk(prefix, withInfo: withInfo);
+
+  @internal
+  @override
+  Stream<ObjectEntry> walkStored(String prefix) async* {
+    checkNotDisposed();
+    await _opening.ready(prefix);
+    yield* _inner
+        .walk(prefix, withInfo: true)
+        .where((entry) => !_opening.hides(entry.key));
+  }
 
   @override
   Future<ListPage> listPage(

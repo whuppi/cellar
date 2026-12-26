@@ -1,4 +1,4 @@
-/// The checks a backend or an encryptor of the application's own must pass, as
+/// The checks a backend or a cipher suite of the application's own must pass, as
 /// code to run.
 ///
 /// Six suites ship here, with no test framework behind them:
@@ -20,12 +20,12 @@
 /// - `IdentityConformance`: the etags of stored objects. An etag never repeats
 ///   for two states of a key, over a run of writes, metadata changes, moves
 ///   and deletes.
-/// - `ObjectEncryptorConformance`: the `ObjectEncryptor` contract. An empty
-///   plaintext is framed, a ciphertext that was cut, changed or put together
-///   from two is refused, so is another encryption key, no two ciphertexts are
-///   alike, the length of a ciphertext tells the plaintext size, and whole
-///   objects come back. It takes an encryptor and two encryption keys, and needs
-///   no backend. It cannot tell whether the cipher is secure.
+/// - `CipherSuiteConformance`: the `CipherSuite` contract. Texts of every size
+///   around a chunk come back, one changed bit of the ciphertext, the tag, the
+///   nonce, the associated data or the key is refused, the key is copied, no
+///   call leaves a trace in another, and a suite that cellar numbers gives the
+///   published answers of its cipher. It needs no backend. It cannot tell
+///   whether a cipher of your own is secure.
 ///
 /// A suite asserts nothing. It builds a fresh backend for each check, runs the
 /// check, and leaves the verdict to the caller, in one of two ways. A report,
@@ -33,7 +33,7 @@
 ///
 /// ```dart
 /// final report = await StorageBackendConformance(
-///   create: MyBackend.new,
+///   create: (_) => MyBackend(),
 /// ).run();
 /// expect(report.passed, isTrue, reason: report.toString());
 /// ```
@@ -41,10 +41,22 @@
 /// Or one test per check, so a failure names the check:
 ///
 /// ```dart
-/// final suite = StorageBackendConformance(create: MyBackend.new);
+/// final suite = StorageBackendConformance(create: (_) => MyBackend());
 /// for (final check in suite.checks) {
 ///   test(check.name, check.run);
 /// }
+/// ```
+///
+/// Every suite gives `create` the name of the bucket it builds the stack for. A
+/// stack with no encryption may ignore it. An encryption layer binds each object
+/// to its bucket's name, so it takes it:
+///
+/// ```dart
+/// create: (bucket) => EncryptedBackend(
+///   inner: MyBackend(),
+///   bucket: bucket,
+///   encryption: encryption,
+/// )
 /// ```
 ///
 /// Each run of a check has its own variables, cleanups and expectations, so
@@ -70,6 +82,8 @@ import 'backend.dart' show PartStoreBackend;
 import 'cellar.dart' show Cellar, Lifecycle;
 import 'src/testing/fakes/memory_part_store.dart' show MemoryPartStore;
 
+export 'src/testing/cipher_suite/cipher_suite_conformance.dart'
+    show CipherSuiteConformance;
 export 'src/testing/conditions/conditions_conformance.dart'
     show ConditionsConformance, ConditionsStack;
 export 'src/testing/key_locks/key_locks_conformance.dart'
@@ -80,8 +94,6 @@ export 'src/testing/identity/identity_conformance.dart'
 export 'src/testing/kit/contract_check.dart' show CheckOutcome, ContractCheck;
 export 'src/testing/kit/report.dart'
     show CheckResult, ConformanceFailure, ConformanceReport;
-export 'src/testing/object_encryptor/object_encryptor_conformance.dart'
-    show ObjectEncryptorConformance;
 export 'src/testing/same_key/same_key_conformance.dart'
     show SameKeyConformance, SameKeyStack;
 export 'src/testing/storage_backend/storage_backend_conformance.dart'

@@ -421,6 +421,9 @@ final class KeptNamesOs implements FileSystemOs {
   bool get dropsTrailingDots => _inner.dropsTrailingDots;
 
   @override
+  bool get olderWriteDeletedFirst => _inner.olderWriteDeletedFirst;
+
+  @override
   String baseOf(String given) => _inner.baseOf(given);
 
   /// Deletes the file [path] names. A kept name whose canonical name is also a
@@ -575,6 +578,10 @@ final class KeptNamesOs implements FileSystemOs {
       ? _inner.listFolder(path, recursive: recursive)
       : _listKept(path, recursive: recursive);
 
+  /// Asked of a volume's folder, whose names are never kept ones.
+  @override
+  Stream<String> linksUnder(String path) => _inner.linksUnder(path);
+
   Stream<FolderEntry> _listKept(String path, {required bool recursive}) async* {
     for (final entry in await _list(path, recursive: recursive)) {
       yield entry;
@@ -644,6 +651,12 @@ final class KeptNamesOs implements FileSystemOs {
     path,
     (canonical) => _inner.lockFile(canonical, wait: wait, shared: shared),
   );
+
+  @override
+  Future<bool?> isLockFree(String path) => _inner.isLockFree(path);
+
+  @override
+  Future<bool> deleteFreeLock(String path) => _inner.deleteFreeLock(path);
 
   @override
   bool get lockSupported => _inner.lockSupported;

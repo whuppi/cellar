@@ -71,9 +71,9 @@ final class EncryptedReads {
     if (isStateKey(key)) return _inner.read(key);
     for (var attempt = 1; attempt <= _attempts; attempt++) {
       final info = await _headOf(key);
-      if (_seen.isSealed(info)) {
+      if (_sealed.recordOf(info) case final record?) {
         try {
-          return await _sealed.read(key, known: info);
+          return await _sealed.read(key, known: record);
         } on NoLongerSealed {
           continue;
         }
@@ -180,11 +180,11 @@ final class EncryptedReads {
     }
     for (var attempt = 1; attempt <= _attempts; attempt++) {
       final info = await _headOf(key);
-      if (_seen.isSealed(info)) {
+      if (_sealed.recordOf(info) case final record?) {
         try {
           // Not `yield*`: what this stream throws before its first byte may
           // start the read over.
-          await for (final chunk in _sealed.readStream(key, known: info)) {
+          await for (final chunk in _sealed.readStream(key, known: record)) {
             yield chunk;
           }
           return;
@@ -260,13 +260,13 @@ final class EncryptedReads {
     Object? earlier;
     for (var attempt = 1; attempt <= _attempts; attempt++) {
       final info = await _headOf(key);
-      if (_seen.isSealed(info)) {
+      if (_sealed.recordOf(info) case final record?) {
         try {
           return await _sealed.readRange(
             key,
             start: start,
             length: length,
-            known: info,
+            known: record,
           );
         } on NoLongerSealed {
           continue;

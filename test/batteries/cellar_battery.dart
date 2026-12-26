@@ -12,11 +12,11 @@ import 'package:test/test.dart';
 
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/heard_by_zone.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
+import '../harness/test_encryption.dart';
 
 void runCellarBattery() {
   _facade();
@@ -765,12 +765,7 @@ void _facade() {
       test('over an encrypted bucket it is the sum of the entries stored '
           'bytes, and larger than the plain sum', () async {
         final cellar = Cellar.withBackends({
-          'main': EncryptedBackend(
-            inner: InMemoryBackend(),
-            encryptor: FakeEncryptor(),
-            keyResolver: const FixedKeyResolver('test-key'),
-            encryptByDefault: true,
-          ),
+          'main': encryptedOver(InMemoryBackend(), bucket: 'main'),
         }, defaultBucket: 'main');
         await cellar.open();
         addTearDown(cellar.dispose);
@@ -885,12 +880,7 @@ void _facade() {
           final cellar = Cellar.withBackends(
             {'default': PartStoreBackend(store: store, partSize: 4)},
             defaultBucket: 'default',
-            encryption: encrypted
-                ? CellarEncryption(
-                    encryptor: FakeEncryptor(),
-                    keyResolver: const FixedKeyResolver('k'),
-                  )
-                : null,
+            encryption: encrypted ? testEncryption() : null,
           );
           await cellar.open();
           addTearDown(cellar.dispose);
@@ -1346,6 +1336,33 @@ void _lifecycleEviction() {
 
         await cellar.dispose();
       });
+
+      test('with a keyPrefix, clears the keys under it and leaves the objects '
+          'of every other cellar on the store', () async {
+        final backend = InMemoryBackend();
+        final mine = ['tmp/junk', 'tmp/a/b'];
+        final others = ['user/a/doc', 'tmpfile', 'top'];
+        for (final key in [...mine, ...others]) {
+          await backend.write(key, Uint8List(1));
+        }
+
+        final cellar = Cellar.withBackends(
+          {'scratch': backend},
+          defaultBucket: 'scratch',
+          keyPrefix: 'tmp',
+          lifecycles: {'scratch': const Lifecycle.scratch()},
+        );
+        await cellar.open();
+
+        for (final key in mine) {
+          expect(backend.sizeOf(key), isNull, reason: key);
+        }
+        for (final key in others) {
+          expect(backend.sizeOf(key), isNotNull, reason: key);
+        }
+
+        await cellar.dispose();
+      });
     });
 
     group('multiple buckets', () {
@@ -1551,10 +1568,7 @@ void _encryptedClear() {
     Cellar open() => Cellar.withBackends(
       {'main': inner},
       defaultBucket: 'main',
-      encryption: CellarEncryption(
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      ),
+      encryption: testEncryption(),
     );
     final first = open();
     await first.open();
@@ -1574,10 +1588,7 @@ void _encryptedClear() {
       Cellar open() => Cellar.withBackends(
         {'main': inner},
         defaultBucket: 'main',
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('k'),
-        ),
+        encryption: testEncryption(),
       );
       final first = open();
       await first.open();

@@ -36,8 +36,9 @@ import 'package:cellar/src/backends/file_system/format/file_system_names.dart'
     show pathOf;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaSeal;
 
-import '../test/harness/fake_encryptor.dart' show FixedKeyResolver;
+import '../test/harness/test_encryption.dart';
 import '../test/harness/reserved_stores_1_0.dart';
 import 'compat/api_2/adapter.dart';
 import 'compat/api_2/encryptor.dart';
@@ -520,7 +521,9 @@ Future<void> _conflictShape({
       const WriteOptions(contentType: 'c/two'),
     );
     if (!_sameBytes(await upgrade.read(key), replaced)) {
-      failures.add('conflict: 2.0.0 reads back different bytes after its write');
+      failures.add(
+        'conflict: 2.0.0 reads back different bytes after its write',
+      );
     }
     final chunk0 = await backend.head('${key}__g1__c0');
     if (chunk0 == null || chunk0.size != 65536) {
@@ -563,23 +566,25 @@ Future<void> _conflictShape({
       '${whole['error'] ?? 'different bytes'}',
     );
   }
-  const ranges = [
-    (65536 - 16, 64),
-    (100000, 5000),
-    (replacedLength - 10, 100),
-  ];
+  const ranges = [(65536 - 16, 64), (100000, 5000), (replacedLength - 10, 100)];
   final answers = (read['ranges']! as List).cast<Map<String, Object?>>();
   for (var i = 0; i < ranges.length; i++) {
     final (start, length) = ranges[i];
-    final end = start + length < replacedLength ? start + length : replacedLength;
+    final end = start + length < replacedLength
+        ? start + length
+        : replacedLength;
     final expected = replaced.sublist(start, end);
     final answer = answers[i];
     if (answer['error'] != null) {
       final error = '${answer['error']}';
       if (!error.contains('Error')) {
-        failures.add('conflict: 1.0.0 range $start+$length failed untyped: $error');
+        failures.add(
+          'conflict: 1.0.0 range $start+$length failed untyped: $error',
+        );
       } else {
-        stdout.writeln('conflict: 1.0.0 refused range $start+$length cleanly: $error');
+        stdout.writeln(
+          'conflict: 1.0.0 refused range $start+$length cleanly: $error',
+        );
       }
     } else if (answer['bytes'] != base64Encode(expected)) {
       failures.add(
@@ -592,7 +597,9 @@ Future<void> _conflictShape({
   final reopened = ChunkedBackendUpgrade(oldStore: again, current: again);
   try {
     if (!_sameBytes(await reopened.read(key), replaced)) {
-      failures.add('conflict: 2.0.0 reads different bytes after 1.0.0 read the store');
+      failures.add(
+        'conflict: 2.0.0 reads different bytes after 1.0.0 read the store',
+      );
     }
   } finally {
     await reopened.dispose();
@@ -600,8 +607,8 @@ Future<void> _conflictShape({
   }
 }
 
-/// A store 2.0.0 is born with: its object is encrypted and named
-/// `cellar.encrypted` only, never the bare name. 1.0.0 opens it read-only and
+/// A store 2.0.0 is born with: the record of its encrypted object holds the
+/// seal entry, never the bare name. 1.0.0 opens it read-only and
 /// reads the object as its stored bytes, changing no byte; then 1.0.0 writes
 /// an encrypted object, which 2.0.0 hands out as the stored bytes it is, since
 /// the store's birth is 2 and the bare name is not the layer's there.
@@ -619,14 +626,19 @@ Future<void> _bornShape({
   final plain = _bytes(3000, 31);
   final newer = _bytes(2000, 32);
 
-  Cellar encrypted() => Cellar.withBackends(
-    {'default': FileSystemBackend(storeDir.path)},
-    defaultBucket: 'default',
-    encryption: const CellarEncryption(
-      encryptor: TestObjectEncryptorV2(),
-      keyResolver: FixedKeyResolver(testEncryptionKey),
+  // The bucket reads plain objects too: what 1.0.0 writes here is one for it.
+  Cellar encrypted() => Cellar.withBackends({
+    'default': encryptedOver(
+      FileSystemBackend(storeDir.path),
+      bucket: 'default',
+      encryption: testEncryption(
+        legacy: testLegacy(
+          encryptor: const TestObjectEncryptorV2(),
+          key: testEncryptionKey,
+        ),
+      ),
     ),
-  );
+  }, defaultBucket: 'default');
 
   final born = encrypted();
   await born.open();
@@ -639,11 +651,12 @@ Future<void> _bornShape({
   final rawInfo = await raw.head(secret);
   final stored = await raw.read(secret);
   if (rawInfo == null ||
-      !rawInfo.metadata.containsKey('cellar.encrypted') ||
+      !rawInfo.metadata.containsKey(metaSeal) ||
+      rawInfo.metadata.containsKey('cellar.encrypted') ||
       rawInfo.metadata.containsKey('encrypted')) {
     failures.add(
       'born: 2.0.0 wrote $secret with metadata ${rawInfo?.metadata}; a store '
-      'born at 2.0.0 writes cellar.encrypted and never the bare name',
+      'born at 2.0.0 writes $metaSeal and never the names of an older format',
     );
   }
 

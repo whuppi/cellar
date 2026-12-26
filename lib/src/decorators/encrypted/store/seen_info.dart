@@ -162,8 +162,10 @@ final class SeenInfo {
   /// [info] when no byte is needed to know what it is, null when the bytes must
   /// say. A record that describes its body is believed, but for a bare claim.
   /// The claim names the size of the plaintext, and a ciphertext is longer than
-  /// that by a header and a MAC at least: an object with room for both is taken
-  /// as the claim says, unless its record does not describe it.
+  /// that by a header and one MAC for each chunk: an object whose length fits is
+  /// taken as the claim says, unless its record does not describe it. Any other
+  /// length is no ciphertext of that size, as when an application added to the
+  /// object and kept its metadata.
   ///
   /// An object of just the named size is plain, but for one: a ciphertext that
   /// was cut to exactly that length, which its header tells ([judged]). Without
@@ -182,7 +184,16 @@ final class SeenInfo {
           ? _judgedPlain(info)
           : null;
     }
-    return described && info.size >= _shortest(named) ? info : null;
+    return described &&
+            info.size >= _shortest(named) &&
+            mayFrame(
+              storedSize: info.size,
+              originalSize: named,
+              headerSize: _encryptor.headerSize,
+              macSize: _encryptor.chunkMacSize,
+            )
+        ? info
+        : null;
   }
 
   /// The plaintext size the record of [info] names, or null without one.
@@ -346,6 +357,13 @@ final class SeenInfo {
   /// Whether [info] is encrypted in the older format, by its record.
   bool isOldEncrypted(ObjectInfo info) =>
       !isSealed(info) && isEncryptedRecord(info.metadata, _storeBorn());
+
+  /// The layer's names in a record of the older format for [info], which
+  /// [isOldEncrypted]. They are cellar's own names, whichever [info] has: the
+  /// bare ones are the caller's to use, and one of the caller's in their place
+  /// would make the ciphertext pass for plain content.
+  Map<String, String> oldNamesOf(ObjectInfo info) =>
+      encryptedLayerNames(info.metadata, _storeBorn());
 
   /// Whether the plaintext size of [info] comes from a header read: an
   /// encrypted object whose metadata names no size.

@@ -194,6 +194,13 @@ final class ObjectPairs {
         : null;
   }
 
+  /// The CRC-32 a copy of the body with [facts] is stored with, when the entry
+  /// names one. The time is not asked: a restore may have changed it. A checksum
+  /// taken from the copied bytes instead would call a damaged copy whole. Null
+  /// when the entry has none, or names a body of another size.
+  int? crcOfCopy(SidecarEntry entry, FileFacts facts) =>
+      entry.body?.size == facts.size ? entry.body?.crc32 : null;
+
   /// Whether two stats are of one body: every commit gives its body a
   /// modification time no other commit of the bucket has.
   bool sameBody(FileFacts a, FileFacts b) =>
@@ -448,5 +455,18 @@ final class ObjectPairs {
       crc.add(chunk);
     }
     return crc.value;
+  }
+
+  /// The entry of the object a commit replaces, which the new sidecar keeps as
+  /// `previous` for a crash before the body is in place. A sidecar the system
+  /// does not let be read has none to keep: the object is damaged, and the
+  /// write that heals its key goes on. The commit renames over that same file,
+  /// so it fails when the file is held only for now.
+  Future<SidecarEntry> replacedEntry(String path, FileFacts facts) async {
+    try {
+      return (await readEntry(path, facts)).entry;
+    } on FileSystemException {
+      return SidecarEntry.none;
+    }
   }
 }

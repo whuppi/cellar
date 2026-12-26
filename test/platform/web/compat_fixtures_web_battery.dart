@@ -23,11 +23,9 @@ import '../../../tool/compat/core/idb_dump.dart';
 import '../../../tool/compat/core/model.dart';
 import '../../../tool/compat/core/ops.dart';
 import '../../../tool/compat/core/run.dart';
-import '../../../tool/compat/core/test_encryptor.dart';
 import '../../../tool/compat/core/web_encrypted_plan.dart';
 import '../../../tool/compat/known_defects_of.dart';
 import '../../../tool/compat/web/idb_io.dart';
-import '../../harness/fake_encryptor.dart';
 import '../../harness/timeouts.dart';
 
 const String _fixtureRoot = 'test/fixtures/compat';
@@ -48,14 +46,11 @@ Future<dynamic> _ask(
 /// encrypted.
 Cellar _todayCellar(String stack, String name) {
   final backend = IndexedDbBackend(databaseName: name);
-  final StorageBackend backing = stack == 'webEncrypted'
-      ? EncryptedBackend(
-          inner: backend,
-          encryptor: const TestObjectEncryptorV2(),
-          keyResolver: const FixedKeyResolver(testEncryptionKey),
-        )
-      : backend;
-  return Cellar.withBackends({'default': backing}, defaultBucket: 'default');
+  return Cellar.withBackends(
+    {'default': backend},
+    defaultBucket: 'default',
+    encryption: stack == 'webEncrypted' ? compatEncryptionV2() : null,
+  );
 }
 
 /// Checks one committed run of [stack] under [seed], written by [tag].

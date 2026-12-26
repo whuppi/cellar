@@ -10,6 +10,7 @@ import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/object_listing.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
@@ -40,6 +41,7 @@ final class ObjectDeletes {
     required this._gate,
     required this._listing,
     required this._opening,
+    required this._ownFiles,
     required this._pairs,
     required this._paths,
   });
@@ -49,6 +51,7 @@ final class ObjectDeletes {
   final CommitGate _gate;
   final ObjectListing _listing;
   final StoreOpening _opening;
+  final OwnFiles _ownFiles;
   final ObjectPairs _pairs;
   final StorePaths _paths;
 
@@ -63,13 +66,14 @@ final class ObjectDeletes {
         // A bucket whose folder is missing holds no object: nothing to
         // delete, and an etag asked for is not there.
         () => _gate.changing(
-          [_gate.stripeOf(key)],
+          _ownFiles.stripesOf(key),
           ifAbsent: () {
             if (ifMatch != null) {
               throw PreconditionFailedError(key, expected: ifMatch);
             }
           },
           (change) async {
+            if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
             await _pairs.checkCondition(
               file,
               ifAbsent: false,
@@ -106,7 +110,6 @@ final class ObjectDeletes {
   /// What `FileSystemBackend.deletePrefix` does.
   Future<void> deletePrefix(String prefix) async {
     _context.checkNotDisposed();
-    keys.validateBackendPrefix(prefix);
     // Holds every path under the prefix, so a commit of one lands before the
     // delete starts or after it ends, never between its sidecar and its
     // rename; and every stripe, so no other instance commits meanwhile.
@@ -197,7 +200,9 @@ final class ObjectDeletes {
     ];
     final entries = [
       for (final entry in listed)
-        if (_entryMatches(entry, startNames, prefix, partial)) entry,
+        if (_entryMatches(entry, startNames, prefix, partial) ||
+            await _isOlderObjectUnder(entry, startNames, prefix))
+          entry,
     ];
     await removeFiles(change, [
       for (final entry in entries)
@@ -229,6 +234,22 @@ final class ObjectDeletes {
     if (fsnames.isSplitPiece(name)) return false;
     final segment = fsnames.segmentOf([name]);
     return segment != null && segment.startsWith(partial);
+  }
+
+  /// Whether the file [entry] is an object an earlier build stored under a
+  /// metadata file's name, and [prefix] reaches its key. [_entryMatches] takes
+  /// such a file for the metadata of the shorter key.
+  Future<bool> _isOlderObjectUnder(
+    FolderEntry entry,
+    List<String> startNames,
+    String prefix,
+  ) async {
+    final name = nameOf(entry.path);
+    if (!entry.isFile || !name.endsWith(keys.sidecarSuffix)) return false;
+    final key = _paths.keyOfBody(name, startNames);
+    return key != null &&
+        key.startsWith(prefix) &&
+        !await _ownFiles.isOwn(entry.path);
   }
 
   /// The body and sidecar paths of the keys [prefix] reaches through a split
@@ -265,11 +286,16 @@ final class ObjectDeletes {
   /// the sidecars. A power cut then never keeps a sidecar's removal and
   /// loses its body's, which would leave an object that lost its metadata,
   /// and the cost is two flushes per folder, however many files there are.
-  /// A write temp that refuses to go stays, since it is not an object.
+  /// A write temp that refuses to go stays, since it is not an object. A file
+  /// with a sidecar's name and a sidecar of its own is an object an earlier
+  /// build stored, and goes in the first phase.
   Future<void> removeFiles(MayChange change, List<String> files) async {
+    final all = files.toSet();
     final sidecars = {
       for (final file in files)
-        if (file.endsWith(keys.sidecarSuffix)) file,
+        if (file.endsWith(keys.sidecarSuffix) &&
+            !all.contains(_paths.sidecarOf(file)))
+          file,
     };
     for (final phase in [
       [
@@ -285,7 +311,11 @@ final class ObjectDeletes {
           // A write temp is no object, and one that cannot be deleted is in
           // use (Windows refuses a file its writer has open): it is left to
           // its writer, which commits after this delete or removes it, and
-          // to the sweep of old temps at open when the writer died.
+          // to the sweep of old temps at open when the writer died. POSIX
+          // refuses nothing, so there the temp of another instance's write is
+          // deleted here, or goes to the trash with its folder, and that write
+          // fails with a WriteError and stores nothing. A buffered write of
+          // this instance holds its key, so this delete waits for it.
           if (!_paths.isWriteTemp(file)) {
             Error.throwWithStackTrace(error, stack);
           }

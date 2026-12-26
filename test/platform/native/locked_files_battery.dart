@@ -11,6 +11,7 @@ import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
 import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 
 Uint8List _bytes(String text) => Uint8List.fromList(text.codeUnits);
@@ -31,12 +32,13 @@ void registerLockedFilesTests() {
       final cellar = Cellar(
         name: 'app',
         roots: StorageRoots(persistent: '$base/p', purgeable: '$base/c'),
-        buckets: const {'main': BucketConfig()},
+        buckets: const {
+          'main': BucketConfig(encryptionMode: EncryptionMode.byDefault),
+        },
         defaultBucket: 'main',
         encryption: encrypted
-            ? CellarEncryption(
-                encryptor: FakeEncryptor(),
-                keyResolver: const FixedKeyResolver('key'),
+            ? testEncryption(
+                legacy: testLegacy(encryptor: FakeEncryptor(), key: 'key'),
               )
             : null,
         onNotice: notices.add,
@@ -59,9 +61,6 @@ void registerLockedFilesTests() {
       await stream.forEach(all.add);
       return all.takeBytes();
     }
-
-    Future<void> layMeta(String key, String left) =>
-        File('${body(key)}.meta.json').writeAsString(left);
 
     test('without encryption a handle is made of the stored bytes only when '
         'they are asked for', () async {
@@ -87,10 +86,17 @@ void registerLockedFilesTests() {
 
     /// The bucket as a cut of 1.0.0 leaves it: `secret` is the ciphertext of
     /// [plain], whole, and `open` a plain object, and the metadata file of each
-    /// holds [left]: 1.0.0 wrote that file in place, after the body.
-    Future<void> layCut(String left, Uint8List plain) async {
+    /// holds [left]: 1.0.0 wrote that file in place, after the body. With
+    /// [encrypted] the ciphertext is given.
+    Future<void> layCut(
+      String left,
+      Uint8List plain, {
+      bool encrypted = false,
+    }) async {
       Directory('$base/p/app/main').createSync(recursive: true);
-      final cipher = await FakeEncryptor().encryptBytes(plain, 'key');
+      final cipher = encrypted
+          ? plain
+          : await FakeEncryptor().encryptBytes(plain, 'key');
       File(body('secret')).writeAsBytesSync(cipher);
       File(body('open')).writeAsBytesSync(_bytes('the open'));
       for (final key in ['secret', 'open']) {
@@ -121,13 +127,45 @@ void registerLockedFilesTests() {
           expect(info.size, plain.length);
           expect(info.metadata, isEmpty);
 
-          expect(await cellar.read('open'), _bytes('the open'));
-          expect((await cellar.head('open'))!.encrypted, isFalse);
-          final listed = {
-            for (final info in await cellar.list(''))
-              info.key: (info.encrypted, info.size),
-          };
-          expect(listed, {'secret': (true, plain.length), 'open': (false, 8)});
+          // No header says what these bytes are, and the record that could is
+          // damaged: they may be ciphertext, so no read hands them out.
+          final damaged = throwsA(isA<CorruptedMetadataError>());
+          await expectLater(cellar.read('open'), damaged);
+          await expectLater(cellar.readStream('open').drain<void>(), damaged);
+          await expectLater(
+            cellar.readRange('open', start: 0, length: 2),
+            damaged,
+          );
+          await expectLater(cellar.materialize('open'), damaged);
+          await expectLater(cellar.head('open'), damaged);
+          expect(
+            await bytesOf(await cellar.materialize('open', decrypt: false)),
+            _bytes('the open'),
+          );
+
+          // It is listed, with a null info; `list`, which has no null, gives
+          // the stored size and calls it encrypted.
+          expect(
+            {
+              await for (final entry in cellar.walk('', withInfo: true))
+                entry.key: entry.info?.size,
+            },
+            {'secret': plain.length, 'open': null},
+          );
+          expect(
+            {
+              for (final info in await cellar.list(''))
+                info.key: (info.encrypted, info.size),
+            },
+            {'secret': (true, plain.length), 'open': (true, 8)},
+          );
+
+          // A write with no condition replaces it, and a delete removes it.
+          await cellar.write('open', _bytes('new'));
+          expect(await cellar.read('open'), _bytes('new'));
+          await layCut(left, plain);
+          await cellar.delete('open');
+          expect(await cellar.exists('open'), isFalse);
         });
 
         test('a copy, a move and a metadata change keep the object '
@@ -139,15 +177,21 @@ void registerLockedFilesTests() {
           await cellar.replaceMetadata('secret', metadata: {'m': '1'});
           expect(await cellar.read('secret'), plain);
           expect((await cellar.head('secret'))!.metadata, {'m': '1'});
-          await layMeta('secret', left);
+          // The change sealed the object: the cut one of 1.0.0 is laid again.
+          await layCut(left, plain);
           await cellar.move('secret', 'moved');
-          await cellar.move('open', 'open2');
+          await expectLater(
+            cellar.move('open', 'open2'),
+            throwsA(isA<CorruptedMetadataError>()),
+          );
 
           for (final key in ['copied', 'moved']) {
             expect(await cellar.read(key), plain, reason: key);
             expect((await cellar.head(key))!.encrypted, isTrue, reason: key);
           }
-          expect(await cellar.read('open2'), _bytes('the open'));
+          // The object with no header is where it was, whole.
+          expect(await cellar.exists('open2'), isFalse);
+          expect(File(body('open')).readAsBytesSync(), _bytes('the open'));
         });
 
         test('without encryption, over a store with a mark, each read throws '
@@ -222,9 +266,13 @@ void registerLockedFilesTests() {
       final long = Uint8List.fromList([
         for (var i = 0; i < 200000; i++) i & 0xFF,
       ]);
+      // As 1.0.0 streamed it, before this build opens the store.
+      final body = BytesBuilder();
+      await FakeEncryptor()
+          .encryptStream(Stream.value(long), 'key')
+          .forEach(body.add);
+      await layCut('', body.takeBytes(), encrypted: true);
       final cellar = await opened(encrypted: true);
-      await cellar.writeStream('secret', Stream.value(long));
-      await layMeta('secret', '');
 
       expect(await cellar.read('secret'), long);
       expect((await cellar.head('secret'))!.size, long.length);

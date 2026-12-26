@@ -16,7 +16,8 @@ import '../harness/timeouts.dart';
 /// any custom [StorageBackend] — must pass it identically, on the VM and in
 /// Chrome. Invoke once per backend from a runner.
 ///
-/// [create] must return a fresh, empty backend for each test.
+/// [create] must return a fresh, empty backend for each test, built for the
+/// bucket it is given.
 /// [supportsMaterialize] gates the platform-handle check: an in-memory store
 /// and a bare part-store engine have no filesystem path or Blob URL to hand
 /// out, so they pass `false`; where it is `true`, a backend that hands out no
@@ -25,7 +26,7 @@ import '../harness/timeouts.dart';
 /// platform gives a test no way to do it.
 void runStorageBackendConformance(
   String label, {
-  required StorageBackend Function() create,
+  required StorageBackend Function(String bucket) create,
   bool supportsMaterialize = false,
   bool canDamage = true,
 }) {

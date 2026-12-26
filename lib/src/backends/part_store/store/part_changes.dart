@@ -87,7 +87,7 @@ final class PartChanges {
           if (error.key != key) Error.throwWithStackTrace(error, stack);
         }
       }
-      throw WriteError(key, cause: 'the object kept changing');
+      throw WriteBusyError(key, cause: 'the object kept changing');
     });
   }
 
@@ -156,7 +156,7 @@ final class PartChanges {
         await _holds.afterSwapRemove(leave, key, rec.readable);
         return;
       }
-      throw WriteError(key, cause: 'the object kept changing');
+      throw WriteBusyError(key, cause: 'the object kept changing');
     });
   }
 
@@ -229,7 +229,7 @@ final class PartChanges {
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     final leave = await _mark.mayChange(create: true);
-    final held = await _holds.holdRecord(sourceKey);
+    final held = await _holds.holdRecord(sourceKey, toWrite: true);
     try {
       final rec = held.rec;
       _records.checkProjectedRecord(destKey, rec.contentType, rec.metadata);
@@ -261,12 +261,16 @@ final class PartChanges {
     Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
   ) async {
     checkNotDisposed();
+    if (sourceKey == destKey) {
+      // Nothing changes, so a record that cannot be read stays as it is too.
+      if (await _reader.exists(sourceKey)) return;
+      throw ObjectNotFoundError(sourceKey);
+    }
     final leave = await _mark.mayChange(create: true);
     await _queue.runAll([sourceKey, destKey], () async {
       for (var round = 0; round < 8; round++) {
         final source = await _records.read(sourceKey);
         if (source == null) throw ObjectNotFoundError(sourceKey);
-        if (sourceKey == destKey) return;
         await _records.requireFreeKey(destKey);
         final metadata = rewrite(Map.of(source.metadata));
         _records.checkProjectedRecord(destKey, source.contentType, metadata);
@@ -377,7 +381,7 @@ final class PartChanges {
         );
         return;
       }
-      throw WriteError(sourceKey, cause: 'the object kept changing');
+      throw WriteBusyError(sourceKey, cause: 'the object kept changing');
     });
   }
 
@@ -435,7 +439,7 @@ final class PartChanges {
           if (error.key != key) Error.throwWithStackTrace(error, stack);
         }
       }
-      throw WriteError(key, cause: 'the object kept changing');
+      throw WriteBusyError(key, cause: 'the object kept changing');
     });
   }
 
@@ -474,7 +478,7 @@ final class PartChanges {
           throw rekeyed(error, key);
         }
       }
-      throw WriteError(key, cause: 'the object kept changing');
+      throw WriteBusyError(key, cause: 'the object kept changing');
     });
   }
 }

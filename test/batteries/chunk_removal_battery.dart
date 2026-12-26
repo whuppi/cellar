@@ -7,8 +7,8 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/testing/same_key/same_key_conformance.dart';
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'chunk_drain_race_battery.dart'
     show
@@ -498,12 +498,25 @@ void runChunkRemovalBattery() {
   group('the removal record of an encrypted old store', () {
     test('is recognised, and the next open removes its chunks', () async {
       final inner = InMemoryBackend();
-      final old = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('removal-key'),
+      // The records of the old layout, each encrypted as 1.0.0 did it.
+      final plain = InMemoryBackend();
+      await writeOldTwoChunks(plain, 'k', 0);
+      final legacy = testLegacy();
+      for (final key in await keysOf(plain)) {
+        final info = (await plain.head(key))!;
+        await plantLegacy(
+          inner,
+          key,
+          await plain.read(key),
+          legacy: legacy,
+          metadata: info.metadata,
+          contentType: info.contentType,
+        );
+      }
+      final old = encryptedOver(
+        inner,
+        encryption: testEncryption(legacy: legacy),
       );
-      await writeOldTwoChunks(old, 'k', 0);
       await old.replaceMetadata(
         'k__manifest',
         metadata: {'cellar.removed': '1'},
@@ -642,7 +655,7 @@ void runChunkRemovalBattery() {
     'the same-key conformance passes on a chunk stack whose object is old',
     () async {
       final report = await SameKeyConformance(
-        create: () async {
+        create: (_) async {
           final held = Completer<void>();
           final old = WalkingStore(WalkCount());
           await writeOldTwoChunks(old, 'photos/one', 0);

@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/handles.dart';
 import 'package:cellar/src/backends/file_system/store/leftover_sweep.dart';
+import 'package:cellar/src/backends/file_system/store/name_conflicts.dart';
 import 'package:cellar/src/backends/file_system/store/names_upgrade.dart';
 import 'package:cellar/src/backends/file_system/store/object_commit.dart';
 import 'package:cellar/src/backends/file_system/store/object_deletes.dart';
@@ -19,6 +20,7 @@ import 'package:cellar/src/backends/file_system/store/object_metadata.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/object_reads.dart';
 import 'package:cellar/src/backends/file_system/store/object_transfers.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
 import 'package:cellar/src/backends/file_system/store/store_clear.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
@@ -89,6 +91,10 @@ import 'package:meta/meta.dart';
 /// On a filesystem with no file locks the instances are not coordinated, and
 /// `onNotice` hears of it once.
 ///
+/// A write takes its lock once its bytes are in a temp file. So a write of one
+/// instance that meets a [deletePrefix] of another over its key may fail with
+/// [WriteError], and then nothing of it is stored; write again.
+///
 /// A condition (`ifAbsent`, `ifMatch`) is checked inside that commit, under
 /// the same lock, so it is exact against every isolate and process on the
 /// machine: see [ObjectInfo.etag] for what an etag is made of.
@@ -114,7 +120,8 @@ import 'package:meta/meta.dart';
 /// On Linux and Android, where links are refused (Android refuses them to
 /// apps), the handle is the path of a descriptor the backend keeps open,
 /// `/proc/<pid>/fd/<n>`: a snapshot, with no file name of the key and one
-/// descriptor per live handle, which `dispose` closes.
+/// descriptor per live handle, which `dispose` closes. The path is for this
+/// process only.
 ///
 /// A filesystem that makes no links on any other system (FAT, exFAT) gets the
 /// object's own path with `isSnapshot` false, a dispose that does nothing, and
@@ -245,6 +252,12 @@ final class FileSystemBackend
       id: ownerId ?? Owners.randomName(),
     );
     final pairs = ObjectPairs(context: context, owners: owners, paths: paths);
+    final ownFiles = OwnFiles(
+      context: context,
+      gate: gate,
+      pairs: pairs,
+      paths: paths,
+    );
     final leftovers = _leftovers = LeftoverSweep(
       context: context,
       flusher: flusher,
@@ -253,6 +266,7 @@ final class FileSystemBackend
       owners: owners,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     final opening = _opening = StoreOpening(
       backup: backup,
@@ -279,6 +293,7 @@ final class FileSystemBackend
       owners: owners,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     final listing = _listing = ObjectListing(
       context: context,
@@ -287,15 +302,21 @@ final class FileSystemBackend
       opening: opening,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     final commits = _commits = ObjectCommit(
       backup: backup,
       clock: clock,
+      conflicts: NameConflicts(
+        context: context,
+        leftovers: leftovers,
+        listing: listing,
+        ownFiles: ownFiles,
+        paths: paths,
+      ),
       context: context,
       flusher: flusher,
       gate: gate,
-      leftovers: leftovers,
-      listing: listing,
       opening: opening,
       owners: owners,
       pairs: pairs,
@@ -310,6 +331,7 @@ final class FileSystemBackend
       opening: opening,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     _metadata = ObjectMetadata(
       clock: clock,
@@ -319,6 +341,7 @@ final class FileSystemBackend
       opening: opening,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     _reads = ObjectReads(
       context: context,
@@ -327,6 +350,7 @@ final class FileSystemBackend
       pairs: pairs,
       paths: paths,
       failures: failures,
+      ownFiles: ownFiles,
     );
     _transfers = ObjectTransfers(
       commits: commits,
@@ -336,6 +360,7 @@ final class FileSystemBackend
       owners: owners,
       pairs: pairs,
       paths: paths,
+      ownFiles: ownFiles,
     );
     final volumes = _volumes = VolumeFolders(
       backup: backup,
@@ -657,8 +682,13 @@ final class FileSystemBackend
   /// Writes the names that begin `cellar.` into the sidecar as [stamp] writes
   /// the age: the etag, `lastModified`, the body and the age stamp stay, and
   /// nothing is reported. With [durable] a power cut after the call returned
-  /// does not bring the old names back, whatever the bucket's durability; on
-  /// a volume that has no full flush a `relaxed` bucket keeps its own level.
+  /// does not bring the old names back, whatever the bucket's durability. On a
+  /// volume that has no full flush a stamp promises what a write of the same
+  /// bucket does: a `relaxed` one keeps its own level and is told nothing, and a
+  /// `strict` one fails with [WriteError].
+  ///
+  /// A damaged sidecar throws [CorruptedObjectError], whatever [ifMatch] is:
+  /// nothing is written, and [rewrite] is not asked.
   @override
   @internal
   Future<void> stampCellarNames(

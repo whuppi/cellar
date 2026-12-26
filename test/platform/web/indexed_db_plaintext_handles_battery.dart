@@ -26,7 +26,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import 'refusing_files.dart';
 
 /// The bytes a handle's Blob URL serves.
@@ -105,11 +105,9 @@ final class _Layer {
   final web_backend.IndexedDbBackend inner;
   final web_backend.IndexedDbBackend plain;
 
-  late final EncryptedBackend layer = EncryptedBackend(
-    inner: inner,
-    encryptor: FakeEncryptor(),
-    keyResolver: const FixedKeyResolver('web-key'),
-    plaintextMaterializer: plain,
+  late final EncryptedBackend layer = encryptedOver(
+    inner,
+    plaintextStore: plain,
   );
 }
 
@@ -157,6 +155,31 @@ void runIndexedDbPlaintextHandlesBattery() {
         await bHandle.dispose();
         await shared.dispose();
         await privateCopy.dispose();
+      });
+
+      test('a handle made of a stream of a narrower type serves its '
+          'bytes', () async {
+        final backend = _Layer(_name('narrower'));
+        addTearDown(backend.inner.dispose);
+        addTearDown(backend.plain.dispose);
+        final data = Uint8List.fromList([
+          for (var i = 0; i < 300 * 1024; i++) i % 251,
+        ]);
+        // As a decrypted copy is streamed, and as a caller's own stream.
+        Stream<Uint8List> narrower() async* {
+          for (var at = 0; at < data.length; at += 100 * 1024) {
+            yield Uint8List.sublistView(data, at, at + 100 * 1024);
+          }
+        }
+
+        for (final maker in [
+          backend.plain.capabilities.materializer!,
+          backend.layer.capabilities.materializer!,
+        ]) {
+          final handle = await maker.materializeStream(narrower(), key: 'made');
+          expect(await _bytesAt(handle), data);
+          await handle.dispose();
+        }
       });
 
       test(

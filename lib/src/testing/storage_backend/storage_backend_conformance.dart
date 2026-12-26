@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/report.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
@@ -44,7 +45,11 @@ final class StorageBackendConformance {
   });
 
   /// A fresh, empty backend for each check.
-  final FutureOr<StorageBackend> Function() create;
+  ///
+  /// Its argument is the name of the bucket the backend is built for: give it to
+  /// an encryption layer, which binds every object to it. A stack with no
+  /// encryption may ignore it.
+  final FutureOr<StorageBackend> Function(String bucket) create;
 
   /// How long one check may run before it fails, at a desk.
   final Duration checkBound;
@@ -101,11 +106,11 @@ const String damagedObjectTag = 'damaged object';
 /// checks have always run.
 void storageBackendChecks(
   Suite s,
-  FutureOr<StorageBackend> Function() create, {
+  FutureOr<StorageBackend> Function(String bucket) create, {
   FutureOr<void> Function(StorageBackend backend, String key)? damageObject,
 }) {
   late StorageBackend backend;
-  s.setUp(() async => backend = await create());
+  s.setUp(() async => backend = await create(conformanceBucket));
 
   roundTripLaw(s, () => backend);
   writeAtomicityLaw(s, () => backend);

@@ -12,6 +12,7 @@ import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
 import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
+import 'package:cellar/src/cellar/lifecycle/unanswered_run.dart';
 import 'package:cellar/src/cellar/lifecycle/walk_tracker.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
@@ -267,6 +268,7 @@ final class EvictionPass {
         ? <String>{}
         : bucket.takeStuck();
     final refusals = RefusalRun();
+    final questions = UnansweredRun();
     final heads = HeadsSeen();
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null || ageNow == null
@@ -339,9 +341,9 @@ final class EvictionPass {
       bucket.walk = walk;
       try {
         bucket.step = 'listing the walk';
-        // With information, so the walk carries each object's age stamp: the
-        // age rule counts from it and size order ranks by it where it exists.
-        await for (final entry in bucket.scope.walk('', withInfo: true)) {
+        // The store's own entries, with each object's age stamp. A callback
+        // hears of an object what a head says, never what the walk listed.
+        await for (final entry in bucket.scope.walkStored('')) {
           if (_stopped.isCompleted) return current();
           walk.met(entry);
           seen++;
@@ -403,6 +405,7 @@ final class EvictionPass {
               judged,
               heads,
               failed,
+              questions,
               cutoff: cutoff,
               trusted: trusted,
             )) {
@@ -438,6 +441,7 @@ final class EvictionPass {
                   judged,
                   heads,
                   failed,
+                  questions,
                   trusted: trusted,
                 )) {
               candidates.add(judged);
@@ -610,6 +614,7 @@ final class EvictionPass {
     // Inside a walk the reports of this head and delete are the walk's own:
     // they settle the entry the walk already counted.
     walk?.holdOwn(entry);
+    final ObjectEntry deleted;
     try {
       bucket.step = 'evicting ${entry.key}';
       if (_stopped.isCompleted) return _Outcome.kept;
@@ -622,6 +627,7 @@ final class EvictionPass {
         return _Outcome.kept;
       }
       if (_stopped.isCompleted) return _Outcome.kept;
+      deleted = _judge.entryOf(current);
       await debugBeforeEvictionDelete?.call(entry.key);
       // The delete is made on that head's etag, so a write since the head is
       // refused by the condition: that is "changed". A backend without
@@ -639,8 +645,8 @@ final class EvictionPass {
     } finally {
       walk?.releaseOwn();
     }
-    tell(() => onEvicted?.call(bucket.name, entry, reason));
-    tell(() => bucket.lifecycle?.onEvicted?.call(bucket.name, entry, reason));
+    tell(() => onEvicted?.call(bucket.name, deleted, reason));
+    tell(() => bucket.lifecycle?.onEvicted?.call(bucket.name, deleted, reason));
     return _Outcome.deleted;
   }
 }

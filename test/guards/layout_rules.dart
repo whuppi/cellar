@@ -66,9 +66,11 @@ String _layerOfTarget(String target) {
   return layerOf(target) ?? 'other';
 }
 
-/// Whether [path] is in one of the two seams of the foundation: the turn of the
-/// event loop, and the elapsed-time reading behind the clock.
+/// Whether [path] is in one of the three seams of the foundation: the turn of
+/// the event loop, the elapsed-time reading behind the clock, and the buffer a
+/// chunk is gathered in.
 bool _foundationSeam(String path) =>
+    path.startsWith('lib/src/foundation/chunk_buffer/') ||
     path.startsWith('lib/src/foundation/event_loop/') ||
     path.startsWith('lib/src/foundation/monotonic/');
 

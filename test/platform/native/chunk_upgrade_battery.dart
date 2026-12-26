@@ -26,11 +26,9 @@ import 'package:test/test.dart';
 
 import '../../batteries/chunk_drain_race_battery.dart'
     show GatedStore, PausedStream, writeOldTwoChunks;
-import '../../../tool/compat/api_2/encryptor.dart';
-import '../../../tool/compat/core/test_encryptor.dart';
 import '../../batteries/encrypted_chunk_record.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/committed_chunked_store.dart';
-import '../../harness/fake_encryptor.dart' show FixedKeyResolver;
 import '../../harness/fixture_law.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/step_log.dart';
@@ -1433,16 +1431,9 @@ void runChunkUpgradeTests() {
         await writeOldTwoChunks(old, 'a', 0);
         final current = InMemoryBackend();
         final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-        final cellar = Cellar.withBackends(
-          {'default': up},
-          defaultBucket: 'default',
-          encryption: encrypted
-              ? CellarEncryption(
-                  encryptor: const TestObjectEncryptorV2(),
-                  keyResolver: const FixedKeyResolver(testEncryptionKey),
-                )
-              : null,
-        );
+        final cellar = Cellar.withBackends({
+          'default': encrypted ? encryptedOver(up, bucket: 'default') : up,
+        }, defaultBucket: 'default');
         await cellar.open();
         return (cellar: cellar, up: up, current: current, old: old);
       }
@@ -1667,16 +1658,11 @@ void runChunkUpgradeTests() {
     for (final encrypted in [false, true]) {
       final stack = encrypted ? 'encrypted' : 'plain';
 
-      Cellar scopeOver(StorageBackend backend) => Cellar.withBackends(
-        {'default': backend},
-        defaultBucket: 'default',
-        encryption: encrypted
-            ? CellarEncryption(
-                encryptor: const TestObjectEncryptorV2(),
-                keyResolver: const FixedKeyResolver(testEncryptionKey),
-              )
-            : null,
-      );
+      Cellar scopeOver(StorageBackend backend) => Cellar.withBackends({
+        'default': encrypted
+            ? encryptedOver(backend, bucket: 'default')
+            : backend,
+      }, defaultBucket: 'default');
 
       test('$stack: opened without the layer, a conditional write on the etag '
           'from before the drain fails and changes nothing', () async {

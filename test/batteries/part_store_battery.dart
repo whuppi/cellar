@@ -17,9 +17,9 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../harness/failing_part_store.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/hold.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import '../harness/forwarding_part_store.dart';
 
@@ -359,6 +359,26 @@ final class _HoldSweepStore extends ForwardingPartStore {
       await hold.arrive();
     }
     return super.deleteParts(generation);
+  }
+}
+
+/// A store in which another writer replaces the object `k` before every read of
+/// its record.
+final class _ReplacedAtEveryLook extends ForwardingPartStore {
+  _ReplacedAtEveryLook() : super.memory();
+
+  Future<void> Function()? replace;
+  bool _replacing = false;
+
+  @override
+  Future<PartRecord?> readRecord(String key) async {
+    final run = replace;
+    if (run != null && !_replacing && key == 'k') {
+      _replacing = true;
+      await run();
+      _replacing = false;
+    }
+    return super.readRecord(key);
   }
 }
 
@@ -763,15 +783,14 @@ void runPartStoreBattery() {
         }
       });
 
-      test('598 bytes are the least that take an encrypted object of 100 '
-          'bytes, and each digit of the size needs one more', () async {
-        for (final (size, least) in [(10, 597), (100, 598), (1000, 599)]) {
+      // The room is kept for the longest seal entry, so the size of the object
+      // changes nothing.
+      test('809 bytes are the least that take an encrypted object, of one '
+          'chunk or of several', () async {
+        const least = 809;
+        for (final size in [10, 100, 1000, 9000]) {
           for (final limit in [least, least - 1]) {
-            final layer = EncryptedBackend(
-              inner: over(limit),
-              encryptor: FakeEncryptor(),
-              keyResolver: const FixedKeyResolver('limit-key'),
-            );
+            final layer = encryptedOver(over(limit));
             addTearDown(layer.dispose);
             final write = layer.write('a', seq(size));
             if (limit == least) {
@@ -1917,7 +1936,34 @@ void runPartStoreBattery() {
       await _expectNoOrphanParts(failStore);
     });
 
-    test('a store that always fails the check gives a WriteError after 32 '
+    test('an object replaced at every look is a ReadError to a read and a '
+        'WriteBusyError to a copy', () async {
+      final store = _ReplacedAtEveryLook();
+      final b = PartStoreBackend(store: store, partSize: _partSize);
+      final other = PartStoreBackend(store: store, partSize: _partSize);
+      addTearDown(b.dispose);
+      addTearDown(other.dispose);
+      await b.write('k', seq(200, 1));
+      await other.exists('k');
+      store.replace = () => other.write('k', seq(200, 2));
+      await expectLater(
+        b.read('k'),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'k')),
+      );
+      await expectLater(
+        b.readStream('k').drain<void>(),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'k')),
+      );
+      await expectLater(
+        b.copy('k', 'to'),
+        throwsA(isA<WriteBusyError>().having((e) => e.key, 'key', 'k')),
+      );
+      store.replace = null;
+      expect(await b.exists('to'), isFalse);
+      expect(await b.read('k'), seq(200, 2));
+    });
+
+    test('a store that always fails the check gives a WriteBusyError after 32 '
         'rounds and leaves no part behind', () async {
       final refuseStore = _AlwaysRefuseStore();
       final b = PartStoreBackend(store: refuseStore, partSize: _partSize);
@@ -1929,7 +1975,7 @@ void runPartStoreBattery() {
       await expectLater(
         b.write('k', seq(200, 2)),
         throwsA(
-          isA<WriteError>().having(
+          isA<WriteBusyError>().having(
             (e) => e.cause,
             'cause',
             contains('kept changing'),

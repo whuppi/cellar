@@ -301,8 +301,13 @@ final class Lifecycle {
   /// `maxAge` on that bucket: `maxAge` is for what may be lost.
   final Duration? maxAge;
 
-  /// Clear the whole bucket when `Cellar.open` runs. Useful for
+  /// Clear the bucket when `Cellar.open` runs. Useful for
   /// scratch / temp buckets that should never survive an app restart.
+  ///
+  /// A cellar with no `keyPrefix` clears the whole bucket, as
+  /// `Cellar.clearBucket` does. A cellar with a `keyPrefix` clears the objects
+  /// and the volumes under its prefix, and leaves those of every other cellar
+  /// on the bucket.
   ///
   /// Every open clears it, whoever else has the store open: a second instance (a
   /// tab, a process) deletes what the first one wrote.
@@ -340,6 +345,10 @@ final class Lifecycle {
   /// `Cellar.onEvictionError` hears of it with the object's key, and the pass
   /// goes on. An object it keeps never ends a pass, however many there are: the
   /// pass goes past each and evicts newer ones.
+  ///
+  /// After eight calls in a row that have not answered in time the pass asks no
+  /// more and keeps every object it would have asked about; the next pass asks
+  /// again, from the object after those eight.
   final FutureOr<bool> Function(ObjectEntry entry)? canEvict;
 
   /// Called once for each object the runner deleted, after the delete, with

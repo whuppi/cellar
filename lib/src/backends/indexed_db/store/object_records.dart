@@ -215,7 +215,7 @@ final class ObjectRecords {
   /// Makes the old object at [key] current for a user's change: moved here, by
   /// another instance or tab, or gone. A move that finds the record changed
   /// looks the key up again, at most a few times; a lease held past the wait
-  /// throws a [WriteError], since a change cannot wait for ever.
+  /// throws a [WriteBusyError], since a change cannot wait for ever.
   Future<void> makeCurrent(String key, OldObjectsEngine rung) async {
     for (var attempt = 0; attempt < 4; attempt++) {
       final found = await find(key);
@@ -223,10 +223,10 @@ final class ObjectRecords {
       final answer = await rung.moveNow(key, waitForLease: true);
       if (answer == OldMove.moved) return;
       if (answer == OldMove.held) {
-        throw WriteError(key, cause: 'the object is held by a reader');
+        throw WriteBusyError(key, cause: 'the object is held by a reader');
       }
     }
-    throw WriteError(key, cause: 'the object kept changing');
+    throw WriteBusyError(key, cause: 'the object kept changing');
   }
 
   /// Fails when a copy or a move cannot land at [destKey].

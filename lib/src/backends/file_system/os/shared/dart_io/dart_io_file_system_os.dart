@@ -48,6 +48,9 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   @override
   bool get dropsTrailingDots => false;
 
+  @override
+  bool get olderWriteDeletedFirst => false;
+
   // The host's form, not the port's: `dart:io` of the host takes the path, and
   // a port of one system is tested on another. A host is Windows when its
   // working folder does not start with `/`: a Windows folder begins with a
@@ -120,7 +123,8 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 
   /// Removes the tombstones a delete left under [baseDir] on any system: a file
   /// held open at its delete is renamed to a tombstone, and removed here once
-  /// the holder lets go.
+  /// the holder lets go. A name that only holds the marker is an object's that
+  /// an earlier build stored, and stays.
   @override
   Future<void> sweepTombstones(
     String baseDir, {
@@ -273,6 +277,22 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
     out.onResume = () => sub?.resume();
     out.onCancel = () => sub?.cancel();
     return out.stream;
+  }
+
+  @override
+  Stream<String> linksUnder(String path) async* {
+    try {
+      final entities = Directory(path)
+          .list(recursive: true, followLinks: false);
+      await for (final entity in entities) {
+        if (entity is Link) yield entity.path;
+      }
+    } on FileSystemException catch (error, stack) {
+      final failed = folderOfListingError(error.path ?? path);
+      if (!await isGoneNow(this, failed)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+    }
   }
 
   @override

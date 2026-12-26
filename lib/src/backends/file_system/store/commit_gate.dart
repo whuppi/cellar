@@ -47,22 +47,53 @@ final class HeldStripes {
   const HeldStripes._();
 }
 
+/// Which lock files the holder of a [MayChange] has.
+enum LocksHeld {
+  /// None: a fill, which writes temps and folders only.
+  none,
+
+  /// Those of keys, without the volume lock.
+  keys,
+
+  /// The volume lock, alone or with those of keys.
+  volume,
+}
+
 /// The proof that a body may change the store: its lock files are held, the
 /// store's epoch is the one this instance last read, and the mark lets this
 /// build write. Only [CommitGate] makes one; a mutating call of the disk is
 /// reachable only through [os].
 final class MayChange {
-  const MayChange._(this.os);
+  const MayChange._(this.os, this.stripes);
 
   /// The disk's mutating calls. Reads go through the store's context.
   final ChangingOs os;
+
+  /// The lock files held, by their numbers: those of keys and
+  /// [CommitGate.volumeStripe].
+  final Set<int> stripes;
+
+  /// Whether the lock file of every key is held. Then no commit, delete or move
+  /// is in progress in any instance, and a metadata file with no body beside it
+  /// is what a crash left.
+  bool get holdsEveryKey => CommitGate.keyStripes.every(stripes.contains);
+
+  /// Which kinds of lock files are held. The format mark is written under the volume lock,
+  /// and a holder of key locks cannot take that one later: the queue of this
+  /// instance joins every lane a call names at once, so a call for all of them
+  /// that waits for the holder would stand before it, and both would wait.
+  LocksHeld get locks => stripes.contains(CommitGate.volumeStripe)
+      ? LocksHeld.volume
+      : stripes.isEmpty
+      ? LocksHeld.none
+      : LocksHeld.keys;
 }
 
 /// A [MayChange] for a test that changes a folder directly, without a
 /// [CommitGate]. Production code never calls it: a store change takes its
 /// token from [CommitGate.changing] or [CommitGate.mayFill].
 MayChange mayChangeForTesting(SpecCheckedFileSystemOs os) =>
-    MayChange._(ChangingOs(os));
+    MayChange._(ChangingOs(os), const {});
 
 /// What a change attempt answers: its body's value, or the epoch it found
 /// moved, so the mark is read again before the body runs.
@@ -192,6 +223,7 @@ final class CommitGate {
     FutureOr<T> Function()? ifAbsent,
     Duration? wait,
   }) async {
+    final held = stripes.toSet();
     while (true) {
       if (!_markRead) await _readMarkUnderVolume();
       final attempt = await underStripes<_Attempt<T>>(
@@ -200,7 +232,7 @@ final class CommitGate {
           _context.checkNotStopped();
           if (await _readEpoch() != _epoch) return _Moved<T>();
           _checkMark();
-          final change = MayChange._(ChangingOs(_context.os));
+          final change = MayChange._(ChangingOs(_context.os), held);
           return _Ran(await body(change));
         },
         ifAbsent: ifAbsent == null
@@ -217,7 +249,7 @@ final class CommitGate {
     }
   }
 
-  /// The proof of this store for a body that already holds the lock files of
+  /// The proof of this store for a body that already holds the volume lock of
   /// the same folder under another spelling. The lock files are one, so the
   /// proof is this store's own checked disk, issued under those stripes: the
   /// epoch and the mark are read again, as [changing] reads them before its
@@ -225,7 +257,7 @@ final class CommitGate {
   Future<MayChange> underSameLocks() async {
     await _readMarkNow();
     _checkMark();
-    return MayChange._(ChangingOs(_context.os));
+    return MayChange._(ChangingOs(_context.os), const {volumeStripe});
   }
 
   /// Runs [body] as [changing] does, for background work: when the store may
@@ -254,9 +286,13 @@ final class CommitGate {
   /// checks them again under its stripes before it changes the store.
   Future<MayChange> mayFill() async {
     _context.checkNotDisposed();
+    return _mayFillNow();
+  }
+
+  Future<MayChange> _mayFillNow() async {
     if (!_markRead || await _readEpoch() != _epoch) await _obeyMarkNow();
     _checkMark();
-    return MayChange._(ChangingOs(_context.os));
+    return MayChange._(ChangingOs(_context.os), const {});
   }
 
   /// Throws the refusal of the remembered mark: a reader above this build
@@ -274,6 +310,21 @@ final class CommitGate {
     } on IncompatibleStoreError catch (error, stack) {
       if (error.readable) return null;
       Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// The proof for a failed call that removes what it made itself, a temp or a
+  /// staged folder. It is given after dispose too, while dispose waits for the
+  /// call: the owner is this instance's until then. Null where the store may not
+  /// be changed, once dispose has stopped waiting, and when the look itself
+  /// fails. It never throws, so the call's own error is the one its caller
+  /// hears; what stays is the sweep's.
+  Future<MayChange?> mayCleanUp() async {
+    try {
+      _context.checkNotStopped();
+      return await _mayFillNow();
+    } on Object {
+      return null;
     }
   }
 
@@ -405,14 +456,14 @@ final class CommitGate {
   }
 
   /// Takes the stripe lock of [key] without waiting and answers its release,
-  /// or null when a writer holds the lock. The caller already holding the
-  /// stripe (a commit cleaning its own folder) passes [alreadyHeld].
+  /// or null when a writer holds the lock. A caller that holds lock files (a
+  /// commit cleaning its own folder) passes them as [alreadyHeld].
   Future<Future<void> Function()?> holdStripeIfFree(
     String key, {
-    int? alreadyHeld,
+    required Set<int> alreadyHeld,
   }) async {
     final stripe = stripeOf(key);
-    if (alreadyHeld == stripe) return () async {};
+    if (alreadyHeld.contains(stripe)) return () async {};
     final StoreLock lock;
     try {
       lock = await _context.os.lockFile(
@@ -438,4 +489,7 @@ final class CommitGate {
   /// The lock file every change of the bucket's volumes holds; a stripe
   /// number after the stripes of the objects' keys.
   static const int volumeStripe = stripeCount;
+
+  /// The lock files of all keys.
+  static final Set<int> keyStripes = {for (var i = 0; i < stripeCount; i++) i};
 }

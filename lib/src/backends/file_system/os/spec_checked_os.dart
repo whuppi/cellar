@@ -102,6 +102,14 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   static const String _tombstone = 'tombstone';
 
+  /// Whether the file at [path], outside the reserved folder, is a write temp
+  /// of the first format's.
+  bool isOlderWriteTemp(String path) {
+    final relative = path.substring(_base.length + 1);
+    return !relative.startsWith('$reservedFolderName/') &&
+        ruleFor(_oldest, relative)?.id == 'writeTemp';
+  }
+
   /// The name of a tombstone of this format, in any folder.
   static final RegExp _tombstoneName = RegExp(
     '(?:^|/)${RegExp.escape(tombstoneSuffix)}[0-9a-f]{16}\$',
@@ -152,6 +160,9 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   @override
   bool get dropsTrailingDots => _inner.dropsTrailingDots;
+
+  @override
+  bool get olderWriteDeletedFirst => _inner.olderWriteDeletedFirst;
 
   @override
   String baseOf(String given) => _inner.baseOf(given);
@@ -290,6 +301,14 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     }
   }
 
+  @override
+  Stream<String> linksUnder(String path) async* {
+    await for (final link in _inner.linksUnder(path)) {
+      _checkListed(path, link);
+      yield link;
+    }
+  }
+
   /// Refuses a listed path that is not below the asked folder, or that has an
   /// empty name in it: the system answered something the spec cannot hold.
   void _checkListed(String asked, String listed) {
@@ -361,6 +380,18 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   }) {
     _check(path, 'lockFile');
     return _inner.lockFile(path, wait: wait, shared: shared);
+  }
+
+  @override
+  Future<bool?> isLockFree(String path) {
+    _check(path, 'isLockFree');
+    return _inner.isLockFree(path);
+  }
+
+  @override
+  Future<bool> deleteFreeLock(String path) {
+    _check(path, 'deleteFreeLock');
+    return _inner.deleteFreeLock(path);
   }
 
   @override

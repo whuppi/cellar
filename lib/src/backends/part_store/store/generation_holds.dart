@@ -71,8 +71,9 @@ final class GenerationHolds {
 
   /// The record of a key with its generation held for a read.
   Future<({StoredPartRecord rec, Future<void> Function() release})> holdRecord(
-    String key,
-  ) async {
+    String key, {
+    bool toWrite = false,
+  }) async {
     final state = states.putIfAbsent(key, KeyState.new);
     for (var attempt = 0; attempt < 32; attempt++) {
       final PartRecord? stored;
@@ -128,7 +129,10 @@ final class GenerationHolds {
       if (again == null) throw ObjectNotFoundError(key);
     }
     _tidy(key);
-    throw WriteError(key, cause: 'the object kept changing');
+    const cause = 'the object kept changing';
+    throw toWrite
+        ? WriteBusyError(key, cause: cause)
+        : ReadError(key, cause: cause);
   }
 
   void _leaveRead(String generation) {

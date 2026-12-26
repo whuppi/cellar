@@ -1,0 +1,324 @@
+// Makes the named states of old_states.dart with the release's own code, each in
+// a folder of its own under the folder given, and prints what the release
+// answers for each key of each state as one JSON line. A state is one a store
+// can be left in and that a seeded run of ops does not reach.
+//
+// A state of a killed process is a copy of the folder, taken at the point where
+// the process would stop: nothing of the release runs after it.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar.dart';
+import 'package:cellar/cellar_lowlevel.dart';
+
+import '../lib/api/encryptor.dart';
+import '../lib/core/test_encryptor.dart';
+
+final class _FixedKey implements EncryptionKeyResolver {
+  const _FixedKey();
+
+  @override
+  Future<Object?> resolveKey(String storageKey) async => testEncryptionKey;
+
+  @override
+  void clearCache() {}
+}
+
+Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
+
+/// Copies the files under [from] to [to], as they are now, in one step.
+void _snapshot(String from, String to) {
+  for (final entry in Directory(from).listSync(recursive: true)) {
+    if (entry is! File) continue;
+    final target = File('$to${entry.path.substring(from.length)}');
+    target.parent.createSync(recursive: true);
+    entry.copySync(target.path);
+  }
+}
+
+/// What the release answers for [key]: the text it reads, or the type of its
+/// error, and the size its `head` names.
+Future<Map<String, Object?>> _answer(Cellar cellar, String key) async {
+  String read;
+  try {
+    read = utf8.decode(await cellar.read(key));
+  } catch (error) {
+    read = '${error.runtimeType}';
+  }
+  return {'read': read, 'size': (await cellar.head(key))?.size};
+}
+
+Future<Map<String, Object?>> _answers(Cellar cellar, List<String> keys) async =>
+    {
+      for (final key in keys) key: await _answer(cellar, key),
+      'list': [for (final info in await cellar.list('')) info.key]..sort(),
+    };
+
+Cellar _plain(String folder, {String? keyPrefix, Lifecycle? lifecycle}) =>
+    Cellar.withBackends(
+      {'default': FileSystemBackend(folder)},
+      defaultPartition: 'default',
+      keyPrefix: keyPrefix,
+      lifecycles: {if (lifecycle != null) 'default': lifecycle},
+    );
+
+/// Two cellars with two prefixes on one partition; the second is opened again
+/// with `wipeOnOpen`, and then writes once more.
+Future<Object?> _twoPrefixes(String folder) async {
+  final first = _plain(folder, keyPrefix: 'user/a');
+  await first.open();
+  await first.write('doc', _bytes('of a'));
+  await first.close();
+  for (var i = 0; i < 2; i++) {
+    final second = _plain(
+      folder,
+      keyPrefix: 'tmp',
+      lifecycle: const Lifecycle(wipeOnOpen: true),
+    );
+    await second.open();
+    await second.write('junk$i', _bytes('of tmp'));
+    await second.close();
+  }
+  final whole = _plain(folder);
+  await whole.open();
+  return _answers(whole, ['user/a/doc', 'tmp/junk0', 'tmp/junk1']);
+}
+
+/// Objects under keys whose segments have the names cellar gives its own files.
+Future<Object?> _reservedNames(String folder) async {
+  final cellar = _plain(folder);
+  await cellar.open();
+  await cellar.write('m/a.meta.json', _bytes('hello a'));
+  await cellar.write(
+    'm/m.meta.json',
+    _bytes('hello m'),
+    contentType: 'text/m',
+    metadata: {'k': 'v'},
+  );
+  await cellar.write('m/b', _bytes('body b'));
+  await cellar.write('m/b.meta.json', _bytes('{"mine":1}'));
+  await cellar.write(
+    'm/o.meta.json',
+    _bytes('{"contentType":null,"metadata":{"a":"b"}}'),
+  );
+  await cellar.write('U/Big.meta.json', _bytes('hello Big'));
+  await cellar.write('d.meta.json/x', _bytes('hello d'));
+  await cellar.write('w/x.cellar_write.y', _bytes('hello w'));
+  await cellar.write('w/z.cellar_tombstone.1', _bytes('hello t'));
+  await cellar.write('V/Up.cellar_write.Y', _bytes('hello Up'));
+  await cellar.write(
+    'U/Meta.meta.json',
+    _bytes('hello Meta'),
+    metadata: {'k': 'v'},
+  );
+  // Content of the shape of cellar's own file, with metadata of its own.
+  await cellar.write(
+    'm/p.meta.json',
+    _bytes('{"contentType":null,"metadata":{}}'),
+    metadata: {'k': 'v'},
+  );
+  await cellar.write('c.meta.json/x', _bytes('hello cx'));
+  await cellar.write('c', _bytes('hello c'));
+  await cellar.write('f/y', _bytes('hello fy'));
+  await cellar.write('f.meta.json', _bytes('hello f'));
+  return _answers(cellar, [
+    'm/a.meta.json',
+    'm/m.meta.json',
+    'm/b',
+    'm/b.meta.json',
+    'm/o.meta.json',
+    'U/Big.meta.json',
+    'd.meta.json/x',
+    'w/x.cellar_write.y',
+    'w/z.cellar_tombstone.1',
+    'V/Up.cellar_write.Y',
+    'U/Meta.meta.json',
+    'm/p.meta.json',
+    'c.meta.json/x',
+    'c',
+    'f/y',
+    'f.meta.json',
+  ]);
+}
+
+/// Chunked objects whose own metadata uses the names the chunk layer keeps in
+/// the same map.
+Future<Object?> _chunkNames(String folder) async {
+  final cellar = Cellar.withBackends(
+    {
+      'default': ChunkedBackend(
+        backing: FileSystemBackend(folder),
+        chunkSize: 4,
+      ),
+    },
+    defaultPartition: 'default',
+  );
+  await cellar.open();
+  const metadata = <String, Map<String, String>>{
+    'plain': {'owner': 'ada'},
+    'sizeText': {'totalSize': '12 MB', 'owner': 'ada'},
+    'sizeNumber': {'totalSize': '5'},
+    'sizeEqual': {'totalSize': '10'},
+    // Larger than the ten bytes, as the full size of a partial download.
+    'sizeLarger': {'totalSize': '999'},
+    // Inside the last chunk, whose bytes are 8 and 9.
+    'sizeInLast': {'totalSize': '9'},
+    'sizeJustOver': {'totalSize': '12'},
+    'generationText': {'generation': 'v2'},
+    'generationNumber': {'generation': '3'},
+    'countText': {'chunkCount': 'x'},
+    'countLess': {'chunkCount': '1'},
+    'k.meta.json': {'owner': 'ada'},
+  };
+  for (final entry in metadata.entries) {
+    await cellar.write(entry.key, _bytes('0123456789'), metadata: entry.value);
+  }
+  // One chunk only, with a size on either side of its three bytes.
+  await cellar.write('oneSmaller', _bytes('abc'), metadata: {'totalSize': '2'});
+  await cellar.write('oneLarger', _bytes('abc'), metadata: {'totalSize': '7'});
+  final keys = [...metadata.keys, 'oneSmaller', 'oneLarger'];
+  return {
+    ...await _answers(cellar, keys),
+    'ranges': {
+      for (final key in keys)
+        key: {
+          for (final (start, length) in [(0, 2), (1, 100), (6, 3), (9, 1)])
+            '$start+$length': await _range(cellar, key, start, length),
+        },
+    },
+  };
+}
+
+Future<String> _range(Cellar cellar, String key, int start, int length) async {
+  try {
+    return utf8.decode(
+      await cellar.readRange(key, start: start, length: length),
+    );
+  } catch (error) {
+    return '${error.runtimeType}';
+  }
+}
+
+/// The temp of a `materialize` that was cut after its bytes landed and before
+/// its metadata file did.
+final class _CutBeforeMetadata extends IOOverrides {
+  _CutBeforeMetadata(this.live, this.kept);
+
+  final String live;
+  final String kept;
+  bool taken = false;
+
+  @override
+  File createFile(String path) {
+    if (!taken &&
+        path.contains('.__decrypted.') &&
+        path.endsWith('.meta.json') &&
+        super
+            .createFile(path.substring(0, path.length - '.meta.json'.length))
+            .existsSync()) {
+      taken = true;
+      IOOverrides.runZoned(() => _snapshot(live, kept));
+    }
+    return super.createFile(path);
+  }
+}
+
+Future<Object?> _decryptedTemp(String folder) async {
+  final live = '$folder.live';
+  final cut = _CutBeforeMetadata(live, folder);
+  final answers = await IOOverrides.runWithIOOverrides(() async {
+    final cellar = Cellar.withBackends(
+      {
+        'default': EncryptedBackend(
+          inner: FileSystemBackend(live),
+          encryptor: const TestFileEncryptorV1(),
+          keyResolver: const _FixedKey(),
+        ),
+      },
+      defaultPartition: 'default',
+    );
+    await cellar.open();
+    await cellar.write('d/secret', _bytes('the plain text'));
+    final handle = await cellar.materialize('d/secret');
+    final answers = await _answers(cellar, ['d/secret']);
+    await handle.release();
+    return answers;
+  }, cut);
+  if (!cut.taken) throw StateError('the temp was never cut');
+  Directory(live).deleteSync(recursive: true);
+  return answers;
+}
+
+/// A streamed write that was cut while its temp filled, over an object and
+/// for a new key.
+Future<Object?> _writeTemp(String folder) async {
+  final live = '$folder.live';
+  final cellar = _plain(live);
+  await cellar.open();
+  await cellar.write('d/kept', _bytes('whole'));
+  final answers = await _answers(cellar, ['d/kept']);
+  final cut = Completer<void>();
+  final writes = <Future<void>>[];
+  for (final key in ['d/kept', 'd/fresh']) {
+    final source = StreamController<List<int>>()..add(_bytes('half of $key'));
+    writes.add(
+      cellar.writeStream(key, source.stream).then((_) {}, onError: (_) {}),
+    );
+    unawaited(
+      cut.future.then((_) {
+        source.addError(StateError('cut'));
+        return source.close();
+      }),
+    );
+  }
+  bool filled() =>
+      Directory(live)
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where(
+            (file) =>
+                file.path.contains('.cellar_write.') && file.lengthSync() > 0,
+          )
+          .length ==
+      2;
+  while (!filled()) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  _snapshot(live, folder);
+  cut.complete();
+  await Future.wait(writes);
+  Directory(live).deleteSync(recursive: true);
+  return answers;
+}
+
+/// Prefixes the release accepted as they were given.
+Future<Object?> _prefixForms(String folder) async {
+  final answers = <String, Object?>{};
+  for (final prefix in ['slash/', '.dot', 'two//parts', 'a b', 'plain']) {
+    final cellar = _plain(folder, keyPrefix: prefix);
+    await cellar.open();
+    await cellar.write('doc', _bytes('under $prefix'));
+    answers[prefix] = await _answers(cellar, ['doc']);
+    await cellar.close();
+  }
+  return answers;
+}
+
+Future<void> main(List<String> args) async {
+  final folder = args[0];
+  final states = <String, Future<Object?> Function(String)>{
+    'twoPrefixes': _twoPrefixes,
+    'reservedNames': _reservedNames,
+    'chunkNames': _chunkNames,
+    'decryptedTemp': _decryptedTemp,
+    'writeTemp': _writeTemp,
+    'prefixForms': _prefixForms,
+  };
+  final answers = <String, Object?>{};
+  for (final entry in states.entries) {
+    answers[entry.key] = await entry.value('$folder/${entry.key}');
+  }
+  stdout.writeln(jsonEncode({'states': answers}));
+}

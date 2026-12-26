@@ -32,43 +32,23 @@ final class EncryptionHeader {
   final int chunkCount;
 }
 
-/// Bring-your-own encryption interface for `EncryptedBackend`.
+/// Reads objects that an earlier release of your app encrypted: the encryptor of
+/// a `LegacyEncryption`.
 ///
-/// Cellar ships no encryption implementation — encryption is fully
-/// optional. If you want it, implement this interface over the crypto
-/// library of your choice (AES, libsodium, a Flutter crypto plugin, etc.)
-/// and pass the implementation in via
-/// `CellarEncryption`.
+/// Do not write a new one. cellar has its own format for the objects it
+/// encrypts, in the cipher of a `CipherSuite`, and it never calls [encryptStream],
+/// [encryptBytes] or [decryptStream]. The migration guide says how an old
+/// encryptor is kept.
 ///
-/// This interface is the STREAM construction: a header with a nonce, then
-/// chunks with a counter and a MAC each.
-///
-/// `ObjectEncryptorConformance` in `package:cellar/testing.dart` checks an
-/// implementation against this contract. Run it before the encryptor meets a
-/// store.
-///
-/// ## File format the implementation must produce
+/// The format it reads is a header and then chunks, each with a MAC of its own:
 ///
 /// ```
 /// [header][chunk0 + mac][chunk1 + mac]...[final chunk + mac]
 /// ```
 ///
-/// The MAC of every chunk authenticates the chunk's bytes, its place, whether it
-/// is the last one, and the encryption key. A chunk that was changed, moved or
-/// taken from another object is refused, and so is another encryption key.
-///
-/// The MAC of every chunk also authenticates the whole header: when one byte of the
-/// header was changed, the first chunk that is decrypted fails. cellar reads
-/// the chunk size and the plaintext size from the header, so a header that is
-/// not authenticated lets a person choose which bytes a range read returns.
-///
-/// Each chunk carries its own MAC. That's what makes the rest work:
-/// - **Streaming encrypt**: emit one chunk at a time; never buffer more.
-/// - **Streaming decrypt**: read and verify one chunk at a time.
-/// - **Chunk-aware range reads**: decrypt only the chunks overlapping
-///   the requested byte range.
-/// - **Early corruption detection**: a bad chunk surfaces at read time,
-///   not after the whole file has been loaded.
+/// What a read of such an object promises is what these MACs cover. When a MAC
+/// leaves out the place of its chunk, the header, or the mark of the last chunk,
+/// a person who can change the store can change that part unseen.
 ///
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
@@ -86,52 +66,27 @@ abstract interface class ObjectEncryptor {
 
   /// The largest chunk size a header may name: 64 MiB. A read holds one chunk in
   /// memory, so a header that was damaged could otherwise ask for a whole object
-  /// at once. `EncryptedBackend` refuses to store an object with a larger one,
-  /// and a read of one throws a `CorruptedObjectError`.
+  /// at once. A read of an object with a larger one throws a
+  /// `CorruptedObjectError`.
   static const int maxChunkSize = 64 * 1024 * 1024;
 
   /// Size of the file header in bytes, greater than 0, and the same for every
-  /// object: each [EncryptionHeader.headerSize] equals it. `EncryptedBackend`
-  /// refuses to store an object whose header names another size.
+  /// object: each [EncryptionHeader.headerSize] equals it.
   int get headerSize;
 
   /// Size of per-chunk MAC in bytes (appended after each encrypted chunk),
   /// greater than 0.
   int get chunkMacSize;
 
-  /// True streaming encrypt.
-  ///
-  /// Yields: `[header bytes]`, `[chunk0 + mac]`, `[chunk1 + mac]`, ...
-  ///
-  /// Never buffers more than one chunk in memory. Safe for arbitrarily
-  /// large files (7GB model files, FLAC audio, video).
-  ///
-  /// An empty plaintext is encrypted to a header and one final chunk that holds
-  /// only its MAC. A ciphertext is never a header alone: `EncryptedBackend`
-  /// refuses to store one.
-  ///
-  /// Each call draws a new nonce from a secure random source and writes it into
-  /// the header. So two encryptions of the same bytes with the same encryption
-  /// key give different headers and different chunks. With most ciphers a nonce
-  /// that is used twice shows the plaintext.
-  ///
-  /// [chunkSize] is the plaintext chunk size in bytes (default 256KB) that
-  /// `EncryptedBackend` asks for. An implementation may choose its own: the
-  /// chunk size stored with a streamed object is the one the emitted header
-  /// carries, not this one.
+  /// Encrypts a stream. cellar never calls it: it is here because the encryptors
+  /// of earlier releases have it.
   Stream<List<int>> encryptStream(
     Stream<List<int>> plaintext,
     Object key, {
     int chunkSize = ObjectEncryptor.defaultChunkSize,
   });
 
-  /// Encrypt a byte buffer. Convenience wrapper for small files.
-  ///
-  /// Internally wraps [plaintext] as a single-element stream and collects
-  /// the result. For large files, use [encryptStream] directly.
-  ///
-  /// An empty plaintext is encrypted to a header and one final chunk that holds
-  /// only its MAC, and each call draws a new nonce, as in [encryptStream].
+  /// Encrypts bytes in memory. cellar never calls it, as [encryptStream].
   Future<Uint8List> encryptBytes(
     Uint8List plaintext,
     Object key, {

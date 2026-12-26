@@ -12,6 +12,7 @@ import 'package:cellar/src/contract/capabilities/object_mover.dart'
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart'
     show metaSeal, metaSealLongestValue;
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 
 import '../harness/forwarding_part_store.dart';
@@ -53,6 +54,8 @@ final class _Hooked extends ForwardingBackend {
   Future<void> Function()? beforeMove;
   Future<void> Function()? beforeCopy;
   int heads = 0;
+
+  /// The keys whose bytes were asked for, by any read.
   final List<String> bodies = [];
 
   @override
@@ -92,6 +95,22 @@ final class _Hooked extends ForwardingBackend {
   Stream<List<int>> readStream(String key) {
     bodies.add(key);
     return super.readStream(key);
+  }
+
+  @override
+  Future<Uint8List> read(String key) {
+    if (!isStateKey(key)) bodies.add(key);
+    return super.read(key);
+  }
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) {
+    bodies.add(key);
+    return super.readRange(key, start: start, length: length);
   }
 }
 
@@ -196,7 +215,7 @@ void runSealedTransfersBattery(
       store.beforeMove = () => other.write('a', _bytes(50, ++writes));
       await expectLater(
         box.capabilities.mover!.move('a', 'b'),
-        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'b')),
+        throwsA(isA<WriteBusyError>().having((e) => e.key, 'key', 'b')),
       );
       expect(writes, 3);
       expect(await box.read('a'), _bytes(50, writes));

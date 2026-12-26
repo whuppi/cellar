@@ -398,7 +398,7 @@ final List<_TwoDeviceAct> _twoDeviceActs = [
   (
     name: 'a volume moved to another device',
     moved: 1,
-    states: const {Durability.relaxed: 132, Durability.strict: 141},
+    states: const {Durability.relaxed: 134, Durability.strict: 144},
     relevant: (folder) =>
         RegExp(r'/\.cellar/(volumes|staging|trash)').hasMatch(folder),
     arrange: (disk, level) async {
@@ -429,10 +429,15 @@ final List<_TwoDeviceAct> _twoDeviceActs = [
 ];
 
 /// A disk that orders names as Windows documents it: no flush of a folder, a
-/// rename that is on the disk when it returns, and a delete that is not. A
+/// rename that is on the disk when it returns, and a plain delete that is not. A
 /// file is deleted as the Windows port deletes it: renamed to a tombstone
-/// first, and in place where that rename is refused.
+/// first, and in place where that rename is refused, by a written-through call
+/// or, where [takesPosixDelete] is false, by a plain delete.
 final class _WindowsNames extends VolatileFileSystem {
+  _WindowsNames({this.takesPosixDelete = true});
+
+  final bool takesPosixDelete;
+
   final Set<String> refusesTombstone = {};
 
   @override
@@ -450,8 +455,11 @@ final class _WindowsNames extends VolatileFileSystem {
 
   @override
   Future<void> deleteFile(String path) async {
-    if (refusesTombstone.contains(path) || !await fileExists(path)) {
-      return super.deleteFile(path);
+    if (!await fileExists(path)) return super.deleteFile(path);
+    if (refusesTombstone.contains(path)) {
+      await super.deleteFile(path);
+      if (takesPosixDelete) writeThrough(path);
+      return;
     }
     final tombstone = '$path.tombstone';
     await renameOver(path, tombstone);
@@ -800,7 +808,9 @@ void registerFileSystemOrderTests() {
 
     test('this system keeps the order inside one folder, and with a place it '
         'does not know only where a flushed change is on the disk', () async {
-      final folder = (await makeTempDir('cellar_order_')).path;
+      final made = await makeTempDir('cellar_order_');
+      addTearDown(() => made.delete(recursive: true));
+      final folder = made.path;
       final os = currentFileSystemOs();
       expect(await os.keepsOrder(folder, then: folder), isTrue);
       expect(
@@ -827,10 +837,19 @@ void registerFileSystemOrderTests() {
       expect(counted, (states: 4, bodies: 0, metadata: 0));
     });
 
-    test('a known loss: a delete in place, where the tombstone of the body is '
-        'refused, can keep the body without its metadata', () async {
+    test('a delete in place, where the tombstone of the body is refused, loses '
+        'nothing', () async {
       final counted = await deleteOn(
         _WindowsNames()..refusesTombstone.add('/a/k'),
+      );
+      expect(counted, (states: 2, bodies: 0, metadata: 0));
+    });
+
+    test('a plain delete in place, on a volume that takes no POSIX delete '
+        '(FAT, a network share), can keep the body without its metadata: '
+        'Durability gives such a volume no promise', () async {
+      final counted = await deleteOn(
+        _WindowsNames(takesPosixDelete: false)..refusesTombstone.add('/a/k'),
       );
       expect(counted, (states: 4, bodies: 0, metadata: 2));
     });
