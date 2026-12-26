@@ -41,8 +41,21 @@ Future<void> deleteDatabases(List<String> names) async {
   }
 }
 
+/// Whether the origin has a database named [name]. The open that looks waits
+/// behind every open and delete of the name that was asked for before it, so it
+/// sees what they left; it creates nothing.
+Future<bool> databaseExists(String name) async {
+  final database = await _openExisting(name);
+  database?.close();
+  return database != null;
+}
+
+/// Whether this browser can list its databases. Firefox before 126 cannot.
+bool get listsDatabases => (web.window.indexedDB as JSObject).has('databases');
+
 /// The IndexedDB databases of the origin that are [name] or begin with `name__`
 /// (the databases of one run: its own, its default partition and its volumes).
+/// Only a browser that [listsDatabases] can answer.
 Future<List<String>> databasesNamed(String name) async {
   final infos = await web.window.indexedDB.databases().toDart;
   return [

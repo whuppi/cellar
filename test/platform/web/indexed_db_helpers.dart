@@ -13,6 +13,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../../tool/compat/web/idb_io.dart';
 import '../../harness/damageable_store.dart';
 
 /// Opens [databaseName] through the browser, runs [body] and closes it.
@@ -115,6 +116,19 @@ Future<List<String>> rawStringKeys(String databaseName, String store) async => [
   for (final key in await rawAllKeys(databaseName, store))
     (key! as JSString).toDart,
 ];
+
+/// The databases of the bucket [name]: its own, and each one its registry names,
+/// which are its volumes and the volumes it still has to remove. A browser that
+/// can list its databases is asked, since a list also shows one that no record
+/// names.
+Future<List<String>> databasesOf(String name) async {
+  if (listsDatabases) return databasesNamed(name);
+  return [
+    name,
+    for (final value in await rawAllValues(name, 'reserved'))
+      if (value.dartify() case {'name': final String volume}) volume,
+  ];
+}
 
 /// Every object record key, in key order.
 Future<List<String>> rawObjectKeys(String databaseName) =>
