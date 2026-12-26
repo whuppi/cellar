@@ -20,9 +20,13 @@
 /// Flushing: a file's data is written from the cache by `NtFlushBuffersFileEx`
 /// with `FLUSH_FLAGS_NO_SYNC`, and the device is flushed once per call by a
 /// normal `NtFlushBuffersFileEx` on the last file the call names. A folder
-/// flush is a no-op: the SDK renames with `MOVEFILE_WRITE_THROUGH`, so a rename
-/// has reached the disk when it returns, and a delete is a rename to a tombstone
-/// first.
+/// flush is a no-op, since each rename is put on the disk by itself: the POSIX
+/// rename by a normal flush of the renamed file, whose failure fails the
+/// rename, and the SDK's by `MOVEFILE_WRITE_THROUGH`. A delete is an SDK rename
+/// to a tombstone first; where the system refuses that rename, it is a delete in
+/// place through a written-through handle
+/// ([Win32Calls.deleteWithPosixSemantics]), and only on a volume that does not
+/// take that call a plain delete, which nothing puts on the disk.
 library;
 
 import 'dart:io';
@@ -131,6 +135,10 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   /// for the rest of this port's life.
   bool _posixRenameRefused = false;
 
+  /// Set once Windows refuses the POSIX delete with such a code: a delete in
+  /// place is then the SDK's for the rest of this port's life.
+  bool _posixDeleteRefused = false;
+
   /// What the name of a tombstone begins with; random hex follows, so two
   /// leftovers never have one name. A write refuses a key with a segment that
   /// contains it, so a tombstone never collides with an object.
@@ -235,6 +243,27 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     }
 
     return retryLock(path, wait, tryOpenAndLock);
+  }
+
+  @override
+  Future<bool?> isLockFree(String path) async {
+    if (!await fileExists(path)) return false;
+    try {
+      await (await lockFile(path, wait: Duration.zero)).release();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// A file whose lock handle is open refuses the delete, this instance's own
+  /// included, so the lock is let go first; an instance that takes it in
+  /// between has the file open, and the delete is refused.
+  @override
+  Future<bool> deleteFreeLock(String path) async {
+    if (await isLockFree(path) != true) return false;
+    await deleteFile(path);
+    return true;
   }
 
   Future<bool> _isThere(Future<bool> Function() ask) async {
@@ -342,9 +371,11 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     try {
       await file.rename(tombstone.path);
     } on FileSystemException {
-      // Even the rename failed: fall back to a direct delete, which may throw.
+      // The folder takes no new name: a full disk whose index cannot grow, or
+      // a right to delete without the right to add. The file is deleted in
+      // place, which may throw.
       try {
-        await file.delete();
+        await _deleteInPlace(path);
       } on FileSystemException catch (error, stack) {
         if (await isGoneNow(this, path)) return;
         Error.throwWithStackTrace(error, stack);
@@ -356,6 +387,21 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     } on FileSystemException {
       // Held — the next sweep will retry.
     }
+  }
+
+  Future<void> _deleteInPlace(String path) async {
+    if (!_posixDeleteRefused) {
+      try {
+        await _calls.deleteWithPosixSemantics(path);
+        return;
+      } on FileSystemException catch (error, stack) {
+        if (!_posixRefusals.contains(error.osError?.errorCode)) {
+          Error.throwWithStackTrace(error, stack);
+        }
+        _posixDeleteRefused = true;
+      }
+    }
+    await File(path).delete();
   }
 
   @override
@@ -375,7 +421,8 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
         await _calls.replaceWithPosixSemantics(fromPath, toPath);
         return;
       } on FileSystemException catch (error, stack) {
-        if (!_posixRefusals.contains(error.osError?.errorCode)) {
+        if (error is RenameNotFlushed ||
+            !_posixRefusals.contains(error.osError?.errorCode)) {
           Error.throwWithStackTrace(error, stack);
         }
         _posixRenameRefused = true;
@@ -384,7 +431,8 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     await File(fromPath).rename(toPath);
   }
 
-  /// The codes that say a volume does not take the POSIX rename flag.
+  /// The codes that say a volume does not take the POSIX flag of a rename or a
+  /// delete.
   static const Set<int> _posixRefusals = {
     winErrorInvalidParameter,
     winErrorNotSupported,

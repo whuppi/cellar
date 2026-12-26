@@ -113,6 +113,10 @@ enum Fault {
   /// A move leaves the source in place.
   moveKeepsSource,
 
+  /// A move removes the source's name last, so a move onto the object's own
+  /// key removes the object.
+  moveOntoItselfRemoves,
+
   /// A move writes the destination again, so its time moves.
   moveLosesTime,
 
@@ -1666,6 +1670,9 @@ final class _FaultMover implements ObjectMover {
             metadata: before?.metadata ?? const {},
           ),
         );
+      case Fault.moveOntoItselfRemoves:
+        await _real.move(sourceKey, destKey);
+        if (sourceKey == destKey) await _memory.delete(sourceKey);
       case Fault.moveLosesTime:
         await _real.move(sourceKey, destKey);
         final info = (await _memory.head(destKey))!;

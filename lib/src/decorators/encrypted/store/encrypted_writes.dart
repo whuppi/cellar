@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
+import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
@@ -165,6 +166,14 @@ final class EncryptedWrites {
   ) async {
     checkNotDisposed();
     _opening.refuseTempKey(destKey);
+    // By the name of the key, before any encryption key is asked for: a
+    // resolver may answer another object at each call, and two keys that
+    // differ encrypt the object again and then delete the source.
+    if (sourceKey == destKey) {
+      await _opening.ready(sourceKey);
+      if (await _inner.exists(sourceKey)) return;
+      throw ObjectNotFoundError(sourceKey);
+    }
     await _opening.refuseWrite(destKey);
     return _queue.runAll([
       sourceKey,

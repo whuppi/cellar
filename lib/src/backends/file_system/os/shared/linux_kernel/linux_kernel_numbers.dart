@@ -18,10 +18,10 @@ const int pathTooLongLinux = 36;
 UnixNumbers linuxKernelNumbersWith(int Function() errno) => UnixNumbers(
   wouldBlock: 11, // EWOULDBLOCK, the same number as EAGAIN
   unsupported: const {
-    37, // ENOLCK
     38, // ENOSYS
     95, // EOPNOTSUPP
   },
+  noLockRecord: 37, // ENOLCK
   closeOnExec: 0x80000, // O_CLOEXEC
   pathTooLong: pathTooLongLinux,
   noSpace: linuxNoSpace,

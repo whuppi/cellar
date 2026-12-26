@@ -82,14 +82,22 @@ final class FailureMapping {
 
   /// [source], a stream that reads the store for [key], with the failure of its
   /// reads typed as in `StoreOpening.reading`, whenever it happens, so an error
-  /// in the middle of a stream arrives typed.
-  Stream<T> stream<T>(String key, Stream<T> source) async* {
+  /// in the middle of a stream arrives typed. When it fails before its first
+  /// item, [onUnread], when given, is asked first and may throw the error that says why.
+  Stream<T> stream<T>(
+    String key,
+    Stream<T> source, {
+    Future<void> Function()? onUnread,
+  }) async* {
+    var begun = false;
     try {
       // Not `yield*`, which forwards an error without raising it here.
       await for (final item in source) {
+        begun = true;
         yield item;
       }
     } on FileSystemException catch (error, stack) {
+      if (!begun && onUnread != null) await read(key, onUnread);
       Error.throwWithStackTrace(ReadError(key, cause: error), stack);
     }
   }

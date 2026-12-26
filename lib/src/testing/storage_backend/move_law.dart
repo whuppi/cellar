@@ -122,6 +122,47 @@ void moveLaw(Suite s, StorageBackend Function() backend) {
       });
     });
 
+    s.check('onto its own key leaves the object as it is', () async {
+      await run((mover) async {
+        final data = sized(150 * 1024);
+        await backend().write(
+          'same',
+          data,
+          WriteOptions(
+            contentType: 'c/t',
+            metadata: const {'m': '1'},
+            agedFrom: backend().capabilities.ageStamps == null
+                ? null
+                : DateTime.utc(2025),
+          ),
+        );
+        final before = (await backend().head('same'))!;
+        await mover.move('same', 'same');
+        expect(await backend().exists('same'), isTrue);
+        expect(await backend().read('same'), equals(data));
+        final after = (await backend().head('same'))!;
+        expect(after.contentType, 'c/t');
+        expect(after.metadata, {'m': '1'});
+        expect(after.size, data.length);
+        expect(after.etag, before.etag);
+        expect(after.agedFrom, before.agedFrom);
+        expect(after.lastModified, before.lastModified);
+      });
+    });
+
+    s.check('a missing key onto itself throws ObjectNotFoundError naming it, '
+        'and stores nothing', () async {
+      await run((mover) async {
+        await expectLater(
+          mover.move('nope', 'nope'),
+          throwsA(
+            isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'nope'),
+          ),
+        );
+        expect(await backend().exists('nope'), isFalse);
+      });
+    });
+
     s.check('leaves no object at the source', () async {
       await run((mover) async {
         await backend().write('from', bytes('x'));

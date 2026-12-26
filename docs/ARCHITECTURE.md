@@ -519,9 +519,10 @@ on each file and folder, at both levels. macOS and iOS call `fsync` on each, and
 on the last path of each device `fcntl(F_BARRIERFSYNC)` at `relaxed` and
 `fcntl(F_FULLFSYNC)` at `strict` instead: one such call also covers what the
 same device was given by `fsync` before it (`man 2 fcntl`), so a list costs one
-device flush. Windows flushes each file, the last with `FlushFileBuffers` for
-the whole call, and does nothing for a folder, because the SDK renames with
-`MOVEFILE_WRITE_THROUGH`. The POSIX calls go through `dart:ffi`
+device flush. Windows flushes each file with `NtFlushBuffersFileEx`, the last with
+a sync of the device for the whole call, and does nothing for a folder, because
+each rename is put on the disk by itself (see
+[Limits of the durability promise](#limits-of-the-durability-promise)). The POSIX calls go through `dart:ffi`
 (`lib/src/backends/file_system/os/shared/unix/unix_sync.dart`), which blocks the
 isolate that makes them for a few milliseconds, so `flush` runs its whole list on
 the helper isolate (`os/helper_isolate.dart`), and the caller's isolate never
@@ -808,8 +809,14 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   keeping copies of its superblock that "hold the state of the container at past
   points in time" (Apple File System Reference). No test here can observe a real
   disk.
-- Windows has no flush of a folder here, so the order of its renames rests on
-  the SDK. In the source of Dart 3.14.0, `File.rename` sets
+- Windows has no flush of a folder here, so each rename has to reach the disk by
+  itself. A rename over a key goes through `NtSetInformationFile` with POSIX
+  semantics, then a normal `NtFlushBuffersFileEx` of the renamed file on the same
+  handle; a flush that fails fails the write, at both levels. No page of
+  Microsoft says that this flush carries the file's new name to the disk; it is
+  what cellar takes NTFS to do. A volume that refuses the POSIX rename, the
+  rename to a tombstone and the rename of a folder go through the SDK. In the
+  source of Dart 3.14.0, `File.rename` sets
   `DWORD flags = MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING;`
   (`runtime/bin/file_win.cc`) and `Directory.rename` sets
   `DWORD flags = MOVEFILE_WRITE_THROUGH;` (`runtime/bin/directory_win.cc`),
@@ -821,8 +828,10 @@ Held by `test/platform/native/folder_chain_battery.dart` and
   supported (`barrierUnsupportedErrnos`). Any other failure fails the flush.
   A plain `fsync` orders nothing in the disk's cache.
 - `F_FULLFSYNC` exists on HFS, FAT, UDF and APFS alone (`man 2 fcntl`). Where
-  the system refuses it, the full flush of a prefix delete and of the sweep
-  is a flush at the bucket's level at `relaxed`, and fails at `strict`.
+  the system refuses it, the full flush of a prefix delete, of the sweep and
+  of the durable stamp of cellar's own names ends as a write of the same bucket
+  does: at `relaxed` it is a flush at the bucket's level, and at `strict` it
+  fails, for the stamp with a `WriteError`.
 - `strict` fails rather than promise what the disk cannot do: a failed
   `F_FULLFSYNC` fails the flush, and the message says the disk could not
   make the write durable to the `strict` level and names the path.
@@ -843,10 +852,8 @@ Held by `test/platform/native/folder_chain_battery.dart` and
 - A body changed or restored from outside cellar, so that it matches
   neither identity in its sidecar, keeps the metadata last written.
 - Two replaces of one key with the same size inside one tick of the file
-  system's clock and with different metadata cost one extra read of a body
-  to compute a checksum that is missing: in the writer for a side that was
-  copied by the operating system or written by 1.0.0, and in a reader that
-  meets a crash between the sidecar and the body.
+  system's clock cost the second one a change of its body's time, by the
+  smallest step the disk keeps, so no two generations ever tie.
 
 ### The filesystem sidecar
 
@@ -884,11 +891,9 @@ the disk keeps, at most two seconds, and fails when the disk keeps none.
    under 1.0.0 can);
 2. the body matches `previous`'s size and time and not the current
    identity: the previous content type and metadata;
-3. the body matches both and they differ in content type or metadata: when
-   both carry a `crc32`, the one that matches the CRC-32 of the body, the
-   current one if neither does;
-4. anything else, a body that matches neither included: the current
-   content type and metadata.
+3. anything else, a body that matches neither included: the current
+   content type and metadata. No commit leaves two generations that one body
+   matches, and the reader never reads the body's bytes to choose.
 
 **A record that does not describe its body.** 1.0.0 stored a body and then its
 sidecar, with nothing that joins the two, so a write of 1.0.0 that was
@@ -914,7 +919,9 @@ ciphertext. That is a `CorruptedObjectError`.
   marked record over another body of exactly the same stored size is believed.
 - **The cost.** `head` and a listing with information read the header's bytes of
   each such object, until it is written again. The read calls have those bytes
-  already, except `readRange`. An object that 2.0.0 wrote costs nothing.
+  already, except `readRange`. The walk of a lifecycle pass reads none; an
+  object it asks about or evicts costs one `head`. An object that 2.0.0 wrote
+  costs nothing.
 - **Nothing is settled at the upgrade.** The names rung has no encryptor, a
   rewritten sidecar would change an etag by cellar's own work, and a 1.0.0 build
   that writes afterwards makes such objects again.
@@ -971,12 +978,15 @@ after it.
 and flushes a body temp, then commits a sidecar describing both outcomes
 (a temp, flushed, renamed over, its folder flushed), then renames the body
 temp over the key (the commit point) and flushes the folders. When the
-new body has the same size and modification time as the one it replaces
-and the metadata differs, the writer first computes the checksum of each
-side that has none, so the reader can always tell them apart. Every commit
+new body has the same size and modification time as the one it replaces, the
+writer first moves the new body's time a step on, so the reader can always
+tell them apart. Every commit
 writes its sidecar first, with the new `rev`, even when the new object has no
-metadata; a failed commit removes the sidecar it committed. A sidecar is never
-rewritten in place.
+metadata. A commit that fails after that leaves the new sidecar: the old body
+matches its `previous` and keeps its own metadata, and one with no body beside it
+is ignored and swept. The sidecar of a new key is removed at once when the key
+turns out to be a folder. A commit that fails at its last flush has replaced the
+object already. A sidecar is never rewritten in place.
 `replaceMetadata` commits a sidecar the same way, with a new `rev`, even when
 the new metadata is empty, and throws `ObjectNotFoundError` for a key
 with no object. `delete` removes the body and flushes, then removes the
@@ -1004,15 +1014,17 @@ What keeps a sidecar's removal from reaching the disk before its body's, in
 |---|---|
 | Linux, Android | `fsync` of the folder, at both levels |
 | macOS, iOS | `fcntl` on the folder: `F_BARRIERFSYNC` at `relaxed`, `F_FULLFSYNC` at `strict` |
-| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused, the file is deleted directly, with no write-through |
-| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds: a power cut can leave an object without its metadata, or leave a deleted folder in place |
+| Windows | no flush of the folder: `deleteFile` first renames the file to a tombstone, which the SDK does with `MOVEFILE_WRITE_THROUGH`. Where that rename is refused (the folder takes no new name: a full disk, a right to delete and not to add), the file is deleted in place with POSIX semantics through a handle opened with `FILE_WRITE_THROUGH`; Microsoft: "A write-through request via FILE_FLAG_WRITE_THROUGH also causes NTFS to flush any metadata changes, such as a time stamp update or a rename operation, that result from processing the request". That a delete is such a change is cellar's reading |
+| a volume that stores a coarser time than it answers | nothing, for one case: the sidecar names a body by the time the system answered for it. When the volume stores a coarser one, a remount changes the time of every body, and a power cut during a replace can then leave the old object with the new content type and metadata, since the old body matches neither identity. Every etag of the store also turns to its weak form at the remount. Linux cuts a FAT time in memory at once, so its `stat` answers the same before and after; the other systems, their exFAT drivers and network servers are not measured |
+| a volume with no journal or no barrier (FAT, exFAT, a network share) | nothing that holds, a plain delete in place on Windows included: a power cut can leave an object without its metadata, or leave a deleted folder in place |
 
 Held by `test/platform/native/file_system_delete_prefix_battery.dart` and
 `test/platform/native/names_rung_battery.dart`. That no act at `relaxed`, and no
 copy that then removes its source inside one device, loses a body or its
 metadata on a barrier disk is held by
-`test/platform/native/file_system_order_battery.dart`, which also pins the one
-known loss: the delete in place on Windows.
+`test/platform/native/file_system_order_battery.dart`, which also pins the loss
+that is left on Windows: the plain delete in place, on a volume that takes no
+POSIX delete.
 
 **A move goes through the same writer.** `FileSystemBackend.move` renames the
 object's body instead of writing a new one: no temp is created, no byte of the
@@ -1087,13 +1099,28 @@ sixteen, always in index order. Every operation that changes what a reader can
 see takes them: a write, a copy, a streamed write, a delete, a metadata change, a
 move and a prefix delete. A body's fill takes none. A change of a volume takes
 one more file, `.cellar/locks/10`, for its whole length (see
-[Volumes](#volumes)); no object change takes it. A move and a metadata change
+[Volumes](#volumes)). So does a write of the format mark: the mark is read again
+and then written under that lock, so a mark that another instance or a newer
+build wrote first is never replaced. An object change takes it for that alone,
+in a store whose mark its instance has not seen: a fill takes it before it makes
+its temp and lets it go, and a move takes it together with the stripes of its
+keys, since a holder of stripes that asked for it later could wait on its own
+instance. A move and a metadata change
 read the object they change inside the lock, so what they read is what they
 change. Locks are taken after the instance's own queue for the key and in this
 order only: the key queue, the stripe locks, then the clock's lock. Two holders
 therefore never wait on each other. Within one instance, the holders of one
 stripe also wait in a queue of their own, so they never poll for a lock their
 own instance holds.
+
+**A write that meets another instance's prefix delete.** Within one instance a
+buffered write holds its key's queue from its first step, so a prefix delete
+waits for it. Between two instances only the stripe is shared, and a write takes
+it after its body is in a temp. A `deletePrefix` of the other instance whose
+prefix covers the key's folder and that runs while the body fills removes the
+temp with the folder, on POSIX; the write then fails with `WriteError` and stores nothing. A streamed write
+can fail so within one instance too. On Windows the open temp refuses the delete,
+and the write commits after it.
 
 **Key locks.** `capabilities.keyLocks` takes a hold on one key in one of two
 spaces, `change` and `pins` (`lib/src/contract/key_locks.dart`). A hold is a lock
@@ -1112,21 +1139,42 @@ for the commit and released when the commit ends, on every way out. The owner
 lock of an instance is held while the instance is open (see **Owners (native)**
 under [The key rule](#the-key-rule)). iOS ends a suspended app that holds a
 file lock on a file in a container that processes share, so a lock held for
-longer than a commit would end the app. A lock file is never deleted, not by
-`deletePrefix('')` nor by a sweep: a lock file deleted while another instance
-holds it open would silently stop excluding anyone. A descriptor whose isolate
+longer than a commit would end the app. The file of a stripe, of the clock or of
+a key lock is never deleted, not by `deletePrefix('')` nor by a sweep: a lock
+file deleted while another instance holds it open would silently stop excluding
+anyone. An owner file is deleted, by its owner at `dispose` and by a sweep that
+finds the owner gone, and a sweep deletes it only while it holds the file's lock
+(`FileSystemOs.deleteFreeLock`). An owner makes its file and locks it in two
+steps, so a sweep can still delete the file between them: once an owner holds
+the lock it looks for the file's name, and makes the file again when the name is
+gone. Android may delete the files of a cache folder one at a time, the oldest
+first, and a bucket there has its lock files among them: two instances on such a
+bucket are then not coordinated, and nothing reports it. A descriptor whose isolate
 was killed in the middle of a commit stays open, and its lock with it, until
 the process ends.
 
-**Where locks are not supported** (a network filesystem answers `ENOLCK`,
-`EOPNOTSUPP` or `ENOSYS`), `lockFile` answers a handle that holds nothing,
-`FileSystemOs.lockSupported` turns false, and the backend works as a single
-instance does: the queue and the clock still run in the process. The first
-commit tells the `onNotice` callback of the constructor once. No write fails
-because a lock is missing; instances on such a filesystem are not coordinated with
+**Where locks are not supported** (a network filesystem answers `EOPNOTSUPP` or
+`ENOSYS`, or `ENOLCK` to every call), `lockFile` answers a handle that holds
+nothing, `FileSystemOs.lockSupported` turns false, and the backend works as a
+single instance does: the queue and the clock still run in the process. The first
+commit tells the `onNotice` callback of the constructor once. This is decided
+before the system has answered the instance's first lock, granted or held, and
+never after. `ENOLCK` is also what a kernel answers that has no memory for a lock
+record, which passes: a first lock that gets it is asked for again for up to one
+second, also by a caller that does not wait, and only when every answer is
+`ENOLCK` are there no locks. After the first answered lock an `ENOLCK` fails the
+one call that got it, a write with `WriteError`, and a sweep that gets it leaves
+the leftover it asked about. No write fails
+because a filesystem has no locks; instances on such a filesystem are not coordinated with
 each other. `Cellar(name:)` passes its own `onNotice` to every backend it
 builds; a backend given to `Cellar.withBackends` keeps the one it was built
-with. The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
+with. A network filesystem may also give locks of another
+kind than `flock`'s. Linux emulates it over CIFS with byte-range locks on the
+whole file, and there "any IO on a locked file will always fail with EACCES when
+done from a separate file descriptor" (flock(2)): the commit counter is locked
+and then read through a descriptor of its own, so a commit is expected to fail
+on such a mount. Cellar is not tested on a network filesystem.
+The browser has no lock files: `IndexedDbBackend` coordinates the tabs and
 workers of one origin through Web Locks (**Two tabs on one store**), and a page
 without them coordinates one instance only.
 
@@ -1138,10 +1186,11 @@ folder).
 
 ### The commit counter
 
-`.cellar/clock` is the bucket's commit counter. It is 16 bytes, in the shape
-1.0.0 wrote, so a bucket that a 1.0.0 build wrote reads the same: the first eight
-bytes are unused and zero, and the second eight hold the number of commits, least
-significant byte first. Nothing in it is a time. A commit holds its stripes, takes
+`.cellar/clock` is the bucket's commit counter, which 1.0.0 does not have. It is
+16 bytes: the first eight hold the store's epoch, which a build raises when it
+changes what the format mark lets other builds do, and the second eight the number
+of commits, each least significant byte first. A commit writes the epoch back as
+it read it. Nothing in it is a time. A commit holds its stripes, takes
 the counter's lock, reads the count, writes count plus one in place (one write at
 offset 0, `FileSystemOs.overwriteFile`, never truncating the file), and releases the
 lock, without a flush. A counter file that is missing or short counts zero. Another
@@ -1214,7 +1263,7 @@ so `ifMatch` on a key that holds no object is `PreconditionFailedError` with
 
 **Times.** A body is given the device's time at the write. A move keeps the body's time, and a commit moves a time only off a tie (see [The filesystem sidecar](#the-filesystem-sidecar)). `lastModified` is that device time, a label; `agedFrom` is cellar's own age stamp, written at a write or a pass and kept in the sidecar, and every age rule counts from it ([The facade](#the-facade)); nothing compares times to decide what an object is.
 
-**Every object has a sidecar.** A write with no metadata writes a sidecar too, holding its `rev`. A clear of metadata writes a sidecar with a new `rev` and never removes one. A failed write removes the sidecar it committed.
+**Every object has a sidecar.** A write with no metadata writes a sidecar too, holding its `rev`. A clear of metadata writes a sidecar with a new `rev` and never removes one. A failed write may leave the sidecar it committed, which names the old object as its `previous`.
 
 **Reads.** `list` reads each object's sidecar once, since its metadata and etag come from it. Measured with the fake disk on 100 objects: `statFile` 200 and `readFile` 100, which is one read per sidecar and no second one. `listPage` reads no sidecar. It stats each body it returns, and its folder read holds the sidecars as well, so the folder read is twice the names. Measured with the fake disk on 100 bare objects, one page walk makes the same calls as before the change: `folderExists` 1, `listFolder` 1, `statFile` 100. Measured on one Mac with 3,000 objects, each with the sidecar the design writes beside it: a walk with no information at a page of 1,000 took a median of 49 ms and at 256 took 121 ms; a walk with information at 1,000 took 142 ms, and `Cellar.list` (which walks at 1,000) took 155 ms. A resumed page re-lists the folder its cursor is in, which is why the page size matters. The sidecar read per object is the floor of a walk with information, about 120 ms of the 142.
 
@@ -1501,7 +1550,8 @@ backend and stack to it:
   system has no file locks the opening step removes it, and nothing else does. A
   metadata file is dead when the stripe lock of its key is free and it still has
   no object beside it: every commit and every delete of the key holds that lock
-  while it moves the two. No age decides either. Cellar removes a file only when
+  while it moves the two. An age decides for one leftover alone, one that
+  names an owner whose owner file is missing (see the owners paragraph below). Cellar removes a file only when
   it can tell the file is its own, since version 1.0.0 let a caller store an
   object under a key that looks like one of cellar's files. A write temp is one
   when its name ends with the temp marker and 16 lower-case hex digits (a
@@ -1528,8 +1578,11 @@ backend and stack to it:
   handle folder, and the lock is held for life; `dispose` removes the file and
   gives the lock up. Each such leftover carries its owner's id in its name. A
   sweep removes another owner's leftover only when that owner's lock is free,
-  and never its own while the object lives. Where the system has no file
-  locks an owner cannot be told gone, so the age rule above decides. Held by
+  and never its own while the object lives. A leftover whose owner file is
+  missing goes once it has not changed for 24 hours, and only in a sweep that
+  was given a time. Where the system has no file locks an owner cannot be told
+  gone and no age is read: the opening step removes the leftovers of every
+  other instance, and a later sweep none. Held by
   `platform/native/file_system_liveness_battery.dart` and
   `platform/native/file_system_handle_battery.dart`.
 - `IndexedDbBackend` checks a condition and the key rule inside the commit
@@ -2350,7 +2403,9 @@ ladder, and `from_1/` with the 1.0.0 chunk reader).
 
 The format marks are: `<bucket>/.cellar/format`, a JSON map in which
 this build writes `v`, `born` and `minor` and reads and obeys `writer` and
-`reader` (an absent mark reads as version 1; F7 has the rule); the IndexedDB `reserved` store's
+`reader` (an absent mark reads as version 1; F7 has the rule), and which a build
+writes only while it holds `.cellar/locks/10`, after it read the mark under that
+lock; the IndexedDB `reserved` store's
 `format` row, the same map; the encryption state mark `.cellar-state-encrypted`
 in the inner backend, the same map (named by
 `lib/src/format/specs/encryption/format_2_0.dart`); the part-store mark at the
@@ -3211,7 +3266,10 @@ carries it into the sidecar it writes. `crcIfSame` answers what the file's
 CRC-32 is when the entry names the body by size and time, which needs no read:
 the commit path uses it for the `previous` identity, and hashes the file when
 that answer is null. A restore does nothing to the checksum: its times move,
-and the committed CRC still names the bytes.
+and the committed CRC still names the bytes. `crcOfCopy` is the
+committed one for a copy of the body, which has the size the entry names: a
+checksum taken from the copied bytes would call the copy of a damaged object
+whole.
 After a mismatch it stats again: another size or modification time means the
 object was replaced meanwhile, and the check starts over, at most four times,
 then `ReadError` whose cause says the object kept changing; the same identity
@@ -3586,7 +3644,9 @@ under storage pressure. It has no effect with `Cellar.withBackends` and on web.
 Cellar's own rules run everywhere regardless; the system's deletion is never the
 load-bearing story.
 
-*A pass* walks one bucket with `walk('', withInfo: true)`, and never calls
+*A pass* walks the store's own entries with their information (past a layer
+that would add to them, `StoredEntries`: a pass counts stored bytes and ages,
+and what `canEvict` and `onEvicted` hear of an object comes from a head), and never calls
 `list` or `listPage`. It adds each entry's `storedBytes` to a total, so
 `maxBytes` counts what the bucket takes in the store, an encrypted object's
 stored size included. With information the walk carries each object's age

@@ -381,6 +381,7 @@ class InMemoryBackend
   ) async {
     checkNotDisposed();
     if (!_data.containsKey(sourceKey)) throw ObjectNotFoundError(sourceKey);
+    if (sourceKey == destKey) return;
     _refuseDamaged(sourceKey);
     requireFreeKey(destKey);
     // Asked first: what it throws leaves both keys as they are.

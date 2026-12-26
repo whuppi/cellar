@@ -35,6 +35,7 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/damaged_record_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_types_battery.dart';
@@ -67,6 +68,7 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/later_minor_cellar_state_battery.dart';
 import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
+import '../batteries/own_key_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/own_records_battery.dart';
 import '../batteries/part_store_battery.dart';
@@ -277,6 +279,7 @@ void runWebBatteries() {
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
   runEncryptedBattery();
+  runEncryptedGeometryBattery();
   runObjectEncryptorBattery();
   runEncryptionTypesBattery();
   runCipherSuiteBattery();
@@ -406,6 +409,16 @@ void runWebBatteries() {
         bucket: bucket,
       ),
     ),
+  );
+  runOwnKeyBattery('InMemoryBackend', InMemoryBackend.new);
+  runOwnKeyBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 64),
+  );
+  runOwnKeyBattery(
+    'IndexedDbBackend',
+    () => IndexedDbBackend(databaseName: 'cellar_own_key_${dbCounter++}'),
+    volumes: true,
   );
   runWalkBattery(
     'IndexedDbBackend',

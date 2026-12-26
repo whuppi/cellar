@@ -25,6 +25,9 @@ enum NtOperation {
 
   /// Flushing a file's data to the disk.
   flush,
+
+  /// Deleting a file.
+  delete,
 }
 
 /// The status as an unsigned number, for comparison with the statuses of plan

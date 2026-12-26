@@ -141,6 +141,10 @@ const int winErrorAlreadyExists = 183;
 /// (`ntioapi.h`, phnt, value 1). Plan 1.3 gives 1.
 const int win32FileOpen = 1;
 
+/// `FILE_WRITE_THROUGH` create option (`wdm.h`, value 0x00000002), which
+/// `CreateFileW` sets for `FILE_FLAG_WRITE_THROUGH`.
+const int win32FileWriteThrough = 0x00000002;
+
 /// `FILE_SEQUENTIAL_ONLY` create option (`ntifs.h`, value 0x00000004). Plan 1.3
 /// gives 0x00000004.
 const int win32FileSequentialOnly = 0x00000004;
@@ -172,6 +176,17 @@ const int win32FileLinkInformationClass = 11;
 /// `FileRenameInformationEx`, the class of `NtSetInformationFile`, from
 /// Windows 10 version 1709 (`wdm.h`, value 65). Plan 1.3 gives 65.
 const int win32FileRenameInformationExClass = 65;
+
+/// `FileDispositionInformationEx`, the class of `NtSetInformationFile`, from
+/// Windows 10 version 1709 (`wdm.h`, value 64).
+const int win32FileDispositionInformationExClass = 64;
+
+/// `FILE_DISPOSITION_DELETE` (`ntddk.h`): the file is to be deleted.
+const int win32DispositionDelete = 0x00000001;
+
+/// `FILE_DISPOSITION_POSIX_SEMANTICS` (`ntddk.h`): the name goes when the
+/// handle that deletes is closed, whatever other handles are open.
+const int win32DispositionPosixSemantics = 0x00000002;
 
 /// Flags of `NtFlushBuffersFileEx` for a normal flush: the file data and its
 /// metadata are written from the cache, and the storage's cache is synchronized
@@ -264,6 +279,14 @@ const int win32ReadOptions =
 /// 103: 0x60).
 const int win32FlushOptions =
     win32FileSynchronousIoNonalert | win32FileNonDirectoryFile;
+
+/// The options of a delete in place: synchronous, not a folder, not followed
+/// through a reparse point, and written through.
+const int win32DeleteOptions =
+    win32FileWriteThrough |
+    win32FileSynchronousIoNonalert |
+    win32FileNonDirectoryFile |
+    win32FileOpenReparsePoint;
 
 /// The options of a hard link's source: synchronous, and not followed through
 /// a reparse point (plan 1.4, line 104: 0x00200020).

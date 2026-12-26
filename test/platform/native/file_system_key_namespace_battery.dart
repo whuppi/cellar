@@ -91,15 +91,17 @@ void registerFileSystemKeyNamespaceTests() {
         //      bucket are flushed
         //   5  the format mark's temp is written (2), flushed, renamed over the
         //      mark, and the reserved folder is flushed
+        //   2  before the mark's temp, the locks folder and the volume's lock
+        //      file are created: the mark is written under that lock
         //   1  the key's folder is created
         //   2  the body's temp is written
-        //   2  the locks folder and the stripe's lock file are created
+        //   1  the stripe's lock file is created
         //   2  the clock is created and written
         //   6  the sidecar's temp is written (2), the two temps are flushed (2),
         //      the sidecar's is renamed over it, and its folder is flushed
         //   1  the body is renamed over the key
         //   4  the chain is flushed: d3, d2, d1 and the bucket
-        expect(disk.mutations, 34);
+        expect(disk.mutations, 35);
         expect(disk.listings, isEmpty);
       });
 

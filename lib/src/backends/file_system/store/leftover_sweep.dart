@@ -20,8 +20,11 @@ import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// Removes what dead instances left: temps, metadata with no object, staged and
-/// trashed volumes, folders that are no volume, handle folders. It removes only
-/// what a lock proves dead, or what a day proves so where there are no locks.
+/// trashed volumes, folders that are no volume, handle folders. It removes what
+/// a lock proves dead, and what has not changed for a day where no lock can tell:
+/// a leftover whose owner file is missing, and an unmarked volume folder on a
+/// system without file locks. On such a system the opening's sweep removes
+/// every other instance's temps, staging folders and handles, and no other does.
 final class LeftoverSweep {
   /// Made once by the backend, after the parts it works with.
   LeftoverSweep({
@@ -183,8 +186,9 @@ final class LeftoverSweep {
     DateTime? deletionNow,
     String path,
     FileFacts facts,
-    String owner,
-  ) async {
+    String owner, {
+    required bool atOpen,
+  }) async {
     if (owner == _owners.id) return false;
     // A name that carries an owner whose owner file is missing is not provably
     // this build's: it stays.
@@ -192,6 +196,7 @@ final class LeftoverSweep {
       owner,
       modified: facts.modified,
       deletionNow: deletionNow,
+      atOpen: atOpen,
     )) {
       return false;
     }
@@ -223,7 +228,14 @@ final class LeftoverSweep {
     }
     final owner = Owners.ownerOf(path);
     if (owner != null) {
-      return _removeOwnedTempIfGone(change, deletionNow, path, facts, owner);
+      return _removeOwnedTempIfGone(
+        change,
+        deletionNow,
+        path,
+        facts,
+        owner,
+        atOpen: atOpen,
+      );
     }
     final key = _paths.keyOfWriteTemp(path);
     if (key == null) return false;
@@ -298,7 +310,14 @@ final class LeftoverSweep {
         final facts = await _context.os.statFile(path);
         if (facts == null) continue;
         final owner = formatMarkTempName.firstMatch(nameOf(path))!.group(1)!;
-        await _removeOwnedTempIfGone(change, deletionNow, path, facts, owner);
+        await _removeOwnedTempIfGone(
+          change,
+          deletionNow,
+          path,
+          facts,
+          owner,
+          atOpen: true,
+        );
       } on FileSystemException {
         // Left for the next open.
       }
@@ -326,25 +345,29 @@ final class LeftoverSweep {
     }
     for (final path in files) {
       if (_context.isDisposed) return;
-      if (_paths.isWriteTemp(path)) {
+      final isTemp = _paths.isWriteTemp(path);
+      if (!isTemp &&
+          (!path.endsWith(keys.sidecarSuffix) ||
+              files.contains(
+                path.substring(0, path.length - keys.sidecarSuffix.length),
+              ))) {
+        continue;
+      }
+      try {
         await _removeIfOld(
           change,
           deletionNow,
           path,
-          isMetadata: false,
+          isMetadata: !isTemp,
           atOpen: atOpen,
         );
-      } else if (path.endsWith(keys.sidecarSuffix) &&
-          !files.contains(
-            path.substring(0, path.length - keys.sidecarSuffix.length),
-          )) {
-        await _removeIfOld(
-          change,
-          deletionNow,
-          path,
-          isMetadata: true,
-          atOpen: atOpen,
-        );
+      } on FileSystemException catch (error, stack) {
+        // A sweep that was asked for says what it could not remove.
+        if (!atOpen) Error.throwWithStackTrace(error, stack);
+        // Left for the next sweep, and the owner's file with it: what cannot
+        // be removed stops no operation, since no read ever answers it.
+        final owner = isTemp ? Owners.ownerOf(path) : null;
+        if (owner != null) _owners.sweeping?.kept.add(owner);
       }
     }
   }
@@ -396,6 +419,7 @@ final class LeftoverSweep {
             owner,
             modified: modified,
             deletionNow: deletionNow,
+            atOpen: atOpen,
           )) {
             continue;
           }
@@ -580,6 +604,7 @@ final class LeftoverSweep {
       owner,
       modified: modified,
       deletionNow: deletionNow,
+      atOpen: atOpen,
     );
   }
 

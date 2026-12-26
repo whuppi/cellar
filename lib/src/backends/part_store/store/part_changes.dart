@@ -261,12 +261,16 @@ final class PartChanges {
     Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
   ) async {
     checkNotDisposed();
+    if (sourceKey == destKey) {
+      // Nothing changes, so a record that cannot be read stays as it is too.
+      if (await _reader.exists(sourceKey)) return;
+      throw ObjectNotFoundError(sourceKey);
+    }
     final leave = await _mark.mayChange(create: true);
     await _queue.runAll([sourceKey, destKey], () async {
       for (var round = 0; round < 8; round++) {
         final source = await _records.read(sourceKey);
         if (source == null) throw ObjectNotFoundError(sourceKey);
-        if (sourceKey == destKey) return;
         await _records.requireFreeKey(destKey);
         final metadata = rewrite(Map.of(source.metadata));
         _records.checkProjectedRecord(destKey, source.contentType, metadata);
