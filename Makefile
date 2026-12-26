@@ -650,8 +650,8 @@ test-web:
 
 # Names every test that started in a run and never finished, from the json
 # reporter files of the test targets: a bound that could not fire (a blocked
-# isolate) still leaves its name. It also says when the browser went away in the
-# middle of a run. Exits 0 always; it names and does not judge.
+# isolate) still leaves its name. It also names the test in which a run was cut off:
+# its browser went away, or its time ran out. Exits 0 always; it names and does not judge.
 test-hung:
 	@$(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR)
 
