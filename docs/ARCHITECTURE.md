@@ -1511,7 +1511,10 @@ cellar's own file:
   sweep tells `onNotice` how many files of 1.0.0's shape it removed. It takes
   more than one look to tell, and a listing or a read holds no lock, so a file
   that goes between two looks is a third answer: it is nobody's, a listing leaves
-  it out, and its key is missing (`OwnFiles.whose`);
+  it out, and its key is missing (`OwnFiles.whose`). Damaged metadata of `x` is
+  not what cellar writes, so once `x` is gone the file is taken for an object: for
+  good when a crash cut the delete or the move of `x` before it took the file, and
+  by a listing or a read that comes between those two steps;
 - a write of `x` while the object `x.meta.json`, or an object below a folder of
   that name, stands throws `KeyConflictError`: the metadata of `x` needs the name.
 

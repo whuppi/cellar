@@ -163,6 +163,33 @@ void registerFileSystemVanishedFileTests() {
       });
     }
 
+    test('damaged metadata is taken for an object while a delete stands '
+        'before it, and for good when a crash cuts the delete there', () async {
+      const file = '/s/a.meta.json';
+      const damaged = '{"conte';
+      Future<void> isTakenForAnObject(FileSystemBackend store) async {
+        expect(await listed(store), ['a.meta.json', 'other']);
+        expect(await store.read('a.meta.json'), _bytes(damaged));
+        expect(await store.exists('a.meta.json'), isTrue);
+        expect((await store.head('a.meta.json'))!.size, damaged.length);
+        expect(await store.exists('a'), isFalse);
+      }
+
+      await one.write('a', _body);
+      await two.write('other', _other);
+      await disk.writeFile(file, _bytes(damaged));
+      final leaving = _Leaving(disk, file, () => one.delete('a'));
+      await leaving.reached;
+      await isTakenForAnObject(two);
+      await leaving.end();
+      expect(await listed(two), ['other']);
+      expect(await two.exists('a.meta.json'), isFalse);
+
+      // What a crash between the two steps leaves, seen by the next open.
+      await disk.writeFile(file, _bytes(damaged));
+      await isTakenForAnObject(fileSystemBackendWithSeams('/s', os: disk));
+    });
+
     test('with no file locks, a write of a that meets the metadata file a '
         'delete of a takes away is stored', () async {
       open(locks: false);
