@@ -28,6 +28,30 @@ int _fnv1a32(String text) {
   return hash;
 }
 
+/// [op] with its lengths taken out: the body's, and the piece's a stream brings.
+String _withoutLengths(Op op) =>
+    op.describe().replaceAll(RegExp(r' (size|chunk)=\d+'), '');
+
+/// The bytes of the bodies a store holds after [ops].
+int _liveBytes(List<Op> ops) {
+  final live = <String, int>{};
+  for (final op in ops) {
+    switch (op) {
+      case WriteOp(:final key, :final size) ||
+          WriteStreamOp(:final key, :final size):
+        live[key] = size;
+      case DeleteOp(:final key):
+        live.remove(key);
+      case CopyOp(:final from, :final to):
+        if (live[from] case final size?) live[to] = size;
+      case MoveOp(:final from, :final to):
+        if (live.remove(from) case final size?) live[to] = size;
+      case ReadOp() || HeadOp() || ReplaceMetadataOp() || ListKeysOp():
+    }
+  }
+  return live.values.fold(0, (sum, size) => sum + size);
+}
+
 void main() {
   test(
     'seeds 1 to 8 draw the ops the committed fixtures were written with',
@@ -38,7 +62,7 @@ void main() {
         final ops = generateOps(
           seed,
           fixtureReleaseOps,
-          mix: opMixOfSeed(seed),
+          mix: opMixOf(1, 'plain', seed),
         );
         for (final op in ops) {
           buffer.write('$seed ${op.describe()}\n');
@@ -53,14 +77,119 @@ void main() {
   test('the edge seeds are their own set, drawn by the edge mix', () {
     expect(fixtureSeeds.where(edgeSeeds.contains), isEmpty);
     for (final seed in edgeSeeds) {
-      expect(identical(opMixOfSeed(seed), edgeOpMix), isTrue, reason: '$seed');
-    }
-    for (final seed in fixtureSeeds) {
       expect(
-        identical(opMixOfSeed(seed), fixtureOpMix),
+        identical(opMixOf(1, 'plain', seed), edgeOpMix),
         isTrue,
         reason: '$seed',
       );
     }
+    for (final seed in fixtureSeeds) {
+      expect(
+        identical(opMixOf(1, 'plain', seed), fixtureOpMix),
+        isTrue,
+        reason: '$seed',
+      );
+    }
+  });
+
+  group('the edge seeds of an api 2 encrypted store', () {
+    final seeds = apiTwoSeeds.where(edgeSeeds.contains).toList();
+    List<Op> opsOf(String stack, int seed) =>
+        generateOps(seed, fixtureTotalOps, mix: opMixOf(2, stack, seed));
+
+    test('only that stack has smaller bodies, and only in those seeds', () {
+      expect(seeds, [101, 102, 103, 104]);
+      for (final seed in seeds) {
+        expect(mixNameOf(2, 'encrypted', seed), 'edgeSealed');
+        expect(mixNameOf(2, 'plain', seed), 'edge');
+        expect(mixNameOf(2, 'partStore', seed), 'edge');
+        expect(mixNameOf(2, 'webPlain', seed), 'edge');
+        expect(mixNameOf(1, 'encrypted', seed), 'edge');
+      }
+      expect(mixNameOf(2, 'encrypted', 1), 'fixture');
+    });
+
+    test('are the ops of the edge mix, each long length a quarter', () {
+      for (final seed in seeds) {
+        final whole = opsOf('plain', seed);
+        final small = opsOf('encrypted', seed);
+        expect(
+          small.map(_withoutLengths).toList(),
+          whole.map(_withoutLengths).toList(),
+          reason: 'seed $seed draws other ops',
+        );
+        for (var i = 0; i < whole.length; i++) {
+          final reason = 'seed $seed op $i: ${whole[i].describe()}';
+          final (int, int) sizes;
+          switch ((whole[i], small[i])) {
+            case (final WriteOp a, final WriteOp b):
+              sizes = (a.size, b.size);
+            case (final WriteStreamOp a, final WriteStreamOp b):
+              sizes = (a.size, b.size);
+              final long = a.chunk == 65536;
+              expect(b.chunk, long ? 16384 : a.chunk, reason: reason);
+              if (long) {
+                expect(
+                  (b.size / b.chunk).ceil(),
+                  (a.size / a.chunk).ceil(),
+                  reason: '$reason comes in another number of pieces',
+                );
+              }
+            default:
+              continue;
+          }
+          // The one byte beside a boundary stays one byte.
+          final boundary = (sizes.$1 / 65536).round() * 65536;
+          expect(
+            sizes.$2,
+            boundary ~/ 4 + (sizes.$1 - boundary),
+            reason: reason,
+          );
+        }
+      }
+    });
+
+    test('each seed writes every edge of the chunk its store is sealed in', () {
+      const chunk = apiTwoChunkSize;
+      final edges = <String, bool Function(int size)>{
+        'one byte under 8 chunks': (size) => size == 8 * chunk - 1,
+        '8 chunks exactly': (size) => size == 8 * chunk,
+        'one byte over 8 chunks': (size) => size == 8 * chunk + 1,
+        'one byte over 12 chunks': (size) => size == 12 * chunk + 1,
+      };
+      for (final seed in seeds) {
+        final released = opsOf('encrypted', seed).take(fixtureReleaseOps);
+        final written = [
+          for (final op in released)
+            if (op is WriteOp) op.size,
+        ];
+        final streamed = [
+          for (final op in released)
+            if (op is WriteStreamOp) op.size,
+        ];
+        for (final MapEntry(key: edge, value: holds) in edges.entries) {
+          final count = (
+            written.where(holds).length,
+            streamed.where(holds).length,
+          );
+          printOnFailure('seed $seed, $edge: $count');
+          expect(count.$1 + count.$2, isPositive, reason: 'seed $seed: $edge');
+        }
+      }
+    });
+
+    test(
+      'leave a store that fits its pack, for ciphertext does not shrink',
+      () {
+        for (final seed in apiTwoSeeds) {
+          final released = opsOf('encrypted', seed).take(fixtureReleaseOps);
+          expect(
+            _liveBytes(released.toList()),
+            lessThan(480 * 1024),
+            reason: 'seed $seed: a pack may be 512 KiB, its frames included',
+          );
+        }
+      },
+    );
   });
 }

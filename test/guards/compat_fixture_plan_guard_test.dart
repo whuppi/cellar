@@ -31,21 +31,25 @@ void main() {
     },
   );
 
-  test('every seed draws by the one mix its set names', () {
+  test('every run draws by the one mix its api, stack and seed name', () {
     expect(compatMixes.keys.toSet(), {
       'fixture',
       'edge',
+      'edgeSealed',
       'chunk64',
       'chunkEnc',
     });
     for (final job in fixturePlan()) {
       expect(
         job.mixName,
-        mixNameOfSeed(job.seed),
+        mixNameOf(compatTags[job.tag]!.api, job.stack, job.seed),
         reason: '${job.stack} ${job.seed}',
       );
       expect(
-        identical(job.mix, opMixOfSeed(job.seed)),
+        identical(
+          job.mix,
+          opMixOf(compatTags[job.tag]!.api, job.stack, job.seed),
+        ),
         isTrue,
         reason: '${job.stack} ${job.seed}',
       );
@@ -63,7 +67,7 @@ void main() {
   });
 
   test('a seed in no set has no mix', () {
-    expect(() => mixNameOfSeed(9), throwsArgumentError);
-    expect(() => opMixOfSeed(999), throwsArgumentError);
+    expect(() => mixNameOf(1, 'plain', 9), throwsArgumentError);
+    expect(() => opMixOf(2, 'encrypted', 999), throwsArgumentError);
   });
 }

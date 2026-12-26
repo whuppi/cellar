@@ -27,6 +27,7 @@ void main() {
     expect(compatMixes.keys.toSet(), {
       'fixture',
       'edge',
+      'edgeSealed',
       'chunk64',
       'chunkEnc',
     });

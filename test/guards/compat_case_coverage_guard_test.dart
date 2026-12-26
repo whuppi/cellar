@@ -1,7 +1,7 @@
 /// Counts the cases the committed compat fixtures hold. Each committed run is drawn
-/// again from its seed by the mix that seed names, for [fixtureTotalOps] ops: the
-/// release wrote ops 0 to 149 (the committed JSON), and today's battery continues
-/// the same seed from op 150. A case that no committed run holds fails this guard,
+/// again from its seed by the mix its api, stack and seed name, for
+/// [fixtureTotalOps] ops: the release wrote ops 0 to 149 (the committed JSON), and
+/// today's battery continues the same seed from op 150. A case that no committed run holds fails this guard,
 /// so a missed case is a red test, never an assumption.
 ///
 /// A row names the stack its case belongs to. `chunked` takes the release's 64 KiB
@@ -255,7 +255,7 @@ final List<_Case> _cases = [
 ];
 
 /// The runs of every committed fixture under `test/fixtures/compat/`, each drawn
-/// again from its seed by the mix that seed names.
+/// again from its seed by the mix its api, stack and seed name.
 List<_Run> _committedRuns() {
   final runs = <_Run>[];
   final pattern = RegExp(r'seed_(\d+)\.json$');
@@ -270,11 +270,12 @@ List<_Run> _committedRuns() {
     final stack = parts[parts.length - 2];
     // The stores of sealed objects hold a plan of their own, and no ops.
     if (stack == sealedWebStack || sealedNativeStacks.contains(stack)) continue;
+    final api = compatTags[parts[parts.length - 3]]!.api;
     // The encrypted web runs are planned, not seeded; the raw web run has no ops.
     final ops = switch (stack) {
       'webEncrypted' => webEncryptedPlan(seed),
       'webRaw' => const <Op>[],
-      _ => generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed)),
+      _ => generateOps(seed, fixtureTotalOps, mix: opMixOf(api, stack, seed)),
     };
     runs.add(_Run(stack, ops));
   }

@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 
+import '../core/ops.dart' show apiTwoChunkSize;
 import '../core/test_encryptor.dart';
 
 /// One key for every storage key, as the 1.0.0 stores have.
@@ -35,7 +36,7 @@ CellarEncryption compatEncryptionV2() => CellarEncryption(
   wrappingKeys: WrappingKeys.single(
     WrappingKey('compat', Uint8List.fromList(List.filled(32, 7))),
   ),
-  chunkSize: 4096,
+  chunkSize: apiTwoChunkSize,
   legacy: LegacyEncryption(
     encryptor: const TestObjectEncryptorV2(),
     keyResolver: const _OneKeyV2(),

@@ -58,8 +58,8 @@ Future<void> main(List<String> args) async {
   // or `read:<key>`.
   final select = Platform.environment['CELLAR_COMPAT_SELECT'];
   final List<Op> ops;
-  // CELLAR_COMPAT_MIX names a mix of core/fixture_plan.dart (fixture, edge or
-  // chunk64); none draws the live mix. An unknown name is an error.
+  // CELLAR_COMPAT_MIX names a mix in `compatMixes` of core/fixture_plan.dart;
+  // none draws the live mix. An unknown name is an error.
   final mixName = Platform.environment['CELLAR_COMPAT_MIX'];
   final mix = mixName == null
       ? const OpMix()

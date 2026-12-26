@@ -318,7 +318,11 @@ Run these in order, from the repository root, with the tag fetched.
 1. Add the tag's row to `compatTags` in `tool/compat/core/fixture_stacks.dart`:
    `api` (1 or 2), the native `stacks`, and the web `webStacks`. An api 2 tag
    writes `plain`, `encrypted` and `partStore` natively, and `webPlain` and
-   `webEncrypted` in the browser.
+   `webEncrypted` in the browser. Ciphertext does not compress, so the two
+   encrypted stacks write smaller bodies: the web one by `webEncryptedPlan`, and
+   the native edge seeds (101 to 104) by `sealedEdgeOpMix`. That mix draws the
+   ops of the plain stack's edge seeds with their long lengths at a quarter, one
+   byte either side of whole 4096-byte chunks, the size these stores seal in.
 2. Fill `tool/formats.yaml`. For each row whose spec file the tag is the first to
    hold, set `tags: {<minor>: <tag>}` and add its `fixtures:` folders under
    `test/fixtures/compat/<tag>/` to those listed. `make test-guards` prints each

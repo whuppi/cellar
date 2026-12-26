@@ -71,7 +71,11 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
   final gz = Uint8List.fromList(
     File('$dir/seed_$seed.cellarpack.gz').readAsBytesSync(),
   );
-  final ops = generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed));
+  final ops = generateOps(
+    seed,
+    fixtureTotalOps,
+    mix: opMixOf(compatTags[tag]!.api, stack, seed),
+  );
   final model = ModelStore(defects: knownDefectsOf(tag, stack));
 
   // The release's answers and dump, through the table it follows.

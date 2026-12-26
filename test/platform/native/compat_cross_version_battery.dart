@@ -87,7 +87,7 @@ Future<void> _runStack(int seed, String stack) async {
   try {
     final folder = '${root.path}/store';
     // The seed's own mix, the one the committed fixtures and the plan use.
-    final ops = generateOps(seed, _total, mix: opMixOfSeed(seed));
+    final ops = generateOps(seed, _total, mix: opMixOf(1, stack, seed));
     final model = ModelStore(defects: api1KnownDefectsFor(stack));
 
     // (a) the release writes its half; its answers agree with the model.
@@ -99,7 +99,7 @@ Future<void> _runStack(int seed, String stack) async {
       count: _split,
       first: 0,
       stack: stack,
-      environment: {'CELLAR_COMPAT_MIX': mixNameOfSeed(seed)},
+      environment: {'CELLAR_COMPAT_MIX': mixNameOf(1, stack, seed)},
     );
     for (var i = 0; i < _split; i++) {
       final expected = model.apply(ops[i]);
@@ -360,7 +360,7 @@ Future<List<String>> _tableDiffs({
       ));
   final root = Directory(scratch).absolute.createTempSync('table_cond_');
   try {
-    final ops = generateOps(seed, 200, mix: opMixOfSeed(seed));
+    final ops = generateOps(seed, 200, mix: opMixOf(1, stack, seed));
     final sequence = [for (final token in tokens) _opOfToken(token, ops)];
     final run = await runTagStore(
       tag: _tag,
@@ -371,7 +371,7 @@ Future<List<String>> _tableDiffs({
       first: 0,
       stack: stack,
       environment: {
-        'CELLAR_COMPAT_MIX': mixNameOfSeed(seed),
+        'CELLAR_COMPAT_MIX': mixNameOf(1, stack, seed),
         'CELLAR_COMPAT_SELECT': tokens.join(','),
       },
     );

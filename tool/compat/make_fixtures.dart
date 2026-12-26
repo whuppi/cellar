@@ -5,7 +5,7 @@
 //
 // For each run of `fixturePlan()` (core/fixture_plan.dart): each tag and stack, and
 // each seed of that stack under that tag (`seedsOf`), the tag's real code writes ops
-// 0 to 149 of the seed, drawn by the mix that seed names (`mixNameOfSeed`), into a
+// 0 to 149 of the seed, drawn by the mix that seed names (`mixNameOf`), into a
 // fresh store. That run writes two files under `test/fixtures/compat/<tag>/<stack>/`:
 // - `seed_<n>.cellarpack.gz`: the store folder packed (native/pack_io.dart,
 //   gzipped), with each entry's modification time as the release left it, since

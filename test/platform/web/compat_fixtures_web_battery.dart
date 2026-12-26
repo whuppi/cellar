@@ -110,10 +110,18 @@ Future<void> _checkRun(String tag, String stack, int seed) async {
       final encrypted = stack == 'webEncrypted';
       final released = encrypted
           ? webEncryptedPlan(seed)
-          : generateOps(seed, fixtureReleaseOps, mix: opMixOfSeed(seed));
+          : generateOps(
+              seed,
+              fixtureReleaseOps,
+              mix: opMixOf(compatTags[tag]!.api, stack, seed),
+            );
       final ops = encrypted
           ? [...released, ...generateOps(100 + seed, 30, mix: webEncryptedMix)]
-          : generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed));
+          : generateOps(
+              seed,
+              fixtureTotalOps,
+              mix: opMixOf(compatTags[tag]!.api, stack, seed),
+            );
       for (final op in released) {
         model.apply(op);
       }

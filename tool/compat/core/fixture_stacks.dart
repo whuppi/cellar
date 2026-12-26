@@ -52,8 +52,9 @@ List<int> seedsOf(String tag, String stack) => switch (compatTags[tag]!.api) {
 /// The seeds of the committed fixtures, 1 to 8, drawn by `fixtureOpMix`.
 const List<int> fixtureSeeds = [1, 2, 3, 4, 5, 6, 7, 8];
 
-/// The seeds of the edge fixtures, 101 to 108, drawn by `edgeOpMix`. A seed names
-/// its mix (`mixNameOfSeed` in `fixture_plan.dart`): no seed is in two sets.
+/// The seeds of the edge fixtures, 101 to 108, drawn by `edgeOpMix`, or by
+/// `sealedEdgeOpMix` in an encrypted store of api 2 (`mixNameOf` in
+/// `fixture_plan.dart`). No seed is in two sets.
 const List<int> edgeSeeds = [101, 102, 103, 104, 105, 106, 107, 108];
 
 /// The seeds of the `chunked64` fixtures, 201 to 208, drawn by `chunk64OpMix`:

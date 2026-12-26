@@ -38,7 +38,7 @@ List<ExpectedObject> committedObjects(
   final record = jsonDecode(
     File('$_committedRoot/$stack/seed_$seed.json').readAsStringSync(),
   ) as Map<String, Object?>;
-  final ops = generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed));
+  final ops = generateOps(seed, fixtureTotalOps, mix: opMixOf(1, stack, seed));
   final model = ModelStore(defects: api1KnownDefectsFor(stack));
   for (var i = 0; i < fixtureReleaseOps; i++) {
     model.apply(ops[i]);
