@@ -13,7 +13,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// nothing.
 void refusedConditionsLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
-  StorageBackend stack() => built().stack;
+  StorageBackend stack() => built().backend;
   s.check('has no etag', () async {
     await stack().write('a', conditionBytes('one'), conditionsMeta);
 

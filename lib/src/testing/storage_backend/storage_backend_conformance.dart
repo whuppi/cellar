@@ -39,7 +39,7 @@ final class StorageBackendConformance {
   /// A suite over the backends [create] makes.
   const StorageBackendConformance({
     required this.create,
-    this.checkBound = defaultCheckBound,
+    this.checkTimeout = const Duration(seconds: 30),
     this.timeFactor = 1,
     this.damageObject,
   });
@@ -51,10 +51,11 @@ final class StorageBackendConformance {
   /// encryption may ignore it.
   final FutureOr<StorageBackend> Function(String bucket) create;
 
-  /// How long one check may run before it fails, at a desk.
-  final Duration checkBound;
+  /// How long one check may run before it fails, on the reference
+  /// machine: the one cellar's own tests are timed on.
+  final Duration checkTimeout;
 
-  /// Multiplies [checkBound], for a machine slower than a desk.
+  /// Multiplies [checkTimeout], for a machine slower than the reference machine.
   final double timeFactor;
 
   /// Damages the object at a key, for the checks about a damaged object.
@@ -86,7 +87,7 @@ final class StorageBackendConformance {
   /// `create` gave it.
   List<ContractCheck> get checks => collectChecks(
     (suite) => storageBackendChecks(suite, create, damageObject: damageObject),
-    bound: checkBound * timeFactor,
+    bound: checkTimeout * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.

@@ -665,7 +665,7 @@ void runChunkRemovalBattery() {
             zoneValues: {walkGateKey: held.future},
           );
           return SameKeyStack(
-            stack: up,
+            backend: up,
             checkResidue: null,
             dispose: () async {
               if (!held.isCompleted) held.complete();
@@ -675,7 +675,7 @@ void runChunkRemovalBattery() {
             },
           );
         },
-        serialisesStreams: false,
+        serializesStreams: false,
         reportsProgress: false,
       ).run();
       expect([

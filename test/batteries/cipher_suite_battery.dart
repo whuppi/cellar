@@ -47,6 +47,16 @@ const _dispose =
     'dispose of a key takes a second call, and another key of the same bytes '
     'goes on working';
 const _answers = 'a suite that cellar numbers gives the published answers';
+const _bodies =
+    'a suite that cellar numbers seals the bodies of the test vectors to the '
+    'published bytes, and opens them';
+const _endMarks =
+    'a suite that cellar numbers seals an end mark after more than 2^32 chunks '
+    'to the published bytes, and opens it';
+const _dataKeys =
+    'a suite that cellar numbers seals the data keys of the test vectors to '
+    'the published bytes, and opens them';
+const _selfTest = 'the suite passes the test that cellar runs when it opens';
 
 /// The checks that each of the [brokenSuites] fails.
 const _failsOfBroken = {
@@ -67,9 +77,9 @@ const _failsOfBroken = {
 
 /// The checks that each [FaultySuite] fails.
 const _failsOfFault = {
-  SuiteFault.hasAnUnassignedId: {_sizes},
+  SuiteFault.hasAnUnassignedId: {_sizes, _selfTest},
   SuiteFault.namesAnotherNonceLength: {_sizes},
-  SuiteFault.isAnotherCipher: {_answers},
+  SuiteFault.isAnotherCipher: {_answers, _bodies, _endMarks, _dataKeys},
   SuiteFault.hidesNothing: {_roundTrip, _answers},
   SuiteFault.checksNothing: {_ciphertext, _tag, _nonce, _data, _key},
   SuiteFault.throwsAnotherError: {
@@ -137,6 +147,89 @@ final class _TagFirst implements CipherSuite {
   );
 }
 
+/// AES-256-GCM that gives other bytes than suite 1 for some inputs, and opens
+/// what it sealed: only published bytes for such an input show it.
+final class _AgreesWithItself implements CipherSuite {
+  _AgreesWithItself({
+    this._nonce = _asItIs,
+    this._data = _asItIs,
+    this._sealed = _asItIs,
+  });
+
+  /// What it reads of a nonce and of the associated data, and its own inverse
+  /// over a sealed text.
+  final Uint8List Function(Uint8List) _nonce, _data, _sealed;
+
+  static Uint8List _asItIs(Uint8List bytes) => bytes;
+
+  @override
+  int get id => 1;
+
+  @override
+  int get nonceLength => 12;
+
+  @override
+  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+      testAes256Gcm.importKey(keyBytes);
+
+  @override
+  Future<Uint8List> seal(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) async => _sealed(
+    await testAes256Gcm.seal(
+      suiteKey,
+      _nonce(nonce),
+      plaintext,
+      _data(associatedData),
+    ),
+  );
+
+  @override
+  FutureOr<Uint8List> open(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) => testAes256Gcm.open(
+    suiteKey,
+    _nonce(nonce),
+    _sealed(sealed),
+    _data(associatedData),
+  );
+}
+
+/// The one check that each suite which agrees with itself fails.
+final _onlyVectorsShow = {
+  'differs in texts of more than 4,096 bytes': (
+    _AgreesWithItself(
+      sealed: (sealed) => sealed.length <= 4096 + 16
+          ? sealed
+          : Uint8List.fromList([
+              ...sealed.take(4096),
+              ...sealed.skip(4096).toList().reversed,
+            ]),
+    ),
+    _bodies,
+  ),
+  'counts chunks in 32 bits': (
+    _AgreesWithItself(
+      nonce: (nonce) => nonce.take(6).every((byte) => byte == 0)
+          ? (Uint8List.fromList(nonce)..[6] = 0)
+          : nonce,
+    ),
+    _endMarks,
+  ),
+  'reads 64 bytes of the associated data': (
+    _AgreesWithItself(
+      data: (data) => Uint8List.fromList(data.take(64).toList()),
+    ),
+    _dataKeys,
+  ),
+};
+
 Set<String> _failedOf(ConformanceReport report) => {
   for (final result in report.failures) result.name,
 };
@@ -158,7 +251,7 @@ void runCipherSuiteBattery() {
           for (final result in report.checks)
             if (!result.applied) result.name,
         ],
-        [_answers],
+        [_answers, _bodies, _endMarks, _dataKeys],
       );
     }, timeout: t(30));
 
@@ -173,6 +266,14 @@ void runCipherSuiteBattery() {
         expect(fails, isNotEmpty, reason: 'no check is named for it');
         final report = await CipherSuiteConformance(create: create).run();
         expect(_failedOf(report), containsAll(fails), reason: '$report');
+      }, timeout: t(30));
+    }
+
+    for (final MapEntry(key: name, value: (suite, check))
+        in _onlyVectorsShow.entries) {
+      test('a suite that $name fails the one check that shows it', () async {
+        final report = await CipherSuiteConformance(create: () => suite).run();
+        expect(_failedOf(report), {check}, reason: '$report');
       }, timeout: t(30));
     }
 

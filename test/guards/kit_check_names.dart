@@ -23,7 +23,7 @@ List<String> kitCheckNames() {
     'SameKeyConformance',
     SameKeyConformance(
       create: _noStack,
-      serialisesStreams: false,
+      serializesStreams: false,
       reportsProgress: true,
     ).checks,
   );

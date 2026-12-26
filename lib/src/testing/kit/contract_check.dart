@@ -15,8 +15,8 @@ enum CheckOutcome {
 }
 
 /// The bound of one check, when the entry point is not given one: long enough
-/// for a run over a healthy store on a desk, and no longer.
-const Duration defaultCheckBound = Duration(seconds: 30);
+/// for a run over a healthy store on the reference machine, and no longer.
+const Duration defaultCheckTimeout = Duration(seconds: 30);
 
 /// One check of a suite: a promise of the contract, run over a fresh backend.
 final class ContractCheck {

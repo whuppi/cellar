@@ -448,7 +448,8 @@ list, except that `cellar/` and `testing/` may use the backends and decorators.
 it: only the decorators, `cellar/` and `testing/` do.
 `test/guards/layout_guard_test.dart` holds it, with the other layout rules: where
 a platform may be read, where a system's symbols are looked up, that a file has
-at most 600 lines that are not doc lines.
+at most 600 lines that are not doc lines (the text of the seal format's test
+vectors, which a tool writes, is the one exception).
 
 Composition rules (inconsistencies are bugs):
 
@@ -2781,7 +2782,7 @@ The bytes of these vectors are copied from the documents and checked by the vect
 
 #### 18. Test vectors
 
-Three files, written by `tool/seal_vectors.py` and checked by the Dart code under test; the two share no code. The script uses Python's `hmac` and `hashlib`, the `cryptography` package for suites 1 and 2, and PyNaCl's `crypto_aead_xchacha20poly1305_ietf_encrypt` for suite 3. It also writes the same three texts as Dart strings, `test/vectors/seal_1.dart`, for a browser and a phone, where a test cannot open a file.
+Three files, written by `tool/seal_vectors.py` and checked by the Dart code under test; the two share no code. The script uses Python's `hmac` and `hashlib`, the `cryptography` package for suites 1 and 2, and PyNaCl's `crypto_aead_xchacha20poly1305_ietf_encrypt` for suite 3. It also writes the same three texts as Dart strings, for a browser and a phone, where a test cannot open a file: the text of `seal_1.json` in `lib/src/testing/cipher_suite/seal_vectors.dart`, and the other two in `test/vectors/seal_1.dart`. The first is in the package because `CipherSuiteConformance` replays it for a suite numbered 1 to 3: the bodies, the end marks and the sealed data keys. The JSON files are for a program in another language, and `test/guards/seal_vectors_guard_test.dart` holds each string equal to its file.
 
 **`test/vectors/seal_1.json`.**
 
@@ -4429,7 +4430,8 @@ IndexedDB) run in the rows of `checks.yml`.
 application's own must pass: `StorageBackendConformance`,
 `ConditionsConformance`, `KeyLocksConformance`, `SameKeyConformance` and
 `IdentityConformance`; and the checks a cipher of its own must pass,
-`CipherSuiteConformance`. Each is a list of
+`CipherSuiteConformance`, which holds a suite numbered 1 to 3 to published bytes
+as well. Each is a list of
 `ContractCheck` (a name, an optional bound, a `run()`) and a `run()` that
 reports. A suite asserts nothing; the caller decides what to require, by the
 report or by one test per check.

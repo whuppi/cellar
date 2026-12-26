@@ -49,7 +49,7 @@ final Timeout _testTimeout = t(15);
 /// cellar's own layers: a call held open inside the stack, and the state a
 /// layer keeps per key.
 ///
-/// [serialisesStreams] is true for a stack that holds a key from the start of
+/// [serializesStreams] is true for a stack that holds a key from the start of
 /// a streamed write to its end (the encrypted layer), where a second streamed
 /// write of the key waits for the first one's stream to finish: the scenarios
 /// then never await the second writer before the first has finished, and the
@@ -62,7 +62,7 @@ final Timeout _testTimeout = t(15);
 void runSameKeyBattery(
   String label,
   FutureOr<InstrumentedSameKeyStack> Function() create, {
-  required bool serialisesStreams,
+  required bool serializesStreams,
   bool reportsProgress = true,
   bool holdsStreamEnd = false,
   bool holdsRangeRead = false,
@@ -82,12 +82,12 @@ void runSameKeyBattery(
       create: (_) async {
         final built = await create();
         return SameKeyStack(
-          stack: built.backend,
+          backend: built.backend,
           checkResidue: built.checkResidue,
           dispose: null,
         );
       },
-      serialisesStreams: serialisesStreams,
+      serializesStreams: serializesStreams,
       reportsProgress: reportsProgress,
     );
     for (final check in suite.checks) {
@@ -159,7 +159,7 @@ void runSameKeyBattery(
         final bEnded = b.finishLater();
         // A stack that does not hold the key lets B write now, and the wait
         // ends as soon as it has arrived; a stack that holds it never does.
-        if (!serialisesStreams) {
+        if (!serializesStreams) {
           await held.secondArrival.boundedStep(
             sameKeyBound,
             'the second writer reaches the backend',

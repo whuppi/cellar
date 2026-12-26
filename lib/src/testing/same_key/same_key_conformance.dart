@@ -15,11 +15,11 @@ import 'package:cellar/src/testing/same_key/writes_law.dart';
 /// A stack built for [SameKeyConformance], with what the suite cannot reach
 /// through the contract.
 final class SameKeyStack {
-  /// A stack for [SameKeyConformance]: [stack] is the backend under test.
-  const SameKeyStack({required this.stack, this.checkResidue, this.dispose});
+  /// A stack for [SameKeyConformance]: [backend] is the backend under test.
+  const SameKeyStack({required this.backend, this.checkResidue, this.dispose});
 
   /// The backend under test.
-  final StorageBackend stack;
+  final StorageBackend backend;
 
   /// Run after each check, once every read and write of it has ended: throws
   /// when the stack kept anything it should have released (a write temp, a
@@ -48,9 +48,9 @@ final class SameKeyConformance {
   /// A suite over the stacks [create] makes.
   const SameKeyConformance({
     required this.create,
-    required this.serialisesStreams,
+    required this.serializesStreams,
     this.reportsProgress = true,
-    this.checkBound = defaultCheckBound,
+    this.checkTimeout = const Duration(seconds: 30),
     this.timeFactor = 1,
   });
 
@@ -61,10 +61,11 @@ final class SameKeyConformance {
   /// encryption may ignore it.
   final FutureOr<SameKeyStack> Function(String bucket) create;
 
-  /// How long one check may run before it fails, at a desk.
-  final Duration checkBound;
+  /// How long one check may run before it fails, on the reference
+  /// machine: the one cellar's own tests are timed on.
+  final Duration checkTimeout;
 
-  /// Multiplies [checkBound], for a machine slower than a desk.
+  /// Multiplies [checkTimeout], for a machine slower than the reference machine.
   final double timeFactor;
 
   /// Whether the stack holds a key from the start of a streamed write to its
@@ -75,7 +76,7 @@ final class SameKeyConformance {
   ///
   /// Required, since no capability says it: a wrong value makes a check wait
   /// until its timeout.
-  final bool serialisesStreams;
+  final bool serializesStreams;
 
   /// Whether the stack's `writeStream` calls `onProgress`. False for a
   /// backend that does not; [StreamedWrite.feedFirstHalf] still returns once
@@ -91,10 +92,10 @@ final class SameKeyConformance {
     (suite) => sameKeyChecks(
       suite,
       create,
-      serialisesStreams: serialisesStreams,
+      serializesStreams: serializesStreams,
       reportsProgress: reportsProgress,
     ),
-    bound: checkBound * timeFactor,
+    bound: checkTimeout * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.
@@ -105,7 +106,7 @@ final class SameKeyConformance {
 void sameKeyChecks(
   Suite s,
   FutureOr<SameKeyStack> Function(String bucket) create, {
-  required bool serialisesStreams,
+  required bool serializesStreams,
   required bool reportsProgress,
 }) {
   late SameKeyStack built;
@@ -113,20 +114,20 @@ void sameKeyChecks(
 
   s.setUp(() async {
     built = await create(conformanceBucket);
-    backend = built.stack;
+    backend = built.backend;
   });
 
   s.tearDown(() async {
     try {
       await built.checkResidue?.call();
     } finally {
-      await (built.dispose ?? built.stack.dispose)();
+      await (built.dispose ?? built.backend.dispose)();
     }
   });
 
   final fixture = SameKeyFixture(
     backend: () => backend,
-    serialisesStreams: serialisesStreams,
+    serializesStreams: serializesStreams,
     reportsProgress: reportsProgress,
   );
   writesLaw(s, fixture);

@@ -280,7 +280,8 @@ final class KeyConflictError extends StorageError {
   String toString() => 'KeyConflictError($key): conflicts with $conflictsWith';
 }
 
-/// A write operation failed (disk full, permission denied, etc.).
+/// A write failed, for example for a missing permission or a device error. A
+/// store with no space left throws the subtype [StorageFullError].
 final class WriteError extends StorageError {
   /// [key] is the object whose write failed; [cause] the transport or
   /// filesystem error underneath.

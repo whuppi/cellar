@@ -776,7 +776,7 @@ Future<void> main() async {
 
 - `create` makes a new, empty backend for each check. It receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
 - `damageObject` makes one object of your store impossible to read, for example with random bytes in place of its record. The tests then check that a damaged object stays in the listing, and that you can delete it and write it again. Without this argument, cellar does not run these checks and reports them as not applicable.
-- `checkBound` and `timeFactor` set how long one check can take.
+- `checkTimeout` and `timeFactor` set how long one check can take.
 
 If you put cellar's encryption over your backend, give the name to the encryption layer. The layer binds each object to the name of its bucket:
 
@@ -834,6 +834,8 @@ A later 2.x release never does these:
 - It does not delete or rename anything public. A name that will go is marked as deprecated first, and stays until the next major version.
 - It does not add a member to an interface that you implement, or a parameter to a function that you pass.
 - It does not lose a store. A store that any earlier release wrote opens in every later 2.x release.
+
+A class of yours that implements one of cellar's interfaces compiles and behaves the same under every 2.x release. A new ability reaches you only when you ask for it. It comes as a new field of `BackendCapabilities` or `PartStoreCapabilities`, as a new field of a value that cellar gives you (`ObjectPlace`, `Eviction`, `StorageNotice`), or as a second interface that you can choose to implement. The test kit can gain checks, so a class that passed can fail until it keeps the new promise.
 
 ---
 
@@ -909,6 +911,10 @@ try {
 ```
 
 A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `StateError` or `CapabilityMissingError` before cellar changes anything. Correct the call. Do not catch it.
+
+One `CapabilityMissingError` depends on your data and not on your code: a copy or a move of an encrypted object into a bucket that has no encryption. A `copyPrefix`, `movePrefix` or `moveBucket` can meet it after it carried other objects. Give the destination encryption, or catch the error there.
+
+A key that breaks a key rule is a `StorageError`, because keys often come from data. A metadata name that cellar does not accept and a bucket that does not exist are an `ArgumentError`.
 
 | Error | It means |
 |:---|:---|

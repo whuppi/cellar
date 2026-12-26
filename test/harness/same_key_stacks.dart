@@ -100,19 +100,19 @@ void runPureSameKeyBatteries() {
   runSameKeyBattery(
     'InMemoryBackend',
     memorySameKeyStack,
-    serialisesStreams: false,
+    serializesStreams: false,
     reportsProgress: false,
   );
   runSameKeyBattery(
     'PartStoreBackend over MemoryPartStore',
     chunkedSameKeyStack,
-    serialisesStreams: false,
+    serializesStreams: false,
     holdsPrefixDelete: chunkStackHoldsPrefixDelete,
   );
   runSameKeyBattery(
     'PartStoreBackend over MemoryPartStore with a checksum',
     () => chunkedSameKeyStack(checksum: true),
-    serialisesStreams: false,
+    serializesStreams: false,
     holdsPrefixDelete: chunkStackHoldsPrefixDelete,
   );
   for (final (name, inner, holdsPrefixDelete)
@@ -127,7 +127,7 @@ void runPureSameKeyBatteries() {
     runSameKeyBattery(
       'EncryptedBackend over $name',
       () => encryptedSameKeyStack(inner()),
-      serialisesStreams: false,
+      serializesStreams: false,
       holdsStreamEnd: false,
       holdsRangeRead: true,
       holdsPrefixDelete: holdsPrefixDelete,

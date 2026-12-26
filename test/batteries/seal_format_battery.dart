@@ -20,6 +20,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_wrap.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/suite_self_test.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/testing/cipher_suite/seal_vectors.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:test/test.dart';
 

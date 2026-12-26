@@ -1394,10 +1394,10 @@ class _FirstChunkOnlyBackend extends InMemoryBackend {
 }
 
 SameKeyStack _sameKeyStack(InMemoryBackend backend) =>
-    SameKeyStack(stack: backend, checkResidue: null, dispose: null);
+    SameKeyStack(backend: backend, checkResidue: null, dispose: null);
 
 ConditionsStack _stack({required bool conditions}) => ConditionsStack(
-  stack: InMemoryBackend(conditions: conditions),
+  backend: InMemoryBackend(conditions: conditions),
   files: null,
   dispose: null,
 );
@@ -1492,7 +1492,7 @@ void _reports() {
       () async {
         final suite = SameKeyConformance(
           create: (_) => _sameKeyStack(InMemoryBackend()),
-          serialisesStreams: false,
+          serializesStreams: false,
           reportsProgress: false,
         );
 
@@ -1508,7 +1508,7 @@ void _reports() {
         'about one key at once', () async {
       final suite = SameKeyConformance(
         create: (_) => _sameKeyStack(_FirstChunkOnlyBackend()),
-        serialisesStreams: false,
+        serializesStreams: false,
         reportsProgress: false,
       );
 
@@ -1706,11 +1706,11 @@ void _kitRules() {
             'IdentityConformance': (make) =>
                 IdentityConformance(create: make).checks,
             'ConditionsConformance': (make) => ConditionsConformance(
-              create: (bucket) => ConditionsStack(stack: make(bucket)),
+              create: (bucket) => ConditionsStack(backend: make(bucket)),
             ).checks,
             'SameKeyConformance': (make) => SameKeyConformance(
-              create: (bucket) => SameKeyStack(stack: make(bucket)),
-              serialisesStreams: false,
+              create: (bucket) => SameKeyStack(backend: make(bucket)),
+              serializesStreams: false,
               reportsProgress: false,
             ).checks,
             'KeyLocksConformance': (make) => KeyLocksConformance(
@@ -1729,7 +1729,7 @@ void _kitRules() {
     test('an encrypted stack that takes it keeps every promise', () async {
       final report = await ConditionsConformance(
         create: (bucket) => ConditionsStack(
-          stack: encryptedOver(InMemoryBackend(), bucket: bucket),
+          backend: encryptedOver(InMemoryBackend(), bucket: bucket),
         ),
       ).run();
       expect(report.passed, isTrue, reason: report.toString());
@@ -1739,7 +1739,7 @@ void _kitRules() {
         'opens a cellar, with an error that names both buckets', () async {
       final report = await ConditionsConformance(
         create: (_) => ConditionsStack(
-          stack: encryptedOver(InMemoryBackend(), bucket: defaultBucketName),
+          backend: encryptedOver(InMemoryBackend(), bucket: defaultBucketName),
         ),
       ).run();
       expect(report.passed, isFalse);

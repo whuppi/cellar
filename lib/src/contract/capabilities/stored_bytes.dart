@@ -9,7 +9,7 @@ import 'dart:async';
 ///
 /// Closed: no minor adds a subtype.
 sealed class StoredBytesReport {
-  /// Base of the two reports.
+  /// Base of the three reports.
   const StoredBytesReport();
 }
 

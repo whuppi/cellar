@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/sealed/seal_known_answers.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/suite_self_test.dart';
 import 'package:cellar/src/encryption/cipher_suite.dart';
 import 'package:cellar/src/testing/cipher_suite/cipher_suite_known_answers.dart';
+import 'package:cellar/src/testing/cipher_suite/seal_vectors_law.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
@@ -16,6 +18,21 @@ import 'package:crypto/crypto.dart';
 /// promise here writes objects that cannot be read, or reads objects that were
 /// changed. The checks need no backend and store nothing.
 ///
+/// A suite numbered 1, 2 or 3 is also held to published bytes: the answers of
+/// its cipher's own document, and cellar's test vectors, which are whole sealed
+/// bodies, the end mark of a very long one and sealed data keys. So a package
+/// that brings such a suite needs one call to test it, here with the names of
+/// `package:test`:
+///
+/// ```dart
+/// for (final check in CipherSuiteConformance(create: () => mySuite).checks) {
+///   test(check.name, check.run);
+/// }
+/// ```
+///
+/// For a suite of an application's own the checks of published bytes end as
+/// not applicable.
+///
 /// The checks cannot see where a suite puts its tag: for suites 1 to 3 the
 /// known answers hold the order "ciphertext, then tag", and for an
 /// application's own suite a sealed chunk is the suite's output, exactly 16
@@ -27,14 +44,15 @@ final class CipherSuiteConformance {
   /// The checks over the cipher suites [create] makes, one for each check.
   const CipherSuiteConformance({
     required this.create,
-    this.checkBound = defaultCheckBound,
+    this.checkTimeout = const Duration(seconds: 30),
     this.timeFactor = 1,
   });
 
-  /// How long one check may run before it fails, at a desk.
-  final Duration checkBound;
+  /// How long one check may run before it fails, on the reference
+  /// machine: the one cellar's own tests are timed on.
+  final Duration checkTimeout;
 
-  /// Multiplies [checkBound], for a machine slower than a desk.
+  /// Multiplies [checkTimeout], for a machine slower than the reference machine.
   final double timeFactor;
 
   /// The cipher suite of one check.
@@ -43,7 +61,7 @@ final class CipherSuiteConformance {
   /// Every check, in order.
   List<ContractCheck> get checks => collectChecks(
     (suite) => cipherSuiteChecks(suite, create),
-    bound: checkBound * timeFactor,
+    bound: checkTimeout * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.
@@ -596,4 +614,11 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
       reason: "the SHA-256 of a chunk of 4,096 bytes in cellar's seal format",
     );
   });
+
+  sealVectorsLaw(s, () => suite);
+
+  s.check(
+    'the suite passes the test that cellar runs when it opens',
+    () => selfTestSuite(suite),
+  );
 }

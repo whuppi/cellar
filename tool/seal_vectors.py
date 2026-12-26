@@ -10,8 +10,12 @@ It needs `cryptography` (suites 1 and 2) and `PyNaCl` (suite 3), in a virtual
 environment of your own:
 
     python3 -m venv <folder> && <folder>/bin/pip install cryptography pynacl
-    <folder>/bin/python tool/seal_vectors.py          writes test/vectors/
+    <folder>/bin/python tool/seal_vectors.py          writes the files
     <folder>/bin/python tool/seal_vectors.py --check  fails on a difference
+
+It writes the three JSON files of test/vectors/, and the same texts as Dart
+strings: seal_1.json's in lib/src/testing/cipher_suite/, where the testing
+library replays it for a cipher suite, and the other two beside the files.
 
 Before it writes a byte it checks the published answers of every primitive
 against its own libraries, and every refusal it states against its own reader.
@@ -33,7 +37,9 @@ from nacl.bindings import (
 )
 from nacl.exceptions import CryptoError
 
-OUT = pathlib.Path(__file__).resolve().parent.parent / 'test' / 'vectors'
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = ROOT / 'test' / 'vectors'
+KIT = ROOT / 'lib' / 'src' / 'testing' / 'cipher_suite'
 
 TAG = 16
 MAX_PLAINTEXT = 2**48
@@ -889,43 +895,45 @@ def main():
     check_published()
     print('published answers: agree')
     texts = {
-        name: json.dumps(make(), indent=1, ensure_ascii=True) + '\n'
+        OUT / name: json.dumps(make(), indent=1, ensure_ascii=True) + '\n'
         for name, make in (
             ('seal_1.json', vectors),
             ('seal_1_refusals.json', refusals),
             ('seal_1_resumes.json', resumes),
         )
     }
-    texts['seal_1.dart'] = dart_of(texts)
+    texts[KIT / 'seal_vectors.dart'] = dart_of(
+        texts, {'seal_1.json': 'sealVectorsJson'})
+    texts[OUT / 'seal_1.dart'] = dart_of(
+        texts, {'seal_1_refusals.json': 'sealRefusalsJson',
+                'seal_1_resumes.json': 'sealResumesJson'})
     failed = False
-    for name, text in texts.items():
-        path = OUT / name
+    for path, text in texts.items():
+        name = path.relative_to(ROOT)
         if '--check' in sys.argv[1:]:
             same = path.exists() and path.read_text(encoding='ascii') == text
             failed = failed or not same
             print(f'{name}: {"same" if same else "DIFFERS"}')
         else:
-            OUT.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding='ascii')
             print(f'{name}: {len(text)} bytes')
     return 1 if failed else 0
 
 
-def dart_of(texts):
-    """The files as Dart strings: a browser and a phone cannot open them."""
+def dart_of(texts, constants):
+    """The files of `constants` as Dart strings: a browser and a phone cannot
+    open them."""
     out = [
-        '/// The vector files of the seal format as strings, for a test that runs',
-        '/// where no file can be opened. Written by tool/seal_vectors.py.',
+        '/// Test vectors of the seal format as strings, for a test that runs where',
+        '/// no file can be opened. Written by tool/seal_vectors.py.',
         'library;',
     ]
-    for name, constant in (
-        ('seal_1.json', 'sealVectorsJson'),
-        ('seal_1_refusals.json', 'sealRefusalsJson'),
-        ('seal_1_resumes.json', 'sealResumesJson'),
-    ):
-        assert "'''" not in texts[name]
+    for name, constant in constants.items():
+        text = texts[OUT / name]
+        assert "'''" not in text
         out += ['', f'/// The text of {name}.',
-                f"const String {constant} = r'''\n{texts[name]}''';"]
+                f"const String {constant} = r'''\n{text}''';"]
     return '\n'.join(out) + '\n'
 
 

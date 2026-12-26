@@ -12,7 +12,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// announces once.
 void cellarConditionsLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
-  StorageBackend stack() => built().stack;
+  StorageBackend stack() => built().backend;
   s.group('Cellar', () {
     late Cellar cellar;
     late List<CellarChange> heard;

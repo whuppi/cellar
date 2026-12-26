@@ -156,35 +156,35 @@ void registerFileSystemSameKeyTests() {
     runSameKeyBattery(
       'FileSystemBackend over a folder',
       realFolder,
-      serialisesStreams: false,
+      serializesStreams: false,
     );
     runSameKeyBattery(
       'FileSystemBackend over VolatileFileSystem',
       volatileDisk,
-      serialisesStreams: false,
+      serializesStreams: false,
       holdsPrefixDelete: true,
     );
     runSameKeyBattery(
       'FileSystemBackend over a folder with a checksum',
       () => realFolder(checksum: true),
-      serialisesStreams: false,
+      serializesStreams: false,
     );
     runSameKeyBattery(
       'FileSystemBackend over VolatileFileSystem with a checksum',
       () => volatileDisk(checksum: true),
-      serialisesStreams: false,
+      serializesStreams: false,
       holdsPrefixDelete: true,
     );
     runSameKeyBattery(
       'FileSystemBackend over a disk without file locks',
       () => volatileDisk(locks: false),
-      serialisesStreams: false,
+      serializesStreams: false,
       holdsPrefixDelete: true,
     );
     runSameKeyBattery(
       'EncryptedBackend over FileSystemBackend',
       () => realFolder(encrypted: true),
-      serialisesStreams: false,
+      serializesStreams: false,
       holdsStreamEnd: false,
       holdsRangeRead: true,
       encrypts: true,
