@@ -34,7 +34,7 @@ jobs:
       issues: read          # reads the labels the upgrade-pr action checks, never creates one
       contents: write       # pushes the chore/flutter-sdk + chore/lockfiles branches
       pull-requests: write  # opens / edits the upgrade PRs
-    uses: whuppi/ci/.github/workflows/upgrade-check.yml@v15.0.0
+    uses: whuppi/ci/.github/workflows/upgrade-check.yml@v15.0.2
     with:
       branch: dev
       sweepActions: true
