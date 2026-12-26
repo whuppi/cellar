@@ -19,6 +19,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show
         IndexedDbBackend,
         indexedDbBackendCanCreateWritable,
+        indexedDbBackendSettled,
         indexedDbBackendWithSeams;
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
@@ -282,6 +283,10 @@ void runIndexedDbPlaintextHandlesBattery() {
         await (await a.layer.capabilities.materializer!.materialize('k'))
             .dispose();
 
+        // The openings' sweeps call the same file system in the background, and
+        // the count below is of the handle's calls alone.
+        await web_backend.indexedDbBackendSettled(a.inner);
+        await web_backend.indexedDbBackendSettled(a.plain);
         final files = RefusingFiles();
         addTearDown(files.restore);
         final refused = <String?>{};
