@@ -552,6 +552,17 @@ final part = await cellar.readRange('videos/trip', start: size ~/ 2, length: 100
 - A chunk holds 64 KiB of your bytes. `CellarEncryption(chunkSize:)` takes a power of two from 4 KiB to 16 MiB. The size is stored with each object, so a change of it does not touch the objects that you have.
 - `readStream` gives you each chunk after its check. It learns only at the end that the object is complete. If somebody cut the object, the stream gives you a true beginning and then ends with an error. A `readRange` that does not reach the end still gives you its part. Use `read` for bytes that you must not use before all of them are there.
 
+**How fast it is.** We measured `aes256Gcm` on one machine, an Apple M4 Pro, with Chrome as the browser:
+
+| Your app runs | cellar encrypts |
+|:---|:---|
+| natively | about 2,000 MB/s |
+| in a browser, compiled to JavaScript | about 2,000 MB/s |
+| in a browser, compiled to WebAssembly, with bytes that the browser made, such as a download | about 2,000 MB/s |
+| in a browser, compiled to WebAssembly, with bytes in a list that Dart made | 560 MB/s |
+
+The last row is slower because Dart first copies such a list to JavaScript. In WebAssembly, decrypted bytes come back in a list that the browser made. To read that list byte by byte in Dart takes about two to three times as long as to read a list that Dart made.
+
 **Play while it downloads.** An object can be read when its write has ended, not before. So store a long download in parts, each part an object of its own. The player reads a part as soon as it is stored:
 
 ```dart
@@ -709,6 +720,7 @@ Future<Object> openProfile(Cellar cellar) async {
 | opens files in a worker of your own, in a browser | a folder of the origin private file system | `VolumeOpfsDirectory` |
 
 - Close every engine on a volume before you move, delete or copy it; cellar does not coordinate with an engine that has the volume's files open. On Windows cellar refuses a move and a delete with `VolumeInUseError` while a file of the volume is open. On other systems it does not promise to see the engine. After a move within one filesystem, the files the engine has open are the volume at its new key, and a file the engine creates by its old path fails. After a move to another filesystem the engine writes into files that are gone when it closes, and a volume copied while the engine wrote may be damaged. After a delete it writes into files that are gone when it closes. A volume created later under the old key is never touched by it, and a folder it makes again at its old path is not a volume.
+- cellar copies a volume whole or not at all. A copy, and a move to another filesystem, throws `WriteError` if the volume holds a link, or a file whose name is not valid text, which some systems allow. The volume then stays whole at its old key. A move within one filesystem takes both along.
 - Ask `create` for the path each time, and do not keep it across a move. To restore a volume from your own backup, call `create` and copy into the path it answers.
 - A volume is not an object. Listings, limits and the encryption of the bucket do not apply to it.
 - A bucket in the cache folder (`purgeable: true`) cannot have a volume.
