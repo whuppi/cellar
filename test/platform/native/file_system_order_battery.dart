@@ -751,7 +751,9 @@ void registerFileSystemOrderTests() {
 
     test('this system keeps the order inside one folder, and with a place it '
         'does not know only where a flushed change is on the disk', () async {
-      final folder = (await makeTempDir('cellar_order_')).path;
+      final made = await makeTempDir('cellar_order_');
+      addTearDown(() => made.delete(recursive: true));
+      final folder = made.path;
       final os = currentFileSystemOs();
       expect(await os.keepsOrder(folder, then: folder), isTrue);
       expect(
