@@ -38,6 +38,7 @@ void main() {
       'edgeSealed',
       'chunk64',
       'chunkEnc',
+      'oneChunk',
     });
     for (final job in fixturePlan()) {
       expect(

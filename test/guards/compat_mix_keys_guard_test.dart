@@ -30,6 +30,7 @@ void main() {
       'edgeSealed',
       'chunk64',
       'chunkEnc',
+      'oneChunk',
     });
     for (final entry in compatMixes.entries) {
       final keys = entry.value.keys ?? keyPool;

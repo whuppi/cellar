@@ -41,12 +41,19 @@ const List<int> apiTwoSeeds = [1, 2, 3, 4, 101, 102, 103, 104];
 /// The seeds of the encrypted web stack, 1 to 5: the runs `webEncryptedPlan` names.
 const List<int> webEncryptedSeeds = [1, 2, 3, 4, 5];
 
-/// The seeds [stack] holds under [tag]: the v1.0.0 sets of [stackSeeds] and
-/// [webStackSeeds] for api 1; for api 2 [apiTwoSeeds], except the encrypted web
-/// stack, whose runs are [webEncryptedSeeds].
-List<int> seedsOf(String tag, String stack) => switch (compatTags[tag]!.api) {
-  1 => (stackSeeds[stack] ?? webStackSeeds[stack])!,
-  _ => stack == 'webEncrypted' ? webEncryptedSeeds : apiTwoSeeds,
+/// The seeds [stack] holds under [tag], by the tag's api.
+List<int> seedsOf(String tag, String stack) =>
+    seedsOfApi(compatTags[tag]!.api, stack);
+
+/// The seeds [stack] holds under a tag of [api]: the sets of [stackSeeds] and
+/// [webStackSeeds] for api 1. For api 2 every stack holds [apiTwoSeeds], or
+/// [webEncryptedSeeds] in the encrypted web stack, and both encrypted stacks hold
+/// [oneChunkSeeds] too.
+List<int> seedsOfApi(int api, String stack) => switch ((api, stack)) {
+  (1, _) => (stackSeeds[stack] ?? webStackSeeds[stack])!,
+  (_, 'webEncrypted') => const [...webEncryptedSeeds, ...oneChunkSeeds],
+  (_, 'encrypted') => const [...apiTwoSeeds, ...oneChunkSeeds],
+  _ => apiTwoSeeds,
 };
 
 /// The seeds of the committed fixtures, 1 to 8, drawn by `fixtureOpMix`.
@@ -66,6 +73,11 @@ const List<int> chunk64Seeds = [201, 202, 203, 204, 205, 206, 207, 208];
 /// `chunkEncOpMix`: the chunk layer under encryption, as the old `encrypted-fs`
 /// stores were layered.
 const List<int> chunkEncSeeds = [301, 302, 303, 304, 305, 306, 307, 308];
+
+/// The seed of the encrypted stacks of api 2, native and web, drawn by
+/// `oneChunkOpMix`: an empty body, and the sizes around one chunk. It is the
+/// first seed from 401 whose store still holds each of them after the last op.
+const List<int> oneChunkSeeds = [403];
 
 /// The seeds each stack's committed fixtures hold. The default stacks take the
 /// fixture and edge seeds; `chunked64` and `chunkedEncrypted` take their own.

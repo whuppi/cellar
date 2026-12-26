@@ -13,11 +13,17 @@ import 'package:test/test.dart';
 import '../../tool/compat/core/fixture_plan.dart';
 import '../../tool/compat/core/fixture_stacks.dart';
 import '../../tool/compat/core/ops.dart';
+import '../../tool/compat/core/web_encrypted_plan.dart';
 
 /// The op lines of seeds 1 to 8 (150 ops each): the line count, and the 32-bit
 /// FNV-1a hash of the text `"<seed> <op>\n"` in order.
 const int _baselineLines = 1200;
 const int _baselineFnv1a32 = 0x442afcca;
+
+/// The same count and hash over every run of v1.0.0 that has ops, native and web,
+/// each line with its stack in front.
+const int _releaseLines = 26486;
+const int _releaseFnv1a32 = 0x566947db;
 
 int _fnv1a32(String text) {
   var hash = 0x811c9dc5;
@@ -32,8 +38,8 @@ int _fnv1a32(String text) {
 String _withoutLengths(Op op) =>
     op.describe().replaceAll(RegExp(r' (size|chunk)=\d+'), '');
 
-/// The bytes of the bodies a store holds after [ops].
-int _liveBytes(List<Op> ops) {
+/// The size of each body a store holds after [ops].
+Iterable<int> _liveSizes(List<Op> ops) {
   final live = <String, int>{};
   for (final op in ops) {
     switch (op) {
@@ -49,7 +55,7 @@ int _liveBytes(List<Op> ops) {
       case ReadOp() || HeadOp() || ReplaceMetadataOp() || ListKeysOp():
     }
   }
-  return live.values.fold(0, (sum, size) => sum + size);
+  return live.values;
 }
 
 void main() {
@@ -73,6 +79,29 @@ void main() {
       expect(_fnv1a32(buffer.toString()), _baselineFnv1a32);
     },
   );
+
+  test('every run of v1.0.0 draws the ops its committed store holds', () {
+    final text = StringBuffer();
+    var lines = 0;
+    for (final stack in [
+      ...compatTagStacks['v1.0.0']!,
+      ...compatWebTagStacks['v1.0.0']!,
+    ]) {
+      // The raw web run has no ops.
+      if (stack == 'webRaw') continue;
+      for (final seed in seedsOf('v1.0.0', stack)) {
+        final ops = stack == 'webEncrypted'
+            ? webEncryptedPlan(seed)
+            : generateOps(seed, fixtureTotalOps, mix: opMixOf(1, stack, seed));
+        for (final op in ops) {
+          text.write('$stack $seed ${op.describe()}\n');
+          lines++;
+        }
+      }
+    }
+    expect(lines, _releaseLines);
+    expect(_fnv1a32(text.toString()), _releaseFnv1a32);
+  });
 
   test('the edge seeds are their own set, drawn by the edge mix', () {
     expect(fixtureSeeds.where(edgeSeeds.contains), isEmpty);
@@ -181,15 +210,44 @@ void main() {
     test(
       'leave a store that fits its pack, for ciphertext does not shrink',
       () {
-        for (final seed in apiTwoSeeds) {
+        for (final seed in seedsOfApi(2, 'encrypted')) {
           final released = opsOf('encrypted', seed).take(fixtureReleaseOps);
           expect(
-            _liveBytes(released.toList()),
+            _liveSizes(released.toList()).fold(0, (sum, size) => sum + size),
             lessThan(480 * 1024),
             reason: 'seed $seed: a pack may be 512 KiB, its frames included',
           );
         }
       },
     );
+  });
+
+  test('each api 2 encrypted stack writes every edge of one chunk', () {
+    const chunk = apiTwoChunkSize;
+    for (final stack in ['encrypted', 'webEncrypted']) {
+      final runs = [
+        for (final seed in seedsOfApi(2, stack))
+          stack == 'webEncrypted'
+              ? webEncryptedPlan(seed)
+              : generateOps(
+                  seed,
+                  fixtureReleaseOps,
+                  mix: opMixOf(2, stack, seed),
+                ),
+      ];
+      final missing = [
+        for (final size in [0, chunk - 1, chunk, chunk + 1]) ...[
+          if (!runs.any((r) => r.any((o) => o is WriteOp && o.size == size)))
+            '$size bytes written whole',
+          if (!runs.any(
+            (r) => r.any((o) => o is WriteStreamOp && o.size == size),
+          ))
+            '$size bytes streamed',
+          if (!runs.any((r) => _liveSizes(r).contains(size)))
+            '$size bytes left in a store',
+        ],
+      ];
+      expect(missing, isEmpty, reason: '$stack: no run holds $missing');
+    }
   });
 }

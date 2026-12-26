@@ -16,6 +16,7 @@ const Map<String, OpMix> compatMixes = {
   'edgeSealed': sealedEdgeOpMix,
   'chunk64': chunk64OpMix,
   'chunkEnc': chunkEncOpMix,
+  'oneChunk': oneChunkOpMix,
 };
 
 /// The name of the mix a run draws by: [seed] names it through the seed sets of
@@ -29,6 +30,7 @@ String mixNameOf(int api, String stack, int seed) {
   }
   if (chunk64Seeds.contains(seed)) return 'chunk64';
   if (chunkEncSeeds.contains(seed)) return 'chunkEnc';
+  if (oneChunkSeeds.contains(seed)) return 'oneChunk';
   throw ArgumentError.value(seed, 'seed', 'is in no committed seed set');
 }
 

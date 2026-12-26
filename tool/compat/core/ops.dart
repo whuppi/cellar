@@ -363,6 +363,24 @@ const OpMix sealedEdgeOpMix = OpMix(
   streamChunks: [7, 64, 4 * apiTwoChunkSize],
 );
 
+/// The mix of the one-chunk seed of the encrypted stacks of api 2: an empty body,
+/// one chunk of [apiTwoChunkSize], and one byte either side of it, each whole and
+/// streamed.
+const OpMix oneChunkOpMix = OpMix(
+  write: 20,
+  writeStream: 25,
+  read: 15,
+  head: 5,
+  delete: 5,
+  copy: 6,
+  move: 5,
+  replaceMetadata: 4,
+  listKeys: 4,
+  keys: edgeKeyPool,
+  sizes: [0, apiTwoChunkSize - 1, apiTwoChunkSize, apiTwoChunkSize + 1],
+  streamChunks: [7, 64, apiTwoChunkSize],
+);
+
 /// The mix of the `chunkedEncrypted` seeds: the 64-byte sizes and edge keys, with
 /// writeStream heavy, since the streamed encrypted writes through the chunk layer
 /// are what the old `encrypted-fs-streamed` store held.

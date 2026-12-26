@@ -323,6 +323,8 @@ Run these in order, from the repository root, with the tag fetched.
    the native edge seeds (101 to 104) by `sealedEdgeOpMix`. That mix draws the
    ops of the plain stack's edge seeds with their long lengths at a quarter, one
    byte either side of whole 4096-byte chunks, the size these stores seal in.
+   Both also hold seed 403, drawn by `oneChunkOpMix`: an empty body, one chunk,
+   and one byte either side of it.
 2. Fill `tool/formats.yaml`. For each row whose spec file the tag is the first to
    hold, set `tags: {<minor>: <tag>}` and add its `fixtures:` folders under
    `test/fixtures/compat/<tag>/` to those listed. `make test-guards` prints each
