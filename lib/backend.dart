@@ -44,7 +44,14 @@ library;
 export 'src/contract/storage_backend.dart' show StorageBackend;
 export 'src/contract/object_info.dart' show ObjectInfo;
 export 'src/contract/object_seal.dart' show ObjectSeal;
-export 'src/contract/list_page.dart' show ListPage, ObjectEntry, fillInfo;
+export 'src/contract/list_page.dart'
+    show
+        ListPage,
+        ObjectEntry,
+        cursorKey,
+        fillInfo,
+        validatePageLimit,
+        walkOfPages;
 export 'src/contract/materialized_object.dart'
     show MaterializedFile, MaterializedObject, MaterializedUri;
 export 'src/contract/dispose_guard.dart' show DisposeGuard;

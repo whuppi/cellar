@@ -4,7 +4,6 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart'
     show MetadataRewritingMover;
-import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart'

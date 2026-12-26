@@ -148,8 +148,8 @@ final class MapBackend with DisposeGuard implements StorageBackend {
   }) async {
     checkNotDisposed();
     validatePrefix(prefix);
-    if (limit < 1) throw ArgumentError.value(limit, 'limit', 'below one');
-    final after = _afterCursor(cursor);
+    validatePageLimit(limit);
+    final after = cursorKey(cursor, 'k', prefix) ?? '';
     final keys =
         _records.keys
             .where((key) => key.startsWith(prefix) && key.compareTo(after) > 0)
@@ -166,7 +166,7 @@ final class MapBackend with DisposeGuard implements StorageBackend {
             info: withInfo ? _info(key, _records[key]!) : null,
           ),
       ],
-      cursor: keys.length > limit ? 'k:${page.last}' : null,
+      cursor: keys.length > limit ? 'k${page.last}' : null,
     );
   }
 
@@ -174,22 +174,7 @@ final class MapBackend with DisposeGuard implements StorageBackend {
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     checkNotDisposed();
     validatePrefix(prefix);
-    final keys = _records.keys.where((key) => key.startsWith(prefix)).toList()
-      ..sort();
-    return _entriesOf(keys, withInfo);
-  }
-
-  Stream<ObjectEntry> _entriesOf(List<String> keys, bool withInfo) async* {
-    for (final key in keys) {
-      final record = _records[key];
-      if (record == null) continue;
-      yield ObjectEntry(
-        key: key,
-        storedBytes: record.bytes.length,
-        lastModified: record.modified,
-        info: withInfo ? await head(key) : null,
-      );
-    }
+    return walkOfPages(this, prefix, withInfo: withInfo);
   }
 
   @override
@@ -245,14 +230,6 @@ final class MapBackend with DisposeGuard implements StorageBackend {
       _records[key] ?? (throw ObjectNotFoundError(key));
 
   String _nextEtag() => 'r${++_revision}';
-
-  String _afterCursor(String? cursor) {
-    if (cursor == null) return '';
-    if (!cursor.startsWith('k:')) {
-      throw ArgumentError.value(cursor, 'cursor', 'not a cursor of this store');
-    }
-    return cursor.substring(2);
-  }
 
   ObjectInfo _info(String key, _Record record) => ObjectInfo(
     key: key,
