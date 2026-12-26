@@ -19,6 +19,24 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
+/// What kept a folder from being removed: the file at `path`, or the folder
+/// `path` itself, which the system did not remove for the reason `refusal`.
+typedef InTheWay = ({String path, FileSystemException? refusal});
+
+/// What [LeftoverSweep.removeEmptyFolders] left in the way, with the lock files
+/// of all keys held.
+enum Left {
+  /// A temp that a live instance is filling.
+  liveTemp,
+
+  /// A file of cellar's of which it is not known whether a writer is at work on
+  /// it: the system has no file locks, or the file of the temp's owner is gone.
+  unknown,
+
+  /// A file that is not cellar's.
+  foreign,
+}
+
 /// Removes what dead instances left: temps, metadata with no object, staged and
 /// trashed volumes, folders that are no volume, handle folders. It removes what
 /// a lock proves dead, and what has not changed for a day where no lock can tell:
@@ -45,16 +63,15 @@ final class LeftoverSweep {
   final StorePaths _paths;
 
   /// Removes [folder] and the folders under it when none holds a file, and
-  /// answers null when it did, else the path that stopped it. A file of any
+  /// answers null when it did, else what stopped it. A file of any
   /// kind (a temp another writer is filling, a metadata file a move has just
   /// prepared) stops it where it is, unless it is a leftover of a crash that a
   /// lock proves dead: [_removeLeftover] removes that.
-  Future<String?> removeEmptyFolders(
+  Future<InTheWay?> removeEmptyFolders(
     MayChange change,
     DateTime? deletionNow,
-    String folder, {
-    int? lockedStripe,
-  }) async {
+    String folder,
+  ) async {
     final entries = await _context.os
         .listFolder(folder, recursive: false)
         .toList();
@@ -65,28 +82,41 @@ final class LeftoverSweep {
           deletionNow,
           entry.path,
           atOpen: false,
-          lockedStripe: lockedStripe,
         )) {
           continue;
         }
-        return entry.path;
+        return (path: entry.path, refusal: null);
       }
-      final stopped = await removeEmptyFolders(
-        change,
-        deletionNow,
-        entry.path,
-        lockedStripe: lockedStripe,
-      );
+      final stopped = await removeEmptyFolders(change, deletionNow, entry.path);
       if (stopped != null) return stopped;
     }
     try {
       await change.os.deleteFolder(folder, recursive: false);
-    } on FileSystemException {
+    } on FileSystemException catch (error) {
       // Gone already, removed by another instance: that is the outcome wanted.
       if (await isGoneNow(_context.os, folder)) return null;
-      return folder;
+      return (path: folder, refusal: error);
     }
     return null;
+  }
+
+  /// What the file at [path] is, which [removeEmptyFolders] left while every
+  /// key's lock was held.
+  Future<Left> kindOf(String path) async {
+    if (_paths.isWriteTemp(path)) {
+      final owner = Owners.ownerOf(path);
+      final lives =
+          _context.os.lockSupported &&
+          owner != null &&
+          await _owners.hasFile(owner);
+      return lives ? Left.liveTemp : Left.unknown;
+    }
+    if (!path.endsWith(keys.sidecarSuffix)) return Left.foreign;
+    final bytes = await _pairs.readFileIfPresent(path);
+    // Metadata of cellar's is left here only where there are no file locks.
+    return bytes == null || isCellarOwnedSidecar(bytes)
+        ? Left.unknown
+        : Left.foreign;
   }
 
   /// Removes the file at [path] when it is a write temp or a metadata file
@@ -98,7 +128,6 @@ final class LeftoverSweep {
     DateTime? deletionNow,
     String path, {
     required bool atOpen,
-    int? lockedStripe,
   }) async {
     final isTemp = _paths.isWriteTemp(path);
     final isOrphanMetadata =
@@ -114,7 +143,6 @@ final class LeftoverSweep {
       path,
       isMetadata: isOrphanMetadata,
       atOpen: atOpen,
-      lockedStripe: lockedStripe,
     );
   }
 
@@ -129,19 +157,11 @@ final class LeftoverSweep {
     String path, {
     required bool isMetadata,
     required bool atOpen,
-    int? lockedStripe,
   }) async {
     final facts = await _context.os.statFile(path);
     if (facts == null) return true;
     if (!isMetadata) {
-      return _removeTempIfOld(
-        change,
-        deletionNow,
-        path,
-        facts,
-        atOpen: atOpen,
-        lockedStripe: lockedStripe,
-      );
+      return _removeTempIfOld(change, deletionNow, path, facts, atOpen: atOpen);
     }
     final body = path.substring(0, path.length - keys.sidecarSuffix.length);
     if (!body.startsWith('${_context.baseDir}/')) return false;
@@ -161,7 +181,7 @@ final class LeftoverSweep {
     if (bodyKey == null) return false;
     final release = await _gate.holdStripeIfFree(
       bodyKey,
-      alreadyHeld: lockedStripe,
+      alreadyHeld: change.stripes,
     );
     if (release == null) return false;
     try {
@@ -219,7 +239,6 @@ final class LeftoverSweep {
     String path,
     FileFacts facts, {
     required bool atOpen,
-    int? lockedStripe,
   }) async {
     if (!_context.os.lockSupported) {
       if (!atOpen) return false;
@@ -241,7 +260,7 @@ final class LeftoverSweep {
     if (key == null) return false;
     final release = await _gate.holdStripeIfFree(
       key,
-      alreadyHeld: lockedStripe,
+      alreadyHeld: change.stripes,
     );
     if (release == null) return false;
     try {

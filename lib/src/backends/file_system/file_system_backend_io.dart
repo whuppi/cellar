@@ -10,6 +10,7 @@ import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/handles.dart';
+import 'package:cellar/src/backends/file_system/store/key_place.dart';
 import 'package:cellar/src/backends/file_system/store/leftover_sweep.dart';
 import 'package:cellar/src/backends/file_system/store/names_upgrade.dart';
 import 'package:cellar/src/backends/file_system/store/object_commit.dart';
@@ -297,12 +298,16 @@ final class FileSystemBackend
       context: context,
       flusher: flusher,
       gate: gate,
-      leftovers: leftovers,
-      listing: listing,
       opening: opening,
       owners: owners,
       pairs: pairs,
       paths: paths,
+      place: KeyPlace(
+        context: context,
+        leftovers: leftovers,
+        listing: listing,
+        paths: paths,
+      ),
     );
     final deletes = _deletes = ObjectDeletes(
       clock: clock,

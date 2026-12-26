@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
+import 'package:cellar/src/backends/file_system/store/filled_body.dart';
+import 'package:cellar/src/backends/file_system/store/key_place.dart';
 import 'package:cellar/src/backends/file_system/store/object_commit.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
@@ -72,7 +74,7 @@ final class ObjectTransfers {
         return;
       } on _SourceMoved {
         if (attempt == _copyAttempts) {
-          throw WriteError(
+          throw WriteBusyError(
             destKey,
             cause: 'the source changed during every copy of it',
           );
@@ -97,7 +99,22 @@ final class ObjectTransfers {
     await _opening.writing(
       destKey,
       () => _gate.queue.runAll([source, dest], () async {
-        while (!await _moveLocked(source, sourceKey, dest, destKey)) {}
+        // The lock files of the two keys, and those of all keys from the moment
+        // another key's work in progress stands in the way.
+        var stripes = {_gate.stripeOf(sourceKey), _gate.stripeOf(destKey)};
+        for (var round = 1; ; round++) {
+          try {
+            if (await _moveLocked(source, sourceKey, dest, destKey, stripes)) {
+              return;
+            }
+          } on UnfinishedInTheWay {
+            stripes = CommitGate.keyStripes;
+          } on FolderTaken catch (taken) {
+            if (round >= KeyPlace.rounds) {
+              Error.throwWithStackTrace(taken.error, taken.stack);
+            }
+          }
+        }
       }),
     );
   }
@@ -111,12 +128,9 @@ final class ObjectTransfers {
     String sourceKey,
     String dest,
     String destKey,
+    Set<int> stripes,
   ) => _gate.changing(
-    {
-      _gate.stripeOf(sourceKey),
-      _gate.stripeOf(destKey),
-      if (!_opening.formatMarked) CommitGate.volumeStripe,
-    },
+    {...stripes, if (!_opening.formatMarked) CommitGate.volumeStripe},
     ifAbsent: () => throw ObjectNotFoundError(sourceKey),
     (change) async {
       final (facts, entry, sourceCarried) = await _opening.reading(
