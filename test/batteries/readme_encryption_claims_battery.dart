@@ -37,6 +37,28 @@ WrappingKey _key(String id, int seed) =>
 CellarEncryption _under(WrappingKeys keys) =>
     CellarEncryption(suite: testAes256Gcm, wrappingKeys: keys);
 
+/// One wrapping key, and a call that runs one time when the layer asks for it to
+/// seal: after a copy has read its source, and before it commits.
+final class _KeysWithCall implements WrappingKeys {
+  _KeysWithCall(this._wrappingKey);
+
+  final WrappingKey _wrappingKey;
+
+  Future<void> Function()? onSeal;
+
+  @override
+  Future<WrappingKey?> current(ObjectPlace place) async {
+    final call = onSeal;
+    onSeal = null;
+    await call?.call();
+    return _wrappingKey;
+  }
+
+  @override
+  WrappingKey? withId(String id, ObjectPlace place) =>
+      id == _wrappingKey.id ? _wrappingKey : null;
+}
+
 /// Passes a streamed body on and counts how much of it the layer above holds.
 final class _MeteredBackend extends ForwardingBackend {
   _MeteredBackend(super.inner, this.meter);
@@ -59,6 +81,50 @@ final class _MeteredBackend extends ForwardingBackend {
         yield meter.given(Uint8List.sublistView(event as Uint8List, at, end));
       }
     }
+  }
+}
+
+/// Runs [beforeCommit] one time, after the layer above has made its last check
+/// and before the store commits: as a body ends, and as a record is replaced.
+final class _LateWriter extends ForwardingBackend {
+  _LateWriter(super.inner);
+
+  Future<void> Function()? beforeCommit;
+
+  Future<void> _writeNow() async {
+    final write = beforeCommit;
+    beforeCommit = null;
+    await write?.call();
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    Stream<List<int>> body() async* {
+      yield* byteStream;
+      await _writeNow();
+    }
+
+    return super.writeStream(key, body(), options);
+  }
+
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) async {
+    await _writeNow();
+    return super.replaceMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+      ifMatch: ifMatch,
+    );
   }
 }
 
@@ -211,6 +277,35 @@ void runReadmeEncryptionClaimsBattery(
       expect((await after.head('p/1'))!.seal!.sealId, isNot(ids['p/1']));
     });
 
+    test('a copy onto its own key changes the record alone, and never puts an '
+        'older version over a write of another instance', () async {
+      final made = await create();
+      const buckets = {'main': BucketConfig()};
+      final keys = _KeysWithCall(_key('k', 1));
+      final one = await made.open(buckets, _under(keys));
+      addTearDown(one.dispose);
+      final other = await made.open(
+        buckets,
+        _under(WrappingKeys.single(_key('k', 1))),
+      );
+      addTearDown(other.dispose);
+
+      await one.write('a', _bytes(9000));
+      final before = (await one.head('a'))!;
+      await one.copy('a', 'a');
+      final after = (await one.head('a'))!;
+      expect(after.etag, before.etag);
+      expect(after.lastModified, before.lastModified);
+      expect(after.agedFrom, before.agedFrom);
+      expect(await one.read('a'), _bytes(9000));
+
+      keys.onSeal = () => other.write('a', _bytes(7));
+      await one.copy('a', 'a');
+      expect(keys.onSeal, isNull, reason: 'the other write ran');
+      expect(await other.read('a'), _bytes(7));
+      expect(await one.read('a'), _bytes(7));
+    });
+
     test(
       'an encrypted object whose record is lost reads as its encrypted bytes '
       'in a byDefault bucket, and is refused in a required one',
@@ -243,6 +338,32 @@ void runReadmeEncryptionClaimsBattery(
       },
     );
   });
+}
+
+/// The guide's loop: gives every object the format of this version, and answers
+/// the keys that cannot have it where they are.
+Future<List<String>> _sealEverything(Cellar cellar) async {
+  final blocked = <String>[];
+  await for (final object in cellar.walk('', withInfo: true)) {
+    final info = object.info;
+    if (info == null || info.seal != null) continue;
+    try {
+      if (info.encrypted) {
+        await cellar.copy(info.key, info.key);
+      } else {
+        await cellar.writeStream(
+          info.key,
+          cellar.readStream(info.key),
+          contentType: info.contentType,
+          metadata: info.metadata,
+          ifMatch: info.etag,
+        );
+      }
+    } on KeyConflictError {
+      blocked.add(info.key);
+    }
+  }
+  return blocked;
 }
 
 /// The sentences that need no platform: what the layer holds in memory, what a
@@ -324,6 +445,23 @@ void runReadmeEncryptionLayerClaims() {
     });
   });
 
+  test('a copy of an object onto itself never puts an older version over a '
+      'write of another instance', () async {
+    for (final old in [false, true]) {
+      final store = InMemoryBackend();
+      if (old) await plantLegacy(store, 'a', _bytes(300));
+      final encryption = testEncryption(legacy: testLegacy());
+      final late = _LateWriter(store);
+      final one = encryptedOver(late, encryption: encryption);
+      final other = encryptedOver(store, encryption: encryption);
+      if (!old) await one.write('a', _bytes(300));
+      late.beforeCommit = () => other.write('a', _bytes(7));
+      await one.copy('a', 'a');
+      expect(late.beforeCommit, isNull, reason: 'the other write ran');
+      expect(await other.read('a'), _bytes(7), reason: 'of 1.0.0: $old');
+    }
+  });
+
   test('the guide seals what 1.0.0 and a plain time left, and then finds '
       'nothing that needs the old reader', () async {
     final store = InMemoryBackend();
@@ -354,26 +492,9 @@ void runReadmeEncryptionLayerClaims() {
     expect(await left(), 2);
     final old = (await cellar.head('old'))!;
     expect((old.encrypted, old.seal), (true, null));
-    await for (final object in cellar.walk('', withInfo: true)) {
-      final info = object.info;
-      if (info == null) continue;
-      if (info.encrypted) {
-        await cellar.replaceMetadata(
-          info.key,
-          contentType: info.contentType,
-          metadata: info.metadata,
-          ifMatch: info.etag,
-        );
-      } else {
-        await cellar.writeStream(
-          info.key,
-          cellar.readStream(info.key),
-          contentType: info.contentType,
-          metadata: info.metadata,
-          ifMatch: info.etag,
-        );
-      }
-    }
+    await cellar.replaceMetadata('old', metadata: {'title': 'y'});
+    expect((await cellar.head('old'))!.seal, isNull);
+    expect(await _sealEverything(cellar), isEmpty);
     expect(await left(), 0);
     await cellar.dispose();
 
@@ -389,6 +510,48 @@ void runReadmeEncryptionLayerClaims() {
     }
     final plain = (await strict.head('plain'))!;
     expect((plain.contentType, plain.metadata['title']), ('a/b', 'x'));
+  });
+
+  test('the guide names the keys that a chunked store of 1.0.0 cannot convert, '
+      'and converts them when one of the two has moved', () async {
+    final legacy = testLegacy();
+    final old = InMemoryBackend();
+    for (final key in ['a', 'a/c', 'b']) {
+      final body = await legacy.encryptor.encryptBytes(_bytes(300), 'legacy');
+      await old.write('${key}__g0__c0', body);
+      await old.write(
+        '${key}__manifest',
+        Uint8List(0),
+        WriteOptions(
+          metadata: {
+            'encrypted': 'true',
+            'originalSize': '300',
+            'generation': '0',
+            'chunkCount': '1',
+            'totalSize': '${body.length}',
+          },
+        ),
+      );
+    }
+    final cellar = Cellar.withBackends(
+      {'main': ChunkedBackendUpgrade(oldStore: old, current: old)},
+      defaultBucket: 'main',
+      encryption: testEncryption(legacy: legacy),
+    );
+    addTearDown(cellar.dispose);
+    await cellar.open();
+
+    expect(await _sealEverything(cellar), unorderedEquals(['a', 'a/c']));
+    expect((await cellar.head('b'))!.seal, isNotNull);
+    expect(await cellar.read('a'), _bytes(300));
+    expect(await cellar.read('a/c'), _bytes(300));
+
+    await cellar.move('a/c', 'c');
+    expect(await _sealEverything(cellar), isEmpty);
+    for (final key in ['a', 'b', 'c']) {
+      expect(await cellar.read(key), _bytes(300), reason: key);
+      expect((await cellar.head(key))!.seal, isNotNull, reason: key);
+    }
   });
 
   test('README: a record without its seal entry is a plain object of the '
