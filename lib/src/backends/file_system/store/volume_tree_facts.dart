@@ -6,14 +6,27 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 
-/// What a copy reads of a tree: its files with their facts, and its folders,
-/// each by its path below the tree.
-typedef VolumeTreeFacts = ({Map<String, FileFacts> files, Set<String> folders});
+/// What a copy reads of a tree: its files with their facts, its folders, and
+/// what was listed and is no file or folder its path reaches, each by its path
+/// below the tree.
+typedef VolumeTreeFacts = ({
+  Map<String, FileFacts> files,
+  Set<String> folders,
+  Set<String> unread,
+});
 
 /// The size and modification time of every file under [folder] and every
 /// folder below it, by path below it, read through [context]. A folder that is gone
 /// by the time it is listed has none. Folders count: an empty one is a volume's
 /// incarnation or a key's folder, which a copy must not lose.
+///
+/// What is listed and not found as a file or a folder went since, is a pipe or a
+/// socket, or has a name that is no text: Linux takes any bytes in a name, and a
+/// path made from the listing does not reach it. A copy cannot carry it.
+///
+/// A tree that holds a link throws, and the error names the link: a copied one
+/// can point back into the tree, which a move then deletes, and one left out is
+/// lost.
 Future<VolumeTreeFacts> volumeTreeFacts(
   StoreContext context,
   String folder,
@@ -21,23 +34,50 @@ Future<VolumeTreeFacts> volumeTreeFacts(
   final root = folder;
   final files = <String, FileFacts>{};
   final folders = <String>{};
+  final unread = <String>{};
   try {
+    await for (final link in context.os.linksUnder(folder)) {
+      throw FileSystemException(
+        'The volume holds a link, which a copy cannot carry',
+        context.os.systemPath(link),
+      );
+    }
     await for (final entry in context.os.listFolder(folder, recursive: true)) {
       final below = entry.path.substring(root.length);
       if (!entry.isFile) {
         folders.add(below);
+        if (!await context.os.folderExists(entry.path)) unread.add(below);
         continue;
       }
       final stat = await context.os.statFile(entry.path);
-      if (stat != null) files[below] = stat;
+      if (stat == null) {
+        unread.add(below);
+      } else {
+        files[below] = stat;
+      }
     }
   } on FileSystemException catch (error, stack) {
     if (!await context.os.folderExists(folder)) {
-      return (files: <String, FileFacts>{}, folders: <String>{});
+      return (
+        files: <String, FileFacts>{},
+        folders: <String>{},
+        unread: <String>{},
+      );
     }
     Error.throwWithStackTrace(error, stack);
   }
-  return (files: files, folders: folders);
+  return (files: files, folders: folders, unread: unread);
+}
+
+/// Throws when the tree at [folder] with the facts [facts] holds something that
+/// is no file or folder its path reaches.
+void refuseUnread(StoreContext context, String folder, VolumeTreeFacts facts) {
+  if (facts.unread.isEmpty) return;
+  throw FileSystemException(
+    'The volume holds something that is no file or folder with a readable '
+    'name, which a copy cannot carry',
+    context.os.systemPath('$folder${facts.unread.first}'),
+  );
 }
 
 /// Whether two trees hold the same folders, and the same files with the same

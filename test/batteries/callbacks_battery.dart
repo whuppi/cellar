@@ -1,10 +1,14 @@
 import 'dart:async';
-
 import 'dart:typed_data';
 
+import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/caller_stream.dart';
 import 'package:test/test.dart';
+
+import '../harness/fake_encryptor.dart';
+import '../harness/in_memory_backend.dart';
 
 /// The two kinds of callback: a telling one is never failed by its own throw, an
 /// asking one answers the safe value when its call fails or runs past its bound.
@@ -91,6 +95,42 @@ void runCallbacksBattery() {
         ),
         throwsFormatException,
       );
+    });
+
+    test('every layer above the backends passes a narrower stream '
+        'on', () async {
+      final data = Uint8List.fromList([1, 2, 3]);
+      Stream<Uint8List> narrower() => Stream<Uint8List>.value(data);
+      EncryptedBackend encrypted() => EncryptedBackend(
+        inner: InMemoryBackend(),
+        encryptor: FakeEncryptor(),
+        keyResolver: const FixedKeyResolver('key'),
+      );
+      final cellar = Cellar.withBackends({
+        'plain': InMemoryBackend(),
+        'encrypted': encrypted(),
+      }, defaultBucket: 'plain');
+      await cellar.open();
+      addTearDown(cellar.dispose);
+      for (final bucket in ['plain', 'encrypted']) {
+        await cellar.writeStream('k', narrower(), bucket: bucket);
+        expect(await cellar.read('k', bucket: bucket), data, reason: bucket);
+      }
+      final scope = StorageScope(InMemoryBackend(), keyPrefix: 'p');
+      await scope.writeStream('k', narrower());
+      expect(await scope.read('k'), data);
+      for (final layer in <StorageBackend>[
+        encrypted(),
+        ForwardingBackend(InMemoryBackend()),
+        ChunkedBackendUpgrade(
+          oldStore: InMemoryBackend(),
+          current: InMemoryBackend(),
+        ),
+      ]) {
+        addTearDown(layer.dispose);
+        await layer.writeStream('k', narrower());
+        expect(await layer.read('k'), data, reason: '${layer.runtimeType}');
+      }
     });
   });
 }

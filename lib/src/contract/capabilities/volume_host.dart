@@ -78,14 +78,18 @@ abstract interface class VolumeHost {
   /// `KeyConflictError` when [destKey] has one. A [dest] of another substrate
   /// is an [ArgumentError]. A volume that is a folder throws
   /// `VolumeInUseError` when a file in it changed during the copy, and
-  /// `CapabilityMissingError` where the page cannot write the copy's files.
+  /// `CapabilityMissingError` where the page cannot write the copy's files. One
+  /// that holds a symbolic link, a junction or a file whose name is no text
+  /// throws a `WriteError` that names it, since a copy cannot carry it.
   ///
   /// Cellar cannot make a copy of a live engine consistent: close the engine,
   /// or use its own tool for a consistent copy.
   Future<void> copyTo(String key, VolumeHost dest, String destKey);
 
   /// Moves the volume at [key] to [destKey] on [dest], with the errors of
-  /// [copyTo] and the `VolumeInUseError` of [delete]. On the filesystem the
+  /// [copyTo] and the `VolumeInUseError` of [delete]. A move that is one rename
+  /// carries links as they are; one to another filesystem is a copy, and refuses
+  /// them. On the filesystem the
   /// destination is a new incarnation; on IndexedDB, within one bucket, the
   /// volume keeps its database or its folder and only its key changes.
   Future<void> moveTo(String key, VolumeHost dest, String destKey);

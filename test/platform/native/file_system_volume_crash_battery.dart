@@ -124,7 +124,7 @@ Future<void> _arrange(
 
 /// Runs [act] once on a disk to count its mutations, then once per mutation
 /// with the process killed there, and hands [check] every disk state a
-/// power cut could leave at each point; `returned` is true for the states
+/// power cut could leave at each point, each different disk once; `returned` is true for the states
 /// after [act] completed. A slice `(part, parts)` checks every state whose
 /// number leaves the rest `part`, so a run with many states is several tests
 /// that check each state once.
@@ -158,7 +158,7 @@ Future<void> _forEveryState({
   await act(probed);
   final points = probe.mutations - before;
   expect(points, greaterThan(0));
-  await checkAll(probe.crashStates(), true);
+  await checkAll(probe.differentCrashStates(), true);
   for (var kill = 1; kill <= points; kill++) {
     final (backend, disk) = await arranged();
     disk.failAt(kill);
@@ -167,16 +167,16 @@ Future<void> _forEveryState({
       throwsA(isA<SimulatedCrash>()),
       reason: 'act survived a kill at mutation $kill of $points',
     );
-    await checkAll(disk.crashStates(), false);
+    await checkAll(disk.differentCrashStates(), false);
   }
 }
 
 /// The disk's clock, which a test moves.
 DateTime _clock = DateTime.utc(2026, 3, 1);
 
-/// [state], which holds [volumes], after a reopen: the sweep ran, and left nothing in the trash at
-/// once and nothing in the staging folder once a day had passed, and no volume
-/// the state did not already have. The store lists the volumes with a marker
+/// [state], which holds [volumes], after a reopen: the sweep ran, and left
+/// nothing in the trash at once and nothing in the staging folder once a day had
+/// passed, and no volume the state did not already have. The store lists the volumes with a marker
 /// and no other, no folder without one is left, and `create` answers a folder
 /// that is there for each.
 Future<void> _expectSweptAtOpen(
@@ -271,13 +271,13 @@ void registerFileSystemVolumeCrashTests() {
       expect(seen, greaterThan(3));
     });
 
-    for (var part = 0; part < 24; part++) {
+    for (var part = 0; part < 8; part++) {
       test('moveTo across two filesystems leaves the source whole, the '
-          'destination whole, or both, part ${part + 1} of 24', () async {
+          'destination whole, or both, part ${part + 1} of 8', () async {
         var seen = 0;
         await _forEveryState(
           crossDevice: true,
-          slice: (part, 24),
+          slice: (part, 8),
           act: (b) => b.capabilities.volumes!.moveTo(
             'db/a',
             b.capabilities.volumes!,
@@ -302,12 +302,12 @@ void registerFileSystemVolumeCrashTests() {
       });
     }
 
-    for (var part = 0; part < 12; part++) {
+    for (var part = 0; part < 4; part++) {
       test('copyTo leaves the source whole and the copy whole or absent, '
-          'part ${part + 1} of 12', () async {
+          'part ${part + 1} of 4', () async {
         var seen = 0;
         await _forEveryState(
-          slice: (part, 12),
+          slice: (part, 4),
           act: (b) => b.capabilities.volumes!.copyTo(
             'db/a',
             b.capabilities.volumes!,

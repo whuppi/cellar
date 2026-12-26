@@ -301,6 +301,14 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     }
   }
 
+  @override
+  Stream<String> linksUnder(String path) async* {
+    await for (final link in _inner.linksUnder(path)) {
+      _checkListed(path, link);
+      yield link;
+    }
+  }
+
   /// Refuses a listed path that is not below the asked folder, or that has an
   /// empty name in it: the system answered something the spec cannot hold.
   void _checkListed(String asked, String listed) {
@@ -372,6 +380,18 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   }) {
     _check(path, 'lockFile');
     return _inner.lockFile(path, wait: wait, shared: shared);
+  }
+
+  @override
+  Future<bool?> isLockFree(String path) {
+    _check(path, 'isLockFree');
+    return _inner.isLockFree(path);
+  }
+
+  @override
+  Future<bool> deleteFreeLock(String path) {
+    _check(path, 'deleteFreeLock');
+    return _inner.deleteFreeLock(path);
   }
 
   @override

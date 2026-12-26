@@ -194,6 +194,13 @@ final class ObjectPairs {
         : null;
   }
 
+  /// The CRC-32 a copy of the body with [facts] is stored with, when the entry
+  /// names one. The time is not asked: a restore may have changed it. A checksum
+  /// taken from the copied bytes instead would call a damaged copy whole. Null
+  /// when the entry has none, or names a body of another size.
+  int? crcOfCopy(SidecarEntry entry, FileFacts facts) =>
+      entry.body?.size == facts.size ? entry.body?.crc32 : null;
+
   /// Whether two stats are of one body: every commit gives its body a
   /// modification time no other commit of the bucket has.
   bool sameBody(FileFacts a, FileFacts b) =>

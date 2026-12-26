@@ -2,6 +2,7 @@ StorageBackendConformance	round-trip write then read returns the same bytes
 StorageBackendConformance	round-trip empty object round-trips
 StorageBackendConformance	round-trip multi-chunk object round-trips (200 KiB)
 StorageBackendConformance	round-trip writeStream then readStream returns the same bytes
+StorageBackendConformance	round-trip writeStream takes a stream of a narrower type, a Stream<Uint8List>
 StorageBackendConformance	round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had
 StorageBackendConformance	round-trip overwrite replaces the prior content
 StorageBackendConformance	concurrent and cancelled operations parallel writes to distinct keys all land intact
@@ -53,6 +54,8 @@ StorageBackendConformance	move through a scope a missing source throws ObjectNot
 StorageBackendConformance	move through a scope a missing key onto itself throws ObjectNotFoundError
 StorageBackendConformance	the mover capability moves the bytes, the content type and the metadata
 StorageBackendConformance	the mover capability keeps the time the object was written
+StorageBackendConformance	the mover capability onto its own key leaves the object as it is
+StorageBackendConformance	the mover capability a missing key onto itself throws ObjectNotFoundError naming it, and stores nothing
 StorageBackendConformance	the mover capability leaves no object at the source
 StorageBackendConformance	the mover capability replaces a destination, and its content type and metadata with it
 StorageBackendConformance	the mover capability gives a destination with metadata the none of a source with none
@@ -68,6 +71,7 @@ StorageBackendConformance	readRange an over-length read clamps to the available 
 StorageBackendConformance	readRange a start at or past the end answers no bytes
 StorageBackendConformance	materialize a missing key throws ObjectNotFoundError
 StorageBackendConformance	materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key
+StorageBackendConformance	materialize materializeStream takes a stream of a narrower type, a Stream<Uint8List>
 StorageBackendConformance	a key is never both an object and a folder of objects write refuses a key below an object, naming both
 StorageBackendConformance	a key is never both an object and a folder of objects write refuses the key of a folder of objects, naming both
 StorageBackendConformance	a key is never both an object and a folder of objects write names an object far below the key

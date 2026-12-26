@@ -51,7 +51,7 @@ final class ObjectTransfers {
           return (sourceFacts, read.entry);
         }, ifAbsent: () => throw ObjectNotFoundError(sourceKey)),
       );
-      final sourceCrc = _pairs.crcIfSame(entry, sourceFacts);
+      final sourceCrc = _pairs.crcOfCopy(entry, sourceFacts);
       try {
         await _opening.writing(destKey, () async {
           await _commits.replace(
@@ -89,53 +89,75 @@ final class ObjectTransfers {
   Future<void> move(String sourceKey, String destKey) async {
     _context.checkNotDisposed();
     final source = _paths.file(sourceKey);
+    if (sourceKey == destKey) {
+      await _opening.reading(sourceKey, () async {
+        if (OwnFiles.mayBe(sourceKey)) await _ownFiles.refuse(sourceKey);
+        if (await _context.os.fileExists(source)) return;
+        await _gate.checkEpoch();
+        throw ObjectNotFoundError(sourceKey);
+      });
+      return;
+    }
     final dest = _paths.newFile(destKey);
     await _opening.writing(
       destKey,
-      () => _gate.queue.runAll(
-        [source, dest],
-        () => _gate.changing(
-          {..._ownFiles.stripesOf(sourceKey), _gate.stripeOf(destKey)},
-          ifAbsent: () => throw ObjectNotFoundError(sourceKey),
-          (change) async {
-            final (facts, entry, sourceCarried) = await _opening.reading(
-              sourceKey,
-              () async {
-                if (OwnFiles.mayBe(sourceKey)) {
-                  await _ownFiles.refuse(sourceKey);
-                }
-                final sourceFacts = await _context.os.statFile(source);
-                if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
-                final read = await _pairs.readEntry(source, sourceFacts);
-                return (sourceFacts, read.entry, read.carried);
-              },
-            );
-            await _opening.ensureFormatMark(held: change);
-            if (await _commits.createFolderOf(dest, held: change)) {
-              _opening.forget();
-              await _owners.forget();
-              await _opening.ensureFormatMark(held: change);
-            }
-            await _commits.commitLocked(
-              change,
-              dest,
-              bodyPath: source,
-              movedFacts: facts,
-              crc: _pairs.committedCrc(entry),
-              moved: true,
-              temps: [],
-              contentType: entry.contentType,
-              metadata: entry.metadata,
-              reportChanges: true,
-              agedFrom: entry.agedFrom,
-              incomingCarried: sourceCarried,
-              movedBody: entry.body,
-            );
-          },
-        ),
-      ),
+      () => _gate.queue.runAll([source, dest], () async {
+        while (!await _moveLocked(source, sourceKey, dest, destKey)) {}
+      }),
     );
   }
+
+  /// One try of [move], whose caller holds the queue for both paths. Answers
+  /// false when the store lost its mark, or its folder, after the locks were
+  /// chosen: the next try takes the volume lock with the keys' and looks at the
+  /// source again.
+  Future<bool> _moveLocked(
+    String source,
+    String sourceKey,
+    String dest,
+    String destKey,
+  ) => _gate.changing(
+    {
+      ..._ownFiles.stripesOf(sourceKey),
+      _gate.stripeOf(destKey),
+      if (!_opening.formatMarked) CommitGate.volumeStripe,
+    },
+    ifAbsent: () => throw ObjectNotFoundError(sourceKey),
+    (change) async {
+      final (facts, entry, sourceCarried) = await _opening.reading(
+        sourceKey,
+        () async {
+          if (OwnFiles.mayBe(sourceKey)) await _ownFiles.refuse(sourceKey);
+          final sourceFacts = await _context.os.statFile(source);
+          if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
+          final read = await _pairs.readEntry(source, sourceFacts);
+          return (sourceFacts, read.entry, read.carried);
+        },
+      );
+      if (!await _opening.ensureFormatMark(held: change)) return false;
+      if (await _commits.createFolderOf(dest, held: change)) {
+        _opening.forget();
+        await _owners.forget();
+        return false;
+      }
+      await _commits.commitLocked(
+        change,
+        dest,
+        bodyPath: source,
+        movedFacts: facts,
+        crc: _pairs.committedCrc(entry),
+        moved: true,
+        temps: [],
+        contentType: entry.contentType,
+        metadata: entry.metadata,
+        reportChanges: true,
+        agedFrom: entry.agedFrom,
+        incomingCarried: sourceCarried,
+        movedBody: entry.body,
+      );
+      return true;
+    },
+  );
 }
 
 /// How many times a copy reads its source again when the source changes under

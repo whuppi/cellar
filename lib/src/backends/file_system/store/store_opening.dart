@@ -167,27 +167,49 @@ final class StoreOpening {
   }
 
   /// Writes the current format mark, after the bucket and reserved folders
-  /// exist and their names are flushed by [StoreFlush.baseNames]. The commit of
-  /// an object calls it under the key's lock, before the object's first rename.
-  /// A mark that cannot be written throws, and the commit fails with it.
+  /// exist and their names are flushed by [StoreFlush.baseNames]. A write calls
+  /// it before the object's first byte. A mark that cannot be written throws,
+  /// and the write fails with it.
   ///
-  /// A caller already inside a change passes that change's token as [held]: the
-  /// epoch cannot move while its stripes are held, and the change checked the
-  /// mark before its body, so no second token is asked for.
-  Future<void> ensureFormatMark({MayChange? held}) async {
+  /// The mark is read and written under the volume lock, which every build
+  /// holds while it writes the mark: a mark another instance wrote first is
+  /// never replaced. A caller passes its token as [held]. One that holds the
+  /// volume lock writes under it, and one that holds no lock file (a fill) has
+  /// it taken here. For one that holds only key locks this answers false when
+  /// the mark still has to be written: it lets its locks go and asks for them
+  /// again together with the volume lock. Every other answer is true.
+  Future<bool> ensureFormatMark({MayChange? held}) async {
     final change = held ?? await _gate.mayFill();
     if (!formatMarked) {
       await change.os.createFolder(_context.baseDir);
       await change.os.createFolder(_paths.reservedFolder);
     }
     await _flusher.baseNames();
-    if (formatMarked) return;
+    if (formatMarked) return true;
     // A name still under its old spelling is renamed by a later open: no mark
     // may say that every name is already in its format.
-    if (!_context.kept.isEmpty) return;
-    // A mark another instance (or a newer build) wrote is read before a write
-    // could replace it: a present mark of this major and at least this minor is
-    // never rewritten, and this instance remembers what it found.
+    if (!_context.kept.isEmpty) return true;
+    switch (change.locks) {
+      case LocksHeld.volume:
+        await _markUnderVolumeLock(change);
+      case LocksHeld.none:
+        // The mark is read again under the lock, and what it says decides, so
+        // the epoch that only points to it is not asked for.
+        await _gate.underStripes([
+          CommitGate.volumeStripe,
+        ], (_) => _markUnderVolumeLock(change));
+      case LocksHeld.keys:
+        return false;
+    }
+    return true;
+  }
+
+  /// The part of [ensureFormatMark] that runs under the volume lock: a present mark of this major and at least this minor is never
+  /// rewritten, and this instance remembers what it found.
+  Future<void> _markUnderVolumeLock(MayChange change) async {
+    // Another write of this instance may have marked the store while this one
+    // waited for the lock.
+    if (formatMarked) return;
     final present = await readFileSystemFormatMark(
       _context.os,
       _paths.reservedFolder,

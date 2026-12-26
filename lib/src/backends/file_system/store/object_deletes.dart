@@ -311,7 +311,11 @@ final class ObjectDeletes {
           // A write temp is no object, and one that cannot be deleted is in
           // use (Windows refuses a file its writer has open): it is left to
           // its writer, which commits after this delete or removes it, and
-          // to the sweep of old temps at open when the writer died.
+          // to the sweep of old temps at open when the writer died. POSIX
+          // refuses nothing, so there the temp of another instance's write is
+          // deleted here, or goes to the trash with its folder, and that write
+          // fails with a WriteError and stores nothing. A buffered write of
+          // this instance holds its key, so this delete waits for it.
           if (!_paths.isWriteTemp(file)) {
             Error.throwWithStackTrace(error, stack);
           }

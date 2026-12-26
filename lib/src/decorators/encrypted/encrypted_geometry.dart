@@ -128,3 +128,21 @@ EncryptedGeometry? resolveEncryptedGeometry({
     source: source,
   );
 }
+
+/// Whether an object of [storedSize] bytes can be the ciphertext of a plaintext
+/// of [originalSize] bytes: it is longer by one header and a whole number of
+/// MACs, one for each chunk, and a chunk holds at least one byte (an empty
+/// plaintext has one empty chunk, or none where an earlier build stored a header
+/// alone). The chunk size is not known here, so a plain object that is longer by
+/// exactly such a length passes too.
+bool mayFrame({
+  required int storedSize,
+  required int originalSize,
+  required int headerSize,
+  required int macSize,
+}) {
+  final macs = storedSize - headerSize - originalSize;
+  if (macs < 0 || macs % macSize != 0) return false;
+  if (originalSize == 0) return macs <= macSize;
+  return macs >= macSize && macs <= macSize * originalSize;
+}

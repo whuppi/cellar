@@ -36,6 +36,7 @@ import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/damaged_record_battery.dart';
 import '../batteries/encrypted_battery.dart';
+import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/object_encryptor_battery.dart';
 import '../batteries/encryption_mark_clear_battery.dart';
@@ -62,6 +63,7 @@ import '../batteries/move_time_battery.dart';
 import '../batteries/later_minor_cellar_state_battery.dart';
 import '../batteries/later_minor_encryption_battery.dart';
 import '../batteries/later_minor_part_store_battery.dart';
+import '../batteries/own_key_battery.dart';
 import '../batteries/pack_battery.dart';
 import '../batteries/same_key_battery.dart';
 import '../batteries/own_records_battery.dart';
@@ -241,6 +243,7 @@ void registerNativeBatteries() {
   runSameKeyChunkBattery('over MemoryPartStore');
   runScopeBattery();
   runEncryptedBattery();
+  runEncryptedGeometryBattery();
   runObjectEncryptorBattery();
   runEncryptedOneCommitBattery(
     'InMemoryBackend',
@@ -297,6 +300,24 @@ void registerNativeBatteries() {
       encryptor: FakeEncryptor(),
       keyResolver: const FixedKeyResolver('walk-key'),
     ),
+  );
+  runOwnKeyBattery('InMemoryBackend', InMemoryBackend.new);
+  runOwnKeyBattery(
+    'InMemoryBackend without conditions',
+    () => InMemoryBackend(conditions: false),
+  );
+  runOwnKeyBattery(
+    'PartStoreBackend over MemoryPartStore',
+    () => partStoreBackend(partSize: 64),
+  );
+  runOwnKeyBattery(
+    'PartStoreBackend over MemoryPartStore without conditions',
+    () => partStoreBackend(partSize: 64, conditions: false),
+  );
+  runOwnKeyBattery(
+    'FileSystemBackend',
+    () => fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+    volumes: true,
   );
   runListContractBattery();
   runEvictionOrderBattery();

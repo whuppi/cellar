@@ -36,8 +36,9 @@ abstract interface class AgeKeepingMover implements ObjectMover {
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
 abstract interface class ObjectMover {
-  /// Moves the object at [sourceKey] to [destKey], which is a different key:
-  /// the caller handles a move onto the same key.
+  /// Moves the object at [sourceKey] to [destKey]. A move onto the same key
+  /// leaves the object as it is, its etag, age stamp and last-modified time
+  /// included, and returns.
   ///
   /// Afterwards [destKey] holds the object with its bytes, content type,
   /// metadata and last-modified time, and [sourceKey] holds none: the time the
@@ -50,7 +51,7 @@ abstract interface class ObjectMover {
   /// type or metadata. A destination that holds an object is replaced.
   ///
   /// Throws `ObjectNotFoundError` naming [sourceKey] when there is no such
-  /// object, and changes nothing. The key rule of a write applies to
+  /// object, also when [destKey] is the same key, and changes nothing. The key rule of a write applies to
   /// [destKey]: a move that would make it both an object and a folder of
   /// objects throws `KeyConflictError`, and leaves the source as it was.
   Future<void> move(String sourceKey, String destKey);

@@ -420,6 +420,9 @@ final Map<Fault, Set<String>> _table = {
     'the mover capability leaves no object at the source',
     'move through a scope to another key leaves the destination and no source',
   },
+  Fault.moveOntoItselfRemoves: {
+    'the mover capability onto its own key leaves the object as it is',
+  },
   Fault.moveLosesTime: {
     'the mover capability keeps the time the object was written',
   },
@@ -431,6 +434,7 @@ final Map<Fault, Set<String>> _table = {
     'the mover capability gives a destination with metadata the none of a source with none',
   },
   Fault.moveMissingSilent: {
+    'the mover capability a missing key onto itself throws ObjectNotFoundError naming it, and stores nothing',
     'the mover capability a missing source throws ObjectNotFoundError naming it, and the destination stays as it was',
     'move through a scope a missing source throws ObjectNotFoundError',
   },
@@ -443,6 +447,12 @@ final Map<Fault, Set<String>> _table = {
   Fault.missingKeyHandle: {
     'materialize a missing key throws ObjectNotFoundError',
     'materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key',
+  },
+  Fault.narrowStreamRefused: {
+    'round-trip writeStream takes a stream of a narrower type, a Stream<Uint8List>',
+  },
+  Fault.narrowHandleRefused: {
+    'materialize materializeStream takes a stream of a narrower type, a Stream<Uint8List>',
   },
   Fault.disposeTwice: {'dispose is idempotent'},
   Fault.disposeReadsLive: {

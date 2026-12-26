@@ -458,7 +458,8 @@ final class VolumeFolders {
   /// file's size and modification time are taken before and after, and a
   /// change in any of them (an engine wrote meanwhile) removes the copy and
   /// throws [VolumeInUseError]: it is a net, not a promise, since a live engine
-  /// can change a file after the second look. The folder is left in place
+  /// can change a file after the second look. A link, a pipe, or a file whose
+  /// name no path can say fails the copy too, and is never left out of it. The folder is left in place
   /// on every other failure for [_discardStaging] by the caller.
   Future<String> _stage(String key, String source, VolumeFolders dest) async {
     final before = await volumeTreeFacts(_context, source);
@@ -477,7 +478,10 @@ final class VolumeFolders {
           entry,
       ]..sort((a, b) => a.path.compareTo(b.path));
       for (final entry in entries) {
-        final path = '$staging${entry.path.substring(source.length)}';
+        final below = entry.path.substring(source.length);
+        // A pipe is never opened: a read of one waits for its writer.
+        if (before.unread.contains(below)) continue;
+        final path = '$staging$below';
         if (entry.isFile) {
           try {
             await fill.os.copyFile(entry.path, path);
@@ -504,6 +508,7 @@ final class VolumeFolders {
         }
         throw VolumeInUseError([key]);
       }
+      refuseUnread(_context, source, after);
       if (!await _isVolume(staging)) {
         throw FileSystemException('The copy holds no volume marker', staging);
       }
@@ -561,7 +566,7 @@ final class VolumeFolders {
   /// at open removes what stays.
   Future<void> _discardStaging(String staging) async {
     try {
-      final change = await _gate.mayFillOrNull();
+      final change = await _gate.mayCleanUp();
       if (change == null) return;
       if (await _context.os.folderExists(staging)) {
         await change.os.deleteFolder(staging, recursive: true);
@@ -671,6 +676,8 @@ final class VolumeFolders {
       if (!_context.os.isCrossDevice(error)) {
         Error.throwWithStackTrace(error, stack);
       }
+      // The copy that follows can refuse: no folder of the key stays for it.
+      await dest._removeEmptyKeyFolders(destChange, destKey);
       return source;
     }
     await _flusher.folders({parentOf(source)});

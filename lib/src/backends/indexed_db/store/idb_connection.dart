@@ -641,6 +641,8 @@ final class IdbConnection with DisposeGuard {
       _markMinor = 0;
       markCarried = Carried.none;
       born = 1;
+      _writeForbidden = false;
+      setReadOnly(databaseName, forbidden: false);
       return;
     }
     const key = '$indexedDbReservedStore/$indexedDbFormatKey';
