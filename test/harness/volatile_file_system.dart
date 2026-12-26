@@ -875,7 +875,7 @@ class VolatileFileSystem implements FileSystemOs {
   /// in order. Under [FlushModel.barrier] they stay pending, and are on the
   /// disk before every later change on the same device.
   Future<void> flushFolder(String path, {bool full = false}) async {
-    await _syncFolder(path, full: full);
+    await _syncFolder(path);
     _endFlush({_lookup(path)?.device ?? 0}, full: full);
   }
 
@@ -917,14 +917,17 @@ class VolatileFileSystem implements FileSystemOs {
     _orderedInodes.add(node);
   }
 
-  Future<void> _syncFolder(String path, {required bool full}) async {
+  /// Under [FlushModel.barrier] the changes are only marked flushed, in a full
+  /// flush too: the drain that ends the call makes them durable together with
+  /// what a barrier ordered before them.
+  Future<void> _syncFolder(String path) async {
     await eventLoopTurn();
     await beforeFlush?.call(path);
     _countFlush();
     _mutate();
     final node = _lookup(path);
     if (node is! _Folder) throw _missing(path);
-    if (flushModel == FlushModel.barrier && !full) {
+    if (flushModel == FlushModel.barrier) {
       for (final op in node.pending) {
         op.flushed = true;
       }
@@ -1128,7 +1131,7 @@ class VolatileFileSystem implements FileSystemOs {
       await _syncFile(path, full: full);
     }
     for (final path in folders) {
-      await _syncFolder(path, full: full);
+      await _syncFolder(path);
     }
     _endFlush({
       for (final path in [...files, ...folders]) _lookup(path)?.device ?? 0,
