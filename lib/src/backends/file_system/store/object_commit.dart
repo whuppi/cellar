@@ -488,21 +488,12 @@ final class ObjectCommit {
       }
       // The source's folder alone may be gone: a prefix delete of another
       // instance, or a write of a key that is this folder's path, removes an
-      // empty one. Only that one is checked; a folder of the chain that is gone
-      // fails the commit.
-      final chain = _flusher.chainOf(folder);
-      final sourceFolder = moved ? parentOf(bodyPath) : null;
-      await _context.os.flush(
-        files: const [],
-        folders: [
-          ...chain,
-          if (sourceFolder != null &&
-              !chain.contains(sourceFolder) &&
-              await _context.os.folderExists(sourceFolder))
-            sourceFolder,
-        ],
-        level: _context.durability,
-      );
+      // empty one. A folder of the chain that is gone fails the commit.
+      if (moved) {
+        await _flusher.chainAndLeft(folder, parentOf(bodyPath));
+      } else {
+        await _flusher.chain(folder);
+      }
     } catch (error, stack) {
       await _pairs.removeTemps(change, temps);
       await _restoreMovedTime(change, bodyPath, movedFacts);
