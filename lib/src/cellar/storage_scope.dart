@@ -587,8 +587,8 @@ final class StorageScope {
 
   /// Copy within this scope, metadata included. A copy is a new object: it
   /// takes a new age stamp, as a write does. A copy onto its own key that
-  /// changed no byte of the content (the encryption layer makes a sealed
-  /// object's grant again so) is the same object, and keeps its age.
+  /// changed no byte of the content (the encryption layer wraps a sealed
+  /// object's data key again so) is the same object, and keeps its age.
   Future<void> copy(String fromKey, String toKey) =>
       copyInSteps(ChangeSteps(), fromKey, toKey);
 

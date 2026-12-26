@@ -50,7 +50,7 @@ final class CellarEncryption {
     encryptorFormat: encryptorFormat,
   );
 
-  /// The suite new objects and grants are sealed in.
+  /// The suite that new objects and their wrapped data keys are sealed in.
   final CipherSuite suite;
 
   /// Where the wrapping key of each object comes from.

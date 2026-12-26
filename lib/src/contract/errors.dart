@@ -129,12 +129,12 @@ final class InvalidHeaderError extends StorageError {
 }
 
 /// The wrapping key the application answered does not open this object's
-/// grant.
+/// wrapped data key.
 ///
 /// The key is another one, the object's record was changed, or the object was
 /// put at this place from another one. Unlocking does not help.
 final class EncryptionKeyRejectedError extends StorageError {
-  /// [key] is the object whose grant did not open.
+  /// [key] is the object whose wrapped data key did not open.
   const EncryptionKeyRejectedError(String key)
     : super('The wrapping key does not open this object', key: key);
 

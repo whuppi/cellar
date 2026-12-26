@@ -37,8 +37,8 @@ import 'package:meta/meta.dart';
 /// - `encrypt: false` → plain, or an [ArgumentError] in a `required` bucket
 /// - `encrypt: null` → plain in an `onRequest` bucket, else sealed
 ///
-/// The name of the bucket and the object's key are bound into every grant. A
-/// store that is opened under another name reads none of its sealed objects.
+/// The name of the bucket and the object's key are bound into every wrapped
+/// data key. A store that is opened under another name reads none of its sealed objects.
 ///
 /// ## Read behavior
 ///
@@ -64,8 +64,8 @@ import 'package:meta/meta.dart';
 /// the mark again before it returns, and throws when it cannot; the layer then
 /// writes it before its next change.
 ///
-/// A read sees one object. A sealed one is opened with the keys of the one
-/// grant its record holds, and a chunk of another version does not open; a
+/// A read sees one object. A sealed one is opened with the one wrapped data key
+/// its record holds, and a chunk of another version does not open; a
 /// plain one is read between two equal heads. A read whose object changed under
 /// it starts over while no byte was handed out, a bounded number of times, and
 /// fails with a [ReadError] after that.

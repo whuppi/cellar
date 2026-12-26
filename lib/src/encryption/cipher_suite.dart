@@ -11,8 +11,9 @@ import 'dart:typed_data';
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
 abstract interface class CipherSuite {
-  /// The number stored in every object and grant this suite seals: 1, 2 or 3
-  /// for the suites cellar names, 128 to 255 for a suite of your own.
+  /// The number stored with every object and every wrapped data key this suite
+  /// seals: 1, 2 or 3 for the suites cellar names, 128 to 255 for a suite of
+  /// your own.
   int get id;
 
   /// The length of the cipher's nonce in bytes: 12 or 24.
@@ -56,7 +57,8 @@ abstract interface class SuiteKey {
   void dispose();
 }
 
-/// Thrown by [CipherSuite.open] when the tag does not verify.
+/// Thrown by [CipherSuite.open] when the tag does not verify. cellar catches it;
+/// an application never sees it.
 final class SealAuthenticationError implements Exception {
   /// A failed tag carries no detail.
   const SealAuthenticationError();

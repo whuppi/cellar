@@ -51,7 +51,8 @@ abstract interface class EncryptionKeyResolver {
   /// doesn't care what kind of key your `ObjectEncryptor` expects.
   Future<Object?> resolveKey(String storageKey);
 
-  /// Forget the cached keys (call on a user lock or switch); a resolver that
-  /// keeps none returns at once.
+  /// Forgets the cached keys. cellar never calls it: call it yourself when a user
+  /// locks the app or another user signs in. A resolver that keeps no key returns
+  /// at once.
   void clearCache();
 }

@@ -31,8 +31,8 @@ final class WrappingKey {
     _check();
   }
 
-  /// The id stored in clear in every grant this key seals. It is untrusted
-  /// text when it is read back: never use it as a path.
+  /// The id stored in clear beside every data key this key wraps. It is
+  /// untrusted text when it is read back: never use it as a path.
   final String id;
 
   /// A copy of the 32 bytes of the key.
