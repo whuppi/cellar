@@ -8,7 +8,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
-    show ObjectNotFoundError, WriteError, WriteOptions;
+    show Durability, ObjectNotFoundError, WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
@@ -139,6 +139,65 @@ String classify(Held? source, Held? dest, Held moved, Held? before) {
 }
 
 void registerFileSystemMoveCrashTests() {
+  for (final MapEntry(key: placement, value: (srcKey, dstKey))
+      in placements.entries) {
+    for (final model in FlushModel.values) {
+      for (final level in Durability.values) {
+        test('a power cut after a move has returned, $placement, a '
+            '${model.name} disk, ${level.name}: metadata of the source that '
+            'comes back is never answered, and the next open removes '
+            'it', () async {
+          final held = scenarios.first.source;
+          final disk = VolatileFileSystem(flushModel: model);
+          FileSystemBackend open(VolatileFileSystem disk) =>
+              fileSystemBackendWithSeams('/store', os: disk, durability: level);
+          await put(open(disk), srcKey, held);
+          disk.settle();
+          await open(disk).move(srcKey, dstKey);
+
+          final left = '/store/$srcKey.meta.json';
+          var cameBack = 0;
+          for (final state in disk.differentCrashStates()) {
+            Future<List<String>> listed(FileSystemBackend store) async => [
+              for (final entry in (await store.listPage('', limit: 9)).entries)
+                entry.key,
+            ];
+            if (await state.fileExists('/store/$srcKey')) {
+              // The move itself is undone, which only this level allows.
+              expect(level, Durability.relaxed);
+              expect(show(await look(open(state), srcKey)), show(held));
+              continue;
+            }
+            final isLeft = await state.fileExists(left);
+            if (isLeft) cameBack++;
+            // Another instance holds every key's lock, so the sweep of this
+            // open has to leave the file: what is answered beside it.
+            final locks = [
+              for (var i = 0; i < 16; i++)
+                await state.lockFile(
+                  '/store/.cellar/locks/${i.toRadixString(16)}',
+                ),
+            ];
+            final beside = open(state);
+            expect(await listed(beside), [dstKey]);
+            expect(await look(beside, srcKey), isNull);
+            expect(await state.fileExists(left), isLeft);
+            for (final lock in locks) {
+              await lock.release();
+            }
+
+            final next = open(state);
+            expect(await listed(next), [dstKey]);
+            expect(await state.fileExists(left), isFalse);
+            expect(await look(next, srcKey), isNull);
+            expect(show(await look(next, dstKey)), show(held));
+          }
+          expect(cameBack, greaterThan(0), reason: 'the case is met');
+        });
+      }
+    }
+  }
+
   for (final MapEntry(key: placement, value: (srcKey, dstKey))
       in placements.entries) {
     for (final scenario in scenarios) {

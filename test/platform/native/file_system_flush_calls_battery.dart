@@ -204,6 +204,26 @@ void registerFileSystemFlushCallsTests() {
         ]);
       });
 
+      test('a move of an object with damaged metadata flushes the old folder '
+          'once more at strict, and never at relaxed', () async {
+        await backend.write('d/src', bytes('x'));
+        await backend.write('e/other', bytes('y'));
+        Future<int> flushesOf(Future<void> move) async {
+          disk.events.clear();
+          await move;
+          return disk.events.where((e) => e.startsWith('flush')).length;
+        }
+
+        final whole = await flushesOf(backend.move('d/src', 'e/dst'));
+        await disk.writeFile('/store/e/dst$sidecarSuffix', bytes('{"conte'));
+        final damaged = await flushesOf(backend.move('e/dst', 'd/src'));
+        expect(whole, 4);
+        expect(damaged, level == Durability.strict ? 5 : 4);
+        if (level == Durability.strict) {
+          expect(disk.events.last, 'flush strict files=[] folders=[/store/e]');
+        }
+      });
+
       test('a change of the metadata alone flushes the sidecar, renames it, '
           'then flushes the whole chain', () async {
         await backend.write('d/k', bytes('x'));

@@ -1129,7 +1129,9 @@ moment earlier or later.
   it cannot prove dead. It lets its stripe go, takes all sixteen as
   `deletePrefix` does, holding nothing while it waits, and is made once more.
   Then no commit, delete or move is in progress in any instance. An object under
-  `a/` is a `KeyConflictError` that names it. A metadata file with no object
+  `a/` is a `KeyConflictError` that names it. One with the name of a metadata
+  file is named only then: damaged metadata whose object is leaving looks like
+  it. A metadata file with no object
   beside it is what a crash left, and goes. A file that is not cellar's is a
   `WriteError` that names it. One thing holds no stripe: the temp of a write that
   is still filling, whose name does not say which key it is for. That is a
@@ -1140,12 +1142,44 @@ moment earlier or later.
   in it. When `a` is an object now, that is a `KeyConflictError` that names it;
   else the call makes the folder again and repeats the step, at most sixteen
   times. A stream that has begun is not taken a second time.
+  What the system answers for a new name in a folder that is being removed
+  differs. "Not found" (`ENOENT`; 2 and 3 on Windows) says it by itself. Two
+  other answers have other meanings too, so they count only once the folder is
+  seen to be missing, and are told to the caller at once when it is there:
+  `EINVAL` on macOS and iOS, and access denied (5) on Windows.
+
+  | System | Answer | Observed in a run | Documented |
+  |---|---|---|---|
+  | macOS | `ENOENT` | macOS 27.3, APFS | [open(2)](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/open.2): "A component of the path name that must exist does not exist" |
+  | macOS | `EINVAL` | macOS 27.3, APFS | nowhere: `open(2)`, `mkdir(2)` and `rename(2)` give it other causes or none |
+  | iOS | both | iOS 27.2 on the simulator, whose file calls the Mac's kernel serves; not on a device | as macOS |
+  | Linux | `ENOENT` | 6.8 in a container, overlay | [open(2)](https://man7.org/linux/man-pages/man2/open.2.html): "A directory component in path does not exist" |
+  | Android | `ENOENT` | API 35 on the emulator (kernel 6.6), ext4; not on f2fs, not on a device | as Linux |
+  | Windows | 3 | Windows 11, NTFS | no page for this case |
+  | Windows | 2 | no, taken with 3 as the other "not found" | [DeleteFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew): a file that does not exist |
+  | Windows | 5 | Windows 11, NTFS | [CreateFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew), of a file that is pending deletion |
+
+  "Not found" also counts with the folder there: another call can have made it
+  again, and Linux marks a folder dead before it drops its name
+  ([vfs_rmdir](https://github.com/torvalds/linux/blob/v6.6/fs/namei.c#L4181-L4219)),
+  so a look in between still sees it.
+
+  Windows has a third state between there and gone. A folder deleted without
+  POSIX semantics keeps its name until the last handle of another program is
+  closed ([RemoveDirectory](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-removedirectoryw):
+  "the directory is not removed until the last handle to the directory is
+  closed"). Win32 answers 5 for it, as for a folder that denies access; the status
+  of an NT open tells the two apart. Cellar takes it for gone and waits for the
+  name, a second for each time it makes the folder or renames onto the name. A
+  folder that Dart deletes on NTFS of Windows 11 is gone at once.
+  Held by `test/platform/native/windows_pending_folder_battery.dart`.
 - With no file locks a metadata file or a temp of another instance cannot be
   told from a leftover, nor can a temp whose owner's file is gone, so the write of `a` stays a plain `WriteError`, which
   says so: it is not known that a writer is at work.
 
-Held by `test/platform/native/file_system_folder_conflict_battery.dart` and
-`file_system_folder_race_battery.dart`, and at random by
+Held by `test/platform/native/file_system_folder_conflict_battery.dart`,
+`file_system_folder_race_battery.dart` and
+`file_system_vanished_file_battery.dart`, and at random by
 `test/stress/file_system_collision_battery.dart`.
 
 **A write that meets another instance's prefix delete.** Within one instance a
@@ -1521,7 +1555,16 @@ cellar's own file:
   unless its content is what cellar writes in such a file and it has no metadata
   file of its own. Then it cannot be told from the metadata file a cut delete of
   1.0.0 left: every call refuses the key, and the open sweep removes the file. The
-  sweep tells `onNotice` how many files of 1.0.0's shape it removed;
+  sweep tells `onNotice` how many files of 1.0.0's shape it removed. It takes
+  more than one look to tell, and a listing or a read holds no lock, so a file
+  that goes between two looks is a third answer: it is nobody's, a listing leaves
+  it out, and its key is missing (`OwnFiles.whose`). Damaged metadata of `x` is
+  not what cellar writes, so once `x` is gone the file is taken for an object: for
+  good when a crash cut the delete or the move of `x` before it took the file, or
+  a power cut came just after a move at `relaxed`, and by a listing or a read that
+  comes between those two steps. A `strict` call that has returned leaves no such
+  file: a delete flushes the folder after it took the file, and a move does when
+  the file is not what cellar writes;
 - a write of `x` while the object `x.meta.json`, or an object below a folder of
   that name, stands throws `KeyConflictError`: the metadata of `x` needs the name.
 

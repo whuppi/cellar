@@ -147,6 +147,16 @@ abstract interface class FileSystemOs {
   /// like.
   bool isAbsent(FileSystemException error);
 
+  /// Whether [error], thrown by a call that puts a name into a folder, says that
+  /// a name on the way is absent. It is narrower than [isAbsent]: a name that the
+  /// system refuses is not absent.
+  bool isFolderGone(FileSystemException error);
+
+  /// Whether [error], thrown by a call that puts a name into a folder, is one the
+  /// system also gives while another call removes that folder. It has other
+  /// meanings, so it proves nothing until the folder is seen to be missing.
+  bool mayBeFolderGoing(FileSystemException error);
+
   /// Whether [error] says the system refused a path as too long: a name or a
   /// whole path over the limit the system keeps. The numbers differ between
   /// operating systems, so each OS class answers for its own.

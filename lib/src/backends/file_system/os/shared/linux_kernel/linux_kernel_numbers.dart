@@ -27,5 +27,8 @@ UnixNumbers linuxKernelNumbersWith(int Function() errno) => UnixNumbers(
   noSpace: linuxNoSpace,
   overQuota: linuxOverQuota,
   flushRefusals: linuxFlushRefusals,
+  // open(2), mkdir(2) and rename(2) give ENOENT to a missing folder, and the
+  // first two give EINVAL to a name the filesystem refuses.
+  folderGoing: const {},
   errno: errno,
 );

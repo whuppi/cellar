@@ -213,6 +213,13 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   bool isAbsent(FileSystemException error) => _inner.isAbsent(error);
 
   @override
+  bool isFolderGone(FileSystemException error) => _inner.isFolderGone(error);
+
+  @override
+  bool mayBeFolderGoing(FileSystemException error) =>
+      _inner.mayBeFolderGoing(error);
+
+  @override
   Future<bool> sameFile(String pathA, String pathB) =>
       _inner.sameFile(pathA, pathB);
 

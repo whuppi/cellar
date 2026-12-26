@@ -11,7 +11,7 @@ lib/src/cellar/lifecycle/lifecycle_runner.dart	timeout	3	the bounds on a pass, a
 lib/src/cellar/lifecycle/deletion_now.dart	timer	1	the bound on the trusted source
 lib/src/backends/file_system/os/store_lock.dart	delayed	1	another process holds the lock and sends no event
 lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	delayed	1	a lock record that the kernel gets back sends no event
-lib/src/backends/file_system/os/platform/windows/retry_while_shared.dart	delayed	1	a sharing violation sends no event
+lib/src/backends/file_system/os/platform/windows/retry_while_shared.dart	delayed	1	a sharing violation and the last close of a deleted folder send no event
 lib/src/testing/kit/contract_check.dart	timeout	1	the bound of a check
 lib/src/foundation/callbacks.dart	timeout	1	the bound of an asking callback in background work: a call that never completes sends no event
 lib/src/testing/kit/real_time.dart	delayed	1	a clock the test does not own must move on

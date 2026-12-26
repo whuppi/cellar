@@ -155,21 +155,21 @@ final class ObjectTransfers {
     {...stripes, if (!_opening.formatMarked) CommitGate.volumeStripe},
     ifAbsent: () => throw ObjectNotFoundError(sourceKey),
     (change) async {
-      final (facts, entry, sourceCarried) = await _opening.reading(
+      final (facts, entry, sourceCarried, raw) = await _opening.reading(
         sourceKey,
         () async {
           if (OwnFiles.mayBe(sourceKey)) await _ownFiles.refuse(sourceKey);
           final sourceFacts = await _context.os.statFile(source);
           if (sourceFacts == null) throw ObjectNotFoundError(sourceKey);
           final read = await _pairs.readEntry(source, sourceFacts);
-          return (sourceFacts, read.entry, read.carried);
+          return (sourceFacts, read.entry, read.carried, read.raw);
         },
       );
       // Before the first change: a rewrite that throws leaves the disk as it
       // was.
       final metadata = rewrite(entry.metadata);
       if (!await _opening.ensureFormatMark(held: change)) return false;
-      if (await _commits.createFolderOf(dest, held: change)) {
+      if (await _commits.folders.create(dest, held: change)) {
         _opening.forget();
         await _owners.forget();
         return false;
@@ -188,6 +188,7 @@ final class ObjectTransfers {
         agedFrom: entry.agedFrom,
         incomingCarried: sourceCarried,
         movedBody: entry.body,
+        movedSidecar: raw,
       );
       return true;
     },

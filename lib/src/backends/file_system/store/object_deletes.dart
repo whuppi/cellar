@@ -249,7 +249,7 @@ final class ObjectDeletes {
     final key = _paths.keyOfBody(name, startNames);
     return key != null &&
         key.startsWith(prefix) &&
-        !await _ownFiles.isOwn(entry.path);
+        await _ownFiles.whose(entry.path) == FileOf.caller;
   }
 
   /// The body and sidecar paths of the keys [prefix] reaches through a split

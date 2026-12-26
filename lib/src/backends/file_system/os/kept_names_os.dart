@@ -500,6 +500,13 @@ final class KeptNamesOs implements FileSystemOs {
   bool isAbsent(FileSystemException error) => _inner.isAbsent(error);
 
   @override
+  bool isFolderGone(FileSystemException error) => _inner.isFolderGone(error);
+
+  @override
+  bool mayBeFolderGoing(FileSystemException error) =>
+      _inner.mayBeFolderGoing(error);
+
+  @override
   Future<bool> sameFile(String pathA, String pathB) async =>
       _inner.sameFile(await _found(pathA), await _found(pathB));
 

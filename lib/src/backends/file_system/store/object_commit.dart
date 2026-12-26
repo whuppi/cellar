@@ -8,10 +8,13 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/backup_setting.dart';
+import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart'
+    show isCellarOwnedSidecar;
 import 'package:cellar/src/backends/file_system/store/body_times.dart';
 import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/filled_body.dart';
+import 'package:cellar/src/backends/file_system/store/key_folders.dart';
 import 'package:cellar/src/backends/file_system/store/name_conflicts.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
@@ -19,6 +22,7 @@ import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
@@ -56,6 +60,16 @@ final class ObjectCommit {
 
   late final BodyTimes _times = BodyTimes(context: _context, pairs: _pairs);
 
+  /// Makes the folders of the keys this commits.
+  late final KeyFolders folders = KeyFolders(
+    context: _context,
+    conflicts: _conflicts,
+    flusher: _flusher,
+    gate: _gate,
+    opening: _opening,
+    owners: _owners,
+  );
+
   /// Replaces the object at [path] with [body], and gives the new object
   /// [contentType] and [metadata]. It is the one way a body is replaced, so a
   /// body never lands without its sidecar. The call returns only when the new
@@ -88,7 +102,8 @@ final class ObjectCommit {
   ///    stays;
   /// 5. the sidecar of a moved body's source is deleted, unless a different
   ///    file holds that name. It needs no flush: with or without the delete,
-  ///    the reader answers the same.
+  ///    the reader answers the same. A damaged one does at `strict`, since
+  ///    alone it would be listed as an object.
   ///
   /// Every commit writes a sidecar, since it holds the rev the etag is read
   /// from.
@@ -192,7 +207,7 @@ final class ObjectCommit {
     // The format mark is durable before the object's first byte: a store that
     // holds an object always holds its mark, and no mark means format 1.
     await _opening.ensureFormatMark(held: fill);
-    if (await createFolderOf(path, held: fill)) {
+    if (await folders.create(path, held: fill)) {
       _opening.forget();
       await _owners.forget();
       await _opening.ensureFormatMark(held: fill);
@@ -231,27 +246,6 @@ final class ObjectCommit {
       ifMatch: ifMatch,
     );
     await (held ? commit() : _gate.queue.run(path, commit));
-  }
-
-  /// Creates the folder of [path], and answers whether this call made the
-  /// bucket itself: then the store this instance knew is gone, see
-  /// [StoreOpening.forget].
-  Future<bool> createFolderOf(String path, {MayChange? held}) async {
-    try {
-      final change = held ?? await _gate.mayFill();
-      final created = await change.os.createFolder(parentOf(path));
-      return created.contains(_context.baseDir);
-    } on FileSystemException catch (error, stack) {
-      // A path the system refuses as too long goes up unchanged to the one
-      // mapping place in `FailureMapping.write`.
-      if (_context.os.isPathTooLong(error)) {
-        Error.throwWithStackTrace(error, stack);
-      }
-      // A name on the way is an object, or a folder on the way went between
-      // two steps of making the chain.
-      await _conflicts.refuseTaken(path, error, stack);
-      Error.throwWithStackTrace(error, stack);
-    }
   }
 
   /// Steps 2 to 5 of [replace] for a filled body: the commit of the temp
@@ -326,6 +320,8 @@ final class ObjectCommit {
   /// moved body has a path of its own: with [bodyPath] and [path] one, the last
   /// step would remove the object it had just committed, so that is refused.
   ///
+  /// [movedSidecar] is the content of a moved object's metadata file.
+  ///
   /// Two signals ask the caller to call again, with nothing changed at [path]:
   /// [UnfinishedInTheWay], under the lock files of all keys and never when
   /// [change] holds them, with the temps kept; and, for a moved body alone,
@@ -344,6 +340,7 @@ final class ObjectCommit {
     bool ifAbsent = false,
     String? ifMatch,
     DateTime? agedFrom,
+    Uint8List? movedSidecar,
     Carried incomingCarried = Carried.none,
     BodyIdentity? movedBody,
   }) async {
@@ -545,6 +542,14 @@ final class ObjectCommit {
       final sourceSidecar = _paths.sidecarOf(bodyPath);
       if (await _context.os.fileExists(sourceSidecar)) {
         await change.os.deleteFile(sourceSidecar);
+        // Cellar's own metadata that a power cut brings back is no object, and
+        // the next open removes it. Damaged metadata would be one, and at this
+        // level what a call did stays done once it has returned.
+        if (_context.durability == Durability.strict &&
+            movedSidecar != null &&
+            !isCellarOwnedSidecar(movedSidecar)) {
+          await _flusher.folders({parentOf(sourceSidecar)});
+        }
       }
     }
   }
