@@ -74,7 +74,10 @@ final class PartBody {
   /// The part as a row of another object may hold it. A stored Blob put into
   /// another row shares the first row's data on disk in Safari, which deleting
   /// the first row then takes away; bytes are copied by the put itself.
-  Future<PartBody> owned() async => _blob == null
-      ? this
-      : PartBody._(null, web.Blob(<web.BlobPart>[(await read()).toJS].toJS));
+  /// [bytes] reads the part in place of [read].
+  Future<PartBody> owned([Future<Uint8List> Function()? bytes]) async {
+    if (_blob == null) return this;
+    final copied = await (bytes ?? read)();
+    return PartBody._(null, web.Blob(<web.BlobPart>[copied.toJS].toJS));
+  }
 }

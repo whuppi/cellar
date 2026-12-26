@@ -168,4 +168,69 @@ void runIndexedDbRepointedBlobsBattery() {
       }
     },
   );
+
+  // The look at a part's row is for a page with no Web Locks alone. With them
+  // the lease keeps the rows, and a read asks the database for nothing more.
+  for (final locks in [true, false]) {
+    test('what a read of three parts asks the database for, '
+        '${locks ? 'with' : 'without'} Web Locks', () async {
+      if (!locks) _withoutLocks();
+      final database = 'cellar_repointed_${_databases++}';
+      final backend = IndexedDbBackend(databaseName: database);
+      addTearDown(backend.dispose);
+      await backend.write('k', _old);
+      await backend.read('k');
+      final asked = <String, Map<String, int>>{};
+      for (final MapEntry(key: name, value: call) in calls.entries) {
+        if (name == 'copy') continue;
+        final counter = _countReads();
+        try {
+          await call(backend, []);
+        } finally {
+          asked[name] = counter();
+        }
+      }
+      for (final name in ['readStream', 'read', 'readRange']) {
+        expect(asked[name], {
+          'objects.get': 3,
+          'parts.getAll': 1,
+          'parts.getAllKeys': 1,
+          if (!locks) 'parts.count': 3,
+        }, reason: name);
+      }
+    }, timeout: t(60));
+  }
+}
+
+/// Counts the reads of the object stores by store and method, until the answer
+/// is called.
+Map<String, int> Function() _countReads() {
+  final counts = <String, int>{};
+  final restore =
+      globalContext
+              .callMethod<JSFunction>(
+                'eval'.toJS,
+                r'''
+(function (seen) {
+  const store = IDBObjectStore.prototype, was = {};
+  for (const name of ['get', 'getAll', 'getKey', 'getAllKeys', 'count', 'openCursor', 'openKeyCursor']) {
+    was[name] = store[name];
+    store[name] = function () { seen(this.name + '.' + name); return was[name].apply(this, arguments); };
+  }
+  return () => { Object.assign(store, was); };
+})
+'''
+                    .toJS,
+              )
+              .callAsFunction(
+                null,
+                ((JSString read) {
+                  counts.update(read.toDart, (n) => n + 1, ifAbsent: () => 1);
+                }).toJS,
+              )!
+          as JSFunction;
+  return () {
+    restore.callAsFunction();
+    return counts;
+  };
 }
