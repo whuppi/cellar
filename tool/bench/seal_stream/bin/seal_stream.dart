@@ -52,7 +52,7 @@ Future<void> main() async {
   final key = await aes256Gcm.importKey(Uint8List(32));
   Stream<Uint8List> seal(Uint8List from, int size) => sealStream(
     _events(from, size),
-    suite: aes256Gcm,
+    cipher: aes256Gcm,
     chunkKey: key,
     chunkExponent: 16,
   );
@@ -63,7 +63,7 @@ Future<void> main() async {
   final frame = sealFrame(storedLength: sealed.length, chunkExponent: 16)!;
   Stream<Uint8List> open(Uint8List from, int size) => openBody(
     _events(from, size),
-    suite: aes256Gcm,
+    cipher: aes256Gcm,
     keyOf: (_) => key,
     lastKey: key,
     frame: frame,

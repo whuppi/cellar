@@ -8,8 +8,8 @@ import 'layout_rules.dart';
 
 void main() {
   group('the layer law on encryption/', () {
-    const suite = 'lib/src/encryption/cipher_suite.dart';
-    const suiteUri = 'package:cellar/src/encryption/cipher_suite.dart';
+    const cipher = 'lib/src/encryption/seal_cipher.dart';
+    const cipherUri = 'package:cellar/src/encryption/seal_cipher.dart';
 
     test('refuses what the folder may not import', () {
       for (final uri in [
@@ -21,7 +21,7 @@ void main() {
         'package:crypto/crypto.dart',
         'dart:io',
       ]) {
-        expect(layerBreach(suite, uri), isNotNull, reason: uri);
+        expect(layerBreach(cipher, uri), isNotNull, reason: uri);
       }
       for (final uri in [
         'package:cellar/src/foundation/clock.dart',
@@ -30,7 +30,7 @@ void main() {
         'package:meta/meta.dart',
         'dart:typed_data',
       ]) {
-        expect(layerBreach(suite, uri), isNull, reason: uri);
+        expect(layerBreach(cipher, uri), isNull, reason: uri);
       }
     });
 
@@ -42,14 +42,14 @@ void main() {
         'lib/src/rules/reserved_metadata.dart',
         'lib/src/backends/part_store/part_store_backend.dart',
       ]) {
-        expect(layerBreach(path, suiteUri), isNotNull, reason: path);
+        expect(layerBreach(path, cipherUri), isNotNull, reason: path);
       }
       for (final path in [
         'lib/src/decorators/encrypted/encrypted_backend.dart',
         'lib/src/cellar/cellar.dart',
         'lib/src/testing/kit/report.dart',
       ]) {
-        expect(layerBreach(path, suiteUri), isNull, reason: path);
+        expect(layerBreach(path, cipherUri), isNull, reason: path);
       }
     });
   });

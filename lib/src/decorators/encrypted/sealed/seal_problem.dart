@@ -15,7 +15,7 @@ enum SealProblemKind {
   /// The header has a flag set.
   unknownFlags,
 
-  /// The header or the grant names a suite number that is not assigned.
+  /// The header or the grant names a cipher number that is not assigned.
   unknownSuite,
 
   /// The entry, the grant or the run table is malformed.
@@ -33,13 +33,13 @@ enum SealProblemKind {
 
 /// A record whose seal cannot be used, found before a key is asked for.
 final class SealProblem implements Exception {
-  /// A problem of [kind]; [found] is the version or suite number met.
+  /// A problem of [kind]; [found] is the version or cipher number met.
   const SealProblem(this.kind, {this.found});
 
   /// What is wrong.
   final SealProblemKind kind;
 
-  /// The version or the suite number met, or null for another kind.
+  /// The version or the cipher number met, or null for another kind.
   final int? found;
 
   @override

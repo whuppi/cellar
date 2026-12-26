@@ -1,48 +1,48 @@
-/// What a cipher suite must show before an object is read or written with it.
+/// What a cipher must show before an object is read or written with it.
 library;
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:crypto/crypto.dart';
 
 import 'seal_constants.dart';
 import 'seal_keys.dart';
 import 'seal_known_answers.dart';
 
-/// Checks how [suite] behaves, its known answers when cellar names it, and the
-/// hash the format uses. Throws a [StateError] that names the suite and the
+/// Checks how [cipher] behaves, its known answers when cellar names it, and the
+/// hash the format uses. Throws a [StateError] that names the cipher and the
 /// first check it failed.
-Future<void> selfTestSuite(CipherSuite suite) async {
+Future<void> selfTestCipher(SealCipher cipher) async {
   _testHash();
   try {
-    _expect(sealSuiteIsAssigned(suite.id), 'its number is not assigned');
+    _expect(sealCipherIsAssigned(cipher.id), 'its number is not assigned');
     _expect(
-      suite.nonceLength == 12 || suite.nonceLength == 24,
+      cipher.nonceLength == 12 || cipher.nonceLength == 24,
       'its nonce length is not 12 or 24',
     );
-    final named = sealNonceLengthOf(suite.id);
+    final named = sealNonceLengthOf(cipher.id);
     _expect(
-      named == null || named == suite.nonceLength,
+      named == null || named == cipher.nonceLength,
       'its nonce length is not the one of its number',
     );
-    await _testLists(suite);
-    await _testBehaviour(suite);
-    await _testKeyIsCopied(suite);
-    await _testCallsStandAlone(suite);
-    await _testKeysStandAlone(suite);
-    await _testKnownAnswers(suite);
+    await _testLists(cipher);
+    await _testBehaviour(cipher);
+    await _testKeyIsCopied(cipher);
+    await _testCallsStandAlone(cipher);
+    await _testKeysStandAlone(cipher);
+    await _testKnownAnswers(cipher);
   } on _Failed catch (failed) {
-    throw _failure(suite, failed.what);
+    throw _failure(cipher, failed.what);
   } catch (error) {
-    throw _failure(suite, 'it threw $error');
+    throw _failure(cipher, 'it threw $error');
   }
 }
 
-StateError _failure(CipherSuite suite, String what) =>
-    StateError('cipher suite ${suite.id} failed its self-test: $what');
+StateError _failure(SealCipher cipher, String what) =>
+    StateError('cipher ${cipher.id} failed its self-test: $what');
 
 final class _Failed implements Exception {
   const _Failed(this.what);
@@ -71,11 +71,11 @@ bool _same(Uint8List a, Uint8List b) {
 
 /// Calls [body] with [keyBytes] imported, and disposes the key after it.
 Future<void> _withKey(
-  CipherSuite suite,
+  SealCipher cipher,
   Uint8List keyBytes,
-  Future<void> Function(SuiteKey key) body,
+  Future<void> Function(CipherKey key) body,
 ) async {
-  final key = await suite.importKey(keyBytes);
+  final key = await cipher.importKey(keyBytes);
   try {
     await body(key);
   } finally {
@@ -83,22 +83,22 @@ Future<void> _withKey(
   }
 }
 
-/// The suite answers in lists of its own, and leaves the ones it is given as
+/// The cipher answers in lists of its own, and leaves the ones it is given as
 /// they are.
-Future<void> _testLists(CipherSuite suite) async {
+Future<void> _testLists(SealCipher cipher) async {
   final keyBytes = _bytes(sealKeyLength, 1);
-  final nonce = _bytes(suite.nonceLength, 65);
+  final nonce = _bytes(cipher.nonceLength, 65);
   final plaintext = _bytes(33, 97);
   final data = _bytes(5, 161);
-  await _withKey(suite, keyBytes, (key) async {
+  await _withKey(cipher, keyBytes, (key) async {
     final given = Uint8List.fromList(plaintext);
-    final sealed = await suite.seal(key, nonce, given, data);
+    final sealed = await cipher.seal(key, nonce, given, data);
     final result = Uint8List.fromList(sealed);
     final input = Uint8List.fromList(sealed);
-    final opened = await suite.open(key, nonce, input, data);
+    final opened = await cipher.open(key, nonce, input, data);
     final unchanged =
         _same(keyBytes, _bytes(sealKeyLength, 1)) &&
-        _same(nonce, _bytes(suite.nonceLength, 65)) &&
+        _same(nonce, _bytes(cipher.nonceLength, 65)) &&
         _same(data, _bytes(5, 161)) &&
         _same(given, plaintext) &&
         _same(input, result);
@@ -112,22 +112,22 @@ Future<void> _testLists(CipherSuite suite) async {
   });
 }
 
-Future<void> _testBehaviour(CipherSuite suite) async {
+Future<void> _testBehaviour(SealCipher cipher) async {
   final keyBytes = _bytes(sealKeyLength, 1);
-  final nonce = _bytes(suite.nonceLength, 65);
+  final nonce = _bytes(cipher.nonceLength, 65);
   final plaintext = _bytes(33, 97);
   final data = _bytes(5, 161);
   final empty = Uint8List(0);
 
   Future<void> refuses(
-    SuiteKey key,
+    CipherKey key,
     String what, {
     Uint8List? useNonce,
     required Uint8List sealed,
     Uint8List? useData,
   }) async {
     try {
-      await suite.open(key, useNonce ?? nonce, sealed, useData ?? data);
+      await cipher.open(key, useNonce ?? nonce, sealed, useData ?? data);
     } on SealAuthenticationError {
       return;
     }
@@ -135,8 +135,8 @@ Future<void> _testBehaviour(CipherSuite suite) async {
   }
 
   late final Uint8List sealed;
-  await _withKey(suite, keyBytes, (key) async {
-    sealed = await suite.seal(key, nonce, plaintext, data);
+  await _withKey(cipher, keyBytes, (key) async {
+    sealed = await cipher.seal(key, nonce, plaintext, data);
     _expect(
       sealed.length == plaintext.length + sealTagLength,
       'a result is not 16 bytes longer than its plaintext',
@@ -146,11 +146,11 @@ Future<void> _testBehaviour(CipherSuite suite) async {
       'its ciphertext is the plaintext',
     );
     _expect(
-      _same(await suite.open(key, nonce, sealed, data), plaintext),
+      _same(await cipher.open(key, nonce, sealed, data), plaintext),
       'what it sealed opens to other bytes',
     );
     _expect(
-      _same(await suite.seal(key, nonce, plaintext, data), sealed),
+      _same(await cipher.seal(key, nonce, plaintext, data), sealed),
       'the same call gives other bytes the second time',
     );
     for (var i = 0; i < nonce.length; i++) {
@@ -183,13 +183,13 @@ Future<void> _testBehaviour(CipherSuite suite) async {
       );
     }
 
-    final sealedEmpty = await suite.seal(key, nonce, empty, empty);
+    final sealedEmpty = await cipher.seal(key, nonce, empty, empty);
     _expect(
       sealedEmpty.length == sealTagLength,
       'an empty plaintext does not seal to 16 bytes',
     );
     _expect(
-      (await suite.open(key, nonce, sealedEmpty, empty)).isEmpty,
+      (await cipher.open(key, nonce, sealedEmpty, empty)).isEmpty,
       'a sealed empty plaintext does not open to nothing',
     );
     await refuses(
@@ -208,22 +208,22 @@ Future<void> _testBehaviour(CipherSuite suite) async {
   });
   for (var i = 0; i < sealKeyLength; i++) {
     await _withKey(
-      suite,
+      cipher,
       _flipped(keyBytes, i),
       (key) => refuses(key, 'under a key with another byte $i', sealed: sealed),
     );
   }
 }
 
-Future<void> _testKeyIsCopied(CipherSuite suite) async {
+Future<void> _testKeyIsCopied(SealCipher cipher) async {
   final keyBytes = _bytes(sealKeyLength, 1);
-  final nonce = _bytes(suite.nonceLength, 65);
+  final nonce = _bytes(cipher.nonceLength, 65);
   final plaintext = _bytes(33, 97);
-  await _withKey(suite, keyBytes, (key) async {
-    final before = await suite.seal(key, nonce, plaintext, Uint8List(0));
+  await _withKey(cipher, keyBytes, (key) async {
+    final before = await cipher.seal(key, nonce, plaintext, Uint8List(0));
     keyBytes.fillRange(0, keyBytes.length, 0);
     _expect(
-      _same(await suite.seal(key, nonce, plaintext, Uint8List(0)), before),
+      _same(await cipher.seal(key, nonce, plaintext, Uint8List(0)), before),
       'its key changes with the list it was imported from',
     );
   });
@@ -239,18 +239,18 @@ Uint8List _viewOf(Uint8List bytes) {
 
 /// An answer stays as it is through the next call, a list is read anew by
 /// every call, and of a view into a buffer only its own bytes are read.
-Future<void> _testCallsStandAlone(CipherSuite suite) async {
-  final nonce = _bytes(suite.nonceLength, 65);
+Future<void> _testCallsStandAlone(SealCipher cipher) async {
+  final nonce = _bytes(cipher.nonceLength, 65);
   final plaintext = _bytes(33, 97);
   final data = _bytes(5, 161);
-  await _withKey(suite, _bytes(sealKeyLength, 1), (key) async {
-    final sealed = await suite.seal(key, nonce, plaintext, data);
+  await _withKey(cipher, _bytes(sealKeyLength, 1), (key) async {
+    final sealed = await cipher.seal(key, nonce, plaintext, data);
     final kept = Uint8List.fromList(sealed);
     final otherPlaintext = _bytes(33, 5);
-    final other = await suite.seal(key, nonce, otherPlaintext, data);
+    final other = await cipher.seal(key, nonce, otherPlaintext, data);
     _expect(_same(sealed, kept), 'an answer shares memory with the next one');
-    final opened = await suite.open(key, nonce, kept, data);
-    await suite.open(key, nonce, other, data);
+    final opened = await cipher.open(key, nonce, kept, data);
+    await cipher.open(key, nonce, other, data);
     _expect(
       _same(opened, plaintext),
       'an answer shares memory with the next one',
@@ -258,7 +258,7 @@ Future<void> _testCallsStandAlone(CipherSuite suite) async {
 
     _expect(
       _same(
-            await suite.seal(
+            await cipher.seal(
               key,
               _viewOf(nonce),
               _viewOf(plaintext),
@@ -267,13 +267,18 @@ Future<void> _testCallsStandAlone(CipherSuite suite) async {
             kept,
           ) &&
           _same(
-            await suite.open(key, _viewOf(nonce), _viewOf(kept), _viewOf(data)),
+            await cipher.open(
+              key,
+              _viewOf(nonce),
+              _viewOf(kept),
+              _viewOf(data),
+            ),
             plaintext,
           ),
       'it reads past a view into a larger buffer',
     );
 
-    final fresh = await suite.seal(
+    final fresh = await cipher.seal(
       key,
       _flipped(nonce, 0),
       otherPlaintext,
@@ -283,37 +288,37 @@ Future<void> _testCallsStandAlone(CipherSuite suite) async {
     plaintext.setAll(0, otherPlaintext);
     data[0] ^= 1;
     _expect(
-      _same(await suite.seal(key, nonce, plaintext, data), fresh),
+      _same(await cipher.seal(key, nonce, plaintext, data), fresh),
       'it keeps a list it was given before',
     );
   });
 }
 
 /// A key goes on working after another one of the same bytes is disposed.
-Future<void> _testKeysStandAlone(CipherSuite suite) async {
-  // Bytes no other step imports: a suite that shares its keys gives a disposed
+Future<void> _testKeysStandAlone(SealCipher cipher) async {
+  // Bytes no other step imports: a cipher that shares its keys gives a disposed
   // one again, and two of those agree with each other.
   final keyBytes = _bytes(sealKeyLength, 129);
-  final nonce = _bytes(suite.nonceLength, 65);
+  final nonce = _bytes(cipher.nonceLength, 65);
   final plaintext = _bytes(33, 97);
   final empty = Uint8List(0);
-  await _withKey(suite, keyBytes, (key) async {
+  await _withKey(cipher, keyBytes, (key) async {
     late final Uint8List sealed;
-    await _withKey(suite, keyBytes, (gone) async {
-      sealed = await suite.seal(gone, nonce, plaintext, empty);
+    await _withKey(cipher, keyBytes, (gone) async {
+      sealed = await cipher.seal(gone, nonce, plaintext, empty);
     });
     _expect(
-      _same(await suite.seal(key, nonce, plaintext, empty), sealed),
+      _same(await cipher.seal(key, nonce, plaintext, empty), sealed),
       'its key stops working when another key of the same bytes is disposed',
     );
   });
 }
 
-Future<void> _testKnownAnswers(CipherSuite suite) async {
+Future<void> _testKnownAnswers(SealCipher cipher) async {
   for (final answer in sealKnownAnswers) {
-    if (answer.suiteId != suite.id) continue;
-    await _withKey(suite, _unhex(answer.key), (key) async {
-      final sealed = await suite.seal(
+    if (answer.cipherId != cipher.id) continue;
+    await _withKey(cipher, _unhex(answer.key), (key) async {
+      final sealed = await cipher.seal(
         key,
         _unhex(answer.nonce),
         _unhex(answer.plaintext),
@@ -325,13 +330,13 @@ Future<void> _testKnownAnswers(CipherSuite suite) async {
       );
     });
   }
-  final chunkAnswer = sealChunkAnswers[suite.id];
+  final chunkAnswer = sealChunkAnswers[cipher.id];
   if (chunkAnswer == null) return;
   final chunk = Uint8List.fromList([for (var i = 0; i < 4096; i++) i % 251]);
-  await _withKey(suite, _unhex(chunkAnswer.key), (key) async {
-    final sealed = await suite.seal(
+  await _withKey(cipher, _unhex(chunkAnswer.key), (key) async {
+    final sealed = await cipher.seal(
       key,
-      Uint8List(suite.nonceLength),
+      Uint8List(cipher.nonceLength),
       chunk,
       Uint8List(0),
     );

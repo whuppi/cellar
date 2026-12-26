@@ -1,5 +1,5 @@
 /// The seal format with no storage: the codec, the stream and the self-test of
-/// a suite, against vectors a second program wrote. Platform-blind.
+/// a cipher, against vectors a second program wrote. Platform-blind.
 library;
 
 import 'dart:async';
@@ -18,14 +18,14 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_nonce.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_wrap.dart';
-import 'package:cellar/src/decorators/encrypted/sealed/suite_self_test.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/cipher_self_test.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
-import 'package:cellar/src/testing/cipher_suite/seal_vectors.dart';
+import 'package:cellar/src/testing/seal_cipher/seal_vectors.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:test/test.dart';
 
-import '../harness/faulty_suites.dart';
-import '../harness/test_cipher_suites.dart';
+import '../harness/faulty_ciphers.dart';
+import '../harness/test_seal_ciphers.dart';
 import '../harness/timeouts.dart';
 import '../vectors/seal_1.dart';
 
@@ -35,8 +35,8 @@ final _Json _vectors = jsonDecode(sealVectorsJson) as _Json;
 final _Json _refusals = jsonDecode(sealRefusalsJson) as _Json;
 final _Json _resumes = jsonDecode(sealResumesJson) as _Json;
 
-final Map<int, CipherSuite> _suites = {
-  for (final suite in goodSuites) suite.id: suite,
+final Map<int, SealCipher> _ciphers = {
+  for (final cipher in goodCiphers) cipher.id: cipher,
 };
 
 final Uint8List _dataKey = _unhex(_vectors['dataKey']! as String);
@@ -84,7 +84,7 @@ List<SealRun> _runsOf(Object? rows) => [
 
 /// The header of a new object with the data key of the vectors.
 SealHeader _header({
-  int suite = 1,
+  int cipher = 1,
   int exponent = 12,
   Uint8List? salt,
   Uint8List? dataKey,
@@ -92,28 +92,28 @@ SealHeader _header({
   final salted = salt ?? _unhex('a0a1a2a3a4a5a6a7a8a9aaabacadaeaf');
   final prk = sealPrk(dataKey ?? _dataKey, salted);
   return SealHeader(
-    suiteId: suite,
+    cipherId: cipher,
     chunkExponent: exponent,
     salt: salted,
     commitment: sealCommitment(
       prk,
-      sealHead8(suiteId: suite, chunkExponent: exponent),
+      sealHead8(cipherId: cipher, chunkExponent: exponent),
     ),
   );
 }
 
 /// The imported chunk key of each run of an object.
-Future<List<SuiteKey>> _keysOf(
+Future<List<CipherKey>> _keysOf(
   SealHeader header,
   List<SealRun> runs, {
   Uint8List? dataKey,
 }) async {
   final prk = sealPrk(dataKey ?? _dataKey, header.salt);
-  final suite = _suites[header.suiteId]!;
+  final cipher = _ciphers[header.cipherId]!;
   return [
-    await suite.importKey(sealChunkKeyBytes(prk, header.head8)),
+    await cipher.importKey(sealChunkKeyBytes(prk, header.head8)),
     for (final (i, run) in runs.indexed)
-      await suite.importKey(
+      await cipher.importKey(
         sealChunkKeyBytes(prk, header.head8, run: i + 1, runSalt: run.salt),
       ),
   ];
@@ -122,29 +122,29 @@ Future<List<SuiteKey>> _keysOf(
 Uint8List _joined(List<List<int>> parts) =>
     Uint8List.fromList([for (final part in parts) ...part]);
 
-/// The events of a sealed body of [plaintext] at exponent 12, in suite 2.
+/// The events of a sealed body of [plaintext] at exponent 12, in cipher 2.
 Future<List<Uint8List>> _sealedEvents(Stream<List<int>> plaintext) async =>
     sealStream(
       plaintext,
-      suite: testChaCha20Poly1305,
-      chunkKey: (await _keysOf(_header(suite: 2), const [])).single,
+      cipher: testChaCha20Poly1305,
+      chunkKey: (await _keysOf(_header(cipher: 2), const [])).single,
       chunkExponent: 12,
     ).toList();
 
-/// Opens [body] as run 0 of suite 2: the plaintext released, and the error the
+/// Opens [body] as run 0 of cipher 2: the plaintext released, and the error the
 /// stream ended with.
 Future<(Uint8List, Object?)> _opened(
   Uint8List body, {
   SealFrame? frame,
-  CipherSuite? suite,
+  SealCipher? cipher,
 }) async {
-  final key = (await _keysOf(_header(suite: 2), const [])).single;
+  final key = (await _keysOf(_header(cipher: 2), const [])).single;
   final released = <int>[];
   Object? failure;
   try {
     await for (final part in openBody(
       Stream.value(body),
-      suite: suite ?? testChaCha20Poly1305,
+      cipher: cipher ?? testChaCha20Poly1305,
       keyOf: (_) => key,
       lastKey: key,
       frame: frame ?? sealFrame(storedLength: body.length, chunkExponent: 12)!,
@@ -187,11 +187,11 @@ Future<_Json> _read(_Json row, {required bool whole}) async {
       (entry.runs.isNotEmpty && entry.runs.last.start > frame.chunkCount)) {
     return {'outcome': 'frame'};
   }
-  final suite = _suites[entry.header.suiteId]!;
-  final List<SuiteKey> keys;
+  final cipher = _ciphers[entry.header.cipherId]!;
+  final List<CipherKey> keys;
   try {
     final dataKey = await openDataKey(
-      suite: _suites[entry.grant.suiteId]!,
+      cipher: _ciphers[entry.grant.cipherId]!,
       wrappingKeyBytes: _wrappingKey,
       grant: entry.grant,
       header: entry.header,
@@ -213,7 +213,7 @@ Future<_Json> _read(_Json row, {required bool whole}) async {
     if (whole) {
       await openBody(
         Stream.value(body),
-        suite: suite,
+        cipher: cipher,
         keyOf: (index) => keys[entry!.runOf(index)],
         lastKey: keys.last,
         frame: frame,
@@ -223,7 +223,7 @@ Future<_Json> _read(_Json row, {required bool whole}) async {
       if (chunks > 0) {
         final span = frame.chunkSpan(frame.chunkOf(0));
         await openChunk(
-          suite: suite,
+          cipher: cipher,
           chunkKey: keys[entry.runOf(0)],
           index: 0,
           sealed: Uint8List.sublistView(
@@ -236,7 +236,7 @@ Future<_Json> _read(_Json row, {required bool whole}) async {
       // A range that touches the last chunk proves the end too.
       if (chunks <= 1) {
         await openEndMark(
-          suite: suite,
+          cipher: cipher,
           chunkKey: keys.last,
           chunkCount: chunks,
           sealed: Uint8List.sublistView(
@@ -267,8 +267,8 @@ List<SealRun>? _resumed(List<SealRun> table, int start, Uint8List salt) {
   return next.length > sealMaxRuns ? null : next;
 }
 
-/// Suite 2, where every call that opens throws a [StateError].
-final class _FailingSuite implements CipherSuite {
+/// Cipher 2, where every call that opens throws a [StateError].
+final class _FailingCipher implements SealCipher {
   @override
   int get id => 2;
 
@@ -276,28 +276,28 @@ final class _FailingSuite implements CipherSuite {
   int get nonceLength => 12;
 
   @override
-  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) =>
       testChaCha20Poly1305.importKey(keyBytes);
 
   @override
   FutureOr<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
-  ) => testChaCha20Poly1305.seal(suiteKey, nonce, plaintext, associatedData);
+  ) => testChaCha20Poly1305.seal(cipherKey, nonce, plaintext, associatedData);
 
   @override
   FutureOr<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) => throw StateError('the module is gone');
 }
 
-/// Suite 2, which records the list and a copy of every key it imports.
-final class _RecordingSuite implements CipherSuite {
+/// Cipher 2, which records the list and a copy of every key it imports.
+final class _RecordingCipher implements SealCipher {
   final List<Uint8List> given = [];
   final List<Uint8List> copies = [];
 
@@ -308,7 +308,7 @@ final class _RecordingSuite implements CipherSuite {
   int get nonceLength => 12;
 
   @override
-  Future<SuiteKey> importKey(Uint8List keyBytes) async {
+  Future<CipherKey> importKey(Uint8List keyBytes) async {
     given.add(keyBytes);
     copies.add(Uint8List.fromList(keyBytes));
     return testChaCha20Poly1305.importKey(copies.last);
@@ -316,7 +316,7 @@ final class _RecordingSuite implements CipherSuite {
 
   @override
   Future<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
@@ -325,7 +325,7 @@ final class _RecordingSuite implements CipherSuite {
     await null;
     expect(given.last, copies.last, reason: 'overwritten during the call');
     return testChaCha20Poly1305.seal(
-      suiteKey,
+      cipherKey,
       nonce,
       plaintext,
       associatedData,
@@ -334,14 +334,14 @@ final class _RecordingSuite implements CipherSuite {
 
   @override
   Future<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) async {
     await null;
     expect(given.last, copies.last, reason: 'overwritten during the call');
-    return testChaCha20Poly1305.open(suiteKey, nonce, sealed, associatedData);
+    return testChaCha20Poly1305.open(cipherKey, nonce, sealed, associatedData);
   }
 }
 
@@ -352,26 +352,26 @@ void runSealFormatBattery() {
     _streamTests();
     _entryTests();
     _wrapTests();
-    _suiteTests();
+    _cipherTests();
   });
 }
 
 void _vectorTests() {
   for (final row in _rows(_vectors, 'objects')) {
     test('vector: ${row['name']}', () async {
-      final suite = _suites[row['suite']! as int]!;
+      final cipher = _ciphers[row['suite']! as int]!;
       final exponent = row['chunkExponent']! as int;
       final length = row['plaintextLength']! as int;
       final runs = _runsOf(row['runs']);
       final salt = _unhex(row['headerSalt']! as String);
 
-      final head = sealHead8(suiteId: suite.id, chunkExponent: exponent);
+      final head = sealHead8(cipherId: cipher.id, chunkExponent: exponent);
       final prk = sealPrk(_dataKey, salt);
       final commitment = sealCommitment(prk, head);
       expect(_hex(prk), row['prk']);
       expect(_hex(commitment), row['commitment']);
       final header = SealHeader(
-        suiteId: suite.id,
+        cipherId: cipher.id,
         chunkExponent: exponent,
         salt: salt,
         commitment: commitment,
@@ -385,7 +385,7 @@ void _vectorTests() {
 
       final grantSalt = _unhex(_vectors['grantSalt']! as String);
       final grant = await sealDataKey(
-        suite: suite,
+        cipher: cipher,
         wrappingKeyBytes: _wrappingKey,
         wrappingKeyId: _vectors['wrappingKeyId']! as String,
         dataKey: _dataKey,
@@ -395,7 +395,7 @@ void _vectorTests() {
         random: _FixedRandom(grantSalt),
       );
       expect(
-        _hex(sealGrantKeyBytes(_wrappingKey, grantSalt, suite.id)),
+        _hex(sealGrantKeyBytes(_wrappingKey, grantSalt, cipher.id)),
         row['grantKey'],
       );
       expect(
@@ -422,15 +422,15 @@ void _vectorTests() {
       final events = runs.isEmpty
           ? await sealStream(
               Stream.value(plaintext),
-              suite: suite,
+              cipher: cipher,
               chunkKey: keys.single,
               chunkExponent: exponent,
             ).toList()
           : [
               for (var i = 0; i * header.chunkSize < length; i++)
-                await suite.seal(
+                await cipher.seal(
                   keys[entry.runOf(i)],
-                  sealNonce(suite.nonceLength, i, last: false),
+                  sealNonce(cipher.nonceLength, i, last: false),
                   Uint8List.sublistView(
                     plaintext,
                     i * header.chunkSize,
@@ -438,10 +438,10 @@ void _vectorTests() {
                   ),
                   Uint8List(0),
                 ),
-              await suite.seal(
+              await cipher.seal(
                 keys.last,
                 sealNonce(
-                  suite.nonceLength,
+                  cipher.nonceLength,
                   (length + header.chunkSize - 1) ~/ header.chunkSize,
                   last: true,
                 ),
@@ -453,7 +453,7 @@ void _vectorTests() {
         final index = chunk['index']! as int;
         final sealed = events[index];
         expect(
-          _hex(sealNonce(suite.nonceLength, index, last: false)),
+          _hex(sealNonce(cipher.nonceLength, index, last: false)),
           chunk['nonce'],
         );
         expect(_hex(sealed.sublist(0, 16)), chunk['first16']);
@@ -473,7 +473,7 @@ void _vectorTests() {
       final read = SealEntry.of({'cellar.enc.seal': row['entry']! as String})!;
       expect(
         await openDataKey(
-          suite: suite,
+          cipher: cipher,
           wrappingKeyBytes: _wrappingKey,
           grant: read.grant,
           header: read.header,
@@ -484,7 +484,7 @@ void _vectorTests() {
       );
       final opened = await openBody(
         Stream.value(body),
-        suite: suite,
+        cipher: cipher,
         keyOf: (index) => keys[read.runOf(index)],
         lastKey: keys.last,
         frame: sealFrame(storedLength: body.length, chunkExponent: exponent)!,
@@ -510,7 +510,7 @@ void _vectorTests() {
     final grantSalt = _unhex(_vectors['grantSalt']! as String);
     final header = SealHeader.parse(_unhex(row['header']! as String));
     final grant = await sealDataKey(
-      suite: _suites[row['grantSuite']! as int]!,
+      cipher: _ciphers[row['grantSuite']! as int]!,
       wrappingKeyBytes: _wrappingKey,
       wrappingKeyId: row['wrappingKeyId']! as String,
       dataKey: _dataKey,
@@ -572,14 +572,14 @@ void _vectorTests() {
 
   test('vector: an end mark at a counter above 2^32', () async {
     for (final row in _rows(_vectors, 'endMarks')) {
-      final suite = _suites[row['suite']! as int]!;
+      final cipher = _ciphers[row['suite']! as int]!;
       final counter = row['counter']! as int;
-      final key = await suite.importKey(_unhex(row['chunkKey']! as String));
-      final nonce = sealNonce(suite.nonceLength, counter, last: true);
-      final mark = await suite.seal(key, nonce, Uint8List(0), Uint8List(0));
+      final key = await cipher.importKey(_unhex(row['chunkKey']! as String));
+      final nonce = sealNonce(cipher.nonceLength, counter, last: true);
+      final mark = await cipher.seal(key, nonce, Uint8List(0), Uint8List(0));
       expect(_hex(mark), row['endMark']);
       await openEndMark(
-        suite: suite,
+        cipher: cipher,
         chunkKey: key,
         chunkCount: counter,
         sealed: mark,
@@ -735,11 +735,11 @@ void _streamTests() {
   test('a full chunk is emitted before the source goes on', () async {
     final source = StreamController<List<int>>();
     addTearDown(source.close);
-    final key = (await _keysOf(_header(suite: 2), const [])).single;
+    final key = (await _keysOf(_header(cipher: 2), const [])).single;
     final sealed = StreamIterator(
       sealStream(
         source.stream,
-        suite: testChaCha20Poly1305,
+        cipher: testChaCha20Poly1305,
         chunkKey: key,
         chunkExponent: 12,
       ),
@@ -772,8 +772,8 @@ void _streamTests() {
   test('sealStream is listened to once', () async {
     final stream = sealStream(
       const Stream.empty(),
-      suite: testChaCha20Poly1305,
-      chunkKey: (await _keysOf(_header(suite: 2), const [])).single,
+      cipher: testChaCha20Poly1305,
+      chunkKey: (await _keysOf(_header(cipher: 2), const [])).single,
       chunkExponent: 12,
     );
     await stream.drain<void>();
@@ -784,8 +784,8 @@ void _streamTests() {
       'one', () async {
     final source = StreamController<List<int>>();
     addTearDown(source.close);
-    final key = (await _keysOf(_header(suite: 2), const [])).single;
-    final suite = _LastListSuite();
+    final key = (await _keysOf(_header(cipher: 2), const [])).single;
+    final cipher = _LastListCipher();
     late final StreamSubscription<Uint8List> listener;
     final first = Completer<void>();
     final second = Completer<void>();
@@ -793,7 +793,7 @@ void _streamTests() {
     listener =
         sealStream(
           source.stream,
-          suite: suite,
+          cipher: cipher,
           chunkKey: key,
           chunkExponent: 12,
         ).listen((_) {
@@ -805,13 +805,13 @@ void _streamTests() {
     await first.future;
     await eventLoopTurn();
     expect(events, 1);
-    expect(suite.seals, 1, reason: 'the second chunk is not sealed yet');
+    expect(cipher.seals, 1, reason: 'the second chunk is not sealed yet');
     expect(source.isPaused, isTrue);
     listener.resume();
     await second.future;
     await eventLoopTurn();
     expect(events, 2);
-    expect(suite.seals, 2);
+    expect(cipher.seals, 2);
     await listener.cancel();
     expect(source.hasListener, isFalse);
 
@@ -819,7 +819,7 @@ void _streamTests() {
     addTearDown(silent.close);
     final waiting = sealStream(
       silent.stream,
-      suite: testChaCha20Poly1305,
+      cipher: testChaCha20Poly1305,
       chunkKey: key,
       chunkExponent: 12,
     ).listen(null);
@@ -832,8 +832,8 @@ void _streamTests() {
       'read', () async {
     Future<void> seal(List<List<int>> events) async => sealStream(
       Stream.fromIterable(events),
-      suite: testChaCha20Poly1305,
-      chunkKey: (await _keysOf(_header(suite: 2), const [])).single,
+      cipher: testChaCha20Poly1305,
+      chunkKey: (await _keysOf(_header(cipher: 2), const [])).single,
       chunkExponent: 12,
     ).drain<void>();
     final refused = throwsA(
@@ -868,8 +868,8 @@ void _streamTests() {
     try {
       await for (final event in sealStream(
         source.stream,
-        suite: testChaCha20Poly1305,
-        chunkKey: (await _keysOf(_header(suite: 2), const [])).single,
+        cipher: testChaCha20Poly1305,
+        chunkKey: (await _keysOf(_header(cipher: 2), const [])).single,
         chunkExponent: 12,
       )) {
         events.add(event);
@@ -883,15 +883,15 @@ void _streamTests() {
   });
 
   test('the plaintext the stream held is zeros when it is done', () async {
-    final suite = _LastListSuite();
+    final cipher = _LastListCipher();
     await sealStream(
       Stream.value(_plaintext(100)),
-      suite: suite,
-      chunkKey: (await _keysOf(_header(suite: 2), const [])).single,
+      cipher: cipher,
+      chunkKey: (await _keysOf(_header(cipher: 2), const [])).single,
       chunkExponent: 12,
     ).drain<void>();
-    expect(suite.plaintext, everyElement(0));
-    expect(suite.plaintext, hasLength(100));
+    expect(cipher.plaintext, everyElement(0));
+    expect(cipher.plaintext, hasLength(100));
   });
 
   test('a body that is not the one sealed never ends cleanly', () async {
@@ -979,10 +979,10 @@ void _streamTests() {
     final entry = SealEntry.of({'cellar.enc.seal': base['entry']! as String})!;
     final keys = await _keysOf(entry.header, entry.runs);
     final frame = sealFrame(storedLength: body.length, chunkExponent: 12)!;
-    Future<Uint8List> open(List<SuiteKey> keys) async => _joined(
+    Future<Uint8List> open(List<CipherKey> keys) async => _joined(
       await openBody(
         Stream.value(body),
-        suite: testAes256Gcm,
+        cipher: testAes256Gcm,
         keyOf: (index) => keys[entry.runOf(index)],
         lastKey: keys.last,
         frame: frame,
@@ -997,7 +997,7 @@ void _streamTests() {
 
   test('the end mark is under the key of the last run, also of one with no '
       'chunk', () async {
-    for (final suite in [
+    for (final cipher in [
       testAes256Gcm,
       testChaCha20Poly1305,
       testXChaCha20Poly1305,
@@ -1005,36 +1005,40 @@ void _streamTests() {
       final row = _rows(
         _vectors,
         'objects',
-      ).singleWhere((row) => row['name'] == 'suite ${suite.id}, runs B');
+      ).singleWhere((row) => row['name'] == 'suite ${cipher.id}, runs B');
       final entry = SealEntry.of({'cellar.enc.seal': row['entry']! as String})!;
       final keys = await _keysOf(entry.header, entry.runs);
       final mark = _unhex(row['endMark']! as String);
-      Future<void> open(SuiteKey key) =>
-          openEndMark(suite: suite, chunkKey: key, chunkCount: 2, sealed: mark);
+      Future<void> open(CipherKey key) => openEndMark(
+        cipher: cipher,
+        chunkKey: key,
+        chunkCount: 2,
+        sealed: mark,
+      );
       await open(keys[1]);
       await expectLater(open(keys[0]), throwsA(_isEndFailure));
     }
   });
 
-  test("a suite's own failure reaches the caller as it is", () async {
-    final suite = _FailingSuite();
+  test("a cipher's own failure reaches the caller as it is", () async {
+    final cipher = _FailingCipher();
     final body = _joined(await _sealedEvents(Stream.value(_plaintext(10))));
-    final key = (await _keysOf(_header(suite: 2), const [])).single;
+    final key = (await _keysOf(_header(cipher: 2), const [])).single;
     await expectLater(
-      openChunk(suite: suite, chunkKey: key, index: 0, sealed: body),
+      openChunk(cipher: cipher, chunkKey: key, index: 0, sealed: body),
       throwsStateError,
     );
     await expectLater(
-      openEndMark(suite: suite, chunkKey: key, chunkCount: 0, sealed: body),
+      openEndMark(cipher: cipher, chunkKey: key, chunkCount: 0, sealed: body),
       throwsStateError,
     );
-    final (_, failure) = await _opened(body, suite: suite);
+    final (_, failure) = await _opened(body, cipher: cipher);
     expect(failure, isStateError);
-    final header = _header(suite: 2);
+    final header = _header(cipher: 2);
     final grant = await _sealed(testChaCha20Poly1305, header);
     await expectLater(
       openDataKey(
-        suite: suite,
+        cipher: cipher,
         wrappingKeyBytes: _wrappingKey,
         grant: grant,
         header: header,
@@ -1067,15 +1071,15 @@ final class _LongList extends ListBase<int> {
   void operator []=(int index, int value) => throw UnsupportedError('fixed');
 }
 
-/// Suite 2, which counts its seals and keeps the last list of plaintext that
+/// Cipher 2, which counts its seals and keeps the last list of plaintext that
 /// was not empty.
-final class _LastListSuite extends _RecordingSuite {
+final class _LastListCipher extends _RecordingCipher {
   Uint8List plaintext = Uint8List(0);
   int seals = 0;
 
   @override
   Future<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
@@ -1083,7 +1087,7 @@ final class _LastListSuite extends _RecordingSuite {
     seals++;
     if (plaintext.isNotEmpty) this.plaintext = plaintext;
     return testChaCha20Poly1305.seal(
-      suiteKey,
+      cipherKey,
       nonce,
       plaintext,
       associatedData,
@@ -1093,7 +1097,7 @@ final class _LastListSuite extends _RecordingSuite {
 
 void _entryTests() {
   test('a header names the first thing that is wrong: mark, version, flags, '
-      'suite, exponent', () {
+      'cipher, exponent', () {
     final bytes = _header().bytes;
     bytes
       ..[0] = 0
@@ -1123,22 +1127,22 @@ void _entryTests() {
 
   test('a header refuses values it cannot hold', () {
     SealHeader make({
-      int suite = 1,
+      int cipher = 1,
       int exponent = 12,
       int salt = 16,
       int commitment = 32,
     }) => SealHeader(
-      suiteId: suite,
+      cipherId: cipher,
       chunkExponent: exponent,
       salt: Uint8List(salt),
       commitment: Uint8List(commitment),
     );
-    expect(make(suite: 128, exponent: 24).chunkSize, 16777216);
+    expect(make(cipher: 128, exponent: 24).chunkSize, 16777216);
     for (final wrong in [
-      () => make(suite: 0),
-      () => make(suite: 4),
-      () => make(suite: 127),
-      () => make(suite: 256),
+      () => make(cipher: 0),
+      () => make(cipher: 4),
+      () => make(cipher: 127),
+      () => make(cipher: 256),
       () => make(exponent: 11),
       () => make(exponent: 25),
       () => make(salt: 15),
@@ -1148,7 +1152,7 @@ void _entryTests() {
     }
   });
 
-  test('a grant names the first thing that is wrong: layout and flags, suite, '
+  test('a grant names the first thing that is wrong: layout and flags, cipher, '
       'length and id', () async {
     final good = (await _sealed(testAes256Gcm, _header())).encode();
     void check(void Function(List<int>) change, Matcher problem) {
@@ -1382,11 +1386,11 @@ void _entryTests() {
 
 /// A grant of the vectors' data key for the object with [header].
 Future<SealGrant> _sealed(
-  CipherSuite suite,
+  SealCipher cipher,
   SealHeader header, {
   List<SealRun> runs = const [],
 }) => sealDataKey(
-  suite: suite,
+  cipher: cipher,
   wrappingKeyBytes: _wrappingKey,
   wrappingKeyId: 'k1',
   dataKey: _dataKey,
@@ -1410,7 +1414,7 @@ void _wrapTests() {
       ObjectPlace place = _place,
       List<SealRun> runs = const [],
     }) => openDataKey(
-      suite: testAes256Gcm,
+      cipher: testAes256Gcm,
       wrappingKeyBytes: key ?? _wrappingKey,
       grant: of ?? grant,
       header: forHeader ?? header,
@@ -1427,7 +1431,7 @@ void _wrapTests() {
       int? sealed,
       bool? hasRuns,
     }) => SealGrant(
-      suiteId: from.suiteId,
+      cipherId: from.cipherId,
       wrappingKeyId: id ?? from.wrappingKeyId,
       salt: salt == null ? from.salt : _flipped(from.salt, salt),
       sealedDataKey: sealed == null
@@ -1493,7 +1497,7 @@ void _wrapTests() {
       final grant = await _sealed(testAes256Gcm, header);
       await expectLater(
         openDataKey(
-          suite: testAes256Gcm,
+          cipher: testAes256Gcm,
           wrappingKeyBytes: _wrappingKey,
           grant: grant,
           header: header,
@@ -1513,7 +1517,7 @@ void _wrapTests() {
     for (final grant in [one, two]) {
       expect(
         await openDataKey(
-          suite: testAes256Gcm,
+          cipher: testAes256Gcm,
           wrappingKeyBytes: _wrappingKey,
           grant: grant,
           header: header,
@@ -1524,23 +1528,23 @@ void _wrapTests() {
     }
   });
 
-  test('a grant key differs by suite', () {
+  test('a grant key differs by cipher', () {
     final salt = _unhex(_vectors['grantSalt']! as String);
     final keys = {
-      for (final suite in [1, 2])
-        _hex(sealGrantKeyBytes(_wrappingKey, salt, suite)),
+      for (final cipher in [1, 2])
+        _hex(sealGrantKeyBytes(_wrappingKey, salt, cipher)),
     };
     expect(keys, hasLength(2));
   });
 
   test('a grant key is overwritten once its call has completed, and the '
       "caller's keys are not", () async {
-    final suite = _RecordingSuite();
-    final header = _header(suite: 2);
+    final cipher = _RecordingCipher();
+    final header = _header(cipher: 2);
     final wrappingKey = Uint8List.fromList(_wrappingKey);
     final dataKey = Uint8List.fromList(_dataKey);
     final grant = await sealDataKey(
-      suite: suite,
+      cipher: cipher,
       wrappingKeyBytes: wrappingKey,
       wrappingKeyId: 'k1',
       dataKey: dataKey,
@@ -1548,10 +1552,10 @@ void _wrapTests() {
       place: _place,
       random: Random.secure(),
     );
-    expect(suite.given.single, everyElement(0));
+    expect(cipher.given.single, everyElement(0));
     expect(
       await openDataKey(
-        suite: suite,
+        cipher: cipher,
         wrappingKeyBytes: wrappingKey,
         grant: grant,
         header: header,
@@ -1559,9 +1563,9 @@ void _wrapTests() {
       ),
       _dataKey,
     );
-    expect(suite.given, hasLength(2));
-    expect(suite.given.last, everyElement(0));
-    expect(_hex(suite.copies.last), _hex(suite.copies.first));
+    expect(cipher.given, hasLength(2));
+    expect(cipher.given.last, everyElement(0));
+    expect(_hex(cipher.copies.last), _hex(cipher.copies.first));
     expect(wrappingKey, _wrappingKey);
     expect(dataKey, _dataKey);
   });
@@ -1571,7 +1575,7 @@ void _wrapTests() {
     for (final (wrapping, data) in [(31, 32), (32, 33)]) {
       await expectLater(
         sealDataKey(
-          suite: testAes256Gcm,
+          cipher: testAes256Gcm,
           wrappingKeyBytes: Uint8List(wrapping),
           wrappingKeyId: 'k1',
           dataKey: Uint8List(data),
@@ -1585,7 +1589,7 @@ void _wrapTests() {
   });
 }
 
-void _suiteTests() {
+void _cipherTests() {
   test('HKDF gives the answer of RFC 5869, test case 1', () {
     expect(
       _hex(
@@ -1601,7 +1605,7 @@ void _suiteTests() {
 
   test('a run and its salt are given together', () {
     final prk = Uint8List(32);
-    final head = sealHead8(suiteId: 1, chunkExponent: 12);
+    final head = sealHead8(cipherId: 1, chunkExponent: 12);
     expect(() => sealChunkKeyBytes(prk, head, run: 1), throwsArgumentError);
     expect(
       () => sealChunkKeyBytes(prk, head, runSalt: Uint8List(16)),
@@ -1619,16 +1623,16 @@ void _suiteTests() {
     expect(() => sealDigestsEqual(Uint8List(33), value), throwsArgumentError);
   });
 
-  for (final suite in goodSuites) {
-    test('the self-test passes for suite ${suite.id}', () async {
-      await selfTestSuite(suite);
+  for (final cipher in goodCiphers) {
+    test('the self-test passes for cipher ${cipher.id}', () async {
+      await selfTestCipher(cipher);
     }, timeout: t(30));
   }
 
   test('the self-test says that an answer shares memory with its '
       'input', () async {
     await expectLater(
-      selfTestSuite(brokenSuites['opens in place']!),
+      selfTestCipher(brokenCiphers['opens in place']!),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,
@@ -1642,28 +1646,28 @@ void _suiteTests() {
   // No object is at risk from these three: cellar gives a cipher no key and no
   // nonce of another length, and disposes each key once.
   const letThrough = {
-    SuiteFault.takesAnyKey,
-    SuiteFault.takesAnyNonce,
-    SuiteFault.disposesOnce,
+    CipherFault.takesAnyKey,
+    CipherFault.takesAnyNonce,
+    CipherFault.disposesOnce,
   };
-  for (final fault in SuiteFault.values) {
+  for (final fault in CipherFault.values) {
     final passes = letThrough.contains(fault);
     test('the self-test ${passes ? 'lets through' : 'refuses'} the fault '
         '${fault.name}', () async {
-      final tested = selfTestSuite(FaultySuite(fault));
+      final tested = selfTestCipher(FaultyCipher(fault));
       await (passes ? tested : expectLater(tested, throwsStateError));
     }, timeout: t(30));
   }
 
-  for (final MapEntry(key: name, value: suite) in brokenSuites.entries) {
-    test('the self-test refuses a suite that $name', () async {
+  for (final MapEntry(key: name, value: cipher) in brokenCiphers.entries) {
+    test('the self-test refuses a cipher that $name', () async {
       await expectLater(
-        selfTestSuite(suite),
+        selfTestCipher(cipher),
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
             'message',
-            contains('suite ${suite.id} '),
+            contains('cipher ${cipher.id} '),
           ),
         ),
       );

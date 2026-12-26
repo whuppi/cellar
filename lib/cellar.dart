@@ -51,7 +51,7 @@
 ///   },
 ///   defaultBucket: 'main',
 ///   keyPrefix: 'user/ada',
-///   encryption: CellarEncryption.withKey(mySuite, wrappingKeyBytes),
+///   encryption: CellarEncryption.withKey(myCipher, wrappingKeyBytes),
 /// );
 /// await cellar.open();
 ///
@@ -107,8 +107,8 @@ export 'src/decorators/encrypted/object_encryptor.dart'
     show EncryptionHeader, ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
-export 'src/encryption/cipher_suite.dart'
-    show CipherSuite, SealAuthenticationError, SuiteKey;
+export 'src/encryption/seal_cipher.dart'
+    show SealCipher, SealAuthenticationError, CipherKey;
 export 'src/encryption/encryption_mode.dart' show EncryptionMode;
 export 'src/encryption/wrapping_keys.dart'
     show ObjectPlace, WrappingKey, WrappingKeys;

@@ -1,4 +1,4 @@
-/// Suites that each break one more promise of `CipherSuite`, which the kit's
+/// Ciphers that each break one more promise of `SealCipher`, which the kit's
 /// checks and the encryption layer's self-test are held against.
 library;
 
@@ -6,10 +6,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 
-import 'test_cipher_suites.dart';
+import 'test_seal_ciphers.dart';
 
-/// The promise that a [FaultySuite] does not keep.
-enum SuiteFault {
+/// The promise that a [FaultyCipher] does not keep.
+enum CipherFault {
   hasAnUnassignedId,
   namesAnotherNonceLength,
   isAnotherCipher,
@@ -34,10 +34,10 @@ enum SuiteFault {
 }
 
 /// AES-256-GCM, except for [fault].
-final class FaultySuite implements CipherSuite {
-  FaultySuite(this.fault);
+final class FaultyCipher implements SealCipher {
+  FaultyCipher(this.fault);
 
-  final SuiteFault fault;
+  final CipherFault fault;
 
   Uint8List _buffer = Uint8List(0);
   _BrokenKey? _lastKey;
@@ -46,34 +46,34 @@ final class FaultySuite implements CipherSuite {
 
   @override
   int get id => switch (fault) {
-    SuiteFault.hasAnUnassignedId => 4,
-    SuiteFault.isAnotherCipher => 2,
+    CipherFault.hasAnUnassignedId => 4,
+    CipherFault.isAnotherCipher => 2,
     _ => 1,
   };
 
   @override
-  int get nonceLength => fault == SuiteFault.namesAnotherNonceLength ? 13 : 12;
+  int get nonceLength => fault == CipherFault.namesAnotherNonceLength ? 13 : 12;
 
   @override
-  Future<SuiteKey> importKey(Uint8List keyBytes) async {
-    if (fault == SuiteFault.takesAnyKey) {
+  Future<CipherKey> importKey(Uint8List keyBytes) async {
+    if (fault == CipherFault.takesAnyKey) {
       return _BrokenKey(Uint8List(32)..setAll(0, keyBytes.take(32)));
     }
     // The cipher itself refuses another length.
     await testAes256Gcm.importKey(keyBytes);
     final fresh = _BrokenKey(
       Uint8List.fromList(keyBytes),
-      once: fault == SuiteFault.disposesOnce,
+      once: fault == CipherFault.disposesOnce,
     );
-    return fault == SuiteFault.sharesItsKeys
+    return fault == CipherFault.sharesItsKeys
         ? _keys.putIfAbsent('$keyBytes', () => fresh)
         : fresh;
   }
 
   /// The key a call works with.
-  _BrokenKey _keyOf(SuiteKey suiteKey) {
-    final key = suiteKey as _BrokenKey;
-    if (fault != SuiteFault.keepsTheKeyBetweenCalls) return key;
+  _BrokenKey _keyOf(CipherKey cipherKey) {
+    final key = cipherKey as _BrokenKey;
+    if (fault != CipherFault.keepsTheKeyBetweenCalls) return key;
     // The key of the call before: right while one key is in use.
     final last = _lastKey ?? key;
     _lastKey = key;
@@ -81,14 +81,14 @@ final class FaultySuite implements CipherSuite {
   }
 
   Uint8List _nonceOf(Uint8List nonce) => switch (fault) {
-    SuiteFault.namesAnotherNonceLength ||
-    SuiteFault.takesAnyNonce => Uint8List(12)..setAll(0, nonce.take(12)),
+    CipherFault.namesAnotherNonceLength ||
+    CipherFault.takesAnyNonce => Uint8List(12)..setAll(0, nonce.take(12)),
     _ => nonce,
   };
 
   Uint8List _dataOf(Uint8List associatedData) => switch (fault) {
-    SuiteFault.readsTheWholeBuffer => associatedData.buffer.asUint8List(),
-    SuiteFault.keepsTheAssociatedData => _seenData.putIfAbsent(
+    CipherFault.readsTheWholeBuffer => associatedData.buffer.asUint8List(),
+    CipherFault.keepsTheAssociatedData => _seenData.putIfAbsent(
       associatedData,
       () => Uint8List.fromList(associatedData),
     ),
@@ -121,29 +121,29 @@ final class FaultySuite implements CipherSuite {
 
   @override
   Future<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) async {
     final sealed = await _sealed(
-      _keyOf(suiteKey),
+      _keyOf(cipherKey),
       _nonceOf(nonce),
       plaintext,
       _dataOf(associatedData),
     );
     final end = plaintext.length;
     switch (fault) {
-      case SuiteFault.hidesNothing:
+      case CipherFault.hidesNothing:
         return Uint8List.fromList([...plaintext, ...sealed.skip(end)]);
-      case SuiteFault.clearsItsPlaintext:
+      case CipherFault.clearsItsPlaintext:
         plaintext.fillRange(0, end, 0);
         return sealed;
-      case SuiteFault.sealsIntoOneBuffer:
+      case CipherFault.sealsIntoOneBuffer:
         if (_buffer.length < sealed.length) _buffer = Uint8List(sealed.length);
         _buffer.setAll(0, sealed);
         return Uint8List.sublistView(_buffer, 0, sealed.length);
-      case SuiteFault.differsInLongTexts:
+      case CipherFault.differsInLongTexts:
         return _swapped(sealed);
       default:
         return sealed;
@@ -152,17 +152,17 @@ final class FaultySuite implements CipherSuite {
 
   @override
   Future<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) async {
-    final key = _keyOf(suiteKey);
+    final key = _keyOf(cipherKey);
     final usedNonce = _nonceOf(nonce);
     final data = _dataOf(associatedData);
     final end = sealed.length - 16;
     switch (fault) {
-      case SuiteFault.hidesNothing:
+      case CipherFault.hidesNothing:
         if (end < 0) throw const SealAuthenticationError();
         final plain = sealed.sublist(0, end);
         final right = await _sealed(key, usedNonce, plain, data);
@@ -170,7 +170,7 @@ final class FaultySuite implements CipherSuite {
           if (right[i] != sealed[i]) throw const SealAuthenticationError();
         }
         return plain;
-      case SuiteFault.checksNothing:
+      case CipherFault.checksNothing:
         if (end < 0) throw const SealAuthenticationError();
         // The cipher is a stream of bytes to XOR, so sealing twice opens.
         final again = await _sealed(
@@ -180,19 +180,19 @@ final class FaultySuite implements CipherSuite {
           data,
         );
         return again.sublist(0, end);
-      case SuiteFault.throwsAnotherError:
+      case CipherFault.throwsAnotherError:
         try {
           return await _opened(key, usedNonce, sealed, data);
         } on SealAuthenticationError {
           throw const FormatException('the tag does not verify');
         }
-      case SuiteFault.failsOnShortInputs:
+      case CipherFault.failsOnShortInputs:
         if (end < 0) throw RangeError('no tag');
         return _opened(key, usedNonce, sealed, data);
-      case SuiteFault.opensInPlace:
+      case CipherFault.opensInPlace:
         sealed.setAll(0, await _opened(key, usedNonce, sealed, data));
         return Uint8List.sublistView(sealed, 0, end);
-      case SuiteFault.differsInLongTexts:
+      case CipherFault.differsInLongTexts:
         return _opened(key, usedNonce, _swapped(sealed), data);
       default:
         return _opened(key, usedNonce, sealed, data);
@@ -201,7 +201,7 @@ final class FaultySuite implements CipherSuite {
 }
 
 /// A key that `dispose` clears; with [once], a second `dispose` throws.
-final class _BrokenKey implements SuiteKey {
+final class _BrokenKey implements CipherKey {
   _BrokenKey(this.bytes, {this.once = false});
 
   final Uint8List bytes;

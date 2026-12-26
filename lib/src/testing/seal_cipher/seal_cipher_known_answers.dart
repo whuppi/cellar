@@ -1,15 +1,15 @@
 import 'dart:typed_data';
 
-/// Published answers of the suites cellar numbers.
+/// Published answers of the ciphers cellar numbers.
 ///
-/// Suite 1: the file gcmEncryptExtIV256.rsp of NIST's GCM test vectors
+/// Cipher 1: the file gcmEncryptExtIV256.rsp of NIST's GCM test vectors
 /// (gcmtestvectors.zip of the Cryptographic Algorithm Validation Program,
 /// https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/cavp-testing-block-cipher-modes),
-/// the first case of four of its sections. Suite 2: RFC 8439, section 2.8.2.
-/// Suite 3: draft-irtf-cfrg-xchacha-03, appendix A.3.1.
-const List<KnownAnswer> cipherSuiteKnownAnswers = [
+/// the first case of four of its sections. Cipher 2: RFC 8439, section 2.8.2.
+/// Cipher 3: draft-irtf-cfrg-xchacha-03, appendix A.3.1.
+const List<KnownAnswer> sealCipherKnownAnswers = [
   KnownAnswer(
-    suiteId: 1,
+    cipherId: 1,
     source: 'NIST gcmEncryptExtIV256, PTlen 0, AADlen 0, count 0',
     key:
         'b52c505a37d78eda5dd34f20c22540ea1b58963cf8e5bf8ffa85f9f24925'
@@ -20,7 +20,7 @@ const List<KnownAnswer> cipherSuiteKnownAnswers = [
     sealed: 'bdc1ac884d332457a1d2664f168c76f0',
   ),
   KnownAnswer(
-    suiteId: 1,
+    cipherId: 1,
     source: 'NIST gcmEncryptExtIV256, PTlen 0, AADlen 128, count 0',
     key:
         '78dc4e0aaf52d935c3c01eea57428f00ca1fd475f5da86a49c8dd73d68c8'
@@ -31,7 +31,7 @@ const List<KnownAnswer> cipherSuiteKnownAnswers = [
     sealed: '3e5d486aa2e30b22e040b85723a06e76',
   ),
   KnownAnswer(
-    suiteId: 1,
+    cipherId: 1,
     source: 'NIST gcmEncryptExtIV256, PTlen 128, AADlen 0, count 0',
     key:
         '31bdadd96698c204aa9ce1448ea94ae1fb4a9a0b3c9d773b51bb1822666b'
@@ -44,7 +44,7 @@ const List<KnownAnswer> cipherSuiteKnownAnswers = [
         '9489',
   ),
   KnownAnswer(
-    suiteId: 1,
+    cipherId: 1,
     source: 'NIST gcmEncryptExtIV256, PTlen 408, AADlen 160, count 0',
     key:
         '24501ad384e473963d476edcfe08205237acfd49b5b8f33857f8114e863f'
@@ -60,7 +60,7 @@ const List<KnownAnswer> cipherSuiteKnownAnswers = [
         'd1550286a7a3f0',
   ),
   KnownAnswer(
-    suiteId: 2,
+    cipherId: 2,
     source: 'RFC 8439, section 2.8.2',
     key:
         '808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d'
@@ -80,7 +80,7 @@ const List<KnownAnswer> cipherSuiteKnownAnswers = [
         'e26a7e902ecbd0600691',
   ),
   KnownAnswer(
-    suiteId: 3,
+    cipherId: 3,
     source: 'draft-irtf-cfrg-xchacha-03, appendix A.3.1',
     key:
         '808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d'
@@ -103,9 +103,9 @@ const List<KnownAnswer> cipherSuiteKnownAnswers = [
 
 /// One published answer; every value is in hex.
 final class KnownAnswer {
-  /// An answer of suite [suiteId] that [source] prints.
+  /// An answer of cipher [cipherId] that [source] prints.
   const KnownAnswer({
-    required this.suiteId,
+    required this.cipherId,
     required this.source,
     required this.key,
     required this.nonce,
@@ -114,8 +114,8 @@ final class KnownAnswer {
     required this.sealed,
   });
 
-  /// The number of the suite.
-  final int suiteId;
+  /// The number of the cipher.
+  final int cipherId;
 
   /// The document, and the place in it.
   final String source;

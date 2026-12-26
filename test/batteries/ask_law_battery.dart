@@ -17,7 +17,7 @@ import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
-import '../harness/test_cipher_suites.dart';
+import '../harness/test_seal_ciphers.dart';
 import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import 'ask_law.dart';
@@ -1133,10 +1133,10 @@ final Uint8List _testKeyBytes = Uint8List.fromList([
 
 void _registerEncryptionAsks() {
   _ask(
-    'ask: CellarEncryption.suite',
+    'ask: CellarEncryption.cipher',
     <Object?>[testAes256Gcm, testChaCha20Poly1305],
     (value) async => _readsWith(
-      await _sealedBy(testEncryption(suite: value! as CipherSuite)),
+      await _sealedBy(testEncryption(cipher: value! as SealCipher)),
       testEncryption(),
     ),
   );
@@ -1144,15 +1144,15 @@ void _registerEncryptionAsks() {
   _ask(
     'ask: CellarEncryption.alsoReads',
     <Object?>[
-      <CipherSuite>[],
+      <SealCipher>[],
       [testChaCha20Poly1305],
     ],
     (value) async => _readsWith(
-      await _sealedBy(testEncryption(suite: testChaCha20Poly1305)),
+      await _sealedBy(testEncryption(cipher: testChaCha20Poly1305)),
       CellarEncryption(
-        suite: testAes256Gcm,
+        cipher: testAes256Gcm,
         wrappingKeys: WrappingKeys.single(testWrappingKey),
-        alsoReads: value! as List<CipherSuite>,
+        alsoReads: value! as List<SealCipher>,
       ),
     ),
   );
@@ -1187,11 +1187,11 @@ void _registerEncryptionAsks() {
   );
 
   _ask(
-    'ask: CellarEncryption.withKey.suite',
+    'ask: CellarEncryption.withKey.cipher',
     <Object?>[testAes256Gcm, testChaCha20Poly1305],
     (value) async => _readsWith(
       await _sealedBy(
-        CellarEncryption.withKey(value! as CipherSuite, _testKeyBytes),
+        CellarEncryption.withKey(value! as SealCipher, _testKeyBytes),
       ),
       CellarEncryption.withKey(testAes256Gcm, _testKeyBytes),
     ),

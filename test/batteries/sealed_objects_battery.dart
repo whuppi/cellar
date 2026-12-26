@@ -15,7 +15,7 @@ import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:test/test.dart';
 
-import '../harness/test_cipher_suites.dart';
+import '../harness/test_seal_ciphers.dart';
 import '../harness/timeouts.dart';
 import '../vectors/seal_1.dart';
 
@@ -89,8 +89,8 @@ final class _Watched extends ForwardingBackend {
   }
 }
 
-/// Suite 1, counting its imports and its opens.
-final class _Counting implements CipherSuite {
+/// Cipher 1, counting its imports and its opens.
+final class _Counting implements SealCipher {
   int imports = 0;
   int opens = 0;
 
@@ -101,28 +101,28 @@ final class _Counting implements CipherSuite {
   int get nonceLength => 12;
 
   @override
-  FutureOr<SuiteKey> importKey(Uint8List keyBytes) {
+  FutureOr<CipherKey> importKey(Uint8List keyBytes) {
     imports++;
     return testAes256Gcm.importKey(keyBytes);
   }
 
   @override
   FutureOr<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
-  ) => testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData);
+  ) => testAes256Gcm.seal(cipherKey, nonce, plaintext, associatedData);
 
   @override
   FutureOr<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   ) {
     opens++;
-    return testAes256Gcm.open(suiteKey, nonce, sealed, associatedData);
+    return testAes256Gcm.open(cipherKey, nonce, sealed, associatedData);
   }
 }
 
@@ -133,8 +133,8 @@ Matcher _unsupported(UnsupportedEncryptionReason reason, {int? found}) =>
 
 final Matcher _corrupted = isA<CorruptedObjectError>();
 
-Matcher _notGiven(int suite) =>
-    _unsupported(UnsupportedEncryptionReason.suiteNotGiven, found: suite);
+Matcher _notGiven(int cipher) =>
+    _unsupported(UnsupportedEncryptionReason.cipherNotGiven, found: cipher);
 
 /// The error of a row's outcome, as the layer names it.
 Matcher _errorOf(_Json outcome) {
@@ -149,7 +149,7 @@ Matcher _errorOf(_Json outcome) {
       outcome['index'],
     ),
     'unknownSuite' => _unsupported(
-      UnsupportedEncryptionReason.suiteNotGiven,
+      UnsupportedEncryptionReason.cipherNotGiven,
       found: found,
     ),
     'laterVersion' ||
@@ -172,14 +172,14 @@ void runSealedObjectsBattery(
     late SealedStore made;
     late _Watched inner;
     late _Keys keys;
-    late _Counting suite;
+    late _Counting cipher;
     late SealedObjects sealed;
 
-    SealedObjects over({String bucket = 'photos', CipherSuite? writes}) =>
+    SealedObjects over({String bucket = 'photos', SealCipher? writes}) =>
         SealedObjects(
           inner: inner,
           bucket: bucket,
-          suite: writes ?? suite,
+          cipher: writes ?? cipher,
           wrappingKeys: keys,
           chunkExponent: 12,
         );
@@ -188,7 +188,7 @@ void runSealedObjectsBattery(
       made = await create();
       inner = _Watched(made.store);
       keys = _Keys();
-      suite = _Counting();
+      cipher = _Counting();
       sealed = over();
     });
     tearDown(() async {
@@ -376,9 +376,9 @@ void runSealedObjectsBattery(
       expect(inner.calls, everyElement('head'));
       expect(sealed.describe((await made.store.head('a'))!).size, 5000);
       keys.byId = {'k1': keys.now!};
-      suite.imports = 0;
+      cipher.imports = 0;
       expect(await sealed.readRange('a', start: 4999, length: 9), [230]);
-      expect(suite.imports, 2, reason: 'the kept seal went with the key');
+      expect(cipher.imports, 2, reason: 'the kept seal went with the key');
     });
 
     test('another key under the same id is rejected', () async {
@@ -395,22 +395,22 @@ void runSealedObjectsBattery(
       await write('a', 3 * 4096 + 100);
       final kept = (await made.store.head('a'))!.etag != null;
       inner.calls.clear();
-      suite.opens = 0;
+      cipher.opens = 0;
       expect(await sealed.readRange('a', start: 0, length: 2), [0, 1]);
       expect(inner.calls, ['head', 'range 0+4112']);
-      expect(suite.opens, 2, reason: 'the grant and the chunk');
+      expect(cipher.opens, 2, reason: 'the grant and the chunk');
 
       inner.calls.clear();
-      suite.opens = 0;
+      cipher.opens = 0;
       await sealed.readRange('a', start: 5000, length: 10);
       expect(inner.calls, ['head', 'range 4112+4112']);
-      expect(suite.opens, kept ? 1 : 2);
+      expect(cipher.opens, kept ? 1 : 2);
 
       inner.calls.clear();
-      suite.opens = 0;
+      cipher.opens = 0;
       await sealed.readRange('a', start: 3 * 4096, length: 1);
       expect(inner.calls, ['head', 'range 12336+132']);
-      expect(suite.opens, kept ? 2 : 3, reason: 'the last chunk and the end');
+      expect(cipher.opens, kept ? 2 : 3, reason: 'the last chunk and the end');
 
       if (!kept) return;
       inner.calls.clear();
@@ -421,7 +421,7 @@ void runSealedObjectsBattery(
     test('ranges at once open one grant', () async {
       await write('a', 8 * 4096);
       final kept = (await made.store.head('a'))!.etag != null;
-      suite.imports = 0;
+      cipher.imports = 0;
       final parts = await Future.wait([
         for (var i = 31; i >= 0; i--)
           sealed.readRange('a', start: i * 1024, length: 3),
@@ -431,7 +431,7 @@ void runSealedObjectsBattery(
         final start = (31 - i) * 1024;
         expect(part, plaintext.sublist(start, start + 3));
       }
-      if (kept) expect(suite.imports, 2, reason: 'a grant key, a chunk key');
+      if (kept) expect(cipher.imports, 2, reason: 'a grant key, a chunk key');
     }, timeout: t(30));
 
     test('one grant key and one chunk key are imported for each object, '
@@ -439,11 +439,11 @@ void runSealedObjectsBattery(
       for (var i = 0; i < 10; i++) {
         await write('small/$i', 20);
       }
-      expect(suite.imports, 20);
+      expect(cipher.imports, 20);
       for (var i = 0; i < 10; i++) {
         await sealed.read('small/$i');
       }
-      expect(suite.imports, 40);
+      expect(cipher.imports, 40);
     });
 
     test('an object replaced under a read is read whole, as one '
@@ -482,7 +482,7 @@ void runSealedObjectsBattery(
       final objects = SealedObjects(
         inner: torn,
         bucket: 'photos',
-        suite: suite,
+        cipher: cipher,
         wrappingKeys: keys,
         chunkExponent: 12,
       );
@@ -529,7 +529,7 @@ void runSealedObjectsBattery(
         final objects = SealedObjects(
           inner: other,
           bucket: 'photos',
-          suite: suite,
+          cipher: cipher,
           wrappingKeys: keys,
           chunkExponent: 12,
         );
@@ -582,7 +582,7 @@ void runSealedObjectsBattery(
         final objects = SealedObjects(
           inner: watched,
           bucket: 'photos',
-          suite: suite,
+          cipher: cipher,
           wrappingKeys: keys,
           chunkExponent: 12,
         );
@@ -712,21 +712,21 @@ void runSealedObjectsBattery(
       expect(entry, hasLength(metaSealLongestValue));
     });
 
-    test('a suite that was not given is refused before a length no body has, '
-        "and the body's suite before the grant's", () async {
+    test('a cipher that was not given is refused before a length no body has, '
+        "and the body's cipher before the grant's", () async {
       await write('a', 1);
       final fields = (await made.store.head('a'))!.metadata[metaSeal]!
           .split('.');
-      // The body's suite is byte 5 of the header, the grant's byte 2 of it.
+      // The body's cipher is byte 5 of the header, the grant's byte 2 of it.
       String naming({required int body, required int grant}) {
-        String changed(String field, int at, int suite) => base64Url
-            .encode(base64Url.decode(base64Url.normalize(field))..[at] = suite)
+        String changed(String field, int at, int cipher) => base64Url
+            .encode(base64Url.decode(base64Url.normalize(field))..[at] = cipher)
             .replaceAll('=', '');
         return '1.${changed(fields[1], 5, body)}'
             '.${changed(fields[2], 2, grant)}';
       }
 
-      final own = suite.id;
+      final own = cipher.id;
       for (final (body, grant, length, refusal) in [
         // Five bytes are the length of no body: the frame refuses it alone.
         (own, own, 5, _corrupted),
@@ -742,29 +742,29 @@ void runSealedObjectsBattery(
             metadata: {metaSeal: naming(body: body, grant: grant)},
           ),
         );
-        final reason = 'suites $body and $grant over $length bytes';
+        final reason = 'ciphers $body and $grant over $length bytes';
         await expectLater(sealed.read('a'), throwsA(refusal), reason: reason);
         final info = (await made.store.head('a'))!;
         expect(() => sealed.describe(info), throwsA(refusal), reason: reason);
       }
     });
 
-    test('a suite that was not given names its number', () async {
-      await over(writes: testOwnSuite)
+    test('a cipher that was not given names its number', () async {
+      await over(writes: testOwnCipher)
           .write('a', Stream.value([1]), const WriteOptions());
       await expectLater(
         sealed.read('a'),
         throwsA(
-          _unsupported(UnsupportedEncryptionReason.suiteNotGiven, found: 200),
+          _unsupported(UnsupportedEncryptionReason.cipherNotGiven, found: 200),
         ),
       );
       final both = SealedObjects(
         inner: inner,
         bucket: 'photos',
-        suite: suite,
+        cipher: cipher,
         wrappingKeys: keys,
         chunkExponent: 12,
-        alsoReads: [testOwnSuite],
+        alsoReads: [testOwnCipher],
       );
       expect(await both.read('a'), [1]);
     });
@@ -798,7 +798,7 @@ void runSealedObjectsBattery(
   });
 }
 
-final class _TellingKey implements SuiteKey {
+final class _TellingKey implements CipherKey {
   _TellingKey(this._tell);
 
   final void Function() _tell;
@@ -814,7 +814,7 @@ OpenSeal _sealOf(void Function() onDispose) {
     entry: SealEntry.of({metaSeal: base['entry']! as String})!,
     frame: sealFrame(storedLength: 16, chunkExponent: 12)!,
     etag: 'etag',
-    suite: testAes256Gcm,
+    cipher: testAes256Gcm,
     chunkKeys: [_TellingKey(onDispose)],
     stored: (_, _) => throw UnimplementedError(),
   );

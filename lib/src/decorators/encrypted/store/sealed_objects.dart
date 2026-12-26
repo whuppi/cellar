@@ -16,7 +16,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_wrap.dart';
 import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
-import 'package:cellar/src/encryption/cipher_suite.dart';
+import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/encryption/wrapping_keys.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
@@ -36,26 +36,26 @@ final class NoLongerSealed implements Exception {
 /// sections on writing, reading and refusals.
 final class SealedObjects {
   /// The sealed objects of a store, as the bucket of the given name. New ones
-  /// are sealed in `suite`, in chunks of 2^`chunkExponent` bytes; those of
+  /// are sealed in `cipher`, in chunks of 2^`chunkExponent` bytes; those of
   /// [alsoReads] are opened too.
   SealedObjects({
     required this._inner,
     required this._bucket,
-    required this._suite,
+    required this._cipher,
     required this._wrappingKeys,
     required this._chunkExponent,
-    List<CipherSuite> alsoReads = const [],
-  }) : _suites = {
-         for (final suite in alsoReads) suite.id: suite,
-         _suite.id: _suite,
+    List<SealCipher> alsoReads = const [],
+  }) : _ciphers = {
+         for (final cipher in alsoReads) cipher.id: cipher,
+         _cipher.id: _cipher,
        };
 
   final StorageBackend _inner;
   final String _bucket;
-  final CipherSuite _suite;
+  final SealCipher _cipher;
   final WrappingKeys _wrappingKeys;
   final int _chunkExponent;
-  final Map<int, CipherSuite> _suites;
+  final Map<int, SealCipher> _ciphers;
   final SealSessions _sessions = SealSessions();
 
   /// How often a read starts over when the object changes under it: the first
@@ -105,18 +105,21 @@ final class SealedObjects {
     final random = Random.secure();
     final dataKey = _randomBytes(random, sealKeyLength);
     final salt = _randomBytes(random, sealSaltLength);
-    final head8 = sealHead8(suiteId: _suite.id, chunkExponent: _chunkExponent);
+    final head8 = sealHead8(
+      cipherId: _cipher.id,
+      chunkExponent: _chunkExponent,
+    );
     final prk = sealPrk(dataKey, salt);
     final chunkKeyBytes = sealChunkKeyBytes(prk, head8);
     try {
       final header = SealHeader(
-        suiteId: _suite.id,
+        cipherId: _cipher.id,
         chunkExponent: _chunkExponent,
         salt: salt,
         commitment: sealCommitment(prk, head8),
       );
       final grant = await sealDataKey(
-        suite: _suite,
+        cipher: _cipher,
         wrappingKeyBytes: wrappingKey.keyBytes,
         wrappingKeyId: wrappingKey.id,
         dataKey: dataKey,
@@ -124,13 +127,13 @@ final class SealedObjects {
         place: _place(key),
         random: random,
       );
-      final chunkKey = await _suite.importKey(chunkKeyBytes);
+      final chunkKey = await _cipher.importKey(chunkKeyBytes);
       try {
         await _inner.writeStream(
           key,
           sealStream(
             _counted(key, plaintext, options),
-            suite: _suite,
+            cipher: _cipher,
             chunkKey: chunkKey,
             chunkExponent: _chunkExponent,
           ),
@@ -262,9 +265,9 @@ final class SealedObjects {
     final dataKey = await _dataKeyOf(key, entry);
     final prk = sealPrk(dataKey, entry.header.salt);
     _overwrite(dataKey);
-    final suite = _suites[entry.header.suiteId]!;
+    final cipher = _ciphers[entry.header.cipherId]!;
     final head8 = entry.header.head8;
-    final keys = <SuiteKey>[];
+    final keys = <CipherKey>[];
     try {
       for (var run = 0; run <= entry.runs.length; run++) {
         final bytes = run == 0
@@ -276,7 +279,7 @@ final class SealedObjects {
                 runSalt: entry.runs[run - 1].salt,
               );
         try {
-          keys.add(await suite.importKey(bytes));
+          keys.add(await cipher.importKey(bytes));
         } finally {
           _overwrite(bytes);
         }
@@ -286,7 +289,7 @@ final class SealedObjects {
         entry: entry,
         frame: frame,
         etag: inner.etag,
-        suite: suite,
+        cipher: cipher,
         chunkKeys: keys,
         stored: stored,
       );
@@ -318,7 +321,7 @@ final class SealedObjects {
     final dataKey = await _dataKeyOf(seal.key, entry);
     try {
       final grant = await sealDataKey(
-        suite: _suite,
+        cipher: _cipher,
         wrappingKeyBytes: wrappingKey.keyBytes,
         wrappingKeyId: wrappingKey.id,
         dataKey: dataKey,
@@ -356,11 +359,11 @@ final class SealedObjects {
       Error.throwWithStackTrace(sealErrorOf(inner.key, problem), stack);
     }
     if (entry == null) return null;
-    for (final id in [entry.header.suiteId, entry.grant.suiteId]) {
-      if (!_suites.containsKey(id)) {
+    for (final id in [entry.header.cipherId, entry.grant.cipherId]) {
+      if (!_ciphers.containsKey(id)) {
         throw UnsupportedEncryptionError(
           inner.key,
-          reason: UnsupportedEncryptionReason.suiteNotGiven,
+          reason: UnsupportedEncryptionReason.cipherNotGiven,
           found: id,
         );
       }
@@ -404,7 +407,7 @@ final class SealedObjects {
     final wrappingKey = await _wrappingKeyOf(key, entry);
     try {
       return await openDataKey(
-        suite: _suites[entry.grant.suiteId]!,
+        cipher: _ciphers[entry.grant.cipherId]!,
         wrappingKeyBytes: wrappingKey.keyBytes,
         grant: entry.grant,
         header: entry.header,
@@ -505,8 +508,8 @@ ObjectSeal sealOf(SealEntry entry) => ObjectSeal(
       byte.toRadixString(16).padLeft(2, '0'),
   ].join(),
   wrappingKeyId: entry.grant.wrappingKeyId,
-  suiteId: entry.header.suiteId,
-  wrappingSuiteId: entry.grant.suiteId,
+  cipherId: entry.header.cipherId,
+  wrappingCipherId: entry.grant.cipherId,
   chunkSize: entry.header.chunkSize,
 );
 
@@ -520,7 +523,7 @@ Object sealErrorOf(String key, Object failure) {
           InvalidHeaderError(key, cause: failure),
         SealProblemKind.unknownSuite => UnsupportedEncryptionError(
           key,
-          reason: UnsupportedEncryptionReason.suiteNotGiven,
+          reason: UnsupportedEncryptionReason.cipherNotGiven,
           found: found,
         ),
         SealProblemKind.badEntry => CorruptedObjectError(key, cause: failure),

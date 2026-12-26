@@ -1,4 +1,4 @@
-/// The checks a backend or a cipher suite of the application's own must pass, as
+/// The checks a backend or a cipher of the application's own must pass, as
 /// code to run.
 ///
 /// Six suites ship here, with no test framework behind them:
@@ -20,13 +20,13 @@
 /// - `IdentityConformance`: the etags of stored objects. An etag never repeats
 ///   for two states of a key, over a run of writes, metadata changes, moves
 ///   and deletes.
-/// - `CipherSuiteConformance`: the `CipherSuite` contract. Texts of every size
+/// - `SealCipherConformance`: the `SealCipher` contract. Texts of every size
 ///   around a chunk come back, one changed bit of the ciphertext, the tag, the
 ///   nonce, the associated data or the key is refused, the key is copied, no
-///   call leaves a trace in another, and a suite that cellar numbers gives the
-///   published answers of its cipher and the published bytes of cellar's seal
-///   format. It needs no backend. It cannot tell whether a cipher of your own
-///   is secure.
+///   call leaves a trace in another, and a cipher that cellar numbers gives the
+///   published answers of its own document and the published bytes of cellar's
+///   seal format. It needs no backend. It cannot tell whether a cipher of your
+///   own is secure.
 ///
 /// A suite asserts nothing. It builds a fresh backend for each check, runs the
 /// check, and leaves the verdict to the caller, in one of two ways. A report,
@@ -90,8 +90,8 @@ import 'cellar.dart'
         defaultBucketName;
 import 'src/testing/fakes/memory_part_store.dart' show MemoryPartStore;
 
-export 'src/testing/cipher_suite/cipher_suite_conformance.dart'
-    show CipherSuiteConformance;
+export 'src/testing/seal_cipher/seal_cipher_conformance.dart'
+    show SealCipherConformance;
 export 'src/testing/conditions/conditions_conformance.dart'
     show ConditionsConformance, ConditionsStack;
 export 'src/testing/key_locks/key_locks_conformance.dart'

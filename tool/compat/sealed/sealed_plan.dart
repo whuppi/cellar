@@ -11,7 +11,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaSeal;
 
-import '../../../test/harness/test_cipher_suites.dart';
+import '../../../test/harness/test_seal_ciphers.dart';
 import '../../../test/vectors/seal_1.dart';
 
 /// The bucket of every store: a grant is sealed for a bucket and a key.
@@ -83,10 +83,10 @@ const List<SealedPlanObject> sealedPlan = [
   SealedPlanObject('user/u1/a.jpg', 8193, hasRuns: true),
 ];
 
-/// The settings every store is written and read with: suite 1 and the wrapping
+/// The settings every store is written and read with: cipher 1 and the wrapping
 /// key of the vectors.
 CellarEncryption sealedPlanEncryption() => CellarEncryption(
-  suite: testAes256Gcm,
+  cipher: testAes256Gcm,
   wrappingKeys: WrappingKeys.single(
     WrappingKey(
       'k1',

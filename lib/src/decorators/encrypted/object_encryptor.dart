@@ -36,7 +36,7 @@ final class EncryptionHeader {
 /// an `EncryptorFormat`.
 ///
 /// Do not write a new one. cellar has its own format for the objects it
-/// encrypts, in the cipher of a `CipherSuite`, and it never calls [encryptStream],
+/// encrypts, sealed by a `SealCipher`, and it never calls [encryptStream],
 /// [encryptBytes] or [decryptStream]. The migration guide says how an old
 /// encryptor is kept.
 ///

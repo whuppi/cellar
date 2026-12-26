@@ -15,7 +15,7 @@
 /// final mainBackend = EncryptedBackend(
 ///   inner: FileSystemBackend('/var/data/main'),
 ///   bucket: 'main', // its name in the map below
-///   encryption: CellarEncryption.withKey(mySuite, wrappingKeyBytes),
+///   encryption: CellarEncryption.withKey(myCipher, wrappingKeyBytes),
 /// );
 ///
 /// final cellar = Cellar.withBackends(
@@ -123,8 +123,8 @@ export 'src/decorators/encrypted/encryption_key_resolver.dart'
 export 'src/decorators/encrypted/cellar_encryption.dart'
     show CellarEncryption, EncryptorFormat;
 export 'src/decorators/encrypted/encrypted_backend.dart' show EncryptedBackend;
-export 'src/encryption/cipher_suite.dart'
-    show CipherSuite, SealAuthenticationError, SuiteKey;
+export 'src/encryption/seal_cipher.dart'
+    show SealCipher, SealAuthenticationError, CipherKey;
 export 'src/encryption/encryption_mode.dart' show EncryptionMode;
 export 'src/encryption/wrapping_keys.dart'
     show ObjectPlace, WrappingKey, WrappingKeys;

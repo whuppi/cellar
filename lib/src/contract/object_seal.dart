@@ -13,8 +13,8 @@ final class ObjectSeal {
   const ObjectSeal({
     required this.id,
     required this.wrappingKeyId,
-    required this.suiteId,
-    required this.wrappingSuiteId,
+    required this.cipherId,
+    required this.wrappingCipherId,
     required this.chunkSize,
   });
 
@@ -27,12 +27,12 @@ final class ObjectSeal {
   /// The id of the wrapping key that this object's data key is wrapped under.
   final String wrappingKeyId;
 
-  /// The number of the suite the object's content is sealed in.
-  final int suiteId;
+  /// The number of the cipher the object's content is sealed in.
+  final int cipherId;
 
-  /// The number of the suite the object's data key is sealed in, which a copy
+  /// The number of the cipher the object's data key is sealed in, which a copy
   /// or a move under other settings changes and the content's does not.
-  final int wrappingSuiteId;
+  final int wrappingCipherId;
 
   /// The plaintext bytes in one full chunk of the content.
   final int chunkSize;
@@ -43,15 +43,15 @@ final class ObjectSeal {
       other is ObjectSeal &&
       id == other.id &&
       wrappingKeyId == other.wrappingKeyId &&
-      suiteId == other.suiteId &&
-      wrappingSuiteId == other.wrappingSuiteId &&
+      cipherId == other.cipherId &&
+      wrappingCipherId == other.wrappingCipherId &&
       chunkSize == other.chunkSize;
 
   @override
   int get hashCode =>
-      Object.hash(id, wrappingKeyId, suiteId, wrappingSuiteId, chunkSize);
+      Object.hash(id, wrappingKeyId, cipherId, wrappingCipherId, chunkSize);
 
   @override
   String toString() =>
-      'ObjectSeal($id, wrapping key: $wrappingKeyId, suite: $suiteId)';
+      'ObjectSeal($id, wrapping key: $wrappingKeyId, cipher: $cipherId)';
 }

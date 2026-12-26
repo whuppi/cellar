@@ -1,5 +1,5 @@
 /// The encryption of the compat stores under the 2.x API: [compatEncryptionV2],
-/// which seals with a suite of its own and reads what 1.0.0 encrypted.
+/// which seals with a cipher of its own and reads what 1.0.0 encrypted.
 ///
 /// [TestObjectEncryptorV2] is the test encryptor as today's `ObjectEncryptor`: a
 /// thin form over `core/test_encryptor.dart`, which writes the bytes. The bytes
@@ -32,7 +32,7 @@ final class _OneKeyV2 implements EncryptionKeyResolver {
 /// The settings a compat store is opened with, by the build that writes it and
 /// by the one that continues it.
 CellarEncryption compatEncryptionV2() => CellarEncryption(
-  suite: const TestCipherSuiteV2(),
+  cipher: const TestSealCipherV2(),
   wrappingKeys: WrappingKeys.single(
     WrappingKey('compat', Uint8List.fromList(List.filled(32, 7))),
   ),
@@ -43,12 +43,12 @@ CellarEncryption compatEncryptionV2() => CellarEncryption(
   ),
 );
 
-/// A cipher suite with no package behind it, since the runner's package has
-/// cellar alone. It keeps the promises of [CipherSuite] and hides nothing: a
+/// A cipher with no package behind it, since the runner's package has
+/// cellar alone. It keeps the promises of [SealCipher] and hides nothing: a
 /// keystream and a 16-byte tag from a small hash. Never use it for data.
-final class TestCipherSuiteV2 implements CipherSuite {
-  /// The suite of the compat stores.
-  const TestCipherSuiteV2();
+final class TestSealCipherV2 implements SealCipher {
+  /// The cipher of the compat stores.
+  const TestSealCipherV2();
 
   @override
   int get id => 200;
@@ -108,7 +108,7 @@ final class TestCipherSuiteV2 implements CipherSuite {
   }
 
   @override
-  SuiteKey importKey(Uint8List keyBytes) {
+  CipherKey importKey(Uint8List keyBytes) {
     if (keyBytes.length != 32) {
       throw ArgumentError.value(keyBytes.length, 'keyBytes', 'is 32 bytes');
     }
@@ -117,13 +117,13 @@ final class TestCipherSuiteV2 implements CipherSuite {
 
   @override
   Uint8List seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
   ) {
     _check(nonce);
-    final key = (suiteKey as _KeyV2).bytes;
+    final key = (cipherKey as _KeyV2).bytes;
     final cipher = _stream(key, nonce, plaintext);
     return Uint8List(cipher.length + 16)
       ..setAll(0, cipher)
@@ -132,7 +132,7 @@ final class TestCipherSuiteV2 implements CipherSuite {
 
   @override
   Uint8List open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
@@ -140,7 +140,7 @@ final class TestCipherSuiteV2 implements CipherSuite {
     _check(nonce);
     final end = sealed.length - 16;
     if (end < 0) throw const SealAuthenticationError();
-    final key = (suiteKey as _KeyV2).bytes;
+    final key = (cipherKey as _KeyV2).bytes;
     final cipher = Uint8List.sublistView(sealed, 0, end);
     final tag = _tag(key, nonce, cipher, associatedData);
     var differs = 0;
@@ -152,7 +152,7 @@ final class TestCipherSuiteV2 implements CipherSuite {
   }
 }
 
-final class _KeyV2 implements SuiteKey {
+final class _KeyV2 implements CipherKey {
   _KeyV2(this.bytes);
 
   final Uint8List bytes;

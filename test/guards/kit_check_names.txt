@@ -170,24 +170,24 @@ SameKeyConformance	deletes while a write is filling a prefix delete that complet
 IdentityConformance	no etag repeats for two states of a key over a generated run of writes, metadata changes, moves and deletes
 IdentityConformance	a move gives the destination an etag no state of its key had
 IdentityConformance	an etag is compared for equality: its own copy meets its condition, and the text with one character changed does not
-CipherSuiteConformance	id and nonceLength are ones that cellar takes
-CipherSuiteConformance	seal answers exactly 16 bytes more than the plaintext, and open gives the plaintext back
-CipherSuiteConformance	an empty plaintext with no associated data is a tag, which another nonce or a changed bit refuses
-CipherSuiteConformance	the same call gives the same bytes
-CipherSuiteConformance	open refuses a ciphertext with a bit of any byte changed
-CipherSuiteConformance	open refuses a tag with a bit of any byte changed
-CipherSuiteConformance	open refuses a nonce with a bit of any byte changed
-CipherSuiteConformance	open refuses associated data that was changed, cut, made longer or left out
-CipherSuiteConformance	open refuses a key with a bit of any byte changed
-CipherSuiteConformance	open refuses a ciphertext that was cut or made longer
-CipherSuiteConformance	importKey copies the bytes it is given
-CipherSuiteConformance	seal and open neither change nor keep a list they are given, and answer a list that shares no memory with an input or with another answer
-CipherSuiteConformance	an input that is a view into a larger buffer gives what a copy of it gives
-CipherSuiteConformance	a key that is not 32 bytes and a nonce of another length are an ArgumentError
-CipherSuiteConformance	two streams of chunks under two keys, in turn and all at once, are what each is alone
-CipherSuiteConformance	dispose of a key takes a second call, and another key of the same bytes goes on working
-CipherSuiteConformance	a suite that cellar numbers gives the published answers
-CipherSuiteConformance	a suite that cellar numbers seals the bodies of the test vectors to the published bytes, and opens them
-CipherSuiteConformance	a suite that cellar numbers seals an end mark after more than 2^32 chunks to the published bytes, and opens it
-CipherSuiteConformance	a suite that cellar numbers seals the data keys of the test vectors to the published bytes, and opens them
-CipherSuiteConformance	the suite passes the test that cellar runs when it opens
+SealCipherConformance	id and nonceLength are ones that cellar takes
+SealCipherConformance	seal answers exactly 16 bytes more than the plaintext, and open gives the plaintext back
+SealCipherConformance	an empty plaintext with no associated data is a tag, which another nonce or a changed bit refuses
+SealCipherConformance	the same call gives the same bytes
+SealCipherConformance	open refuses a ciphertext with a bit of any byte changed
+SealCipherConformance	open refuses a tag with a bit of any byte changed
+SealCipherConformance	open refuses a nonce with a bit of any byte changed
+SealCipherConformance	open refuses associated data that was changed, cut, made longer or left out
+SealCipherConformance	open refuses a key with a bit of any byte changed
+SealCipherConformance	open refuses a ciphertext that was cut or made longer
+SealCipherConformance	importKey copies the bytes it is given
+SealCipherConformance	seal and open neither change nor keep a list they are given, and answer a list that shares no memory with an input or with another answer
+SealCipherConformance	an input that is a view into a larger buffer gives what a copy of it gives
+SealCipherConformance	a key that is not 32 bytes and a nonce of another length are an ArgumentError
+SealCipherConformance	two streams of chunks under two keys, in turn and all at once, are what each is alone
+SealCipherConformance	dispose of a key takes a second call, and another key of the same bytes goes on working
+SealCipherConformance	a cipher that cellar numbers gives the published answers
+SealCipherConformance	a cipher that cellar numbers seals the bodies of the test vectors to the published bytes, and opens them
+SealCipherConformance	a cipher that cellar numbers seals an end mark after more than 2^32 chunks to the published bytes, and opens it
+SealCipherConformance	a cipher that cellar numbers seals the data keys of the test vectors to the published bytes, and opens them
+SealCipherConformance	the cipher passes the test that cellar runs when it opens

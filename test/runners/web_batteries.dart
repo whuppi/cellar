@@ -39,7 +39,7 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/encryption_types_battery.dart';
-import '../batteries/cipher_suite_battery.dart';
+import '../batteries/seal_cipher_battery.dart';
 import '../batteries/seal_format_battery.dart';
 import '../batteries/sealed_move_time_battery.dart';
 import '../batteries/sealed_objects_battery.dart';
@@ -288,7 +288,7 @@ void runWebBatteries() {
   runEncryptedBattery();
   runEncryptedGeometryBattery();
   runEncryptionTypesBattery();
-  runCipherSuiteBattery();
+  runSealCipherBattery();
   runSealFormatBattery();
   for (final (name, create) in <(String, SealedStore Function())>[
     ('InMemoryBackend', () => (store: InMemoryBackend(), close: () async {})),

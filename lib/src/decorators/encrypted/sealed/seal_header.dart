@@ -15,10 +15,10 @@ final class SealHeader {
   /// A header of these values.
   ///
   /// Throws [ArgumentError] for a [salt] that is not 16 bytes, a [commitment]
-  /// that is not 32, a [chunkExponent] outside 12 to 24, and a [suiteId] that
+  /// that is not 32, a [chunkExponent] outside 12 to 24, and a [cipherId] that
   /// is not assigned.
   SealHeader({
-    required this.suiteId,
+    required this.cipherId,
     required this.chunkExponent,
     required Uint8List salt,
     required Uint8List commitment,
@@ -34,10 +34,10 @@ final class SealHeader {
         'a commitment is 32 bytes',
       );
     }
-    _checkHead(suiteId, chunkExponent);
+    _checkHead(cipherId, chunkExponent);
   }
 
-  /// Reads a header: its mark, version, flags, suite and chunk exponent are
+  /// Reads a header: its mark, version, flags, cipher and chunk exponent are
   /// judged in this order, and the first that is wrong is the [SealProblem].
   /// [bytes56] must be 56 bytes.
   factory SealHeader.parse(Uint8List bytes56) {
@@ -61,9 +61,9 @@ final class SealHeader {
     if (head['flags'] != 0) {
       throw const SealProblem(SealProblemKind.unknownFlags);
     }
-    final suite = head['suite']!;
-    if (!sealSuiteIsAssigned(suite)) {
-      throw SealProblem(SealProblemKind.unknownSuite, found: suite);
+    final cipher = head['suite']!;
+    if (!sealCipherIsAssigned(cipher)) {
+      throw SealProblem(SealProblemKind.unknownSuite, found: cipher);
     }
     final exponent = head['chunkExponent']!;
     if (exponent < sealMinChunkExponent || exponent > sealMaxChunkExponent) {
@@ -71,15 +71,15 @@ final class SealHeader {
     }
     const saltEnd = sealHead8Length + sealSaltLength;
     return SealHeader(
-      suiteId: suite,
+      cipherId: cipher,
       chunkExponent: exponent,
       salt: Uint8List.sublistView(bytes56, sealHead8Length, saltEnd),
       commitment: Uint8List.sublistView(bytes56, saltEnd),
     );
   }
 
-  /// The suite of the body.
-  final int suiteId;
+  /// The cipher of the body.
+  final int cipherId;
 
   /// The exponent of the chunk size.
   final int chunkExponent;
@@ -104,7 +104,7 @@ final class SealHeader {
 
   /// Bytes 0 to 7 of the header.
   Uint8List get head8 =>
-      sealHead8(suiteId: suiteId, chunkExponent: chunkExponent);
+      sealHead8(cipherId: cipherId, chunkExponent: chunkExponent);
 
   /// The 56 bytes of the header.
   Uint8List get bytes =>
@@ -114,18 +114,22 @@ final class SealHeader {
 /// Bytes 0 to 7 for a header that is still being built.
 ///
 /// Throws [ArgumentError] for a [chunkExponent] outside 12 to 24 and a
-/// [suiteId] that is not assigned.
-Uint8List sealHead8({required int suiteId, required int chunkExponent}) {
-  _checkHead(suiteId, chunkExponent);
+/// [cipherId] that is not assigned.
+Uint8List sealHead8({required int cipherId, required int chunkExponent}) {
+  _checkHead(cipherId, chunkExponent);
   return encodeLayout(sealHead8Layout, {
-    'suite': suiteId,
+    'suite': cipherId,
     'chunkExponent': chunkExponent,
   });
 }
 
-void _checkHead(int suiteId, int chunkExponent) {
-  if (!sealSuiteIsAssigned(suiteId)) {
-    throw ArgumentError.value(suiteId, 'suiteId', 'is not an assigned suite');
+void _checkHead(int cipherId, int chunkExponent) {
+  if (!sealCipherIsAssigned(cipherId)) {
+    throw ArgumentError.value(
+      cipherId,
+      'cipherId',
+      'is not an assigned cipher',
+    );
   }
   if (chunkExponent < sealMinChunkExponent ||
       chunkExponent > sealMaxChunkExponent) {

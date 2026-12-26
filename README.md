@@ -602,7 +602,7 @@ To change the wrapping key, give cellar the new one and the old ones:
 
 ```dart
 encryption: CellarEncryption(
-  suite: aes256Gcm,
+  cipher: aes256Gcm,
   wrappingKeys: WrappingKeys.ring(
     current: WrappingKey('2027', newKeyBytes),    // every new object
     retired: [WrappingKey('2026', oldKeyBytes)],  // unwraps the data keys that it wrapped
@@ -631,7 +631,7 @@ For one wrapping key for each user, or for a wrapping key that you can lock, imp
 - An encrypted object stays encrypted when you copy or move it. A move inside one bucket on the filesystem is a rename here too: cellar only wraps the object's data key again, for the new storage key.
 - To make a copy that is not encrypted, read the object and write it into a bucket that takes plain objects.
 - After a cellar with encryption has used a bucket, a cellar without encryption throws `EncryptionKeyMissingError` for its encrypted objects. The same is true of a bucket with `EncryptionMode.none`. A mark in the store says that the bucket was encrypted. In a store that never had this mark, for example one into which somebody copied the files of an encrypted object, a read without encryption gives you the encrypted bytes.
-- To use another cipher, implement `CipherSuite` and give it an id from 128 to 255. Test it with `CipherSuiteConformance` from `package:cellar/testing.dart`. cellar also tests each cipher when it opens, and throws `StateError` for one that fails.
+- To use another cipher, implement `SealCipher` and give it an id from 128 to 255. Test it with `SealCipherConformance` from `package:cellar/testing.dart`. cellar also tests each cipher when it opens, and throws `StateError` for one that fails.
 
 #### What encryption protects
 

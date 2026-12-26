@@ -10,9 +10,9 @@ import 'dart:typed_data';
 ///
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
-abstract interface class CipherSuite {
-  /// The number stored with every object and every wrapped data key this suite
-  /// seals: 1, 2 or 3 for the suites cellar names, 128 to 255 for a suite of
+abstract interface class SealCipher {
+  /// The number stored with every object and every wrapped data key this cipher
+  /// seals: 1, 2 or 3 for the ciphers cellar names, 128 to 255 for a cipher of
   /// your own.
   int get id;
 
@@ -24,13 +24,13 @@ abstract interface class CipherSuite {
   /// Copies the bytes: the caller may overwrite [keyBytes] as soon as this
   /// call has completed, and the key must go on working. Throws an
   /// [ArgumentError] when [keyBytes] is not 32 bytes.
-  FutureOr<SuiteKey> importKey(Uint8List keyBytes);
+  FutureOr<CipherKey> importKey(Uint8List keyBytes);
 
   /// Encrypts [plaintext] and answers the ciphertext followed by the 16-byte
   /// tag, in a new list. Throws an [ArgumentError] when [nonce] is not
   /// [nonceLength] bytes.
   FutureOr<Uint8List> seal(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
@@ -41,23 +41,23 @@ abstract interface class CipherSuite {
   /// or [sealed] is shorter than 16 bytes. Throws an [ArgumentError] when [nonce] is not
   /// [nonceLength] bytes.
   FutureOr<Uint8List> open(
-    SuiteKey suiteKey,
+    CipherKey cipherKey,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
   );
 }
 
-/// A key a [CipherSuite] has prepared; cellar never looks inside.
+/// A key a [SealCipher] has prepared; cellar never looks inside.
 ///
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
-abstract interface class SuiteKey {
+abstract interface class CipherKey {
   /// Frees what the key holds; a second call frees nothing more.
   void dispose();
 }
 
-/// Thrown by [CipherSuite.open] when the tag does not verify. cellar catches it;
+/// Thrown by [SealCipher.open] when the tag does not verify. cellar catches it;
 /// an application never sees it.
 final class SealAuthenticationError implements Exception {
   /// A failed tag carries no detail.

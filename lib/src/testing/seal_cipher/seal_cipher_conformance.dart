@@ -2,47 +2,47 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/sealed/seal_known_answers.dart';
-import 'package:cellar/src/decorators/encrypted/sealed/suite_self_test.dart';
-import 'package:cellar/src/encryption/cipher_suite.dart';
-import 'package:cellar/src/testing/cipher_suite/cipher_suite_known_answers.dart';
-import 'package:cellar/src/testing/cipher_suite/seal_vectors_law.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/cipher_self_test.dart';
+import 'package:cellar/src/encryption/seal_cipher.dart';
+import 'package:cellar/src/testing/seal_cipher/seal_cipher_known_answers.dart';
+import 'package:cellar/src/testing/seal_cipher/seal_vectors_law.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:crypto/crypto.dart';
 
-/// The `CipherSuite` contract, for a cipher suite of the application's own.
+/// The `SealCipher` contract, for a cipher of the application's own.
 ///
-/// Run it before the suite seals an object that matters: a suite that breaks a
-/// promise here writes objects that cannot be read, or reads objects that were
-/// changed. The checks need no backend and store nothing.
+/// Run it before the cipher seals an object that matters: a cipher that breaks
+/// a promise here writes objects that cannot be read, or reads objects that
+/// were changed. The checks need no backend and store nothing.
 ///
-/// A suite numbered 1, 2 or 3 is also held to published bytes: the answers of
-/// its cipher's own document, and cellar's test vectors, which are whole sealed
-/// bodies, the end mark of a very long one and sealed data keys. So a package
-/// that brings such a suite needs one call to test it, here with the names of
-/// `package:test`:
+/// A cipher numbered 1, 2 or 3 is also held to published bytes: the answers of
+/// the document that defines it, and cellar's test vectors, which are whole
+/// sealed bodies, the end mark of a very long one and sealed data keys. So a
+/// package that brings such a cipher needs one call to test it, here with the
+/// names of `package:test`:
 ///
 /// ```dart
-/// for (final check in CipherSuiteConformance(create: () => mySuite).checks) {
+/// for (final check in SealCipherConformance(create: () => myCipher).checks) {
 ///   test(check.name, check.run);
 /// }
 /// ```
 ///
-/// For a suite of an application's own the checks of published bytes end as
+/// For a cipher of an application's own the checks of published bytes end as
 /// not applicable.
 ///
-/// The checks cannot see where a suite puts its tag: for suites 1 to 3 the
+/// The checks cannot see where a cipher puts its tag: for ciphers 1 to 3 the
 /// known answers hold the order "ciphertext, then tag", and for an
-/// application's own suite a sealed chunk is the suite's output, exactly 16
-/// bytes longer than its plaintext and opened by the same suite, whose inner
-/// layout is the suite's own.
+/// application's own cipher a sealed chunk is the cipher's output, exactly 16
+/// bytes longer than its plaintext and opened by the same cipher, whose inner
+/// layout is the cipher's own.
 ///
 /// They cannot prove that a cipher is secure.
-final class CipherSuiteConformance {
-  /// The checks over the cipher suites [create] makes, one for each check.
-  const CipherSuiteConformance({
+final class SealCipherConformance {
+  /// The checks over the ciphers [create] makes, one for each check.
+  const SealCipherConformance({
     required this.create,
     this.checkTimeout = const Duration(seconds: 30),
     this.timeFactor = 1,
@@ -55,20 +55,20 @@ final class CipherSuiteConformance {
   /// Multiplies [checkTimeout], for a machine slower than the reference machine.
   final double timeFactor;
 
-  /// The cipher suite of one check.
-  final FutureOr<CipherSuite> Function() create;
+  /// The cipher of one check.
+  final FutureOr<SealCipher> Function() create;
 
   /// Every check, in order.
   List<ContractCheck> get checks => collectChecks(
-    (suite) => cipherSuiteChecks(suite, create),
+    (suite) => sealCipherChecks(suite, create),
     bound: checkTimeout * timeFactor,
   );
 
   /// Runs every check and reports; asserts nothing.
-  Future<ConformanceReport> run() => reportOf('cipher suite', checks);
+  Future<ConformanceReport> run() => reportOf('cipher', checks);
 }
 
-/// The length of the tag of every suite.
+/// The length of the tag of every cipher.
 const _tagLength = 16;
 
 /// The plaintext bytes of a chunk of the seal format, by its default.
@@ -95,14 +95,14 @@ Uint8List _viewOf(Uint8List bytes) {
   return Uint8List.sublistView(larger, 5, 5 + bytes.length);
 }
 
-/// Declares every check of the cipher suite contract on [s].
-void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
-  late CipherSuite suite;
+/// Declares every check of the cipher contract on [s].
+void sealCipherChecks(Suite s, FutureOr<SealCipher> Function() create) {
+  late SealCipher cipher;
   late Uint8List nonce;
 
   s.setUp(() async {
-    suite = await create();
-    nonce = _bytes(suite.nonceLength, 7);
+    cipher = await create();
+    nonce = _bytes(cipher.nonceLength, 7);
   });
 
   final keyBytes = _bytes(32, 1);
@@ -110,17 +110,17 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
   final data = _bytes(5, 11);
   final nothing = Uint8List(0);
 
-  /// The key of [bytes], disposed when the check ends. The suite gets a list
+  /// The key of [bytes], disposed when the check ends. The cipher gets a list
   /// of its own, so it cannot hold one that a check reads.
-  Future<SuiteKey> imported([Uint8List? bytes]) async {
-    final key = await suite.importKey(Uint8List.fromList(bytes ?? keyBytes));
+  Future<CipherKey> imported([Uint8List? bytes]) async {
+    final key = await cipher.importKey(Uint8List.fromList(bytes ?? keyBytes));
     s.addCleanup(key.dispose);
     return key;
   }
 
   /// `open` refuses, with a [SealAuthenticationError] and nothing else.
   Future<void> expectRefused(
-    SuiteKey key,
+    CipherKey key,
     Uint8List nonce,
     Uint8List sealed,
     Uint8List associatedData,
@@ -128,7 +128,7 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
   ) async {
     final Uint8List got;
     try {
-      got = await suite.open(key, nonce, sealed, associatedData);
+      got = await cipher.open(key, nonce, sealed, associatedData);
     } on SealAuthenticationError {
       return;
     } on Object catch (error) {
@@ -159,18 +159,18 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
   }
 
   s.check('id and nonceLength are ones that cellar takes', () {
-    final id = suite.id;
+    final id = cipher.id;
     expect(
       (id >= 1 && id <= 3) || (id >= 128 && id <= 255),
       true,
       reason:
-          'id is $id; it is 1, 2 or 3, or 128 to 255 for a suite of your own',
+          'id is $id; it is 1, 2 or 3, or 128 to 255 for a cipher of your own',
     );
-    expect(suite.nonceLength, switch (id) {
+    expect(cipher.nonceLength, switch (id) {
       1 || 2 => 12,
       3 => 24,
       _ => anyOf([12, 24]),
-    }, reason: 'nonceLength of suite $id');
+    }, reason: 'nonceLength of cipher $id');
   });
 
   s.check('seal answers exactly 16 bytes more than the plaintext, and open '
@@ -193,7 +193,7 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
         final what =
             '$size bytes with ${associatedData.length} bytes of associated '
             'data';
-        final sealed = await suite.seal(key, nonce, text, associatedData);
+        final sealed = await cipher.seal(key, nonce, text, associatedData);
         expect(sealed, hasLength(size + _tagLength), reason: 'seal of $what');
         // A text of one byte can be its own ciphertext by chance.
         if (size >= 15) {
@@ -204,7 +204,7 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
           );
         }
         expect(
-          await suite.open(key, nonce, sealed, associatedData),
+          await cipher.open(key, nonce, sealed, associatedData),
           equals(text),
           reason: 'open of $what',
         );
@@ -215,10 +215,10 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
   s.check('an empty plaintext with no associated data is a tag, which another '
       'nonce or a changed bit refuses', () async {
     final key = await imported();
-    final sealed = await suite.seal(key, nonce, nothing, nothing);
+    final sealed = await cipher.seal(key, nonce, nothing, nothing);
     expect(sealed, hasLength(_tagLength), reason: 'seal of nothing');
     expect(
-      await suite.open(key, nonce, sealed, nothing),
+      await cipher.open(key, nonce, sealed, nothing),
       hasLength(0),
       reason: 'open of nothing',
     );
@@ -241,11 +241,11 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
   });
 
   s.check('the same call gives the same bytes', () async {
-    final sealed = await suite.seal(await imported(), nonce, plain, data);
+    final sealed = await cipher.seal(await imported(), nonce, plain, data);
     final key = await imported();
     for (final time in ['first', 'second']) {
       expect(
-        await suite.seal(key, nonce, plain, data),
+        await cipher.seal(key, nonce, plain, data),
         equals(sealed),
         reason: 'the $time seal under another key of the same bytes',
       );
@@ -253,12 +253,12 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
   });
 
   s.group('open refuses', () {
-    late SuiteKey key;
+    late CipherKey key;
     late Uint8List sealed;
 
     s.setUp(() async {
       key = await imported();
-      sealed = await suite.seal(key, nonce, plain, data);
+      sealed = await cipher.seal(key, nonce, plain, data);
     });
 
     s.check('a ciphertext with a bit of any byte changed', () async {
@@ -349,10 +349,10 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
 
   s.check('importKey copies the bytes it is given', () async {
     final given = Uint8List.fromList(keyBytes);
-    final key = await suite.importKey(given);
+    final key = await cipher.importKey(given);
     s.addCleanup(key.dispose);
-    final before = await suite.seal(key, nonce, plain, data);
-    await suite.open(key, nonce, before, data);
+    final before = await cipher.seal(key, nonce, plain, data);
+    await cipher.open(key, nonce, before, data);
     expect(
       given,
       equals(keyBytes),
@@ -360,12 +360,12 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
     );
     given.fillRange(0, given.length, 0);
     expect(
-      await suite.seal(key, nonce, plain, data),
+      await cipher.seal(key, nonce, plain, data),
       equals(before),
       reason: 'seal after the caller overwrote the bytes of the key',
     );
     expect(
-      await suite.open(key, nonce, before, data),
+      await cipher.open(key, nonce, before, data),
       equals(plain),
       reason: 'open after the caller overwrote the bytes of the key',
     );
@@ -384,10 +384,10 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
       expect(givenData, equals(data), reason: 'the data after $when');
     }
 
-    final sealed = await suite.seal(key, givenNonce, givenPlain, givenData);
+    final sealed = await cipher.seal(key, givenNonce, givenPlain, givenData);
     expectInputs('a seal');
     final kept = Uint8List.fromList(sealed);
-    final other = await suite.seal(
+    final other = await cipher.seal(
       key,
       _flipped(nonce, 0),
       _bytes(plain.length, 90),
@@ -396,10 +396,10 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
     expect(sealed, equals(kept), reason: 'a ciphertext after another seal');
     final keptOther = Uint8List.fromList(other);
 
-    final opened = await suite.open(key, givenNonce, sealed, givenData);
+    final opened = await cipher.open(key, givenNonce, sealed, givenData);
     expectInputs('an open');
     expect(sealed, equals(kept), reason: 'the ciphertext after open');
-    final again = await suite.open(
+    final again = await cipher.open(
       key,
       _flipped(nonce, 0),
       Uint8List.fromList(keptOther),
@@ -424,20 +424,20 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
     givenNonce.setAll(0, _flipped(nonce, 0));
     givenPlain.setAll(0, _bytes(plain.length, 90));
     givenData.setAll(0, _flipped(data, 0));
-    final fresh = await suite.seal(
+    final fresh = await cipher.seal(
       key,
       Uint8List.fromList(givenNonce),
       Uint8List.fromList(givenPlain),
       Uint8List.fromList(givenData),
     );
     expect(
-      await suite.seal(key, givenNonce, givenPlain, givenData),
+      await cipher.seal(key, givenNonce, givenPlain, givenData),
       equals(fresh),
       reason: 'seal of lists it was given before, with other bytes in them',
     );
     sealed.setAll(0, fresh);
     expect(
-      await suite.open(key, givenNonce, sealed, givenData),
+      await cipher.open(key, givenNonce, sealed, givenData),
       equals(givenPlain),
       reason: 'open of lists it was given before, with other bytes in them',
     );
@@ -446,8 +446,8 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
   s.check('an input that is a view into a larger buffer gives what a copy of '
       'it gives', () async {
     final key = await imported();
-    final sealed = await suite.seal(key, nonce, plain, data);
-    final viewed = await suite.importKey(_viewOf(keyBytes));
+    final sealed = await cipher.seal(key, nonce, plain, data);
+    final viewed = await cipher.importKey(_viewOf(keyBytes));
     s.addCleanup(viewed.dispose);
     for (final MapEntry(key: name, value: (k, n, p, a)) in {
       'key': (viewed, nonce, plain, data),
@@ -456,7 +456,7 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
       'associated data': (key, nonce, plain, _viewOf(data)),
     }.entries) {
       expect(
-        await suite.seal(k, n, p, a),
+        await cipher.seal(k, n, p, a),
         equals(sealed),
         reason: 'seal with a view as the $name',
       );
@@ -467,7 +467,7 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
       'associated data': (nonce, sealed, _viewOf(data)),
     }.entries) {
       expect(
-        await suite.open(key, n, c, a),
+        await cipher.open(key, n, c, a),
         equals(plain),
         reason: 'open with a view as the $name',
       );
@@ -478,25 +478,25 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
       'ArgumentError', () async {
     for (final length in [0, 16, 24, 31, 33, 64]) {
       await expectArgumentError(
-        () => suite.importKey(_bytes(length, 1)),
+        () => cipher.importKey(_bytes(length, 1)),
         'importKey of $length bytes',
       );
     }
     final key = await imported();
-    final sealed = await suite.seal(key, nonce, plain, data);
+    final sealed = await cipher.seal(key, nonce, plain, data);
     for (final length in [
       0,
-      suite.nonceLength - 1,
-      suite.nonceLength + 1,
-      2 * suite.nonceLength,
+      cipher.nonceLength - 1,
+      cipher.nonceLength + 1,
+      2 * cipher.nonceLength,
     ]) {
       final wrong = _bytes(length, 7);
       await expectArgumentError(
-        () => suite.seal(key, wrong, plain, data),
+        () => cipher.seal(key, wrong, plain, data),
         'seal with a nonce of $length bytes',
       );
       await expectArgumentError(
-        () => suite.open(key, wrong, sealed, data),
+        () => cipher.open(key, wrong, sealed, data),
         'open with a nonce of $length bytes',
       );
     }
@@ -510,7 +510,7 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
     Uint8List textOf(int stream, int chunk) =>
         _bytes(200 + 50 * chunk, 100 * stream + chunk);
     FutureOr<Uint8List> sealOf(int stream, int chunk) =>
-        suite.seal(keys[stream], nonceOf(chunk), textOf(stream, chunk), data);
+        cipher.seal(keys[stream], nonceOf(chunk), textOf(stream, chunk), data);
 
     final alone = [
       for (var stream = 0; stream < 2; stream++)
@@ -520,7 +520,7 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
         ],
     ];
     FutureOr<Uint8List> openOf(int stream, int chunk) =>
-        suite.open(keys[stream], nonceOf(chunk), alone[stream][chunk], data);
+        cipher.open(keys[stream], nonceOf(chunk), alone[stream][chunk], data);
 
     for (var chunk = 0; chunk < chunks; chunk++) {
       for (var stream = 0; stream < 2; stream++) {
@@ -567,26 +567,26 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
 
   s.check('dispose of a key takes a second call, and another key of the same '
       'bytes goes on working', () async {
-    final gone = await suite.importKey(Uint8List.fromList(keyBytes));
+    final gone = await cipher.importKey(Uint8List.fromList(keyBytes));
     final kept = await imported();
-    final sealed = await suite.seal(gone, nonce, plain, data);
+    final sealed = await cipher.seal(gone, nonce, plain, data);
     gone
       ..dispose()
       ..dispose();
     expect(
-      await suite.open(kept, nonce, sealed, data),
+      await cipher.open(kept, nonce, sealed, data),
       equals(plain),
       reason: 'open under another key of the same bytes',
     );
   });
 
-  s.check('a suite that cellar numbers gives the published answers', () async {
+  s.check('a cipher that cellar numbers gives the published answers', () async {
     final answers = [
-      for (final answer in cipherSuiteKnownAnswers)
-        if (answer.suiteId == suite.id) answer,
+      for (final answer in sealCipherKnownAnswers)
+        if (answer.cipherId == cipher.id) answer,
     ];
     if (answers.isEmpty) {
-      s.notApplicable('suite ${suite.id} is not one that cellar numbers');
+      s.notApplicable('cipher ${cipher.id} is not one that cellar numbers');
     }
     for (final answer in answers) {
       final key = await imported(bytesOfHex(answer.key));
@@ -595,30 +595,30 @@ void cipherSuiteChecks(Suite s, FutureOr<CipherSuite> Function() create) {
       final sealed = bytesOfHex(answer.sealed);
       final text = bytesOfHex(answer.plaintext);
       expect(
-        await suite.seal(key, answerNonce, text, associatedData),
+        await cipher.seal(key, answerNonce, text, associatedData),
         equals(sealed),
         reason: 'seal of ${answer.source}',
       );
       expect(
-        await suite.open(key, answerNonce, sealed, associatedData),
+        await cipher.open(key, answerNonce, sealed, associatedData),
         equals(text),
         reason: 'open of ${answer.source}',
       );
     }
     // The published texts are short; a full chunk shows the rest of a cipher.
-    final chunk = sealChunkAnswers[suite.id]!;
+    final chunk = sealChunkAnswers[cipher.id]!;
     final text = Uint8List.fromList([for (var i = 0; i < 4096; i++) i % 251]);
     expect(
-      '${sha256.convert(await suite.seal(await imported(bytesOfHex(chunk.key)), Uint8List(suite.nonceLength), text, nothing))}',
+      '${sha256.convert(await cipher.seal(await imported(bytesOfHex(chunk.key)), Uint8List(cipher.nonceLength), text, nothing))}',
       chunk.sha256,
       reason: "the SHA-256 of a chunk of 4,096 bytes in cellar's seal format",
     );
   });
 
-  sealVectorsLaw(s, () => suite);
+  sealVectorsLaw(s, () => cipher);
 
   s.check(
-    'the suite passes the test that cellar runs when it opens',
-    () => selfTestSuite(suite),
+    'the cipher passes the test that cellar runs when it opens',
+    () => selfTestCipher(cipher),
   );
 }

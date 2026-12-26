@@ -13,7 +13,7 @@ const int sealHeaderLength = 56;
 /// The length of the part of the header that the key schedule reads.
 const int sealHead8Length = 8;
 
-/// The length of a suite's tag.
+/// The length of a cipher's tag.
 const int sealTagLength = 16;
 
 /// The length of every key, and of the commitment and the seal id.
@@ -79,13 +79,13 @@ const String sealGrantLabel = 'cellar seal 1 grant';
 /// The label of a seal id.
 const String sealIdLabel = 'cellar seal 1 id';
 
-/// The nonce length of suite [id] when cellar names the suite, else null.
+/// The nonce length of cipher [id] when cellar names the cipher, else null.
 int? sealNonceLengthOf(int id) => switch (id) {
   1 || 2 => 12,
   3 => 24,
   _ => null,
 };
 
-/// Whether [id] is a suite number a reader may meet: 1 to 3, or 128 to 255.
-bool sealSuiteIsAssigned(int id) =>
+/// Whether [id] is a cipher number a reader may meet: 1 to 3, or 128 to 255.
+bool sealCipherIsAssigned(int id) =>
     (id >= 1 && id <= 3) || (id >= 128 && id <= 255);

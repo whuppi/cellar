@@ -35,7 +35,7 @@ const _sizeLimit = 600;
 
 /// One string that a tool writes, line for line the text of a JSON file. It has
 /// no code to read, so the size limit does not apply to it.
-const _vectorText = 'lib/src/testing/cipher_suite/seal_vectors.dart';
+const _vectorText = 'lib/src/testing/seal_cipher/seal_vectors.dart';
 
 String _read(String path) => File(path).readAsStringSync();
 
