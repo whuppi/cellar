@@ -125,6 +125,9 @@ final class _Counting implements SealCipher {
   int imports = 0;
   int opens = 0;
 
+  /// The imported keys that are not disposed.
+  int live = 0;
+
   @override
   int get id => 1;
 
@@ -134,7 +137,11 @@ final class _Counting implements SealCipher {
   @override
   FutureOr<CipherKey> importKey(Uint8List keyBytes) {
     imports++;
-    return testAes256Gcm.importKey(keyBytes);
+    live++;
+    return switch (testAes256Gcm.importKey(keyBytes)) {
+      final CipherKey key => _CountedKey(this, key),
+      final Future<CipherKey> key => key.then((key) => _CountedKey(this, key)),
+    };
   }
 
   @override
@@ -143,7 +150,12 @@ final class _Counting implements SealCipher {
     Uint8List nonce,
     Uint8List plaintext,
     Uint8List associatedData,
-  ) => testAes256Gcm.seal(cipherKey, nonce, plaintext, associatedData);
+  ) => testAes256Gcm.seal(
+    (cipherKey as _CountedKey).of,
+    nonce,
+    plaintext,
+    associatedData,
+  );
 
   @override
   FutureOr<Uint8List> open(
@@ -153,7 +165,25 @@ final class _Counting implements SealCipher {
     Uint8List associatedData,
   ) {
     opens++;
-    return testAes256Gcm.open(cipherKey, nonce, sealed, associatedData);
+    return testAes256Gcm.open(
+      (cipherKey as _CountedKey).of,
+      nonce,
+      sealed,
+      associatedData,
+    );
+  }
+}
+
+final class _CountedKey implements CipherKey {
+  _CountedKey(this._cipher, this.of);
+
+  final _Counting _cipher;
+  final CipherKey of;
+
+  @override
+  void dispose() {
+    _cipher.live--;
+    of.dispose();
   }
 }
 
@@ -505,6 +535,43 @@ void runSealedObjectsBattery(
       cipher.imports = 0;
       expect(await sealed.readRange('a', start: 4999, length: 9), [230]);
       expect(cipher.imports, 2, reason: 'the kept seal went with the key');
+    });
+
+    test('no answer for a wrapping key takes every kept chunk key that came '
+        'through it, and no other', () async {
+      final other = WrappingKey('k2', _plaintext(32));
+      keys.byId['k2'] = other;
+      await write('a', 5000);
+      await write('b', 5000);
+      keys.now = other;
+      await write('c', 5000);
+      final asks = <String, Future<Object?> Function()>{
+        'readRange': () => sealed.readRange('a', start: 0, length: 1),
+        'read': () => sealed.read('a'),
+        'readStream': () => sealed.readStream('a').drain<void>(),
+        'askForKey': () async =>
+            sealed.askForKey((await made.store.head('a'))!),
+      };
+      for (final MapEntry(key: name, value: ask) in asks.entries) {
+        final first = keys.byId['k1']!;
+        for (final key in ['a', 'b', 'c']) {
+          await sealed.readRange(key, start: 0, length: 1);
+        }
+        expect(cipher.live, 3, reason: name);
+        keys.byId.remove('k1');
+        await expectLater(
+          ask(),
+          throwsA(isA<EncryptionKeyMissingError>()),
+          reason: name,
+        );
+        await eventLoopTurn();
+        expect(cipher.live, 1, reason: '$name: that of c');
+        keys.byId['k1'] = first;
+      }
+      expect(
+        await sealed.readRange('b', start: 4090, length: 10),
+        _plaintext(5000).sublist(4090, 4100),
+      );
     });
 
     test('another key under the same id is rejected', () async {
@@ -938,7 +1005,7 @@ void runSealedObjectsBattery(
       final sessions = SealSessions();
       final disposed = <int>[];
       Future<void> use(int i, [Future<void>? until]) => sessions.use(
-        ('$i', 'etag', 16, 'entry'),
+        _sessionOf(i),
         () async => _sealOf(() => disposed.add(i)),
         (_) async => until,
       );
@@ -968,11 +1035,10 @@ void runSealedObjectsBattery(
         final disposed = <int>[];
         final opened = Completer<void>();
         final held = Completer<void>();
-        Future<int> use(int i) =>
-            sessions.use(('$i', 'etag', 16, 'entry'), () async {
-              await opened.future;
-              return _sealOf(() => disposed.add(i));
-            }, (_) => held.future.then((_) => i));
+        Future<int> use(int i) => sessions.use(_sessionOf(i), () async {
+          await opened.future;
+          return _sealOf(() => disposed.add(i));
+        }, (_) => held.future.then((_) => i));
         // One read is opening its seal at the close, and one begins after it.
         final before = use(1);
         sessions.close();
@@ -997,6 +1063,9 @@ final class _TellingKey implements CipherKey {
   @override
   void dispose() => _tell();
 }
+
+SealSessionId _sessionOf(int i) =>
+    (key: '$i', etag: 'etag', length: 16, entry: 'entry', wrappingKeyId: 'k1');
 
 OpenSeal _sealOf(void Function() onDispose) {
   final base = (_refusals['bases']! as _Json)['N 4097']! as _Json;

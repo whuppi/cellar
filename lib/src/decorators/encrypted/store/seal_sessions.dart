@@ -190,8 +190,15 @@ final class OpenSeal {
 }
 
 /// What names one opened version: the storage key, the etag, the stored length
-/// and the text of the seal entry.
-typedef SealSessionId = (String key, String etag, int length, String entry);
+/// and the text of the seal entry; and the id of the wrapping key that this
+/// entry names.
+typedef SealSessionId = ({
+  String key,
+  String etag,
+  int length,
+  String entry,
+  String wrappingKeyId,
+});
 
 final class _Session {
   _Session(this.seal);
@@ -207,7 +214,7 @@ final class _Session {
 /// It holds chunk keys only. No data key and no wrapping key outlives the call
 /// that needed it: what has to seal a data key again opens the old wrapped one
 /// again. The caller asks the application for the wrapping key before each use,
-/// and calls [drop] when there is none.
+/// and calls [dropOpenedBy] when there is none.
 final class SealSessions {
   /// The most seals kept.
   static const int most = 32;
@@ -246,10 +253,12 @@ final class SealSessions {
     }
   }
 
-  /// Forgets the seal of [id]; its keys are disposed once no call uses them.
-  void drop(SealSessionId id) {
-    if (_sessions.containsKey(id)) _retire(id);
-  }
+  /// Forgets every seal whose data key the wrapping key [wrappingKeyId] opened;
+  /// the chunk keys of one are disposed once no call uses them.
+  void dropOpenedBy(String wrappingKeyId) => [
+    for (final id in _sessions.keys)
+      if (id.wrappingKeyId == wrappingKeyId) id,
+  ].forEach(_retire);
 
   /// Forgets every seal and keeps none from now on: a read that is under way
   /// ends with its seal, and the keys go then.

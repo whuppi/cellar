@@ -416,10 +416,16 @@ final class SealedObjects {
   }
 
   /// The wrapping key that [entry]'s data key is sealed under, for the object
-  /// at [key].
-  Future<WrappingKey> _wrappingKeyOf(String key, SealEntry entry) async =>
-      await _wrappingKeys.withId(entry.grant.wrappingKeyId, _place(key)) ??
-      (throw EncryptionKeyMissingError(key));
+  /// at [key]. With no answer every kept seal that this wrapping key opened is
+  /// forgotten: an application that locks a profile answers for none of its
+  /// objects, and only one of them is asked for here.
+  Future<WrappingKey> _wrappingKeyOf(String key, SealEntry entry) async {
+    final id = entry.grant.wrappingKeyId;
+    final wrappingKey = await _wrappingKeys.withId(id, _place(key));
+    if (wrappingKey != null) return wrappingKey;
+    _sessions.dropOpenedBy(id);
+    throw EncryptionKeyMissingError(key);
+  }
 
   /// The data key of the object at [key]; the caller overwrites it.
   Future<Uint8List> _dataKeyOf(String key, SealEntry entry) async {
@@ -467,13 +473,14 @@ final class SealedObjects {
       }
     }
     _frameOf(info, entry);
-    final id = (key, etag, info.size, info.metadata[metaSeal]!);
-    try {
-      await _wrappingKeyOf(key, entry);
-    } on EncryptionKeyMissingError catch (error, stack) {
-      _sessions.drop(id);
-      Error.throwWithStackTrace(error, stack);
-    }
+    final id = (
+      key: key,
+      etag: etag,
+      length: info.size,
+      entry: info.metadata[metaSeal]!,
+      wrappingKeyId: entry.grant.wrappingKeyId,
+    );
+    await _wrappingKeyOf(key, entry);
     return _sessions.use(id, () => _openFor(key, record), body);
   }
 
