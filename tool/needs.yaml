@@ -389,7 +389,7 @@ rows:
     need: read what 1.0.0 encrypted
     members: [CellarEncryption.legacy, CellarEncryption.withKey(legacy), LegacyEncryption, LegacyEncryption(encryptor), LegacyEncryption(keyResolver), LegacyEncryption.encryptor, LegacyEncryption.keyResolver, ObjectEncryptor, ObjectEncryptor.chunkMacSize, ObjectEncryptor.decryptBytes, ObjectEncryptor.decryptChunk, ObjectEncryptor.decryptStream, ObjectEncryptor.defaultChunkSize, ObjectEncryptor.encryptBytes, ObjectEncryptor.encryptStream, ObjectEncryptor.headerSize, ObjectEncryptor.isEncrypted, ObjectEncryptor.maxChunkSize, ObjectEncryptor.parseHeader, EncryptionHeader, EncryptionHeader(chunkSize), EncryptionHeader(originalSize), EncryptionHeader(nonce), EncryptionHeader(headerSize), EncryptionHeader(chunkCount), EncryptionHeader.chunkSize, EncryptionHeader.originalSize, EncryptionHeader.nonce, EncryptionHeader.headerSize, EncryptionHeader.chunkCount, EncryptionKeyResolver, EncryptionKeyResolver.resolveKey, EncryptionKeyResolver.clearCache]
     call: "CellarEncryption.withKey(suite, wrappingKeyBytes, legacy:)"
-    promise: the old encryptor only reads; any change of such an object encrypts it in cellar's own format
+    promise: the old encryptor only reads; a write, a copy or a move encrypts such an object in cellar's own format, and a change of its metadata leaves its bytes as they are
 
   - row: E3
     need: see how an object is encrypted, and tell its content from an older copy
