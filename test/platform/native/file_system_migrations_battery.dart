@@ -21,10 +21,10 @@ import 'package:cellar/src/contract/errors.dart'
         IncompatibleStoreError,
         ObjectNotFoundError,
         WriteError;
-import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:test/test.dart';
 
+import '../../harness/test_encryption.dart';
 import '../../harness/fake_encryptor.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -528,10 +528,11 @@ void registerFileSystemMigrationsTests() {
         ),
       );
       final inner = fileSystemBackendWithSeams('/store', os: disk);
-      final layer = EncryptedBackend(
-        inner: inner,
-        encryptor: encryptor,
-        keyResolver: const FixedKeyResolver('k'),
+      final layer = encryptedOver(
+        inner,
+        encryption: testEncryption(
+          legacy: testLegacy(encryptor: encryptor, key: 'k'),
+        ),
       );
 
       expect(await layer.read('aA'), _bytes(9));

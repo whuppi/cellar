@@ -14,11 +14,12 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaSeal;
 import 'package:test/test.dart';
 
 import '../../../tool/compat/api_2/encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/committed_chunked_store.dart';
-import '../../harness/fake_encryptor.dart';
 import '../../harness/header_reads.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -29,6 +30,16 @@ Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
 
 const _encryptor = TestObjectEncryptorV2();
 final _secret = _bytes('the secret text');
+
+/// The layer of this build over [store], which reads what 1.0.0 encrypted
+/// through its own encryptor, and the plain objects 1.0.0 kept beside them.
+EncryptedBackend _over(StorageBackend store) => encryptedOver(
+  store,
+  bucket: 'main',
+  encryption: testEncryption(
+    legacy: testLegacy(encryptor: _encryptor, key: 'key'),
+  ),
+);
 
 /// Copies the folder [from] to [to], which it makes, with new file times.
 void _copyFolder(String from, String to) {
@@ -107,15 +118,10 @@ void registerRecordOfBodyTests() {
   ) async {
     final notices = <String>[];
     final reads = HeaderReads(make(notices.add), _encryptor.headerSize);
-    final cellar = Cellar.withBackends(
-      {'main': reads},
-      defaultBucket: 'main',
-      encryption: const CellarEncryption(
-        encryptor: _encryptor,
-        keyResolver: FixedKeyResolver('key'),
-      ),
-    );
+    final layer = _over(reads);
+    final cellar = Cellar.withBackends({'main': layer}, defaultBucket: 'main');
     await cellar.open();
+    addTearDown(layer.dispose);
     addTearDown(cellar.dispose);
     addTearDown(reads.inner.dispose);
     reads.count = 0;
@@ -165,8 +171,10 @@ void registerRecordOfBodyTests() {
     });
 
     for (final state in ['write-kill', 'stale']) {
-      test('a move writes the truth and keeps the time ($state)', () async {
+      test('a move writes the truth and takes the time of the move, and a move '
+          'of the sealed object keeps it ($state)', () async {
         final folder = laid(state);
+        File('$folder/secret').setLastModifiedSync(DateTime.utc(2020));
         final at = await openedAt(folder);
         final before = (await at.cellar.head('secret'))!;
         await at.cellar.move('secret', 'moved');
@@ -176,12 +184,21 @@ void registerRecordOfBodyTests() {
         expect(at.reads.count, 0);
         expect(info.encrypted, isTrue);
         expect(info.size, _secret.length);
-        expect(info.lastModified, before.lastModified);
+        // The move sealed what 1.0.0 encrypted, so its bytes are new ones.
+        expect(before.lastModified, DateTime.utc(2020));
+        expect(info.lastModified.isAfter(before.lastModified), isTrue);
         expect(await at.cellar.read('moved'), _secret);
         final record = jsonDecode(
           File('$folder/moved.meta.json').readAsStringSync(),
         ) as Map<String, Object?>;
-        expect((record['metadata']! as Map)['cellar.encrypted'], 'true');
+        expect((record['metadata']! as Map).keys, [metaSeal]);
+
+        // A sealed object is moved by its store, which keeps its time.
+        await at.cellar.move('moved', 'again');
+        final again = (await at.cellar.head('again'))!;
+        expect(again.lastModified, info.lastModified);
+        expect(again.encrypted, isTrue);
+        expect(await at.cellar.read('again'), _secret);
       });
 
       test('a metadata change settles the object ($state)', () async {
@@ -201,8 +218,10 @@ void registerRecordOfBodyTests() {
           File('$folder/secret.meta.json').readAsStringSync(),
         ) as Map<String, Object?>;
         expect(record['v'], 1);
-        expect((record['metadata']! as Map)['cellar.encrypted'], 'true');
-        expect((record['metadata']! as Map)['cellar.originalSize'], '15');
+        expect(
+          (record['metadata']! as Map).keys,
+          unorderedEquals(['m', metaSeal]),
+        );
       });
     }
 
@@ -356,6 +375,8 @@ void registerRecordOfBodyTests() {
       expect((await at.cellar.head('empty'))!.size, 0);
       expect((await at.cellar.head('empty'))!.encrypted, isTrue);
 
+      // The change sealed it, so the object 1.0.0 stored is laid once more.
+      _copyFolder('test/fixtures/cut_1_0_0/headerAlone', folder);
       File('$folder/empty.meta.json').deleteSync();
       File('$folder/empty_stream.meta.json').writeAsStringSync('{"conte');
       final corrupt = throwsA(isA<CorruptedObjectError>());
@@ -454,11 +475,7 @@ void registerRecordOfBodyTests() {
     final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
     addTearDown(upgrade.dispose);
     final reads = HeaderReads(upgrade, _encryptor.headerSize);
-    final layer = EncryptedBackend(
-      inner: reads,
-      encryptor: _encryptor,
-      keyResolver: const FixedKeyResolver('key'),
-    );
+    final layer = _over(reads);
     Future<int> headsAndList() async {
       final page = await layer.listPage('', limit: 1000, withInfo: true);
       var encrypted = 0;
@@ -616,13 +633,9 @@ void registerRecordOfBodyTests() {
   group('a store of this build whose file times were lost', () {
     /// `enc` encrypted, `like` a plain object that begins like a ciphertext, and
     /// `cut` an encrypted object whose bytes are then replaced by as many that
-    /// hold no header.
+    /// do not open.
     Future<Uint8List> seed(StorageBackend raw) async {
-      final layer = EncryptedBackend(
-        inner: raw,
-        encryptor: _encryptor,
-        keyResolver: const FixedKeyResolver('key'),
-      );
+      final layer = _over(raw);
       final like = await _encryptor.encryptBytes(_bytes('not ours'), 'other');
       await layer.write('enc', _secret);
       await layer.write('enc_stream', _secret);
@@ -647,7 +660,7 @@ void registerRecordOfBodyTests() {
       expect((await at.cellar.head('like'))!.encrypted, isFalse);
       await expectLater(
         at.cellar.read('cut'),
-        throwsA(isA<CorruptedObjectError>()),
+        throwsA(isA<ChunkVerificationError>()),
       );
       expect(stale(at.notices), isEmpty);
     }
