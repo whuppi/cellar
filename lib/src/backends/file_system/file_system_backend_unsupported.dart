@@ -62,7 +62,7 @@ final class FileSystemBackend
 
   /// Throws [UnsupportedError] — see the io variant.
   @override
-  Future<int> mark() => throw UnsupportedError('stub');
+  Future<int> commitToken() => throw UnsupportedError('stub');
 
   /// Throws [UnsupportedError] — see the io variant.
   @override

@@ -1230,7 +1230,7 @@ it read it. Nothing in it is a time. A commit holds its stripes, takes
 the counter's lock, reads the count, writes count plus one in place (one write at
 offset 0, `FileSystemOs.overwriteFile`, never truncating the file), and releases the
 lock, without a flush. A counter file that is missing or short counts zero. Another
-instance reads the count through `mark()`, and `readClock()` answers the same count;
+instance reads the count through `commitToken()`, and `readClock()` answers the same count;
 a count that differs from the one an instance last saw means another instance has
 written.
 
@@ -3164,17 +3164,17 @@ with a fresh walk, over the slow stack too).
 A second instance on one store (another tab, process or isolate) writes without
 telling the first, so a total kept from one instance's reports is false the
 moment the other commits. `capabilities.otherWriters` (`OtherWriters`,
-`lib/src/contract/capabilities/other_writers.dart`) lets a backend say so: `mark()` answers a
+`lib/src/contract/capabilities/other_writers.dart`) lets a backend say so: `commitToken()` answers a
 number that is different from the last answer when another instance has
 committed since, `settle()` completes when every commit counted before the last
-`mark()` is visible to a listing. A commit of this instance, whether it
-succeeds or fails and however many are in flight, never moves the mark. A
+`commitToken()` is visible to a listing. A commit of this instance, whether it
+succeeds or fails and however many are in flight, never changes the token. A
 backend that cannot tell offers null, and the runner then works as it does for
 one writer.
 
 **Where the count lives.** On the filesystem it is the number of commits in the
 commit counter (`.cellar/clock`, **The commit counter**), which every commit raises under the
-clock's lock; the backend subtracts the commits it made itself, so the mark is
+clock's lock; the backend subtracts the commits it made itself, so the token is
 the commits of the others. On IndexedDB it is the `commits` row of the `reserved` store, raised inside the
 transaction of every commit of an object: `write`, `writeStream`, `replaceMetadata`,
 `delete`, `deletePrefix`, `copy` and `move`, never a put of a chunk of a fill and never
@@ -3186,20 +3186,20 @@ key leaves the count alone.
 change is visible, and holds its stripe lock from before it counts until after
 its change. An instance that reads the count and then passes through every
 stripe lock has waited for every commit that had counted. A commit that counts
-after the read shows as a different mark later. IndexedDB counts and shows a
+after the read shows as a different token later. IndexedDB counts and shows a
 commit in one transaction, so its `settle()` completes at once.
 
 **Own commits on the web.** The instance counts its own completed commits when
-their transactions complete, and `mark()` reads the record through a
+their transactions complete, and `commitToken()` reads the record through a
 `readwrite` transaction that writes nothing. Transactions whose scopes overlap
 run in the order they were created, and every counted commit opens the objects
-store, so every commit created before a `mark()` has completed, and been counted,
-before the `mark()` reads, and none created after it has: neither a commit in
-flight nor a failed one (never counted, since it never completes) moves the mark.
+store, so every commit created before a `commitToken()` has completed, and been counted,
+before the `commitToken()` reads, and none created after it has: neither a commit in
+flight nor a failed one (never counted, since it never completes) changes the token.
 
-**The runner.** Each bucket keeps the mark at which its known total was proven.
-A walk takes a mark, settles, reads its pages, takes a mark again, and is exact
-only if the two are equal; `countBytes` asks for the mark before it answers from
+**The runner.** Each bucket keeps the token at which its known total was proven.
+A walk takes a token, settles, reads its pages, takes a token again, and is exact
+only if the two are equal; `countBytes` asks for the token before it answers from
 the known total, and walks when it differs. With `enforceOnWrite` each instance
 holds its own view of the size, its last walk plus its own changes, within the
 limit: with several instances the bucket can pass its limit by what the others

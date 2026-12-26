@@ -198,8 +198,8 @@ class IndexedDbStore
   bool get holdsOlderObjects => _older.engine != null;
 
   @override
-  /// See [IdbTransactions.mark].
-  Future<int> mark() => _transactions.mark();
+  /// See [IdbTransactions.commitToken].
+  Future<int> commitToken() => _transactions.commitToken();
 
   @override
   /// See [IdbTransactions.settle].

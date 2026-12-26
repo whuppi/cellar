@@ -134,9 +134,9 @@ class BucketLedger {
   /// What the scope's backend knows of other instances on the store, or null.
   OtherWriters? writers;
 
-  /// The backend's mark at which [known] was proven. Another instance has
-  /// written since when the backend's mark is different now.
-  int? mark;
+  /// The backend's commit token at which [known] was proven. Another instance has
+  /// written since when the backend's token is different now.
+  int? commitToken;
 
   /// The walk of the running pass, while it reads pages.
   WalkTracker? walk;

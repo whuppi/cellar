@@ -332,7 +332,7 @@ final class EvictionPass {
       // What other instances have committed so far, and every commit of
       // theirs that was counted is visible to the pages below.
       final writers = bucket.writers;
-      final markBefore = writers == null ? null : await writers.mark();
+      final tokenBefore = writers == null ? null : await writers.commitToken();
       await writers?.settle();
       if (_stopped.isCompleted) return current();
       // A commit whose notice came before the walk may show its change to a
@@ -449,17 +449,17 @@ final class EvictionPass {
           }
         }
         // Reports that arrive during this await still reach the walk.
-        final markAfter = writers == null ? null : await writers.mark();
+        final tokenAfter = writers == null ? null : await writers.commitToken();
         // No await from here to the end of the block: no report can arrive
         // between.
         estimate = walk.total;
         walked = true;
         began ??= estimate;
         if (reports) {
-          final alone = markBefore == markAfter;
+          final alone = tokenBefore == tokenAfter;
           if (walk.isExact && alone) {
             bucket.known = estimate;
-            bucket.mark = markBefore;
+            bucket.commitToken = tokenBefore;
           } else if (!alone) {
             // An instance that is not this one wrote beside the walk.
             bucket.known = null;

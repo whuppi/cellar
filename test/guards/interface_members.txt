@@ -29,7 +29,7 @@ ObjectMaterializer	Future<MaterializedObject> materialize(String key, {bool decr
 ObjectMaterializer	Future<MaterializedObject> materializeStream(Stream<List<int>> stream, {required String key});
 ObjectMover	Future<void> move(String sourceKey, String destKey);
 ObjectVerifier	Future<VerifyOutcome> verify(String key);
-OtherWriters	Future<int> mark();
+OtherWriters	Future<int> commitToken();
 OtherWriters	Future<void> settle();
 PartHold	Future<void> release();
 PartHolds	Future<PartHold> holdShared(String generation);

@@ -466,14 +466,14 @@ final class FileSystemBackend
 
   /// The commits of every other instance on this bucket's folder, as a
   /// number that is different when one has committed (see
-  /// [OtherWriters.mark]). Reads the clock's file under its lock, in the order
+  /// [OtherWriters.commitToken]). Reads the clock's file under its lock, in the order
   /// of this instance's own commits of the clock. A folder that does not exist
   /// answers 0 and is not created.
   @override
-  Future<int> mark() => _clock.mark();
+  Future<int> commitToken() => _clock.commitToken();
 
   /// Passes through every stripe's lock, so that each commit that was counted
-  /// before the last [mark] has ended: a commit holds its stripe from before it
+  /// before the last [commitToken] has ended: a commit holds its stripe from before it
   /// counts until its change is visible. A folder that does not exist has no
   /// commit to wait for and is not created.
   @override
@@ -774,7 +774,7 @@ final class FileSystemBackend
 }
 
 /// The commits the clock file of [backend] holds, as [FileSystemBackend]'s
-/// `mark` counts them. Only the VM tests call it, through this file's src
+/// `commitToken` counts them. Only the VM tests call it, through this file's src
 /// path: the public libraries never export it, and the conditional pair's stub
 /// does not declare it.
 @visibleForTesting

@@ -30,7 +30,7 @@ const _sites = <({String file, String member, String reason})>[
   ),
   (
     file: 'lib/src/backends/indexed_db/store/idb_transactions.dart',
-    member: 'mark',
+    member: 'commitToken',
     reason: 'a read of the counter: a count that moved on a read would hide another instance\'s commit',
   ),
   (

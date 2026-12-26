@@ -383,7 +383,7 @@ final _operations = <_Operation>[
     keys: {'k', 'k2'},
   ),
   _Operation('verifier: verify', (b) => b.verify('k')),
-  _Operation('otherWriters: mark', (b) => b.mark(), keys: {''}),
+  _Operation('otherWriters: commitToken', (b) => b.commitToken(), keys: {''}),
   _Operation('otherWriters: settle', (b) => b.settle(), keys: {''}),
   _Operation('leftovers: sweep', (b) => b.sweep(), keys: {''}),
   _Operation(
