@@ -8,7 +8,7 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 ## What's in scope
 
-- **The encryption seam misbehaving** — cellar ships no cryptography, but it routes bytes through the caller's `ObjectEncryptor`. If the pipeline ever writes plaintext where the configuration said encrypt, returns ciphertext as if it were plaintext instead of throwing `EncryptionKeyMissingError`, or skips chunk-MAC verification on a read path, that's a security report.
+- **The encryption layer misbehaving** — cellar makes the format of an encrypted object, over the cipher (`SealCipher`) and the wrapping keys that the caller gives it. An `ObjectEncryptor` of the caller only reads the objects that it encrypted itself. If cellar ever writes plaintext where the configuration said encrypt, returns ciphertext as if it were plaintext instead of throwing `EncryptionKeyMissingError`, or skips the check of a chunk on a read path, that's a security report.
 
 - **Tenant scoping leaks** — `keyPrefix` is a tenant boundary. Any operation that lets one scoped cellar read, list, or overwrite another scope's objects (other than the documented `clearBucket` cross-tenant clear) is a security issue.
 
@@ -18,15 +18,19 @@ Report privately via [GitHub Security Advisories](https://github.com/whuppi/cell
 
 - **Crashes or hangs from corrupted stored data** — these are bugs, not vulnerabilities. Report them as [regular issues](https://github.com/whuppi/cellar/issues).
 
-- **The strength of your crypto** — cellar is bring-your-own-encryption; the cipher, key management, and key storage are the caller's. A weak `ObjectEncryptor` implementation is not a cellar vulnerability.
+- **The strength of your crypto** — the cipher, the wrapping keys and the place where they are kept are the caller's. A weak `SealCipher` or `ObjectEncryptor` implementation is not a cellar vulnerability.
 
-- **OS-level access to the storage directories** — cellar stores app-private data where the caller points it. An attacker with filesystem access to those directories is outside the model; at-rest protection is what the encryption seam is for.
+- **OS-level access to the storage directories** — cellar stores app-private data where the caller points it. An attacker with filesystem access to those directories is outside the model; at-rest protection is what encryption is for.
 
 - **Network attacks** — cellar makes no network requests; a remote backend you implement owns its own transport security.
 
 ## What the encryption layer does not cover
 
-Keys, content types, your own metadata, sizes and dates are stored in the clear. So are the bucket's state record and everything in a volume. A handle from `materialize(decrypt: true)` is a plain file until its `dispose()`, or until the next open after a crash. Whoever can change the store can swap two objects encrypted under one key, or put back an older one; cellar does not detect either.
+Keys, content types, your own metadata, sizes and dates are stored in the clear. So are the bucket's state record and everything in a volume. A handle from `materialize(decrypt: true)` is a plain file until its `dispose()`, or until the next open after a crash. Whoever can change the store can delete an object, or put back an older version of it with its record, and cellar does not detect the older version.
+
+An encrypted object is bound to the name of its bucket and to its storage key. Put under another storage key or into another bucket, it does not decrypt, and the read throws `EncryptionKeyRejectedError`. The binding does not name the store: two stores that are opened with one wrapping key can exchange the objects of one bucket name and one storage key. It also does not cover an object that the caller's `ObjectEncryptor` reads. While a cellar has an `encryptorFormat`, such an object can be put under any storage key, and the read returns what that encryptor accepts.
+
+The README has the whole list: [What encryption does not protect](README.md#what-encryption-does-not-protect).
 
 ## Operational notes (known, accepted)
 

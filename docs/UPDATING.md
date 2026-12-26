@@ -40,7 +40,7 @@ trust memory or docs):
 | Pinned behavior | Where it's relied on | Re-verify when |
 |---|---|---|
 | Native roots are caller-supplied — `initBackendForBucket` throws without them; the core reads no environment | `default_backend_io.dart` | if anyone proposes re-adding convention guessing: autos live in cellar_flutter, never here |
-| `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `indexed_db_backend_web.dart` | any package:web major |
+| `package:web` IndexedDB surface (`indexedDB.open/deleteDatabase`, request event model) | `store/idb_requests.dart`, `store/idb_connection.dart` | any package:web major |
 | `indexedDB.open(name)` without a version opens an existing database at its current version, and fires `upgradeneeded` with `oldVersion == 0` when absent, which is aborted so nothing is created — how volume existence, copy and a newer store's version are read; `indexedDB.databases()` is never called, since Firefox 126 does not answer it while a delete is blocked | `store/idb_connection.dart`, `store/volume_databases.dart` | any package:web major or browser change to open, abort or `upgradeneeded` |
 | `kCFURLIsExcludedFromBackupKey` as the backup-exclusion promise, stored in the raw `com.apple.metadata:com_apple_backup_excludeItem` attribute with the value the system's own property layer writes (61-byte plist on macOS, 22 ASCII bytes `com.apple.MobileBackup` on iOS) and read back through the property layer; the deprecated raw attribute whose *name* is `com.apple.MobileBackup` is never used | `os/shared/darwin/darwin_backup_exclusion.dart` | OS majors; both halves are observed end-to-end (roadmap) |
 | Windows `DeleteFile` sharing-violation + rename-with-open-handles behavior | `os/platform/windows/windows_file_system_os.dart` tombstones; the real calls are NT calls (`win32_ffi_calls.dart`) that return their status | never expected to change; the CI Windows leg would catch it |
@@ -96,8 +96,11 @@ still break is code, which the steps below find.
 5. Add the `test-all` label and read every row of the Checks run.
 6. Merge the pull request whole, or keep it open.
 
-There is no second pass over an app template: `example/` holds one Dart
-file and a README, with no platform folders to compare.
+`example/` holds one Dart file and a README, with no platform folders.
+`example_flutter/` has two, `android/` and `ios/`, which come from Flutter's
+app template. After an upgrade, make a new app with the new Flutter in a
+folder outside the repository (`flutter create --platforms=android,ios`),
+compare its two folders with these, and take over what the template changed.
 
 ---
 

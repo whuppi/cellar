@@ -73,8 +73,9 @@ No AI co-author lines in commits: the maintainer is the author. Never force-push
 - No `dart:io` reachable from `lib/cellar.dart` on web — the barrel
   stays web-safe via the conditional exports in `default_backend/`
   and the backend split. `dart:io` code lives behind `*_io.dart` files and `os/`
-  only. Held by `make platforms`, which fails when pana drops
-  the web platform.
+  only; the other files of the filesystem backend may import
+  `FileSystemException` from it and nothing else. Held by `make platforms`, which fails when pana drops
+  the web platform, and by `make test-guards`.
 - **The core never guesses storage locations.** No environment reads,
   no conventions, no plugin asks. Locations arrive via `roots:`, or a `FileSystemBackend` given to
   `Cellar.withBackends` — autos belong to `cellar_flutter`. Held by the "construction
