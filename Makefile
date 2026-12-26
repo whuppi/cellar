@@ -220,10 +220,16 @@ lint-shell:
 #                    - every battery imported by the native suite and
 #                      the web suite; a test/platform/web/ battery is
 #                      web-suite only; a test/platform/native/ battery
-#                      is native-file-system-runner only; a
+#                      is in one of the two native file system
+#                      runners and in no other; a
 #                      test/stress/ battery is
 #                      native-stress-runner only
+#                    - no test sets Directory.current — the runner files
+#                      are isolates of one process, with one current folder
 # ═══════════════════════════════════════════════════════════════════
+
+# The files that run the batteries of test/platform/native/, each battery in one.
+FILE_SYSTEM_RUNNERS := test/runners/native_file_system_runner_test.dart test/runners/native_earlier_stores_runner_test.dart
 
 words-guard:
 	@bash tool/ci_tool.sh tool/words_guard.sh
@@ -311,12 +317,16 @@ test-guards: words-guard
 	  case "$$f" in \
 	    test/platform/web/*) \
 	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (web-only battery in native runner)\n"; \
-	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart && bad="$$bad$$f (web-only battery in native file system runner)\n"; \
+	      grep -q "$$rel" $(FILE_SYSTEM_RUNNERS) && bad="$$bad$$f (web-only battery in a native file system runner)\n"; \
 	      grep -q "$$rel" test/runners/web_batteries.dart \
 	        || grep -q "$$rel" test/runners/web_no_blob_put_runner_test.dart \
 	        || bad="$$bad$$f (missing from web runner)\n"; ;; \
 	    test/platform/native/*) \
-	      grep -q "$$rel" test/runners/native_file_system_runner_test.dart || bad="$$bad$$f (missing from native file system runner)\n"; \
+	      case "$$(grep -l "$$rel" $(FILE_SYSTEM_RUNNERS) | wc -l | tr -d ' ')" in \
+	        1) ;; \
+	        0) bad="$$bad$$f (missing from the native file system runners)\n" ;; \
+	        *) bad="$$bad$$f (in both native file system runners)\n" ;; \
+	      esac; \
 	      grep -q "$$rel" test/runners/native_batteries.dart && bad="$$bad$$f (vm-only battery in native runner)\n"; \
 	      grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; ;; \
 	    *) \
@@ -327,6 +337,11 @@ test-guards: words-guard
 	if [ -n "$$bad" ]; then \
 	  echo "battery/runner completeness violation:"; \
 	  printf "$$bad"; exit 1; fi
+	@bad=$$(grep -rnE "Directory\.current[[:space:]]*=[^=]" test/ --include="*.dart" || true); \
+	if [ -n "$$bad" ]; then \
+	  echo "a test sets the current folder, which the runner files beside it share —"; \
+	  echo "name a file below the current folder instead:"; \
+	  echo "$$bad"; exit 1; fi
 	@bad=""; \
 	for f in $$(find test/stress -name "*_battery.dart"); do \
 	  rel=$${f#test/}; \
@@ -503,7 +518,7 @@ compat-manifest:
 
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat
-	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_file_system_runner_test.dart -n compat
+	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) $(FILE_SYSTEM_RUNNERS) -n compat
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) -p $(BROWSER) test/runners/web_runner_test.dart -n compat
 
 # Every offline test of the tool scripts: each *_test.sh under tool/ that git
