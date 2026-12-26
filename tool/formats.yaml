@@ -203,7 +203,10 @@ formats:
       and cache names is not a field to add. Objects of format 1 stay as they
       are and are read through the application's old encryptor.
     reader: null
-    fixtures: []
+    fixtures:
+      - test/fixtures/compat/v2.0.0-dev.0/sealed
+      - test/fixtures/compat/v2.0.0-dev.0/sealedParts
+      - test/fixtures/compat/v2.0.0-dev.0/webSealed
     allowed_imports: []
 
   - owner: part_store
