@@ -27,5 +27,6 @@ UnixNumbers linuxKernelNumbersWith(int Function() errno) => UnixNumbers(
   noSpace: linuxNoSpace,
   overQuota: linuxOverQuota,
   flushRefusals: linuxFlushRefusals,
+  folderGoing: const {},
   errno: errno,
 );

@@ -16,6 +16,7 @@ final class UnixNumbers {
     required this.noSpace,
     required this.overQuota,
     required this.flushRefusals,
+    required this.folderGoing,
     required this.errno,
   });
 
@@ -46,6 +47,10 @@ final class UnixNumbers {
   /// The error numbers that say the system cannot flush a folder above the
   /// bucket.
   final List<int> flushRefusals;
+
+  /// The error numbers, besides `ENOENT`, of a new name in a folder that another
+  /// call is removing at that moment.
+  final Set<int> folderGoing;
 
   /// The calling thread's error number, read right after a call. Each C
   /// library's accessor is looked up on its first call, never when a class is

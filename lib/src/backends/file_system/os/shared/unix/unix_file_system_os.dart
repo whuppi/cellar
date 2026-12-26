@@ -101,6 +101,11 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
       super.isAbsent(error) || error.osError?.errorCode == noSuchFile;
 
   @override
+  bool isFolderGone(FileSystemException error) =>
+      super.isFolderGone(error) ||
+      numbers.folderGoing.contains(error.osError?.errorCode);
+
+  @override
   bool isPathTooLong(FileSystemException error) =>
       error.osError?.errorCode == numbers.pathTooLong;
 

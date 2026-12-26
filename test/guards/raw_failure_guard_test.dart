@@ -36,6 +36,7 @@ const _pure = {
   'isFolderInUse',
   'isCrossDevice',
   'isAbsent',
+  'isFolderGone',
   'isPathTooLong',
   'isStoreFull',
   'isReadOnlyVolume',

@@ -16,6 +16,7 @@ const UnixNumbers xnuNumbers = UnixNumbers(
   noSpace: xnuNoSpace,
   overQuota: xnuOverQuota,
   flushRefusals: xnuFlushRefusals,
+  folderGoing: {xnuInvalidArgument},
   errno: darwinErrno,
 );
 
@@ -24,6 +25,12 @@ const int xnuNoSpace = 28;
 
 /// `EDQUOT`, "Disc quota exceeded" (`#define EDQUOT 69`).
 const int xnuOverQuota = 69;
+
+/// `EINVAL`, "Invalid argument" (`#define EINVAL 22`). Measured on macOS 27.3 with
+/// APFS, no page says it: a file made in a folder, or renamed into it, while
+/// another process removes the folder fails with this number at times, and with
+/// `ENOENT` at others.
+const int xnuInvalidArgument = 22;
 
 /// `EPERM` 1, `EACCES` 13, `EINVAL` 22, `ENOTTY` 25, `EROFS` 30, `ENOTSUP` 45 and
 /// `EOPNOTSUPP` 102 on Apple platforms.

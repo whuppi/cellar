@@ -54,16 +54,20 @@ final class NameConflicts {
   /// above it, takes the folder away while it is empty. When that object is
   /// there now, this throws [KeyConflictError]; when nothing is there and the
   /// step failed for that, [FolderTaken]. For any other failure it returns.
+  ///
+  /// A folder that is there now proves nothing when the step says that it was
+  /// gone: another call can have made it again since.
   Future<void> refuseTaken(
     String path,
     FileSystemException error,
     StackTrace stack,
   ) async {
-    if (await _context.os.folderExists(parentOf(path))) return;
+    final wasGone = _context.os.isFolderGone(error);
+    if (!wasGone && await _context.os.folderExists(parentOf(path))) return;
     final key = _paths.keyOfPath(path);
     final above = await _listing.objectAbove(key);
     if (above != null) throw KeyConflictError(key, conflictsWith: above);
-    if (_context.os.isAbsent(error)) throw FolderTaken(error, stack);
+    if (wasGone) throw FolderTaken(error, stack);
   }
 
   /// Runs [step], a rename onto the name [folder] for the object of [key]. When

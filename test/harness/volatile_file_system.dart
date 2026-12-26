@@ -1167,6 +1167,11 @@ class VolatileFileSystem implements FileSystemOs {
   @override
   bool isAbsent(FileSystemException error) => error is PathNotFoundException;
 
+  /// As on a Mac: `EINVAL` 22 is an answer for a folder that is being removed.
+  @override
+  bool isFolderGone(FileSystemException error) =>
+      isAbsent(error) || error.osError?.errorCode == 22;
+
   @override
   bool isPathTooLong(FileSystemException error) =>
       error.osError?.errorCode == 63;

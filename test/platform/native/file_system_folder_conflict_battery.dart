@@ -6,7 +6,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show FileSystemException;
+import 'dart:io' show FileSystemException, OSError, PathNotFoundException;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
@@ -350,6 +350,62 @@ void registerFileSystemFolderConflictTests() {
     }
   }
 
+  for (final MapEntry(key: how, value: put) in _puts.entries) {
+    test('a $how to a/c makes the folder again when it went under the call, '
+        'whatever the system calls that', () async {
+      final disk = _Going();
+      final store = fileSystemBackendWithSeams('/s', os: disk);
+      await store.write('src', _under);
+      // What macOS answers for a new name in a folder that is being removed.
+      disk.goes = (path) => FileSystemException(
+        'Cannot open file',
+        path,
+        const OSError('Invalid argument', 22),
+      );
+      expect(await _told(put(store)), isNull);
+      expect(disk.goes, isNull, reason: 'the folder went');
+      expect(await store.read('a/c'), _under);
+    });
+
+    test('a $how to a/c goes on when the folder went under the call and '
+        'another call has made it again', () async {
+      final disk = _Going()..comesBack = true;
+      final store = fileSystemBackendWithSeams('/s', os: disk);
+      await store.write('src', _under);
+      disk.goes = (path) => PathNotFoundException(
+        path,
+        const OSError('No such file or directory', 2),
+      );
+      expect(await _told(put(store)), isNull);
+      expect(disk.goes, isNull, reason: 'the folder went');
+      expect(await store.read('a/c'), _under);
+    });
+  }
+
+  test('a failure that has nothing to do with the folder is told as it is, '
+      'the folder there or not', () async {
+    for (final back in [true, false]) {
+      final disk = _Going()
+        ..comesBack = back
+        ..always = true;
+      final store = fileSystemBackendWithSeams('/s', os: disk);
+      await store.write('src', _under);
+      disk.goes = (path) => FileSystemException(
+        'Cannot open file',
+        path,
+        const OSError('Permission denied', 13),
+      );
+      final error = await _told(store.write('a/c', _under));
+      expect(error, isA<WriteError>());
+      expect(
+        ((error! as WriteError).cause! as FileSystemException)
+            .osError!
+            .errorCode,
+        13,
+      );
+    }
+  });
+
   test('with no file locks the error says what is not known', () async {
     final disk = _Stopped()..lockSupported = false;
     final one = fileSystemBackendWithSeams('/s', os: disk);
@@ -416,5 +472,44 @@ final class _Locks extends VolatileFileSystem {
   }) {
     asked.add(path);
     return super.lockFile(path, wait: wait, shared: shared);
+  }
+}
+
+/// A disk whose folder `/s/a` another call removes, empty, under the first call
+/// that puts a name into it: that call fails with what [goes] gives.
+final class _Going extends VolatileFileSystem {
+  FileSystemException Function(String path)? goes;
+
+  /// Whether the folder is there again before the call has its answer.
+  bool comesBack = false;
+
+  /// Whether it goes under every such call, not only the first.
+  bool always = false;
+
+  Future<void> _put(String path) async {
+    final error = goes;
+    if (error == null || !path.startsWith('/s/a/')) return;
+    if (!always) goes = null;
+    await super.deleteFolder('/s/a', recursive: false);
+    if (comesBack) await super.createFolder('/s/a');
+    throw error(path);
+  }
+
+  @override
+  Future<void> writeFile(String path, Uint8List bytes) async {
+    await _put(path);
+    return super.writeFile(path, bytes);
+  }
+
+  @override
+  Future<FileWriter> openWrite(String path) async {
+    await _put(path);
+    return super.openWrite(path);
+  }
+
+  @override
+  Future<void> copyFile(String fromPath, String toPath) async {
+    await _put(toPath);
+    return super.copyFile(fromPath, toPath);
   }
 }
