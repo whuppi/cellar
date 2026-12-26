@@ -285,6 +285,30 @@ void runSealedTransfersBattery(
       });
     }
 
+    for (final again in [false, true]) {
+      test('a move by a mover that cannot rewrite a record, of a plain object '
+          'that a sealed one replaces just before it'
+          '${again ? ', and another right after' : ''}: it opens at its new '
+          'place', () async {
+        final bare = NoEtagsBackend(made.store);
+        final mixed = sealedBox(bare, mode: EncryptionMode.byDefault);
+        addTearDown(mixed.dispose);
+        await made.store.write('p', _bytes(30));
+        bare.beforeMove = () => other.write('p', _bytes(5000, 9));
+        var looks = 0;
+        bare.afterHead = () async {
+          // The first look at the destination follows the move.
+          if (again && ++looks == 2) await other.write('p', _bytes(6000, 10));
+        };
+        await mixed.capabilities.mover!.move('p', 'q');
+        expect(
+          await mixed.read('q'),
+          again ? _bytes(6000, 10) : _bytes(5000, 9),
+        );
+        expect(await mixed.exists('p'), isFalse);
+      });
+    }
+
     test('a copy of a plain object onto its own key never deletes the sealed '
         'one that replaced it', () async {
       final mixed = sealedBox(store, mode: EncryptionMode.byDefault);

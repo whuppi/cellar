@@ -70,9 +70,16 @@ final class NoEtagsBackend extends ForwardingBackend implements ObjectMover {
     storeAccess: null,
   );
 
+  /// Runs once, before the next change of the store's own mover.
+  Future<void> Function()? beforeMove;
+
   @override
-  Future<void> move(String sourceKey, String destKey) =>
-      inner.capabilities.mover!.move(sourceKey, destKey);
+  Future<void> move(String sourceKey, String destKey) async {
+    final act = beforeMove;
+    beforeMove = null;
+    await act?.call();
+    return inner.capabilities.mover!.move(sourceKey, destKey);
+  }
 
   @override
   Future<ObjectInfo?> head(String key) async {

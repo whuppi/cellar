@@ -2742,6 +2742,8 @@ void runEncryptedBattery() {
 
       // Every move keeps the age, and none reads a head more than the layer
       // needs, whether the object has a stamp or not: one to pick how it moves,
+      // for a plain one that a store moves with its record as it is another
+      // after the move, which shows that no sealed one had taken its place,
       // and for one that is written at the destination another before that
       // commit, which shows that the source is still the one it read. An object
       // of 1.0.0 has three more: one after the look at its header, and the two
@@ -2750,7 +2752,7 @@ void runEncryptedBattery() {
         final written = DateTime.utc(2020, 1, 1);
         for (final (name, rewrites, heads) in [
           ('a plain object', true, 1),
-          ('a plain object', false, 1),
+          ('a plain object', false, 2),
           ('an encrypted object', true, 1),
           ('an encrypted object', false, 2),
           ('an object of 1.0.0', true, 5),

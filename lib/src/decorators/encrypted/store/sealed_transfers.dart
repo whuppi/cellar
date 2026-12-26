@@ -109,7 +109,7 @@ final class SealedTransfers {
     if (_isPlain(info) && inner != null) {
       await _settle(info);
       if (inner is! MetadataRewritingMover) {
-        return inner.move(sourceKey, destKey);
+        return _movePlain(sourceKey, destKey, inner);
       }
       // Another writer may have put a sealed object at the source since its
       // record was read: its wrapped data key opens at that place alone. The
@@ -169,6 +169,30 @@ final class SealedTransfers {
       destKey,
       ifMatch: _inner.capabilities.conditions ? copied.etag : null,
     );
+    throw const _SourceMoved();
+  }
+
+  /// The move of an unencrypted object by [inner], which cannot rewrite its
+  /// record. A sealed one that replaced it since its record was read arrives
+  /// with the wrapped data key of its old place, where alone it opens: it goes
+  /// back, and the move starts over. When the source holds an object again, that
+  /// one had replaced it, so it is deleted instead.
+  Future<void> _movePlain(
+    String sourceKey,
+    String destKey,
+    ObjectMover inner,
+  ) async {
+    await inner.move(sourceKey, destKey);
+    final moved = await _inner.head(destKey);
+    if (moved == null || !_hasSeal(moved.metadata)) return;
+    if (await _inner.exists(sourceKey)) {
+      await _inner.delete(
+        destKey,
+        ifMatch: _inner.capabilities.conditions ? moved.etag : null,
+      );
+    } else {
+      await inner.move(destKey, sourceKey);
+    }
     throw const _SourceMoved();
   }
 
