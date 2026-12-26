@@ -21,17 +21,19 @@ final DateTime _aged = DateTime.utc(2025);
 final Uint8List _data = Uint8List.fromList(List.generate(300, (i) => i % 251));
 
 /// What each call does whose source and destination are one key, over [create]
-/// and over an encryption layer on top of it. [volumes] says that the backend
+/// and over an encryption layer on top of it. [create] gives a store of
+/// cellar's own, where the layer's copy changes the record alone. [volumes] says that the backend
 /// hosts volumes.
 void runOwnKeyBattery(
   String name,
   StorageBackend Function() create, {
   bool volumes = false,
 }) {
-  _runOwnKey(name, create, volumes: volumes);
+  _runOwnKey(name, create, sealed: false, volumes: volumes);
   _runOwnKey(
     'EncryptedBackend over $name',
     () => encryptedOver(create()),
+    sealed: true,
     volumes: volumes,
   );
   _runOwnKey(
@@ -40,6 +42,7 @@ void runOwnKeyBattery(
       create(),
       encryption: testEncryption(wrappingKeys: NewKeyEachCall()),
     ),
+    sealed: true,
     volumes: volumes,
   );
 }
@@ -47,6 +50,7 @@ void runOwnKeyBattery(
 void _runOwnKey(
   String name,
   StorageBackend Function() create, {
+  required bool sealed,
   required bool volumes,
 }) {
   group('one key as source and destination: $name', () {
@@ -96,18 +100,29 @@ void _runOwnKey(
       expect(await backend.exists('nope'), isFalse);
     });
 
-    test('a copy is a new object of the same bytes and metadata: a new etag '
-        'and no age stamp', () async {
-      final before = await whole();
-      await backend.copy('k', 'k');
-      final after = await whole();
-      if (backend.capabilities.conditions) {
-        expect(after.etag, isNot(before.etag));
-      } else {
-        expect(after.etag, isNull);
-      }
-      expect(after.agedFrom, isNull);
-    });
+    test(
+      'a copy ${sealed ? 'seals the data key again, and the object keeps '
+                'its etag, age and time' : 'is a new object of the same bytes and metadata: a new '
+                'etag and no age stamp'}',
+      () async {
+        final before = await whole();
+        await backend.copy('k', 'k');
+        final after = await whole();
+        if (sealed) {
+          expect(after.etag, before.etag);
+          expect(after.agedFrom, _aged);
+          expect(after.lastModified, before.lastModified);
+          expect(after.seal, before.seal);
+          return;
+        }
+        if (backend.capabilities.conditions) {
+          expect(after.etag, isNot(before.etag));
+        } else {
+          expect(after.etag, isNull);
+        }
+        expect(after.agedFrom, isNull);
+      },
+    );
 
     test('a metadata replace with the same metadata takes a new etag and keeps '
         'the age and the time', () async {

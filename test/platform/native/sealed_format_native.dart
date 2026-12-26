@@ -13,8 +13,8 @@ import '../../../tool/compat/core/pack.dart';
 import '../../../tool/compat/make_sealed_fixtures.dart';
 import '../../../tool/compat/native/pack_io.dart';
 import '../../../tool/compat/sealed/sealed_plan.dart';
-import '../../batteries/sealed_fixtures_battery.dart';
-import '../../batteries/sealed_on_disk_battery.dart';
+import '../../batteries/sealed_fixtures_shared.dart';
+import '../../batteries/sealed_on_disk_shared.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 

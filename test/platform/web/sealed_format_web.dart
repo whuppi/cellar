@@ -11,8 +11,8 @@ import '../../../tool/compat/core/idb_dump.dart';
 import '../../../tool/compat/sealed/sealed_plan.dart';
 import '../../../tool/compat/sealed/web_store.dart';
 import '../../../tool/compat/web/idb_io.dart';
-import '../../batteries/sealed_fixtures_battery.dart';
-import '../../batteries/sealed_on_disk_battery.dart';
+import '../../batteries/sealed_fixtures_shared.dart';
+import '../../batteries/sealed_on_disk_shared.dart';
 import '../../harness/timeouts.dart';
 
 /// The `objects` row of a sealed object.

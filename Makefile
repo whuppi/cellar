@@ -240,7 +240,7 @@ test-guards: words-guard
 	  echo "a platform library in the testing library — it is the same on"; \
 	  echo "every platform:"; \
 	  echo "$$bad"; exit 1; fi
-	@empty=$$(find lib test -type d -empty); \
+	@empty=$$(find lib test -name .dart_tool -prune -o -type d -empty -print); \
 	if [ -n "$$empty" ]; then \
 	  echo "empty directories — incomplete or superseded work, delete them:"; \
 	  echo "$$empty"; exit 1; fi

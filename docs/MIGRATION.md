@@ -178,7 +178,7 @@ final fallback = cellar.defaultBucket;
 
 In 1.0.0 your `FileEncryptor` made the format of an encrypted object. In 2.0.0 cellar makes it. Your app gives cellar a cipher, the `CipherSuite`, and a key of 32 bytes, the `WrappingKey`. Your old encryptor and key resolver have one job left: they read the objects that 1.0.0 encrypted.
 
-**`CellarEncryption`** — Pass a suite and a wrapping key, and put your two old classes into `legacy:`. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the suite `aes256Gcm`, the `mySuite` of the samples here. The wrapping key is a new key: 32 random bytes that your app makes one time and keeps in the keystore of the system.
+**`CellarEncryption(encryptor:)`** — It is gone, and so is `keyResolver:`. Pass a suite and a wrapping key, and put your two old classes into `legacy:`. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the suite `aes256Gcm`, the `mySuite` of the samples here. The wrapping key is a new key: 32 random bytes that your app makes one time and keeps in the keystore of the system.
 
 Before:
 ```dart before:cellarEncryption
@@ -207,7 +207,7 @@ What then happens to your stored objects:
 - **A write, a copy or a move of such an object encrypts it in the new format.** A read does not change it, and neither does a change of its metadata.
 - **A bucket now refuses plain objects** unless you say otherwise. The next entry is about that.
 
-**`encryptByDefault`** — It is gone from `CellarEncryption`. Each bucket says it itself, in `BucketConfig(encryptionMode:)`: `encryptByDefault: true` is `EncryptionMode.byDefault`, and `false` is `EncryptionMode.onRequest`. The default is new and stricter than both. It is `EncryptionMode.required`: every write is encrypted, `encrypt: false` throws `ArgumentError`, and a read of a plain object throws `PlainObjectError`. The code compiles unchanged if you never passed `encryptByDefault`, so check this: did your app store a plain object in an encrypted cellar, with `encrypt: false`, or before it had `encryption:`? Then set the mode of that bucket.
+**`CellarEncryption(encryptByDefault:)`** — It is gone. Each bucket says it itself, in `BucketConfig(encryptionMode:)`: `encryptByDefault: true` is `EncryptionMode.byDefault`, and `false` is `EncryptionMode.onRequest`. The default is new and stricter than both. It is `EncryptionMode.required`: every write is encrypted, `encrypt: false` throws `ArgumentError`, and a read of a plain object throws `PlainObjectError`. The code compiles unchanged if you never passed `encryptByDefault`, so check this: did your app store a plain object in an encrypted cellar, with `encrypt: false`, or before it had `encryption:`? Then set the mode of that bucket.
 
 Before:
 ```dart before:encryptByDefault
@@ -309,7 +309,7 @@ class UserKeys implements WrappingKeys {
 
 `withId` gets an id that is stored beside the object, and another person can have changed it. Answer a key only if it can be used for that place, as the sample does. There is no `clearCache`: cellar asks at every write and every read, and null means that there is no key now.
 
-**`WriteOptions.encryptionKey`** — It is gone. The key of an object is chosen by its place, so that a read finds the same one.
+**`WriteOptions(encryptionKey:)`** — It is gone. The key of an object is chosen by its place, so that a read finds the same one.
 
 **`EncryptedBackend`** — It takes `inner`, `bucket`, `encryption` (a `CellarEncryption`), `mode` and `plaintextStore`, in place of `encryptor`, `keyResolver`, `encryptByDefault` and `decryptCache`.
 
