@@ -10,7 +10,7 @@ description: >-
 publish_to: none
 
 environment:
-  sdk: ">=3.13.0 <4.0.0"
+  sdk: ">=3.13.3 <4.0.0"
 
 dependencies:
   # The previous released cellar, from the registry, on purpose: the law can

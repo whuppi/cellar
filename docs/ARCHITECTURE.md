@@ -223,8 +223,9 @@ Each names the test, or says that none exists.
    fails throws `StateError` before any object is read or written. An object
    that 1.0.0 encrypted is read through the application's old
    `ObjectEncryptor` and `EncryptionKeyResolver`, given as
-   `CellarEncryption.legacy`; the layer never writes that format, and any
-   change of such an object seals it. Held by
+   `CellarEncryption.legacy`; the layer never writes a body in that format.
+   A write, a copy (also onto its own key) and a move of such an object seal
+   it; a metadata change writes its record alone and leaves it in its format. Held by
    `test/batteries/seal_format_battery.dart`,
    `test/batteries/sealed_objects_battery.dart` and
    `test/batteries/sealed_layer_battery.dart`.
@@ -367,7 +368,8 @@ lib/
   testing.dart               ← the checks for a backend of your own (no test framework)
   src/
     foundation/              ← small pure tools, below everything: clock, crc32, key_queue,
-                                rev, random_hex; event_loop/ and monotonic/ are its two switches
+                                rev, random_hex; chunk_buffer/, event_loop/ and monotonic/ are its
+                                three switches
     contract/                ← what a backend implements and an app sees: storage_backend,
                                 errors, object_info, volume, write_options, key_locks
       capabilities/          ← the optional parts a backend may offer, one file each
@@ -583,6 +585,7 @@ the facade.
 |---|---|---|
 | The OS seam, `lib/src/backends/file_system/os/` | the calls that differ between native systems | yes: it is the only code that does |
 | The event loop seam, `lib/src/foundation/event_loop/` | one turn of the event loop, by a port message on native and a MessageChannel on the web, never a timer | native against web |
+| The chunk buffer seam, `lib/src/foundation/chunk_buffer/` | the buffer the seal format gathers a chunk in: a plain list on native, and one the browser made on the web, which WebCrypto reads with no copy | native against web |
 | The elapsed-time seam, `lib/src/foundation/monotonic/` | the reading behind `Clock.monotonic`: a `Stopwatch` on native, and `performance.now()` on the web, since a compiled `Stopwatch` reads the wall clock in a worker | native against web |
 | A backend, `lib/src/backends/` | one substrate; it says what it can do in `BackendCapabilities`, by need | its own substrate |
 | The switch, `lib/src/cellar/default_backend/` | the one choice between native and web, by conditional import; its functions return backends and nothing else | native against web |
@@ -2645,9 +2648,9 @@ cellar keeps nothing outside the store, so it cannot tell an older, once-valid c
 When a cellar with encryption opens, for every suite given to it; a failure throws `StateError` naming the suite, before any object is read or written.
 
 1. **Behaviour, every suite.** Seal 33 bytes with 5 bytes of associated data: 49 bytes come back, and the first 33 differ from the plaintext; they open to the input; sealing twice gives the same bytes. The result does not open, with `SealAuthenticationError`, after one bit is flipped in each byte of the nonce in turn, in each of the 16 tag bytes, in a ciphertext byte, or in the associated data; nor under a key that differs in any one byte, each of the 32 in turn. Inputs of 0 and 15 bytes to `open` are refused with `SealAuthenticationError`. An empty plaintext with empty associated data seals to 16 bytes, opens, and does not open with one bit flipped or under another nonce. This step cannot see where a suite puts its tag: for suites 1 to 3 the known answers hold the order "ciphertext, then tag", and for an application's own suite a sealed chunk is the suite's output, exactly 16 bytes longer than its plaintext and opened by the same suite, whose inner layout is the suite's own.
-2. **The lists.** A `seal` and an `open` change none of the lists they are given, and an answer stays as it is when its input is overwritten after the call. **The key is copied.** Import a key, overwrite the caller's list with zeros, seal: the result equals the one made before the overwrite.
+2. **The lists.** A `seal` and an `open` change none of the lists they are given, and an answer stays as it is when its input is overwritten after the call, and when the next call answers. The same bytes as a view into a larger buffer give the same answers, and a list given again with other bytes in it gives the answer of those bytes. **The key is copied.** Import a key, overwrite the caller's list with zeros, seal: the result equals the one made before the overwrite. **Keys stand alone.** Import the same bytes twice, dispose one key: the other seals as before. What the self-test leaves to `CipherSuiteConformance`, since no object is at risk from it: an `ArgumentError` for a key or a nonce of another length, and a second `dispose` of one key. It also leaves two things that would cost time at every open: a chunk of more than 4,096 bytes, and many calls at once.
 3. **Known answers, suites 1 to 3.** Suite 1: test cases 13 (an empty message) and 16 of McGrew and Viega, "The Galois/Counter Mode of Operation"; suite 2: RFC 8439, section 2.8.2; suite 3: draft-irtf-cfrg-xchacha-03, appendix A.3.1; and for each, one full 4 KiB chunk of the vector file by its SHA-256.
-4. **The hash, once.** RFC 4231, test case 2; and RFC 5869, test case 1 (the first 32 bytes of its output), for the object's schedule.
+4. **The hash, once for each suite.** RFC 4231, test case 2; and RFC 5869, test case 1 (the first 32 bytes of its output), for the object's schedule.
 
 The bytes of these vectors are copied from the documents and checked by the vector script.
 
@@ -3389,7 +3392,7 @@ The one place the two backends genuinely differ.
 | `delete` | under the lock, rename the incarnation folder to `.cellar/trash/<id>` in one step, flush, and remove the key's empty folders; after the lock, remove the trash folder. A rename that fails because a file is open (Windows) throws `VolumeInUseError` with nothing changed. The key's `.v…` folders with no `made` that hold at most `data` go after it, and one that cannot go is left for the sweep | one transaction removes the record and puts a tombstone for the database, then the delete of the database is asked and never waited for |
 | `move` in a bucket | one rename of the incarnation folder to a new incarnation under the destination key | one transaction re-keys the record: the database is not copied |
 | `move` to another bucket | the same rename; across filesystems, a copy that commits and then a delete of the source | a copy that commits, then a delete of the source |
-| `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
+| `copy` | copy every file into `.cellar/staging/<id>/`, flush, rename it into place as the destination's incarnation. Every source file's size and modified time are taken before and after, and a change fails the copy with `VolumeInUseError` and removes the staging folder. A file that is listed and that its path does not reach (Linux takes a name that is no text) fails it with a `WriteError`: a copy never leaves one out in silence, since a move to another filesystem then deletes the source | a tombstone for the new database first, a whole-database copy (stores, key paths, auto-increment, indexes, keys and values), then one transaction puts the destination's record and removes the tombstone. No in-use net exists |
 | `size` | the bytes of the files under the incarnation, without `made` | a cursor walk over the records of the database, paid here and nowhere else |
 | what a crash leaves | `trash/` and `staging/` hold only what cellar put there; the sweep at open empties `trash/` at once and `staging/` once its owner is gone; a file the sweep cannot remove waits for the next sweep; with no file locks another instance's `staging/` goes at the opening step alone. A `.v…` folder with no `made` that holds at most `data`, from a create that was cut or an engine that made its old path again, goes at the open with the key folders it empties | a tombstone, which the sweep at open asks the browser to delete again, without the open waiting for it; a copy's only once no instance holds its Web Lock (a day old where there are no Web Locks) |
 | time, commit count, stored-bytes report | none: a volume change is no object change | none: the registry writes count no commit |

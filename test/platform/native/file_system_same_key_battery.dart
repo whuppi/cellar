@@ -7,7 +7,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart' show EncryptedBackend, WriteOptions;
+import 'package:cellar/backend.dart' show WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
@@ -17,10 +17,9 @@ import 'package:cellar/src/testing/same_key/streamed_write.dart'
 import 'package:test/test.dart';
 
 import '../../batteries/same_key_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/faulty_backend.dart';
 import '../../harness/holding_disk.dart';
-import '../../harness/same_key_stacks.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -117,15 +116,7 @@ void registerFileSystemSameKeyTests() {
       final files = FileSystemBackend(base, checksum: checksum);
       addTearDown(files.dispose);
       final faulty = FaultyBackend(files);
-      final encryptedBackend = encrypted
-          ? EncryptedBackend(
-              inner: faulty,
-              encryptor: FakeEncryptor(
-                streamChunkSize: sameKeyEncryptionChunkSize,
-              ),
-              keyResolver: const FixedKeyResolver('same-key'),
-            )
-          : null;
+      final encryptedBackend = encrypted ? encryptedOver(faulty) : null;
       return (
         backend: encryptedBackend ?? files,
         checkResidue: () => _noWriteTempIn(_pathsInFolder(base)),

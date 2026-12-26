@@ -12,6 +12,7 @@ import 'package:cellar/src/cellar/lifecycle/eviction_rules.dart';
 import 'package:cellar/src/cellar/lifecycle/heads_seen.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
+import 'package:cellar/src/cellar/lifecycle/unanswered_run.dart';
 import 'package:cellar/src/cellar/lifecycle/walk_tracker.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
@@ -267,6 +268,7 @@ final class EvictionPass {
         ? <String>{}
         : bucket.takeStuck();
     final refusals = RefusalRun();
+    final questions = UnansweredRun();
     final heads = HeadsSeen();
     final maxAge = rules.maxAge;
     final cutoff = maxAge == null || ageNow == null
@@ -403,6 +405,7 @@ final class EvictionPass {
               judged,
               heads,
               failed,
+              questions,
               cutoff: cutoff,
               trusted: trusted,
             )) {
@@ -438,6 +441,7 @@ final class EvictionPass {
                   judged,
                   heads,
                   failed,
+                  questions,
                   trusted: trusted,
                 )) {
               candidates.add(judged);

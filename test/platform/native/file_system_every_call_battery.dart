@@ -17,7 +17,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
@@ -48,6 +48,11 @@ final class _RefusingDisk extends VolatileFileSystem {
   /// The name of the call that was refused, or null when none was.
   String? refused;
 
+  final Completer<void> _refusal = Completer();
+
+  /// Completes when a call was refused.
+  Future<void> get refusal => _refusal.future;
+
   /// The folder that lies on a disk of its own, so no rename crosses its edge;
   /// null when there is one disk.
   String? secondDevice;
@@ -62,6 +67,7 @@ final class _RefusingDisk extends VolatileFileSystem {
     portCalls++;
     if (portCalls != _at) return;
     refused = name;
+    if (!_refusal.isCompleted) _refusal.complete();
     throw _error;
   }
 
@@ -307,11 +313,7 @@ final class _Operation {
 
 VolumeHost _volumes(FileSystemBackend b) => b.capabilities.volumes!;
 
-EncryptedBackend _layer(FileSystemBackend b) => EncryptedBackend(
-  inner: b,
-  encryptor: FakeEncryptor(),
-  keyResolver: const FixedKeyResolver('key'),
-);
+EncryptedBackend _layer(FileSystemBackend b) => encryptedOver(b);
 
 Future<void> _ignoreMissing(Future<Object?> call) async {
   try {
@@ -833,6 +835,9 @@ void registerFileSystemEveryCallTests() {
         final uncaught = <Object>[];
         await runZonedGuarded(() async {
           final stream = start(fileSystemBackendWithSeams('/store', os: disk));
+          // The refusal is for this opening: the encryption layer tests its
+          // cipher suite before it calls the disk.
+          await disk.refusal;
           // Another instance's work, long enough for the opening to have failed
           // before anything listens to the stream.
           final other = fileSystemBackendWithSeams('/store', os: disk);

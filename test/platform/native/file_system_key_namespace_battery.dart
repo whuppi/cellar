@@ -8,7 +8,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show
-        EncryptedBackend,
         ObjectNotFoundError,
         KeyConflictError,
         StorageBackend,
@@ -21,7 +20,7 @@ import 'package:test/test.dart';
 import '../../batteries/key_namespace_battery.dart';
 import '../../batteries/move_bucket_battery.dart';
 import '../../batteries/move_prefix_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -214,11 +213,11 @@ void registerFileSystemKeyNamespaceTests() {
 
     runKeyNamespaceBattery(
       'FileSystemBackend',
-      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+      (_) => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runKeyNamespaceBattery(
       'FileSystemBackend over VolatileFileSystem',
-      () => tracked(
+      (_) => tracked(
         fileSystemBackendWithSeams(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
@@ -227,45 +226,42 @@ void registerFileSystemKeyNamespaceTests() {
     );
     runKeyNamespaceBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => tracked(
-        EncryptedBackend(
-          inner: tracked(
+      (bucket) => tracked(
+        encryptedOver(
+          bucket: bucket,
+          tracked(
             fileSystemBackendWithSeams(
               '/volatile/${counter++}',
               os: VolatileFileSystem(),
             ),
           ),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('namespace-key'),
         ),
       ),
     );
 
     runBulkOverlapBattery(
       'FileSystemBackend',
-      () => FileSystemBackend('${tempRoot.path}/${counter++}'),
+      (_) => FileSystemBackend('${tempRoot.path}/${counter++}'),
     );
     runBulkOverlapBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => tracked(
-        EncryptedBackend(
-          inner: tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('namespace-key'),
+      (bucket) => tracked(
+        encryptedOver(
+          bucket: bucket,
+          tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
         ),
       ),
     );
     runMoveBucketBattery(
       'FileSystemBackend',
-      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+      (_) => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runMoveBucketBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => tracked(
-        EncryptedBackend(
-          inner: tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('namespace-key'),
+      (bucket) => tracked(
+        encryptedOver(
+          bucket: bucket,
+          tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
         ),
       ),
     );

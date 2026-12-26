@@ -21,6 +21,10 @@ import 'package:cellar/src/encryption/wrapping_keys.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
+/// The record of a sealed object, with its seal entry parsed: what one read
+/// hands on, so it parses the entry once.
+typedef SealedRecord = ({ObjectInfo info, SealEntry entry});
+
 /// The object a read began on is no sealed one any more: the caller judges
 /// the key again. Never leaves the encryption layer.
 final class NoLongerSealed implements Exception {
@@ -63,6 +67,13 @@ final class SealedObjects {
   /// Whether [inner]'s record has a seal entry. Throws when the record holds a
   /// name of the family that this build does not know.
   bool isSealed(ObjectInfo inner) => _entryOf(inner) != null;
+
+  /// [inner] with its seal entry, or null when it has none. Throws as
+  /// [isSealed] does.
+  SealedRecord? recordOf(ObjectInfo inner) => switch (_entryOf(inner)) {
+    final entry? => (info: inner, entry: entry),
+    null => null,
+  };
 
   /// What a caller sees of the sealed object [inner]: the size by the frame,
   /// and the metadata without cellar's names. Asks for no key and reads no
@@ -164,12 +175,12 @@ final class SealedObjects {
 
   /// The plaintext of the object at [key], after its end is proven. [known] is
   /// the inner record when the caller has just read it.
-  Future<Uint8List> read(String key, {ObjectInfo? known}) => _startingOver(
+  Future<Uint8List> read(String key, {SealedRecord? known}) => _startingOver(
     key,
     known,
-    (info) => _withSeal(key, info, (seal) async {
+    (record) => _withSeal(key, record, (seal) async {
       final out = BytesBuilder(copy: false);
-      await seal.openWhole(_inner.readStream(key)).forEach(out.add);
+      await seal.openWhole(_bodyOf(key, seal)).forEach(out.add);
       return out.takeBytes();
     }),
   );
@@ -177,14 +188,13 @@ final class SealedObjects {
   /// The plaintext of the object at [key], each chunk once it has opened. It
   /// starts over when the object changes before the first byte is handed out,
   /// and never after it.
-  Stream<List<int>> readStream(String key, {ObjectInfo? known}) async* {
-    var info = known ?? await _head(key);
+  Stream<List<int>> readStream(String key, {SealedRecord? known}) async* {
+    var record = known ?? _sealedRecord(await _head(key));
     for (var attempt = 1; ; attempt++) {
       var released = false;
-      final record = info;
       final seal = await _openFor(key, record);
       try {
-        await for (final chunk in seal.openWhole(_inner.readStream(key))) {
+        await for (final chunk in seal.openWhole(_bodyOf(key, seal))) {
           released = true;
           yield chunk;
         }
@@ -193,29 +203,41 @@ final class SealedObjects {
         if (!_isBodyFailure(failure)) {
           Error.throwWithStackTrace(failure, stack);
         }
-        final changed = await _changed(key, record, failure, stack);
+        final changed = await _changed(key, record.info, failure, stack);
         if (released || attempt == _attempts) {
           throw ReadError(key, cause: 'the object changed while it was read');
         }
-        info = changed;
+        record = _sealedRecord(changed);
       } finally {
         seal.dispose();
       }
     }
   }
 
+  /// The stored body of the object at [key], which [seal] opens. A body of one
+  /// chunk is one read, since the first plaintext waits for all of it either
+  /// way, and a store answers one read sooner than a stream. The read asks for
+  /// one byte more than the record tells, so a longer body is refused as the
+  /// stream of it is, and a much longer one is never held.
+  Stream<List<int>> _bodyOf(String key, OpenSeal seal) =>
+      seal.frame.chunkCount > 1
+      ? _inner.readStream(key)
+      : Stream.fromFuture(
+          _inner.readRange(key, start: 0, length: seal.frame.storedLength + 1),
+        );
+
   /// The plaintext of the object at [key] from [start], at most [length] bytes.
   Future<Uint8List> readRange(
     String key, {
     required int start,
     required int length,
-    ObjectInfo? known,
+    SealedRecord? known,
   }) => _startingOver(
     key,
     known,
-    (info) => _withSeal(
+    (record) => _withSeal(
       key,
-      info,
+      record,
       (seal) => seal.readRange(start: start, length: length),
     ),
   );
@@ -227,8 +249,15 @@ final class SealedObjects {
     ObjectInfo inner,
     StoredBytes stored, {
     bool proveLength = false,
+  }) => _open(key, _sealedRecord(inner), stored, proveLength: proveLength);
+
+  Future<OpenSeal> _open(
+    String key,
+    SealedRecord record,
+    StoredBytes stored, {
+    bool proveLength = false,
   }) async {
-    final entry = _required(inner);
+    final (info: inner, :entry) = record;
     final frame = _frameOf(inner, entry);
     final dataKey = await _dataKeyOf(key, entry);
     final prk = sealPrk(dataKey, entry.header.salt);
@@ -342,6 +371,9 @@ final class SealedObjects {
   SealEntry _required(ObjectInfo inner) =>
       _entryOf(inner) ?? (throw const NoLongerSealed());
 
+  SealedRecord _sealedRecord(ObjectInfo inner) =>
+      (info: inner, entry: _required(inner));
+
   SealFrame _frameOf(ObjectInfo inner, SealEntry entry) {
     final frame = sealFrame(
       storedLength: inner.size,
@@ -388,30 +420,30 @@ final class SealedObjects {
     }
   }
 
-  Future<OpenSeal> _openFor(String key, ObjectInfo info) => open(
+  Future<OpenSeal> _openFor(String key, SealedRecord record) => _open(
     key,
-    info,
+    record,
     (offset, length) => _inner.readRange(key, start: offset, length: length),
   );
 
-  /// [body] over the seal of [info]'s version, kept for the next read when the
+  /// [body] over the seal of [record]'s version, kept for the next read when the
   /// version has an etag. The application is asked for the wrapping key at
   /// every call, also when the seal is kept.
   Future<T> _withSeal<T>(
     String key,
-    ObjectInfo info,
+    SealedRecord record,
     Future<T> Function(OpenSeal seal) body,
   ) async {
+    final (:info, :entry) = record;
     final etag = info.etag;
     if (etag == null) {
-      final seal = await _openFor(key, info);
+      final seal = await _openFor(key, record);
       try {
         return await body(seal);
       } finally {
         seal.dispose();
       }
     }
-    final entry = _required(info);
     _frameOf(info, entry);
     final id = (key, etag, info.size, info.metadata[metaSeal]!);
     try {
@@ -420,25 +452,27 @@ final class SealedObjects {
       _sessions.drop(id);
       Error.throwWithStackTrace(error, stack);
     }
-    return _sessions.use(id, () => _openFor(key, info), body);
+    return _sessions.use(id, () => _openFor(key, record), body);
   }
 
   /// [attempt] on the record of [key], again with the new one when the body did
   /// not open and the object has changed.
   Future<T> _startingOver<T>(
     String key,
-    ObjectInfo? known,
-    Future<T> Function(ObjectInfo info) attempt,
+    SealedRecord? known,
+    Future<T> Function(SealedRecord record) attempt,
   ) async {
-    var info = known ?? await _head(key);
+    var record = known ?? _sealedRecord(await _head(key));
     for (var i = 1; i <= _attempts; i++) {
       try {
-        return await attempt(info);
+        return await attempt(record);
       } on Exception catch (failure, stack) {
         if (!_isBodyFailure(failure)) {
           Error.throwWithStackTrace(failure, stack);
         }
-        info = await _changed(key, info, failure, stack);
+        record = _sealedRecord(
+          await _changed(key, record.info, failure, stack),
+        );
       }
     }
     throw ReadError(key, cause: 'the object kept being replaced');

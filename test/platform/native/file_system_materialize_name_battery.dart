@@ -10,7 +10,7 @@ import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/file_of.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -116,12 +116,7 @@ void registerFileSystemMaterializeNameTests() {
       final plain = fileSystemBackendWithSeams('/plain', os: disk);
       addTearDown(inner.dispose);
       addTearDown(plain.dispose);
-      final layer = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('key'),
-        plaintextMaterializer: plain,
-      );
+      final layer = encryptedOver(inner, plaintextStore: plain);
       await layer.write('a/IMG_1.JPG', _bytes('x'));
       for (final privateCopy in [false, true]) {
         final handle = fileOf(

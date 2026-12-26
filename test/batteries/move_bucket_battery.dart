@@ -12,7 +12,10 @@ import '../harness/timeouts.dart';
 /// the source ends empty.
 ///
 /// Platform-blind, so every runner calls it with the stacks it can build.
-void runMoveBucketBattery(String label, StorageBackend Function() create) {
+void runMoveBucketBattery(
+  String label,
+  StorageBackend Function(String bucket) create,
+) {
   group('moveBucket over a bucket of several pages — $label', () {
     const count = 230;
     String keyOf(int i) => 'k/${i % 5}/n$i';
@@ -22,7 +25,7 @@ void runMoveBucketBattery(String label, StorageBackend Function() create) {
         prefix == null ? 'without a key prefix' : 'under a key prefix',
         () async {
           final cellar = Cellar.withBackends(
-            {'one': create(), 'two': create()},
+            {'one': create('one'), 'two': create('two')},
             defaultBucket: 'one',
             keyPrefix: prefix,
           );
@@ -63,13 +66,13 @@ void runMoveBucketBattery(String label, StorageBackend Function() create) {
 
     test('a write that lands on a source key inside its delete is kept, and the call throws', () async {
       final source = _WriteDuringDelete(
-        create(),
+        create('one'),
         'k/0',
         Uint8List.fromList([9]),
       );
       final cellar = Cellar.withBackends({
         'one': source,
-        'two': create(),
+        'two': create('two'),
       }, defaultBucket: 'one');
       await cellar.open();
       try {
@@ -87,7 +90,7 @@ void runMoveBucketBattery(String label, StorageBackend Function() create) {
 
     test('a move into another bucket keeps each object\'s age', () async {
       final cellar = Cellar.withBackends(
-        {'one': create(), 'two': create()},
+        {'one': create('one'), 'two': create('two')},
         defaultBucket: 'one',
         lifecycles: {
           'one': const Lifecycle(maxAge: Duration(days: 30)),
@@ -108,10 +111,10 @@ void runMoveBucketBattery(String label, StorageBackend Function() create) {
 
     test('a copy whose source changes at every head is not written, and '
         'the call throws', () async {
-      final source = _ChangesOnEveryHead(create());
+      final source = _ChangesOnEveryHead(create('one'));
       final cellar = Cellar.withBackends({
         'one': source,
-        'two': create(),
+        'two': create('two'),
       }, defaultBucket: 'one');
       await cellar.open();
       try {

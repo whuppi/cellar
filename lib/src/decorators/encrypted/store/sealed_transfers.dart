@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
@@ -7,6 +8,8 @@ import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
 import 'package:cellar/src/decorators/encrypted/store/encrypted_reads.dart';
+import 'package:cellar/src/decorators/encrypted/store/encrypted_names.dart'
+    show laterNamesOf;
 import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
 import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
@@ -22,8 +25,9 @@ final class _SourceMoved implements Exception {
 ///
 /// A record holds one grant, for its own place. A sealed body is never opened
 /// here: its data key is sealed again for the new place, and the stored bytes go
-/// as they are. An object of the older format is sealed by any change of it, so
-/// nothing writes a record of that format.
+/// as they are. An object of the older format is sealed when its bytes are
+/// written: by a copy, also onto its own key, and by a move. A metadata change
+/// leaves the body, so it is the one call that writes a record of that format.
 final class SealedTransfers {
   /// Made once by the backend, after the parts it works with.
   SealedTransfers({
@@ -67,14 +71,22 @@ final class SealedTransfers {
     );
   }
 
-  /// Copies [sourceKey] to [destKey]. An encrypted object stays encrypted.
+  /// Copies [sourceKey] to [destKey]. An encrypted object stays encrypted. A
+  /// sealed one onto its own key keeps its body, so only its grant is made
+  /// again, in its record, where the store can change that alone.
   Future<void> copy(String sourceKey, String destKey) =>
       _startingOver(sourceKey, destKey, (info) async {
         if (_isPlain(info)) {
           await _settle(info);
           return _copyPlain(sourceKey, destKey);
         }
-        await _carry(info, destKey, agedFrom: null);
+        final stamper = _inner.capabilities.ageStamps;
+        if (sourceKey == destKey &&
+            stamper is CellarNamesStamper &&
+            _seen.isSealed(info)) {
+          return _sealGrantAgain(info, stamper! as CellarNamesStamper);
+        }
+        await _carry(info, destKey, agedFrom: null, moves: false);
       });
 
   /// Moves [sourceKey] to [destKey] with [inner], the inner backend's mover,
@@ -106,7 +118,7 @@ final class SealedTransfers {
       await _settle(info);
       await _copyPlain(sourceKey, destKey);
     } else {
-      await _carry(info, destKey, agedFrom: ageToKeep(info));
+      await _carry(info, destKey, agedFrom: ageToKeep(info), moves: true);
     }
     // The source goes only while it is the version that was carried: a write
     // that landed on it meanwhile is kept, and the move ends with the conflict.
@@ -168,6 +180,29 @@ final class SealedTransfers {
     }
   }
 
+  /// Seals the data key of the sealed object [info] again under the current
+  /// wrapping key, as one change of its record by [stamper]. The object keeps
+  /// its etag and its times: no byte of its content changes.
+  Future<void> _sealGrantAgain(
+    ObjectInfo info,
+    CellarNamesStamper stamper,
+  ) async {
+    final seal = await _open(info, proveLength: info is UnboundObjectInfo);
+    try {
+      final entry = await _sealed.entryFor(seal, info.key);
+      final opened = info.metadata[metaSeal];
+      await stamper.stampCellarNames(info.key, (metadata) {
+        // The etag stays over such a change, so it does not tell another one.
+        if (metadata[metaSeal] != opened) throw const _SourceMoved();
+        return {...metadata, metaSeal: entry};
+      }, ifMatch: _inner.capabilities.conditions ? info.etag : null);
+    } on PreconditionFailedError {
+      throw const _SourceMoved();
+    } finally {
+      seal.dispose();
+    }
+  }
+
   Future<OpenSeal> _open(ObjectInfo info, {required bool proveLength}) async {
     try {
       return await _sealed.open(
@@ -188,11 +223,39 @@ final class SealedTransfers {
   }
 
   /// Writes the encrypted object [info] at [destKey]: a sealed one with its
-  /// stored bytes and a grant for that place, an old one sealed anew.
+  /// stored bytes and a grant for that place, an old one sealed anew. The names
+  /// of a later build go along when it [moves], and a copy starts with none.
+  ///
+  /// Onto its own key it commits over the version it read and no other, so a
+  /// write that lands before the commit is never put back. A store with no
+  /// conditions cannot promise that against another instance.
   Future<void> _carry(
     ObjectInfo info,
     String destKey, {
     required DateTime? agedFrom,
+    required bool moves,
+  }) async {
+    final ontoItself = destKey == info.key && _inner.capabilities.conditions;
+    try {
+      await _write(
+        info,
+        destKey,
+        agedFrom: agedFrom,
+        moves: moves,
+        ifMatch: ontoItself ? info.etag : null,
+      );
+    } on PreconditionFailedError {
+      // Another writer's version is there now: the copy starts over from it.
+      throw const _SourceMoved();
+    }
+  }
+
+  Future<void> _write(
+    ObjectInfo info,
+    String destKey, {
+    required DateTime? agedFrom,
+    required bool moves,
+    required String? ifMatch,
   }) async {
     if (!_seen.isSealed(info)) {
       return _sealed.write(
@@ -200,7 +263,11 @@ final class SealedTransfers {
         _whileUnchanged(info, _reads.readStream(info.key)),
         WriteOptions(
           contentType: info.contentType,
-          metadata: _seen.withoutOwnNames(info.metadata),
+          metadata: {
+            ..._seen.withoutOwnNames(info.metadata),
+            if (moves) ..._laterNames(info.metadata),
+          },
+          ifMatch: ifMatch,
           agedFrom: agedFrom,
         ),
       );
@@ -214,9 +281,11 @@ final class SealedTransfers {
           contentType: info.contentType,
           metadata: {
             ...withoutCellarNames(info.metadata),
+            if (moves) ..._laterNames(info.metadata),
             ...carriedSealHints(info.metadata),
             metaSeal: await _sealed.entryFor(seal, destKey),
           },
+          ifMatch: ifMatch,
           agedFrom: agedFrom,
         ),
       );
@@ -238,9 +307,9 @@ final class SealedTransfers {
     }
   }
 
-  /// Replaces the metadata of [key]. A sealed object keeps its seal entry and
-  /// its hints, and no key is asked for. An object of the older format is
-  /// sealed with the new metadata, as one conditional write.
+  /// Replaces the metadata of [key], and leaves its body. A sealed object keeps
+  /// its seal entry and its hints, and an object of the older format stays in
+  /// it. No wrapping key is asked for.
   Future<void> replaceMetadata(
     String key, {
     required String? contentType,
@@ -255,29 +324,20 @@ final class SealedTransfers {
       // names that are kept are those of the object this call saw.
       final condition = ifMatch ?? (conditions ? info?.etag : null);
       try {
-        if (info != null && _seen.isOldEncrypted(info)) {
-          final etag = info.etag;
-          if (ifMatch != null && etag != ifMatch) {
-            throw PreconditionFailedError(key, expected: ifMatch, actual: etag);
-          }
-          return await _sealed.write(
-            key,
-            _whileUnchanged(info, _reads.readStream(key)),
-            WriteOptions(
-              contentType: contentType,
-              metadata: metadata,
-              ifMatch: condition,
-              agedFrom: info.agedFrom,
-            ),
-          );
+        // The new record states the sizes, so a body that was cut is refused
+        // here, by the rule that a read has.
+        if (info != null &&
+            _seen.isOldEncrypted(info) &&
+            await _seen.seenInfoOf(info) == null) {
+          throw const _SourceMoved();
         }
         return await _inner.replaceMetadata(
           key,
           contentType: contentType,
           metadata: {
             ...metadata,
-            if (info != null) ..._kept(info),
             ..._seen.plainMark(info, metadata),
+            if (info != null) ..._kept(info),
           },
           ifMatch: condition,
         );
@@ -299,15 +359,20 @@ final class SealedTransfers {
     }
   }
 
+  /// The entries of [metadata] that a later build wrote, but for the hints,
+  /// which have a bound of their own.
+  static Map<String, String> _laterNames(Map<String, String> metadata) => {
+    for (final MapEntry(:key, :value) in laterNamesOf(metadata).entries)
+      if (!isEncryptionHintName(key)) key: value,
+  };
+
   /// The names of [info] that a change of its metadata keeps: the ones a later
-  /// build wrote, and on a sealed object its entry and the hints a carry keeps.
+  /// build wrote, on a sealed object its entry and the hints a carry keeps, and
+  /// on one of the older format the names its reader needs.
   Map<String, String> _kept(ObjectInfo info) => {
-    for (final MapEntry(:key, :value) in info.metadata.entries)
-      if (isLaterCellarName(key) &&
-          !encryptedMetadataNames.contains(key) &&
-          !isEncryptionHintName(key))
-        key: value,
+    ..._laterNames(info.metadata),
     ...carriedSealHints(info.metadata),
     if (info.metadata[metaSeal] case final entry?) metaSeal: entry,
+    if (_seen.isOldEncrypted(info)) ..._seen.oldNamesOf(info),
   };
 }

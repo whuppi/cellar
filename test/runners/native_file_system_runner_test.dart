@@ -4,11 +4,12 @@
 /// in real Chrome; these never compile for a browser.
 library;
 
-import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'dart:io';
+
+import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
-import '../batteries/cellar_names_stamp_battery.dart';
-import '../batteries/move_rewriting_battery.dart';
+import '../batteries/readme_encryption_claims_battery.dart';
 import '../harness/temp_dir.dart';
 import '../platform/native/volatile_fake_model_battery.dart';
 import '../platform/native/ask_law_battery.dart';
@@ -87,6 +88,7 @@ import '../platform/native/file_system_refusal_battery.dart';
 import '../platform/native/file_system_reserved_folder_battery.dart';
 import '../platform/native/file_system_restore_battery.dart';
 import '../platform/native/file_system_same_key_battery.dart';
+import '../platform/native/file_system_sealed_move_crash_battery.dart';
 import '../platform/native/file_system_sidecar_battery.dart';
 import '../platform/native/file_system_spec_battery.dart';
 import '../platform/native/file_system_state_battery.dart';
@@ -94,6 +96,7 @@ import '../platform/native/file_system_stored_bytes_battery.dart';
 import '../platform/native/file_system_stranger_battery.dart';
 import '../platform/native/file_system_tie_battery.dart';
 import '../platform/native/file_system_two_instances_battery.dart';
+import '../platform/native/file_system_undecodable_names_battery.dart';
 import '../platform/native/file_system_vanish_battery.dart';
 import '../platform/native/file_system_version_battery.dart';
 import '../platform/native/file_system_volume_bulk_battery.dart';
@@ -128,6 +131,7 @@ import '../platform/native/plaintext_handles_battery.dart';
 import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
 import '../platform/native/record_of_body_battery.dart';
+import '../platform/native/sealed_format_native.dart';
 import '../platform/native/soak_oracle_battery.dart';
 import '../platform/native/volatile_file_system_battery.dart';
 import '../platform/native/win32_ffi/win32_structs_battery.dart';
@@ -142,6 +146,7 @@ void main() {
   registerCompatCrossVersionTests();
   registerCompatEncryptorTests();
   registerCompatFixturesTests();
+  registerSealedFormatNativeTests();
   registerLaterMinorFileSystemTests();
   registerAskLawNativeTests();
   runChunkUpgradeTests();
@@ -157,6 +162,33 @@ void main() {
   registerFileSystemDeletePrefixTests();
   registerFileSystemEncryptedOneCommitTests();
   registerFileSystemSealedObjectsTests();
+  registerFileSystemSealedMoveCrashTests();
+  runReadmeEncryptionClaimsBattery('Cellar on a real folder', () async {
+    final root = await makeTempDir('cellar_readme_claims');
+    addTearDown(() => root.delete(recursive: true));
+    return (
+      open:
+          (
+            Map<String, BucketConfig> buckets,
+            CellarEncryption? encryption,
+          ) async {
+            final cellar = Cellar(
+              name: 'app',
+              roots: StorageRoots(
+                persistent: '${root.path}/data',
+                purgeable: '${root.path}/cache',
+              ),
+              buckets: buckets,
+              defaultBucket: 'main',
+              encryption: encryption,
+            );
+            await cellar.open();
+            return cellar;
+          },
+      loseRecord: (String bucket, String key) =>
+          File('${root.path}/data/app/$bucket/$key.meta.json').delete(),
+    );
+  });
   registerFileSystemEnforceOnWriteTests();
   registerFileSystemEpochTests();
   registerFileSystemDisposeTests();
@@ -204,8 +236,6 @@ void main() {
   registerFileSystemMoveCrashTests();
   registerFileSystemOrderTests();
   registerFileSystemRecordRewriteTests();
-  runMoveRewritingBattery('FileSystemBackend', _freshStore);
-  runCellarNamesStampBattery('FileSystemBackend', _freshStore);
   registerFileSystemOsTests();
   registerWin32StructTests();
   registerWindowsRefusalTests();
@@ -243,6 +273,7 @@ void main() {
   registerFileSystemVolumeCrashTests();
   registerFileSystemVolumeMarkerTests();
   registerFileSystemOwnFoldersTests();
+  registerFileSystemUndecodableNamesTests();
   registerFormat1ReservedNamesTests();
   registerFileSystemVolumesTests();
   registerFileSystemVolumesTests(windowsStyle: true);
@@ -276,8 +307,3 @@ void main() {
 }
 
 /// A store of its own in a temp folder, which goes after the store is disposed.
-Future<FileSystemBackend> _freshStore() async {
-  final folder = await makeTempDir('cellar_records_');
-  addTearDown(() => folder.delete(recursive: true));
-  return FileSystemBackend('${folder.path}/bucket');
-}

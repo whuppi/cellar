@@ -59,16 +59,16 @@ final class SeenInfo {
   SeenInfo({
     required this._inner,
     required this._sealed,
-    required this._legacy,
+    required this._oldReader,
     required this._mode,
     required this._storeBorn,
   });
   final StorageBackend _inner;
   final SealedObjects _sealed;
-  final LegacyEncryption? _legacy;
+  final LegacyEncryption? _oldReader;
   final EncryptionMode _mode;
 
-  ObjectEncryptor get _encryptor => _legacy!.encryptor;
+  ObjectEncryptor get _encryptor => _oldReader!.encryptor;
 
   /// The store's birth, read once the opening step has run.
   final int Function() _storeBorn;
@@ -94,7 +94,7 @@ final class SeenInfo {
       final info = await _inner.head(key);
       if (info == null) return null;
       final settled = judgedBySizes(info, ask: ask);
-      final asksBytes = proven && _legacy != null;
+      final asksBytes = proven && _oldReader != null;
       if (settled != null && !(asksBytes && claims(settled))) return settled;
       final seen = await judgedByHeader(info);
       if (seen != null) return seen;
@@ -125,7 +125,7 @@ final class SeenInfo {
   /// plain one in a bucket that holds encrypted ones only.
   void refuseUnreadable(ObjectInfo info) {
     if (isOldEncrypted(info)) {
-      if (_legacy != null) return;
+      if (_oldReader != null) return;
       throw UnsupportedEncryptionError(
         info.key,
         reason: UnsupportedEncryptionReason.legacyNotGiven,
@@ -172,7 +172,7 @@ final class SeenInfo {
   /// same either way, and every call that hands out the bytes asks.
   ObjectInfo? judgedBySizes(ObjectInfo info, {bool ask = true}) {
     if (isSealed(info)) return info;
-    if (_legacy == null) return _judgedWithoutReader(info);
+    if (_oldReader == null) return _judgedWithoutReader(info);
     final described = info is! UnboundObjectInfo;
     if (!claims(info)) return described ? info : null;
     final named = _sizeNamed(info);
@@ -222,8 +222,8 @@ final class SeenInfo {
   /// that happens to begin with a header is then taken for encrypted, and its
   /// read fails.
   ///
-  /// The answer's metadata holds the caller's names of the record, and the
-  /// layer's as the bytes give them: the plaintext size comes from the header
+  /// The answer's metadata holds the caller's names of the record and a later
+  /// build's, and the layer's as the bytes give them: the plaintext size comes from the header
   /// and the stored length. Only the question whether a header and nothing more
   /// is an empty object is answered by the record.
   ///
@@ -273,6 +273,7 @@ final class SeenInfo {
     ).originalSize;
     final metadata = {
       ...callerMetadata(info.metadata, born, allCellarNames: false),
+      ...laterNamesOf(info.metadata),
       metaEncrypted: 'true',
       metaOriginalSize: '$size',
     };
@@ -295,7 +296,8 @@ final class SeenInfo {
     }
   }
 
-  /// [info] as a plain object: the caller's names of its record alone.
+  /// [info] as a plain object: the caller's names of its record, and a later
+  /// build's.
   ObjectInfo _judgedPlain(ObjectInfo info) {
     final caller = callerMetadata(
       info.metadata,
@@ -304,6 +306,7 @@ final class SeenInfo {
     );
     final metadata = {
       ...caller,
+      ...laterNamesOf(info.metadata),
       // The bare name a plain object keeps is its caller's own.
       if (caller.containsKey(encryptedName1_0)) metaEncrypted: 'false',
     };
@@ -344,10 +347,17 @@ final class SeenInfo {
   bool isOldEncrypted(ObjectInfo info) =>
       !isSealed(info) && isEncryptedRecord(info.metadata, _storeBorn());
 
+  /// The layer's names in a record of the older format for [info], which
+  /// [isOldEncrypted]. They are cellar's own names, whichever [info] has: the
+  /// bare ones are the caller's to use, and one of the caller's in their place
+  /// would make the ciphertext pass for plain content.
+  Map<String, String> oldNamesOf(ObjectInfo info) =>
+      encryptedLayerNames(info.metadata, _storeBorn());
+
   /// Whether the plaintext size of [info] comes from a header read: an
   /// encrypted object whose metadata names no size.
   bool needsHeader(ObjectInfo info) =>
-      _legacy != null &&
+      _oldReader != null &&
       isOldEncrypted(info) &&
       _namedSize(info, strict: true) == null;
 
@@ -410,7 +420,7 @@ final class SeenInfo {
     }
     // The plaintext size follows from the encryptor's own sizes, so without a
     // reader the stored size is what there is to say.
-    if (_legacy == null) return _asSeen(info, size: info.size);
+    if (_oldReader == null) return _asSeen(info, size: info.size);
     final named = _namedSize(info, strict: true);
     if (named != null) {
       if (info.size < _shortest(named) && !namesEmpty(info)) {

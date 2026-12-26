@@ -28,14 +28,14 @@ final class EncryptedReads {
   /// Made once by the backend, after the parts it works with.
   EncryptedReads({
     required this._sealed,
-    required this._legacy,
+    required this._oldReader,
     required this._opening,
     required this._seen,
     required this.checkNotDisposed,
     required this._inner,
-  }) : _oldStreams = _legacy == null ? null : StreamCipher(_legacy);
+  }) : _oldStreams = _oldReader == null ? null : StreamCipher(_oldReader);
   final SealedObjects _sealed;
-  final LegacyEncryption? _legacy;
+  final LegacyEncryption? _oldReader;
   final StreamCipher? _oldStreams;
   final EncryptedOpening _opening;
   final SeenInfo _seen;
@@ -71,9 +71,9 @@ final class EncryptedReads {
     if (isStateKey(key)) return _inner.read(key);
     for (var attempt = 1; attempt <= _attempts; attempt++) {
       final info = await _headOf(key);
-      if (_seen.isSealed(info)) {
+      if (_sealed.recordOf(info) case final record?) {
         try {
-          return await _sealed.read(key, known: info);
+          return await _sealed.read(key, known: record);
         } on NoLongerSealed {
           continue;
         }
@@ -100,8 +100,8 @@ final class EncryptedReads {
   /// Throws when any other record says encrypted over such bytes.
   bool _isPlain(ObjectInfo judged, Uint8List first) {
     if (!_seen.isOldEncrypted(judged)) return true;
-    final legacy = _legacy;
-    if (legacy == null || legacy.encryptor.isEncrypted(first)) return false;
+    final reader = _oldReader;
+    if (reader == null || reader.encryptor.isEncrypted(first)) return false;
     if (_seen.claims(judged)) return true;
     throw CorruptedObjectError(
       judged.key,
@@ -120,8 +120,8 @@ final class EncryptedReads {
     ObjectInfo info,
     Uint8List raw,
   ) async {
-    final encryptor = _legacy!.encryptor;
-    final encKey = await _legacy.keyResolver.resolveKey(key);
+    final encryptor = _oldReader!.encryptor;
+    final encKey = await _oldReader.keyResolver.resolveKey(key);
     if (encKey == null) throw EncryptionKeyMissingError(key);
     if (raw.length < encryptor.headerSize) {
       throw CorruptedObjectError(key, cause: cutToHeader);
@@ -156,7 +156,7 @@ final class EncryptedReads {
   );
 
   Uint8List _headerOf(Uint8List first) =>
-      Uint8List.sublistView(first, 0, _legacy!.encryptor.headerSize);
+      Uint8List.sublistView(first, 0, _oldReader!.encryptor.headerSize);
 
   CorruptedObjectError _otherLength(String key, int size, int read) =>
       CorruptedObjectError(
@@ -180,11 +180,11 @@ final class EncryptedReads {
     }
     for (var attempt = 1; attempt <= _attempts; attempt++) {
       final info = await _headOf(key);
-      if (_seen.isSealed(info)) {
+      if (_sealed.recordOf(info) case final record?) {
         try {
           // Not `yield*`: what this stream throws before its first byte may
           // start the read over.
-          await for (final chunk in _sealed.readStream(key, known: info)) {
+          await for (final chunk in _sealed.readStream(key, known: record)) {
             yield chunk;
           }
           return;
@@ -198,7 +198,7 @@ final class EncryptedReads {
       try {
         // The first bytes are held until the record is known to be theirs, so
         // nothing reaches the listener that a restart would take back.
-        final wanted = _legacy?.encryptor.headerSize ?? 1;
+        final wanted = _oldReader?.encryptor.headerSize ?? 1;
         final held = BytesBuilder(copy: false);
         while (held.length < wanted && await pieces.moveNext()) {
           held.add(pieces.current);
@@ -260,13 +260,13 @@ final class EncryptedReads {
     Object? earlier;
     for (var attempt = 1; attempt <= _attempts; attempt++) {
       final info = await _headOf(key);
-      if (_seen.isSealed(info)) {
+      if (_sealed.recordOf(info) case final record?) {
         try {
           return await _sealed.readRange(
             key,
             start: start,
             length: length,
-            known: info,
+            known: record,
           );
         } on NoLongerSealed {
           continue;
@@ -326,8 +326,8 @@ final class EncryptedReads {
 
     if (!_seen.isOldEncrypted(info)) return plainRange();
 
-    final encryptor = _legacy!.encryptor;
-    final encKey = await _legacy.keyResolver.resolveKey(key);
+    final encryptor = _oldReader!.encryptor;
+    final encKey = await _oldReader.keyResolver.resolveKey(key);
     if (encKey == null) throw EncryptionKeyMissingError(key);
     final header = await _inner.readRange(
       key,
@@ -403,7 +403,7 @@ final class EncryptedReads {
     if (_seen.isSealed(info)) return _sealed.askForKey(info);
     _seen.refuseUnreadable(info);
     if (!_seen.isOldEncrypted(info)) return;
-    if (await _legacy!.keyResolver.resolveKey(info.key) == null) {
+    if (await _oldReader!.keyResolver.resolveKey(info.key) == null) {
       throw EncryptionKeyMissingError(info.key);
     }
   }

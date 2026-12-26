@@ -164,13 +164,26 @@ Future<void> forEveryThrowPoint({
   }
 }
 
+/// [states] with each disk once: two are one here only when no call can tell them
+/// apart ([VolatileFileSystem.image]).
+Iterable<VolatileFileSystem> differentDisks(
+  Iterable<VolatileFileSystem> states,
+) {
+  final seen = <String>{};
+  return states.where((state) => seen.add(state.image));
+}
+
 /// Like [forEveryKillPoint], and at each point also hands [check] a fresh
 /// backend over every disk state a power cut there could leave
-/// (`VolatileFileSystem.crashStates`). Its `returned` argument is true only for the
+/// (`VolatileFileSystem.crashStates`), each different disk once. Its `returned` argument is true only for the
 /// states after [act] completed.
 ///
 /// What [arrange] wrote is made durable before [act] runs, so a state
 /// differs from the arranged disk only by what [act] did.
+///
+/// A [slice] `(part, parts)` checks every state whose number leaves the rest
+/// `part`, so a run with many states can be several tests that together check
+/// each state once.
 ///
 /// [arrangeOnDisk] runs right after [arrange] on the same disk, for a
 /// fixture that must reach the disk without going through the backend, such
@@ -194,7 +207,11 @@ Future<void> forEveryCrashState({
   required Future<void> Function(FileSystemBackend fresh, bool returned) check,
   Future<void> Function(VolatileFileSystem state, bool returned)? checkDisk,
   bool oneOff = false,
+  (int part, int parts) slice = (0, 1),
 }) async {
+  final (part, parts) = slice;
+  var met = 0;
+  bool mine() => met++ % parts == part;
   VolatileFileSystem newDisk() => VolatileFileSystem(
     now: now,
     flushModel: level == Durability.relaxed
@@ -215,7 +232,11 @@ Future<void> forEveryCrashState({
   await act(probed);
   final points = probe.mutations - before;
   expect(points, greaterThan(0), reason: 'act performed no mutation');
-  for (final state in oneOff ? probe.oneOffStates() : probe.crashStates()) {
+  for (final state
+      in oneOff
+          ? differentDisks(probe.oneOffStates())
+          : probe.differentCrashStates()) {
+    if (!mine()) continue;
     await checkDisk?.call(state, true);
     await _checkAfterKill(
       left: state,
@@ -242,7 +263,11 @@ Future<void> forEveryCrashState({
       throwsA(isA<SimulatedCrash>()),
       reason: 'act survived a kill at mutation $kill of $points',
     );
-    for (final state in oneOff ? disk.oneOffStates() : disk.crashStates()) {
+    for (final state
+        in oneOff
+            ? differentDisks(disk.oneOffStates())
+            : disk.differentCrashStates()) {
+      if (!mine()) continue;
       await checkDisk?.call(state, false);
       await _checkAfterKill(
         left: state,

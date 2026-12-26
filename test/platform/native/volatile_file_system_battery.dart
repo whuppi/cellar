@@ -5,11 +5,13 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:test/test.dart';
 
+import '../../harness/kill_points.dart' show differentDisks;
 import '../../harness/step_log.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -264,6 +266,151 @@ void registerVolatileFileSystemTests() {
       // disk held before (empty), the first half, the whole, and the zero-filled
       // length, which exists because no flush ordered those bytes.
       expect(states, hasLength(2 * 4));
+    });
+  });
+
+  group('each different disk once', () {
+    /// All that the calls of the port answer about [fs], from the root down.
+    Future<String> told(VolatileFileSystem fs) async {
+      final out = <String>[];
+      Future<void> look(String folder) async {
+        out.add('$folder/ ${await fs.statFolder(folder)}');
+        final entries = await fs.listFolder(folder, recursive: false).toList();
+        for (final entry in entries) {
+          if (!entry.isFile) {
+            await look(entry.path);
+            continue;
+          }
+          final facts = (await fs.statFile(entry.path))!;
+          out.add(
+            '${entry.path} ${facts.size} ${facts.modified} '
+            '${await fs.readFile(entry.path)}',
+          );
+        }
+      }
+
+      await look('/d');
+      return out.join('\n');
+    }
+
+    test('the removal of a tree leaves few disks many times over, and none is '
+        'left out', () async {
+      final fs = await diskWithFolder();
+      await fs.createFolder('/d/t');
+      for (final name in ['a', 'b', 'c', 'd']) {
+        await fs.writeFile('/d/t/$name', bytes(name));
+      }
+      fs.settle();
+      await fs.deleteFolder('/d/t', recursive: true);
+
+      final states = fs.crashStates();
+      final kept = differentDisks(states).toList();
+
+      // Five names, so 32 states: any subset of the four files while the
+      // folder stands, and one disk without the folder.
+      expect(states, hasLength(32));
+      expect(kept, hasLength(17));
+      final all = {for (final state in states) await told(state)};
+      expect({for (final state in kept) await told(state)}, all);
+      expect(all, hasLength(17));
+      expect([
+        for (final state in fs.differentCrashStates()) state.image,
+      ], unorderedEquals([for (final state in kept) state.image]));
+    });
+
+    for (final model in FlushModel.values) {
+      test('are all the disks of the crash states, over random calls, '
+          '${model.name}', () async {
+        var states = 0;
+        var different = 0;
+        for (var seed = 0; seed < 60; seed++) {
+          final random = Random(seed);
+          final fs = VolatileFileSystem(flushModel: model);
+          const folders = ['/d', '/d/t', '/d/t/u', '/e'];
+          for (final folder in ['/d', '/e']) {
+            await fs.createFolder(folder);
+          }
+          await fs.writeFile('/d/a', bytes('old'));
+          fs.settle();
+          String folder() => folders[random.nextInt(folders.length)];
+          String file() => '${folder()}/${'abc'[random.nextInt(3)]}';
+          for (var step = 0; step < 7; step++) {
+            try {
+              switch (random.nextInt(9)) {
+                case 0 || 1:
+                  await fs.createFolder(folder());
+                case 2 || 3:
+                  await fs.writeFile(file(), bytes('step $step'));
+                case 4:
+                  await fs.renameOver(file(), file());
+                case 5:
+                  await fs.renameFolder(folder(), folder());
+                case 6:
+                  await fs.deleteFolder(folder(), recursive: true);
+                case 7:
+                  await fs.hardLink(file(), file());
+                case 8:
+                  await fs.flushFolder(folder());
+              }
+            } on FileSystemException {
+              // A call the disk refuses changes nothing.
+            }
+          }
+          final all = fs.crashStates();
+          final once = fs.differentCrashStates();
+          states += all.length;
+          different += once.length;
+          final images = [for (final state in once) state.image];
+          expect(images.toSet(), hasLength(images.length), reason: '$seed');
+          expect(images.toSet(), {
+            for (final state in all) state.image,
+          }, reason: 'seed $seed');
+        }
+        expect(different, lessThan(states));
+        expect(different, greaterThan(200));
+      });
+    }
+
+    test('two disks that differ in one thing a call can see are two', () async {
+      Future<VolatileFileSystem> disk({
+        String text = 'text',
+        int second = 0,
+        List<String> order = const ['x', 'y'],
+        bool oneFile = false,
+        bool extraFolder = false,
+        bool secondDevice = false,
+      }) async {
+        final fs = VolatileFileSystem(now: () => DateTime.utc(2026));
+        await fs.createFolder('/d');
+        if (secondDevice) await fs.mount('/d/m');
+        if (extraFolder) await fs.createFolder('/d/m');
+        for (final name in order) {
+          await fs.writeFile('/d/$name', bytes(text));
+        }
+        await fs.setModified('/d/x', DateTime.utc(2026, 1, 1, 0, 0, second));
+        await fs.hardLink('/d/x', '/d/z');
+        if (!oneFile) {
+          await fs.deleteFile('/d/z');
+          await fs.writeFile('/d/z', bytes(text));
+          await fs.setModified('/d/z', DateTime.utc(2026, 1, 1, 0, 0, second));
+        }
+        fs.settle();
+        return fs;
+      }
+
+      expect(differentDisks([await disk(), await disk()]), hasLength(1));
+      expect(
+        differentDisks([
+          await disk(),
+          await disk(text: 'tex_'),
+          await disk(second: 1),
+          await disk(order: ['y', 'x']),
+          await disk(oneFile: true),
+          await disk(extraFolder: true),
+          await disk(secondDevice: true),
+        ]),
+        hasLength(7),
+      );
     });
   });
 

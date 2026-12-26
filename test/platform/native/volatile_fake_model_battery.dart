@@ -368,6 +368,28 @@ void registerVolatileFileSystemBattery() {
       }
     });
 
+    test('a full flush cut between two folders never keeps a rename without '
+        'the bytes a barrier ordered before it', () async {
+      final disk = await _folderDisk(FlushModel.barrier);
+      await disk.writeFile('/d/t', _body);
+      await disk.flushFile('/d/t');
+      await disk.renameOver('/d/t', '/d/a');
+      disk.failAt(2);
+      await expectLater(
+        disk.flush(
+          files: const [],
+          folders: const ['/d', '/'],
+          level: Durability.strict,
+        ),
+        throwsA(isA<SimulatedCrash>()),
+      );
+
+      final held = await _heldInStates(disk, '/d/a');
+      expect(held.whereType<Uint8List>(), isNotEmpty);
+      expect(held.whereType<Uint8List>(), everyElement(_body));
+      expect(held, contains(isNull), reason: 'nothing reached the media yet');
+    });
+
     test('a flush makes no byte durable: a state keeps the name and loses the bytes', () async {
       final disk = await _folderDisk(FlushModel.barrier);
       await disk.writeFile('/d/a', _body);

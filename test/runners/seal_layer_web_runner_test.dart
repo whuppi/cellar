@@ -7,12 +7,14 @@ import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../batteries/cellar_names_stamp_battery.dart';
+import '../batteries/chunk_buffer_battery.dart';
 import '../batteries/move_rewriting_battery.dart';
 import '../batteries/seal_format_battery.dart';
 import '../batteries/sealed_layer_battery.dart';
 import '../batteries/sealed_objects_battery.dart';
 import '../batteries/sealed_transfers_battery.dart';
 import '../harness/part_stacks.dart';
+import '../platform/web/chunk_buffer_web_battery.dart';
 
 void main() {
   var counter = 0;
@@ -26,6 +28,8 @@ void main() {
   SealedStore parts() =>
       (store: partStoreBackend(partSize: 1024), close: () async {});
 
+  runChunkBufferBattery();
+  registerChunkBufferWebBattery();
   runSealFormatBattery();
   runSealedRecordRoomBattery();
   for (final (name, create) in [

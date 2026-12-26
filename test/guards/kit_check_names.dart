@@ -2,7 +2,7 @@ import 'package:cellar/testing.dart';
 
 Never _noBackend() => throw StateError('a suite names its checks alone');
 
-/// The names of the checks of five public suites, in order, one
+/// The names of the checks of six public suites, in order, one
 /// `suite<TAB>name` line each. The suites are declared, never run.
 List<String> kitCheckNames() {
   final lines = <String>[];
@@ -36,6 +36,10 @@ List<String> kitCheckNames() {
       encryptionKey: 'one',
       otherEncryptionKey: 'two',
     ).checks,
+  );
+  add(
+    'CipherSuiteConformance',
+    const CipherSuiteConformance(create: _noBackend).checks,
   );
   return lines;
 }

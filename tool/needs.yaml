@@ -380,10 +380,22 @@ rows:
     promise: evicts until the bucket holds at most the bytes given, and answers the stored bytes left
 
   - row: E1
-    need: encrypt at rest with my own cipher
-    members: [CellarEncryption, CellarEncryption.encryptor, CellarEncryption.keyResolver, CellarEncryption.encryptByDefault, ObjectEncryptor, ObjectEncryptor.chunkMacSize, ObjectEncryptor.decryptBytes, ObjectEncryptor.decryptChunk, ObjectEncryptor.decryptStream, ObjectEncryptor.defaultChunkSize, ObjectEncryptor.encryptBytes, ObjectEncryptor.encryptStream, ObjectEncryptor.headerSize, ObjectEncryptor.isEncrypted, ObjectEncryptor.maxChunkSize, ObjectEncryptor.parseHeader, EncryptionHeader, EncryptionHeader(chunkSize), EncryptionHeader(originalSize), EncryptionHeader(nonce), EncryptionHeader(headerSize), EncryptionHeader(chunkCount), EncryptionHeader.chunkSize, EncryptionHeader.originalSize, EncryptionHeader.nonce, EncryptionHeader.headerSize, EncryptionHeader.chunkCount, EncryptionKeyResolver, EncryptionKeyResolver.resolveKey, EncryptionKeyResolver.clearCache, CipherSuite, CipherSuite.id, CipherSuite.nonceLength, CipherSuite.importKey, CipherSuite.seal, CipherSuite.open, SuiteKey, SuiteKey.dispose, SealAuthenticationError, ObjectPlace, ObjectPlace.bucket, ObjectPlace.key, WrappingKey, WrappingKey.id, WrappingKey.keyBytes, WrappingKey.toString, WrappingKeys, WrappingKeys.single, WrappingKeys.ring, WrappingKeys.current, WrappingKeys.withId, EncryptionMode, EncryptionMode.required, EncryptionMode.byDefault, EncryptionMode.onRequest, EncryptionMode.none]
-    call: "CellarEncryption(encryptor:, keyResolver:); encrypt: on a write"
-    promise: the encryptor supplies the format and the key; cellar stores ciphertext and authenticates the final unit
+    need: encrypt at rest with a cipher and a key of my own
+    members: [CellarEncryption, CellarEncryption.withKey, CellarEncryption.withKey(suite), CellarEncryption.withKey(wrappingKeyBytes), CellarEncryption.withKey(wrappingKeyId), CellarEncryption.suite, CellarEncryption.wrappingKeys, CellarEncryption.alsoReads, CellarEncryption.chunkSize, BucketConfig.encryptionMode, CipherSuite, CipherSuite.id, CipherSuite.nonceLength, CipherSuite.importKey, CipherSuite.seal, CipherSuite.open, SuiteKey, SuiteKey.dispose, SealAuthenticationError, ObjectPlace, ObjectPlace.bucket, ObjectPlace.key, WrappingKey, WrappingKey.id, WrappingKey.keyBytes, WrappingKey.toString, WrappingKeys, WrappingKeys.single, WrappingKeys.ring, WrappingKeys.current, WrappingKeys.withId, EncryptionMode, EncryptionMode.required, EncryptionMode.byDefault, EncryptionMode.onRequest, EncryptionMode.none]
+    call: "CellarEncryption.withKey(suite, wrappingKeyBytes); BucketConfig(encryptionMode:); Cellar.withBackends(encryptionModes:); encrypt: on a write"
+    promise: cellar makes the encrypted format; a read gives the bytes that were written at that place, or fails
+
+  - row: E2
+    need: read what 1.0.0 encrypted
+    members: [CellarEncryption.legacy, CellarEncryption.withKey(legacy), LegacyEncryption, LegacyEncryption(encryptor), LegacyEncryption(keyResolver), LegacyEncryption.encryptor, LegacyEncryption.keyResolver, ObjectEncryptor, ObjectEncryptor.chunkMacSize, ObjectEncryptor.decryptBytes, ObjectEncryptor.decryptChunk, ObjectEncryptor.decryptStream, ObjectEncryptor.defaultChunkSize, ObjectEncryptor.encryptBytes, ObjectEncryptor.encryptStream, ObjectEncryptor.headerSize, ObjectEncryptor.isEncrypted, ObjectEncryptor.maxChunkSize, ObjectEncryptor.parseHeader, EncryptionHeader, EncryptionHeader(chunkSize), EncryptionHeader(originalSize), EncryptionHeader(nonce), EncryptionHeader(headerSize), EncryptionHeader(chunkCount), EncryptionHeader.chunkSize, EncryptionHeader.originalSize, EncryptionHeader.nonce, EncryptionHeader.headerSize, EncryptionHeader.chunkCount, EncryptionKeyResolver, EncryptionKeyResolver.resolveKey, EncryptionKeyResolver.clearCache]
+    call: "CellarEncryption.withKey(suite, wrappingKeyBytes, legacy:)"
+    promise: the old encryptor only reads; any change of such an object encrypts it in cellar's own format
+
+  - row: E3
+    need: see how an object is encrypted, and tell its content from an older copy
+    members: [ObjectInfo.seal, ObjectSeal, ObjectSeal.==, ObjectSeal.==(other), ObjectSeal.hashCode, ObjectSeal.toString, ObjectSeal(sealId), ObjectSeal(wrappingKeyId), ObjectSeal(suiteId), ObjectSeal(grantSuiteId), ObjectSeal(chunkSize), ObjectSeal.sealId, ObjectSeal.wrappingKeyId, ObjectSeal.suiteId, ObjectSeal.grantSuiteId, ObjectSeal.chunkSize]
+    call: "head(key)?.seal"
+    promise: head and list read it with no key; only a read of the object proves it
 
   - row: D1
     need: how hard a commit is flushed

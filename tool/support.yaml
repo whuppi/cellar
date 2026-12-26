@@ -59,7 +59,7 @@ claims:
   - { target: "Android WebView", range: webview-android }
 
 seams:
-  web:    [lib/src/backends/indexed_db, lib/src/foundation/event_loop, lib/src/foundation/monotonic]
+  web:    [lib/src/backends/indexed_db, lib/src/foundation/chunk_buffer, lib/src/foundation/event_loop, lib/src/foundation/monotonic]
   native: [lib/src/backends/file_system/os]
   runs_on:
     - { files: [lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart, lib/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart], systems: [windows] }

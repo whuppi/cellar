@@ -188,3 +188,20 @@ ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused with
 ObjectEncryptorConformance	encryptStream makes a ciphertext of which decryptStream gives no byte from the first refused chunk on
 ObjectEncryptorConformance	encryptStream makes a ciphertext that is refused when a byte of its header was changed
 ObjectEncryptorConformance	bytes that are no header are not taken for one
+CipherSuiteConformance	id and nonceLength are ones that cellar takes
+CipherSuiteConformance	seal answers exactly 16 bytes more than the plaintext, and open gives the plaintext back
+CipherSuiteConformance	an empty plaintext with no associated data is a tag, which another nonce or a changed bit refuses
+CipherSuiteConformance	the same call gives the same bytes
+CipherSuiteConformance	open refuses a ciphertext with a bit of any byte changed
+CipherSuiteConformance	open refuses a tag with a bit of any byte changed
+CipherSuiteConformance	open refuses a nonce with a bit of any byte changed
+CipherSuiteConformance	open refuses associated data that was changed, cut, made longer or left out
+CipherSuiteConformance	open refuses a key with a bit of any byte changed
+CipherSuiteConformance	open refuses a ciphertext that was cut or made longer
+CipherSuiteConformance	importKey copies the bytes it is given
+CipherSuiteConformance	seal and open neither change nor keep a list they are given, and answer a list that shares no memory with an input or with another answer
+CipherSuiteConformance	an input that is a view into a larger buffer gives what a copy of it gives
+CipherSuiteConformance	a key that is not 32 bytes and a nonce of another length are an ArgumentError
+CipherSuiteConformance	two streams of chunks under two keys, in turn and all at once, are what each is alone
+CipherSuiteConformance	dispose of a key takes a second call, and another key of the same bytes goes on working
+CipherSuiteConformance	a suite that cellar numbers gives the published answers

@@ -48,15 +48,18 @@ Future<List<ObjectInfo>> _objectsOf(StorageBackend backend) async => [
 /// namespace through the `Cellar` facade over the backend [create] builds.
 ///
 /// Platform-blind, so every runner calls it with the stacks it can build.
-void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
+void runKeyNamespaceBattery(
+  String name,
+  StorageBackend Function(String bucket) create,
+) {
   group('Key namespace over $name', () {
     late StorageBackend backend;
     late StorageBackend other;
     late Cellar cellar;
 
     setUp(() async {
-      backend = create();
-      other = create();
+      backend = create('main');
+      other = create('other');
       cellar = Cellar.withBackends({
         'main': backend,
         'other': other,
@@ -222,7 +225,7 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
 
       setUp(() async {
         tenant = Cellar.withBackends(
-          {'main': create(), 'other': create()},
+          {'main': create('main'), 'other': create('other')},
           defaultBucket: 'main',
           keyPrefix: 'user/alice',
         );

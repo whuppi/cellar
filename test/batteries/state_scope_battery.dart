@@ -10,8 +10,8 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/test_encryption.dart';
 import 'stored_bytes_battery.dart';
 
 Uint8List _bytes(int length, [int salt = 1]) =>
@@ -186,11 +186,7 @@ void runStateScopeBattery(String label, StorageBackend Function() create) {
 void runStateEncryptionBattery() {
   test('the record is stored as it is under an encryption layer', () async {
     final memory = InMemoryBackend();
-    final encrypted = EncryptedBackend(
-      inner: memory,
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('state'),
-    );
+    final encrypted = encryptedOver(memory);
     final scope = StorageScope(encrypted, keyPrefix: 'p');
     await scope.write('a', _bytes(20));
     await scope.writeState(_bytes(33, 9));

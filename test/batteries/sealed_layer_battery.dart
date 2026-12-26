@@ -5,11 +5,16 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show Cellar;
 import 'package:cellar/src/cellar/locked_backend.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
+import 'package:cellar/src/contract/capabilities/durable_point.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show MetadataRewritingMover;
 import 'package:cellar/src/contract/object_info.dart' show UnboundObjectInfo;
 import 'package:cellar/src/rules/key_validation.dart'
     show encryptedStateKey, isStateKey, stateKey;
@@ -366,6 +371,91 @@ void runSealedLayerBattery(
       await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
     });
 
+    for (final rewrites in [true, false]) {
+      final by = rewrites ? 'its store alone' : 'a store that only moves';
+      test(
+        'a move by $by keeps the names of a later version, as a metadata '
+        'change does, and a copy of an encrypted object drops them',
+        () async {
+          const later = {'cellar.later': 'x'};
+          const hint = {'cellar.enc.hint.h': 'y'};
+          await plantOld('old', _bytes(30));
+          await plantOld('oldChanged', _bytes(30));
+          // Plain, under the names an earlier build left on it.
+          await store.write(
+            'claimChanged',
+            _bytes(30),
+            const WriteOptions(
+              metadata: {'encrypted': 'true', 'originalSize': '30'},
+            ),
+          );
+          final box = layer(
+            EncryptionMode.byDefault,
+            legacy: _legacy,
+            over: rewrites ? store : _OnlyMoves(store),
+          );
+          await box.write('sealed', _bytes(5000));
+          await box.write('plain', _bytes(5), const WriteOptions.plaintext());
+          for (final key in [
+            'sealed',
+            'plain',
+            'old',
+            'oldChanged',
+            'claimChanged',
+          ]) {
+            final record = (await store.head(key))!;
+            await store.replaceMetadata(
+              key,
+              metadata: {
+                ...record.metadata,
+                ...later,
+                if (key == 'sealed') ...hint,
+              },
+            );
+          }
+          for (final key in ['sealed', 'plain', 'old']) {
+            final plain = await box.read(key);
+            await box.copy(key, '$key-copy');
+            await box.capabilities.mover!.move(key, '$key-moved');
+            final copied = (await store.head('$key-copy'))!.metadata;
+            final moved = (await store.head('$key-moved'))!.metadata;
+            // A plain copy is the store's own, which takes the whole record.
+            if (key != 'plain') {
+              expect(copied.keys, isNot(contains('cellar.later')), reason: key);
+            }
+            expect(moved, containsPair('cellar.later', 'x'), reason: key);
+            if (key == 'sealed') {
+              expect(copied, containsPair('cellar.enc.hint.h', 'y'));
+              expect(moved, containsPair('cellar.enc.hint.h', 'y'));
+            }
+            if (key == 'old') expect(moved['title'], 'x');
+            expect(await box.read('$key-moved'), plain, reason: key);
+            expect(await box.read('$key-copy'), plain, reason: key);
+            expect(
+              (await box.head('$key-moved'))!.metadata.keys,
+              isNot(contains('cellar.later')),
+            );
+          }
+          await box.replaceMetadata('claimChanged', metadata: {'new': '1'});
+          expect((await store.head('claimChanged'))!.metadata, {
+            'new': '1',
+            ...later,
+          });
+          await box.replaceMetadata('oldChanged', metadata: {'new': '1'});
+          final changed = (await store.head('oldChanged'))!.metadata;
+          expect(
+            changed.keys,
+            unorderedEquals([
+              'new',
+              'cellar.later',
+              metaEncrypted,
+              metaOriginalSize,
+            ]),
+          );
+        },
+      );
+    }
+
     test('an old body cut between chunks is not served', () async {
       final body = await plantOld('a', _bytes(200));
       final metadata = (await store.head('a'))!.metadata;
@@ -700,6 +790,83 @@ void runSealedLayerBattery(
       await cellar.dispose();
     });
 
+    test('a guard offers every ability of its store', () async {
+      for (final inner in <StorageBackend>[store, _OnlyMoves(store)]) {
+        final guard = LockedBackend(inner, storeBorn: 2);
+        final (of, has) = (inner.capabilities, guard.capabilities);
+        for (final (what, passed, own) in [
+          ('volumes', has.volumes, of.volumes),
+          ('storedBytes', has.storedBytes, of.storedBytes),
+          ('conditions', has.conditions, of.conditions),
+          ('encryption', has.encryption, of.encryption),
+          ('otherWriters', has.otherWriters, of.otherWriters),
+          ('verifier', has.verifier, of.verifier),
+          ('persistence', has.persistence, of.persistence),
+          ('leftovers', has.leftovers, of.leftovers),
+          ('ageStamps', has.ageStamps, of.ageStamps),
+          ('clearer', has.clearer, of.clearer),
+          ('keyLocks', has.keyLocks, of.keyLocks),
+          ('storeAccess', has.storeAccess, of.storeAccess),
+          ('durable point', durablePointOf(guard), durablePointOf(inner)),
+        ]) {
+          expect(passed, same(own), reason: what);
+        }
+        // The two it answers itself, since they read an object.
+        expect(has.materializer == null, of.materializer == null);
+        expect(has.mover == null, of.mover == null);
+        expect(
+          has.mover is MetadataRewritingMover,
+          of.mover is MetadataRewritingMover,
+        );
+      }
+    });
+
+    test('a guard moves no object that is sealed right before its store moves '
+        'it', () async {
+      final writer = layer(EncryptionMode.required);
+      await store.write('a', _bytes(3));
+      final racing = _BeforeMove(store, () => writer.write('a', _bytes(40)));
+      final guard = LockedBackend(racing, storeBorn: 2);
+      await expectLater(
+        guard.capabilities.mover!.move('a', 'b'),
+        throwsA(
+          isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'a'),
+        ),
+      );
+      expect(await writer.read('a'), _bytes(40));
+      expect(await store.exists('b'), isFalse);
+      await store.write(
+        'p',
+        _bytes(3),
+        const WriteOptions(metadata: {'m': '1'}),
+      );
+      racing.before = null;
+      await guard.capabilities.mover!.move('p', 'q');
+      expect((await store.head('q'))!.metadata, {'m': '1'});
+      expect(await store.exists('p'), isFalse);
+    });
+
+    test('a read parses the seal entry once', () async {
+      final box = layer(EncryptionMode.required);
+      await box.write('small', _bytes(10));
+      await box.write('large', _bytes(9000));
+      final counting = _CountingRecords(store);
+      final reader = layer(EncryptionMode.required, over: counting);
+      await reader.exists('small');
+      for (final key in ['small', 'large']) {
+        for (final (what, read) in <(String, Future<void> Function())>[
+          ('a read', () => reader.read(key)),
+          ('the same again', () => reader.read(key)),
+          ('a stream', () => reader.readStream(key).drain<void>()),
+          ('a range', () => reader.readRange(key, start: 1, length: 2)),
+        ]) {
+          counting.looks = 0;
+          await read();
+          expect(counting.looks, 1, reason: '$what of $key');
+        }
+      }
+    });
+
     test('a shared handle: a locked key lets no caller join', () async {
       if (store.capabilities.materializer == null) {
         markTestSkipped('the store hands out no handle');
@@ -797,15 +964,15 @@ void runSealedLayerBattery(
       expect(await box.read('a'), _bytes(10));
     });
 
-    test('any change of an old object seals it', () async {
+    test('a write, a copy and a move of an old object seal it', () async {
       final plain = _bytes(300);
       final box = layer(EncryptionMode.required, legacy: _legacy);
-      for (final key in ['changed', 'copied', 'moved']) {
+      for (final key in ['written', 'copied', 'moved']) {
         await plantOld(key, plain);
       }
-      await box.replaceMetadata('changed', metadata: {'y': '2'});
+      await box.write('written', plain);
       await box.copy('copied', 'copy');
-      final written = ['changed', 'copy'];
+      final written = ['written', 'copy'];
       if (box.capabilities.mover case final mover?) {
         await mover.move('moved', 'at');
         expect(await store.exists('moved'), isFalse);
@@ -830,8 +997,223 @@ void runSealedLayerBattery(
         );
         expect(await without.read(key), plain, reason: key);
       }
-      expect((await box.head('changed'))!.metadata, {'y': '2'});
       expect((await box.head('copy'))!.metadata, {'title': 'x'});
+    });
+
+    test('a metadata change of an old object changes its record '
+        'alone', () async {
+      final plain = _bytes(300);
+      final body = await plantOld('a', plain);
+      final box = layer(EncryptionMode.byDefault, legacy: _legacy);
+      await box.exists('a');
+      keys.locked = true;
+      // The caller's own `encrypted` never decides what the object is.
+      for (final metadata in [
+        {'y': '2'},
+        {'encrypted': 'no', 'originalSize': '7'},
+        {'encrypted': 'true'},
+        <String, String>{},
+      ]) {
+        await box.replaceMetadata('a', contentType: 'a/b', metadata: metadata);
+        expect(await store.read('a'), body);
+        final info = (await box.head('a'))!;
+        expect(info.metadata, metadata);
+        expect((info.contentType, info.size), ('a/b', 300));
+        expect((info.encrypted, info.seal), (true, null));
+        expect(await box.read('a'), plain);
+        expect(
+          await box.readRange('a', start: 60, length: 9),
+          plain.sublist(60, 69),
+        );
+      }
+      final etag = (await box.head('a'))!.etag;
+      if (etag != null) {
+        await expectLater(
+          box.replaceMetadata('a', ifMatch: 'x-y'),
+          throwsA(isA<PreconditionFailedError>()),
+        );
+        await box.replaceMetadata('a', metadata: {'z': '1'}, ifMatch: etag);
+      }
+      await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
+      expect(await store.read('a'), body);
+    });
+
+    test('a metadata change of an old object that was cut is refused, before '
+        'and after an earlier change', () async {
+      final whole = await plantOld('a', _bytes(200));
+      final box = layer(EncryptionMode.required, legacy: _legacy);
+      await box.exists('a');
+      for (final changed in [false, true]) {
+        await store.write(
+          'a',
+          whole,
+          WriteOptions(metadata: (await store.head('a'))!.metadata),
+        );
+        if (changed) await box.replaceMetadata('a', metadata: {'y': '2'});
+        final names = (await store.head('a'))!.metadata;
+        await store.write(
+          'a',
+          whole.sublist(0, 32 + 2 * 68),
+          WriteOptions(metadata: names),
+        );
+        await expectLater(
+          box.replaceMetadata('a', metadata: {'y': '3'}),
+          throwsA(isA<CorruptedObjectError>()),
+        );
+        expect((await store.head('a'))!.metadata, names);
+        await expectLater(box.read('a'), throwsA(isA<CorruptedObjectError>()));
+      }
+    });
+
+    test('a copy of an old object onto its own key seals it, and never puts an '
+        'earlier version back', () async {
+      final plain = _bytes(300);
+      await plantOld('a', plain);
+      await plantOld('raced', plain);
+      final box = layer(EncryptionMode.required, legacy: _legacy);
+      final without = layer(EncryptionMode.required);
+      final before = (await box.head('a'))!;
+      expect((before.encrypted, before.seal), (true, null));
+      await box.copy('a', 'a');
+      final after = (await without.head('a'))!;
+      expect(after.seal, isNotNull);
+      expect(after.metadata, before.metadata);
+      expect((after.contentType, after.size), (before.contentType, 300));
+      expect(await without.read('a'), plain);
+      // A sealed one keeps its content and takes a new grant.
+      await box.copy('a', 'a');
+      expect((await without.head('a'))!.seal!.sealId, after.seal!.sealId);
+      expect(await without.read('a'), plain);
+
+      // Another writer, right before the copy commits.
+      if (!store.capabilities.conditions) return;
+      final racing = _BeforeCommit(store);
+      final slow = layer(
+        EncryptionMode.required,
+        legacy: _legacy,
+        over: racing,
+      );
+      for (final (key, seed) in [('raced', 9), ('a', 11)]) {
+        await slow.exists(key);
+        racing.before = () => without.write(key, _bytes(50, seed));
+        await slow.copy(key, key);
+        expect(racing.before, isNull);
+        expect(await without.read(key), _bytes(50, seed), reason: key);
+      }
+      racing
+        ..always = true
+        ..before = () => without.write('a', _bytes(60, 12));
+      await expectLater(slow.copy('a', 'a'), throwsA(isA<WriteError>()));
+      expect(await without.read('a'), _bytes(60, 12));
+    });
+
+    test('a copy of a sealed object onto its own key is one change of its '
+        'record, where the store has one', () async {
+      final stamper = store.capabilities.ageStamps;
+      if (stamper is! CellarNamesStamper) return;
+      final names = stamper as CellarNamesStamper;
+      final old = layer(EncryptionMode.required);
+      await old.write(
+        'a',
+        _bytes(9000),
+        const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+      );
+      await store.replaceMetadata(
+        'a',
+        contentType: 'c/t',
+        metadata: {
+          ...(await store.head('a'))!.metadata,
+          'cellar.later': 'x',
+          'cellar.enc.hint.h': 'y',
+        },
+      );
+      final body = await store.read('a');
+      final before = (await store.head('a'))!;
+      final watched = _Stamps(store);
+      final next = EncryptedBackend(
+        inner: watched,
+        bucket: 'photos',
+        encryption: CellarEncryption(
+          suite: testAes256Gcm,
+          wrappingKeys: WrappingKeys.ring(
+            current: WrappingKey('k2', _bytes(32, 5)),
+            retired: [WrappingKey('k1', _bytes(32))],
+          ),
+        ),
+      );
+      opened.add(next);
+      final seal = (await next.head('a'))!.seal!;
+      watched.calls.clear();
+      await next.copy('a', 'a');
+      expect(watched.calls, ['head', 'stamp']);
+
+      final after = (await store.head('a'))!;
+      expect(await store.read('a'), body);
+      expect(after.etag, before.etag);
+      expect(after.lastModified, before.lastModified);
+      expect(after.agedFrom, before.agedFrom);
+      expect(after.contentType, 'c/t');
+      expect(
+        {...after.metadata}..remove(metaSeal),
+        {...before.metadata}..remove(metaSeal),
+      );
+      final now = (await next.head('a'))!.seal!;
+      expect((now.sealId, now.wrappingKeyId), (seal.sealId, 'k2'));
+      // The new key alone opens it, at this place alone.
+      final alone = layer(EncryptionMode.required);
+      await expectLater(
+        alone.read('a'),
+        throwsA(isA<EncryptionKeyMissingError>()),
+      );
+      expect(await next.read('a'), _bytes(9000));
+      await store.copy('a', 'b');
+      await expectLater(
+        next.read('b'),
+        throwsA(isA<EncryptionKeyRejectedError>()),
+      );
+
+      // A write, a metadata change and another key change that land right
+      // before the stamp: none is lost.
+      // Another instance writes: this one's own writes wait for its copy.
+      final other = layer(EncryptionMode.required);
+      watched.before = () => other.write('a', _bytes(50, 9));
+      await next.copy('a', 'a');
+      expect(await next.read('a'), _bytes(50, 9));
+      watched.before = () =>
+          store.replaceMetadata('a', metadata: {'only': 'this'});
+      await expectLater(next.copy('a', 'a'), throwsA(anything));
+      expect((await store.head('a'))!.metadata, {'only': 'this'});
+      await next.write('a', _bytes(60));
+      String? between;
+      watched.before = () async {
+        final entry = (await store.head('a'))!.metadata[metaSeal]!;
+        between = '$entry.x';
+        await names.stampCellarNames('a', (m) => {...m, metaSeal: between!});
+      };
+      await expectLater(next.copy('a', 'a'), throwsA(isA<StorageError>()));
+      expect((await store.head('a'))!.metadata[metaSeal], between);
+    });
+
+    test('a copy onto its own key that changes no byte keeps the age, and one '
+        'that writes the object anew starts it', () async {
+      if (store.capabilities.ageStamps is! CellarNamesStamper) return;
+      await plantOld('old', _bytes(30));
+      final box = layer(EncryptionMode.byDefault, legacy: _legacy);
+      final (first, second) = (DateTime.utc(2021), DateTime.utc(2022));
+      final scope = StorageScope(box)..writeStamp = () => first;
+      await scope.write('sealed', _bytes(5000));
+      await scope.write('plain', _bytes(5), const WriteOptions.plaintext());
+      scope.writeStamp = () => second;
+      for (final (key, age) in [
+        ('sealed', first),
+        ('plain', second),
+        ('old', second),
+      ]) {
+        await scope.copy(key, key);
+        expect((await store.head(key))!.agedFrom, age, reason: key);
+      }
+      await scope.copy('sealed', 'other');
+      expect((await store.head('other'))!.agedFrom, second);
     });
 
     test('a name of the layer is refused in a caller metadata', () async {
@@ -940,6 +1322,82 @@ void runSealedLayerBattery(
     expect(await store.head('a'), before);
   });
 
+  test('a suite that answers another length after its self-test is a broken '
+      'suite: nothing is stored, and nothing is served', () async {
+    final suite = _BentSuite();
+    final store = InMemoryBackend();
+    EncryptedBackend open() => EncryptedBackend(
+      inner: store,
+      bucket: 'photos',
+      encryption: CellarEncryption(suite: suite, wrappingKeys: _Keys()),
+    );
+    final broken = throwsA(
+      isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        contains('cipher suite ${suite.id} '),
+      ),
+    );
+    await open().write('a', _bytes(10));
+    for (final by in [-1, 1]) {
+      // A grant, a chunk of ten bytes and the end mark.
+      for (final plain in [32, 10, 0]) {
+        if (plain + by < 0) continue;
+        final box = open();
+        expect(await box.read('a'), _bytes(10));
+        suite.bend = (sealing: false, plain: plain, by: by);
+        await expectLater(box.readStream('a').drain<void>(), broken);
+        suite.bend = (sealing: true, plain: plain, by: by);
+        await expectLater(box.write('b', _bytes(10)), broken);
+        suite.bend = null;
+        expect(await store.exists('b'), isFalse);
+        await box.dispose();
+      }
+    }
+  });
+
+  test('an old object below another, as 1.0.0 stored them in chunks, takes a '
+      'metadata change and no copy onto itself', () async {
+    final store = InMemoryBackend();
+    final body = await _legacy.encryptor.encryptBytes(_bytes(30), 'old');
+    for (final key in ['a', 'a/c']) {
+      await store.write('${key}__g0__c0', body);
+      await store.write(
+        '${key}__manifest',
+        Uint8List(0),
+        WriteOptions(
+          metadata: {
+            'generation': '0',
+            'chunkCount': '1',
+            'totalSize': '${body.length}',
+            'encrypted': 'true',
+            'originalSize': '30',
+          },
+        ),
+      );
+    }
+    final box = EncryptedBackend(
+      inner: ChunkedBackendUpgrade(oldStore: store, current: store),
+      bucket: 'photos',
+      encryption: CellarEncryption(
+        suite: testAes256Gcm,
+        wrappingKeys: _Keys(),
+        legacy: _legacy,
+      ),
+    );
+    for (final key in ['a', 'a/c']) {
+      await box.replaceMetadata(key, metadata: {'y': key});
+      expect((await box.head(key))!.metadata, {'y': key});
+      await expectLater(box.copy(key, key), throwsA(isA<KeyConflictError>()));
+      expect(await box.read(key), _bytes(30));
+    }
+    await box.delete('a/c');
+    await box.copy('a', 'a');
+    expect((await box.head('a'))!.seal, isNotNull);
+    expect(await box.read('a'), _bytes(30));
+    await box.dispose();
+  });
+
   test('an error names the backend the application gave, also behind the '
       'guard', () async {
     final store = InMemoryBackend(conditions: false);
@@ -1013,6 +1471,307 @@ void runSealedLayerBattery(
       throwsArgumentError,
     );
   });
+}
+
+/// AES-256-GCM that adds bytes to one kind of answer, or cuts it, when told to.
+final class _BentSuite implements CipherSuite {
+  /// Bends each answer for a plaintext of `plain` bytes by `by` bytes.
+  ({bool sealing, int plain, int by})? bend;
+
+  Future<Uint8List> _bent(
+    FutureOr<Uint8List> answer, {
+    required bool sealing,
+  }) async {
+    final bytes = await answer;
+    final how = bend;
+    if (how == null ||
+        how.sealing != sealing ||
+        bytes.length != how.plain + (sealing ? 16 : 0)) {
+      return bytes;
+    }
+    return Uint8List(bytes.length + how.by)
+      ..setRange(0, bytes.length + (how.by < 0 ? how.by : 0), bytes);
+  }
+
+  @override
+  int get id => testAes256Gcm.id;
+
+  @override
+  int get nonceLength => testAes256Gcm.nonceLength;
+
+  @override
+  FutureOr<SuiteKey> importKey(Uint8List keyBytes) =>
+      testAes256Gcm.importKey(keyBytes);
+
+  @override
+  Future<Uint8List> seal(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) => _bent(
+    testAes256Gcm.seal(suiteKey, nonce, plaintext, associatedData),
+    sealing: true,
+  );
+
+  @override
+  Future<Uint8List> open(
+    SuiteKey suiteKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) => _bent(
+    testAes256Gcm.open(suiteKey, nonce, sealed, associatedData),
+    sealing: false,
+  );
+}
+
+/// A store on which [before] happens once, right before it moves an object.
+final class _BeforeMove extends ForwardingBackend
+    implements MetadataRewritingMover {
+  _BeforeMove(super.inner, this.before);
+
+  Future<void> Function()? before;
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: null,
+      mover: this,
+      storedBytes: null,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: null,
+      verifier: null,
+      materializer: null,
+      persistence: null,
+      clearer: null,
+      keyLocks: null,
+      storeAccess: null,
+      leftovers: null,
+      ageStamps: null,
+    );
+  }
+
+  MetadataRewritingMover get _real =>
+      inner.capabilities.mover! as MetadataRewritingMover;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) async {
+    await before?.call();
+    return _real.move(sourceKey, destKey);
+  }
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
+    await before?.call();
+    return _real.moveRewritingMetadata(sourceKey, destKey, rewrite);
+  }
+}
+
+/// A store on which [before] runs after the last byte of a streamed write and
+/// before its commit: once, or each time when [always] is set.
+final class _BeforeCommit extends ForwardingBackend {
+  _BeforeCommit(super.inner);
+
+  Future<void> Function()? before;
+  bool always = false;
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+    leftovers: null,
+    ageStamps: null,
+  );
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    final body = [await for (final part in byteStream) ...part];
+    final act = before;
+    if (!always) before = null;
+    await act?.call();
+    return inner.write(key, Uint8List.fromList(body), options);
+  }
+}
+
+/// Tells the calls that reach the store, its stamps too, and can act right
+/// before a stamp.
+final class _Stamps extends ForwardingBackend
+    implements AgeStamper, CellarNamesStamper {
+  _Stamps(super.inner);
+
+  final List<String> calls = [];
+  Future<void> Function()? before;
+
+  /// The layer looks at its own mark before each change; that is no call on an
+  /// object.
+  void _tell(String call, String key) {
+    if (!isStateKey(key)) calls.add(call);
+  }
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: null,
+      mover: null,
+      storedBytes: null,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: null,
+      verifier: null,
+      materializer: null,
+      persistence: null,
+      clearer: null,
+      keyLocks: null,
+      storeAccess: null,
+      leftovers: null,
+      ageStamps: this,
+    );
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) {
+    _tell('head', key);
+    return super.head(key);
+  }
+
+  @override
+  Future<Uint8List> read(String key) {
+    _tell('read', key);
+    return super.read(key);
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) {
+    _tell('readStream', key);
+    return super.readStream(key);
+  }
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) {
+    _tell('readRange', key);
+    return super.readRange(key, start: start, length: length);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    _tell('writeStream', key);
+    return super.writeStream(key, byteStream, options);
+  }
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) => inner.capabilities.ageStamps!.stamp(
+    key,
+    agedFrom: agedFrom,
+    ifMatch: ifMatch,
+  );
+
+  @override
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) async {
+    calls.add('stamp');
+    final act = before;
+    before = null;
+    await act?.call();
+    return (inner.capabilities.ageStamps! as CellarNamesStamper)
+        .stampCellarNames(key, rewrite, ifMatch: ifMatch, durable: durable);
+  }
+}
+
+/// A store whose mover can move and nothing more, as an application's own.
+final class _OnlyMoves extends ForwardingBackend implements ObjectMover {
+  _OnlyMoves(super.inner);
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: null,
+      mover: this,
+      storedBytes: null,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: null,
+      verifier: null,
+      materializer: null,
+      persistence: null,
+      clearer: null,
+      keyLocks: null,
+      storeAccess: null,
+      leftovers: null,
+      ageStamps: of.ageStamps,
+    );
+  }
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      inner.capabilities.mover!.move(sourceKey, destKey);
+}
+
+/// A store that counts how often the names of its records are gone through, as
+/// each parse of a seal entry does once.
+final class _CountingRecords extends ForwardingBackend {
+  _CountingRecords(super.inner);
+
+  int looks = 0;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    return info?.copyWith(metadata: _CountedNames(info.metadata, this));
+  }
+}
+
+final class _CountedNames extends MapView<String, String> {
+  _CountedNames(super.map, this._of);
+
+  final _CountingRecords _of;
+
+  @override
+  Iterable<String> get keys {
+    _of.looks++;
+    return super.keys;
+  }
 }
 
 /// A store whose object is another version at each look.
