@@ -168,7 +168,12 @@ def stored_length_of(length, exponent):
 
 
 def associated_of(clear, header, place, table):
-    bucket, key = (part.encode('utf-8') for part in place)
+    try:
+        bucket, key = (part.encode('utf-8') for part in place)
+    except UnicodeEncodeError as error:
+        # A lone surrogate has no UTF-8 bytes. An encoder that replaces it
+        # gives two names the same bytes.
+        raise Refused('illFormedPlace') from error
     return (
         b'cellar seal 1 grant' + clear + header
         + be(len(bucket), 2) + bucket + be(len(key), 4) + key + table
@@ -210,6 +215,12 @@ RUN_SALT_B = span(0xB0, 16)
 RUN_SALT_E = span(0xE0, 16)
 RUNS_A = [(1, RUN_SALT_B), (2, RUN_SALT_E)]
 RUNS_B = [(2, RUN_SALT_B)]
+SECOND_WRAPPING_KEY = span(0x60, 32)
+SECOND_KEY_ID = 'k2'
+SECOND_GRANT_SALT = span(0x20, 32)
+# Characters of two, three and four bytes: as Latin-1 or UTF-16 the names have
+# other bytes.
+WIDE_PLACE = ('caf\u00e9\U0001f512', 'user/\u20ac/a.jpg')
 
 
 def plaintext_of(length):
@@ -408,7 +419,41 @@ def vectors():
             }
             for exponent, stored in frames
         ],
+        'grants': grants(),
     }
+
+
+def grants():
+    """Grants of one data key and header: a grant changes with its place and
+    its wrapping key, and the seal id stays."""
+    sealed = Sealed(1, 12, 4097)
+    rows = []
+    for name, wrapping_key, key_id, salt, place in (
+        ('the first place', WRAPPING_KEY, KEY_ID, GRANT_SALT, PLACE),
+        ('a second place under a second wrapping key', SECOND_WRAPPING_KEY,
+         SECOND_KEY_ID, SECOND_GRANT_SALT, ('photos', 'user/u2/b.jpg')),
+        ('a place that is not ASCII', WRAPPING_KEY, KEY_ID, GRANT_SALT,
+         WIDE_PLACE),
+    ):
+        grant, key, associated = grant_of(
+            1, wrapping_key, key_id, salt, DATA_KEY, sealed.header, place, b'')
+        rows.append({
+            'name': name,
+            'suite': 1,
+            'wrappingKey': wrapping_key.hex(),
+            'wrappingKeyId': key_id,
+            'grantSalt': salt.hex(),
+            'bucket': place[0],
+            'key': place[1],
+            'header': sealed.header.hex(),
+            'grantKey': key.hex(),
+            'grantAssociatedData': associated.hex(),
+            'grant': grant.hex(),
+            'entry': entry_of(sealed.header, grant, b''),
+            'sealId': seal_id_of(sealed.commitment, b'').hex(),
+        })
+    assert rows[0]['entry'] == sealed.entry
+    return rows
 
 
 def carried(metadata):
@@ -754,6 +799,18 @@ def refusals():
         ('02', 'badEntry'), ('0', 'badEntry'), ('', 'badEntry'),
     ):
         row(f'the first field "{first}"', outcome, entry=first + base.entry[1:])
+
+    # The grant opens, so only the commitment tells that its data key is not
+    # the one of the header.
+    other = flip(base.header, 24)
+    row('a grant of another commitment, which opens', 'commitment',
+        entry=entry_of(
+            other,
+            grant_of(1, WRAPPING_KEY, KEY_ID, GRANT_SALT, DATA_KEY, other,
+                     PLACE, b'')[0],
+            b''))
+    row('a place whose bucket has a lone surrogate', 'illFormedPlace',
+        place=('photos\ud83d', PLACE[1]))
 
     plain = base64.b64encode(b'plain').decode()
     hint, unknown = {'cellar.enc.hint.x': 'x'}, {'cellar.enc.later': 'x'}

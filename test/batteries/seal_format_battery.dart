@@ -206,6 +206,8 @@ Future<_Json> _read(_Json row, {required bool whole}) async {
     return {'outcome': 'grant'};
   } on SealCommitmentFailure {
     return {'outcome': 'commitment'};
+  } on ArgumentError {
+    return {'outcome': 'illFormedPlace'};
   }
   final base = (_refusals['bases']! as _Json)[row['base']]! as _Json;
   final body = base64.decode((row['body'] ?? base['body'])! as String);
@@ -541,6 +543,55 @@ void _vectorTests() {
     final read = SealEntry.of({'cellar.enc.seal': entry.encode()})!;
     expect(read.encode(), row['entry']);
     expect(read.runs, hasLength(sealMaxRuns));
+  });
+
+  test('vector: the grants of one data key, each for its own place', () async {
+    final rows = _rows(_vectors, 'grants');
+    for (final row in rows) {
+      Uint8List bytes(String name) => _unhex(row[name]! as String);
+      final place = ObjectPlace(
+        bucket: row['bucket']! as String,
+        key: row['key']! as String,
+      );
+      final header = SealHeader.parse(bytes('header'));
+      final grant = await sealDataKey(
+        cipher: _ciphers[row['suite']! as int]!,
+        wrappingKeyBytes: bytes('wrappingKey'),
+        wrappingKeyId: row['wrappingKeyId']! as String,
+        dataKey: _dataKey,
+        header: header,
+        place: place,
+        random: _FixedRandom(bytes('grantSalt')),
+      );
+      expect(_hex(grant.encode()), row['grant'], reason: '${row['name']}');
+      expect(
+        _hex(
+          sealGrantAssociatedData(
+            grant: grant,
+            header: header,
+            place: place,
+            runs: const [],
+          ),
+        ),
+        row['grantAssociatedData'],
+      );
+      final entry = SealEntry(header: header, grant: grant);
+      expect(entry.encode(), row['entry']);
+      expect(_hex(sealIdOf(header.commitment, entry.runsBytes)), row['sealId']);
+      expect(
+        await openDataKey(
+          cipher: _ciphers[row['suite']! as int]!,
+          wrappingKeyBytes: bytes('wrappingKey'),
+          grant: SealEntry.of({'cellar.enc.seal': row['entry']! as String})!
+              .grant,
+          header: header,
+          place: place,
+        ),
+        _dataKey,
+      );
+    }
+    expect({for (final row in rows) row['sealId']}, hasLength(1));
+    expect({for (final row in rows) row['entry']}, hasLength(rows.length));
   });
 
   test('vector: the hints a carry keeps', () {

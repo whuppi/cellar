@@ -257,6 +257,7 @@ Matcher _errorOf(_Json outcome) {
     'frame' || 'badEntry' || 'end' => _corrupted,
     'badChunkExponent' => isA<InvalidHeaderError>(),
     'grant' || 'commitment' => isA<EncryptionKeyRejectedError>(),
+    'illFormedPlace' => isArgumentError,
     'chunk' => isA<ChunkVerificationError>().having(
       (e) => e.chunkIndex,
       'chunkIndex',
@@ -402,7 +403,14 @@ void runSealedObjectsBattery(
           row['rangeRead']! as _Json,
         );
         final info = (await made.store.head(key))!;
-        const needsAKey = {'grant', 'commitment', 'chunk', 'end', 'opens'};
+        const needsAKey = {
+          'grant',
+          'commitment',
+          'illFormedPlace',
+          'chunk',
+          'end',
+          'opens',
+        };
         if (needsAKey.contains(whole['outcome'])) {
           expect(objects.describe(info).encrypted, isTrue);
         } else {

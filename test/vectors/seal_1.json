@@ -1963,5 +1963,52 @@
    "plaintextLength": null,
    "chunkCount": null
   }
+ ],
+ "grants": [
+  {
+   "name": "the first place",
+   "suite": 1,
+   "wrappingKey": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+   "wrappingKeyId": "k1",
+   "grantSalt": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "header": "636c725301010c00a0a1a2a3a4a5a6a7a8a9aaabacadaeafbf95594328eb0ecd7bd3376344b105b1f8f431b12431b1e335d684adad45551d",
+   "grantKey": "be3de6db5abf51e65c110ec324ad8546ee785bc3170100d9ab425a2f47024155",
+   "grantAssociatedData": "63656c6c6172207365616c2031206772616e74010101026b31636c725301010c00a0a1a2a3a4a5a6a7a8a9aaabacadaeafbf95594328eb0ecd7bd3376344b105b1f8f431b12431b1e335d684adad45551d000670686f746f730000000d757365722f75312f612e6a7067",
+   "grant": "010101026b31c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf2defc879872095490b914b80a552ea8f8484ffc4ea7ebc1e32de1c62b07f33ba82a1b1b59f99ca88ee8ed123b4e25830",
+   "entry": "1.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA",
+   "sealId": "5de970ab0c3352460936afc0dba0d26f8685dcb3b4f59e54a1eb49edf7232c6e"
+  },
+  {
+   "name": "a second place under a second wrapping key",
+   "suite": 1,
+   "wrappingKey": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+   "wrappingKeyId": "k2",
+   "grantSalt": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+   "bucket": "photos",
+   "key": "user/u2/b.jpg",
+   "header": "636c725301010c00a0a1a2a3a4a5a6a7a8a9aaabacadaeafbf95594328eb0ecd7bd3376344b105b1f8f431b12431b1e335d684adad45551d",
+   "grantKey": "46b19f620d8825bd012e0e042e225194f6db2ab02a12c41c08a507143f7e4dab",
+   "grantAssociatedData": "63656c6c6172207365616c2031206772616e74010101026b32636c725301010c00a0a1a2a3a4a5a6a7a8a9aaabacadaeafbf95594328eb0ecd7bd3376344b105b1f8f431b12431b1e335d684adad45551d000670686f746f730000000d757365722f75322f622e6a7067",
+   "grant": "010101026b32202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fe308e75c70ef87dc90ad87252922227e5b9054757d36a4d0e11e07690eb4a297161ef91758551b91741fab8a67d2c20c",
+   "entry": "1.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsyICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj_jCOdccO-H3JCthyUpIiJ-W5BUdX02pNDhHgdpDrSilxYe-RdYVRuRdB-rimfSwgw",
+   "sealId": "5de970ab0c3352460936afc0dba0d26f8685dcb3b4f59e54a1eb49edf7232c6e"
+  },
+  {
+   "name": "a place that is not ASCII",
+   "suite": 1,
+   "wrappingKey": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+   "wrappingKeyId": "k1",
+   "grantSalt": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+   "bucket": "caf\u00e9\ud83d\udd12",
+   "key": "user/\u20ac/a.jpg",
+   "header": "636c725301010c00a0a1a2a3a4a5a6a7a8a9aaabacadaeafbf95594328eb0ecd7bd3376344b105b1f8f431b12431b1e335d684adad45551d",
+   "grantKey": "be3de6db5abf51e65c110ec324ad8546ee785bc3170100d9ab425a2f47024155",
+   "grantAssociatedData": "63656c6c6172207365616c2031206772616e74010101026b31636c725301010c00a0a1a2a3a4a5a6a7a8a9aaabacadaeafbf95594328eb0ecd7bd3376344b105b1f8f431b12431b1e335d684adad45551d0009636166c3a9f09f94920000000e757365722fe282ac2f612e6a7067",
+   "grant": "010101026b31c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf2defc879872095490b914b80a552ea8f8484ffc4ea7ebc1e32de1c62b07f33ba8b483c3c0fa3b662bfe35c5f8e53abf4",
+   "entry": "1.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuotIPDwPo7Ziv-NcX45Tq_Q",
+   "sealId": "5de970ab0c3352460936afc0dba0d26f8685dcb3b4f59e54a1eb49edf7232c6e"
+  }
  ]
 }

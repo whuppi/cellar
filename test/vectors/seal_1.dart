@@ -886,6 +886,40 @@ const String sealRefusalsJson = r'''
    "rangeRead": {
     "outcome": "badEntry"
    }
+  },
+  {
+   "name": "a grant of another commitment, which opens",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": "1.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vvpVZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zujLkkjGo2ZiJj-W6IYUOIyc"
+   },
+   "bucket": "photos",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "commitment"
+   },
+   "rangeRead": {
+    "outcome": "commitment"
+   }
+  },
+  {
+   "name": "a place whose bucket has a lone surrogate",
+   "base": "N 4097",
+   "metadata": {
+    "cellar.enc.seal": "1.Y2xyUwEBDACgoaKjpKWmp6ipqqusra6vv5VZQyjrDs170zdjRLEFsfj0MbEkMbHjNdaEra1FVR0.AQEBAmsxwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8t78h5hyCVSQuRS4ClUuqPhIT_xOp-vB4y3hxisH8zuoKhsbWfmcqI7o7RI7TiWDA"
+   },
+   "bucket": "photos\ud83d",
+   "key": "user/u1/a.jpg",
+   "storedLength": 4145,
+   "body": null,
+   "wholeRead": {
+    "outcome": "illFormedPlace"
+   },
+   "rangeRead": {
+    "outcome": "illFormedPlace"
+   }
   }
  ],
  "layer": [
