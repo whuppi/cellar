@@ -26,7 +26,7 @@ VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
         analyze analyze-floor lint-shell platforms format test-guards words-guard \
-        test test-unit test-web test-compat-long test-cross-version compat-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
+        test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-sealed-fixtures test-device test-tools test-downgrade test-example test-byob verify-example \
         ask-mutation migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
@@ -364,6 +364,10 @@ test-guards: words-guard
 #                  when that is set; CELLAR_COMPAT_SEEDS takes N, a..b or a,b.
 #                  The browser suite reads the same settings through a hybrid
 #                  file (test/platform/web/compat_seeds_hybrid.dart).
+# make compat-sealed-fixtures TAG=<tag>  Writes the committed stores of sealed
+#                  objects into test/fixtures/compat/<tag>/, from the code in
+#                  this tree: a folder and a part store on the VM, IndexedDB in
+#                  Chrome. Run by hand, once for each format; never in check.
 # ═══════════════════════════════════════════════════════════════════
 
 test: test-unit test-web
@@ -458,6 +462,16 @@ compat-web-fixtures:
 	@for tag in $(or $(TAG),$(COMPAT_TAGS)); do \
 	  CELLAR_COMPAT_SCRATCH=$(TEST_RESULTS_DIR)/compat-web-fixtures bash tool/compat/web/run_compat_web.sh $$tag test/fixtures/compat/$$tag || exit 1; \
 	done
+
+# Writes the committed stores of sealed objects from the code in this tree, by hand,
+# at the frozen commit before the first tag that has the format. TAG names the
+# folder. A store that is there is never written again. Its MANIFEST.json, its row
+# in tool/formats.yaml and its name in sealedFixtureTags
+# (tool/compat/sealed/sealed_plan.dart) are added with it.
+compat-sealed-fixtures:
+	@test -n "$(TAG)" || { echo "usage: make compat-sealed-fixtures TAG=<tag>" >&2; exit 2; }
+	$(DART) run tool/compat/make_sealed_fixtures.dart test/fixtures/compat/$(TAG)
+	CELLAR_SEALED_OUT=$(CURDIR)/test/fixtures/compat/$(TAG) $(DART) test $(TIMEOUT) -p $(BROWSER) tool/compat/sealed/web_generate_test.dart
 
 test-compat-long:
 	@CELLAR_COMPAT_SEEDS=1..200 $(DART) test $(TIMEOUT) test/runners/native_runner_test.dart -n compat
