@@ -24,11 +24,11 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../harness/capability_wrapper.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import '../harness/forwarding_part_store.dart';
 
@@ -823,22 +823,19 @@ void _storedBytes() {
       final cellar = await _open(
         probe,
         const Lifecycle(maxBytes: 100),
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        ),
+        encryption: testEncryption(),
       );
-      // Ten plaintext bytes are 46 stored: 32 of header and 4 of check. The
-      // bucket's state record is not an object: it is left out of the totals.
+      // Ten plaintext bytes are 42 stored: a tag of 16 on the one chunk and on
+      // the end. The bucket's state record is not an object: it is left out of the totals.
       await _fill(cellar, probe, 3, 10);
-      expect(_objectBytes(probe), 138);
+      expect(_objectBytes(probe), 126);
 
       await cellar.runLifecycle();
 
       expect(await cellar.exists(_key(0)), isFalse);
       expect(await cellar.exists(_key(1)), isTrue);
       expect(await cellar.exists(_key(2)), isTrue);
-      expect(_objectBytes(probe), 92);
+      expect(_objectBytes(probe), 84);
     });
   });
 }
@@ -1573,10 +1570,7 @@ void _stacks() {
         {'cache': InMemoryBackend()},
         defaultBucket: 'cache',
         lifecycles: {'cache': const Lifecycle(maxBytes: 1 << 20)},
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        ),
+        encryption: testEncryption(),
         onEvictionError: (bucket, key, error) => errors.add(key),
       );
       await cellar.open();
@@ -3821,15 +3815,10 @@ void _enforcingCellar() {
     });
 
     test('an encrypted object counts what the bucket holds', () async {
-      final (cellar, _) = await open(
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        ),
-      );
+      final (cellar, _) = await open(encryption: testEncryption());
       await cellar.write('a', _bytes(10));
 
-      expect(await cellar.storedBytes(), 46);
+      expect(await cellar.storedBytes(), 42);
     });
 
     test('an unknown bucket, before open and after close', () async {

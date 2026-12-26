@@ -5,11 +5,10 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
-import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/file_of.dart';
 import '../../harness/step_log.dart';
 import '../../harness/system_path.dart';
@@ -31,10 +30,8 @@ final Uint8List _secret = Uint8List.fromList(
   'the plaintext of an encrypted object'.codeUnits,
 );
 
-CellarEncryption _encryption() => CellarEncryption(
-  encryptor: FakeEncryptor(),
-  keyResolver: const FixedKeyResolver('key'),
-);
+CellarEncryption _encryption({LegacyEncryption? legacy}) =>
+    testEncryption(legacy: legacy);
 
 /// A file-system backend whose deletes wait on [stuck], which the test never
 /// completes: the first delete a pass makes is the one that never returns.
@@ -425,18 +422,8 @@ void registerCellarAtPathTests() {
         // A version 1.0.0 bucket: an encrypted object and no record of 2.0.0's
         // (so no sweep has completed in it), with a decrypted temp beside it.
         final bucketDir = '${tempDir.path}/default';
-        final layerInner = FileSystemBackend(bucketDir);
-        final layer = EncryptedBackend(
-          inner: layerInner,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('key'),
-        );
-        await layer.write('k', _secret);
-        await layer.dispose();
-        await layerInner.dispose();
-        // A version 1.0.0 store has no mark of the encryption layer.
-        File('$bucketDir/${keys.encryptedStateKey}').deleteSync();
         final bucket = FileSystemBackend(bucketDir);
+        await plantLegacy(bucket, 'k', _secret);
         await bucket.write(
           'k.__decrypted.1700000000000000-0',
           Uint8List.fromList(_secret),
@@ -451,7 +438,7 @@ void registerCellarAtPathTests() {
         final cellar = cellarAtPath(
           tempDir.path,
           name: 'exports',
-          encryption: _encryption(),
+          encryption: _encryption(legacy: testLegacy()),
         );
         await cellar.open();
         expect((await cellar.list('')).map((o) => o.key), ['k']);

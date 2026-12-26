@@ -5,10 +5,10 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 
 /// A stack under test: the backend, and a scope over it when the reports are
@@ -264,6 +264,12 @@ void runStoredBytesBattery(
         rec,
         'larger overwrite',
         () => _write(s, 'a', _bytes(250)),
+      );
+      await _step(
+        s,
+        rec,
+        'overwrite with several chunks of the encryption layer',
+        () => _write(s, 'a', _bytes(9000)),
       );
       await _step(
         s,
@@ -593,11 +599,7 @@ List<(String, StoredBytesStack Function())> pureStoredBytesStacks() => [
 
 /// The backends that need no platform, each as a stack with no scope.
 List<(String, StoredBytesStack Function())> pureStoredBytesBackends() {
-  EncryptedBackend encrypted(StorageBackend inner) => EncryptedBackend(
-    inner: inner,
-    encryptor: FakeEncryptor(streamChunkSize: 64),
-    keyResolver: const FixedKeyResolver('stored-bytes'),
-  );
+  EncryptedBackend encrypted(StorageBackend inner) => encryptedOver(inner);
   final inners = <(String, StoredBytesStack Function())>[
     ('InMemoryBackend', () => plainStack(InMemoryBackend())),
     (

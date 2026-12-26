@@ -17,9 +17,9 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../harness/failing_part_store.dart';
-import '../harness/fake_encryptor.dart';
 import '../harness/hold.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 import '../harness/forwarding_part_store.dart';
 
@@ -763,15 +763,14 @@ void runPartStoreBattery() {
         }
       });
 
-      test('598 bytes are the least that take an encrypted object of 100 '
-          'bytes, and each digit of the size needs one more', () async {
-        for (final (size, least) in [(10, 597), (100, 598), (1000, 599)]) {
+      // The room is kept for the longest seal entry, so the size of the object
+      // changes nothing.
+      test('809 bytes are the least that take an encrypted object, of one '
+          'chunk or of several', () async {
+        const least = 809;
+        for (final size in [10, 100, 1000, 9000]) {
           for (final limit in [least, least - 1]) {
-            final layer = EncryptedBackend(
-              inner: over(limit),
-              encryptor: FakeEncryptor(),
-              keyResolver: const FixedKeyResolver('limit-key'),
-            );
+            final layer = encryptedOver(over(limit));
             addTearDown(layer.dispose);
             final write = layer.write('a', seq(size));
             if (limit == least) {

@@ -13,7 +13,7 @@ import 'package:cellar/src/rules/key_validation.dart' show encryptedStateKey;
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
+import '../harness/test_encryption.dart';
 
 final _secret = Uint8List.fromList(utf8.encode('the secret text'));
 final _open = Uint8List.fromList(utf8.encode('the open text'));
@@ -57,11 +57,13 @@ void registerLockedTests() {
     Future<Cellar> opened(
       StorageBackend backend, {
       CellarEncryption? encryption,
+      Map<String, EncryptionMode>? encryptionModes,
     }) async {
       final cellar = Cellar.withBackends(
         {'main': backend},
         defaultBucket: 'main',
         encryption: encryption,
+        encryptionModes: encryptionModes,
         onNotice: notices.add,
       );
       await cellar.open();
@@ -69,15 +71,16 @@ void registerLockedTests() {
       return cellar;
     }
 
-    CellarEncryption encryption(EncryptionKeyResolver resolver) =>
-        CellarEncryption(encryptor: FakeEncryptor(), keyResolver: resolver);
+    final legacy = testLegacy();
+    final encryption = testEncryption(legacy: legacy);
 
     /// `secret` stored encrypted and `open` stored plain, by a cellar with
     /// encryption.
     Future<void> seed() async {
       final cellar = await opened(
         raw(),
-        encryption: encryption(const FixedKeyResolver('key')),
+        encryption: encryption,
+        encryptionModes: {'main': EncryptionMode.byDefault},
       );
       await cellar.write(
         'secret',
@@ -149,10 +152,7 @@ void registerLockedTests() {
       expect(await cellar.listKeys(''), unorderedEquals(['open', 'secret']));
       expect(await stored('secret'), before);
       await cellar.dispose();
-      final again = await opened(
-        raw(),
-        encryption: encryption(const FixedKeyResolver('key')),
-      );
+      final again = await opened(raw(), encryption: encryption);
       expect(await again.read('secret'), _secret);
     });
 
@@ -179,33 +179,22 @@ void registerLockedTests() {
       await expectLater(cellar.read('secret'), _lockedOut);
       await cellar.dispose();
 
-      final again = await opened(
-        raw(),
-        encryption: encryption(const FixedKeyResolver('key')),
-      );
+      final again = await opened(raw(), encryption: encryption);
       expect(await again.read('secret'), _secret);
       expect((await again.head('secret'))!.metadata, {'n': '2'});
     });
 
     test('an object 1.0.0 encrypted, known by its bare name, is refused, and '
         'keeps being one after a metadata change', () async {
-      final encryptor = FakeEncryptor();
-      await raw().write(
+      await plantLegacy(
+        raw(),
         'old',
-        await encryptor.encryptBytes(_secret, 'key'),
-        WriteOptions(
-          metadata: {
-            'encrypted': 'true',
-            'originalSize': '${_secret.length}',
-            'm': '1',
-          },
-        ),
+        _secret,
+        legacy: legacy,
+        metadata: {'m': '1'},
       );
       // The open with encryption writes the mark, with the birth 1.
-      await (await opened(
-        raw(),
-        encryption: encryption(const FixedKeyResolver('key')),
-      )).dispose();
+      await (await opened(raw(), encryption: encryption)).dispose();
       notices.clear();
 
       final cellar = await opened(raw());
@@ -215,10 +204,7 @@ void registerLockedTests() {
       await expectLater(cellar.read('old'), _lockedOut);
       await cellar.dispose();
 
-      final again = await opened(
-        raw(),
-        encryption: encryption(const FixedKeyResolver('key')),
-      );
+      final again = await opened(raw(), encryption: encryption);
       expect(await again.read('old'), _secret);
     });
 
@@ -260,11 +246,12 @@ void registerLockedTests() {
     test('a stack that brings its own encryption layer is left as it '
         'is', () async {
       await seed();
-      final layer = EncryptedBackend(
-        inner: raw(),
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('key'),
+      final layer = encryptedOver(
+        raw(),
+        bucket: 'main',
+        encryption: encryption,
       );
+      addTearDown(layer.dispose);
       final cellar = await opened(ForwardingBackend(layer));
 
       expect(await cellar.read('secret'), _secret);

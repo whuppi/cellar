@@ -7,7 +7,6 @@ library;
 
 import 'dart:io';
 
-import 'package:cellar/backend.dart' show EncryptedBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
@@ -16,7 +15,7 @@ import '../../batteries/capability_law_battery.dart';
 import '../../batteries/conformance_battery.dart';
 import '../../batteries/jump_battery.dart';
 import '../../harness/damageable_store.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -125,7 +124,6 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
           _volatileBase(windowsStyle, '${counter++}'),
           VolatileFileSystem(windowsStyle: windowsStyle),
         ),
-        'conformance-key',
       ),
     );
 
@@ -156,11 +154,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
           _volatileBase(windowsStyle, '${counter++}'),
           os: VolatileFileSystem(windowsStyle: windowsStyle),
         );
-        return EncryptedBackend(
-          inner: encryptedFiles,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('conformance-key'),
-        );
+        return encryptedOver(encryptedFiles);
       },
       closeInner: () => encryptedFiles.dispose(),
       windowsPaths: windowsStyle,
@@ -192,11 +186,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
         _volatileBase(windowsStyle, 'jump${counter++}'),
         os: VolatileFileSystem(windowsStyle: windowsStyle),
       );
-      return EncryptedBackend(
-        inner: jumpEncryptedFiles,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('conformance-key'),
-      );
+      return encryptedOver(jumpEncryptedFiles);
     }, closeInner: () => jumpEncryptedFiles.dispose());
   });
 }

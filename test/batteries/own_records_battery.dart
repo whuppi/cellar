@@ -5,7 +5,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
-import '../harness/fake_encryptor.dart';
+import '../harness/test_encryption.dart';
 
 /// The bytes of an object, and of a record: 100 each, so a total names how many
 /// were counted.
@@ -33,13 +33,8 @@ void runOwnRecordsBattery(
   StorageBackend Function() create, {
   bool encrypted = false,
 }) {
-  StorageBackend stackOver(StorageBackend store) => encrypted
-      ? EncryptedBackend(
-          inner: store,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('own-records-key'),
-        )
-      : store;
+  StorageBackend stackOver(StorageBackend store, String bucket) =>
+      encrypted ? encryptedOver(store, bucket: bucket) : store;
 
   for (final record in _records) {
     group('Own records over $name: $record', () {
@@ -51,9 +46,9 @@ void runOwnRecordsBattery(
       setUp(() async {
         store = create();
         otherStore = create();
-        stack = stackOver(store);
+        stack = stackOver(store, 'main');
         cellar = Cellar.withBackends(
-          {'main': stack, 'other': stackOver(otherStore)},
+          {'main': stack, 'other': stackOver(otherStore, 'other')},
           defaultBucket: 'main',
           lifecycles: const {'main': Lifecycle()},
         );
