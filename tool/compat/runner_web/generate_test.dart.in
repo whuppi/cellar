@@ -11,7 +11,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cellar/cellar.dart';
 import 'package:cellar_compat_runner/api/known_defects.dart';
 import 'package:cellar_compat_runner/api/open.dart';
 import 'package:cellar_compat_runner/core/dump.dart';

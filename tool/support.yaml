@@ -155,7 +155,7 @@ checks:
       - { name: record-corpus, kind: test, subject: product, data: [test/fixtures/records] }
       - { name: interface-members, kind: sync, subject: source, data: [test/guards/interface_members.txt], write: interface-members }
       - { name: compat-manifest, kind: sync, subject: source, data: [test/fixtures/compat], write: compat-manifest }
-      - { name: seal-vector-copies, kind: sync, subject: source, data: [test/vectors, lib/src/testing/cipher_suite/seal_vectors.dart], write: seal-vectors }
+      - { name: seal-vector-copies, kind: sync, subject: source, data: [test/vectors, lib/src/testing/seal_cipher/seal_vectors.dart], write: seal-vectors }
       - { name: example-tour, kind: sync, subject: source, data: [example/main.dart, example_flutter/lib/tour.dart], write: example-tour }
       - { name: readme-needs, kind: sync, subject: doc, data: [README.md, tool/needs.yaml], write: needs-write }
       - { name: guide-samples, kind: build, subject: doc, data: [docs/MIGRATION.md] }
@@ -183,7 +183,7 @@ checks:
       - { name: stores-of-releases, kind: outside, subject: product, data: [test/fixtures/compat, test/fixtures/cut_1_0_0, test/fixtures/old_states] }
       # Written by a Python program that the build has no part of, and that is held
       # to the published answers of each cipher.
-      - { name: seal-vectors, kind: outside, subject: product, data: [test/vectors, lib/src/testing/cipher_suite/seal_vectors.dart, lib/src/testing/cipher_suite/cipher_suite_known_answers.dart] }
+      - { name: seal-vectors, kind: outside, subject: product, data: [test/vectors, lib/src/testing/seal_cipher/seal_vectors.dart, lib/src/testing/seal_cipher/seal_cipher_known_answers.dart] }
   # The released 1.0.0, from pub.dev, opens what this build wrote.
   test-downgrade: { group: pkg, title: Downgrade law, world: native, at: { system: linux, cpu: x64, sdk: pinned }, keys: { chrome: true }, kind: outside, subject: product, data: [test/downgrade_100], timeout_minutes: 20 }
   # The example's checks have no row until cellar_ciphers is on pub.dev.
@@ -203,7 +203,7 @@ checks:
     proves:
       - { name: web, kind: test, subject: product }
       - { name: stores-of-releases-web, kind: outside, subject: product, data: [test/fixtures/compat] }
-      - { name: seal-vectors-web, kind: outside, subject: product, data: [test/vectors/seal_1.dart, lib/src/testing/cipher_suite/seal_vectors.dart, lib/src/testing/cipher_suite/cipher_suite_known_answers.dart] }
+      - { name: seal-vectors-web, kind: outside, subject: product, data: [test/vectors/seal_1.dart, lib/src/testing/seal_cipher/seal_vectors.dart, lib/src/testing/seal_cipher/seal_cipher_known_answers.dart] }
   test-device:    { group: pkg, title: Phone, world: phones, kind: test, subject: product, timeout_minutes: 30, inner_limit_seconds: 60, hung: test-hung, not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator" }
   # No row: the release workflow runs it before it publishes.
   test-archive:   { group: release, title: Archive, kind: lint, subject: artifact, data: [.pubignore, test/guards/archive_guard_test.dart], timeout_minutes: 10, not_in_check: "test-guards runs the same file" }
