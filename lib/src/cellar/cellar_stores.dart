@@ -71,6 +71,11 @@ final class CellarStores {
   /// [open] and disposed with the raw backends.
   List<StorageBackend> _plaintextBackends = const [];
 
+  /// Every layer [open] put over a backend. Each is the cellar's own, also over
+  /// a caller's backend, and [dispose] disposes them before what is below: the
+  /// encryption layer holds keys until then.
+  List<StorageBackend> _layers = const [];
+
   /// Lifecycle runner, made by [open] whether a bucket has rules or not. Null
   /// before open.
   LifecycleRunner? runner;
@@ -127,6 +132,7 @@ final class CellarStores {
     }
     final rawBackends = <String, StorageBackend>{};
     final plaintextBackends = <StorageBackend>[];
+    final layers = <StorageBackend>[];
     final scopes = <String, StorageScope>{};
     final runner = LifecycleRunner(
       trustedNow: trustedNow,
@@ -182,6 +188,7 @@ final class CellarStores {
             mode: cfg.encryptionMode,
             plaintextStore: plaintext,
           );
+          layers.add(backend);
         }
         built.add((
           bucket: bucketName,
@@ -217,6 +224,7 @@ final class CellarStores {
               sealsOthers: _encryption != null,
             ),
           );
+          if (!identical(backend, item.backend)) layers.add(backend);
         }
         final scope = scopes[item.bucket] = switch (item.purgeableBucket) {
           null => StorageScope(backend, keyPrefix: keyPrefix),
@@ -246,12 +254,16 @@ final class CellarStores {
       await _untilDisposed(runner.loadStates());
       if (_disposeSignal.isCompleted) throw _disposedError;
     } catch (error, stack) {
-      await _abandonOpen(runner, [...rawBackends.values, ...plaintextBackends]);
+      await _abandonOpen(runner, layers, [
+        ...rawBackends.values,
+        ...plaintextBackends,
+      ]);
       Error.throwWithStackTrace(error, stack);
     }
 
     _rawBackends = rawBackends;
     _plaintextBackends = plaintextBackends;
+    _layers = layers;
     _scopes = scopes;
     this.runner = runner;
     _opened = true;
@@ -327,6 +339,7 @@ final class CellarStores {
   /// error that failed the open is the one the caller gets.
   Future<void> _abandonOpen(
     LifecycleRunner runner,
+    Iterable<StorageBackend> layers,
     Iterable<StorageBackend> built,
   ) async {
     try {
@@ -334,8 +347,10 @@ final class CellarStores {
     } catch (_) {
       // Dropped, as the doc says: the open's own error is reported.
     }
-    if (_origin == CellarOrigin.withBackends) return;
-    for (final backend in built.toList()) {
+    for (final backend in [
+      ...layers,
+      if (_origin != CellarOrigin.withBackends) ...built,
+    ]) {
       try {
         await backend.dispose();
       } catch (_) {
@@ -432,6 +447,9 @@ final class CellarStores {
       await step(() async {
         await runner?.dispose();
       });
+      for (final layer in _layers) {
+        await step(layer.dispose);
+      }
       if (_origin != CellarOrigin.withBackends) {
         for (final backend
             in _rawBackends?.values ?? const <StorageBackend>[]) {
@@ -450,6 +468,7 @@ final class CellarStores {
       _scopes = null;
       _rawBackends = null;
       _plaintextBackends = const [];
+      _layers = const [];
       unawaited(_changes.close());
       unawaited(_accessWatch.controller.close());
       _accessWatch.reporters.clear();

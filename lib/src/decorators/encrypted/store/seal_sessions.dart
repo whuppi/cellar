@@ -196,6 +196,9 @@ final class SealSessions {
   /// In order of use, the least recent first.
   final Map<SealSessionId, _Session> _sessions = {};
 
+  /// Whether [close] has run: a seal goes with its last use from then on.
+  bool _closed = false;
+
   /// What [body] answers for the seal of [id], opened by [open] unless it is
   /// kept or being opened. The seal is not disposed while [body] runs.
   Future<T> use<T>(
@@ -206,7 +209,7 @@ final class SealSessions {
     final session = _sessions.remove(id) ?? _Session(open());
     _sessions[id] = session;
     session.users++;
-    while (_sessions.length > most) {
+    while (_sessions.length > (_closed ? 0 : most)) {
       _retire(_sessions.keys.first);
     }
     try {
@@ -229,8 +232,12 @@ final class SealSessions {
     if (_sessions.containsKey(id)) _retire(id);
   }
 
-  /// Forgets every seal.
-  void clear() => _sessions.keys.toList().forEach(_retire);
+  /// Forgets every seal and keeps none from now on: a read that is under way
+  /// ends with its seal, and the keys go then.
+  void close() {
+    _closed = true;
+    _sessions.keys.toList().forEach(_retire);
+  }
 
   void _retire(SealSessionId id) {
     final session = _sessions.remove(id)!..retired = true;

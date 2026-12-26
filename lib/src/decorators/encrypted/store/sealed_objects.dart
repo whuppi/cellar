@@ -346,8 +346,8 @@ final class SealedObjects {
   Future<void> askForKey(ObjectInfo inner) =>
       _wrappingKeyOf(inner.key, _required(inner));
 
-  /// Forgets every opened seal.
-  void dispose() => _sessions.clear();
+  /// Forgets every opened seal, and keeps none that a read still opens.
+  void dispose() => _sessions.close();
 
   Future<ObjectInfo> _head(String key) async =>
       await _inner.head(key) ?? (throw ObjectNotFoundError(key));

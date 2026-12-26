@@ -12,6 +12,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
 import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
 import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:test/test.dart';
 
@@ -791,10 +792,36 @@ void runSealedObjectsBattery(
       await use(33);
       await null;
       expect(disposed, [0, 2], reason: 'the least recently used goes');
-      sessions.clear();
+      sessions.close();
       await null;
       expect(disposed, hasLength(34));
     });
+
+    test(
+      'a seal opened after the close is disposed with its last use',
+      () async {
+        final sessions = SealSessions();
+        final disposed = <int>[];
+        final opened = Completer<void>();
+        final held = Completer<void>();
+        Future<int> use(int i) =>
+            sessions.use(('$i', 'etag', 16, 'entry'), () async {
+              await opened.future;
+              return _sealOf(() => disposed.add(i));
+            }, (_) => held.future.then((_) => i));
+        // One read is opening its seal at the close, and one begins after it.
+        final before = use(1);
+        sessions.close();
+        final after = use(2);
+        opened.complete();
+        await eventLoopTurn();
+        expect(disposed, isEmpty, reason: 'both are in use');
+        held.complete();
+        expect(await Future.wait([before, after]), [1, 2]);
+        await eventLoopTurn();
+        expect(disposed, unorderedEquals([1, 2]));
+      },
+    );
   });
 }
 

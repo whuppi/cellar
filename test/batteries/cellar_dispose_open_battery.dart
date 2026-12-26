@@ -8,11 +8,18 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/cellar_assembly.dart';
+import 'package:cellar/src/cellar/cellar_origin.dart';
+import 'package:cellar/src/cellar/cellar_stores.dart';
+import 'package:cellar/src/cellar/store_access_watch.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../harness/in_memory_backend.dart';
 import '../harness/no_timers.dart';
 import '../harness/step_log.dart';
+import '../harness/test_encryption.dart';
+import '../harness/test_seal_ciphers.dart';
 
 /// A backend whose first call (a read or a head) waits until [release], then
 /// answers, or fails when [failAfterRelease] is set.
@@ -56,6 +63,88 @@ final class _HeldFirstCall extends ForwardingBackend {
   Future<void> dispose() {
     disposed = true;
     return super.dispose();
+  }
+}
+
+/// Cipher 1, which counts the keys that are not disposed.
+final class _LiveKeys implements SealCipher {
+  int live = 0;
+
+  @override
+  int get id => testAes256Gcm.id;
+
+  @override
+  int get nonceLength => testAes256Gcm.nonceLength;
+
+  @override
+  Future<CipherKey> importKey(Uint8List keyBytes) async {
+    final key = await testAes256Gcm.importKey(keyBytes);
+    live++;
+    return _LiveKey(key, () => live--);
+  }
+
+  @override
+  FutureOr<Uint8List> seal(
+    CipherKey cipherKey,
+    Uint8List nonce,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) => testAes256Gcm.seal(
+    (cipherKey as _LiveKey).key,
+    nonce,
+    plaintext,
+    associatedData,
+  );
+
+  @override
+  FutureOr<Uint8List> open(
+    CipherKey cipherKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) => testAes256Gcm.open(
+    (cipherKey as _LiveKey).key,
+    nonce,
+    sealed,
+    associatedData,
+  );
+}
+
+final class _LiveKey implements CipherKey {
+  _LiveKey(this.key, this._gone);
+
+  final CipherKey key;
+  final void Function() _gone;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    if (!_disposed) _gone();
+    _disposed = true;
+    key.dispose();
+  }
+}
+
+/// A store whose ranged reads wait on [hold], when it is set.
+final class _HeldBody extends ForwardingBackend {
+  _HeldBody(super.inner);
+
+  Completer<void>? hold;
+
+  /// Completes when a ranged read waits.
+  final Completer<void> reached = Completer<void>();
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    if (hold case final hold?) {
+      if (!reached.isCompleted) reached.complete();
+      await hold.future;
+    }
+    return super.readRange(key, start: start, length: length);
   }
 }
 
@@ -203,6 +292,85 @@ void runCellarDisposeOpenBattery() {
         isA<StateError>(),
       );
     });
+  });
+
+  group('Cellar.dispose and the layers a cellar builds', () {
+    test('every layer is disposed, and no backend of the caller is', () async {
+      final given = {'sealed': InMemoryBackend(), 'guarded': InMemoryBackend()};
+      final signal = Completer<void>();
+      final stores = CellarStores(
+        buckets: const {
+          'sealed': BucketConfig(),
+          'guarded': BucketConfig(encryptionMode: EncryptionMode.none),
+        },
+        trustedNow: null,
+        onLifecycleError: null,
+        origin: CellarOrigin.withBackends,
+        roots: null,
+        assembly: CellarAssembly(
+          origin: CellarOrigin.withBackends,
+          name: null,
+          roots: null,
+          onNotice: null,
+          heldStoreWait: null,
+          providedBackends: given,
+        ),
+        accessWatch: StoreAccessWatch(disposeSignal: signal),
+        encryption: testEncryption(),
+        keyPrefix: null,
+        disposeSignal: signal,
+        onNotice: null,
+        defaultBucket: 'sealed',
+      );
+      await stores.open();
+      final layers = {
+        for (final bucket in given.keys)
+          bucket: stores.scopeFor(bucket).backend,
+      };
+      for (final MapEntry(key: bucket, value: layer) in layers.entries) {
+        expect(layer, isNot(same(given[bucket])), reason: 'a layer of $bucket');
+        expect((layer as DisposeGuard).isDisposed, isFalse);
+      }
+
+      await stores.dispose();
+
+      for (final MapEntry(key: bucket, value: layer) in layers.entries) {
+        expect(
+          (layer as DisposeGuard).isDisposed,
+          isTrue,
+          reason: 'the layer of $bucket',
+        );
+        expect(await given[bucket]!.exists('a'), isFalse);
+      }
+    });
+
+    test(
+      'no key of the encryption is left after a dispose, also for a read that '
+      'ends after it',
+      () async {
+        final cipher = _LiveKeys();
+        final store = _HeldBody(InMemoryBackend());
+        final cellar = Cellar.withBackends(
+          {'default': store},
+          defaultBucket: 'default',
+          encryption: testEncryption(cipher: cipher),
+        );
+        await cellar.open();
+        await cellar.write('a', Uint8List(10000));
+        await cellar.write('b', Uint8List(10000));
+        await cellar.readRange('a', start: 0, length: 1);
+        expect(cipher.live, isPositive, reason: 'the seal of a is kept');
+
+        store.hold = Completer<void>();
+        final late = cellar.readRange('b', start: 0, length: 1);
+        await store.reached.future;
+        await cellar.dispose();
+        store.hold!.complete();
+        expect(await late, [0]);
+        await eventLoopTurn();
+        expect(cipher.live, 0);
+      },
+    );
   });
 
   group('Cellar.dispose waits for a pass that runs', () {
