@@ -277,9 +277,9 @@ Each names the test, or says that none exists.
    of the one wrapped data key its record holds, so a chunk of another version
    does not open. When one does not, the record is read again: a read that has
    handed out no byte starts over on the new version, four times at most, and
-   any other ends with `ReadError`. Held by
-   `test/batteries/key_queue_battery.dart` (the per-key queue) and
-   `test/batteries/same_key_battery.dart`, run over every
+   any other ends with `ReadError`, or with `ObjectNotFoundError` when the
+   object is gone. Held by `test/batteries/key_queue_battery.dart` (the per-key
+   queue) and `test/batteries/same_key_battery.dart`, run over every
    stack, and, for the instances of one machine,
    `test/platform/native/file_system_two_instances_battery.dart`,
    `file_system_lock_battery.dart` and `stress/file_system_soak_battery.dart`.
@@ -2735,14 +2735,14 @@ sealed = grantCipher.seal(grantKey, nonce: all zero, D, associated data: aad)
 
 **The id is a security decision.** The id in a grant is written by whoever wrote the record, and it selects the key that opens the grant. `withId(id, place)` therefore answers a key only if that key is allowed to seal objects at that place, and null otherwise. A key source that answers by id alone lets every holder of one of its keys write objects that read as valid at every place it serves. An id is untrusted text, and an application never uses it as a path.
 
-**Hints.** A name that begins `cellar.enc.hint.` is carried with the body by a move, a carried copy and a metadata change, up to the bound of section 2: a prefix of the hints in order of name by code unit, which the first that does not fit ends; it is never believed and never a reason to refuse. A hint name does not make an object sealed. A new write starts with none. 2.0.0 writes none.
+**Hints.** A name that begins `cellar.enc.hint.` is carried with the body by a move, a carried copy (a copy onto the object's own key too) and a metadata change, up to the bound of section 2: a prefix of the hints in order of name by code unit, which the first that does not fit ends; it is never believed and never a reason to refuse. A hint name does not make an object sealed. A new write starts with none. 2.0.0 writes none.
 
 #### 9. What vouches for what
 
 | Thing | Vouched for by |
 |---|---|
 | the header, the wrapping key's id, the place, the run table, `D` | the grant's AEAD, under a key only a holder of `W` can derive |
-| that `D` is the one the header was made for | the commitment, recomputed at every read |
+| that `D` is the one the header was made for | the commitment, recomputed each time a grant opens |
 | chunk `i`: bytes, length and position | its tag, under a key made from `D`, the header and its run, with `i` in the nonce |
 | that the object has `n` chunks and ends there | the end mark |
 | `N` | the last chunk and the end mark together |
@@ -2759,6 +2759,8 @@ sealed = grantCipher.seal(grantKey, nonce: all zero, D, associated data: aad)
 6. Dispose the cipher keys. Clear, as far as Dart allows, `D`, `prk`, the derived bytes and the plaintext buffers that cellar allocated, and only after every call that was given those bytes has completed. A buffer that belongs to the caller is never written to. A write that fails or is cancelled clears them too. `D` and the keys are never put in a string, a log line or an error's message.
 
 No chunk is held back to learn whether it is the last.
+
+**A copy, a move and a change of the wrapping key.** A copy or a move keeps the body as it is stored, and seals the same `D` in a new grant, when the wrapping key of the destination is the one that opened the source's grant. A copy of an object onto its own place does so too, also when the wrapping key has changed since. A copy or a move to another place with another wrapping key writes the content again by the steps above, with a new `D`: a holder of the source's wrapping key can know the old `D`, and must not know the one of the destination's object.
 
 #### 11. Reading, and every refusal
 
@@ -2780,9 +2782,9 @@ The checks run in this order. Inside a row the parts are judged in the order wri
 | 11 | Chunk `i` does not open | below; else `ChunkVerificationError(key, i)` |
 | 12 | The last 16 bytes do not open as the end mark at counter `n` | below; else `CorruptedObjectError` |
 
-Checks 0 to 7 need no key. No number from storage sizes a buffer before check 4 bounds it to 16 MiB. In a mode other than `required`, a record with no seal entry that passed check 0 is an unencrypted object, whatever hints it has.
+Checks 0 to 7 need no key. No length that the store claims sizes a buffer: check 4 bounds a chunk to 16 MiB, and a range read asks for a few chunks at a time and grows its answer as they open. In a mode other than `required`, a record with no seal entry that passed check 0 is an unencrypted object, whatever hints it has.
 
-**When 11 or 12 fails**, the record is read again. If its seal entry or `L` changed and no plaintext byte of this read has been handed out, the read starts over, four times at most. If a byte has been handed out, the read never starts over: it ends with `ReadError` (the object changed while it was read) when the entry or `L` changed, else with the row's error.
+**When 11 or 12 fails**, the record is read again. If the object is gone, the read ends with `ObjectNotFoundError`, also when a byte has been handed out. If its seal entry or `L` changed and no plaintext byte of this read has been handed out, the read starts over, four times at most. If a byte has been handed out, the read never starts over: it ends with `ReadError` (the object changed while it was read) when the entry or `L` changed, else with the row's error.
 
 **A cipher's failure.** `SealAuthenticationError` from `open` is the only thing that means "does not open". Any other exception from a cipher reaches the caller as it is: never as success, never as a damaged object.
 
@@ -2834,28 +2836,36 @@ So the body of an object written in one run is STREAM's output for that segmente
 - **The grant key** is HMAC-SHA-256 under `W` over a label, the cipher's number and a 32-byte salt. That is HKDF's expand step with `W` as its key, which RFC 5869 allows for a key that is already strong: "one can skip the extract part and use IKM directly to key HMAC in the expand step" (section 3.3). `W` is 32 uniform bytes, so nothing is lost. The salt comes from the store, so on a read an attacker may choose it; it is part of the message of a pseudorandom function under a secret key, which is the ordinary case: a chosen salt gives a key unrelated to every other.
 - **One message per grant key.** Two grants share a key only if two 32-byte random salts are equal under one wrapping key. The fixed nonce is therefore used once per key, as age does when it wraps its file key under a derived key with a nonce of twelve zero bytes.
 - **The object's schedule** is HKDF with both steps, the header's salt as its salt and `D` as its input. RFC 5869 asks that a salt is not "chosen or manipulated by an attacker" (section 3.4). Here the salt is read from the store, but `D` is never used with it before the grant has opened, and the grant's associated data holds the whole header. So the only salts that meet a real `D` are those a holder of the wrapping key sealed with it. `D` is 32 uniform bytes besides.
-- **The commitment** is checked at every read, so one stored object opens to at most one plaintext for every reader that accepts it: the nonces are fixed by position, the associated data is empty, and `D` is fixed by the commitment.
+- **The commitment** is checked each time a grant opens, and a read uses only keys that came from a grant that opened, so one stored object opens to at most one plaintext for every reader that accepts it: the nonces are fixed by position, the associated data is empty, and `D` is fixed by the commitment.
 
 #### 15. What a sealed store does not protect
 
 **Visible** to anyone who can read the store: bucket names and key names; the exact size of every object; content types and the caller's metadata; how many objects there are and when each changed; which wrapping key id sealed which object; the cipher and the chunk size; that two objects are copies; that a move, a key change or a resumed write happened. In a bucket with `maxAge`, `enforceOnWrite` or `EvictionOrder.unreadFirst` that is not cleared at each open, the bucket's state record shows about how many bytes and objects the bucket holds, and when cellar last worked on it. In an `unreadFirst` bucket it also holds marks of which objects were probably read lately; an `oldestFirst` bucket keeps no such marks.
 
-**Possible** for anyone who can change the store: delete an object; put back an older copy with its record; change a content type or metadata; make reads fail; make `head` and the listings show a wrong size, which a read that reaches the end of the object finds; in a bucket whose mode is not `required`, replace an object with an unencrypted one; and, while the cellar is given an `encryptorFormat`, put an encryptor-format object at any key, where the read returns whatever the application's encryptor accepts. The promise of a `required` bucket holds for a cellar that was given no `encryptorFormat`.
+**Possible** for anyone who can change the store: delete an object; put back an older copy with its record, also of an object that was deleted or moved away; change a content type or metadata; change the times, the age stamps and the bucket's state record, and so decide what the lifecycle deletes and keeps; make reads fail; make `head` and the listings show a wrong size, which a read that reaches the end of the object finds; exchange an object with the one that has the same bucket name and storage key in another store opened with the same wrapping key; in a bucket whose mode is not `required`, replace an object with an unencrypted one; and, while the cellar is given an `encryptorFormat`, put an encryptor-format object at any key, where the read returns whatever the application's encryptor accepts. The promise of a `required` bucket holds for a cellar that was given no `encryptorFormat`.
 
 **A body carries no mark of its own.** Without its record it cannot be recognised as sealed, and nobody can open it. In a bucket whose mode is not `required`, a sealed object whose seal entry was lost reads, without an error, as an unencrypted object whose content is the encrypted bytes. Copy and back up the record together with the body.
 
-cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember: `ObjectInfo.seal.id`, trusted only for an object that was then read. It names content against a person without the wrapping key. Every write gives an object a new seal id, and a copy, a move and a change of the wrapping key keep it. `head` only repeats what the record says.
+cellar keeps nothing outside the store, so it cannot tell an older, once-valid copy of an object from the current one; to detect that, the application must remember something where the attacker cannot write. The seal id is the value to remember: `ObjectInfo.seal.id`, trusted only for an object that was then read. The id comes from a `head` and the bytes from a read, and those are two looks at the store. So the comparison finds an older copy only while nobody changes the store between the two: a person who does can show the old object to the read and the current one to the `head`. The id names content against a person without the wrapping key. Every write gives an object a new seal id. A copy, a move and a change of the wrapping key keep it, but for a copy or a move that writes the content again (section 10). `head` only repeats what the record says.
 
-**A store opened without encryption.** After a cellar with encryption has used a bucket, a mark in the store says so, and a cellar without encryption throws `EncryptionKeyMissingError` for the encrypted objects of that bucket. A bucket whose mode is `none`, in a cellar that has encryption, does so with or without the mark. In a store that never had the mark, for example one into which somebody copied the files of an encrypted object, a cellar without encryption reads the encrypted bytes.
+**A store opened without encryption.** After a cellar with encryption has used a bucket, a mark in the store says so, and a cellar without encryption throws `EncryptionKeyMissingError` for the encrypted objects of that bucket. A bucket whose mode is `none`, in a cellar that has encryption, does so with or without the mark. In a store that never had the mark, for example one into which somebody copied the files of an encrypted object, and in a store whose mark somebody deleted, a cellar without encryption reads the encrypted bytes.
 
-**Possible** for anyone who holds a wrapping key: read and write every object at every place that key is answered for, with no proof of who wrote, and write other content with the same seal id. A wrapping key is bytes in the application's memory for as long as the application answers it; a keystore can protect it at rest. A re-wrap does not shut out a person who copied an old grant and holds the old wrapping key; only sealing the object again does. The same bucket name and key in two stores opened with one wrapping key are interchangeable.
+**Possible** for anyone who holds a wrapping key: read and write every object at every place that key is answered for, with no proof of who wrote, and write other content with the same seal id. A wrapping key is bytes in the application's memory for as long as the application answers it; a keystore can protect it at rest. The chunk keys of the objects read last, at most 32 for each bucket, stay in memory too. When the application answers null for a wrapping key, every kept chunk key that came through it goes, so after a lock they stay until the next read that asks for that wrapping key. The end of the cellar's `dispose` drops them all.
+
+**A change of the wrapping key is routine hygiene, not a way out of a leak.** A copy of an object onto itself seals the same data key under the new wrapping key. A person who held the old wrapping key and an old record knows that data key: they can still read the content and, with access to the store, replace it with other content that every read accepts. After a leak, write each object again (read it and write it), which gives it a new data key, and then let the application answer null for the old wrapping key: while it answers that key, its holder can make objects that a read accepts.
+
+**Never encrypted.** A volume is stored as its engine writes it, also in a bucket whose mode is `required`. A decrypted file from `materialize` stays until its `dispose()` or, after a crash, until the bucket is next opened with its encryption; it is in the bucket's own folder when the encryption layer was given no `plaintextStore`. cellar's own records, every key whose last segment begins with `.cellar-`, are stored unencrypted in every mode. `Cellar` refuses such a key, and a direct caller of `EncryptedBackend` who writes one gets it stored unencrypted with no error.
+
+**One key, one message.** The format has no defence if one chunk key ever seals two messages: the two then use the same nonces, and a person who sees both can learn about the plaintexts and forge chunks under that key. Section 6 rules it out, and three things hold it: every write draws a new `D`, the sealed stream can be listened to once, and a write that continues after a restart draws a new run salt.
 
 **A rule for a later grant layout:** a wrap that does not prove its maker held a secret must be refused in a `required` bucket.
 
 #### 16. Limits
 
 - `N` is at most 2^48. Under cipher 1 the distinguishing advantage against one object is at most `(N/16)^2 / 2^129`: 2^-77 at 1 GiB and 2^-41 at 2^48 bytes; it reaches 2^-32 at about 2^52.5 bytes, and an application that wants 2^-50 keeps objects below about 12 TB (draft-irtf-cfrg-aead-limits-13, section 6.2).
-- At 64 KiB chunks, a forgery with a chance of 2^-32 needs more than 2^64 failed opens under cipher 1 and about 2^59 under ciphers 2 and 3 (the same draft's integrity bounds).
+- An object of 2^48 bytes is 2^36 sealings under one key at 4 KiB chunks, and 2^32 at 64 KiB. NIST SP 800-38D, section 8.3, allows more than 2^32 calls of AES-GCM under one key only when every nonce has 96 bits and is counted, never drawn at random. So the nonce of a chunk stays a counter.
+- At 64 KiB chunks, a forgery with a chance of 2^-32 needs more than 2^64 failed opens under cipher 1 and about 2^59 under ciphers 2 and 3 (the same draft's integrity bounds). At 16 MiB chunks it is about 2^51 under ciphers 2 and 3; cipher 1 stays at the draft's own ceiling of 2^64.
+- These are the draft's bounds for one key. Each object has a key of its own, and over many objects the advantages add (section 13, item 1).
 - At most 33 runs in one object.
 - No professional cryptographer has reviewed this format.
 
@@ -3072,11 +3082,12 @@ generation that the sweep removes, and after it the destination only. In a
 part-store engine a move writes the destination record naming the same parts
 generation and deletes the source record, copying no part. A move of a
 sealed object is the same move, with a new wrapped data key in the record that
-it writes, so it keeps the time too. Two moves of an encrypted object write it
+it writes, so it keeps the time too. Three moves of an encrypted object write it
 anew at its new place, and its time is then the move's: one over a store whose
 mover cannot rewrite a record within its move, as an application's own backend
-may be, and one of an encryptor-format object. The move of an unencrypted object
-keeps the time over every mover, and every move keeps the object's age.
+may be, one of an encryptor-format object, and one to a place with another
+wrapping key. The move of an unencrypted object keeps the time over every mover,
+and every move keeps the object's age.
 
 **Move.** `StorageScope.move` calls `capabilities.mover` when the backend
 offers one, and copies then deletes the source when not; both go through the
@@ -3100,7 +3111,9 @@ applies to the destination, and a refused move leaves the source as it was.
 for the destination, and the store's own move writes the new one inside its
 commit (`MetadataRewritingMover`, which every store of cellar's own offers), so
 no body is opened. Over any other mover the layer copies the stored bytes beside
-the new wrapped data key and then deletes the source. A place with no wrapping
+the new wrapped data key and then deletes the source. A move or a `copy` to a
+place with another wrapping key reads the content and writes it again, sealed
+under a new data key ([Writing](#10-writing) says why). A place with no wrapping
 key throws `EncryptionKeyMissingError`, and nothing moves. A `copy` writes the
 stored bytes beside a wrapped data key of its own in the same way. An
 unencrypted object is the inner backend's move, and an encryptor-format object
