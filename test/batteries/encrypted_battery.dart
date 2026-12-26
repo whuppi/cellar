@@ -597,8 +597,8 @@ void runEncryptedBattery() {
       expect(info.metadata, isEmpty);
     });
 
-    test('replacing the metadata of an object of a store born at 1 keeps it '
-        'encrypted: it is sealed, and none of its old names stays', () async {
+    test('replacing the metadata of an object of a store born at 1 leaves its '
+        "body, and the names that say it is encrypted are cellar's", () async {
       final inner = InMemoryBackend();
       await bornAt(inner, 1);
       final cipher = await FakeEncryptor().encryptBytes(plain, 'k');
@@ -612,7 +612,12 @@ void runEncryptedBattery() {
       final enc = layer(inner);
       await enc.replaceMetadata('a', metadata: {'x': '1'});
       final stored = await inner.head('a');
-      expect(stored!.metadata.keys, unorderedEquals(['x', metaSeal]));
+      expect(stored!.metadata, {
+        'x': '1',
+        metaEncrypted: 'true',
+        metaOriginalSize: '${plain.length}',
+      });
+      expect(await inner.read('a'), cipher);
       expect(await enc.read('a'), plain);
       expect((await enc.head('a'))!.encrypted, isTrue);
       expect((await enc.head('a'))!.metadata, {'x': '1'});
