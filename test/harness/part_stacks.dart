@@ -91,6 +91,20 @@ Future<void> restampPartObject(
   );
 }
 
+/// The generations of [store] whose parts no record names.
+Future<List<String>> orphanGenerations(ForwardingPartStore store) async {
+  final named = <Object?>{};
+  for (final key in store.recordKeys) {
+    final record = await store.memory.readRecord(key);
+    if (record == null) continue;
+    named.add((jsonDecode(utf8.decode(record.value)) as Map)['generation']);
+  }
+  return [
+    for (final generation in store.partGenerations)
+      if (!named.contains(generation)) 'parts $generation',
+  ];
+}
+
 /// Writes into [store] the record and the one part of an object at [key],
 /// without the key rule, as a store written by an older version holds it.
 Future<void> plantPartObject(

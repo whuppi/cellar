@@ -11,6 +11,8 @@ import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreObjectRecord1_0;
+import 'package:cellar/src/rules/key_validation.dart'
+    show isReservedRecordName, isStateKey;
 
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
@@ -100,6 +102,7 @@ import '../batteries/sealed_layer_battery.dart';
 import '../batteries/sealed_transfers_battery.dart';
 import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
+import '../batteries/stream_error_place_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
 import '../batteries/whole_number_battery.dart';
@@ -475,6 +478,28 @@ void registerNativeBatteries() {
   runDamagedUpgradeBattery();
   runNewerPartRecordBattery();
   runEtaglessJudgmentBattery();
+  runStreamErrorPlaceBattery('PartStoreBackend over MemoryPartStore', () {
+    final parts = ForwardingPartStore.memory(maxValueBytes: 1024 * 1024);
+    return (
+      store: partStoreBackend(store: parts, partSize: 64),
+      holds: () async => [
+        ...parts.recordKeys.where(
+          (key) => !isReservedRecordName(key) && !isStateKey(key),
+        ),
+        ...await orphanGenerations(parts),
+      ],
+    );
+  });
+  runStreamErrorPlaceBattery('InMemoryBackend', () {
+    final store = InMemoryBackend();
+    return (
+      store: store,
+      holds: () async => [
+        for (final entry in await store.walk('').toList())
+          if (!isStateKey(entry.key)) entry.key,
+      ],
+    );
+  });
   runHostileRecordBattery(
     'PartStoreBackend over MemoryPartStore',
     partStoreObjectRecord1_0,

@@ -348,10 +348,19 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
 
   @override
   Future<void> dispose() async {
+    if (isDisposed) return;
     _drain.closing = true;
-    await _drain.running;
-    await Future.wait(_finishing.toList());
-    markDisposed();
+    // A fault of the program that ended the drain is thrown here, once, and the
+    // layer is disposed all the same.
+    try {
+      await _drain.running;
+    } finally {
+      try {
+        await Future.wait(_finishing.toList());
+      } finally {
+        markDisposed();
+      }
+    }
   }
 
   void _checkForStamps() => checkNotDisposed();

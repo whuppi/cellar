@@ -13,6 +13,8 @@ import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
     show partStoreObjectRecord1_0;
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
+import 'package:cellar/src/rules/key_validation.dart'
+    show isReservedRecordName, isStateKey;
 
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
@@ -122,6 +124,7 @@ import '../batteries/sealed_layer_battery.dart';
 import '../batteries/sealed_transfers_battery.dart';
 import '../batteries/shared_pieces_battery.dart';
 import '../batteries/trusted_now_battery.dart';
+import '../batteries/stream_error_place_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
 import '../batteries/whole_number_battery.dart';
@@ -707,6 +710,40 @@ void runWebBatteries() {
   runDamagedUpgradeBattery();
   runNewerPartRecordBattery();
   runEtaglessJudgmentBattery();
+  runStreamErrorPlaceBattery('PartStoreBackend over MemoryPartStore', () {
+    final parts = ForwardingPartStore.memory(maxValueBytes: 1024 * 1024);
+    return (
+      store: partStoreBackend(store: parts, partSize: 64),
+      holds: () async => [
+        ...parts.recordKeys.where(
+          (key) => !isReservedRecordName(key) && !isStateKey(key),
+        ),
+        ...await orphanGenerations(parts),
+      ],
+    );
+  });
+  runStreamErrorPlaceBattery('IndexedDbBackend', () {
+    final name = 'cellar_stream_error_${dbCounter++}';
+    final store = IndexedDbBackend(databaseName: name);
+    return (
+      store: store,
+      holds: () async {
+        // The backend makes the database, never a look at its rows.
+        await store.exists('any');
+        final rows = await rawStringKeys(name, 'objects');
+        final parts = await rawPartRows(name);
+        final named = {
+          for (final key in rows)
+            (await rawObjectRecord(name, key))?['generation'],
+        };
+        return [
+          ...rows.where((key) => !isStateKey(key)),
+          for (final [_, generation, _] in parts)
+            if (!named.contains(generation)) 'parts $generation',
+        ];
+      },
+    );
+  });
   runHostileRecordBattery(
     'PartStoreBackend over MemoryPartStore',
     partStoreObjectRecord1_0,

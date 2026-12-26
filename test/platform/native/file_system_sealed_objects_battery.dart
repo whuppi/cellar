@@ -13,8 +13,10 @@ import '../../batteries/move_rewriting_battery.dart';
 import '../../batteries/sealed_layer_battery.dart';
 import '../../batteries/sealed_objects_battery.dart';
 import '../../batteries/sealed_transfers_battery.dart';
+import '../../batteries/stream_error_place_battery.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/test_encryption.dart';
+import '../../harness/volatile_file_system.dart';
 
 /// Keeps the most bytes one ranged read asked for.
 final class _Asked extends ForwardingBackend {
@@ -67,6 +69,19 @@ void registerFileSystemSealedObjectsTests() {
       expect(files.most, inInclusiveRange(1, 16 << 20));
     });
 
+    runStreamErrorPlaceBattery('FileSystemBackend', () {
+      final disk = VolatileFileSystem();
+      return (
+        store: fileSystemBackendWithSeams('/store', os: disk),
+        holds: () async => [
+          await for (final entry in disk.listFolder('/store', recursive: true))
+            if (entry.isFile &&
+                !RegExp(r'/\.cellar/(clock|format|locks/|owners/)|cellar-state')
+                    .hasMatch(entry.path))
+              entry.path,
+        ],
+      );
+    });
     runSealedObjectsBattery('FileSystemBackend over a folder', create);
     runSealedLayerBattery('FileSystemBackend over a folder', create);
     runSealedTransfersBattery('FileSystemBackend over a folder', create);
