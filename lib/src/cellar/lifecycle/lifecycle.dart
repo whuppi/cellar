@@ -340,11 +340,10 @@ final class Lifecycle {
   /// cost of one walk for each write. Keep less than the cap.
   ///
   /// The runner asks for many objects on every pass, so the answer should be
-  /// cheap. A call that
-  /// throws, or has not answered after 3 seconds, keeps the object:
-  /// `Cellar(onLifecycleError:)` hears of it with the object's key, and the pass
-  /// goes on. An object it keeps never ends a pass, however many there are: the
-  /// pass goes past each and evicts newer ones.
+  /// cheap. A call that throws, or has not answered after 3 seconds, keeps the
+  /// object: `Cellar(onLifecycleError:)` hears of it with the object's key, and
+  /// the pass goes on. An object it keeps never ends a pass, however many there
+  /// are: the pass goes past each and evicts newer ones.
   ///
   /// After eight calls in a row that have not answered in time the pass asks no
   /// more and keeps every object it would have asked about; the next pass asks
@@ -352,9 +351,8 @@ final class Lifecycle {
   final FutureOr<bool> Function(Eviction eviction)? canEvict;
 
   /// Called once for each object the runner deleted, after the delete. A
-  /// callback that throws
-  /// is handed to the zone's uncaught-error handler, once; it does not stop
-  /// the pass.
+  /// callback that throws is handed to the zone's uncaught-error handler, once;
+  /// it does not stop the pass.
   final void Function(Eviction eviction)? onEvicted;
 
   /// True if any rule is configured. Used internally: a bucket with no rules

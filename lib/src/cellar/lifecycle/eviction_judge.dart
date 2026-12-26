@@ -25,13 +25,13 @@ final class EvictionJudge {
   final void Function(LifecycleFailure failure)? onLifecycleError;
 
   /// Asks `canEvict` about [entry], which goes for [reason]. When it is asked,
-  /// the object's head is read first and kept in [heads]: the eviction deletes on the etag that head
-  /// carries, so an object rewritten after the question is never evicted. With
-  /// no `canEvict` nothing is read here; the eviction reads the head itself. An
-  /// object whose head cannot be read is reported, kept and added to [failed].
-  /// Once [questions] says that the callback does not answer, it is not asked
-  /// and the object is kept; the objects of that run join [failed], which the
-  /// next pass of [bucket] passes over.
+  /// the object's head is read first and kept in [heads]: the eviction deletes
+  /// on the etag that head carries, so an object rewritten after the question
+  /// is never evicted. With no `canEvict` nothing is read here; the eviction
+  /// reads the head itself. An object whose head cannot be read is reported,
+  /// kept and added to [failed]. Once [questions] says that the callback does
+  /// not answer, it is not asked and the object is kept; the objects of that
+  /// run join [failed], which the next pass of [bucket] passes over.
   Future<bool> mayEvict(
     BucketLedger bucket,
     ObjectEntry entry,
