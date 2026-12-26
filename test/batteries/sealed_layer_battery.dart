@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
@@ -839,6 +840,27 @@ void runSealedLayerBattery(
       expect(await store.exists('p'), isFalse);
     });
 
+    test('a read parses the seal entry once', () async {
+      final box = layer(EncryptionMode.required);
+      await box.write('small', _bytes(10));
+      await box.write('large', _bytes(9000));
+      final counting = _CountingRecords(store);
+      final reader = layer(EncryptionMode.required, over: counting);
+      await reader.exists('small');
+      for (final key in ['small', 'large']) {
+        for (final (what, read) in <(String, Future<void> Function())>[
+          ('a read', () => reader.read(key)),
+          ('the same again', () => reader.read(key)),
+          ('a stream', () => reader.readStream(key).drain<void>()),
+          ('a range', () => reader.readRange(key, start: 1, length: 2)),
+        ]) {
+          counting.looks = 0;
+          await read();
+          expect(counting.looks, 1, reason: '$what of $key');
+        }
+      }
+    });
+
     test('a shared handle: a locked key lets no caller join', () async {
       if (store.capabilities.materializer == null) {
         markTestSkipped('the store hands out no handle');
@@ -1317,6 +1339,35 @@ final class _OnlyMoves extends ForwardingBackend implements ObjectMover {
   @override
   Future<void> move(String sourceKey, String destKey) =>
       inner.capabilities.mover!.move(sourceKey, destKey);
+}
+
+/// A store that counts how often the names of its records are gone through, as
+/// each parse of a seal entry does once.
+final class _CountingRecords extends ForwardingBackend {
+  _CountingRecords(super.inner);
+
+  int looks = 0;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await inner.head(key);
+    return info?.copyWith(metadata: _CountedNames(info.metadata, this));
+  }
+}
+
+final class _CountedNames extends MapView<String, String> {
+  _CountedNames(super.map, this._of);
+
+  final _CountingRecords _of;
+
+  @override
+  Iterable<String> get keys {
+    _of.looks++;
+    return super.keys;
+  }
 }
 
 /// A store whose object is another version at each look.
