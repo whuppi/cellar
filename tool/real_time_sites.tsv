@@ -4,10 +4,12 @@
 # is one added row with the claim it makes in words.
 lib/src/testing/storage_backend/metadata_law.dart	clockMovesOn	1	the folder's own clock must move on before a later write
 lib/src/testing/storage_backend/move_law.dart	clockMovesOn	1	the folder's own clock must move on before a later write
+test/batteries/move_prefix_battery.dart	clockReadsLaterThan	1	two buckets stamp by themselves, so only a clock that has moved makes the second stamp a later one
 test/platform/native/file_system_lock_battery.dart	givenTime	1	the OS lock must stay held while another process holds it
 test/platform/native/file_system_lock_battery.dart	sampleEvery	1	ticks prove the isolate's event loop runs during a lock wait
 test/platform/native/file_system_os_battery.dart	givenTime	2	the OS watch must see no tombstone rename and the Windows rename stays held while the handle is open
 test/platform/native/file_system_move_battery.dart	clockMovesOn	1	the disk's own clock must move on before a move sees a later time
+test/platform/native/record_of_body_battery.dart	clockMovesOn	1	the disk's own clock must move on before a copied file gets a later time
 test/platform/native/file_system_two_instances_battery.dart	givenTime	1	the patient lock must stay waiting while the commit is held
 test/platform/web/indexed_db_commit_battery.dart	clockMovesOn	1	the browser's own clock must move on before a later write
 test/platform/web/indexed_db_old_page_battery.dart	givenTime	2	the open of today's build must still be pending while the 1.0.0 page holds the store: the browser sends no event for time, and only the page's close ends the hold

@@ -56,6 +56,13 @@ final class PackEntry {
   final Uint8List? bytes;
 }
 
+/// The path of [listed] below [folder], with `/` between its segments. A listing
+/// of [folder] gives [listed], and Windows puts a `\` there. A pack's entries and
+/// a manifest's rows take their paths here, before they are sorted: a `/` sorts
+/// before the capital letters, and a `\` after them.
+String packPathOf(String listed, {required String folder}) =>
+    listed.substring(folder.length + 1).replaceAll(r'\', '/');
+
 /// Why [path] is not a pack path, or null when it is one.
 String? packPathProblem(String path) {
   if (path.isEmpty) return 'the path is empty';

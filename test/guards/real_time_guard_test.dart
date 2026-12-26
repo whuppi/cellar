@@ -25,7 +25,12 @@ const _declarations = {
 
 /// The named waits of the testing library.
 final Map<String, RegExp> _functions = {
-  for (final name in ['clockMovesOn', 'givenTime', 'sampleEvery'])
+  for (final name in [
+    'clockMovesOn',
+    'clockReadsLaterThan',
+    'givenTime',
+    'sampleEvery',
+  ])
     name: RegExp('\\b$name\\s*\\('),
 };
 

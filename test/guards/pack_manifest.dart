@@ -8,6 +8,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../tool/compat/core/pack.dart' show packPathOf;
+
 /// The file every tag folder carries beside its stores.
 const manifestName = 'MANIFEST.json';
 
@@ -100,15 +102,20 @@ String sha256Hex(List<int> input) {
 
 /// The packs of [tagDir] (a folder under test/fixtures/compat/), keyed by their
 /// path under that folder, with the SHA-256 of each file's bytes.
-Map<String, String> packHashes(String tagDir) {
-  final hashes = <String, String>{};
-  final prefix = '$tagDir/';
-  for (final entity in Directory(tagDir).listSync(recursive: true)) {
-    if (entity is! File) continue;
-    if (!packEndings.any(entity.path.endsWith)) continue;
-    final bytes = Uint8List.fromList(entity.readAsBytesSync());
-    hashes[entity.path.substring(prefix.length)] = sha256Hex(bytes);
-  }
+Map<String, String> packHashes(String tagDir) => packRows(tagDir, {
+  for (final entity in Directory(tagDir).listSync(recursive: true))
+    if (entity is File && packEndings.any(entity.path.endsWith))
+      entity.path: entity.readAsBytesSync(),
+});
+
+/// The rows of a manifest for [packs], the bytes of each by its path below
+/// [tagDir] as the system's listing spells it: the same rows in the same order
+/// on every system.
+Map<String, String> packRows(String tagDir, Map<String, Uint8List> packs) {
+  final hashes = {
+    for (final MapEntry(key: path, value: bytes) in packs.entries)
+      packPathOf(path, folder: tagDir): sha256Hex(bytes),
+  };
   return Map.fromEntries(
     hashes.entries.toList()..sort((x, y) => x.key.compareTo(y.key)),
   );

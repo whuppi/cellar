@@ -21,6 +21,7 @@ import '../../../tool/compat/api_2/encryptor.dart';
 import '../../harness/test_encryption.dart';
 import '../../harness/committed_chunked_store.dart';
 import '../../harness/header_reads.dart';
+import '../../harness/real_time.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/transferred_objects.dart';
@@ -782,6 +783,10 @@ void registerRecordOfBodyTests() {
       );
       final before = (await first.head('k'))!;
       await first.dispose();
+      await clockMovesOn(
+        const Duration(milliseconds: 25),
+        so: 'the files of the copy get a later time',
+      );
       _copyFolder('$base/first', '$base/restored');
 
       final restored = FileSystemBackend('$base/restored', checksum: true);
