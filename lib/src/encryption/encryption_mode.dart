@@ -4,16 +4,19 @@
 /// value; switch with a default.
 enum EncryptionMode {
   /// Every object is encrypted. An unencrypted object found in the store is
-  /// refused.
+  /// refused, and a write that passes `encrypt: false` throws an
+  /// [ArgumentError].
   required,
 
-  /// A write is encrypted unless it asks for plain; unencrypted objects are read.
+  /// A write is encrypted unless it passes `encrypt: false`; unencrypted
+  /// objects are read.
   byDefault,
 
-  /// A write is plain unless it asks for encryption; unencrypted objects are
-  /// read.
+  /// A write is encrypted only when it passes `encrypt: true`; unencrypted
+  /// objects are read.
   onRequest,
 
-  /// The bucket has no encryption layer.
+  /// The bucket has no encryption layer. A write that passes `encrypt: true`
+  /// throws a `CapabilityMissingError`.
   none,
 }

@@ -147,8 +147,10 @@ final class _Meter {
   void reset() => most = _held = 0;
 }
 
-/// What the README says of encryption and no other battery holds: each test is
-/// one of its sentences.
+/// What the README and the seal format's list of what a sealed store does not
+/// protect say of encryption, and no other battery holds. A test of the group
+/// that names the README is one of its sentences; the others hold sentences of
+/// `docs/ARCHITECTURE.md` and of the doc comment of `Cellar.copy`.
 void runReadmeEncryptionClaimsBattery(
   String name,
   Future<ClaimStore> Function() create,
@@ -273,8 +275,8 @@ void runReadmeEncryptionClaimsBattery(
       expect((await after.head('p/1'))!.seal!.id, isNot(ids['p/1']));
     });
 
-    test('a copy onto its own key changes the record alone, and never puts an '
-        'older version over a write of another instance', () async {
+    test('a copy onto its own key never puts an older version over a write of '
+        'another instance', () async {
       final made = await create();
       const buckets = {'main': BucketConfig()};
       final keys = _KeysWithCall(_key('k', 1));
@@ -287,19 +289,30 @@ void runReadmeEncryptionClaimsBattery(
       addTearDown(other.dispose);
 
       await one.write('a', _bytes(9000));
-      final before = (await one.head('a'))!;
-      await one.copy('a', 'a');
-      final after = (await one.head('a'))!;
-      expect(after.etag, before.etag);
-      expect(after.lastModified, before.lastModified);
-      expect(after.agedFrom, before.agedFrom);
-      expect(await one.read('a'), _bytes(9000));
-
       keys.onSeal = () => other.write('a', _bytes(7));
       await one.copy('a', 'a');
       expect(keys.onSeal, isNull, reason: 'the other write ran');
       expect(await other.read('a'), _bytes(7));
       expect(await one.read('a'), _bytes(7));
+    });
+  });
+
+  group('encryption over $name', () {
+    test('a copy onto its own key changes the record alone', () async {
+      final made = await create();
+      final cellar = await made.open(const {
+        'main': BucketConfig(),
+      }, _under(WrappingKeys.single(_key('k', 1))));
+      addTearDown(cellar.dispose);
+
+      await cellar.write('a', _bytes(9000));
+      final before = (await cellar.head('a'))!;
+      await cellar.copy('a', 'a');
+      final after = (await cellar.head('a'))!;
+      expect(after.etag, before.etag);
+      expect(after.lastModified, before.lastModified);
+      expect(after.agedFrom, before.agedFrom);
+      expect(await cellar.read('a'), _bytes(9000));
     });
 
     test(
@@ -365,7 +378,7 @@ Future<List<String>> _sealEverything(Cellar cellar) async {
   return blocked;
 }
 
-/// The sentences that need no platform: what the layer holds in memory, what a
+/// The tests that need no platform: what the layer holds in memory, what a
 /// state record shows, and a record without its seal entry.
 void runReadmeEncryptionLayerClaims() {
   test('README: a stream holds about one chunk, not the object', () async {
@@ -403,7 +416,7 @@ void runReadmeEncryptionLayerClaims() {
     expect(meter.most, inInclusiveRange(_chunk, bound + _chunk));
   });
 
-  group('README: the state record of an encrypted bucket', () {
+  group('the state record of an encrypted bucket', () {
     Future<Map<String, Object?>> recordOf(Lifecycle lifecycle) async {
       final store = InMemoryBackend();
       final cellar = Cellar.withBackends(
@@ -556,7 +569,7 @@ void runReadmeEncryptionLayerClaims() {
     }
   });
 
-  test('README: a record without its seal entry is a plain object of the '
+  test('a record without its seal entry is an unencrypted object of the '
       'encrypted bytes, outside a required bucket', () async {
     final store = InMemoryBackend();
     await encryptedOver(store)

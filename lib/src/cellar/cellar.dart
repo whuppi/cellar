@@ -102,6 +102,10 @@ final class Cellar {
   /// `lifecycle.purgeable: true`), and in a browser it is one database named
   /// `${name}__${bucket}`.
   ///
+  /// A store that keeps files puts the decrypted files of [materialize] under
+  /// `roots.purgeable`, outside the bucket, and marks them to be left out of the
+  /// system's backup where the system has such a mark.
+  ///
   /// `onLifecycleError` hears each thing the lifecycle of a bucket could not
   /// do: an object that could not be deleted, a pass, a sweep or a saved record
   /// that failed, a [Lifecycle.canEvict] or a `trustedNow` that threw. Null =
