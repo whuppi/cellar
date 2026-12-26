@@ -215,9 +215,10 @@ final class PartRecords {
 
   /// The time a new generation is named for; a test replaces it to fix the
   /// time part of the tokens it expects.
-  static DateTime Function() generationTime = _systemTime;
+  static DateTime Function() generationTime = systemTime;
 
-  static DateTime _systemTime() => systemClock.now();
+  /// The time of the device, which [generationTime] is outside a test.
+  static DateTime systemTime() => systemClock.now();
 
   static String _hex(int words) {
     final buffer = StringBuffer();

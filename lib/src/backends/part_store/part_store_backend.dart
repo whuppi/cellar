@@ -161,22 +161,6 @@ final class PartStoreBackend with DisposeGuard implements StorageBackend {
   final KeyQueue _queue = KeyQueue();
   final StoredBytesEmitter _reports = StoredBytesEmitter();
 
-  /// Where generations and revisions come from; a test replaces it to make
-  /// two writers draw the same one.
-  @visibleForTesting
-  static Random get random => PartRecords.random;
-
-  @visibleForTesting
-  static set random(Random value) => PartRecords.random = value;
-
-  /// The time a new generation is named for; a test replaces it.
-  @visibleForTesting
-  static DateTime Function() get generationTime => PartRecords.generationTime;
-
-  @visibleForTesting
-  static set generationTime(DateTime Function() value) =>
-      PartRecords.generationTime = value;
-
   @override
   String get disposeLabel => 'PartStoreBackend';
 
@@ -327,6 +311,16 @@ InvalidKeyError _partShapeError(String key) => InvalidKeyError(
 @visibleForTesting
 Future<void> partStoreSettled(PartStoreBackend backend) =>
     backend._holds.settled();
+
+/// Makes every engine draw its generations and revisions from [random], and name
+/// a new generation for the time [generationTime] answers. One that is left out
+/// is the engine's own again, so a call with neither puts both back. Only the
+/// tests call it, through this library's src path.
+@visibleForTesting
+void partStoreDrawFrom({Random? random, DateTime Function()? generationTime}) {
+  PartRecords.random = random ?? Random.secure();
+  PartRecords.generationTime = generationTime ?? PartRecords.systemTime;
+}
 
 /// The mover the engine offers as `capabilities.mover`.
 final class _PartMover implements MetadataRewritingMover {
