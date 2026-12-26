@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart'
     show fileSystemBackendWithSeams;
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart'
@@ -21,9 +22,9 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
     show chunkedBackendUpgradeDrained;
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
 import '../../harness/name_change_states.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -137,21 +138,28 @@ final class _WithoutMover extends ForwardingBackend {
   );
 }
 
-/// Another encryption key for every storage key, so that a move re-encrypts.
-final class _KeyPerObject implements EncryptionKeyResolver {
+/// Another wrapping key for every storage key, so that a move seals the object's
+/// data key again.
+final class _KeyPerObject implements WrappingKeys {
   const _KeyPerObject();
 
   @override
-  Future<Object?> resolveKey(String storageKey) async => 'key of $storageKey';
+  WrappingKey current(ObjectPlace place) {
+    final name = place.key.replaceAll('/', '-');
+    final bytes = Uint8List(32)..setAll(0, 'key of $name'.codeUnits);
+    return WrappingKey(name, bytes);
+  }
 
   @override
-  void clearCache() {}
+  WrappingKey? withId(String id, ObjectPlace place) {
+    final own = current(place);
+    return own.id == id ? own : null;
+  }
 }
 
-StorageBackend _encrypted(VolatileFileSystem disk) => EncryptedBackend(
-  inner: _open(disk, '/a'),
-  encryptor: FakeEncryptor(),
-  keyResolver: const _KeyPerObject(),
+StorageBackend _encrypted(VolatileFileSystem disk) => encryptedOver(
+  _open(disk, '/a'),
+  encryption: testEncryption(wrappingKeys: const _KeyPerObject()),
 );
 
 /// A disk on which the flush of a commit's folder between its two renames does
@@ -217,7 +225,8 @@ Future<bool> _holds(
 Loss? _worst(List<Loss?> losses) =>
     losses.contains(Loss.body) ? Loss.body : losses.nonNulls.firstOrNull;
 
-/// The store in [folder], under an encryption layer when [encrypted].
+/// The store in [folder], under the encryption layer of the bucket named as the
+/// folder is when [encrypted].
 StorageBackend _store(
   VolatileFileSystem disk,
   String folder,
@@ -226,10 +235,10 @@ StorageBackend _store(
 }) {
   final raw = _open(disk, folder, level);
   if (!encrypted) return raw;
-  return EncryptedBackend(
-    inner: raw,
-    encryptor: FakeEncryptor(),
-    keyResolver: const _KeyPerObject(),
+  return encryptedOver(
+    raw,
+    bucket: folder.substring(1),
+    encryption: testEncryption(wrappingKeys: const _KeyPerObject()),
   );
 }
 
@@ -577,9 +586,12 @@ void registerFileSystemOrderTests() {
       lost: (disk) async => _check([(await _drained(disk), 'k')], [_new, _old]),
     );
 
+    // The move seals the object's data key for the new place and renames the
+    // stored body, with the record that holds the new grant: the changes of
+    // `mover.move k to l` above, so its states.
     order(
       'a move that re-encrypts',
-      states: 11,
+      states: 6,
       arrange: (disk) => _put(_encrypted(disk), 'k', _new),
       act: (disk) => _encrypted(disk).capabilities.mover!.move('k', 'l'),
       lost: (disk) {
@@ -715,6 +727,43 @@ void registerFileSystemOrderTests() {
         expect(flushes, row.moved);
       }, timeout: t(10));
     }
+
+    test('Cellar.move between buckets a cellar guards, since it seals others: '
+        'one full flush, and no body is lost', () async {
+      Future<Cellar> guarded(VolatileFileSystem disk) async {
+        final cellar = Cellar.withBackends({
+          for (final name in ['a', 'b'])
+            name: await LockedBackend.over(
+              _open(disk, '/$name', Durability.relaxed),
+              bucket: name,
+              onNotice: null,
+              sealsOthers: true,
+            ),
+        }, defaultBucket: 'a');
+        await cellar.open();
+        return cellar;
+      }
+
+      final disk = VolatileFileSystem(flushModel: FlushModel.barrier);
+      await disk.mount('/b');
+      await arranged(disk, _twoDeviceActs.first, Durability.relaxed);
+      var flushes = 0;
+      final counted = await enumerateNameChanges(
+        disk,
+        act: () async {
+          final cellar = await guarded(disk);
+          disk.beforeFullFlush = (_) async => flushes++;
+          await cellar.move('k', 'k', bucket: 'a', toBucket: 'b');
+          disk.beforeFullFlush = null;
+        },
+        lost: (state) =>
+            _eitherBucket(state, Durability.relaxed, ['k'], encrypted: false),
+      );
+      expect(
+        (bodies: counted.bodies, metadata: counted.metadata, flushes: flushes),
+        (bodies: 0, metadata: 0, flushes: 1),
+      );
+    }, timeout: t(30));
 
     test(
       'a move between two buckets of one device flushes nothing in full',
