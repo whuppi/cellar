@@ -107,12 +107,12 @@ Open the cellar, put something on a shelf, and take it down again:
 import 'package:cellar/cellar.dart';
 
 final cellar = Cellar(
-  name: 'sofa_lantern',
+  name: 'jellyflix',
   roots: StorageRoots(
     // for data that must stay
-    persistent: '/var/lib/sofa_lantern',
+    persistent: '/var/lib/jellyflix',
     // for data that the system may delete
-    purgeable: '/var/cache/sofa_lantern',
+    purgeable: '/var/cache/jellyflix',
   ),
 );
 await cellar.open();
@@ -197,7 +197,7 @@ A bucket is a kind of data with its own rules. If you need only one kind, use th
 
 ```dart
 final cellar = Cellar(
-  name: 'sofa_lantern',
+  name: 'jellyflix',
   roots: myRoots,
   buckets: {
     // the shelf: stays, and is backed up
@@ -228,7 +228,7 @@ Set `keyPrefix` to keep the data of each user, or of each profile, separate. cel
 ```dart
 // this cellar is dad's profile
 final cellar = Cellar(
-  name: 'sofa_lantern',
+  name: 'jellyflix',
   roots: myRoots,
   keyPrefix: 'profile/dad',
 );
@@ -546,7 +546,7 @@ If an eviction fails, cellar calls the `onLifecycleError` function that you gave
 
 ```dart
 final cellar = Cellar(
-  name: 'sofa_lantern',
+  name: 'jellyflix',
   roots: myRoots,
   // a DateTime, or null if you have none now
   trustedNow: () async => myServerTime(),
@@ -586,7 +586,7 @@ A disk can return other bytes than you stored. Turn on a checksum for a bucket, 
 
 ```dart
 final cellar = Cellar(
-  name: 'sofa_lantern',
+  name: 'jellyflix',
   roots: myRoots,
   buckets: {
     'default': const BucketConfig(checksum: true, verifyReads: true),
@@ -612,7 +612,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar_ciphers/cellar_ciphers.dart';
 
 final cellar = Cellar(
-  name: 'sofa_lantern',
+  name: 'jellyflix',
   roots: myRoots,
   encryption: CellarEncryption.withKey(aes256Gcm, wrappingKeyBytes),
 );
@@ -642,7 +642,7 @@ await cellar.writeStream(episode, download);
 // and out to the player, the same way
 await cellar.readStream(episode).forEach(player.add);
 
-// the plain size. this needs no wrapping key
+// the plain size, as the store says it. this needs no wrapping key
 final size = (await cellar.head(episode))!.size;
 
 // dad fell asleep halfway, again. start there:
@@ -735,7 +735,8 @@ await for (final object in cellar.walk('', withInfo: true)) {
 - Run the loop for each bucket, with a cellar that has no `keyPrefix`. If something else writes an object during its copy, the newer version stays.
 - The loop puts into `unread` every object whose record cellar could not read. Such an object can still need the old wrapping key.
 - Delete the old wrapping key only when the loop finds nothing more, `unread` is empty, and no other tab or process writes with it. A backup from before the change still needs it.
-- A person who has the old wrapping key and an old copy of your files can still read that copy.
+
+**After a leak, this loop is not enough.** It wraps the same data key again. So a person who had the old wrapping key and an old record of an object can still read that object, and can replace it if they can change the store. Read each object and write it again: a write makes a new data key.
 
 #### Give each profile its own wrapping key
 
@@ -779,7 +780,9 @@ Give it to the cellar: `CellarEncryption(cipher: aes256Gcm, wrappingKeys: Profil
 - While a profile is locked, give it no entry. A call for one of its objects then throws `EncryptionKeyMissingError`, and the store stays as it was.
 - A PIN is not a wrapping key. Keep each profile's wrapping key where the system keeps secrets, and let the PIN decide only whether your app fetches it.
 - A person with the files still sees names, sizes and metadata. So a title in a storage key is visible. Use an id there, such as `episodes/4821/s01e03`, if a profile's titles are private.
-- Full contract: `WrappingKeys` in the [API reference](https://pub.dev/documentation/cellar/latest/).
+- A copy or a move into another profile's place seals the object again, with a new data key. So a person with Dad's wrapping key cannot read or change Pip's copy.
+
+Full contract: `WrappingKeys` in the [API reference](https://pub.dev/documentation/cellar/latest/).
 
 #### What encryption protects
 
@@ -788,7 +791,7 @@ In a `required` bucket, a person who can read and change your stored files, but 
 - cannot read the bytes of an object
 - cannot make a read return bytes that you did not write under that name
 
-A chunk that was changed, moved or cut off fails its check. An object that was put under another storage key or into another bucket cannot be decrypted. This holds for a cellar that was given no `encryptorFormat`.
+A chunk that was changed, moved or cut off fails its check. An object that was put under another storage key or into another bucket cannot be decrypted. This holds for a cellar that was given no `encryptorFormat`, and when no second store uses the same wrapping key.
 
 #### What encryption does not protect
 
