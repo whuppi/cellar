@@ -199,7 +199,7 @@ final class Lifecycle {
   /// later (see [order]). A write that takes it
   /// over starts a pass that does not block the write; any number of writes
   /// during a pass make one more pass. A pass that fails is reported through
-  /// `Cellar.onLifecycleError` with a null key, and the next write that grows
+  /// `Cellar(onLifecycleError:)` with a null key, and the next write that grows
   /// the bucket asks again.
   ///
   /// With several instances on one store (tabs, processes), each instance
@@ -342,7 +342,7 @@ final class Lifecycle {
   /// The runner asks for many objects on every pass, so the answer should be
   /// cheap. A call that
   /// throws, or has not answered after 3 seconds, keeps the object:
-  /// `Cellar.onLifecycleError` hears of it with the object's key, and the pass
+  /// `Cellar(onLifecycleError:)` hears of it with the object's key, and the pass
   /// goes on. An object it keeps never ends a pass, however many there are: the
   /// pass goes past each and evicts newer ones.
   ///

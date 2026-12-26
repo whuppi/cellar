@@ -405,7 +405,7 @@ rows:
 
   - row: A1
     need: make, open and close a store
-    members: [Cellar, Cellar.withBackends, Cellar.name, Cellar.keyPrefix, Cellar.open, Cellar.dispose, Cellar.isOpen, Cellar.bucketNames, Cellar.defaultBucket, Cellar.onNotice, Cellar.onLifecycleError, Cellar.trustedNow, StorageNotice, StorageNotice.message, StorageNotice.bucket, StorageNotice.toString, StorageRoots, StorageRoots.persistent, StorageRoots.purgeable, StorageRoots.noBackup]
+    members: [Cellar, Cellar.withBackends, Cellar.name, Cellar.keyPrefix, Cellar.open, Cellar.dispose, Cellar.isOpen, Cellar.bucketNames, Cellar.defaultBucket, Cellar(onNotice), Cellar(onLifecycleError), Cellar(trustedNow), StorageNotice, StorageNotice.message, StorageNotice.bucket, StorageNotice.toString, StorageRoots, StorageRoots.persistent, StorageRoots.purgeable, StorageRoots.noBackup]
     call: "Cellar(name:, roots:, buckets:); Cellar.withBackends(backends); open(); dispose(); isOpen"
     promise: the same calls work on every backend; the caller never asks which one it runs on
 
@@ -417,7 +417,7 @@ rows:
 
   - row: H1
     need: tell that a store is held by an older tab, and stop waiting for it
-    members: [Cellar.storeAccess, Cellar.storeAccessChanges, Cellar.heldStoreWait, StoreAccess, StoreAccess.free, StoreAccess.heldByOlderBuild, StoreAccess.readOnlyByNewerBuild, StoreAccess.supersededByNewerBuild]
+    members: [Cellar.storeAccess, Cellar.storeAccessChanges, Cellar(heldStoreWait), StoreAccess, StoreAccess.free, StoreAccess.heldByOlderBuild, StoreAccess.readOnlyByNewerBuild, StoreAccess.supersededByNewerBuild]
     call: "Cellar.storeAccess, Cellar.storeAccessChanges"
     promise: an open over a store another instance holds ends with StoreHeldError after heldStoreWait, and each change of the worst access is sent once
 

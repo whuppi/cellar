@@ -1,5 +1,5 @@
 /// Something the lifecycle of a bucket could not do, as
-/// `Cellar.onLifecycleError` hears it.
+/// `Cellar(onLifecycleError:)` hears it.
 ///
 /// A pass tries to delete an object once: one that fails is skipped for the rest
 /// of that pass. The next pass tries it again, unless this one stopped at eight
