@@ -26,19 +26,31 @@ final class _DataUrls implements ObjectMaterializer {
 
   final StorageBackend _store;
 
-  MaterializedObject _of(String key, Uint8List bytes) => MaterializedUri(
-    uri: Uri.dataFromBytes(bytes),
-    key: key,
-    isSnapshot: true,
-    dispose: () async {},
-  );
+  /// Runs before each handle of a stored object is made.
+  Future<void> Function()? beforeHandle;
+
+  /// The handles that nobody has disposed.
+  int live = 0;
+
+  MaterializedObject _of(String key, Uint8List bytes) {
+    live++;
+    return MaterializedUri(
+      uri: Uri.dataFromBytes(bytes),
+      key: key,
+      isSnapshot: true,
+      dispose: () async => live--,
+    );
+  }
 
   @override
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
     bool privateCopy = false,
-  }) async => _of(key, await _store.read(key));
+  }) async {
+    await beforeHandle?.call();
+    return _of(key, await _store.read(key));
+  }
 
   @override
   Future<MaterializedObject> materializeStream(
@@ -46,6 +58,31 @@ final class _DataUrls implements ObjectMaterializer {
     required String key,
   }) async =>
       _of(key, Uint8List.fromList([await for (final part in stream) ...part]));
+}
+
+/// A store with etags that offers [_urls].
+final class _WithUrls extends ForwardingBackend {
+  _WithUrls(super.inner, this._urls);
+
+  final _DataUrls _urls;
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: true,
+    encryption: false,
+    otherWriters: null,
+    verifier: null,
+    materializer: _urls,
+    persistence: null,
+    leftovers: null,
+    ageStamps: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
 }
 
 /// What one version is to a caller.
@@ -61,6 +98,69 @@ enum _First { oldWithSize, oldWithNone, oldNamedByCellar, plain, claims }
 enum _Second { sealed, plain }
 
 void runEtaglessJudgmentBattery() {
+  for (final etags in [true, false]) {
+    group('materialize of an unencrypted object, over a store '
+        '${etags ? 'with' : 'with no'} etags:', () {
+      late InMemoryBackend store;
+      late _DataUrls urls;
+      late EncryptedBackend layer;
+      const plain = WriteOptions.plaintext();
+
+      setUp(() async {
+        store = InMemoryBackend();
+        urls = _DataUrls(store);
+        layer = encryptedOver(
+          etags
+              ? _WithUrls(store, urls)
+              : NoEtagsBackend(store, materializer: urls),
+        );
+        addTearDown(layer.dispose);
+        await layer.write('k', _bytes(40, 1), plain);
+      });
+
+      test('an encrypted one that replaces it after the last look is handed '
+          'out decrypted', () async {
+        urls.beforeHandle = () async {
+          urls.beforeHandle = null;
+          await layer.write('k', _bytes(5000, 2));
+        };
+        final handle = await layer.capabilities.materializer!.materialize('k');
+        expect(
+          (handle as MaterializedUri).uri.data!.contentAsBytes(),
+          _bytes(5000, 2),
+        );
+        await handle.dispose();
+        expect(urls.live, 0);
+      });
+
+      test('one that changes at every handle is a ReadError, and no handle '
+          'stays', () async {
+        var length = 40;
+        urls.beforeHandle = () => layer.write('k', _bytes(++length, 2), plain);
+        await expectLater(
+          layer.capabilities.materializer!.materialize('k'),
+          throwsA(isA<ReadError>().having((e) => e.key, 'key', 'k')),
+        );
+        expect(length, greaterThan(41));
+        expect(urls.live, 0);
+      });
+
+      test('the stored bytes are handed out as they are when asked '
+          'for', () async {
+        urls.beforeHandle = () => layer.write('k', _bytes(50, 2), plain);
+        final handle = await layer.capabilities.materializer!.materialize(
+          'k',
+          decrypt: false,
+        );
+        expect(
+          (handle as MaterializedUri).uri.data!.contentAsBytes(),
+          _bytes(50, 2),
+        );
+        await handle.dispose();
+      });
+    });
+  }
+
   group('replaced while it is judged, over a store with no etags:', () {
     late InMemoryBackend store;
     late NoEtagsBackend bare;

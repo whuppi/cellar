@@ -239,7 +239,7 @@ final class SeenInfo {
       } on ObjectNotFoundError {
         return null;
       }
-      if (!await _isStill(info)) return null;
+      if (!await isStill(info)) return null;
     }
     return judged(info, first);
   }
@@ -416,7 +416,7 @@ final class SeenInfo {
   }
 
   /// Whether the key of [info], what the store said, still holds that version.
-  Future<bool> _isStill(ObjectInfo info) async {
+  Future<bool> isStill(ObjectInfo info) async {
     final now = await _inner.head(info.key);
     return now != null && isSameVersion(info, now);
   }
@@ -434,10 +434,10 @@ final class SeenInfo {
       geometry = await this.geometry(listed.key, before);
     } on StorageError catch (error, stack) {
       // The header of another version does not fit the record of this one.
-      if (!await _isStill(listed)) return null;
+      if (!await isStill(listed)) return null;
       Error.throwWithStackTrace(error, stack);
     }
-    if (!await _isStill(listed)) return null;
+    if (!await isStill(listed)) return null;
     return _asSeen(before, size: geometry.originalSize);
   }
 
