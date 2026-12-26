@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/backup_setting.dart';
+import 'package:cellar/src/backends/file_system/store/body_times.dart';
 import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/filled_body.dart';
@@ -52,6 +53,8 @@ final class ObjectCommit {
   final Owners _owners;
   final ObjectPairs _pairs;
   final StorePaths _paths;
+
+  late final BodyTimes _times = BodyTimes(context: _context, pairs: _pairs);
 
   /// Replaces the object at [path] with [body], and gives the new object
   /// [contentType] and [metadata]. It is the one way a body is replaced, so a
@@ -384,13 +387,13 @@ final class ObjectCommit {
       );
       final rev = newRev();
       if (movedFacts != null) {
-        bodyFacts = await _offTieBody(change, bodyPath, movedFacts, oldFacts);
+        bodyFacts = await _times.offTie(change, bodyPath, movedFacts, oldFacts);
       } else {
         final facts = await _context.os.statFile(bodyPath);
         if (facts == null) {
           throw FileSystemException('Write temp is gone', bodyPath);
         }
-        bodyFacts = await _offTieBody(change, bodyPath, facts, oldFacts);
+        bodyFacts = await _times.offTie(change, bodyPath, facts, oldFacts);
       }
       // The rename of a moved body removes the source name, so the
       // destination's chain is on the disk before it: a crash must not lose the
@@ -513,11 +516,11 @@ final class ObjectCommit {
         await _flusher.chain(folder);
       }
     } on UnfinishedInTheWay catch (signal, stack) {
-      await _restoreMovedTime(change, bodyPath, movedFacts);
+      await _times.restoreMoved(change, bodyPath, movedFacts);
       Error.throwWithStackTrace(signal, stack);
     } catch (error, stack) {
       await _pairs.removeTemps(change, temps);
-      await _restoreMovedTime(change, bodyPath, movedFacts);
+      await _times.restoreMoved(change, bodyPath, movedFacts);
       if (!committed && error is FileSystemException) {
         await _conflicts.refuseTaken(path, error, stack);
       }
@@ -554,61 +557,6 @@ final class ObjectCommit {
     } on FileSystemException {
       return false;
     }
-  }
-
-  /// How far the temp body's time is moved to leave the time of the body it
-  /// replaces, shortest first: a microsecond disk keeps the first step, a disk
-  /// of whole seconds the third.
-  static const List<Duration> _tieSteps = [
-    Duration(microseconds: 1),
-    Duration(milliseconds: 1),
-    Duration(seconds: 1),
-    Duration(seconds: 2),
-  ];
-
-  /// Gives a moved body back its own time when the move fails after its time
-  /// step: the source's sidecar describes the body by the time it had, so a
-  /// changed time would turn the source's etag weak. A source already renamed
-  /// away is left alone: the destination holds the body.
-  Future<void> _restoreMovedTime(
-    MayChange change,
-    String bodyPath,
-    FileFacts? movedFacts,
-  ) async {
-    if (movedFacts == null) return;
-    final now = await _context.os.statFile(bodyPath);
-    if (now == null) return;
-    if (now.modified.microsecondsSinceEpoch ==
-        movedFacts.modified.microsecondsSinceEpoch) {
-      return;
-    }
-    await change.os.setModified(bodyPath, movedFacts.modified);
-  }
-
-  /// The facts of the body at [bodyPath], a temp or a moved file, moved to a
-  /// time the replaced body [replaced] does not have when the two tie by size
-  /// and time. The sidecar of a commit names both generations, and a tie would
-  /// let a read name the old bytes with the new rev. A filesystem that keeps no
-  /// distinct time fails the commit, before the sidecar is committed.
-  Future<FileFacts> _offTieBody(
-    MayChange change,
-    String bodyPath,
-    FileFacts facts,
-    FileFacts? replaced,
-  ) async {
-    if (replaced == null || !_pairs.sameBody(facts, replaced)) return facts;
-    for (final step in _tieSteps) {
-      await change.os.setModified(bodyPath, facts.modified.add(step));
-      final moved = await _context.os.statFile(bodyPath);
-      if (moved == null) {
-        throw FileSystemException('Write temp is gone', bodyPath);
-      }
-      if (!_pairs.sameBody(moved, replaced)) return moved;
-    }
-    throw FileSystemException(
-      'The filesystem cannot record distinct modification times',
-      bodyPath,
-    );
   }
 
   /// What `FileSystemBackend.writeStream` does.
