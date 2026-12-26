@@ -59,6 +59,9 @@ const _failsOfBroken = {
   'ignores byte 7 of the nonce': {_nonce},
   'ignores the last byte of the key': {_key},
   'checks 8 bytes of the tag': {_tag, _empty},
+  'opens in place': {_memory},
+  'changes the nonce it is given': {_memory},
+  'changes the key it is given': {_keyCopy},
 };
 
 /// One more promise that a [_Broken] suite does not keep, with the checks that

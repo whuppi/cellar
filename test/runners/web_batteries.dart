@@ -325,10 +325,10 @@ void runWebBatteries() {
     closeInner: () => encryptedJumpMemory.dispose(),
   );
   runAskLawBattery();
-  runWalkBattery('InMemoryBackend', InMemoryBackend.new);
+  runWalkBattery('InMemoryBackend', (_) => InMemoryBackend());
   runWalkBattery(
     'PartStoreBackend over MemoryPartStore',
-    () => partStoreBackend(partSize: 64),
+    (_) => partStoreBackend(partSize: 64),
   );
   runListContractBattery();
   runEvictionOrderBattery();
@@ -409,12 +409,13 @@ void runWebBatteries() {
   );
   runWalkBattery(
     'IndexedDbBackend',
-    () => IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
+    (_) => IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
   );
   runWalkBattery(
     'EncryptedBackend over IndexedDbBackend',
-    () => encryptedOver(
+    (bucket) => encryptedOver(
       IndexedDbBackend(databaseName: 'cellar_walk_${dbCounter++}'),
+      bucket: bucket,
     ),
   );
   runStorageBackendConformance(

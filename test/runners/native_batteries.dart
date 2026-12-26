@@ -304,20 +304,21 @@ void registerNativeBatteries() {
     closeInner: () => encryptedJumpMemory.dispose(),
   );
   runAskLawBattery();
-  runWalkBattery('InMemoryBackend', InMemoryBackend.new);
-  runWalkBattery('ShuffledWalkBackend', ShuffledWalkBackend.new);
+  runWalkBattery('InMemoryBackend', (_) => InMemoryBackend());
+  runWalkBattery('ShuffledWalkBackend', (_) => ShuffledWalkBackend());
   runWalkBattery(
     'PartStoreBackend over MemoryPartStore',
-    () => partStoreBackend(partSize: 64),
+    (_) => partStoreBackend(partSize: 64),
   );
   runWalkBattery(
     'FileSystemBackend',
-    () => fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+    (_) => fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
   );
   runWalkBattery(
     'EncryptedBackend over FileSystemBackend',
-    () => encryptedOver(
+    (bucket) => encryptedOver(
       fileSystemBackendWithSeams('/store', os: VolatileFileSystem()),
+      bucket: bucket,
     ),
   );
   runListContractBattery();
