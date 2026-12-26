@@ -92,6 +92,9 @@ final class _Unbound extends ForwardingBackend {
   /// Runs once, before the next read of a whole body of an object.
   Future<void> Function()? beforeBody;
 
+  /// Runs once, after the next streamed read of a whole body.
+  Future<void> Function()? afterBody;
+
   Future<void> _act(String key) async {
     if (isStateKey(key)) return;
     final act = beforeBody;
@@ -109,6 +112,9 @@ final class _Unbound extends ForwardingBackend {
   Stream<List<int>> readStream(String key) async* {
     await _act(key);
     yield* super.readStream(key);
+    final act = afterBody;
+    afterBody = null;
+    await act?.call();
   }
 
   @override
@@ -920,6 +926,29 @@ void runSealedLayerBattery(
       final second = await box.capabilities.materializer!.materialize('a');
       await first.dispose();
       await second.dispose();
+    });
+
+    test('a shared handle: a caller that would join the file of a version '
+        'written meanwhile is asked for its key', () async {
+      if (store.capabilities.materializer == null) {
+        markTestSkipped('the store hands out no handle');
+        return;
+      }
+      final slow = _Unbound(store);
+      final box = layer(EncryptionMode.required, over: slow);
+      final files = box.capabilities.materializer!;
+      await box.write('a', _bytes(9000));
+      late final MaterializedObject held;
+      slow.afterBody = () async {
+        await box.write('a', _bytes(9000, 9));
+        held = await files.materialize('a');
+        keys.locked = true;
+      };
+      await expectLater(
+        files.materialize('a'),
+        throwsA(isA<EncryptionKeyMissingError>()),
+      );
+      await held.dispose();
     });
 
     test('a copy and a move carry the sealed body, and each place has its '

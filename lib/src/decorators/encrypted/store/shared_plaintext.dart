@@ -135,8 +135,13 @@ final class PlaintextFiles {
       }
       if (after?.etag == seen.etag) return handle;
       await handle.dispose();
-      if (after == null) throw ObjectNotFoundError(key);
-      seen = after;
+      // Another version is another object: its key is asked for as the first
+      // one's was, since the caller may join a file that another one filled.
+      final next = after == null ? null : await _seen.head(key);
+      if (next == null) throw ObjectNotFoundError(key);
+      await _reads.askForKey(next);
+      if (next.etag == null) return null;
+      seen = next;
     }
     return null;
   }
