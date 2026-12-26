@@ -259,18 +259,20 @@ void runSealedObjectsBattery(
         final base = bases[row['base']]! as _Json;
         final body = base64.decode((row['body'] ?? base['body'])! as String);
         final stored = row['storedLength']! as int;
-        if (body.length != stored) {
-          markTestSkipped('a store answers the length of what it holds');
-          return;
-        }
         // The changed id names the same key, so the grant itself decides.
         keys.byId['k2'] = WrappingKey('k2', _vectorKey);
         final key = row['key']! as String;
+        // A store tells the length of what it holds, so a body of another length
+        // than its record is answered over an object of the record's length.
         await plant(
           key,
-          body,
+          body.length == stored ? body : Uint8List(stored),
           (row['metadata']! as _Json).cast<String, String>(),
         );
+        if (body.length != stored) {
+          inner = _Watched(_OtherBody(made.store, body));
+        }
+        expect((await inner.head(key))!.size, stored);
         final objects = over(bucket: row['bucket']! as String);
         addTearDown(objects.dispose);
 
@@ -558,6 +560,45 @@ void runSealedObjectsBattery(
           );
         }
         expect(other.most, lessThanOrEqualTo(whole.length + 1), reason: what);
+        objects.dispose();
+      }
+    });
+
+    test('a byte after the end of a body, which its record does not count, is '
+        'refused by both whole reads, of one chunk and of several', () async {
+      for (final (length, path) in [
+        (0, 'range'),
+        (10, 'range'),
+        (4096, 'range'),
+        (4097, 'stream'),
+        (8192, 'stream'),
+        (9000, 'stream'),
+      ]) {
+        await write('a', length);
+        final whole = await made.store.read('a');
+        final longer = Uint8List.fromList([...whole, 0]);
+        final watched = _Watched(_OtherBody(made.store, longer));
+        expect((await watched.head('a'))!.size, whole.length);
+        final objects = SealedObjects(
+          inner: watched,
+          bucket: 'photos',
+          suite: suite,
+          wrappingKeys: keys,
+          chunkExponent: 12,
+        );
+        for (final read in [
+          () => objects.read('a'),
+          () => objects.readStream('a').drain<void>(),
+        ]) {
+          watched.calls.clear();
+          await expectLater(
+            read(),
+            throwsA(_corrupted),
+            reason: '$length bytes',
+          );
+          expect(watched.calls.first, 'head');
+          expect(watched.calls[1], startsWith(path), reason: '$length bytes');
+        }
         objects.dispose();
       }
     });
