@@ -751,7 +751,12 @@ never trusts a folder it finds.
   outside cellar removed it, the instance forgets the store it knew and writes
   the format mark, the owner file and these flushes afresh.
 - A delete flushes the key's folder only: a folder lost with its name takes
-  the deleted object with it.
+  the deleted object with it. When another call took the folder away meanwhile
+  (a write of the key that is the folder's path), the nearest folder above it
+  that is there is flushed in its place: were the folder's name to come back
+  after a power cut, the deleted object would come back in it. The look for the
+  folder comes after the flush, so an undisturbed delete makes no call more. A
+  move treats the folder it moved out of the same way.
 
 Held by `test/platform/native/folder_chain_battery.dart` and
 `test/platform/native/folder_chain_repair_battery.dart`.
@@ -1114,6 +1119,34 @@ therefore never wait on each other. Within one instance, the holders of one
 stripe also wait in a queue of their own, so they never poll for a lock their
 own instance holds.
 
+**An object and a folder of one name.** A write of `a` and a call for `a/c` hold
+the stripes of two keys, so neither waits for the other, and one can meet the
+other between two of its steps. Each is told what it would have been told a
+moment earlier or later.
+
+- *The write of `a`* finds a folder at its path with no object in it and a file
+  it cannot prove dead. It lets its stripe go, takes all sixteen as
+  `deletePrefix` does, holding nothing while it waits, and is made once more.
+  Then no commit, delete or move is in progress in any instance. An object under
+  `a/` is a `KeyConflictError` that names it. A metadata file with no object
+  beside it is what a crash left, and goes. A file that is not cellar's is a
+  `WriteError` that names it. One thing holds no stripe: the temp of a write that
+  is still filling, whose name does not say which key it is for. That is a
+  `WriteBusyError`: another try can succeed once that write has ended.
+  The name of the metadata file of `a` can be a folder too, of objects that 1.0.0
+  stored under `a.meta.json/`; it is cleared by the same steps.
+- *The call for `a/c`* finds that the folder it made is gone before anything was
+  in it. When `a` is an object now, that is a `KeyConflictError` that names it;
+  else the call makes the folder again and repeats the step, at most sixteen
+  times. A stream that has begun is not taken a second time.
+- With no file locks a metadata file or a temp of another instance cannot be
+  told from a leftover, nor can a temp whose owner's file is gone, so the write of `a` stays a plain `WriteError`, which
+  says so: it is not known that a writer is at work.
+
+Held by `test/platform/native/file_system_folder_conflict_battery.dart` and
+`file_system_folder_race_battery.dart`, and at random by
+`test/stress/file_system_collision_battery.dart`.
+
 **A write that meets another instance's prefix delete.** Within one instance a
 buffered write holds its key's queue from its first step, so a prefix delete
 waits for it. Between two instances only the stripe is shared, and a write takes
@@ -1415,7 +1448,7 @@ etag read afterwards is the one the write made.
 **`patchMetadata`** is a read and a conditional write where the backend has
 conditions: it reads the object, builds the merged metadata and writes it with
 `ifMatch` of the etag it read; when that fails it reads again, at most 16
-times, then throws a `WriteError` that says the object kept changing. Two
+times, then throws a `WriteBusyError` that says the object kept changing. Two
 patches of different names started together both land. With `ifMatch` it makes
 one attempt. Where the backend has no conditions it is the read and the write it
 was, and two patches at once can lose one.
@@ -1585,9 +1618,9 @@ backend and stack to it:
   marker or ending, is kept and stops the write with an error that names it. The
   limit: a caller's 1.0.0 object under such a key whose content is, byte for
   byte, the shape of cellar's own metadata file cannot be told apart, and is
-  treated as cellar's. A file whose lock is held stops the write, since it
-  belongs to an operation in flight (a move's prepared metadata file has no temp
-  beside it). A crash between the two deletes of a `delete`, or between a move's
+  treated as cellar's. A file whose lock is held belongs to an operation in
+  flight: the write waits for it and is made again (**An object and a folder of
+  one name** under [The commit lock](#the-commit-lock)). A crash between the two deletes of a `delete`, or between a move's
   rename and its last delete, can leave such a metadata file, and a dead process
   leaves its temp; without this, the key would stay blocked for ever. The sweep
   removes such a metadata file and such a write temp by the same rule, and never
@@ -2785,7 +2818,7 @@ For each of suites 1, 2 and 3 and each object case, in hex: the header; `prk`; t
 
 A failure that can happen at run time is a subtype of `StorageError`, an `abstract final` class that implements `Exception`, and is meant to be caught. A programmer's mistake is an `ArgumentError`, a `StateError` or another real `Error`, thrown before anything is changed and outside `StorageError`. The names stay `…Error` for both.
 
-The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `EncryptionKeyRejectedError`, `UnsupportedEncryptionError`, `PlainObjectError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its `StorageFullError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the system's or the browser's own name and message (a store that cannot open for lack of room is a `StorageFullError`), and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
+The family (`lib/src/contract/errors.dart`): `ObjectNotFoundError`, `EncryptionKeyMissingError`, `CorruptedObjectError`, `CorruptedMetadataError`, `ChunkVerificationError`, `InvalidHeaderError`, `EncryptionKeyRejectedError`, `UnsupportedEncryptionError`, `PlainObjectError`, `InvalidKeyError`, `KeyTooLongError` (a kind of `InvalidKeyError`, for a call that would create a key over `maxKeyLength` characters, counted with a scope's prefix; checked once, in `StorageScope.checkCreatable`), `KeyConflictError`, `WriteError` and its two kinds `StorageFullError` and `WriteBusyError`, `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `PreconditionFailedError`, `VolumeInUseError` and `LifecycleStopTimeoutError`. Every one that names an object carries the key the caller used; `StoreOpenError` carries the system's or the browser's own name and message (a store that cannot open for lack of room is a `StorageFullError`), and `IncompatibleStoreError` carries `found`, `opensOldest` and `opensNewest`.
 
 `CapabilityMissingError`, `ArgumentError` and `StateError` are mistakes of the calling code and are not caught: `on StorageError` does not catch them, and a caller who may meet a missing capability reads `capabilities` first. Because `CapabilityMissingError` is outside the family, a layer that turns a record's key back into the caller's key handles it beside `StorageError` (`rekeyedCapability`), so it names the key the caller used too.
 

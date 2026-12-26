@@ -248,7 +248,7 @@ final class PartWrites {
           );
           return;
         }
-        throw WriteError(key, cause: 'the object kept changing');
+        throw WriteBusyError(key, cause: 'the object kept changing');
       });
     } finally {
       if (!keepParts) {

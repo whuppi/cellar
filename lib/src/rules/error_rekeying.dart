@@ -48,6 +48,7 @@ StorageError rekeyed(StorageError error, String key) => switch (error) {
     conflictsWith: error.conflictsWith,
   ),
   StorageFullError() => StorageFullError(key, cause: error.cause ?? error),
+  WriteBusyError() => WriteBusyError(key, cause: error.cause ?? error),
   WriteError() => WriteError(key, cause: error.cause ?? error),
   ReadError() => ReadError(key, cause: error.cause ?? error),
   StoreOpenError() => StoreOpenError(

@@ -20,6 +20,7 @@ KeyTooLongError	final
 KeyConflictError	final
 WriteError	final
 StorageFullError	final
+WriteBusyError	final
 ReadError	final
 StoreOpenError	final
 StoreHeldError	final

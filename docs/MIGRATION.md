@@ -413,7 +413,7 @@ A write with no key throws `EncryptionKeyMissingError`, as before. A changed chu
 
 ### Web write errors
 
-**`WriteError`** — A write, delete, copy or metadata change that fails in the browser throws a `WriteError`, and a `StorageFullError` (a kind of `WriteError`) when the origin's storage is full. In 1.0.0 such a failure was a `StateError` with a message, or was not reported: 1.0.0 answered when the browser accepted the request, and did not wait for the end of the transaction. The code compiles unchanged, so the compiler will not point at it: search for a `StateError` caught around a web write.
+**`WriteError`** — A write, delete, copy or metadata change that fails in the browser throws a `WriteError`, and a `StorageFullError` (a kind of `WriteError`) when the origin's storage is full. When another writer is at work on the key, it is a `WriteBusyError`, also a kind of `WriteError`: nothing was stored, so try again later. In 1.0.0 such a failure was a `StateError` with a message, or was not reported: 1.0.0 answered when the browser accepted the request, and did not wait for the end of the transaction. The code compiles unchanged, so the compiler will not point at it: search for a `StateError` caught around a web write.
 
 Before:
 ```dart before:writeError
@@ -477,7 +477,7 @@ The future of `writeStream` completes with the error that ended the stream, unch
 
 ### Storage errors
 
-**`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private or a decrypted copy. On web, a Blob URL that cannot be read later fails in the code that opens the URL, where cellar cannot see it. The original exception is in `cause`. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
+**`StorageError`** — A failure of the store now throws one of the `StorageError` types, on every platform. In 1.0.0 a failed filesystem operation (a full disk, a refused permission, a failed flush, a read error) surfaced as the `FileSystemException` that `dart:io` threw, and a failed web read as a `StateError`. Now a failed write, delete, copy or metadata change throws `WriteError` (`StorageFullError` when the disk is full or over its quota, `WriteBusyError` when another writer is at work on the key and another try can succeed), and a failed read, `head`, `exists` or `list` throws `ReadError`. `materialize` throws `ReadError` when it cannot read the object, and `WriteError` when it cannot write a private or a decrypted copy. On web, a Blob URL that cannot be read later fails in the code that opens the URL, where cellar cannot see it. The original exception is in `cause`. A missing key throws `ObjectNotFoundError`, which was `FileNotFoundError` in 1.0.0, and copying a missing key on the filesystem now throws it too, naming the source key. The code compiles unchanged, so the compiler will not point at it: search for a `FileSystemException` or a `StateError` caught around a cellar call.
 
 Before:
 ```dart before:storageError
@@ -512,7 +512,7 @@ try {
 
 `StorageError` is no longer sealed, so a `switch` over it must end with a `default` branch, or it no longer compiles. The new `ReadError`, `StoreOpenError`, `StoreHeldError`, `IncompatibleStoreError`, `KeyConflictError`, `PreconditionFailedError`, `VolumeInUseError`, `LifecycleStopTimeoutError` and `KeyTooLongError` types are the reason to add it:
 
-For example, a `switch` that names `ObjectNotFoundError`, `ReadError` and `WriteError` (which also covers `StorageFullError`) ends with a `_` branch for every other `StorageError`.
+For example, a `switch` that names `ObjectNotFoundError`, `ReadError` and `WriteError` (which also covers `StorageFullError` and `WriteBusyError`) ends with a `_` branch for every other `StorageError`.
 
 A `StateError` that reports using a closed cellar, and an `ArgumentError` for a wrong argument, are programmer errors and are still thrown as they were.
 

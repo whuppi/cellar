@@ -65,7 +65,7 @@ final class SealedTransfers {
         continue;
       }
     }
-    throw WriteError(
+    throw WriteBusyError(
       destKey,
       cause: 'the source kept changing while it was copied',
     );
@@ -343,7 +343,7 @@ final class SealedTransfers {
         );
       } on _SourceMoved {
         if (attempt >= _attempts) {
-          throw WriteError(key, cause: 'the object kept being replaced');
+          throw WriteBusyError(key, cause: 'the object kept being replaced');
         }
       } on PreconditionFailedError catch (error, stack) {
         if (ifMatch != null) Error.throwWithStackTrace(error, stack);
@@ -351,7 +351,7 @@ final class SealedTransfers {
         // version would take the seal entry of the object there away.
         if (attempt >= _attempts) {
           Error.throwWithStackTrace(
-            WriteError(key, cause: 'the object kept being replaced'),
+            WriteBusyError(key, cause: 'the object kept being replaced'),
             stack,
           );
         }

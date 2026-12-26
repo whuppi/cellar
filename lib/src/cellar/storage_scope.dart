@@ -421,7 +421,7 @@ final class StorageScope {
   /// etag it read, so a crash leaves the old metadata or the new, never a
   /// mix, and a change another writer makes between the read and the write is
   /// never lost: the patch starts over, and after 16 attempts it
-  /// throws a `WriteError`. With [ifMatch] it makes one attempt on that
+  /// throws a `WriteBusyError`. With [ifMatch] it makes one attempt on that
   /// etag instead: a missing object or another etag throws
   /// `PreconditionFailedError`.
   ///

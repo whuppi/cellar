@@ -24,15 +24,11 @@ final class OlderTemps {
   /// build deleted the object first ([FileSystemOs.olderWriteDeletedFirst]), a
   /// temp with no object beside it may be the only copy: it stays, and the
   /// answer is false.
-  Future<bool> remove(
-    MayChange change,
-    String path, {
-    int? lockedStripe,
-  }) async {
+  Future<bool> remove(MayChange change, String path) async {
     final key = _paths.keyOfOlderTemp(path);
     if (key == null && _context.os.olderWriteDeletedFirst) return false;
     final release = _context.os.lockSupported
-        ? await _gate.holdStripeIfFree(key ?? '', alreadyHeld: lockedStripe)
+        ? await _gate.holdStripeIfFree(key ?? '', alreadyHeld: change.stripes)
         : () async {};
     if (release == null) return false;
     try {

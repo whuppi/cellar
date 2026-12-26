@@ -44,8 +44,8 @@ abstract interface class KeyLocks {
   ///
   /// Null when [wait] is false and another hold is in the way. With [wait]
   /// true the take waits at most the backend's own lock wait, then throws a
-  /// `WriteError` for [key]. Any other failure of the lock is a `WriteError`
-  /// too.
+  /// `WriteBusyError` for [key]. Any other failure of the lock is a plain
+  /// `WriteError`.
   Future<KeyLock?> take(
     String key,
     KeyLockSpace space, {

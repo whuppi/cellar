@@ -362,6 +362,26 @@ final class _HoldSweepStore extends ForwardingPartStore {
   }
 }
 
+/// A store in which another writer replaces the object `k` before every read of
+/// its record.
+final class _ReplacedAtEveryLook extends ForwardingPartStore {
+  _ReplacedAtEveryLook() : super.memory();
+
+  Future<void> Function()? replace;
+  bool _replacing = false;
+
+  @override
+  Future<PartRecord?> readRecord(String key) async {
+    final run = replace;
+    if (run != null && !_replacing && key == 'k') {
+      _replacing = true;
+      await run();
+      _replacing = false;
+    }
+    return super.readRecord(key);
+  }
+}
+
 /// A store that throws a failed condition on every conditional write of `k`
 /// once [refuse] is set.
 final class _AlwaysRefuseStore extends ForwardingPartStore {
@@ -1916,7 +1936,34 @@ void runPartStoreBattery() {
       await _expectNoOrphanParts(failStore);
     });
 
-    test('a store that always fails the check gives a WriteError after 32 '
+    test('an object replaced at every look is a ReadError to a read and a '
+        'WriteBusyError to a copy', () async {
+      final store = _ReplacedAtEveryLook();
+      final b = PartStoreBackend(store: store, partSize: _partSize);
+      final other = PartStoreBackend(store: store, partSize: _partSize);
+      addTearDown(b.dispose);
+      addTearDown(other.dispose);
+      await b.write('k', seq(200, 1));
+      await other.exists('k');
+      store.replace = () => other.write('k', seq(200, 2));
+      await expectLater(
+        b.read('k'),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'k')),
+      );
+      await expectLater(
+        b.readStream('k').drain<void>(),
+        throwsA(isA<ReadError>().having((e) => e.key, 'key', 'k')),
+      );
+      await expectLater(
+        b.copy('k', 'to'),
+        throwsA(isA<WriteBusyError>().having((e) => e.key, 'key', 'k')),
+      );
+      store.replace = null;
+      expect(await b.exists('to'), isFalse);
+      expect(await b.read('k'), seq(200, 2));
+    });
+
+    test('a store that always fails the check gives a WriteBusyError after 32 '
         'rounds and leaves no part behind', () async {
       final refuseStore = _AlwaysRefuseStore();
       final b = PartStoreBackend(store: refuseStore, partSize: _partSize);
@@ -1928,7 +1975,7 @@ void runPartStoreBattery() {
       await expectLater(
         b.write('k', seq(200, 2)),
         throwsA(
-          isA<WriteError>().having(
+          isA<WriteBusyError>().having(
             (e) => e.cause,
             'cause',
             contains('kept changing'),

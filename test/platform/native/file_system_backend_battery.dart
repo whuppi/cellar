@@ -8,12 +8,23 @@ import 'package:test/test.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 
-/// Whether the port the system is named by answers a handle as a `/proc` path
-/// into the descriptor table. The names are the Linux-kernel ports' names in
-/// `_fileSystemOsFor` (current_file_system_os.dart), the ones the port is
-/// chosen by.
-bool _answersWithProcFd(String system) =>
-    system == 'linux' || system == 'android';
+/// Whether the filesystem of [folder] makes hard links: a handle is a link where
+/// it does. Where it does not, a port of the Linux kernel answers a `/proc` path
+/// into the descriptor table (Android refuses an app's links).
+bool _makesLinks(Directory folder) {
+  final from = File('${folder.path}/link_from')..writeAsStringSync('x');
+  final to = '${folder.path}/link_to';
+  try {
+    return switch (Platform.operatingSystem) {
+      'linux' => Process.runSync('ln', [from.path, to]).exitCode == 0,
+      'android' => false,
+      _ => true,
+    };
+  } finally {
+    from.deleteSync();
+    if (File(to).existsSync()) File(to).deleteSync();
+  }
+}
 
 void registerFileSystemBackendTests() {
   group('FileSystemBackend on a real folder', () {
@@ -291,6 +302,7 @@ void registerFileSystemBackendTests() {
         test(
           'privateCopy: false returns a handle on the object, no copy',
           () async {
+            final links = _makesLinks(tempDir);
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
             final handle = await backend.materialize('a', privateCopy: false);
             expect(handle.isSnapshot, isTrue);
@@ -298,7 +310,7 @@ void registerFileSystemBackendTests() {
               File(handle.path).readAsBytesSync(),
               Uint8List.fromList([1, 2, 3]),
             );
-            if (_answersWithProcFd(Platform.operatingSystem)) {
+            if (!links) {
               // A descriptor of the object's own file: the path it resolves to
               // is the object's, so no copy exists under another name.
               expect(handle.path, startsWith('/proc/'));

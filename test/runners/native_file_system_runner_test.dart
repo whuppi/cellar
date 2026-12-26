@@ -56,6 +56,8 @@ import '../platform/native/file_system_errors_battery.dart';
 import '../platform/native/file_system_every_call_battery.dart';
 import '../platform/native/file_system_flush_battery.dart';
 import '../platform/native/file_system_flush_calls_battery.dart';
+import '../platform/native/file_system_folder_conflict_battery.dart';
+import '../platform/native/file_system_folder_race_battery.dart';
 import '../platform/native/file_system_foreign_files_battery.dart';
 import '../platform/native/file_system_handle_battery.dart';
 import '../platform/native/file_system_hearing_callbacks_battery.dart';
@@ -260,6 +262,8 @@ void main() {
   registerFileSystemStoredBytesTests();
   registerFileSystemTwoInstancesTests();
   registerFileSystemNeighbourTests();
+  registerFileSystemFolderRaceTests();
+  registerFileSystemFolderConflictTests();
   registerKeptNamesOsTests();
   runOwnerTempsBattery();
   runOwnerTempsBattery(windowsStyle: true);

@@ -139,33 +139,83 @@ final class StoreFlush {
     }
   }
 
-  /// Flushes [folders] at [level], by default the bucket's, skipping any that
-  /// is gone: a folder a delete removed has no entries left to flush.
-  Future<void> folders(Set<String> folders, {Durability? level}) async {
-    final present = [
-      for (final folder in folders)
-        if (await _context.os.folderExists(folder)) folder,
-    ];
-    while (present.isNotEmpty) {
+  /// Flushes [folders] at [level], by default the bucket's. One that is gone, or
+  /// goes meanwhile, has no entries left to flush: see [_flushNames].
+  Future<void> folders(Set<String> folders, {Durability? level}) =>
+      _flushNames(const [], folders, level ?? _context.durability);
+
+  /// Flushes the chain of [folder] and then [left], the folder a file was moved
+  /// out of, in one call. A folder of the chain that is gone fails the flush, as
+  /// in [chain]; [left] may go, see [_flushNames].
+  Future<void> chainAndLeft(String folder, String left) {
+    final chain = chainOf(folder);
+    return _flushNames(chain, {
+      if (!chain.contains(left)) left,
+    }, _context.durability);
+  }
+
+  /// Flushes the folders [standing], which must be there, and [passing], which
+  /// another call may remove at any moment: a write of a key that is an empty
+  /// folder's path takes that folder away.
+  ///
+  /// What a folder that is gone had to make durable is now the loss of its own
+  /// name: were it to come back after a power cut, the names in it would come
+  /// back with it. So the nearest folder above it that is there is flushed in
+  /// its place, once it is known to be gone. The look comes after the flush, not
+  /// before it: a file that took the folder's name is opened and flushed as
+  /// well as a folder is, and only the look tells the two apart.
+  Future<void> _flushNames(
+    List<String> standing,
+    Set<String> passing,
+    Durability level,
+  ) async {
+    var must = standing;
+    var may = passing;
+    while (must.isNotEmpty || may.isNotEmpty) {
+      FileSystemException? failure;
+      StackTrace? trace;
       try {
         await _context.os.flush(
           files: const [],
-          folders: present,
-          level: level ?? _context.durability,
+          folders: [...must, ...may],
+          level: level,
         );
-        return;
       } on FileSystemException catch (error, stack) {
-        // A folder another instance removed after the check has nothing to
-        // make durable: the others are flushed without it. Any other failure
-        // is the flush's own and is thrown.
-        final failed = error.path;
-        if (failed == null ||
-            !present.contains(failed) ||
-            !await isGoneNow(_context.os, failed)) {
-          Error.throwWithStackTrace(error, stack);
-        }
-        present.remove(failed);
+        failure = error;
+        trace = stack;
+      }
+      final gone = [
+        for (final folder in may)
+          if (!await _context.os.folderExists(folder)) folder,
+      ];
+      if (failure != null) {
+        // Only the open of a folder that is gone excuses a failed flush, and
+        // nothing was lost by that. Any other failure is the flush's own: it is
+        // thrown, since the system may have dropped what it could not write.
+        final excused =
+            gone.contains(failure.path) ||
+            (gone.isNotEmpty && _context.os.isAbsent(failure));
+        if (!excused) Error.throwWithStackTrace(failure, trace!);
+        may = may.difference(gone.toSet());
+      } else {
+        must = const [];
+        may = {};
+      }
+      for (final folder in gone) {
+        final above = await _standingAbove(folder);
+        if (above != null && !must.contains(above)) may = {...may, above};
       }
     }
+  }
+
+  /// The nearest folder above [folder] that is there, the bucket at most; null
+  /// when the bucket itself is gone.
+  Future<String?> _standingAbove(String folder) async {
+    var above = folder;
+    while (above != _context.baseDir) {
+      above = parentOf(above);
+      if (await _context.os.folderExists(above)) return above;
+    }
+    return null;
   }
 }

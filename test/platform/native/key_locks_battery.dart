@@ -9,7 +9,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:cellar/backend.dart'
-    show BackendCapabilities, KeyLockSpace, WriteError;
+    show BackendCapabilities, KeyLockSpace, WriteBusyError;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/testing.dart'
     show CheckOutcome, KeyLocksConformance, KeyLocksStack;
@@ -109,7 +109,7 @@ void registerKeyLocksTests() {
           exclusive: true,
           wait: true,
         ),
-        throwsA(isA<WriteError>()),
+        throwsA(isA<WriteBusyError>()),
       );
       await held!.release();
     }, timeout: t(10));

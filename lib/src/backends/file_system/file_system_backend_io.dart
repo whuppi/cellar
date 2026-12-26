@@ -308,7 +308,7 @@ final class FileSystemBackend
       backup: backup,
       clock: clock,
       conflicts: NameConflicts(
-        gate: gate,
+        context: context,
         leftovers: leftovers,
         listing: listing,
         ownFiles: ownFiles,
@@ -317,7 +317,6 @@ final class FileSystemBackend
       context: context,
       flusher: flusher,
       gate: gate,
-      listing: listing,
       opening: opening,
       owners: owners,
       pairs: pairs,

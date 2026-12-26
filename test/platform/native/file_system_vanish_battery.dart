@@ -118,7 +118,7 @@ void registerFileSystemVanishTests() {
         // Only the listing the commit makes: the names rung counts the same
         // folder first, and the removal there would change nothing.
         if (path == '/store/k/s' &&
-            StackTrace.current.toString().contains('_removeEmptyFolders')) {
+            StackTrace.current.toString().contains('.removeEmptyFolders')) {
           await disk.deleteFolder(path, recursive: false);
         }
       };

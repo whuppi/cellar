@@ -109,6 +109,11 @@ final class Owners {
     return true;
   }
 
+  /// Whether the file of [owner] is there. For a leftover that a sweep kept a
+  /// moment ago this says that its owner lives.
+  Future<bool> hasFile(String owner) =>
+      _context.os.fileExists('${_paths.ownersFolder}/$owner');
+
   /// Whether a leftover of [owner] may go: its owner is gone ([isGone]), or its
   /// owner file is missing, a sweep was given a time, and the leftover has not
   /// changed for [lostOwnerGrace] before that time. Nothing is forgotten for a

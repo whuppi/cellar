@@ -127,41 +127,37 @@ void registerIndexedDbKeyLocksTests() {
       await after!.release();
     }, timeout: t(40));
 
-    test(
-      'a take that waits throws a WriteError after its wait, and the aborted '
-      'request leaves no lock: a take without a wait is granted once the '
-      'holder releases',
-      () async {
-        final databaseName = 'cellar_keylocks_${_databases++}';
-        await ensureStoreSchema(databaseName);
-        final holder = _locksFor(databaseName);
-        final waiter = _locksFor(
-          databaseName,
-          wait: const Duration(milliseconds: 200),
-        );
-        final held = await holder.take(
-          'k',
-          KeyLockSpace.change,
-          exclusive: true,
-          wait: false,
-        );
-        expect(held, isNotNull);
-        await expectLater(
-          waiter.take('k', KeyLockSpace.change, exclusive: true, wait: true),
-          throwsA(isA<WriteError>()),
-        );
-        await held!.release();
-        final fresh = await waiter.take(
-          'k',
-          KeyLockSpace.change,
-          exclusive: true,
-          wait: false,
-        );
-        expect(fresh, isNotNull, reason: 'the aborted request left no lock');
-        await fresh!.release();
-      },
-      timeout: t(20),
-    );
+    test('a take that waits throws a WriteBusyError after its wait, and the aborted '
+        'request leaves no lock: a take without a wait is granted once the '
+        'holder releases', () async {
+      final databaseName = 'cellar_keylocks_${_databases++}';
+      await ensureStoreSchema(databaseName);
+      final holder = _locksFor(databaseName);
+      final waiter = _locksFor(
+        databaseName,
+        wait: const Duration(milliseconds: 200),
+      );
+      final held = await holder.take(
+        'k',
+        KeyLockSpace.change,
+        exclusive: true,
+        wait: false,
+      );
+      expect(held, isNotNull);
+      await expectLater(
+        waiter.take('k', KeyLockSpace.change, exclusive: true, wait: true),
+        throwsA(isA<WriteBusyError>()),
+      );
+      await held!.release();
+      final fresh = await waiter.take(
+        'k',
+        KeyLockSpace.change,
+        exclusive: true,
+        wait: false,
+      );
+      expect(fresh, isNotNull, reason: 'the aborted request left no lock');
+      await fresh!.release();
+    }, timeout: t(20));
 
     for (final releaseFirst in [true, false]) {
       test('a release and the abort of a waiting take in one turn, '

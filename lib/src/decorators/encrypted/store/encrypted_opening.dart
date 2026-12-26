@@ -151,10 +151,16 @@ final class EncryptedOpening {
             buildMinor: buildMinorOf(encryptionOwner),
           );
         }
-      } on PreconditionFailedError catch (error, stack) {
+      } on PreconditionFailedError catch (_, stack) {
         // The mark changed since it was read: read it again and merge again.
         if (attempt >= _markAttempts) {
-          Error.throwWithStackTrace(error, stack);
+          Error.throwWithStackTrace(
+            const WriteBusyError(
+              encryptedStateKey,
+              cause: 'the encryption mark kept changing',
+            ),
+            stack,
+          );
         }
         continue;
       }

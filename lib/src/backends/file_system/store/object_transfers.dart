@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
+import 'package:cellar/src/backends/file_system/store/filled_body.dart';
+import 'package:cellar/src/backends/file_system/store/name_conflicts.dart';
 import 'package:cellar/src/backends/file_system/store/object_commit.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
 import 'package:cellar/src/backends/file_system/store/own_files.dart';
@@ -76,7 +78,7 @@ final class ObjectTransfers {
         return;
       } on _SourceMoved {
         if (attempt == _copyAttempts) {
-          throw WriteError(
+          throw WriteBusyError(
             destKey,
             cause: 'the source changed during every copy of it',
           );
@@ -108,7 +110,32 @@ final class ObjectTransfers {
     await _opening.writing(
       destKey,
       () => _gate.queue.runAll([source, dest], () async {
-        while (!await _moveLocked(source, sourceKey, dest, destKey, rewrite)) {}
+        // The lock files of the two keys, and those of all keys from the moment
+        // another key's work in progress stands in the way.
+        var stripes = {
+          ..._ownFiles.stripesOf(sourceKey),
+          _gate.stripeOf(destKey),
+        };
+        for (var round = 1; ; round++) {
+          try {
+            if (await _moveLocked(
+              source,
+              sourceKey,
+              dest,
+              destKey,
+              rewrite,
+              stripes,
+            )) {
+              return;
+            }
+          } on UnfinishedInTheWay {
+            stripes = CommitGate.keyStripes;
+          } on FolderTaken catch (taken) {
+            if (round >= NameConflicts.rounds) {
+              Error.throwWithStackTrace(taken.error, taken.stack);
+            }
+          }
+        }
       }),
     );
   }
@@ -123,12 +150,9 @@ final class ObjectTransfers {
     String dest,
     String destKey,
     Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+    Set<int> stripes,
   ) => _gate.changing(
-    {
-      ..._ownFiles.stripesOf(sourceKey),
-      _gate.stripeOf(destKey),
-      if (!_opening.formatMarked) CommitGate.volumeStripe,
-    },
+    {...stripes, if (!_opening.formatMarked) CommitGate.volumeStripe},
     ifAbsent: () => throw ObjectNotFoundError(sourceKey),
     (change) async {
       final (facts, entry, sourceCarried) = await _opening.reading(

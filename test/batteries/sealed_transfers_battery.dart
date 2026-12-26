@@ -215,7 +215,7 @@ void runSealedTransfersBattery(
       store.beforeMove = () => other.write('a', _bytes(50, ++writes));
       await expectLater(
         box.capabilities.mover!.move('a', 'b'),
-        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'b')),
+        throwsA(isA<WriteBusyError>().having((e) => e.key, 'key', 'b')),
       );
       expect(writes, 3);
       expect(await box.read('a'), _bytes(50, writes));

@@ -1103,7 +1103,7 @@ void runSealedLayerBattery(
       racing
         ..always = true
         ..before = () => without.write('a', _bytes(60, 12));
-      await expectLater(slow.copy('a', 'a'), throwsA(isA<WriteError>()));
+      await expectLater(slow.copy('a', 'a'), throwsA(isA<WriteBusyError>()));
       expect(await without.read('a'), _bytes(60, 12));
     });
 
@@ -1311,7 +1311,7 @@ void runSealedLayerBattery(
     ]) {
       await expectLater(
         box.replaceMetadata('a', metadata: {'title': 'new'}),
-        throwsA(isA<WriteError>().having((e) => e.key, 'key', 'a')),
+        throwsA(isA<WriteBusyError>().having((e) => e.key, 'key', 'a')),
       );
       // The caller's own condition fails as one.
       await expectLater(
@@ -1320,6 +1320,26 @@ void runSealedLayerBattery(
       );
     }
     expect(await store.head('a'), before);
+  });
+
+  test('a first write whose bucket mark kept changing is a WriteBusyError '
+      'that names its key, never a failed condition', () async {
+    final store = InMemoryBackend();
+    final racing = _TakesTheMark(store);
+    final box = EncryptedBackend(
+      inner: racing,
+      bucket: 'photos',
+      encryption: CellarEncryption(suite: testAes256Gcm, wrappingKeys: _Keys()),
+    );
+    await expectLater(
+      box.write('a', _bytes(10)),
+      throwsA(isA<WriteBusyError>().having((e) => e.key, 'key', 'a')),
+    );
+    expect(racing.tries, greaterThanOrEqualTo(3));
+    expect(await store.exists('a'), isFalse);
+    racing.taken = false;
+    await box.write('a', _bytes(10));
+    expect(await box.read('a'), _bytes(10));
   });
 
   test('a suite that answers another length after its self-test is a broken '
@@ -1786,4 +1806,29 @@ final class _Churning extends ForwardingBackend {
   @override
   Future<ObjectInfo?> head(String key) async =>
       (await inner.head(key))?.copyWith(etag: 'churn-${++_heads}');
+}
+
+/// A store where another instance changes the encryption mark before every
+/// write of it, while [taken].
+final class _TakesTheMark extends ForwardingBackend {
+  _TakesTheMark(super.inner);
+
+  bool taken = true;
+  int tries = 0;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    if (taken && key == encryptedStateKey) {
+      tries++;
+      throw PreconditionFailedError(key, expected: options.ifMatch);
+    }
+    return super.write(key, bytes, options);
+  }
 }
