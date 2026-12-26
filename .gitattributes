@@ -1,1 +1,4 @@
+# A committed store is the same bytes in every checkout: git changes no line end
+# in one, on Windows neither.
+test/fixtures/compat/** -text
 *.cellarpack.gz binary
