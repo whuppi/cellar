@@ -57,6 +57,9 @@ sealed class MaterializedObject {
   ///   instance gave out for one version of the object.
   /// - A URI: revokes the URL; a decrypted object's private file is deleted,
   ///   and a stored object's bytes stay.
+  ///
+  /// Not for: a player, or anything that reads ranges from a URL.
+  /// Not for: anything that can call Dart.
   Future<void> dispose() => _disposed ??= _dispose();
 }
 
