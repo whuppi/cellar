@@ -948,8 +948,9 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | iOS | Arm64 | 15 to 27 |
 | macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) |
 | Windows | x64, Arm64 | 10, 11 |
-| Linux: Debian | x64, Arm64 | 10 to 13 |
-| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS |
+| Linux | x64 | glibc 2.28 and newer |
+| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer |
+| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer |
 | Chrome | JavaScript | 92 and newer |
 | Chrome on Android | JavaScript | 109 and newer |
 | Firefox | JavaScript | 111 and newer |
@@ -961,6 +962,10 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | Android WebView | JavaScript | 109 and newer |
 Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
 <!-- support:end readme -->
+
+The Linux rows are what the Dart SDK needs. cellar adds nothing to that. They were measured with Dart 3.13.0, 3.13.3 and 3.14.0 on eight systems. On each one where Dart starts, a program wrote, read and deleted one object. The x64 runs were emulated. Debian 10 and AlmaLinux 8 have glibc 2.28, and AlmaLinux 9 has 2.34. Dart itself supports fewer systems: "Debian stable, Ubuntu LTS under standard support" ([its system requirements](https://dart.dev/get-dart)). An app made with Flutter follows [Flutter's list](https://docs.flutter.dev/reference/supported-platforms) instead.
+
+On Linux Arm64 (kernel 6.8, glibc 2.41, ext4), all native tests of cellar passed, the encryption tests and the example too. Not run there: real x64 hardware, musl, Btrfs, XFS, NFS or SMB, and a power cut.
 
 On Android and iOS, use [`cellar_flutter`](https://github.com/whuppi/cellar_flutter): only the app itself can ask Android for its folders. [SUPPORT.md](docs/SUPPORT.md) lists every browser and every architecture.
 

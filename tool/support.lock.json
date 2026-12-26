@@ -69,22 +69,26 @@
       "floor": "10",
       "newest": "11"
     },
-    "debian": {
-      "phrase": "10 to 13",
-      "arch": "x64, Arm64",
-      "floor": "10",
-      "newest": "13"
-    },
     "ubuntu": {
       "phrase": "20.04 LTS to 24.04 LTS",
       "arch": "x64, Arm64",
       "floor": "20.04",
       "newest": "24.04"
     },
-    "glibc": {
-      "phrase": "2.28 and newer",
-      "arch": "x64, Arm64",
+    "linux-x64": {
+      "phrase": "glibc 2.28 and newer",
+      "arch": "x64",
       "floor": "2.28"
+    },
+    "linux-arm64-dart-3.13": {
+      "phrase": "glibc 2.28 and newer",
+      "arch": "Arm64",
+      "floor": "2.28"
+    },
+    "linux-arm64": {
+      "phrase": "glibc 2.34 and newer",
+      "arch": "Arm64",
+      "floor": "2.34"
     },
     "chrome": {
       "phrase": "",
