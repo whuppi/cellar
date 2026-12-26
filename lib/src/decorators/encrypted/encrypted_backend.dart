@@ -91,15 +91,15 @@ import 'package:meta/meta.dart';
 //    the new place, and the stored bytes go as they are.
 final class EncryptedBackend
     with DisposeGuard
-    implements StorageBackend, ObjectMaterializer, StoredEntries {
+    implements StorageBackend, StoredEntries {
   /// Wraps `inner` so that objects are sealed and opened by `encryption`, as
   /// the bucket named `bucket`.
   ///
-  /// `materialize` decrypts an object into a file that [plaintextStore] makes.
-  /// Give one that no backup takes: a `FileSystemBackend` in a cache folder,
-  /// with `excludeFromBackup: true`. Without one, `inner` makes the file, in the
-  /// bucket's own folder. After a crash the file stays until the store it is in
-  /// is opened again.
+  /// `capabilities.materializer` decrypts an object into a file that
+  /// [plaintextStore] makes. Give one that no backup takes: a
+  /// `FileSystemBackend` in a cache folder, with `excludeFromBackup: true`.
+  /// Without one, `inner` makes the file, in the bucket's own folder. After a
+  /// crash the file stays until the store it is in is opened again.
   ///
   /// Throws [ArgumentError] for a `mode` of [EncryptionMode.none], and for a
   /// [plaintextStore] whose `capabilities.materializer` is null: a decrypted
@@ -237,7 +237,9 @@ final class EncryptedBackend
     // A handle of an unencrypted or raw object is the inner backend's, and a
     // decrypted one is a handle of a plaintext entry: both need the inner
     // backend (or the plaintext store) to hand out handles.
-    materializer: _inner.capabilities.materializer == null ? null : this,
+    materializer: _inner.capabilities.materializer == null
+        ? null
+        : _EncryptedMaterializer(this),
     // The bytes live where the inner backend puts them.
     persistence: _inner.capabilities.persistence,
     // The leftovers are the inner backend's.
@@ -379,22 +381,6 @@ final class EncryptedBackend
     ifMatch: ifMatch,
   );
 
-  @override
-  Future<MaterializedObject> materialize(
-    String key, {
-    bool decrypt = true,
-    bool privateCopy = false,
-  }) => _files.materialize(key, decrypt: decrypt, privateCopy: privateCopy);
-
-  /// A handle of [stream] from the plaintext store, or from the inner backend
-  /// when there is none: the bytes are the caller's, and this layer stores
-  /// nothing under [key].
-  @override
-  Future<MaterializedObject> materializeStream(
-    Stream<List<int>> stream, {
-    required String key,
-  }) => _files.materializeStream(stream, key: key);
-
   // ── Lifecycle ──
 
   @override
@@ -477,4 +463,32 @@ final class _EncryptedMover implements AgeKeepingMover {
     String destKey,
     DateTime? Function(ObjectInfo source) ageToKeep,
   ) => _backend._writes.moveObject(sourceKey, destKey, _inner, ageToKeep);
+}
+
+/// The materializer [EncryptedBackend] offers over an inner backend that has
+/// one.
+final class _EncryptedMaterializer implements ObjectMaterializer {
+  _EncryptedMaterializer(this._backend);
+
+  final EncryptedBackend _backend;
+
+  @override
+  Future<MaterializedObject> materialize(
+    String key, {
+    bool decrypt = true,
+    bool privateCopy = false,
+  }) => _backend._files.materialize(
+    key,
+    decrypt: decrypt,
+    privateCopy: privateCopy,
+  );
+
+  /// A handle of [stream] from the plaintext store, or from the inner backend
+  /// when there is none: the bytes are the caller's, and this layer stores
+  /// nothing under [key].
+  @override
+  Future<MaterializedObject> materializeStream(
+    Stream<List<int>> stream, {
+    required String key,
+  }) => _backend._files.materializeStream(stream, key: key);
 }

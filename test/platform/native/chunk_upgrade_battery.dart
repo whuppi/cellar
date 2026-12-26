@@ -582,7 +582,7 @@ void runChunkUpgradeTests() {
           metadata: {'m': '2'},
         );
         await upgrade.copy('new', 'copied');
-        await backend.move('copied', 'moved');
+        await backend.capabilities.mover!.move('copied', 'moved');
         await upgrade.delete('k3');
 
         expect(await upgrade.read('new'), bytes);

@@ -62,9 +62,9 @@ void registerFileSystemCollisionTests() {
                   'write' => one.write('a/c', _under),
                   'writeStream' => one.writeStream('a/c', Stream.value(_under)),
                   'copy' => one.copy('src', 'a/c'),
-                  'move' => one.move('m', 'a/c'),
+                  'move' => one.capabilities.mover!.move('m', 'a/c'),
                   'delete' => one.delete('a/c'),
-                  _ => one.move('a/c', 'z'),
+                  _ => one.capabilities.mover!.move('a/c', 'z'),
                 },
                 two.write('a', _name),
               ])

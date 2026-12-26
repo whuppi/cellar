@@ -62,7 +62,7 @@ void registerIndexedDbRowClearTombstoneTests() {
         final holder = await _holdOpen(volumeName);
 
         await volumes.delete('db/a');
-        await backend.clear();
+        await backend.capabilities.clearer!.clear();
         await backend.dispose();
 
         final reopened = IndexedDbBackend(databaseName: name);
@@ -73,7 +73,7 @@ void registerIndexedDbRowClearTombstoneTests() {
           reason: 'clear removed the tombstone of an unfinished deletion',
         );
         await reopened.write('w', Uint8List.fromList([2]));
-        await reopened.sweep();
+        await reopened.capabilities.leftovers!.sweep();
 
         holder.close();
         await indexedDbBackendSettled(reopened);
@@ -90,7 +90,7 @@ void registerIndexedDbRowClearTombstoneTests() {
       final made = await volumes.create('db/a') as VolumeIndexedDb;
       await volumes.delete('db/a');
 
-      await backend.clear();
+      await backend.capabilities.clearer!.clear();
 
       expect(await databasesNamed(made.databaseName), isEmpty);
       expect(await _tombstone(name, made.databaseName), isNull);
@@ -109,7 +109,7 @@ void registerIndexedDbRowClearTombstoneTests() {
 
       await volumes.delete('db/held');
       await volumes.delete('db/free');
-      await backend.clear();
+      await backend.capabilities.clearer!.clear();
 
       expect(await databasesNamed(free.databaseName), isEmpty);
       expect(await _tombstone(name, held.databaseName), isNotNull);
@@ -125,8 +125,8 @@ void registerIndexedDbRowClearTombstoneTests() {
       addTearDown(() => holder.close());
       await volumes.delete('db/a');
 
-      await backend.clear();
-      await backend.clear();
+      await backend.capabilities.clearer!.clear();
+      await backend.capabilities.clearer!.clear();
 
       expect(await _tombstone(name, made.databaseName), isNotNull);
     }, timeout: t(5));

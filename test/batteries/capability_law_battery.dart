@@ -36,6 +36,27 @@ bool _declares(BackendCapabilities capabilities, String name) => switch (name) {
   _ => throw ArgumentError.value(name, 'name', 'not an ability'),
 };
 
+/// The capabilities [backend] claims by its own type, each with whether its
+/// value declares it.
+Map<String, bool> _claimedByType(StorageBackend backend) {
+  final has = backend.capabilities;
+  return {
+    if (backend is VolumeHost) 'volumes': has.volumes != null,
+    if (backend is ObjectMover) 'mover': has.mover != null,
+    if (backend is StoredBytesReporter) 'storedBytes': has.storedBytes != null,
+    if (backend is OtherWriters) 'otherWriters': has.otherWriters != null,
+    if (backend is ObjectVerifier) 'verifier': has.verifier != null,
+    if (backend is ObjectMaterializer) 'materializer': has.materializer != null,
+    if (backend is PersistencePermission)
+      'persistence': has.persistence != null,
+    if (backend is LeftoverSweeper) 'leftovers': has.leftovers != null,
+    if (backend is AgeStamper) 'ageStamps': has.ageStamps != null,
+    if (backend is StoreClearer) 'clearer': has.clearer != null,
+    if (backend is KeyLocks) 'keyLocks': has.keyLocks != null,
+    if (backend is StoreAccessReporter) 'storeAccess': has.storeAccess != null,
+  };
+}
+
 Matcher _missing(String capability) => isA<CapabilityMissingError>().having(
   (e) => e.capability,
   'capability',
@@ -94,6 +115,13 @@ void runCapabilityLaw(
           reason: name,
         );
       }
+    }, timeout: t(10));
+
+    test('its type never claims an ability that its value says is missing', () {
+      expect([
+        for (final MapEntry(:key, :value) in _claimedByType(backend).entries)
+          if (!value) key,
+      ], isEmpty);
     }, timeout: t(10));
 
     test('volumes', () async {

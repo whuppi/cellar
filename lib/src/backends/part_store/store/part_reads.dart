@@ -201,7 +201,7 @@ final class PartReads {
     }
   }
 
-  /// What `PartStoreBackend.verify` does.
+  /// What `verify` of the verifier of `PartStoreBackend` does.
   Future<VerifyOutcome> verify(String key) async {
     checkNotDisposed();
     await _mark.checkRead();

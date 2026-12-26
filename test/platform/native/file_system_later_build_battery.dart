@@ -33,7 +33,7 @@ void registerFileSystemLaterBuildTests() {
       final backend = FileSystemBackend(bucket);
       addTearDown(backend.dispose);
       await backend.write('a', _bytes('one'));
-      await backend.sweep();
+      await backend.capabilities.leftovers!.sweep();
 
       expect(await File('$bucket/.cellar/later/x').readAsBytes(), injected);
       final keys = await backend.walk('').map((entry) => entry.key).toList();

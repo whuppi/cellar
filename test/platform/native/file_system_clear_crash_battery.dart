@@ -29,13 +29,13 @@ void registerFileSystemClearCrashTests() {
           await forEveryCrashState(
             level: level,
             arrange: (backend) async {
-              await backend.commitToken();
+              await backend.capabilities.otherWriters!.commitToken();
             },
             arrangeOnDisk: injectMark,
-            act: (backend) => backend.clear(),
+            act: (backend) => backend.capabilities.clearer!.clear(),
             oneOff: true,
             check: (fresh, returned) async {
-              await fresh.commitToken();
+              await fresh.capabilities.otherWriters!.commitToken();
             },
             checkDisk: (state, returned) async {
               expect(
@@ -54,7 +54,7 @@ void registerFileSystemClearCrashTests() {
           await forEveryCrashState(
             level: level,
             arrange: (backend) async {
-              await backend.commitToken();
+              await backend.capabilities.otherWriters!.commitToken();
             },
             arrangeOnDisk: injectMark,
             act: (backend) => backend.write('b', _bytes('two')),
@@ -62,7 +62,7 @@ void registerFileSystemClearCrashTests() {
             // each unflushed unit is checked alone, as the crash model allows.
             oneOff: level == Durability.relaxed,
             check: (fresh, returned) async {
-              await fresh.commitToken();
+              await fresh.capabilities.otherWriters!.commitToken();
             },
             checkDisk: (state, returned) async {
               expect(

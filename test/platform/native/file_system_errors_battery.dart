@@ -444,13 +444,19 @@ void registerFileSystemErrorsTests() {
 
       test('materialize is a ReadError when the disk fails', () {
         disk.throwOnRead('/store/k', denied('/store/k'), existence: true);
-        return expectLater(backend.materialize('k'), throwsA(readError('k')));
+        return expectLater(
+          backend.capabilities.materializer!.materialize('k'),
+          throwsA(readError('k')),
+        );
       });
 
       test('the existence check of privateCopy materialize is a ReadError', () {
         disk.throwOnRead('/store/k', denied('/store/k'), existence: true);
         return expectLater(
-          backend.materialize('k', privateCopy: true),
+          backend.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
           throwsA(readError('k')),
         );
       });
@@ -471,16 +477,25 @@ void registerFileSystemErrorsTests() {
         // The first handle of an instance makes the shared handles folder,
         // which later handles find in place (plan A8, group 2). The warm-up
         // makes it, so the probe and every run below start from one state.
-        await (await backend.materialize('k', privateCopy: true)).dispose();
+        await (await backend.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        )).dispose();
         final probe = disk.mutations;
-        final probed = await backend.materialize('k', privateCopy: true);
+        final probed = await backend.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
         final points = disk.mutations - probe;
         await probed.dispose();
         expect(points, greaterThan(0));
         for (var n = 1; n <= points; n++) {
           disk.throwAt(n, noSpace());
           await expectLater(
-            backend.materialize('k', privateCopy: true),
+            backend.capabilities.materializer!.materialize(
+              'k',
+              privateCopy: true,
+            ),
             throwsA(isA<StorageFullError>().having((e) => e.key, 'key', 'k')),
             reason: 'failure at mutation $n of $points',
           );
@@ -490,7 +505,10 @@ void registerFileSystemErrorsTests() {
       test('another failure is a WriteError that is not a full disk', () async {
         disk.throwAt(2, denied());
         await expectLater(
-          backend.materialize('k', privateCopy: true),
+          backend.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
           throwsA(
             allOf(
               isA<WriteError>().having((e) => e.key, 'key', 'k'),
@@ -502,7 +520,10 @@ void registerFileSystemErrorsTests() {
 
       test('a missing key is still a ObjectNotFoundError', () {
         return expectLater(
-          backend.materialize('nope', privateCopy: true),
+          backend.capabilities.materializer!.materialize(
+            'nope',
+            privateCopy: true,
+          ),
           throwsA(isA<ObjectNotFoundError>()),
         );
       });
@@ -535,7 +556,7 @@ void registerFileSystemErrorsTests() {
           throwsA(isA<ObjectNotFoundError>()),
         );
         await expectLater(
-          backend.materialize('nope'),
+          backend.capabilities.materializer!.materialize('nope'),
           throwsA(isA<ObjectNotFoundError>()),
         );
         expect(await backend.head('nope'), isNull);

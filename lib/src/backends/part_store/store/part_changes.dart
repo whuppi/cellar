@@ -189,7 +189,7 @@ final class PartChanges {
     }
   }
 
-  /// What `PartStoreBackend.clear` does.
+  /// What `clear` of the clearer of `PartStoreBackend` does.
   ///
   /// A write that is filling holds its generation, and its parts stay: it
   /// commits after the clear, as any later write does. Parts under a read go
@@ -251,10 +251,10 @@ final class PartChanges {
     }
   }
 
-  /// What `PartStoreBackend.move` does: the destination's record holds what
-  /// [rewrite] answers for the source's metadata. A rewrite that throws, or
-  /// whose record the store could not take, changes nothing: it runs before the
-  /// source is marked shared.
+  /// What `move` of the mover of `PartStoreBackend` does: the destination's
+  /// record holds what [rewrite] answers for the source's metadata. A rewrite
+  /// that throws, or whose record the store could not take, changes nothing: it
+  /// runs before the source is marked shared.
   Future<void> move(
     String sourceKey,
     String destKey,
@@ -451,7 +451,7 @@ final class PartChanges {
       one.length == other.length &&
       one.entries.every((entry) => other[entry.key] == entry.value);
 
-  /// What `PartStoreBackend.stamp` does.
+  /// What `stamp` of the stamper of `PartStoreBackend` does.
   Future<void> stamp(
     String key, {
     required DateTime agedFrom,

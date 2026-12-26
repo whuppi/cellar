@@ -5,8 +5,8 @@
 /// (`reading`, `writing`, `writingFrom`, the methods of `FailureMapping`), or
 /// inside a `try` that ends it.
 ///
-/// The scan starts at what a caller holds (the backend, its volume host, its
-/// key locks, and the `dispose` of each handle it gives) and follows the calls
+/// The scan starts at what a caller holds (the backend, each object its
+/// capabilities offer, and the `dispose` of each handle it gives) and follows the calls
 /// into the parts of `store/`, by the types their fields and parameters name.
 /// A call it cannot follow (a function kept in a field) is covered by
 /// test/platform/native/file_system_every_call_battery.dart, which refuses
@@ -23,7 +23,18 @@ import 'package:test/test.dart';
 const _root = 'lib/src/backends/file_system';
 
 /// The classes a caller holds: every public member of them is an entry.
-const _held = {'FileSystemBackend', 'FileSystemVolumes', 'FileSystemKeyLocks'};
+const _held = {
+  'FileSystemBackend',
+  'FileSystemVolumes',
+  'FileSystemKeyLocks',
+  'FileSystemMover',
+  'FileSystemOtherWriters',
+  'FileSystemVerifier',
+  'FileSystemMaterializer',
+  'FileSystemSweeper',
+  'FileSystemStamper',
+  'FileSystemClearer',
+};
 
 /// The calls that type a failure of what their arguments run.
 const _typing = {'reading', 'writing', 'writingFrom', 'typed'};
@@ -318,6 +329,16 @@ void main() {
     );
     final sources = _Sources(files);
     expect(sources.members['FileSystemBackend'], isNotEmpty);
+    expect(
+      _held,
+      containsAll([
+        for (final type in parseString(
+          content: files['$_root/file_system_capabilities.dart']!,
+        ).unit.declarations.whereType<ClassDeclaration>())
+          type.namePart.typeName.lexeme,
+      ]),
+      reason: 'a capability object that is not an entry is not scanned',
+    );
     expect(sources.disposers, isNotEmpty);
   });
 

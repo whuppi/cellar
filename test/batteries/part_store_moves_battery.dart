@@ -61,9 +61,12 @@ void registerPartStoreMovesBattery() {
       final data = _bytes(200);
       await backend.write('a', data);
       store.failNextDeleteOf('a');
-      await expectLater(backend.move('a', 'b'), throwsA(isA<WriteError>()));
+      await expectLater(
+        backend.capabilities.mover!.move('a', 'b'),
+        throwsA(isA<WriteError>()),
+      );
       expect(await backend.read('b'), data);
-      await backend.move('a', 'b');
+      await backend.capabilities.mover!.move('a', 'b');
       expect(await backend.read('b'), data);
       expect(await backend.exists('a'), isFalse);
     });
@@ -82,13 +85,13 @@ void registerPartStoreMovesBattery() {
         if (key != 'b' || stamped) return;
         stamped = true;
         final head = (await stamper.head('a'))!;
-        await stamper.stamp(
+        await stamper.capabilities.ageStamps!.stamp(
           'a',
           agedFrom: DateTime.utc(2024),
           ifMatch: head.etag!,
         );
       };
-      await mover.move('a', 'b');
+      await mover.capabilities.mover!.move('a', 'b');
       expect(stamped, isTrue);
       expect(await mover.read('b'), data);
       expect(await mover.exists('a'), isFalse);
@@ -102,7 +105,10 @@ void registerPartStoreMovesBattery() {
       final data = _bytes(200);
       await backend.write('a', data);
       store.failNextDeleteOf('a');
-      await expectLater(backend.move('a', 'b'), throwsA(isA<WriteError>()));
+      await expectLater(
+        backend.capabilities.mover!.move('a', 'b'),
+        throwsA(isA<WriteError>()),
+      );
       await backend.delete('a');
       expect(await backend.read('b'), data);
     });
@@ -198,13 +204,16 @@ void registerPartStoreMovesBattery() {
         'writeStream': () => refused.writeStream('c', Stream.value(_bytes(4))),
         'replaceMetadata': () =>
             refused.replaceMetadata('a', metadata: const {'m': '1'}),
-        'stamp': () =>
-            refused.stamp('a', agedFrom: DateTime.utc(2024), ifMatch: etag),
+        'stamp': () => refused.capabilities.ageStamps!.stamp(
+          'a',
+          agedFrom: DateTime.utc(2024),
+          ifMatch: etag,
+        ),
         'delete': () => refused.delete('a'),
         'deletePrefix': () => refused.deletePrefix('a'),
         'copy': () => refused.copy('a', 'x'),
-        'move': () => refused.move('a', 'x'),
-        'clear': () => refused.clear(),
+        'move': () => refused.capabilities.mover!.move('a', 'x'),
+        'clear': () => refused.capabilities.clearer!.clear(),
       };
       for (final entry in mutators.entries) {
         await expectLater(
@@ -236,7 +245,7 @@ void registerPartStoreMovesBattery() {
       );
       await store.writeRecord('.cellar/format', Uint8List.fromList(mark));
       await backend.write('a', _bytes(10));
-      await backend.clear();
+      await backend.capabilities.clearer!.clear();
       final after = await store.readRecord('.cellar/format');
       expect(after!.value, mark);
     });
@@ -304,9 +313,12 @@ void registerPartStoreMovesBattery() {
           () => backend.delete(shaped),
           () => backend.replaceMetadata(shaped, metadata: const {}),
           () => backend.copy(shaped, 'x'),
-          () => backend.move('x', shaped),
-          () =>
-              backend.stamp(shaped, agedFrom: DateTime.utc(2024), ifMatch: 'e'),
+          () => backend.capabilities.mover!.move('x', shaped),
+          () => backend.capabilities.ageStamps!.stamp(
+            shaped,
+            agedFrom: DateTime.utc(2024),
+            ifMatch: 'e',
+          ),
         ];
         for (final call in calls) {
           await expectLater(call(), throwsA(isA<InvalidKeyError>()));

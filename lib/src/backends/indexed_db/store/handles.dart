@@ -29,7 +29,7 @@ final class Handles {
   final IndexedDbStore _raw;
   final void Function(StorageNotice notice)? _onNotice;
 
-  /// What `IndexedDbBackend.materializeStream` does.
+  /// What `materializeStream` of the materializer of `IndexedDbBackend` does.
   Future<MaterializedUri> materializeStream(
     Stream<List<int>> stream, {
     required String key,

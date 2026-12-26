@@ -580,7 +580,7 @@ void runPartStoreBattery() {
       expect(await backend.read('copy'), seq(300, 4));
       expect((await backend.head('copy'))!.metadata, {'m': '1'});
       final puts = store.partPuts;
-      await backend.move('from', 'copy2');
+      await backend.capabilities.mover!.move('from', 'copy2');
       expect(store.partPuts, puts, reason: 'a move copies no part');
       expect(await backend.read('copy2'), seq(300, 4));
       expect((await backend.head('copy2'))!.lastModified, written);
@@ -605,7 +605,7 @@ void runPartStoreBattery() {
           ifMatch: mark?.etag,
         );
 
-        await backend.clear();
+        await backend.capabilities.clearer!.clear();
 
         expect(
           (await store.readRecord(partStoreFormatMarkKey))!.value,
@@ -646,7 +646,7 @@ void runPartStoreBattery() {
         await plant('a', {'futureField': 'kept'});
 
         await backend.replaceMetadata('a', metadata: {'m': '2'});
-        await backend.stamp(
+        await backend.capabilities.ageStamps!.stamp(
           'a',
           agedFrom: DateTime.utc(2024),
           ifMatch: (await backend.head('a'))!.etag!,
@@ -704,7 +704,7 @@ void runPartStoreBattery() {
         await backend.write('m', seq(50));
         await plant('m', {'other': 2});
 
-        await backend.move('a', 'm');
+        await backend.capabilities.mover!.move('a', 'm');
 
         final moved = await rawOf('m');
         expect(moved['futureField'], 'kept');
@@ -742,7 +742,11 @@ void runPartStoreBattery() {
       await backend.write('a', seq(100));
       final before = (await backend.head('a'))!;
       final stamp = DateTime.utc(2024, 5, 6);
-      await backend.stamp('a', agedFrom: stamp, ifMatch: before.etag!);
+      await backend.capabilities.ageStamps!.stamp(
+        'a',
+        agedFrom: stamp,
+        ifMatch: before.etag!,
+      );
       final after = (await backend.head('a'))!;
       expect(after.etag, before.etag);
       expect(after.lastModified, before.lastModified);
@@ -837,7 +841,11 @@ void runPartStoreBattery() {
 
       Future<void> expectStamped(String key) async {
         final etag = (await tight.head(key))!.etag!;
-        await tight.stamp(key, agedFrom: stamp, ifMatch: etag);
+        await tight.capabilities.ageStamps!.stamp(
+          key,
+          agedFrom: stamp,
+          ifMatch: etag,
+        );
         expect((await tight.head(key))!.agedFrom, stamp);
         expect(small.memory.largestValue, lessThanOrEqualTo(limit));
       }
@@ -882,9 +890,9 @@ void runPartStoreBattery() {
           'back', () async {
         await longest((length) => writes['write']!('a', length));
         await expectStamped('a');
-        await tight.move('a', 'b');
+        await tight.capabilities.mover!.move('a', 'b');
         await expectStamped('b');
-        await tight.move('b', 'a');
+        await tight.capabilities.mover!.move('b', 'a');
         await expectStamped('a');
       });
 
@@ -905,7 +913,7 @@ void runPartStoreBattery() {
         await narrow.replaceMetadata('b', metadata: metadata(most));
         expect((await tight.head('b'))!.metadata, metadata(most));
         await expectStamped('b');
-        await narrow.move('b', 'c');
+        await narrow.capabilities.mover!.move('b', 'c');
         await expectStamped('c');
       });
 
@@ -941,7 +949,7 @@ void runPartStoreBattery() {
           'this one writes', () async {
         final most = await longest((length) => writes['write']!('a', length));
         await expectStamped('a');
-        await tight.move('a', 'b');
+        await tight.capabilities.mover!.move('a', 'b');
         await expectStamped('b');
         final record = (await small.readRecord('b'))!;
         // The room of a checksum, which this instance does not write, is there
@@ -978,7 +986,11 @@ void runPartStoreBattery() {
         await small.writeRecord('a', of(limit - of(0).length));
         final before = (await tight.head('a'))!;
         await expectLater(
-          tight.stamp('a', agedFrom: stamp, ifMatch: before.etag!),
+          tight.capabilities.ageStamps!.stamp(
+            'a',
+            agedFrom: stamp,
+            ifMatch: before.etag!,
+          ),
           throwsA(isA<WriteError>().having((e) => e.key, 'key', 'a')),
         );
         final after = (await tight.head('a'))!;
@@ -1008,7 +1020,10 @@ void runPartStoreBattery() {
         );
         addTearDown(checked.dispose);
         await checked.write('a', seq(200));
-        expect(await checked.verify('a'), VerifyOutcome.verified);
+        expect(
+          await checked.capabilities.verifier!.verify('a'),
+          VerifyOutcome.verified,
+        );
         final record = await store.readRecord('a');
         final raw = (jsonDecode(utf8.decode(record!.value)) as Map)
             .cast<String, Object?>();
@@ -1018,11 +1033,14 @@ void runPartStoreBattery() {
           throwsA(isA<CorruptedObjectError>()),
         );
         await expectLater(
-          checked.verify('a'),
+          checked.capabilities.verifier!.verify('a'),
           throwsA(isA<CorruptedObjectError>()),
         );
         await backend.write('plain', seq(10));
-        expect(await backend.verify('plain'), VerifyOutcome.noChecksum);
+        expect(
+          await backend.capabilities.verifier!.verify('plain'),
+          VerifyOutcome.noChecksum,
+        );
       },
     );
 
@@ -1084,13 +1102,13 @@ void runPartStoreBattery() {
                 'head': (b) => b.head('a'),
                 'listPage': (b) => b.listPage('', limit: 10),
                 'walkKeys': (b) => b.walkKeys(),
-                'verify': (b) => b.verify('a'),
+                'verify': (b) => b.capabilities.verifier!.verify('a'),
                 'delete': (b) => b.delete('a'),
                 'copy': (b) => b.copy('a', 'c'),
                 'move': (b) => b.capabilities.mover!.move('a', 'c'),
                 'replaceMetadata': (b) =>
                     b.replaceMetadata('a', metadata: {'k': 'v'}),
-                'stamp': (b) => b.stamp(
+                'stamp': (b) => b.capabilities.ageStamps!.stamp(
                   'a',
                   agedFrom: DateTime.utc(2024, 5, 6),
                   ifMatch: 'x',
@@ -1276,7 +1294,7 @@ void runPartStoreBattery() {
         final cb = PartStoreBackend(store: clean, partSize: _partSize);
         await cb.write('from', data);
         clean.mutations = 0;
-        await cb.move('from', 'to');
+        await cb.capabilities.mover!.move('from', 'to');
         final total = clean.mutations;
         await cb.dispose();
         expect(total, greaterThan(0));
@@ -1287,7 +1305,7 @@ void runPartStoreBattery() {
           faulty.mutations = 0;
           faulty.failAt = nth;
           try {
-            await b.move('from', 'to');
+            await b.capabilities.mover!.move('from', 'to');
           } on StorageError {
             // The injected fault.
           }

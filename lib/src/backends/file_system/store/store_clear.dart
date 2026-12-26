@@ -41,7 +41,7 @@ final class StoreClear {
   final FailureMapping _failures;
   final VolumeFolders _volumes;
 
-  /// What `FileSystemBackend.clear` does.
+  /// What `clear` of the clearer of `FileSystemBackend` does.
   Future<void> clear() async {
     _context.checkNotDisposed();
     final present = await _failures.opening(

@@ -122,7 +122,11 @@ void registerFileSystemClockTests() {
           metadata: const {'k': 'v'},
         ),
       );
-      await expectDelta('a move', 1, () => backend.move('a', 'moved'));
+      await expectDelta(
+        'a move',
+        1,
+        () => backend.capabilities.mover!.move('a', 'moved'),
+      );
       await expectDelta(
         'a delete of an object',
         1,
@@ -223,8 +227,10 @@ void registerFileSystemClockTests() {
         await source.capabilities.volumes!.create('db/a');
         final liveSource = fileSystemBackendWithSeams('/src', os: disk);
         final liveTarget = fileSystemBackendWithSeams('/dst', os: disk);
-        final sourceBefore = await liveSource.commitToken();
-        final targetBefore = await liveTarget.commitToken();
+        final sourceBefore = await liveSource.capabilities.otherWriters!
+            .commitToken();
+        final targetBefore = await liveTarget.capabilities.otherWriters!
+            .commitToken();
 
         await source.capabilities.volumes!.moveTo(
           'db/a',
@@ -233,12 +239,14 @@ void registerFileSystemClockTests() {
         );
 
         expect(
-          await liveSource.commitToken() - sourceBefore,
+          await liveSource.capabilities.otherWriters!.commitToken() -
+              sourceBefore,
           1,
           reason: 'the source lost a volume and its count did not move',
         );
         expect(
-          await liveTarget.commitToken() - targetBefore,
+          await liveTarget.capabilities.otherWriters!.commitToken() -
+              targetBefore,
           1,
           reason: 'the target gained a volume and its count did not move',
         );
@@ -256,7 +264,7 @@ void registerFileSystemClockTests() {
           ),
         );
 
-        await backend.clear();
+        await backend.capabilities.clearer!.clear();
 
         final mark = jsonDecode(
           utf8.decode(await disk.readFile('/store/.cellar/format')),
@@ -271,11 +279,11 @@ void registerFileSystemClockTests() {
       await backend.write('a', _bytes(5, 1));
       await backend.write('b', _bytes(5, 2));
       await backend.write('c', _bytes(5, 3));
-      final before = await backend.commitToken();
+      final before = await backend.capabilities.otherWriters!.commitToken();
 
-      await other.clear();
+      await other.capabilities.clearer!.clear();
       expect(
-        await backend.commitToken(),
+        await backend.capabilities.otherWriters!.commitToken(),
         greaterThanOrEqualTo(before),
         reason: 'the clear took the count back',
       );
@@ -284,7 +292,7 @@ void registerFileSystemClockTests() {
         await other.write('n$i', _bytes(5, 4));
       }
       expect(
-        await backend.commitToken(),
+        await backend.capabilities.otherWriters!.commitToken(),
         greaterThan(before),
         reason: 'the commits after the clear did not pass the older count',
       );

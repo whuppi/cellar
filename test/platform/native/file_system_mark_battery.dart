@@ -114,7 +114,7 @@ void registerFileSystemMarkTests() {
       for (final change in <Future<Object?> Function()>[
         () => later.write('b', _bytes('two')),
         () => later.delete('a'),
-        () => later.clear(),
+        () => later.capabilities.clearer!.clear(),
       ]) {
         await expectLater(
           change(),
@@ -185,7 +185,7 @@ void registerFileSystemMarkTests() {
         final backend = FileSystemBackend(bucket);
         addTearDown(backend.dispose);
         await backend.write('a', _bytes('one'));
-        await backend.clear();
+        await backend.capabilities.clearer!.clear();
 
         expect(await File(_markPath(bucket)).readAsString(), injected);
       },

@@ -145,7 +145,11 @@ void registerFileSystemClockReadTests() {
       await _raise(disk, {'writer': 1}, bumpEpoch: true);
 
       await expectLater(
-        backend.stamp('s', agedFrom: DateTime.utc(2026), ifMatch: etag),
+        backend.capabilities.ageStamps!.stamp(
+          's',
+          agedFrom: DateTime.utc(2026),
+          ifMatch: etag,
+        ),
         throwsA(
           isA<IncompatibleStoreError>().having(
             (e) => e.readable,
@@ -231,7 +235,7 @@ void registerFileSystemClockReadTests() {
     test('a verify of the missing key is refused as incompatible', () async {
       final (_, backend) = await stale();
       await expectLater(
-        backend.verify('k'),
+        backend.capabilities.verifier!.verify('k'),
         throwsA(isA<IncompatibleStoreError>()),
       );
     });
@@ -241,7 +245,7 @@ void registerFileSystemClockReadTests() {
       () async {
         final (_, backend) = await stale();
         await expectLater(
-          backend.materialize('k'),
+          backend.capabilities.materializer!.materialize('k'),
           throwsA(isA<IncompatibleStoreError>()),
         );
       },

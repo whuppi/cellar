@@ -51,7 +51,7 @@ final class PlaintextFiles {
   /// How often a shared materialize refills after the object changed under it.
   static const int _fillRounds = 3;
 
-  /// What `EncryptedBackend.materialize` does.
+  /// What `materialize` of the materializer of `EncryptedBackend` does.
   Future<MaterializedObject> materialize(
     String key, {
     bool decrypt = true,
@@ -107,7 +107,7 @@ final class PlaintextFiles {
     return materializeStream(_reads.readStream(key), key: key);
   }
 
-  /// What `EncryptedBackend.materializeStream` does.
+  /// What `materializeStream` of the materializer of `EncryptedBackend` does.
   Future<MaterializedObject> materializeStream(
     Stream<List<int>> stream, {
     required String key,

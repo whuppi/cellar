@@ -3614,7 +3614,7 @@ void runListingAcrossLayoutsBattery() {
         expect(await backend.exists('__probe__'), isFalse);
         final first = await backend.listPage('', limit: 1);
         expect([for (final entry in first.entries) entry.key], ['a']);
-        await backend.clear();
+        await backend.capabilities.clearer!.clear();
         final rest = await backend.listPage('', cursor: first.cursor, limit: 1);
         expect(rest.entries, isEmpty);
         expect(rest.cursor, isNull);

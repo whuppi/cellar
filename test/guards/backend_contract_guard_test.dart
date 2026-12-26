@@ -214,6 +214,71 @@ void main() {
     ];
     expect(open, isEmpty);
   });
+
+  test(
+    'no exported backend class is a capability itself: what a backend can '
+    'do is read from its capabilities value, which can say that it cannot',
+    () {
+      final decls = _declarations();
+      final capabilities = _capabilityInterfaces(decls);
+      expect(capabilities, containsAll(['ObjectMover', 'AgeStamper']));
+      final claims = {
+        for (final backend in _exportedBackends(decls))
+          for (final declaration in decls[backend]!)
+            for (final interface in _interfacesOf(declaration, decls))
+              if (capabilities.contains(interface))
+                '${declaration.path}: $backend implements $interface',
+      };
+      expect(claims, isEmpty, reason: claims.join('\n'));
+    },
+  );
+}
+
+/// The interfaces the fields of `BackendCapabilities` are typed with, and every
+/// interface in lib/src that extends one.
+Set<String> _capabilityInterfaces(Map<String, List<_Declaration>> decls) {
+  final value = decls['BackendCapabilities']!.single.node as ClassDeclaration;
+  final out = {
+    for (final member in _block(value.body))
+      if (member is FieldDeclaration)
+        if (member.fields.type case final NamedType type)
+          if (type.name.lexeme != 'bool') type.name.lexeme,
+  };
+  for (var before = 0; before != out.length;) {
+    before = out.length;
+    for (final MapEntry(key: name, value: found) in decls.entries) {
+      for (final declaration in found) {
+        final node = declaration.node;
+        if (node is! ClassDeclaration || node.interfaceKeyword == null) {
+          continue;
+        }
+        if (_implementsAndMixins(declaration).any(out.contains)) {
+          out.add(name);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/// Every interface and mixin [declaration] has, through its superclasses too.
+Set<String> _interfacesOf(
+  _Declaration declaration,
+  Map<String, List<_Declaration>> decls,
+) {
+  final out = <String>{};
+  final queue = [
+    ..._implementsAndMixins(declaration),
+    ?_superclass(declaration),
+  ];
+  while (queue.isNotEmpty) {
+    final name = queue.removeLast();
+    if (!out.add(name)) continue;
+    for (final next in decls[name] ?? const <_Declaration>[]) {
+      queue.addAll([..._implementsAndMixins(next), ?_superclass(next)]);
+    }
+  }
+  return out;
 }
 
 /// The breaks the tree has today. A line is removed when its method leaves the

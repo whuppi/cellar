@@ -52,7 +52,7 @@ void registerFormat1ReservedNamesTests() {
         final host = backend.capabilities.volumes!;
         expect(await host.keys(''), isEmpty);
         clock = clock.add(const Duration(days: 3));
-        await backend.sweep(deletionNow: clock);
+        await backend.capabilities.leftovers!.sweep(deletionNow: clock);
         await host.create('k');
         await host.delete('k');
         expect(await host.keys(''), isEmpty);

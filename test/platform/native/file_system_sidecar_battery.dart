@@ -722,7 +722,7 @@ void _registerSingleCases() {
       await backend.write(_key, oldBody);
       disk.arm();
       await expectLater(
-        backend.verify(_key),
+        backend.capabilities.verifier!.verify(_key),
         throwsA(isA<CorruptedObjectError>()),
       );
       expect(disk.replaced, 4);
@@ -857,7 +857,7 @@ void _registerSingleCases() {
       );
       expect((await sidecarJson('k'))['futureField'], 'kept');
 
-      await backend.stamp(
+      await backend.capabilities.ageStamps!.stamp(
         'k',
         agedFrom: DateTime.utc(2025, 6, 1),
         ifMatch: (await backend.head('k'))!.etag!,
@@ -916,7 +916,7 @@ void _registerSingleCases() {
         Uint8List.fromList(utf8.encode(jsonEncode(dst))),
       );
 
-      await backend.move('src', 'dst');
+      await backend.capabilities.mover!.move('src', 'dst');
 
       final moved = await sidecarJson('dst');
       expect(moved['futureField'], 'kept');

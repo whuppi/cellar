@@ -285,7 +285,7 @@ void registerFileSystemSameKeyTests() {
         const WriteOptions(contentType: 'type/a'),
       );
       final held = disk.holdNextRename((from, to) => from == '/store/a');
-      final move = backend.move('a', 'b');
+      final move = backend.capabilities.mover!.move('a', 'b');
       await held.reached.boundedStep(_bound, 'the held call reaches its hold');
       var written = false;
       final write = backend

@@ -211,7 +211,8 @@ A capability is something only some backends can do, offered as a field of
    released with are required: a required one added later is a major version,
    since every backend and wrapper an application wrote stops compiling.
 3. No compile error lists the places that must decide, so search `lib/` and
-   `test/` for `BackendCapabilities(` and decide at each one by its rule: a backend that can do it offers itself; a
+   `test/` for `BackendCapabilities(` and decide at each one by its rule: a backend that can do it offers a
+   private object that does it, never itself (**Capabilities** says why); a
    decorator offers its inner backend's value only when it still delivers it
    (an encryption layer that changes the bytes does not), and null
    otherwise. Update the table in **Capabilities** and the capability

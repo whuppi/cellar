@@ -674,7 +674,7 @@ void _etags() {
         ('with-metadata', _by('moved')),
       ]) {
         await backend.write(source, _bytes(10, 1), options);
-        await backend.move(source, 'k');
+        await backend.capabilities.mover!.move(source, 'k');
         final landed = await etagOf('k');
         expect(had, isNot(contains(landed)), reason: 'after moving $source');
         for (final old in had) {
@@ -859,7 +859,7 @@ Future<void> _runModel(int seed) async {
       case 7:
         final to = keys[random.nextInt(keys.length)];
         if (held == null || to == key) break;
-        await backend.move(key, to);
+        await backend.capabilities.mover!.move(key, to);
         final moved = content.remove(key)!;
         state.remove(key);
         state[to] = (body: held.body, sidecar: ++ids);

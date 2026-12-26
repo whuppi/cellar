@@ -513,7 +513,7 @@ void runVolumesBattery() {
         expect(await _workerAsk(worker, _message('open', held.path)), 'open');
         await volumes.delete('f/c');
 
-        await backend.clear().boundedStep(
+        await backend.capabilities.clearer!.clear().boundedStep(
           _bound,
           'clear returns with the folder held',
         );

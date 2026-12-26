@@ -90,7 +90,7 @@ final class CommitClock {
   /// The commits this instance has counted in the clock's file.
   int _own = 0;
 
-  /// What `FileSystemBackend.commitToken` does.
+  /// What `commitToken` of the other-writers object of `FileSystemBackend` does.
   Future<int> commitToken() async {
     _context.checkNotDisposed();
     return _opening.reading('', () async {
@@ -110,7 +110,7 @@ final class CommitClock {
     });
   }
 
-  /// What `FileSystemBackend.settle` does.
+  /// What `settle` of the other-writers object of `FileSystemBackend` does.
   Future<void> settle() async {
     _context.checkNotDisposed();
     await _opening.writing(

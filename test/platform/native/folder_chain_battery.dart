@@ -204,7 +204,7 @@ Future<(int points, int states, List<String> broken)> moveOn(
 ) async {
   final counted = disk.killed();
   final before = counted.mutations;
-  await open(counted, level: level).move('a/s', 'b/x');
+  await open(counted, level: level).capabilities.mover!.move('a/s', 'b/x');
   final points = counted.mutations - before;
 
   var states = 0;
@@ -213,7 +213,7 @@ Future<(int points, int states, List<String> broken)> moveOn(
     final killed = disk.killed();
     killed.failAt(k);
     try {
-      await open(killed, level: level).move('a/s', 'b/x');
+      await open(killed, level: level).capabilities.mover!.move('a/s', 'b/x');
     } catch (_) {}
     for (final state in killed.crashStates()) {
       states++;
@@ -229,7 +229,7 @@ Future<(int points, int states, List<String> broken)> moveOn(
   }
 
   final done = disk.killed();
-  await open(done, level: level).move('a/s', 'b/x');
+  await open(done, level: level).capabilities.mover!.move('a/s', 'b/x');
   if (level == Durability.strict) {
     final (returnedStates, lost) = await keptIn(done, 'b/x', body);
     states += returnedStates;

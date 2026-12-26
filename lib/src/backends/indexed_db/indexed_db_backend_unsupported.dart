@@ -8,14 +8,10 @@
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/backend_capabilities.dart';
-import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
-import 'package:cellar/src/contract/capabilities/object_materializer.dart';
-import 'package:cellar/src/contract/capabilities/store_clearer.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
-import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
@@ -44,13 +40,7 @@ IndexedDbBackend indexedDbBackendWithSeams({
 );
 
 /// Native stub for the web-only IndexedDB backend — constructor throws.
-final class IndexedDbBackend
-    with DisposeGuard
-    implements
-        StorageBackend,
-        ObjectMaterializer,
-        LeftoverSweeper,
-        StoreClearer {
+final class IndexedDbBackend with DisposeGuard implements StorageBackend {
   /// Throws [UnsupportedError]: IndexedDB requires a browser.
   factory IndexedDbBackend({
     required String databaseName,
@@ -79,22 +69,6 @@ final class IndexedDbBackend
   /// The label the dispose error names.
   @override
   String get disposeLabel => 'IndexedDbBackend';
-
-  @override
-  Future<MaterializedUri> materialize(
-    String key, {
-    bool decrypt = true,
-    bool privateCopy = false,
-  }) => _webOnly();
-
-  @override
-  Future<MaterializedUri> materializeStream(
-    Stream<List<int>> stream, {
-    required String key,
-  }) => _webOnly();
-
-  @override
-  Future<void> sweep({DateTime? deletionNow}) => _webOnly();
 
   @override
   Future<void> write(
@@ -157,9 +131,6 @@ final class IndexedDbBackend
     Map<String, String> metadata = const {},
     String? ifMatch,
   }) => _webOnly();
-
-  @override
-  Future<void> clear() => _webOnly();
 
   @override
   Future<void> dispose() => _webOnly();

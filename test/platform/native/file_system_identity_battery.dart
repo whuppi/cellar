@@ -44,7 +44,7 @@ void registerFileSystemIdentityTests() {
         contentType: 'text/plain',
         metadata: {'n': '2'},
       );
-      await store.move('a', 'c');
+      await store.capabilities.mover!.move('a', 'c');
       final etag = (await store.head('c'))!.etag;
       await store.write('c', _text('cccc'), WriteOptions(ifMatch: etag));
       await store.listPage('', limit: 10);
@@ -83,7 +83,7 @@ void registerFileSystemIdentityTests() {
             }
           } else if (op < 8) {
             if (key != other && await store.head(key) != null) {
-              await store.move(key, other);
+              await store.capabilities.mover!.move(key, other);
             }
           } else if (op < 9) {
             if (await store.head(key) != null) await store.delete(key);
@@ -118,7 +118,7 @@ void registerFileSystemIdentityTests() {
       await note('a');
       await store.replaceMetadata('a', metadata: {'n': '1'});
       await note('a');
-      await store.move('a', 'b');
+      await store.capabilities.mover!.move('a', 'b');
       await note('b');
       await store.write('b', _text('aaaa'));
       await note('b');
@@ -193,13 +193,21 @@ void registerFileSystemIdentityTests() {
           final before = (await store.head(key))!;
           expect(before.etag!.split('-'), hasLength(3), reason: key);
           final agedFrom = DateTime.utc(2024, 5, 6);
-          await store.stamp(key, agedFrom: agedFrom, ifMatch: before.etag!);
+          await store.capabilities.ageStamps!.stamp(
+            key,
+            agedFrom: agedFrom,
+            ifMatch: before.etag!,
+          );
           final after = (await store.head(key))!;
           expect(after.etag, before.etag, reason: key);
           expect(after.agedFrom, agedFrom, reason: key);
           expect(after.lastModified, before.lastModified, reason: key);
           expect(after.metadata, before.metadata, reason: key);
-          await store.stamp(key, agedFrom: when, ifMatch: before.etag!);
+          await store.capabilities.ageStamps!.stamp(
+            key,
+            agedFrom: when,
+            ifMatch: before.etag!,
+          );
           expect((await store.head(key))!.etag, before.etag, reason: key);
         }
       },
@@ -220,7 +228,7 @@ void registerFileSystemIdentityTests() {
           _text('bbbb'),
           WriteOptions(metadata: {'n': '1'}),
         );
-        await store.move('b', 'c');
+        await store.capabilities.mover!.move('b', 'c');
         await store.replaceMetadata('c', metadata: {'n': '2'});
         expect(d.calls['setModified'] ?? 0, 0);
         expect((await store.head('c'))!.lastModified, when);

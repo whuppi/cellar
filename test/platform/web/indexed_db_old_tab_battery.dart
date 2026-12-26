@@ -374,7 +374,7 @@ void _registerMidCallTests() {
       'clear',
       small,
       (b) async {
-        await b.clear();
+        await b.capabilities.clearer!.clear();
         return null;
       },
     ),

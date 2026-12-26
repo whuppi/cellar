@@ -225,7 +225,9 @@ void registerFileSystemHearingCallbackTests() {
         work: (disk, onNotice) async {
           final backend = _backend(disk, onNotice);
           await backend.write('k', _bytes('body'));
-          final handle = await backend.materialize('k');
+          final handle = await backend.capabilities.materializer!.materialize(
+            'k',
+          );
           expect(handle.isSnapshot, isFalse);
           await handle.dispose();
           await backend.dispose();

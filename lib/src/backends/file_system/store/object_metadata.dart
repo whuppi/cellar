@@ -86,7 +86,7 @@ final class ObjectMetadata {
     );
   }
 
-  /// What `FileSystemBackend.stamp` does.
+  /// What `stamp` of the stamper of `FileSystemBackend` does.
   Future<void> stamp(
     String key, {
     required DateTime agedFrom,
@@ -99,7 +99,7 @@ final class ObjectMetadata {
     change: (entry) => (metadata: entry.metadata, agedFrom: agedFrom.toUtc()),
   );
 
-  /// What `FileSystemBackend.stampCellarNames` does.
+  /// What `stampCellarNames` of the stamper of `FileSystemBackend` does.
   Future<void> stampCellarNames(
     String key,
     Map<String, String> Function(Map<String, String> metadata) rewrite, {

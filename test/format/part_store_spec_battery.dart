@@ -68,11 +68,11 @@ void registerPartStoreSpecTests() {
       await backend.writeStream('s', Stream.value(_seq(100, 5)));
       await backend.write('dir/k', _seq(10, 9));
       await backend.copy('a', 'c');
-      await backend.move('c', 'moved');
+      await backend.capabilities.mover!.move('c', 'moved');
       await backend.write('onto', _seq(20, 3));
-      await backend.move('moved', 'onto');
+      await backend.capabilities.mover!.move('moved', 'onto');
       await backend.replaceMetadata('a', metadata: {'m': '2'});
-      await backend.stamp(
+      await backend.capabilities.ageStamps!.stamp(
         'a',
         agedFrom: DateTime.utc(2024),
         ifMatch: (await backend.head('a'))!.etag!,

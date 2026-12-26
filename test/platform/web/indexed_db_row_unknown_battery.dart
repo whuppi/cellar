@@ -81,7 +81,9 @@ void registerIndexedDbRowUnknownTests() {
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       await indexedDbBackendOpening(backend);
-      await backend.sweep(deletionNow: DateTime.utc(2100));
+      await backend.capabilities.leftovers!.sweep(
+        deletionNow: DateTime.utc(2100),
+      );
 
       expect(await backend.read('k'), orderedEquals([1, 2, 3]));
       expect(await rawGet(name, 'reserved', 'later/x'.toJS), isNotNull);

@@ -2125,7 +2125,7 @@ void runEncryptedBattery() {
 
       expect(enc.capabilities.materializer, isNull);
       await expectLater(
-        enc.materialize('a'),
+        enc.capabilities.materializer!.materialize('a'),
         throwsA(
           isA<CapabilityMissingError>()
               .having((e) => e.capability, 'capability', 'materializer')
@@ -2175,7 +2175,7 @@ void runEncryptedBattery() {
         await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
         faulty.failWriteAt(1);
         await expectLater(
-          over.materialize('dir/a'),
+          over.capabilities.materializer!.materialize('dir/a'),
           throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/a')),
         );
       });

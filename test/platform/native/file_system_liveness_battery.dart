@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
+import '../../harness/handle_path.dart';
 import '../../harness/step_log.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -58,7 +59,7 @@ void registerFileSystemLivenessTests() {
       final d = VolatileFileSystem(now: () => clock);
       final holder = fileSystemBackendWithSeams('/s', os: d);
       await holder.write('k', _text('held'));
-      final handle = await holder.materialize('k');
+      final handle = await holder.capabilities.materializer!.materialize('k');
 
       clock = DateTime.utc(2027, 12, 16);
       await fileSystemBackendWithSeams(
@@ -112,7 +113,7 @@ void registerFileSystemLivenessTests() {
       await sweeper.exists('nothing');
       final holder = fileSystemBackendWithSeams('/s', os: d);
       await holder.write('k', _text('held'));
-      final handle = await holder.materialize('k');
+      final handle = await holder.capabilities.materializer!.materialize('k');
       final folder = handle.path.substring(0, handle.path.lastIndexOf('/0/'));
 
       clock = DateTime.utc(2027, 12, 16);

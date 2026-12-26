@@ -421,7 +421,7 @@ void main() {
           'class IndexedDbBackend',
           'IndexedDbBackend.IndexedDbBackend',
           'IndexedDbBackend.dispose',
-          'IndexedDbBackend.materialize',
+          'IndexedDbBackend.replaceMetadata',
           'IndexedDbBackend.prop:disposeLabel',
           'IndexedDbBackend.prop:capabilities',
         ]),

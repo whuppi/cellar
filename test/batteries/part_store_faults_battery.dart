@@ -251,7 +251,9 @@ void registerPartStoreFaultsBattery() {
         final backend = _engine(store);
         await backend.write('k', before);
         store.failDelete('k', fault);
-        final thrown = await _thrownBy(() => backend.move('k', 'dest'));
+        final thrown = await _thrownBy(
+          () => backend.capabilities.mover!.move('k', 'dest'),
+        );
         expect(await backend.read('dest'), before);
         expect(await backend.exists('k'), isFalse);
         expect(thrown, isNull);
@@ -266,7 +268,9 @@ void registerPartStoreFaultsBattery() {
         await backend.write('from', after);
         await backend.write('k', before);
         store.failWrite('k', fault);
-        final thrown = await _thrownBy(() => backend.move('from', 'k'));
+        final thrown = await _thrownBy(
+          () => backend.capabilities.mover!.move('from', 'k'),
+        );
         expect(thrown, isNull);
         expect(await backend.read('k'), after);
         expect(await backend.exists('from'), isFalse);

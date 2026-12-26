@@ -28,7 +28,9 @@ void registerIndexedDbRowKeptTests() {
       await rawDelete(name, 'objects', 'k'.toJS);
 
       await rawPut(name, 'reserved', 'kept/$generation'.toJS, 'x'.toJS);
-      await backend.sweep(deletionNow: DateTime.utc(2100));
+      await backend.capabilities.leftovers!.sweep(
+        deletionNow: DateTime.utc(2100),
+      );
       expect(
         await rawPartSizes(name, 'k', generation),
         isNotEmpty,
@@ -36,12 +38,14 @@ void registerIndexedDbRowKeptTests() {
       );
 
       await rawDelete(name, 'reserved', 'kept/$generation'.toJS);
-      await backend.sweep(deletionNow: DateTime.utc(2100));
+      await backend.capabilities.leftovers!.sweep(
+        deletionNow: DateTime.utc(2100),
+      );
       expect(await rawPartSizes(name, 'k', generation), isEmpty);
 
       await rawPut(name, 'reserved', 'kept/$generation'.toJS, 'x'.toJS);
       await rawPutPart(name, 'k', generation, 0, Uint8List(4));
-      await backend.clear();
+      await backend.capabilities.clearer!.clear();
       expect(await rawGet(name, 'reserved', 'kept/$generation'.toJS), isNull);
       expect(await rawPartSizes(name, 'k', generation), isEmpty);
     });

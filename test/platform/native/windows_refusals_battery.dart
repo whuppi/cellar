@@ -362,7 +362,7 @@ void registerWindowsRefusalTests() {
       addTearDown(backend.dispose);
       final old = _bytesOf(10);
       await backend.write('k', old);
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materialize('k');
       var handleDisposed = false;
       addTearDown(() async {
         if (!handleDisposed) await handle.dispose();
@@ -405,7 +405,7 @@ void registerWindowsRefusalTests() {
       addTearDown(backend.dispose);
       final old = _bytesOf(10);
       await backend.write('k', old);
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materialize('k');
       addTearDown(handle.dispose);
       final linkPath = fileOf(handle).path;
       final held = holdWithoutDelete(linkPath);

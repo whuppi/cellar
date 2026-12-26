@@ -215,7 +215,10 @@ void registerShortened100Tests() {
       );
       for (final private in [false, true]) {
         await expectLater(
-          layer.materialize(key, privateCopy: private),
+          layer.capabilities.materializer!.materialize(
+            key,
+            privateCopy: private,
+          ),
           throwsA(isA<CorruptedObjectError>()),
         );
       }

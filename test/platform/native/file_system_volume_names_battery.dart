@@ -119,7 +119,10 @@ void registerFileSystemVolumeNamesTests() {
         FileSystemException('in use', wrapper, const OSError('in use', 32)),
       );
 
-      await expectLater(backend.clear(), throwsA(isA<VolumeInUseError>()));
+      await expectLater(
+        backend.capabilities.clearer!.clear(),
+        throwsA(isA<VolumeInUseError>()),
+      );
 
       expect(await host.keys(''), ['aa']);
     });

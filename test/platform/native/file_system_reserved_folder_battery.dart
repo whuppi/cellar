@@ -98,7 +98,7 @@ void registerFileSystemReservedFolderTests() {
       await backend.deletePrefix('');
       await backend.deletePrefix('a/');
       await expectLater(
-        backend.move('a', 'b'),
+        backend.capabilities.mover!.move('a', 'b'),
         throwsA(isA<ObjectNotFoundError>().having((e) => e.key, 'key', 'a')),
       );
       await expectLater(

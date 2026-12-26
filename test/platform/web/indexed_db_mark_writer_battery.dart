@@ -116,7 +116,7 @@ _mutations = {
       ifMatch: head.etag!,
     );
   },
-  'clear': (b, n) => b.clear(),
+  'clear': (b, n) => b.capabilities.clearer!.clear(),
   'volume create': (b, n) async {
     await b.capabilities.volumes!.create('v1');
   },
@@ -254,8 +254,10 @@ void registerIndexedDbMarkWriterTests() {
       final before = await _dumpOf(name);
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
-      await backend.sweep();
-      await backend.sweep(deletionNow: DateTime.utc(2100));
+      await backend.capabilities.leftovers!.sweep();
+      await backend.capabilities.leftovers!.sweep(
+        deletionNow: DateTime.utc(2100),
+      );
       expect(await _dumpOf(name), orderedEquals(before));
     });
 

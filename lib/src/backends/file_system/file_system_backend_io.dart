@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/file_system_capabilities.dart';
 import 'package:cellar/src/backends/file_system/file_system_key_locks.dart';
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
@@ -30,23 +31,14 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/file_system/store/volume_folders.dart';
 import 'package:cellar/src/backends/file_system/store/file_durable_point.dart';
 import 'package:cellar/src/contract/backend_capabilities.dart';
-import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/durable_point.dart';
-import 'package:cellar/src/contract/capabilities/age_stamper.dart';
-import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
-import 'package:cellar/src/contract/capabilities/object_materializer.dart';
-import 'package:cellar/src/contract/capabilities/object_mover.dart';
-import 'package:cellar/src/contract/capabilities/object_verifier.dart';
-import 'package:cellar/src/contract/capabilities/other_writers.dart';
 import 'package:cellar/src/contract/capabilities/storage_persistence.dart';
-import 'package:cellar/src/contract/capabilities/store_clearer.dart';
 import 'package:cellar/src/contract/capabilities/volume_host.dart';
 import 'package:cellar/src/contract/dispose_guard.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/key_locks.dart';
 import 'package:cellar/src/contract/list_page.dart';
-import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
@@ -102,8 +94,8 @@ import 'package:meta/meta.dart';
 ///
 /// ## Handles
 ///
-/// [materialize] makes a hard link of the object's file, or a copy with
-/// `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one
+/// `capabilities.materializer` makes a hard link of the object's file, or a
+/// copy with `privateCopy: true`, at `.cellar/handles/<instance>/<n>/<name>`: one
 /// instance folder per backend object, one folder per handle, and the key's last
 /// segment as the name. A segment that the store's name rule changes for more
 /// than its letter case (a device name, a dot at its end, more than 245
@@ -112,11 +104,11 @@ import 'package:meta/meta.dart';
 /// A delete or a write of the key does not wait for a program that reads the
 /// handle, and the handle keeps the bytes it had; `dispose` removes the link.
 ///
-/// Each instance keeps its handles in a folder named by its owner. The [sweep]
-/// of another instance removes that folder, with its links, once the owner's
-/// lock is free. While a handle is counted, the owner's file stays after
-/// [dispose], and the last handle released gives it up. [dispose] does not
-/// remove the links.
+/// Each instance keeps its handles in a folder named by its owner. The sweep
+/// (`capabilities.leftovers`) of another instance removes that folder, with its
+/// links, once the owner's lock is free. While a handle is counted, the owner's
+/// file stays after [dispose], and the last handle released gives it up.
+/// [dispose] does not remove the links.
 ///
 /// On Linux and Android, where links are refused (Android refuses them to
 /// apps), the handle is the path of a descriptor the backend keeps open,
@@ -154,18 +146,7 @@ import 'package:meta/meta.dart';
 /// a write. A failed removal leaves the bucket excluded until then, and a
 /// failed exclusion leaves it backed up. On Linux, Android and Windows there is
 /// no backup exclusion to apply, and `true` tells `onNotice` once.
-final class FileSystemBackend
-    with DisposeGuard
-    implements
-        StorageBackend,
-        ObjectMaterializer,
-        MetadataRewritingMover,
-        OtherWriters,
-        ObjectVerifier,
-        LeftoverSweeper,
-        AgeStamper,
-        CellarNamesStamper,
-        StoreClearer {
+final class FileSystemBackend with DisposeGuard implements StorageBackend {
   /// Create a backend rooted at `baseDir`.
   ///
   /// `excludeFromBackup` (default `false`) keeps the directory out of OS backup
@@ -428,7 +409,7 @@ final class FileSystemBackend
   /// and renamed over the destination only when it is whole, so a failed
   /// or interrupted write never leaves a readable partial object.
   /// Filtered from listings like tombstones; a crash leftover is removed
-  /// by [sweep].
+  /// by the sweep, `capabilities.leftovers`.
   static const String writeTempSuffix = keys.writeTempSuffix;
 
   @override
@@ -437,17 +418,21 @@ final class FileSystemBackend
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: _volumeHost,
-    mover: this,
+    mover: FileSystemMover(transfers: _transfers),
     storedBytes: _context.reports,
     conditions: true,
     encryption: false,
-    otherWriters: this,
-    verifier: this,
-    materializer: this,
+    otherWriters: FileSystemOtherWriters(clock: _clock),
+    verifier: FileSystemVerifier(reads: _reads),
+    materializer: FileSystemMaterializer(handles: _handles),
     persistence: _persistence,
-    leftovers: this,
-    ageStamps: this,
-    clearer: this,
+    leftovers: FileSystemSweeper(
+      context: _context,
+      leftovers: _leftovers,
+      opening: _opening,
+    ),
+    ageStamps: FileSystemStamper(metadata: _metadata),
+    clearer: FileSystemClearer(clearing: _clearing),
     keyLocks: _keyLocks,
     // Always free: no other build can hold the files of a native store closed.
     storeAccess: null,
@@ -464,50 +449,6 @@ final class FileSystemBackend
   );
 
   late final PersistencePermission _persistence = _FileSystemPersistence(this);
-
-  /// The commits of every other instance on this bucket's folder, as a
-  /// number that is different when one has committed (see
-  /// [OtherWriters.commitToken]). Reads the clock's file under its lock, in the order
-  /// of this instance's own commits of the clock. A folder that does not exist
-  /// answers 0 and is not created.
-  @override
-  Future<int> commitToken() => _clock.commitToken();
-
-  /// Passes through every stripe's lock, so that each commit that was counted
-  /// before the last [commitToken] has ended: a commit holds its stripe from before it
-  /// counts until its change is visible. A folder that does not exist has no
-  /// commit to wait for and is not created.
-  @override
-  Future<void> settle() => _clock.settle();
-
-  /// Sweep up tombstone files (Windows delete-while-open leftovers), and what a
-  /// crash left behind: write temps, and metadata files whose object is gone. A
-  /// metadata file whose object is there is never removed, and neither is a
-  /// file that is not recognisably cellar's own: a name that only resembles a
-  /// temp's, or a metadata file whose content is not a sidecar as cellar writes
-  /// one. A metadata file goes only under the lock of its key. A write temp
-  /// goes only when a lock proves that its writer is gone, or, with a
-  /// [deletionNow], when its owner's file is missing and it has not changed for
-  /// 24 hours before that time. On a store with no locks neither goes during a
-  /// run.
-  ///
-  /// It also empties the folders where a delete of a volume and a copy of one
-  /// work, which hold only what a crash left, and the handle folders: the trash
-  /// at once, and a staging folder or a handle folder by the rule of the write
-  /// temps. A folder named as a volume that holds no marker goes at the opening,
-  /// under the volume lock, and never here, except on a store with no locks,
-  /// where it goes here once nothing in it changed for 24 hours before
-  /// [deletionNow].
-  ///
-  /// A failure is a [WriteError] with an empty key: no object is the cause.
-  @override
-  Future<void> sweep({DateTime? deletionNow}) async {
-    checkNotDisposed();
-    await _opening.writing(
-      '',
-      () => _leftovers.sweep(atOpen: false, deletionNow: deletionNow),
-    );
-  }
 
   // ── Write ──
 
@@ -534,9 +475,6 @@ final class FileSystemBackend
   Future<Uint8List> read(String key) => _reads.read(key);
 
   @override
-  Future<VerifyOutcome> verify(String key) => _reads.verify(key);
-
-  @override
   Future<Uint8List> readRange(
     String key, {
     required int start,
@@ -559,19 +497,6 @@ final class FileSystemBackend
 
   @override
   Future<void> deletePrefix(String prefix) => _deletes.deletePrefix(prefix);
-
-  /// Removes every object and the reserved space, strangers and the files of
-  /// live handles included, except the lock files and the owners folder that
-  /// live instances hold; the commit counter is kept and counts this clear, and
-  /// the format mark stays as it is. A file in the bucket's folder whose name
-  /// is no key's stays too. A volume that cannot be removed stays and is named
-  /// in one [VolumeInUseError] after everything else is gone. A store whose
-  /// format mark is newer than this build is refused with
-  /// [IncompatibleStoreError] before anything changes: this build does not know
-  /// what a newer major keeps in the reserved folder, so it would leave those
-  /// files beside its own mark.
-  @override
-  Future<void> clear() => _clearing.clear();
 
   // ── List ──
 
@@ -616,38 +541,6 @@ final class FileSystemBackend
   Future<void> copy(String sourceKey, String destKey) =>
       _transfers.copy(sourceKey, destKey);
 
-  // ── Move ──
-
-  /// Renames the object at [sourceKey] to [destKey], which is another key.
-  /// The object keeps its own modification time, unless that would tie the
-  /// object it replaces at [destKey] by size and time: then the time moves one
-  /// step later, and a filesystem that keeps no distinct time fails the move.
-  /// The body is not read, written or flushed: it goes through the commit
-  /// step of a write, which commits the destination's sidecar first, renames
-  /// the body over the destination, flushes both folders and then deletes the
-  /// source's sidecar. A crash leaves the source whole, the destination
-  /// whole, or both names for the one body; [head] then answers the object's
-  /// own content type and metadata under each. The queue and the lock files of
-  /// both keys are held from the stat of the source to the end of the commit,
-  /// so a write of either key, by this instance or another, lands before the
-  /// move or after it.
-  @override
-  Future<void> move(String sourceKey, String destKey) =>
-      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
-
-  /// [move], where the destination's sidecar holds what [rewrite] answers for
-  /// the source's metadata. It is asked once, under the locks of both keys and
-  /// before anything on the disk changes. A crash leaves the source with its
-  /// own metadata, the destination with the rewritten one, or both names for
-  /// the one body, each with its own.
-  @override
-  @internal
-  Future<void> moveRewritingMetadata(
-    String sourceKey,
-    String destKey,
-    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
-  ) => _transfers.moveRewritingMetadata(sourceKey, destKey, rewrite);
-
   // ── Metadata update ──
 
   @override
@@ -662,72 +555,6 @@ final class FileSystemBackend
     metadata: metadata,
     ifMatch: ifMatch,
   );
-
-  // ── Age stamp ──
-
-  /// Writes [agedFrom] into the sidecar of the object at [key] without
-  /// changing its rev or etag, its body or `lastModified`, and reports
-  /// nothing. Conditional on [ifMatch]: a missing object or another etag is a
-  /// [PreconditionFailedError] and changes nothing.
-  ///
-  /// For an object with no rev, or one whose body was changed from outside, the
-  /// sidecar keeps its own modification time (the epoch when the object had no
-  /// sidecar), so the object keeps the weak etag it had before the stamp.
-  @override
-  Future<void> stamp(
-    String key, {
-    required DateTime agedFrom,
-    required String ifMatch,
-  }) => _metadata.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
-
-  /// Writes the names that begin `cellar.` into the sidecar as [stamp] writes
-  /// the age: the etag, `lastModified`, the body and the age stamp stay, and
-  /// nothing is reported. With [durable] a power cut after the call returned
-  /// does not bring the old names back, whatever the bucket's durability. On a
-  /// volume that has no full flush a stamp promises what a write of the same
-  /// bucket does: a `relaxed` one keeps its own level and is told nothing, and a
-  /// `strict` one fails with [WriteError].
-  ///
-  /// A damaged sidecar throws [CorruptedObjectError], whatever [ifMatch] is:
-  /// nothing is written, and [rewrite] is not asked.
-  @override
-  @internal
-  Future<void> stampCellarNames(
-    String key,
-    Map<String, String> Function(Map<String, String> metadata) rewrite, {
-    String? ifMatch,
-    bool durable = true,
-  }) => _metadata.stampCellarNames(
-    key,
-    rewrite,
-    ifMatch: ifMatch,
-    durable: durable,
-  );
-
-  // ── Materialize ──
-
-  /// Materialize on the local filesystem.
-  ///
-  /// This backend stores raw bytes and knows nothing about encryption —
-  /// the [decrypt] flag is accepted for interface compliance but has no
-  /// effect here. When an `EncryptedBackend` wraps this backend it
-  /// intercepts [materialize] and applies the decrypt semantics BEFORE
-  /// delegating. Callers holding a bare [FileSystemBackend] always get the
-  /// raw on-disk bytes back.
-  @override
-  Future<MaterializedFile> materialize(
-    String key, {
-    bool decrypt = true,
-    bool privateCopy = false,
-  }) => _handles.materialize(key, decrypt: decrypt, privateCopy: privateCopy);
-
-  /// Makes a handle of [stream] in a new folder of the handles folder, named as
-  /// [materialize] names one. A stream that fails leaves no file.
-  @override
-  Future<MaterializedFile> materializeStream(
-    Stream<List<int>> stream, {
-    required String key,
-  }) => _handles.materializeStream(stream, key: key);
 
   late final VolumeHost _volumeHost = FileSystemVolumes(_volumes);
 

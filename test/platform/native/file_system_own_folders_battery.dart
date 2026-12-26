@@ -89,7 +89,7 @@ void registerFileSystemOwnFoldersTests() {
               );
               await backend.write('a/b', _bytes('object'));
               clock = clock.add(_day * 3);
-              await backend.sweep(deletionNow: clock);
+              await backend.capabilities.leftovers!.sweep(deletionNow: clock);
               final host = backend.capabilities.volumes!;
               await host.create('v');
               await host.copyTo('v', host, 'w');
@@ -119,7 +119,9 @@ void registerFileSystemOwnFoldersTests() {
       for (var i = 0; i < 2; i++) {
         final backend = FileSystemBackend(root.path);
         await backend.exists('x');
-        await backend.sweep(deletionNow: DateTime.now().add(_day * 3));
+        await backend.capabilities.leftovers!.sweep(
+          deletionNow: DateTime.now().add(_day * 3),
+        );
         await backend.dispose();
       }
     }
@@ -267,7 +269,9 @@ void _registerOddThings() {
           final backend = FileSystemBackend(bucket);
           await call(
             'sweep',
-            () => backend.sweep(deletionNow: DateTime.now().add(_day * 3)),
+            () => backend.capabilities.leftovers!.sweep(
+              deletionNow: DateTime.now().add(_day * 3),
+            ),
           );
           await call('the backend\'s dispose', backend.dispose);
         }, timeout: t(20));
