@@ -385,7 +385,7 @@ await cellar.move(
 // every object under a prefix
 await cellar.movePrefix('episodes/new/', 'episodes/seen/');
 // never replaces an object
-await cellar.copy('watchlist', 'watchlist_backup', ifAbsent: true);
+await cellar.copy('watchlist', 'watchlist_2026', ifAbsent: true);
 ```
 
 - A move inside one bucket on the filesystem is a rename. No bytes are copied, unless you pass `ifAbsent: true`.
@@ -484,7 +484,8 @@ cellar changes one object at a time. To change a set, write the new objects unde
 
 ```dart
 final pointer = await cellar.head('shelf/current');
-final next = 'shelf/v${DateTime.now().microsecondsSinceEpoch}';
+// a new random id for each set, so two writers never share one
+final next = 'shelf/${newRandomId()}';
 // the episode, its subtitles and its thumbnail, under new keys
 await cellar.write('$next/episode', episodeBytes);
 await cellar.write('$next/subtitles', subtitleBytes);

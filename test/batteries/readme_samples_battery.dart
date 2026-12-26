@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
@@ -80,6 +81,14 @@ Future<List<String>> _printed(Future<void> Function() act) async {
   );
   return lines;
 }
+
+final Random _random = Random.secure();
+
+/// 128 random bits as text.
+String _randomId() => [
+  for (var i = 0; i < 16; i++)
+    _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+].join();
 
 /// Takes what a sample plays.
 final class _Player implements Sink<List<int>> {
@@ -298,6 +307,7 @@ void _runConditions() {
         _text('$name episode'),
         _text('$name subtitles'),
         _text('$name thumbnail'),
+        _randomId,
       );
       Future<List<String>> shelf() async {
         final set = utf8.decode(await cellar.read('shelf/current'));
@@ -328,6 +338,31 @@ void _runConditions() {
       late.act = other;
       await expectLater(change('three'), _refused);
       expect((await shelf()).first, 'other episode');
+    });
+
+    test('two writers that start together leave the whole set of the one that '
+        'won', () async {
+      for (var round = 0; round < 50; round++) {
+        final cellar = await _over(InMemoryBackend());
+        Future<String?> change(String name) async {
+          final part = _text(name);
+          try {
+            await readme.changeSet(cellar, part, part, part, _randomId);
+            return name;
+          } on PreconditionFailedError {
+            return null;
+          }
+        }
+
+        final done = await Future.wait([change('one'), change('two')]);
+        final set = utf8.decode(await cellar.read('shelf/current'));
+        final shown = [
+          for (final part in ['episode', 'subtitles', 'thumbnail'])
+            utf8.decode(await cellar.read('$set/$part')),
+        ];
+        final winner = done.nonNulls.single;
+        expect(shown, [winner, winner, winner], reason: 'round $round');
+      }
     });
   });
 }
@@ -407,26 +442,34 @@ void _runCalls() {
       expect(await cellar.listKeys('', bucket: 'image_cache'), isEmpty);
     });
 
-    test('copy and move: every line works, and the last one finds the copy '
-        'that the first line made', () async {
+    test('copy and move, and the last line never replaces an object', () async {
       final cellar = await _library();
       const episode = 'episodes/re-zero/s03e07';
-      await cellar.write('watchlist', _text('list'));
-      await cellar.write('posters/untitled', _text('poster'));
-      await cellar.write(episode, _text('episode'), bucket: 'downloading');
-      await cellar.write('episodes/new/a', _text('a'));
+      Future<void> fill(String list) async {
+        await cellar.write('watchlist', _text(list));
+        await cellar.write('posters/untitled', _text('poster'));
+        await cellar.write(episode, _text('episode'), bucket: 'downloading');
+        await cellar.write('episodes/new/a', _text('a'));
+      }
 
-      await expectLater(readme.copyAndMove(cellar), _refused);
+      await fill('list');
+      await readme.copyAndMove(cellar);
       expect(await cellar.listKeys(''), [
         'episodes/re-zero/s03e07',
         'episodes/seen/a',
         'posters/re-zero',
         'watchlist',
+        'watchlist_2026',
         'watchlist_backup',
       ]);
       expect(await cellar.listKeys('', bucket: 'downloading'), isEmpty);
       expect(await cellar.read('watchlist_backup'), _text('list'));
       expect(await cellar.read(episode), _text('episode'));
+
+      await fill('longer list');
+      await expectLater(readme.copyAndMove(cellar), _refused);
+      expect(await cellar.read('watchlist_backup'), _text('longer list'));
+      expect(await cellar.read('watchlist_2026'), _text('list'));
     });
 
     test('changes: the shelf is shown again for its episode alone', () async {

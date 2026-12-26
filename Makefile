@@ -129,9 +129,10 @@ APP_FORMAT_DIRS := example_flutter/lib example_flutter/integration_test
 analyze:
 	@echo "=== Dart: pub get ==="
 	@$(DART) pub get
-	@rm -rf test/byob_example/.dart_tool test/readme_drift/.dart_tool test/downgrade_100/.dart_tool test/example/.dart_tool
+	@rm -rf test/byob_example/.dart_tool test/readme_drift/.dart_tool test/doc_samples/.dart_tool test/downgrade_100/.dart_tool test/example/.dart_tool
 	@cd test/byob_example && $(DART) pub get >/dev/null
 	@cd test/readme_drift && $(DART) pub get >/dev/null
+	@cd test/doc_samples && $(DART) pub get >/dev/null
 	@cd test/downgrade_100 && $(DART) pub get >/dev/null
 	@echo "=== Dart: format ==="
 	@if [ -n "$$CI" ]; then \
@@ -245,7 +246,7 @@ test-guards: words-guard
 	  | grep -v "^test/runners/web_runner_test.dart" \
 	  | grep -v "^test/runners/web_no_writable_runner_test.dart" \
 	  | grep -v "^test/runners/web_no_blob_put_runner_test.dart" \
-	  | grep -v "^test/platform/web/" | grep -v "^test/readme_drift/" | grep -v "^test/downgrade_100/" || true); \
+	  | grep -v "^test/platform/web/" | grep -v "^test/readme_drift/" | grep -v "^test/doc_samples/" | grep -v "^test/downgrade_100/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
 	  echo "runner — everything else must compile without a browser:"; \
