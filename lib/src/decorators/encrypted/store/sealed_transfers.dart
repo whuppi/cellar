@@ -193,11 +193,37 @@ final class SealedTransfers {
   /// Writes the encrypted object [info] at [destKey]: a sealed one with its
   /// stored bytes and a grant for that place, an old one sealed anew. The names
   /// of a later build go along when it [moves], and a copy starts with none.
+  ///
+  /// Onto its own key it commits over the version it read and no other, so a
+  /// write that lands before the commit is never put back. A store with no
+  /// conditions cannot promise that against another instance.
   Future<void> _carry(
     ObjectInfo info,
     String destKey, {
     required DateTime? agedFrom,
     required bool moves,
+  }) async {
+    final ontoItself = destKey == info.key && _inner.capabilities.conditions;
+    try {
+      await _write(
+        info,
+        destKey,
+        agedFrom: agedFrom,
+        moves: moves,
+        ifMatch: ontoItself ? info.etag : null,
+      );
+    } on PreconditionFailedError {
+      // Another writer's version is there now: the copy starts over from it.
+      throw const _SourceMoved();
+    }
+  }
+
+  Future<void> _write(
+    ObjectInfo info,
+    String destKey, {
+    required DateTime? agedFrom,
+    required bool moves,
+    required String? ifMatch,
   }) async {
     if (!_seen.isSealed(info)) {
       return _sealed.write(
@@ -209,6 +235,7 @@ final class SealedTransfers {
             ..._seen.withoutOwnNames(info.metadata),
             if (moves) ..._laterNames(info.metadata),
           },
+          ifMatch: ifMatch,
           agedFrom: agedFrom,
         ),
       );
@@ -226,6 +253,7 @@ final class SealedTransfers {
             ...carriedSealHints(info.metadata),
             metaSeal: await _sealed.entryFor(seal, destKey),
           },
+          ifMatch: ifMatch,
           agedFrom: agedFrom,
         ),
       );

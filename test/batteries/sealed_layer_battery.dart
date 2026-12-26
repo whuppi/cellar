@@ -1064,6 +1064,48 @@ void runSealedLayerBattery(
       }
     });
 
+    test('a copy of an old object onto its own key seals it, and never puts an '
+        'earlier version back', () async {
+      final plain = _bytes(300);
+      await plantOld('a', plain);
+      await plantOld('raced', plain);
+      final box = layer(EncryptionMode.required, legacy: _legacy);
+      final without = layer(EncryptionMode.required);
+      final before = (await box.head('a'))!;
+      expect((before.encrypted, before.seal), (true, null));
+      await box.copy('a', 'a');
+      final after = (await without.head('a'))!;
+      expect(after.seal, isNotNull);
+      expect(after.metadata, before.metadata);
+      expect((after.contentType, after.size), (before.contentType, 300));
+      expect(await without.read('a'), plain);
+      // A sealed one keeps its content and takes a new grant.
+      await box.copy('a', 'a');
+      expect((await without.head('a'))!.seal!.sealId, after.seal!.sealId);
+      expect(await without.read('a'), plain);
+
+      // Another writer, right before the copy commits.
+      if (!store.capabilities.conditions) return;
+      final racing = _BeforeCommit(store);
+      final slow = layer(
+        EncryptionMode.required,
+        legacy: _legacy,
+        over: racing,
+      );
+      for (final (key, seed) in [('raced', 9), ('a', 11)]) {
+        await slow.exists(key);
+        racing.before = () => without.write(key, _bytes(50, seed));
+        await slow.copy(key, key);
+        expect(racing.before, isNull);
+        expect(await without.read(key), _bytes(50, seed), reason: key);
+      }
+      racing
+        ..always = true
+        ..before = () => without.write('a', _bytes(60, 12));
+      await expectLater(slow.copy('a', 'a'), throwsA(isA<WriteError>()));
+      expect(await without.read('a'), _bytes(60, 12));
+    });
+
     test('a name of the layer is refused in a caller metadata', () async {
       final box = layer(EncryptionMode.required);
       for (final name in [metaSeal, 'cellar.enc.hint.x', 'cellar.enc.y']) {
@@ -1419,6 +1461,46 @@ final class _BeforeMove extends ForwardingBackend
   ) async {
     await before?.call();
     return _real.moveRewritingMetadata(sourceKey, destKey, rewrite);
+  }
+}
+
+/// A store on which [before] runs after the last byte of a streamed write and
+/// before its commit: once, or each time when [always] is set.
+final class _BeforeCommit extends ForwardingBackend {
+  _BeforeCommit(super.inner);
+
+  Future<void> Function()? before;
+  bool always = false;
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    mover: null,
+    storedBytes: null,
+    conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+    leftovers: null,
+    ageStamps: null,
+  );
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    final body = [await for (final part in byteStream) ...part];
+    final act = before;
+    if (!always) before = null;
+    await act?.call();
+    return inner.write(key, Uint8List.fromList(body), options);
   }
 }
 
