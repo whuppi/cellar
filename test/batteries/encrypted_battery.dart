@@ -331,12 +331,19 @@ final class _ReplacesOnFirstRange extends ForwardingBackend {
 }
 
 /// A store whose streamed reads fail.
-final class _FailsReadStream extends ForwardingBackend {
-  _FailsReadStream(super.inner);
+final class _FailsBodyReads extends ForwardingBackend {
+  _FailsBodyReads(super.inner);
 
   @override
   Stream<List<int>> readStream(String key) =>
       Stream.error(ReadError(key, cause: 'injected'));
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async => throw ReadError(key, cause: 'injected');
 }
 
 /// A store whose streamed write fails on the first chunk it receives, as a
@@ -2131,13 +2138,19 @@ void runEncryptedBattery() {
           throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/a')),
         );
         faulty.heal();
-        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
         final failed = throwsA(
           isA<ReadError>().having((e) => e.key, 'key', 'dir/a'),
         );
-        // An encrypted object is read as a stream, a plain one whole.
+        // An encrypted object of one chunk is read as a range, a longer one as
+        // a stream, a plain one whole.
+        await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
         await expectLater(
-          encryptedOver(_FailsReadStream(faulty)).read('dir/a'),
+          encryptedOver(_FailsBodyReads(faulty)).read('dir/a'),
+          failed,
+        );
+        await over.write('dir/a', Uint8List(3 * 4096));
+        await expectLater(
+          encryptedOver(_FailsBodyReads(faulty)).read('dir/a'),
           failed,
         );
         await over.write(
@@ -2973,7 +2986,7 @@ void runEncryptedBattery() {
         await small.writeStream('k', Stream<List<int>>.value(plain));
         counting.reads.clear();
         expect(await small.read('k'), plain);
-        expect(counting.reads, ['head', 'readStream']);
+        expect(counting.reads, ['head', 'readRange']);
       });
 
       test('an empty object reads as no bytes', () async {
