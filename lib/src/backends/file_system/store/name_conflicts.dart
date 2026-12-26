@@ -45,7 +45,7 @@ final class NameConflicts {
   Future<void> refuseOlder(String path) async {
     final file = _paths.sidecarOf(path);
     final older = _paths.keyOfListedPath(file);
-    if (older == null || await _ownFiles.isOwn(file)) return;
+    if (older == null || await _ownFiles.whose(file) != FileOf.caller) return;
     throw KeyConflictError(_paths.keyOfPath(path), conflictsWith: older);
   }
 
@@ -96,7 +96,14 @@ final class NameConflicts {
         Error.throwWithStackTrace(refused, trace);
       }
       final below = await _listing.objectBelow(folderKey);
-      if (below != null) throw KeyConflictError(key, conflictsWith: below);
+      if (below != null) {
+        // Metadata that is damaged passes for an object from the moment a
+        // delete or a move has taken its body until it takes the file too.
+        if (OwnFiles.mayBe(below) && !change.holdsEveryKey) {
+          throw const UnfinishedInTheWay();
+        }
+        throw KeyConflictError(key, conflictsWith: below);
+      }
       final stopped = await _leftovers.removeEmptyFolders(change, null, folder);
       // Another write may make the folder again before the next try, or put its
       // temp into it before the folder goes.

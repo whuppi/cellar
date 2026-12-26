@@ -91,6 +91,7 @@ import '../platform/native/file_system_tie_battery.dart';
 import '../platform/native/file_system_two_instances_battery.dart';
 import '../platform/native/file_system_undecodable_names_battery.dart';
 import '../platform/native/file_system_vanish_battery.dart';
+import '../platform/native/file_system_vanished_file_battery.dart';
 import '../platform/native/file_system_version_battery.dart';
 import '../platform/native/file_system_volume_bulk_battery.dart';
 import '../platform/native/file_system_volume_concurrency_battery.dart';
@@ -223,6 +224,7 @@ void main() {
   registerFileSystemNeighbourTests();
   registerFileSystemFolderRaceTests();
   registerFileSystemFolderConflictTests();
+  registerFileSystemVanishedFileTests();
   registerKeptNamesOsTests();
   runOwnerTempsBattery();
   runOwnerTempsBattery(windowsStyle: true);

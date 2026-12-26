@@ -32,6 +32,9 @@ final class ObjectPairs {
     try {
       return await _context.os.readFile(path);
     } on FileSystemException catch (error, stack) {
+      // The read itself saw that the file is absent. Another look could find
+      // one that was put there since, and call this a failed read.
+      if (_context.os.isAbsent(error)) return null;
       if (await _context.os.fileExists(path)) {
         Error.throwWithStackTrace(error, stack);
       }

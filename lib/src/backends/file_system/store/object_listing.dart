@@ -380,7 +380,10 @@ final class ObjectListing {
               : '$keyHead/$segment';
         }
         if (key == null || !key.startsWith(prefix)) continue;
-        if (OwnFiles.mayBe(key) && await _ownFiles.isOwn(entry.path)) continue;
+        if (OwnFiles.mayBe(key) &&
+            await _ownFiles.whose(entry.path) != FileOf.caller) {
+          continue;
+        }
         yield (
           key: key,
           sidecar: siblings.contains('$name${keys.sidecarSuffix}'),

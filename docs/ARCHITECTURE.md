@@ -1115,7 +1115,9 @@ moment earlier or later.
   it cannot prove dead. It lets its stripe go, takes all sixteen as
   `deletePrefix` does, holding nothing while it waits, and is made once more.
   Then no commit, delete or move is in progress in any instance. An object under
-  `a/` is a `KeyConflictError` that names it. A metadata file with no object
+  `a/` is a `KeyConflictError` that names it. One with the name of a metadata
+  file is named only then: damaged metadata whose object is leaving looks like
+  it. A metadata file with no object
   beside it is what a crash left, and goes. A file that is not cellar's is a
   `WriteError` that names it. One thing holds no stripe: the temp of a write that
   is still filling, whose name does not say which key it is for. That is a
@@ -1130,8 +1132,9 @@ moment earlier or later.
   told from a leftover, nor can a temp whose owner's file is gone, so the write of `a` stays a plain `WriteError`, which
   says so: it is not known that a writer is at work.
 
-Held by `test/platform/native/file_system_folder_conflict_battery.dart` and
-`file_system_folder_race_battery.dart`, and at random by
+Held by `test/platform/native/file_system_folder_conflict_battery.dart`,
+`file_system_folder_race_battery.dart` and
+`file_system_vanished_file_battery.dart`, and at random by
 `test/stress/file_system_collision_battery.dart`.
 
 **A write that meets another instance's prefix delete.** Within one instance a
@@ -1505,7 +1508,10 @@ cellar's own file:
   unless its content is what cellar writes in such a file and it has no metadata
   file of its own. Then it cannot be told from the metadata file a cut delete of
   1.0.0 left: every call refuses the key, and the open sweep removes the file. The
-  sweep tells `onNotice` how many files of 1.0.0's shape it removed;
+  sweep tells `onNotice` how many files of 1.0.0's shape it removed. It takes
+  more than one look to tell, and a listing or a read holds no lock, so a file
+  that goes between two looks is a third answer: it is nobody's, a listing leaves
+  it out, and its key is missing (`OwnFiles.whose`);
 - a write of `x` while the object `x.meta.json`, or an object below a folder of
   that name, stands throws `KeyConflictError`: the metadata of `x` needs the name.
 

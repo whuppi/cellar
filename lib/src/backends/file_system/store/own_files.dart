@@ -31,19 +31,29 @@ final class OwnFiles {
       fileSystemOwnedSegmentRefusal(key.substring(key.lastIndexOf('/') + 1)) !=
       null;
 
-  /// Whether the file at [path] is cellar's own: a write temp, a tombstone, or
-  /// a metadata file. A metadata file has its object beside it, or holds what
+  /// Whose the file at [path] is. Cellar's own are a write temp, a tombstone,
+  /// and a metadata file: one that has its object beside it, or that holds what
   /// cellar writes in one (its object is being written or deleted, or a crash
   /// left the file) and has no metadata file of its own.
-  Future<bool> isOwn(String path) async {
+  ///
+  /// A caller may hold no lock, so another call can take the file away between
+  /// two looks. That is [FileOf.nobody], never an object.
+  Future<FileOf> whose(String path) async {
     final name = nameOf(path);
-    if (isTempName(name)) return true;
-    if (!name.endsWith(sidecarSuffix)) return false;
-    if (name.length == sidecarSuffix.length) return true;
+    if (isTempName(name)) return FileOf.cellar;
+    if (!name.endsWith(sidecarSuffix)) return FileOf.caller;
+    if (name.length == sidecarSuffix.length) return FileOf.cellar;
     final body = path.substring(0, path.length - sidecarSuffix.length);
-    if (await _context.os.fileExists(body)) return true;
+    if (await _context.os.fileExists(body)) return FileOf.cellar;
+    // An object's metadata file is the last of the two that a delete or a move
+    // takes away. Looked for after the object, it could be gone by then, and
+    // the object would pass for a metadata file.
+    if (await _context.os.fileExists('$path$sidecarSuffix')) {
+      return await _context.os.fileExists(path) ? FileOf.caller : FileOf.nobody;
+    }
     final bytes = await _pairs.readFileIfPresent(path);
-    return bytes != null && await isLeftMetadata(path, bytes);
+    if (bytes == null) return FileOf.nobody;
+    return isCellarOwnedSidecar(bytes) ? FileOf.cellar : FileOf.caller;
   }
 
   /// Whether [bytes], the content of the metadata file at [path] with no object
@@ -58,7 +68,7 @@ final class OwnFiles {
   Future<void> refuse(String key) async {
     if (!mayBe(key)) return;
     final path = _paths.file(key);
-    if (!await isOwn(path)) return;
+    if (await whose(path) != FileOf.cellar) return;
     if (!key.endsWith(sidecarSuffix) && !await _context.os.fileExists(path)) {
       return;
     }
@@ -83,4 +93,16 @@ final class OwnFiles {
     if (key.endsWith(sidecarSuffix) && key.length > sidecarSuffix.length)
       _gate.stripeOf(_bodyKeyOf(key)),
   };
+}
+
+/// Whose a file is that has the name of one of cellar's own.
+enum FileOf {
+  /// Cellar's own, no object.
+  cellar,
+
+  /// An object of the caller's.
+  caller,
+
+  /// There is no such file any more: it went after the caller saw its name.
+  nobody,
 }
