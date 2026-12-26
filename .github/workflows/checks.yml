@@ -1,18 +1,19 @@
 # cellar's checks: one workflow, the shape of a package's (whuppi/ci docs/ARCHITECTURE.md).
 # The plan decides once what the run takes: the static jobs always run, the rows
-# run when the plan lists them, and the gate is the one required check. The
-# pull request's title, promotion chain, changelog versions and workflow lint run
-# through the reusable pr-checks.yml of whuppi/ci at the pinned tag.
+# run when the plan lists them, and the gate is the required check of the tree.
+# The tracked files, changelog versions and workflow lint run through the reusable
+# pr-checks.yml of whuppi/ci at the pinned tag. What a pull request itself says (its
+# title, its branches) is judged by pull-request.yml, under a gate of its own.
 name: Checks
 
 on:
   # labeled: a test label (test-pairwise, test-ahead, test-all) adds its row
   # classes; any other label starts a run that takes the same classes and
-  # cancels nothing (see concurrency). edited: a title or body change takes no
-  # class, so only the static jobs run.
+  # cancels nothing (see concurrency). Never edited: every run here judges all
+  # that its pull request must pass, and no row reads a title.
   pull_request:
     branches: [prod, dev]
-    types: [opened, synchronize, reopened, labeled, edited]
+    types: [opened, synchronize, reopened, labeled]
   # Weekly: the same checks on the runner images of the week, also on the
   # development branch with nobody waiting (unattended-failures.yml keeps an issue
   # open while it is red). Monthly: also every Android level and every iOS runtime.
@@ -23,11 +24,11 @@ on:
 
 permissions: {}
 
-# A label that is not a test label, and an edit, change no row class, so their run
-# takes its own group (the run id): it neither cancels the run in progress nor is
-# replaced by a push.
+# A label that is not a test label changes no row class, so its run takes its own
+# group (the run id): it neither cancels the run in progress nor is replaced by a
+# push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && (github.event.action == 'edited' || (github.event.action == 'labeled' && !startsWith(github.event.label.name, 'test-'))) && format('-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && !startsWith(github.event.label.name, 'test-') && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -48,7 +49,7 @@ jobs:
         with:
           persist-credentials: false
       - id: decide
-        uses: whuppi/ci/actions/plan@v15.1.0
+        uses: whuppi/ci/actions/plan@v16.0.0
         with:
           event: ${{ github.event_name }}
           action: ${{ github.event.action }}
@@ -113,13 +114,13 @@ jobs:
         shell: bash
         run: make words-guard
 
-  # The reusable pr-checks of whuppi/ci: the title, the promotion chain, the
-  # changelog versions and the workflow lint of this repository's pull requests.
+  # The reusable pr-checks of whuppi/ci: the tracked files, the changelog versions
+  # and the workflow lint.
   pull-request-checks:
     name: "static: Pull request checks"
     permissions:
       contents: read
-    uses: whuppi/ci/.github/workflows/pr-checks.yml@v15.1.0
+    uses: whuppi/ci/.github/workflows/pr-checks.yml@v16.0.0
 
   # Every row of tool/support.yaml: each check on each system it serves, the way
   # a package runs a row. The jobs between the markers are generated whole by
@@ -174,7 +175,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # full history and tags: the format guards read release tags
       - name: Run the row
-        uses: whuppi/ci/actions/row@v15.1.0
+        uses: whuppi/ci/actions/row@v16.0.0
         with:
           row: ${{ toJSON(matrix) }}
   rows-pairwise:
@@ -202,7 +203,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # full history and tags: the format guards read release tags
       - name: Run the row
-        uses: whuppi/ci/actions/row@v15.1.0
+        uses: whuppi/ci/actions/row@v16.0.0
         with:
           row: ${{ toJSON(matrix) }}
   rows-portability:
@@ -237,7 +238,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # full history and tags: the format guards read release tags
       - name: Run the row
-        uses: whuppi/ci/actions/row@v15.1.0
+        uses: whuppi/ci/actions/row@v16.0.0
         with:
           row: ${{ toJSON(matrix) }}
   rows-sample:
@@ -271,15 +272,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # full history and tags: the format guards read release tags
       - name: Run the row
-        uses: whuppi/ci/actions/row@v15.1.0
+        uses: whuppi/ci/actions/row@v16.0.0
         with:
           row: ${{ toJSON(matrix) }}
 # support:end rows
 
-  # The gate is the one required check: it judges every job it needs, and the
+  # The gate is the required check of the tree: it judges every job it needs, and the
   # workflow lint refuses a gate that misses one.
   gate:
-    name: "gate: Checks"
+    name: "gate: Checks${{ github.base_ref && format(' into {0}', github.base_ref) || '' }}"
     # support:begin gate-needs
     needs: [plan, pull-request-checks, rows-base, rows-pairwise, rows-portability, rows-sample, shell-lint, tool-tests, words-guard]
     # support:end gate-needs
@@ -293,7 +294,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Judge the needed jobs
-        uses: whuppi/ci/actions/gate@v15.1.0
+        uses: whuppi/ci/actions/gate@v16.0.0
         with:
           needs: ${{ toJSON(needs) }}
           jobs: ${{ needs.plan.outputs.jobs }}

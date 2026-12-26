@@ -1,0 +1,30 @@
+# What a pull request itself says: its title, the authors of its commits, its two
+# branches and the rules of its base branch. The tree is judged by checks.yml. This
+# file is the one of whuppi/ci's README as it stands there; an edit of the title or
+# of the base branch starts it alone.
+name: Pull request
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [dev, prod]
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pull-request:
+    name: "static: Pull request"
+    permissions:
+      contents: read  # grant the union of the callee jobs' permissions
+    uses: whuppi/ci/.github/workflows/pull-request.yml@v16.0.0
+  gate:
+    name: "gate: Pull request${{ github.base_ref && format(' into {0}', github.base_ref) || '' }}"
+    needs: [pull-request]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: whuppi/ci/actions/gate@v16.0.0
+        with:
+          needs: ${{ toJSON(needs) }}
