@@ -741,7 +741,9 @@ void runSealedLayerBattery(
           cipher: testChaCha20Poly1305,
           alsoReads: [testAes256Gcm],
           wrappingKeys: WrappingKeys.ring(
-            current: WrappingKey('k2', _bytes(32, 5)),
+            // The same key under a new id: another key would seal the
+            // content anew.
+            current: WrappingKey('k2', _bytes(32)),
             retired: [WrappingKey('k1', _bytes(32))],
           ),
         ),

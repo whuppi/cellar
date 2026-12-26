@@ -20,8 +20,12 @@ final class ObjectSeal {
 
   /// The name of the object's content, as 64 hexadecimal digits.
   ///
-  /// Every write gives a new one, also of the same bytes. A copy, a move, a
-  /// change of the metadata and a change of the wrapping key keep it.
+  /// Every write gives a new one, also of the same bytes. A change of the
+  /// metadata keeps it, and so does a copy or a move to a place with the same
+  /// wrapping key, and a copy of the object onto its own key, also when the
+  /// wrapping key has changed. A copy or a move to another place with another
+  /// wrapping key, or to another bucket, writes the content again and gives a
+  /// new one.
   final String id;
 
   /// The id of the wrapping key that this object's data key is wrapped under.

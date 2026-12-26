@@ -332,11 +332,21 @@ final class SealedObjects {
   /// The value of the seal entry for the same body at [destKey]: [seal]'s data
   /// key, unwrapped again and sealed under the wrapping key the application
   /// answers for that place.
-  Future<String> entryFor(OpenSeal seal, String destKey) async {
+  ///
+  /// Null when [destKey] is another place whose wrapping key is another key
+  /// than the one that opened the source, whatever their ids say: the holder of
+  /// the source's key can know the data key, so the caller seals the content
+  /// anew. At the object's own place this is the change of its wrapping key.
+  Future<String?> entryFor(OpenSeal seal, String destKey) async {
     final wrappingKey = await _wrappingKeys.current(_place(destKey));
     if (wrappingKey == null) throw EncryptionKeyMissingError(destKey);
     final entry = seal.entry;
-    final dataKey = await _dataKeyOf(seal.key, entry);
+    final opener = await _wrappingKeyOf(seal.key, entry);
+    if (destKey != seal.key &&
+        !sealDigestsEqual(wrappingKey.keyBytes, opener.keyBytes)) {
+      return null;
+    }
+    final dataKey = await _dataKeyUnder(opener, seal.key, entry);
     try {
       final grant = await sealDataKey(
         cipher: _cipher,
@@ -428,8 +438,14 @@ final class SealedObjects {
   }
 
   /// The data key of the object at [key]; the caller overwrites it.
-  Future<Uint8List> _dataKeyOf(String key, SealEntry entry) async {
-    final wrappingKey = await _wrappingKeyOf(key, entry);
+  Future<Uint8List> _dataKeyOf(String key, SealEntry entry) async =>
+      _dataKeyUnder(await _wrappingKeyOf(key, entry), key, entry);
+
+  Future<Uint8List> _dataKeyUnder(
+    WrappingKey wrappingKey,
+    String key,
+    SealEntry entry,
+  ) async {
     try {
       return await openDataKey(
         cipher: _ciphers[entry.grant.cipherId]!,

@@ -23,10 +23,14 @@ final class _SourceMoved implements Exception {
 /// Copies and moves objects between places, and changes their metadata, for a
 /// caller that holds the keys involved.
 ///
-/// A record holds one wrapped data key, for its own place. A sealed body is
-/// never opened here: its data key is sealed again for the new place, and the
-/// stored bytes go as they are. An object of the encryptor format is sealed
-/// when its bytes are written: by a copy, also onto its own key, and by a move.
+/// A record holds one wrapped data key, for its own place. The data key of a
+/// sealed object is sealed again for the new place, and the stored bytes go as
+/// they are, when the wrapping key of that place is the one that opened the
+/// source, and at the object's own place whatever its wrapping key is now. To
+/// another place with another wrapping key the content is opened and sealed
+/// anew, under a new data key: the holder of the source's wrapping key can know
+/// the old one. An object of the encryptor format is sealed when its bytes are
+/// written: by a copy, also onto its own key, and by a move.
 /// A metadata change leaves the body, so it is the one call that writes a
 /// record of that format.
 final class SealedTransfers {
@@ -112,8 +116,10 @@ final class SealedTransfers {
         return metadata;
       });
     }
-    if (_seen.isSealed(info) && inner is MetadataRewritingMover) {
-      return _moveSealed(info, destKey, inner);
+    if (_seen.isSealed(info) &&
+        inner is MetadataRewritingMover &&
+        await _moveSealed(info, destKey, inner)) {
+      return;
     }
     if (_isPlain(info)) {
       await _settle(info);
@@ -185,8 +191,9 @@ final class SealedTransfers {
   }
 
   /// Moves the sealed object [info] with [inner]: the data key is sealed for
-  /// [destKey] first, and goes into the record the move itself writes.
-  Future<void> _moveSealed(
+  /// [destKey] first, and goes into the record the move itself writes. Answers
+  /// false, with nothing moved, when the content must be sealed anew there.
+  Future<bool> _moveSealed(
     ObjectInfo info,
     String destKey,
     MetadataRewritingMover inner,
@@ -194,11 +201,13 @@ final class SealedTransfers {
     final seal = await _open(info, proveLength: info is UnboundObjectInfo);
     try {
       final entry = await _sealed.entryFor(seal, destKey);
+      if (entry == null) return false;
       final opened = info.metadata[metaSeal];
       await inner.moveRewritingMetadata(info.key, destKey, (metadata) {
         if (metadata[metaSeal] != opened) throw const _SourceMoved();
         return _withEntry(metadata, entry);
       });
+      return true;
     } finally {
       seal.dispose();
     }
@@ -225,7 +234,8 @@ final class SealedTransfers {
   ) async {
     final seal = await _open(info, proveLength: info is UnboundObjectInfo);
     try {
-      final entry = await _sealed.entryFor(seal, info.key);
+      // Never null at the object's own place.
+      final entry = (await _sealed.entryFor(seal, info.key))!;
       final opened = info.metadata[metaSeal];
       await stamper.stampCellarNames(info.key, (metadata) {
         // The etag stays over such a change, so it does not tell another one.
@@ -259,9 +269,9 @@ final class SealedTransfers {
   }
 
   /// Writes the encrypted object [info] at [destKey]: a sealed one with its
-  /// stored bytes and a wrapped data key for that place, an old one sealed
-  /// anew. The names of a later build go along when it [moves], and a copy
-  /// starts with none.
+  /// stored bytes and a wrapped data key for that place, an old one and one for
+  /// a place with another wrapping key sealed anew. The names of a later build
+  /// go along when it [moves], and a copy starts with none.
   ///
   /// Onto its own key it commits over the version it read and no other, so a
   /// write that lands before the commit is never put back. A store with no
@@ -294,38 +304,44 @@ final class SealedTransfers {
     required bool moves,
     required String? ifMatch,
   }) async {
-    if (!_seen.isSealed(info)) {
+    final isSealed = _seen.isSealed(info);
+    final entry = isSealed ? await _entryFor(info, destKey) : null;
+    final metadata = {
+      ...isSealed
+          ? withoutCellarNames(info.metadata)
+          : _seen.withoutOwnNames(info.metadata),
+      if (moves) ..._laterNames(info.metadata),
+    };
+    WriteOptions optionsWith(Map<String, String> metadata) => WriteOptions(
+      contentType: info.contentType,
+      metadata: metadata,
+      ifMatch: ifMatch,
+      agedFrom: agedFrom,
+    );
+    if (entry == null) {
       return _sealed.write(
         destKey,
         _whileUnchanged(info, _reads.readStream(info.key)),
-        WriteOptions(
-          contentType: info.contentType,
-          metadata: {
-            ..._seen.withoutOwnNames(info.metadata),
-            if (moves) ..._laterNames(info.metadata),
-          },
-          ifMatch: ifMatch,
-          agedFrom: agedFrom,
-        ),
+        optionsWith(metadata),
       );
     }
+    return _inner.writeStream(
+      destKey,
+      _whileUnchanged(info, _inner.readStream(info.key)),
+      optionsWith({
+        ...metadata,
+        ...carriedSealHints(info.metadata),
+        metaSeal: entry,
+      }),
+    );
+  }
+
+  /// The entry of the sealed object [info] for [destKey], after its end is
+  /// proven; null as [SealedObjects.entryFor] answers it.
+  Future<String?> _entryFor(ObjectInfo info, String destKey) async {
     final seal = await _open(info, proveLength: true);
     try {
-      await _inner.writeStream(
-        destKey,
-        _whileUnchanged(info, _inner.readStream(info.key)),
-        WriteOptions(
-          contentType: info.contentType,
-          metadata: {
-            ...withoutCellarNames(info.metadata),
-            if (moves) ..._laterNames(info.metadata),
-            ...carriedSealHints(info.metadata),
-            metaSeal: await _sealed.entryFor(seal, destKey),
-          },
-          ifMatch: ifMatch,
-          agedFrom: agedFrom,
-        ),
-      );
+      return await _sealed.entryFor(seal, destKey);
     } finally {
       seal.dispose();
     }

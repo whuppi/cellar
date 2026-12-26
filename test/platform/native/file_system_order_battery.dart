@@ -138,8 +138,8 @@ final class _WithoutMover extends ForwardingBackend {
   );
 }
 
-/// Another wrapping key for every storage key, so that a move seals the object's
-/// data key again.
+/// Another wrapping key for every storage key, so that a move seals the content
+/// of the object anew.
 final class _KeyPerObject implements WrappingKeys {
   const _KeyPerObject();
 
@@ -157,10 +157,13 @@ final class _KeyPerObject implements WrappingKeys {
   }
 }
 
-StorageBackend _encrypted(VolatileFileSystem disk) => encryptedOver(
-  _open(disk, '/a'),
-  encryption: testEncryption(wrappingKeys: const _KeyPerObject()),
-);
+StorageBackend _encrypted(VolatileFileSystem disk, {required bool oneKey}) =>
+    encryptedOver(
+      _open(disk, '/a'),
+      encryption: testEncryption(
+        wrappingKeys: oneKey ? null : const _KeyPerObject(),
+      ),
+    );
 
 /// A disk on which the flush of a commit's folder between its two renames does
 /// not happen: the first flush of folders alone, outside `.cellar`, after
@@ -594,19 +597,27 @@ void registerFileSystemOrderTests() {
       lost: (disk) async => _check([(await _drained(disk), 'k')], [_new, _old]),
     );
 
-    // The move seals the object's data key for the new place and renames the
-    // stored body, with the record that holds the new grant: the changes of
-    // `mover.move k to l` above, so its states.
-    order(
-      'a move that re-encrypts',
-      states: 6,
-      arrange: (disk) => _put(_encrypted(disk), 'k', _new),
-      act: (disk) => _encrypted(disk).capabilities.mover!.move('k', 'l'),
-      lost: (disk) {
-        final store = _encrypted(disk);
-        return _check([(store, 'l'), (store, 'k')], [_new]);
-      },
-    );
+    // With one wrapping key the move seals the object's data key for the new
+    // place and renames the stored body, with the record that holds the new
+    // grant: the changes of `mover.move k to l` above, so its states. To a place
+    // with another wrapping key it writes the content anew and then deletes the
+    // source: more states, and the object is whole in each.
+    for (final (name, oneKey, states) in [
+      ('a move of an encrypted object', true, 6),
+      ('a move that encrypts the content anew', false, 11),
+    ]) {
+      order(
+        name,
+        states: states,
+        arrange: (disk) => _put(_encrypted(disk, oneKey: oneKey), 'k', _new),
+        act: (disk) =>
+            _encrypted(disk, oneKey: oneKey).capabilities.mover!.move('k', 'l'),
+        lost: (disk) {
+          final store = _encrypted(disk, oneKey: oneKey);
+          return _check([(store, 'l'), (store, 'k')], [_new]);
+        },
+      );
+    }
 
     Future<Cellar> plain(VolatileFileSystem disk) async {
       final cellar = Cellar.withBackends({

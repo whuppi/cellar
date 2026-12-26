@@ -89,8 +89,12 @@ import 'package:meta/meta.dart';
 //    mark of its own. A body copied into another store without its record is
 //    therefore not recognised, and nobody can open it.
 //
-// 3. A copy or a move never opens the body: the data key is sealed again for
-//    the new place, and the stored bytes go as they are.
+// 3. A copy or a move seals the same data key in a new grant, and the stored
+//    bytes go as they are, when the wrapping key of the destination is the one
+//    that opened the source's grant. A copy of an object onto its own place does
+//    so too, also when the wrapping key has changed since. A copy or a move to
+//    another place with another wrapping key writes the content again with a new
+//    data key: a holder of the source's wrapping key can know the old one.
 final class EncryptedBackend
     with DisposeGuard
     implements StorageBackend, StoredEntries {

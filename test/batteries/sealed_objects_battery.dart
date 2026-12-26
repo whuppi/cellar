@@ -916,7 +916,7 @@ void runSealedObjectsBattery(
       expect(seal.lengthProven, isTrue);
       expect(seal.etag, info.etag);
       final body = await made.store.read('a');
-      final entry = await sealed.entryFor(seal, 'b');
+      final entry = (await sealed.entryFor(seal, 'b'))!;
       await plant('b', body, {metaSeal: entry});
       expect(await sealed.read('b'), _plaintext(5000));
       await plant('a', body, {metaSeal: entry});

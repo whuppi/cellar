@@ -10,6 +10,10 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart'
     show MetadataRewritingMover;
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_keys.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/seal_wrap.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart'
     show metaSeal, metaSealLongestValue;
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
@@ -55,6 +59,9 @@ final class _Hooked extends ForwardingBackend {
   Future<void> Function()? beforeCopy;
   int heads = 0;
 
+  /// While true every delete fails.
+  bool failDelete = false;
+
   /// The keys whose bytes were asked for, by any read.
   final List<String> bodies = [];
 
@@ -83,6 +90,12 @@ final class _Hooked extends ForwardingBackend {
   Future<ObjectInfo?> head(String key) {
     heads++;
     return super.head(key);
+  }
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) async {
+    if (failDelete) throw WriteError(key, cause: 'the test says so');
+    return super.delete(key, ifMatch: ifMatch);
   }
 
   @override
@@ -135,6 +148,29 @@ final class _HookedMover implements MetadataRewritingMover {
     await _of.beforeMove?.call();
     return _real.moveRewritingMetadata(sourceKey, destKey, rewrite);
   }
+}
+
+/// One wrapping key for each user: [first] under `u1/`, and [second] elsewhere.
+final class _PerUser implements WrappingKeys {
+  WrappingKey first = WrappingKey('one', _bytes(32, 5));
+  WrappingKey second = WrappingKey('two', _bytes(32, 9));
+  final List<WrappingKey> _retired = [];
+
+  /// [key] is the first user's from now on; the one before still reads.
+  void rotate(WrappingKey key) {
+    _retired.add(first);
+    first = key;
+  }
+
+  @override
+  WrappingKey? current(ObjectPlace place) =>
+      place.key.startsWith('u1/') ? first : second;
+
+  @override
+  WrappingKey? withId(String id, ObjectPlace place) => [
+    current(place)!,
+    if (place.key.startsWith('u1/')) ..._retired,
+  ].where((key) => key.id == id).firstOrNull;
 }
 
 /// A store of an application's own that keeps no etags and checks no
@@ -437,6 +473,162 @@ void runSealedTransfersBattery(
         });
       }
     }
+
+    group('to a place with another wrapping key', () {
+      late _PerUser users;
+      late EncryptedBackend mine;
+
+      setUp(() async {
+        users = _PerUser();
+        mine = EncryptedBackend(
+          inner: store,
+          bucket: 'box',
+          encryption: testEncryption(wrappingKeys: users),
+        );
+        await mine.write(
+          'u1/a',
+          _bytes(9000),
+          WriteOptions(
+            contentType: 'c/t',
+            metadata: const {'m': '1'},
+            agedFrom: DateTime.utc(2021, 3, 4),
+          ),
+        );
+      });
+      tearDown(() => mine.dispose());
+
+      Future<SealEntry> entryOf(String key) async =>
+          SealEntry.of((await made.store.head(key))!.metadata)!;
+
+      /// The data key of the object at [key], as a holder of [wrappingKey] who
+      /// can read the store gets it.
+      Future<Uint8List> dataKeyOf(String key, WrappingKey wrappingKey) async {
+        final entry = await entryOf(key);
+        return openDataKey(
+          cipher: testAes256Gcm,
+          wrappingKeyBytes: wrappingKey.keyBytes,
+          grant: entry.grant,
+          header: entry.header,
+          place: ObjectPlace(bucket: 'box', key: key),
+        );
+      }
+
+      /// Whether [dataKey] opens the first chunk of the object at [key].
+      Future<bool> opens(Uint8List dataKey, String key) async {
+        final header = (await entryOf(key)).header;
+        final prk = sealPrk(dataKey, header.salt);
+        try {
+          await openChunk(
+            cipher: testAes256Gcm,
+            chunkKey: await testAes256Gcm.importKey(
+              sealChunkKeyBytes(prk, header.head8),
+            ),
+            index: 0,
+            sealed: (await made.store.read(key)).sublist(0, 4096 + 16),
+          );
+          return true;
+        } on SealChunkFailure {
+          return false;
+        }
+      }
+
+      for (final sameId in [false, true]) {
+        for (final moves in [false, true]) {
+          final how = moves ? 'a move' : 'a copy';
+
+          test('$how seals the content anew, the ids of the keys '
+              '${sameId ? 'the same' : 'different'}: the source\'s key gives '
+              'nothing of it', () async {
+            if (sameId) users.second = WrappingKey('one', _bytes(32, 9));
+            final old = await dataKeyOf('u1/a', users.first);
+            final id = (await mine.head('u1/a'))!.seal!.id;
+            expect(await opens(old, 'u1/a'), isTrue);
+
+            await (moves
+                ? mine.capabilities.mover!.move('u1/a', 'u2/a')
+                : mine.copy('u1/a', 'u2/a'));
+
+            expect(await opens(old, 'u2/a'), isFalse);
+            final info = (await mine.head('u2/a'))!;
+            expect(info.seal!.id, isNot(id));
+            expect(info.seal!.wrappingKeyId, users.second.id);
+            expect(info.contentType, 'c/t');
+            expect(info.metadata, {'m': '1'});
+            expect(info.agedFrom, moves ? DateTime.utc(2021, 3, 4) : isNull);
+            expect(await mine.read('u2/a'), _bytes(9000));
+            expect(await mine.exists('u1/a'), !moves);
+          });
+
+          test(
+            '$how to another place of the same key carries the sealed body, '
+            'the ids of the keys ${sameId ? 'the same' : 'different'}',
+            () async {
+              // The same bytes under another id: the holder is the same.
+              users.second = WrappingKey(
+                sameId ? 'one' : 'two',
+                users.first.keyBytes,
+              );
+              final old = await dataKeyOf('u1/a', users.first);
+              final id = (await mine.head('u1/a'))!.seal!.id;
+              await (moves
+                  ? mine.capabilities.mover!.move('u1/a', 'u2/a')
+                  : mine.copy('u1/a', 'u2/a'));
+              expect((await mine.head('u2/a'))!.seal!.id, id);
+              expect(await opens(old, 'u2/a'), isTrue);
+              expect(await mine.read('u2/a'), _bytes(9000));
+            },
+          );
+        }
+      }
+
+      test('a copy onto its own place after a change of the key keeps the data '
+          'key, and a read and a write give a new one', () async {
+        final old = await dataKeyOf('u1/a', users.first);
+        final id = (await mine.head('u1/a'))!.seal!.id;
+        users.rotate(WrappingKey('later', _bytes(32, 11)));
+        await mine.copy('u1/a', 'u1/a');
+        final info = (await mine.head('u1/a'))!;
+        expect(info.seal!.id, id);
+        expect(info.seal!.wrappingKeyId, 'later');
+        expect(await opens(old, 'u1/a'), isTrue);
+
+        await mine.write('u1/a', await mine.read('u1/a'));
+        expect((await mine.head('u1/a'))!.seal!.id, isNot(id));
+        expect(await opens(old, 'u1/a'), isFalse);
+      });
+
+      test('a move that ends before the source is deleted leaves both whole, '
+          'and the next one ends it', () async {
+        store.failDelete = true;
+        await expectLater(
+          mine.capabilities.mover!.move('u1/a', 'u2/a'),
+          throwsA(isA<WriteError>()),
+        );
+        expect(await mine.read('u1/a'), _bytes(9000));
+        expect(await mine.read('u2/a'), _bytes(9000));
+        store.failDelete = false;
+        await mine.capabilities.mover!.move('u1/a', 'u2/a');
+        expect(await mine.exists('u1/a'), isFalse);
+        expect(await mine.read('u2/a'), _bytes(9000));
+      });
+
+      test('a body that fails half-way leaves the source, and nothing at the '
+          'destination', () async {
+        final body = await made.store.read('u1/a');
+        body[5000] ^= 1;
+        await made.store.write(
+          'u1/a',
+          body,
+          WriteOptions(metadata: (await made.store.head('u1/a'))!.metadata),
+        );
+        await expectLater(
+          mine.capabilities.mover!.move('u1/a', 'u2/a'),
+          throwsA(isA<ChunkVerificationError>()),
+        );
+        expect(await made.store.read('u1/a'), body);
+        expect(await mine.exists('u2/a'), isFalse);
+      });
+    });
 
     test("a rewrite of cellar's names outside the layer keeps the object "
         'readable', () async {

@@ -8,8 +8,9 @@ import 'package:meta/meta.dart';
 @internal
 abstract interface class AgeKeepingMover implements ObjectMover {
   /// Whether a move of an encrypted object keeps the time it was written. It
-  /// does where the store below offers a [MetadataRewritingMover]; over any
-  /// other mover the object is written again and may take the time of the move.
+  /// does where the store below offers a [MetadataRewritingMover] and the place
+  /// it goes to has the same wrapping key; in any other move the object is
+  /// written again and may take the time of the move.
   bool get keepsTimeOfSealed;
 
   /// [move], where an object that is written again gets the age stamp that
@@ -48,8 +49,10 @@ abstract interface class MetadataRewritingMover implements ObjectMover {
 /// an encrypted object through its inner backend's mover, with its data key
 /// sealed for the new place, and keeps the time; over a mover of an
 /// application's own it copies the stored bytes and deletes the source, and the
-/// destination takes a new time. A backend that offers no mover is moved by `StorageScope.move`, which copies
-/// and deletes for it.
+/// destination takes a new time. It does that too when the new place has another
+/// wrapping key, and seals the content under a new data key. A backend that
+/// offers no mover is moved by `StorageScope.move`, which copies and deletes for
+/// it.
 ///
 /// Deliberately NOT part of `StorageBackend`: a backend offers its mover as
 /// `BackendCapabilities.mover`; a caller never asks what type a backend is,
