@@ -4483,7 +4483,12 @@ test/
   runners/
     native_runner_test.dart         every platform-blind battery on the VM (the list is native_batteries.dart)
     native_file_system_runner_test.dart
-                                    every battery of platform/native/
+                                    the batteries of platform/native/, but for
+                                    those of the next file
+    native_earlier_stores_runner_test.dart
+                                    the batteries of platform/native/ that open a
+                                    store an earlier build wrote; it runs beside
+                                    the file above, in the same process
     native_model_<mode>_runner_test.dart
                                     the stored-total model over a real
                                     folder, one runner per mode
@@ -4528,8 +4533,11 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
 - Every battery is imported by both runners; a `test/platform/web/` battery by
   the web suite or by the runner of a browser that stores no Blobs
   (`web_no_blob_put_runner_test.dart`), a `test/platform/native/` battery by
-  the native file system runner alone, a `test/stress/` battery by the
-  native stress runner alone.
+  one of the two native file system runners alone, a `test/stress/` battery by
+  the native stress runner alone.
+- No test sets `Directory.current`: the runner files are isolates of one
+  process, which has one current folder, and the committed stores are read
+  from it.
 - `test/guards/api_names_guard_test.dart` (public names, [The platform
   law](#the-platform-law)): no platform word or means word in a public
   name the facade library exports; the words are `tool/api_words.tsv`,

@@ -43,11 +43,11 @@ import 'dart:io';
   );
 }
 
-/// The tests the browser left behind: ended as `error` with no error said. That
-/// is how `package:test` ends the running test and every one after it once the
-/// browser is gone. Its GitHub reporter shows them as passed, and only the exit
-/// code says that the run failed. The first of them is where the browser went.
-List<String> leftByBrowser(String text) {
+/// The tests a run left behind: ended as `error` with no error said. That is how
+/// `package:test` ends the running test when a run is stopped from outside, and
+/// that test and every one after it once the browser is gone. Its GitHub reporter shows them as passed, and only the exit
+/// code says that the run failed. The first of them is where the run was cut off.
+List<String> cutOffTests(String text) {
   final names = <int, String>{};
   final said = <int>{};
   final left = <String>[];
@@ -100,11 +100,11 @@ void main(List<String> args) {
     for (final name in result.unfinished) {
       stdout.writeln('::error::test-hung: ${file.path}: never finished: $name');
     }
-    final left = leftByBrowser(text);
+    final left = cutOffTests(text);
     if (left.isNotEmpty) {
       stdout.writeln(
-        '::error::test-hung: ${file.path}: the browser went away in '
-        '"${left.first}"; ${left.length - 1} tests after it did not run',
+        '::error::test-hung: ${file.path}: the run was cut off in '
+        '"${left.first}": its browser went away, or its time ran out',
       );
     }
     if (result.unreadable > 0) {

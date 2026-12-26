@@ -1,6 +1,7 @@
 /// Runs every battery that needs a real folder, the operating system or the
 /// VM's own isolates: the filesystem backend, its port, its crashes and its
-/// volumes. The platform-blind batteries run in native_runner_test.dart and
+/// volumes. What opens a store an earlier build wrote runs beside this file, in
+/// native_earlier_stores_runner_test.dart. The platform-blind batteries run in native_runner_test.dart and
 /// in real Chrome; these never compile for a browser.
 library;
 
@@ -23,9 +24,7 @@ import '../platform/native/chunked_crash_battery.dart';
 import '../platform/native/compat_cross_version_battery.dart';
 import '../platform/native/compat_driver_native.dart';
 import '../platform/native/compat_encryptor_battery.dart';
-import '../platform/native/compat_fixtures_battery.dart';
 import '../platform/native/crc32_battery.dart';
-import '../platform/native/cut_1_0_0_battery.dart';
 import '../platform/native/encrypted_metadata_spec_battery.dart';
 import '../platform/native/encryption_refusal_battery.dart';
 import '../platform/native/file_system_move_checksum_battery.dart';
@@ -116,7 +115,6 @@ import '../platform/native/file_system_write_temp_battery.dart';
 import '../platform/native/folder_chain_battery.dart';
 import '../platform/native/folder_chain_repair_battery.dart';
 import '../platform/native/folding_disk_battery.dart';
-import '../platform/native/format_1_fixtures_battery.dart';
 import '../platform/native/frozen_strings_battery.dart';
 import '../platform/native/kept_names_os_battery.dart';
 import '../platform/native/key_length_file_system_battery.dart';
@@ -126,8 +124,6 @@ import '../platform/native/later_minor_file_system_battery.dart';
 import '../platform/native/list_not_found_battery.dart';
 import '../platform/native/locked_files_battery.dart';
 import '../platform/native/materialize_behavior_battery.dart';
-import '../platform/native/names_rung_battery.dart';
-import '../platform/native/old_states_battery.dart';
 import '../platform/native/native_io_battery.dart';
 import '../platform/native/one_off_states_battery.dart';
 import '../platform/native/owner_temps_battery.dart';
@@ -137,7 +133,6 @@ import '../platform/native/plaintext_handles_battery.dart';
 import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
 import '../platform/native/record_of_body_battery.dart';
-import '../platform/native/sealed_format_native.dart';
 import '../platform/native/soak_oracle_battery.dart';
 import '../platform/native/volatile_file_system_battery.dart';
 import '../platform/native/win32_ffi/win32_structs_battery.dart';
@@ -152,8 +147,6 @@ void main() {
   registerPackNativeTests();
   registerCompatCrossVersionTests();
   registerCompatEncryptorTests();
-  registerCompatFixturesTests();
-  registerSealedFormatNativeTests();
   registerLaterMinorFileSystemTests();
   registerAskLawNativeTests();
   runChunkUpgradeTests();
@@ -218,9 +211,6 @@ void main() {
   registerFileSystemHearingCallbackTests();
   registerFileSystemKeyNamespaceTests();
   registerKeyNamesTests();
-  registerNamesRungTests();
-  registerNamesRungTests(windowsStyle: true);
-  registerOldStatesTests();
   registerOneOffStatesTests();
   registerFoldingDiskTests();
   registerFileSystemKillTests();
@@ -237,7 +227,6 @@ void main() {
   registerFileSystemSpecTests();
   registerFileSystemDoorTests();
   registerEncryptedMetadataSpecTests();
-  registerFormat1FixtureTests();
   registerFileSystemRefusalTests();
   registerEncryptionRefusalTests();
   registerFileSystemMoveTests();
@@ -300,8 +289,6 @@ void main() {
   registerBucketFolderTests();
   registerBucketPlaceTests();
   registerLockedFilesTests();
-  registerCut100Tests();
-  registerShortened100Tests();
   registerRecordOfBodyTests();
   registerTransferredFileTests();
   registerKeyLengthFileSystemTests();

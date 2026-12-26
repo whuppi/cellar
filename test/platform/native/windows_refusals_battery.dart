@@ -335,15 +335,13 @@ void registerWindowsRefusalTests() {
       }
       expect(await port.readFile('$unc/sub/w7.bin'), _bytesOf(10));
 
-      final original = Directory.current;
-      addTearDown(() => Directory.current = original);
-      if (Directory.current.path[0] != dir.path[0]) {
-        markTestSkipped('the temp folder is on another drive');
-        return;
-      }
-      Directory.current = dir.path;
-      expect(await port.readFile('sub/w7.bin'), _bytesOf(10));
-      Directory.current = original;
+      // The current folder is the whole process's, and other runner files read
+      // the committed stores from it: the file goes below it, and it stays.
+      final below = Directory('.dart_tool').createTempSync('w7-');
+      addTearDown(() => below.deleteSync(recursive: true));
+      expect(below.isAbsolute, isFalse);
+      File('${below.path}/w7.bin').writeAsBytesSync(_bytesOf(10));
+      expect(await port.readFile('${below.path}/w7.bin'), _bytesOf(10));
 
       expect(await port.readFile('${dir.path}/sub/w7.bin.'), _bytesOf(10));
     });
