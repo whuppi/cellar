@@ -1491,7 +1491,12 @@ before it changes anything. It never performs the call without the condition. Th
 encryption layer and `ForwardingBackend` pass conditions and etags through
 untouched and answer their inner backend's `conditions`; a streamed encrypted
 write is one commit of the inner backend, so the condition is on it and the
-etag read afterwards is the one the write made.
+etag read afterwards is the one the write made. Keep one instance at a time on
+such a store: when another one replaces an object right between the last look and
+the change, a move deletes a write it did not see, and a metadata change in a
+bucket with encryption writes the record of the first object over the second,
+whose content nobody can open then. A replacement at any earlier moment is seen
+(`isSameVersion`, held by `test/batteries/etagless_judgment_battery.dart`).
 
 **`patchMetadata`** is a read and a conditional write where the backend has
 conditions: it reads the object, builds the merged metadata and writes it with
