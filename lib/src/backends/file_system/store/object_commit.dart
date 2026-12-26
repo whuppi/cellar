@@ -332,7 +332,7 @@ final class ObjectCommit {
       final oldFacts = await _context.os.statFile(path);
       if (oldFacts == null && hadSidecar) await _conflicts.refuseOlder(path);
       final old = oldFacts != null && hadSidecar
-          ? await _replacedEntry(path, oldFacts)
+          ? await _pairs.replacedEntry(path, oldFacts)
           : SidecarEntry.none;
       // The new object carries only the unknown fields its caller brings: a
       // replace brings none, and a move brings the source's. The replaced
@@ -587,19 +587,6 @@ final class ObjectCommit {
       'The filesystem cannot record distinct modification times',
       bodyPath,
     );
-  }
-
-  /// The entry of the object a commit replaces, which the new sidecar keeps as
-  /// `previous` for a crash before the body is in place. A sidecar the system
-  /// does not let be read has none to keep: the object is damaged, and the
-  /// write that heals its key goes on. The commit renames over that same file,
-  /// so it fails when the file is held only for now.
-  Future<SidecarEntry> _replacedEntry(String path, FileFacts facts) async {
-    try {
-      return (await _pairs.readEntry(path, facts)).entry;
-    } on FileSystemException {
-      return SidecarEntry.none;
-    }
   }
 
   /// What `FileSystemBackend.writeStream` does.

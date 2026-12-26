@@ -449,4 +449,17 @@ final class ObjectPairs {
     }
     return crc.value;
   }
+
+  /// The entry of the object a commit replaces, which the new sidecar keeps as
+  /// `previous` for a crash before the body is in place. A sidecar the system
+  /// does not let be read has none to keep: the object is damaged, and the
+  /// write that heals its key goes on. The commit renames over that same file,
+  /// so it fails when the file is held only for now.
+  Future<SidecarEntry> replacedEntry(String path, FileFacts facts) async {
+    try {
+      return (await readEntry(path, facts)).entry;
+    } on FileSystemException {
+      return SidecarEntry.none;
+    }
+  }
 }
