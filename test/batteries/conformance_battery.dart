@@ -9,6 +9,14 @@ import '../harness/damageable_store.dart';
 import '../harness/kit_time.dart';
 import '../harness/timeouts.dart';
 
+/// The least decorator there is: a [ForwardingBackend] and nothing of its own.
+final class AddsNothing extends ForwardingBackend {
+  /// Over [inner], whose objects the kit can damage through it.
+  AddsNothing(super.inner) {
+    damageable(this, (key) => damageObject(inner, key));
+  }
+}
+
 /// Runs the [StorageBackend] contract (`StorageBackendConformance`, in
 /// `lib/src/testing/`) as one test per check.
 ///

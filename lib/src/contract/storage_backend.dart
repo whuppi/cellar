@@ -318,8 +318,10 @@ abstract interface class StorageBackend {
 
   /// Release the resources this backend itself constructed (database
   /// connections, HTTP clients). Idempotent — safe to call twice. Every
-  /// method except [dispose] throws [StateError] afterwards. It completes
-  /// after the work this backend started by itself has stopped. The filesystem
+  /// method except [dispose] throws [StateError] afterwards. A method that
+  /// answers a stream may throw it from the call, or give it as the first event
+  /// of the stream, and a caller is ready for both. A dispose completes after
+  /// the work this backend started by itself has stopped. The filesystem
   /// backend waits for that work, and for the calls that still run, five
   /// seconds at most.
   ///

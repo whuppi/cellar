@@ -460,6 +460,9 @@ final Map<Fault, Set<String>> _table = {
   Fault.disposeReadsLive: {
     'dispose every operation throws StateError afterwards',
   },
+  Fault.disposeWalksLive: {
+    'dispose every operation throws StateError afterwards',
+  },
   Fault.ignoresIfAbsent: {
     'ifAbsent fails on a held key and changes nothing',
     'Cellar announces nothing for a failed condition, one event for a passed one',

@@ -204,6 +204,10 @@ void runWebBatteries() {
     );
   }
   runStorageBackendConformance(
+    'a ForwardingBackend that adds nothing',
+    create: (_) => AddsNothing(InMemoryBackend()),
+  );
+  runStorageBackendConformance(
     'EncryptedBackend over InMemory',
     create: (bucket) => damageableEncrypted(InMemoryBackend(), bucket: bucket),
   );

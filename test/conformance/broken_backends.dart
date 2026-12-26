@@ -151,6 +151,9 @@ enum Fault {
   /// A read after dispose still answers.
   disposeReadsLive,
 
+  /// A walk after dispose still answers.
+  disposeWalksLive,
+
   /// A listing over a damaged object fails.
   damagedEndsListing,
 
@@ -956,6 +959,12 @@ final class BrokenBackend extends ForwardingBackend implements ObjectMover {
     );
     return controller.stream;
   }
+
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
+      fault == Fault.disposeWalksLive
+      ? _memory.walk(prefix, withInfo: withInfo)
+      : super.walk(prefix, withInfo: withInfo);
 
   @override
   Future<Uint8List> read(String key) async {
