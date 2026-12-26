@@ -32,8 +32,8 @@ import 'package:meta/meta.dart';
 /// Wraps a [StorageBackend] so that objects are sealed and opened by a
 /// [CellarEncryption], as the bucket of a name.
 ///
-/// What a write does without being told, and whether a plain object is read, is
-/// the bucket's [EncryptionMode]:
+/// What a write does without being told, and whether an unencrypted object is
+/// read, is the bucket's [EncryptionMode]:
 /// - `encrypt: true` → sealed (fails when the application has no wrapping key)
 /// - `encrypt: false` → plain, or an [ArgumentError] in a `required` bucket
 /// - `encrypt: null` → plain in an `onRequest` bucket, else sealed
@@ -67,10 +67,10 @@ import 'package:meta/meta.dart';
 /// writes it before its next change.
 ///
 /// A read sees one object. A sealed one is decrypted with the one wrapped data
-/// key its record holds, and a chunk of another version fails its check; a
-/// plain one is read between two equal heads. A read whose object changed under
-/// it starts over while no byte was handed out, a bounded number of times, and
-/// fails with a [ReadError] after that.
+/// key its record holds, and a chunk of another version fails its check; an
+/// unencrypted one is read between two equal heads. A read whose object changed
+/// under it starts over while no byte was handed out, a bounded number of
+/// times, and fails with a [ReadError] after that.
 ///
 /// ## Conditions
 ///
@@ -182,7 +182,7 @@ final class EncryptedBackend
     plaintextMaterializer: _plaintextMaterializer,
   );
 
-  /// The name of the bucket every grant of this layer is bound to.
+  /// The name of the bucket every wrapped data key of this layer is bound to.
   @internal
   String get bucket => _bucket;
 
@@ -215,8 +215,8 @@ final class EncryptedBackend
     // The engine owns a volume's bytes and opens them in place, so cellar
     // does not encrypt them: the inner host is offered as it is.
     volumes: _inner.capabilities.volumes,
-    // A sealed object moves with the inner mover, its grant sealed for the new
-    // place; see [SealedTransfers.move].
+    // A sealed object moves with the inner mover, its data key sealed for the
+    // new place; see [SealedTransfers.move].
     mover: switch (_inner.capabilities.mover) {
       final inner? => _EncryptedMover(this, inner),
       null => null,

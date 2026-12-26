@@ -23,11 +23,12 @@ final class _SourceMoved implements Exception {
 /// Copies and moves objects between places, and changes their metadata, for a
 /// caller that holds the keys involved.
 ///
-/// A record holds one grant, for its own place. A sealed body is never opened
-/// here: its data key is sealed again for the new place, and the stored bytes go
-/// as they are. An object of the encryptor format is sealed when its bytes are
-/// written: by a copy, also onto its own key, and by a move. A metadata change
-/// leaves the body, so it is the one call that writes a record of that format.
+/// A record holds one wrapped data key, for its own place. A sealed body is
+/// never opened here: its data key is sealed again for the new place, and the
+/// stored bytes go as they are. An object of the encryptor format is sealed
+/// when its bytes are written: by a copy, also onto its own key, and by a move.
+/// A metadata change leaves the body, so it is the one call that writes a
+/// record of that format.
 final class SealedTransfers {
   /// Made once by the backend, after the parts it works with.
   SealedTransfers({
@@ -72,8 +73,8 @@ final class SealedTransfers {
   }
 
   /// Copies [sourceKey] to [destKey]. An encrypted object stays encrypted. A
-  /// sealed one onto its own key keeps its body, so only its grant is made
-  /// again, in its record, where the store can change that alone.
+  /// sealed one onto its own key keeps its body, so only its wrapped data
+  /// key is made again, in its record, where the store can change that alone.
   Future<void> copy(String sourceKey, String destKey) =>
       _startingOver(sourceKey, destKey, (info) async {
         if (_isPlain(info)) {
@@ -104,8 +105,8 @@ final class SealedTransfers {
         return inner.move(sourceKey, destKey);
       }
       // Another writer may have put a sealed object at the source since its
-      // record was read: its grant opens at that place alone. The record the
-      // store moves decides, not the one read before.
+      // record was read: its wrapped data key opens at that place alone. The
+      // record the store moves decides, not the one read before.
       return inner.moveRewritingMetadata(sourceKey, destKey, (metadata) {
         if (_hasSeal(metadata)) throw const _SourceMoved();
         return metadata;
@@ -133,9 +134,10 @@ final class SealedTransfers {
     (name) => isEncryptionFamilyName(name) && !isEncryptionHintName(name),
   );
 
-  /// The inner copy of a plain object. A sealed one that replaced it since its
-  /// record was read arrives with the grant of its old place, which nobody
-  /// can open: it is deleted again, and the copy starts over.
+  /// The inner copy of an unencrypted object. A sealed one that replaced it
+  /// since its record was read arrives with the wrapped data key of its old
+  /// place, which nobody can open: it is deleted again, and the copy starts
+  /// over.
   Future<void> _copyPlain(String sourceKey, String destKey) async {
     await _inner.copy(sourceKey, destKey);
     final copied = await _inner.head(destKey);
@@ -150,9 +152,9 @@ final class SealedTransfers {
   bool _isPlain(ObjectInfo info) =>
       !_seen.isSealed(info) && !_seen.isOldEncrypted(info);
 
-  /// Makes the record of the plain object [info] true when the bytes proved it
-  /// wrong: an inner copy or move carries the stored record, and it would be
-  /// one of its body then.
+  /// Makes the record of the unencrypted object [info] true when the bytes
+  /// proved it wrong: an inner copy or move carries the stored record, and it
+  /// would be one of its body then.
   Future<void> _settle(ObjectInfo info) async {
     if (info is! UnboundObjectInfo || info.recordStands) return;
     await _seen.settle(info);
@@ -160,7 +162,7 @@ final class SealedTransfers {
     throw const _SourceMoved();
   }
 
-  /// Moves the sealed object [info] with [inner]: the grant is sealed for
+  /// Moves the sealed object [info] with [inner]: the data key is sealed for
   /// [destKey] first, and goes into the record the move itself writes.
   Future<void> _moveSealed(
     ObjectInfo info,
@@ -223,8 +225,9 @@ final class SealedTransfers {
   }
 
   /// Writes the encrypted object [info] at [destKey]: a sealed one with its
-  /// stored bytes and a grant for that place, an old one sealed anew. The names
-  /// of a later build go along when it [moves], and a copy starts with none.
+  /// stored bytes and a wrapped data key for that place, an old one sealed
+  /// anew. The names of a later build go along when it [moves], and a copy
+  /// starts with none.
   ///
   /// Onto its own key it commits over the version it read and no other, so a
   /// write that lands before the commit is never put back. A store with no

@@ -60,8 +60,8 @@ import 'formats_table.dart';
 ///   names every format row with its reason, and every from_N folder under
 ///   lib/ is a row's reader folder; a new one fails until it is added with
 ///   its reason (and the list of truths is four: the body, the record, the
-///   encryption framing, the volume's place; a fifth is the user's
-///   decision).
+///   encryption framing, the volume's place; a fifth is the
+///   maintainer's decision).
 /// - F10 a fixture is taken at every change of a format version: a committed
 ///   store under `test/fixtures/compat/<tag>/<stack>`, written by that tag's
 ///   own code and held by `test/guards/compat_fixtures_guard_test.dart`.

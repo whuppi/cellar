@@ -1,4 +1,4 @@
-/// The IndexedDB mark's `writer` gate (P1): a mark that names a minor above
+/// The IndexedDB mark's `writer` gate: a mark that names a minor above
 /// this build's makes the build read the store and change nothing in it. The
 /// marks are raised by plain IndexedDB calls, never through cellar.
 library;

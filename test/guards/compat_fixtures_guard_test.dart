@@ -20,7 +20,7 @@ import 'spec_freeze_guard_test.dart' show releasedVersions;
 ///   store a release wrote. A folder whose tag does not exist yet may be written
 ///   again, by the code the tag will have, and a manifest may always gain the
 ///   rows of new packs (`fixture_freeze.dart`);
-/// - size: each pack is at most 512 KiB and the whole folder at most 8 MiB;
+/// - size: each pack is at most 512 KiB and the folder of a tag at most 4 MiB;
 /// - coverage: each tag the format table names has a pack and a record for every
 ///   stack and every seed the battery knows.
 /// Git is read from the local clone, but for one question that only a changed

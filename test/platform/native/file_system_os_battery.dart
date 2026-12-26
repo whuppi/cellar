@@ -810,8 +810,7 @@ void registerFileSystemOsTests() {
   });
 
   group('the NT numbers', () {
-    test('ntPathOf maps each form of an absolute path, as the plan\'s table '
-        '1.6 says', () {
+    test('ntPathOf maps each form of an absolute path', () {
       expect(ntPathOf(r'\\?\C:\a\b'), r'\??\C:\a\b');
       expect(ntPathOf(r'\\?\UNC\srv\share\a'), r'\??\UNC\srv\share\a');
       expect(ntPathOf(r'\\.\C:\a'), r'\??\C:\a');
@@ -830,7 +829,7 @@ void registerFileSystemOsTests() {
     });
 
     test('ntFailure takes the code of each status cellar names', () {
-      // Each row is a status of section 1.3's table and its Win32 code.
+      // Each row is a status and its Win32 code.
       const rows = <(int, int)>[
         (0xC0000002, 1),
         (0xC0000003, 87),

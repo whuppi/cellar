@@ -471,13 +471,13 @@ void runAgeStampBattery() {
       );
       addTearDown(runner.dispose);
 
-      // A pass hears the source; the write then gets its answer (A-1).
+      // A pass hears the source; the write then gets its answer.
       await runner.evaluate('b');
       await scope.write('k', _bytes(10));
       expect(
         store.agedFromOf('k'),
         _today,
-        reason: 'A-1: the write stamps the trusted answer plus monotonic time',
+        reason: 'the write stamps the trusted answer plus monotonic time',
       );
       store.setStoreDate('k', DateTime.utc(2020, 1, 1));
 
@@ -518,7 +518,7 @@ void runAgeStampBattery() {
       expect(
         store.agedFromOf('k'),
         isNull,
-        reason: 'A-1: no answer in this run, so no stamp',
+        reason: 'no answer in this run, so no stamp',
       );
       store.setStoreDate('k', DateTime.utc(2020, 1, 1));
       await runner.evaluate('b');
@@ -529,12 +529,12 @@ void runAgeStampBattery() {
       expect(
         store.agedFromOf('k'),
         _today,
-        reason: 'A-2: stamped with the trusted time',
+        reason: 'stamped with the trusted time',
       );
       expect(
         await store.exists('k'),
         isTrue,
-        reason: 'A-2: kept in the pass that stamped it',
+        reason: 'kept in the pass that stamped it',
       );
 
       sourceTime = _today.add(_maxAge).subtract(const Duration(seconds: 1));
@@ -564,10 +564,10 @@ void runAgeStampBattery() {
       expect(
         store.agedFromOf('a1'),
         _today,
-        reason: 'A-1: the stamp is the trusted time, not the device date',
+        reason: 'the stamp is the trusted time, not the device date',
       );
 
-      // C-1: an old object whose stamp is later than the trusted time.
+      // An old object whose stamp is later than the trusted time.
       await scope.write('c1', _bytes(10));
       store.setAgedFrom('c1', DateTime.utc(2030, 6, 1));
       store.setStoreDate('c1', DateTime.utc(2030, 6, 1));
@@ -577,7 +577,7 @@ void runAgeStampBattery() {
       expect(
         store.agedFromOf('c1'),
         _today,
-        reason: 'C-1: a stamp later than the trusted time is reset to it',
+        reason: 'a stamp later than the trusted time is reset to it',
       );
       expect(
         await store.exists('c1'),
@@ -590,12 +590,12 @@ void runAgeStampBattery() {
       expect(
         await store.exists('a1'),
         isFalse,
-        reason: 'A-1: maxAge after the trusted write time',
+        reason: 'maxAge after the trusted write time',
       );
       expect(
         await store.exists('c1'),
         isFalse,
-        reason: 'C-1: maxAge after the trusted pass, never kept to 2030',
+        reason: 'maxAge after the trusted pass, never kept to 2030',
       );
     }, timeout: t(10));
 
@@ -618,7 +618,7 @@ void runAgeStampBattery() {
       expect(
         store.agedFromOf('k'),
         monday,
-        reason: 'B-2: the later of the device clock and the believed time',
+        reason: 'the later of the device clock and the believed time',
       );
       store.setStoreDate('k', DateTime.utc(2020, 1, 1));
       await runner.dispose();
@@ -663,12 +663,12 @@ void runAgeStampBattery() {
       expect(
         store.agedFromOf('stamped'),
         _today,
-        reason: 'C-2: a stamp later than the clock is reset to it',
+        reason: 'a stamp later than the clock is reset to it',
       );
       expect(
         store.agedFromOf('bare'),
         _today,
-        reason: 'C-2: an unstamped object dated ahead gets a stamp',
+        reason: 'an unstamped object dated ahead gets a stamp',
       );
       expect(
         await store.exists('stamped'),

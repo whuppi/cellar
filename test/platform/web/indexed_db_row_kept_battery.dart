@@ -1,4 +1,4 @@
-/// `reserved/kept/<generation>` (P61): the parts of a generation that a row of
+/// `reserved/kept/<generation>`: the parts of a generation that a row of
 /// that name holds are never removed by a sweep, whatever the row's value; a
 /// clear removes the row and the parts. A later build writes the row by plain
 /// IndexedDB calls.
@@ -14,7 +14,7 @@ import 'indexed_db_helpers.dart';
 
 var _databases = 0;
 
-/// Registers the P61 tests of IndexedDB.
+/// Registers the tests of the kept rows.
 void registerIndexedDbRowKeptTests() {
   group('IndexedDB kept rows', () {
     test('a generation named by a kept row keeps its parts through a sweep, '

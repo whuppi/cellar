@@ -112,7 +112,7 @@ final class _Rig {
   fail('no two keys shared a bit');
 }
 
-/// The laws of a clock that moves while a bucket is kept (plan A8, group 4):
+/// The laws of a clock that moves while a bucket is kept:
 /// objects age against the earlier of the clock and the time the last pass
 /// saved, so a clock set forward is believed one pass late.
 void _clockMoves() {

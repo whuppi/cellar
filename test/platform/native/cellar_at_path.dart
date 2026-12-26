@@ -3,7 +3,7 @@
 /// `path/<bucket>`, and for an encrypted bucket an [EncryptedBackend] whose
 /// `plaintextStore` is `path/.cellar-plaintext/<bucket>`.
 ///
-/// A cellar does not dispose the backends its caller built (ruling 10). The
+/// A cellar does not dispose the backends its caller built. The
 /// helper builds them, so it records them, and [DisposeAtPath.disposeWithBackends]
 /// disposes them with the cellar.
 library;

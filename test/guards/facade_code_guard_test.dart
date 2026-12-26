@@ -131,8 +131,7 @@ String _returnType(String line) =>
     _topLevelFunction.firstMatch(line)?.group(1) ?? '';
 
 /// The hits the tree has today, one per rule, in the order of
-/// [facadeHits]. Stage 2 removes each line as its fix lands; a line is never
-/// added here.
+/// [facadeHits]. A fix takes its line out; a line is never added here.
 const _expected = <String>[];
 
 void main() {
@@ -143,8 +142,8 @@ void main() {
       found,
       _expected,
       reason:
-          'the facade hits must be exactly the expected list, which stage 2 '
-          'empties:\n${found.join('\n')}',
+          'the facade hits must be exactly the expected list:\n'
+          '${found.join('\n')}',
     );
   });
 }

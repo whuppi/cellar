@@ -177,7 +177,7 @@ void registerCellarAtPathTests() {
                 .having((error) => error.step, 'step', contains('evicting')),
           ),
         );
-        // Ruling 10: the cellar does not dispose the backend its caller built,
+        // The cellar does not dispose the backend its caller built,
         // so its owner file is still there after the cellar's dispose threw.
         expect(
           _ownerFiles(tempDir),

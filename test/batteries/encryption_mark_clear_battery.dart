@@ -1,5 +1,4 @@
-/// The encryption mark through a clear, by the ruling of part 19: a store is born
-/// 2 only on proof that it holds nothing but cellar's own state; a mark the layer
+/// The encryption mark through a clear: a store is born 2 only on proof that it holds nothing but cellar's own state; a mark the layer
 /// owes is written before its next change; a write-back that cannot land is
 /// reported. The inner store here is a test double that counts and fails writes
 /// of the mark, on the two shapes a clear can take: an inner store with a clearer
@@ -91,7 +90,7 @@ Future<void> _mark(StorageBackend raw, Map<String, Object?> facts) => raw.write(
 );
 
 void runEncryptionMarkClearBattery() {
-  group('the encryption mark through a clear (part 19)', () {
+  group('the encryption mark through a clear', () {
     for (final shape in ['clearer', 'delete']) {
       test(
         '$shape: a clear whose mark write-back fails throws a WriteError',
@@ -283,7 +282,7 @@ void runEncryptionMarkClearBattery() {
     }
   });
 
-  group('the owing instance merges into the mark it finds (part 21)', () {
+  group('the owing instance merges into the mark it finds', () {
     for (final shape in ['clearer', 'delete']) {
       // A clear loses its write-back, and another writer opens in the window and
       // writes its own mark before the owing instance's next change.
@@ -296,7 +295,7 @@ void runEncryptionMarkClearBattery() {
         await _mark(s.raw, facts);
         final a = _layer(s.mark);
         await a.write('a', _plain);
-        // A later build raises the gates while this instance runs (P1's limit):
+        // A later build raises the gates while this instance runs:
         // the instance wrote under the mark before, and clears under the raised one.
         await _mark(s.raw, {...facts, ...raised});
         s.mark.marksToFail = 1;

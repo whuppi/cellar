@@ -454,10 +454,10 @@ final class PartRecords {
   ///
   /// The encryption layer's seal entry is counted at its longest, since a later
   /// move or change of the wrapping key can write a longer one: 244 characters,
-  /// or, with a run table, the table as it is and the grant at 166 characters.
-  /// Text that does not match the entry's pattern counts as the longer of its
-  /// real length and 244, and the store refuses nothing on shape, since judging
-  /// an entry is the layer's job.
+  /// or, with a run table, the table as it is and the wrapped data key at 166
+  /// characters. Text that does not match the entry's pattern counts as the
+  /// longer of its real length and 244, and the store refuses nothing on shape,
+  /// since judging an entry is the layer's job.
   void checkProjectedRecord(
     String key,
     String? contentType,

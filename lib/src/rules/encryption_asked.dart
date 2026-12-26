@@ -4,7 +4,7 @@ import 'package:cellar/src/contract/write_options.dart';
 /// What a backend with no encryption layer does with a write: nothing when
 /// [options] does not ask for encryption, else [CapabilityMissingError] for
 /// `encryption` naming [backend], before a byte is stored. A caller that asked
-/// for an encrypted object is never given a plain one.
+/// for an encrypted object is never given an unencrypted one.
 void refuseEncryptionAsked(String key, WriteOptions options, String backend) {
   if (options.encrypt ?? false) {
     throw encryptionMissing(

@@ -245,7 +245,7 @@ void runStateRecordBattery(
         await second.write(_key(i), _bytes(10));
       }
       await cellarOpenPassesIdle(second);
-      // The open pass (P1) walks once; the writes under the limit list nothing.
+      // The open pass walks once; the writes under the limit list nothing.
       expect(spy.walks, 1, reason: 'writes under the limit list nothing');
 
       for (var i = 8; i < 11; i++) {
@@ -266,7 +266,7 @@ void runStateRecordBattery(
 
       final spy = makeSpy();
       final second = await _openWith(spy, enforcing);
-      // The open pass (P1) walks once, and that walk counts the bytes. The pass
+      // The open pass walks once, and that walk counts the bytes. The pass
       // is serialised behind open, so its walk starts after open has returned.
       await cellarOpenPassesIdle(second);
       expect(spy.walks, 1);

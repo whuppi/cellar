@@ -117,8 +117,8 @@ void main() {
           ..._confessions,
         ]),
         reason:
-            'the doc hits must be exactly the expected list, which stage 2 '
-            'empties:\n${found.join('\n')}',
+            'the doc hits must be exactly the expected list:\n'
+            '${found.join('\n')}',
       );
     },
   );

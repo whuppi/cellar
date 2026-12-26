@@ -18,7 +18,7 @@ int _word(ByteData data, int offset, Endian endian) {
   return high * 0x100000000 + low;
 }
 
-/// The layouts of plan section 1.2, on a 64-bit target. A host that is not
+/// The layouts of the NT structs, on a 64-bit target. A host that is not
 /// 64-bit has other sizes, so the group is skipped there by asking the size of
 /// a pointer, not by naming a platform.
 void registerWin32StructTests() {

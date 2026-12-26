@@ -2,7 +2,7 @@
 ///
 /// Every deleting age rule reads this and no other clock: `maxAge` and the
 /// retention of a volume copy in flight. Without a trusted source it is the
-/// device clock's reading, which the age rule (P1-P5) has an earlier look
+/// device clock's reading, which the age rule has an earlier look
 /// save. With one, the trusted-time rules decide:
 ///
 /// 1. The source answers T: the deletion believes T, and the caller keeps T

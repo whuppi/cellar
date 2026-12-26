@@ -1,4 +1,4 @@
-/// The variant `no-blob-put` (plan 15, section 2): a browser that refuses to store
+/// The variant `no-blob-put`: a browser that refuses to store
 /// a Blob value. A 2.0.0 writer stores a full part as a Blob where the browser
 /// stores Blobs, and nothing else; here it stores none, so a write that needs a
 /// full part fails with the browser's own error, and the object it would replace

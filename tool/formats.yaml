@@ -2,7 +2,8 @@
 # this file, and none keeps its own list.
 #
 # An owner is the code that owns stored bytes and a number: file_system,
-# indexed_db, encryption, part_store, and chunked (the retired chunk layer).
+# indexed_db, encryption, part_store, cellar_state (the record a bucket's
+# lifecycle runner keeps), and chunked (the retired chunk layer).
 # Formats are numbered per owner, apart from the package version.
 #
 # Owner fields:

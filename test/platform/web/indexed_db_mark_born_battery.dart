@@ -1,4 +1,4 @@
-/// The IndexedDB mark's writing rule (P2): a mark is written when it is
+/// The IndexedDB mark's writing rule: a mark is written when it is
 /// missing, and `born` is written once, at the mark's creation. These are
 /// checked by plain IndexedDB calls on the raw mark row.
 library;
@@ -52,7 +52,7 @@ Future<void> _deleteRaw(String name) {
   return completer.future;
 }
 
-/// Registers the P2 tests of the IndexedDB mark.
+/// Registers the tests of the IndexedDB mark's writing rule.
 void registerIndexedDbMarkBornTests() {
   group('the IndexedDB mark, writing rule', () {
     test('a database deleted under a live instance gets its mark again at '

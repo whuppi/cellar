@@ -1,4 +1,4 @@
-// Behaviour laws of plan A7: the version is never a time. A body is dated by the
+// The version is never a time. A body is dated by the
 // device's clock; a clock set back or forward changes no version, and a clock
 // far ahead cannot poison the bucket.
 
@@ -13,8 +13,8 @@ final DateTime _today = DateTime.utc(2026, 12, 15, 12);
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
-void registerFileSystemClockA7Tests() {
-  group('A7: the version is never a time', () {
+void registerFileSystemClockVersionTests() {
+  group('the version is never a time', () {
     test(
       'law 1: 2030 and back: B and C are dated today, have sidecars, and their '
       'stamps do not repeat',

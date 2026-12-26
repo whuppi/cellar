@@ -245,8 +245,9 @@ final class SealedObjects {
     ),
   );
 
-  /// Opens the grant of the object at [key] that [inner] describes, over its
-  /// [stored] bytes; [proveLength] opens its end too. The caller disposes it.
+  /// Opens the wrapped data key of the object at [key] that [inner] describes,
+  /// over its [stored] bytes; [proveLength] opens its end too. The caller
+  /// disposes it.
   Future<OpenSeal> open(
     String key,
     ObjectInfo inner,
@@ -312,7 +313,7 @@ final class SealedObjects {
   }
 
   /// The value of the seal entry for the same body at [destKey]: [seal]'s data
-  /// key, its grant opened again, sealed under the wrapping key the application
+  /// key, unwrapped again and sealed under the wrapping key the application
   /// answers for that place.
   Future<String> entryFor(OpenSeal seal, String destKey) async {
     final wrappingKey = await _wrappingKeys.current(_place(destKey));
@@ -397,7 +398,8 @@ final class SealedObjects {
     return frame;
   }
 
-  /// The wrapping key of [entry]'s grant for the object at [key].
+  /// The wrapping key that [entry]'s data key is sealed under, for the object
+  /// at [key].
   Future<WrappingKey> _wrappingKeyOf(String key, SealEntry entry) async =>
       await _wrappingKeys.withId(entry.grant.wrappingKeyId, _place(key)) ??
       (throw EncryptionKeyMissingError(key));

@@ -1,4 +1,4 @@
-/// The IndexedDB backend's public constructor takes no clock (P66): a clock is
+/// The IndexedDB backend's public constructor takes no clock: a clock is
 /// a seam of the tests, reached through `indexedDbBackendWithSeams`, as the file
 /// system's seam is. The web and the unsupported twin both declare that seam.
 library;

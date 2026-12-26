@@ -1067,7 +1067,7 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
   });
 
-  group('P47: a live chunk key is no object of its own', () {
+  group('a live chunk key is no object of its own', () {
     test('exists is false, a write or delete of a live chunk key leaves the '
         'chunks whole, and the object reads byte for byte', () async {
       final name = _name('p47_bare_chunk');
@@ -1092,39 +1092,36 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
   });
 
-  group(
-    'P48: 1.0.0 never wrote cellar.crc32, so the name is the caller\'s',
-    () {
-      test('a manifest with a caller\'s cellar.crc32 reads its bytes, and the '
-          'drain carries the name into the 2.0 record', () async {
-        final name = _name('p48_crc');
-        await makeOldStore(name);
-        final bytes = _bytesOf('bytes under a caller checksum name');
-        await plantOldChunkedObject(
-          name,
-          'k',
-          bytes,
-          metadata: {'cellar.crc32': 'deadbeef'},
-        );
-        // The drain passes by an object that a reader holds, so it starts only
-        // when the read of the old object is over.
-        final readOver = Completer<void>();
-        debugBeforeDrain = () => readOver.future;
-        final backend = IndexedDbBackend(databaseName: name);
-        try {
-          expect(await backend.exists('__probe__'), isFalse);
-          expect(await backend.read('k'), bytes);
-          readOver.complete();
-          await waitForOldStoreDrained(name, backend);
-        } finally {
-          if (!readOver.isCompleted) readOver.complete();
-          await backend.dispose();
-        }
-        final record = await rawObjectRecord(name, 'k');
-        expect((record!['metadata']! as Map)['cellar.crc32'], 'deadbeef');
-      }, timeout: t(30));
-    },
-  );
+  group('1.0.0 never wrote cellar.crc32, so the name is the caller\'s', () {
+    test('a manifest with a caller\'s cellar.crc32 reads its bytes, and the '
+        'drain carries the name into the 2.0 record', () async {
+      final name = _name('p48_crc');
+      await makeOldStore(name);
+      final bytes = _bytesOf('bytes under a caller checksum name');
+      await plantOldChunkedObject(
+        name,
+        'k',
+        bytes,
+        metadata: {'cellar.crc32': 'deadbeef'},
+      );
+      // The drain passes by an object that a reader holds, so it starts only
+      // when the read of the old object is over.
+      final readOver = Completer<void>();
+      debugBeforeDrain = () => readOver.future;
+      final backend = IndexedDbBackend(databaseName: name);
+      try {
+        expect(await backend.exists('__probe__'), isFalse);
+        expect(await backend.read('k'), bytes);
+        readOver.complete();
+        await waitForOldStoreDrained(name, backend);
+      } finally {
+        if (!readOver.isCompleted) readOver.complete();
+        await backend.dispose();
+      }
+      final record = await rawObjectRecord(name, 'k');
+      expect((record!['metadata']! as Map)['cellar.crc32'], 'deadbeef');
+    }, timeout: t(30));
+  });
 
   group('a reap of a live object whose manifest answers nothing once', () {
     final bytes = Uint8List.fromList(
@@ -1169,7 +1166,7 @@ void runIndexedDbMigrationsBattery() {
     );
   });
 
-  group('a get that answers nothing for a row that is there (part 20)', () {
+  group('a get that answers nothing for a row that is there', () {
     final bytes = Uint8List.fromList(
       List.generate(3 * 64 * 1024, (i) => i % 251),
     );
@@ -1349,7 +1346,7 @@ void runIndexedDbMigrationsBattery() {
     );
   });
 
-  group('P27: an old object is read and copied one part at a time', () {
+  group('an old object is read and copied one part at a time', () {
     test('no Uint8List the host returns is larger than one part, during a '
         'stream, a copy or the drain', () async {
       final name = _name('p27_parts');
@@ -1409,7 +1406,7 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(60));
   });
 
-  group('P27 gap: one version of an old object under a read', () {
+  group('one version of an old object under a read', () {
     final versionA = Uint8List(3 * bodyPartSize);
     final versionB = Uint8List(3 * bodyPartSize);
     for (var i = 0; i < versionA.length; i++) {
@@ -1613,7 +1610,7 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(60));
   });
 
-  group('P27: a value is a copy, and the 512-chunk object is read whole', () {
+  group('a value is a copy, and the 512-chunk object is read whole', () {
     test(
       'e bodyOf returns bytes that do not share the browser buffer',
       () async {
@@ -1675,7 +1672,7 @@ void runIndexedDbMigrationsBattery() {
   });
 
   group(
-    'P22: a chunk-shaped plain row, with and without a manifest of its owner',
+    'a chunk-shaped plain row, with and without a manifest of its owner',
     () {
       final chunked = Uint8List.fromList(
         List.generate(2 * 64 * 1024, (i) => i % 251),
@@ -1751,7 +1748,7 @@ void runIndexedDbMigrationsBattery() {
     },
   );
 
-  group('P22 leak check: after each change the files store holds no row of the old object', () {
+  group('leak check: after each change the files store holds no row of the old object', () {
     final chunked = Uint8List.fromList(
       List.generate(2 * 64 * 1024, (i) => i % 251),
     );
@@ -1891,7 +1888,7 @@ void runIndexedDbMigrationsBattery() {
     );
   });
 
-  group('P22 removal record: a change while a read is open', () {
+  group('removal record: a change while a read is open', () {
     // Three parts: the delete below runs after the first part is delivered and
     // before the second is read, so a stream that still needs the chunks sees
     // them gone.
@@ -2328,7 +2325,7 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(60));
   });
 
-  group('P22 prefix delete: over the rows of old objects', () {
+  group('prefix delete: over the rows of old objects', () {
     final three = Uint8List.fromList(List.generate(300, (i) => i % 251));
     final plain = Uint8List.fromList([7, 7, 7]);
 
@@ -2517,7 +2514,7 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
   });
 
-  group('P22 pins: a chunk-shaped row that no manifest names', () {
+  group('pins: a chunk-shaped row that no manifest names', () {
     const keys = ['d__g0__c0', 'keep__g0__c0', 'orphan__g0__c0'];
 
     test('is read, replaced and deleted by its key, is in no listing and no '
@@ -2584,7 +2581,7 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(30));
   });
 
-  group('P22 walks: a walk of files asks for no chunk value', () {
+  group('walks: a walk of files asks for no chunk value', () {
     const reader = IndexedDbFrom1Reader();
 
     Future<web.IDBDatabase> openWalked(String label) async {
@@ -2667,7 +2664,7 @@ void runIndexedDbMigrationsBattery() {
     }, timeout: t(60));
   });
 
-  group('P22: the drain counts each object it gives up on', () {
+  group('the drain counts each object it gives up on', () {
     Future<(String, List<String>)> drained(
       String label, {
       Future<void> Function(String name)? before,

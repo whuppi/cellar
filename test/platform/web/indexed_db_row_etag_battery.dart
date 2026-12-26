@@ -1,4 +1,4 @@
-/// The etag law (plan 11): work cellar does by itself never changes an etag. A
+/// The etag law: work cellar does by itself never changes an etag. A
 /// 1.0.0 object's etag, read before the drain moves it, is the etag the object
 /// has after the move, and a conditional call made with it after the drain
 /// succeeds.

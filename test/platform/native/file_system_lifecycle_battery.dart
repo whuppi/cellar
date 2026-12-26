@@ -106,7 +106,7 @@ void registerFileSystemLifecycleTests() {
       await cellar.write('fresh', _bytes(10));
       expect((await cellar.listKeys('')).length, 6);
 
-      // The first run only saves the clock (P2). A second run over the same
+      // The first run only saves the clock. A second run over the same
       // folder ages against that saved clock.
       await cellar.dispose();
       final (second, secondBackend) = await openAt(tempDir, lifecycle);

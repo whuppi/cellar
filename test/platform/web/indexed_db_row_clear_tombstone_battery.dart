@@ -1,5 +1,5 @@
 /// `clear()`, the sweep and `dispose` never wait on a removal the browser has
-/// blocked (plan 15, P52).
+/// blocked.
 ///
 /// Measured in Chrome (wrapper `chrome.sh`, raw lines; probe kept out of the
 /// tree): a holder opened on the name; `deleteDatabase` requested twice while
@@ -46,7 +46,7 @@ Future<web.IDBDatabase> _holdOpen(String name) {
 Future<JSAny?> _tombstone(String name, String volume) =>
     rawGet(name, 'reserved', 'volumes/.tombstone/$volume'.toJS);
 
-/// Registers the P52 tests of IndexedDB.
+/// Registers the tests of a removal the browser has blocked.
 void registerIndexedDbRowClearTombstoneTests() {
   group('IndexedDB removals the browser has blocked', () {
     test(

@@ -122,7 +122,7 @@ final class SeenInfo {
 
   /// Refuses a read of [info]'s object, which is not sealed, when nothing of it
   /// may be handed out: one of the encryptor format with no encryptor given, and
-  /// a plain one in a bucket that holds encrypted ones only.
+  /// an unencrypted one in a bucket that holds encrypted ones only.
   void refuseUnreadable(ObjectInfo info) {
     if (isOldEncrypted(info)) {
       if (_encryptorFormat != null) return;
@@ -231,9 +231,9 @@ final class SeenInfo {
 
   /// [info], whose record proves nothing, as the [first] bytes of its body show
   /// it: bytes that begin with a header the encryptor accepts are an encrypted
-  /// object, any others a plain one, whatever the record says. A plain object
-  /// that happens to begin with a header is then taken for encrypted, and its
-  /// read fails.
+  /// object, any others an unencrypted one, whatever the record says. An
+  /// unencrypted object that happens to begin with a header is then taken for
+  /// encrypted, and its read fails.
   ///
   /// The answer's metadata holds the caller's names of the record and a later
   /// build's, and the layer's as the bytes give them: the plaintext size comes from the header
@@ -309,8 +309,8 @@ final class SeenInfo {
     }
   }
 
-  /// [info] as a plain object: the caller's names of its record, and a later
-  /// build's.
+  /// [info] as an unencrypted object: the caller's names of its record, and a
+  /// later build's.
   ObjectInfo _judgedPlain(ObjectInfo info) {
     final caller = callerMetadata(
       info.metadata,
@@ -320,7 +320,7 @@ final class SeenInfo {
     final metadata = {
       ...caller,
       ...laterNamesOf(info.metadata),
-      // The bare name a plain object keeps is its caller's own.
+      // The bare name an unencrypted object keeps is its caller's own.
       if (caller.containsKey(encryptedName1_0)) metaEncrypted: 'false',
     };
     if (info is! UnboundObjectInfo) return info.copyWith(metadata: metadata);
@@ -330,13 +330,13 @@ final class SeenInfo {
     );
   }
 
-  /// [info] as the plain object its bytes showed it to be.
+  /// [info] as the unencrypted object its bytes showed it to be.
   ObjectInfo asPlain(ObjectInfo info) => _judgedPlain(info);
 
-  /// The marker a plain object needs beside the caller's [metadata]: one whose
-  /// caller says the bare `encrypted` gets the name that says it is not, so no
-  /// store reads it as an object of the encryptor format. None for a sealed
-  /// [info].
+  /// The marker an unencrypted object needs beside the caller's [metadata]: one
+  /// whose caller says the bare `encrypted` gets the name that says it is not,
+  /// so no store reads it as an object of the encryptor format. None for a
+  /// sealed [info].
   Map<String, String> plainMark(
     ObjectInfo? info,
     Map<String, String> metadata,

@@ -1,4 +1,4 @@
-/// Runs the `no-blob-put` variant (plan 15, section 2): the browser's
+/// Runs the `no-blob-put` variant: the browser's
 /// `IDBObjectStore.put` refuses a Blob value, as a browser that cannot store a
 /// Blob does. The patch is installed before the suite loads; the variant runs
 /// its own battery only, since under it every full part fails by design.

@@ -718,7 +718,7 @@ void _walk() {
 
       expect(probe.calls.where((c) => c == 'list'), isEmpty);
       expect(probe.calls.where((c) => c == 'listPage'), isEmpty);
-      // The open pass (P1) walks the empty bucket once; this run walks once.
+      // The open pass walks the empty bucket once; this run walks once.
       expect(probe.calls.where((c) => c == 'walk'), hasLength(2));
       // The heads of objects: the open also looks for the encryption mark.
       expect(probe.calls.where((c) => c.startsWith('head:k')), hasLength(20));
@@ -890,7 +890,7 @@ void _interruption() {
       ];
       await probe.listingBegun.future;
       await eventLoopTurn();
-      // The open pass (P1) is the only walk so far; the four calls wait behind
+      // The open pass is the only walk so far; the four calls wait behind
       // it.
       expect(probe.walksStarted, 1);
 
@@ -1184,7 +1184,7 @@ void _clockMoves() {
       // Dated 2020 by a clock that was wrong: the store's own dates say so.
       probe.memory.setLastModified('a', DateTime.utc(2020));
       probe.memory.setLastModified('b', DateTime.utc(2020));
-      // The first run only saves the clock (P2), and its record keeps it.
+      // The first run only saves the clock, and its record keeps it.
       await first.evaluate('cache');
       await first.dispose();
 
@@ -1439,7 +1439,7 @@ void _steering() {
       await sub.cancel();
 
       // `a` is old, but the run that first sees it has no earlier observation
-      // to age against (P2): it goes for maxBytes, and by age in the next run.
+      // to age against: it goes for maxBytes, and by age in the next run.
       expect(events, [
         'cache a 10 EvictionReason.maxBytes',
         'cache b 10 EvictionReason.maxBytes',
@@ -1647,7 +1647,7 @@ void _extraPass() {
 
       probe.hold!.complete();
       await Future.wait([first, second]);
-      // The open pass (P1) runs first; both callers share the one extra pass.
+      // The open pass runs first; both callers share the one extra pass.
       expect(probe.walksStarted, 2);
     });
   });
@@ -4146,8 +4146,8 @@ void _oversized() {
 
       expect(evicted, [for (var i = 0; i < 5; i++) _key(i), _key(100)]);
       expect(reasons.every((r) => r == EvictionReason.maxBytes), isTrue);
-      // The two walks are the open pass (P1) and the write's pass (plan A8,
-      // group 5): the settled total answers the storedBytes calls. A listing is
+      // The two walks are the open pass and the write's pass: the
+      // settled total answers the storedBytes calls. A listing is
       // a walk of listPage, so the listKeys below is one more.
       expect(store.walks, 2);
       expect(await cellar.listKeys(''), isEmpty);

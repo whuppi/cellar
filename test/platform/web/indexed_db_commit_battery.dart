@@ -688,7 +688,7 @@ void runIndexedDbCommitBattery() {
 
       test('a listing is a ReadError naming the prefix', () async {
         // A listing reads its page with getAll (listPage), so the failure is
-        // injected there (plan A8, group 5).
+        // injected there.
         _failRequests('getAll', onlyStore: 'objects');
         await expectLater(listAll(raw, 'p/'), throwsA(readError('p/')));
       });

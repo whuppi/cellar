@@ -100,26 +100,23 @@ void registerWindowsRefusalTests() {
       return hold;
     }
 
-    test(
-      'W0: a handle that shares nothing refuses a read open with code 32',
-      () {
-        final path = fileNamed('w0');
-        holdFile(path);
-        expect(
-          () => File(path).openSync(),
-          throwsA(
-            isA<FileSystemException>().having(
-              (e) => e.osError?.errorCode,
-              'code',
-              windowsSharingViolation,
-            ),
+    test('a handle that shares nothing refuses a read open with code 32', () {
+      final path = fileNamed('w0');
+      holdFile(path);
+      expect(
+        () => File(path).openSync(),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.osError?.errorCode,
+            'code',
+            windowsSharingViolation,
           ),
-        );
-      },
-    );
+        ),
+      );
+    });
 
     test(
-      'W1: held 200 ms, each read, the stream, the flush, a rename and a '
+      'held 200 ms, each read, the stream, the flush, a rename and a '
       'delete succeed after the release; a hard link does not wait',
       () async {
         final ops = <String, Future<void> Function(String)>{
@@ -158,7 +155,7 @@ void registerWindowsRefusalTests() {
       },
     );
 
-    test('W2: held 1,500 ms, each read, the stream and the flush throw code 32 '
+    test('held 1,500 ms, each read, the stream and the flush throw code 32 '
         'after 900 to 1,900 ms; a rename and a delete throw 32 or 5', () async {
       final ops = <String, (Future<void> Function(String), Set<int>)>{
         'readFile': ((p) async => port.readFile(p), {windowsSharingViolation}),
@@ -226,7 +223,7 @@ void registerWindowsRefusalTests() {
     });
 
     test(
-      'W3: a body held 1,500 ms: read throws a ReadError whose cause has code '
+      'a body held 1,500 ms: read throws a ReadError whose cause has code '
       '32, and the object is still there; a sidecar held the same: head throws '
       'a ReadError, never null, and nothing is ObjectNotFoundError',
       () async {
@@ -257,7 +254,7 @@ void registerWindowsRefusalTests() {
       },
     );
 
-    test('W4: a file that Everyone may not read makes readFile throw code 5 in '
+    test('a file that Everyone may not read makes readFile throw code 5 in '
         'under 300 ms', () async {
       final path = fileNamed('w4');
       final granted = await Process.run('icacls', [
@@ -272,28 +269,25 @@ void registerWindowsRefusalTests() {
       expect(took, lessThan(const Duration(milliseconds: 300)));
     });
 
-    test(
-      'W5: readFile of a folder throws code 336 in under 300 ms; a read of a '
-      'key that is a folder of objects throws ObjectNotFoundError in under '
-      '300 ms',
-      () async {
-        final folder = await _timedError(() => port.readFile(dir.path));
-        expect(_codeOf(folder.$2), windowsDirectoryNotSupported);
-        expect(folder.$1, lessThan(const Duration(milliseconds: 300)));
+    test('readFile of a folder throws code 336 in under 300 ms; a read of a '
+        'key that is a folder of objects throws ObjectNotFoundError in under '
+        '300 ms', () async {
+      final folder = await _timedError(() => port.readFile(dir.path));
+      expect(_codeOf(folder.$2), windowsDirectoryNotSupported);
+      expect(folder.$1, lessThan(const Duration(milliseconds: 300)));
 
-        final backend = FileSystemBackend(dir.path);
-        addTearDown(backend.dispose);
-        await backend.write('a/b', _bytesOf(10));
-        final key = await _timedError(() async {
-          await backend.read('a');
-        });
-        expect(key.$2, isA<ObjectNotFoundError>());
-        expect(key.$1, lessThan(const Duration(milliseconds: 300)));
-      },
-    );
+      final backend = FileSystemBackend(dir.path);
+      addTearDown(backend.dispose);
+      await backend.write('a/b', _bytesOf(10));
+      final key = await _timedError(() async {
+        await backend.read('a');
+      });
+      expect(key.$2, isA<ObjectNotFoundError>());
+      expect(key.$1, lessThan(const Duration(milliseconds: 300)));
+    });
 
     test(
-      'W6: an empty file reads as 0 bytes; a file of 65,536 and of 200,000 '
+      'an empty file reads as 0 bytes; a file of 65,536 and of 200,000 '
       'bytes reads whole and as a stream, equal to what was written; a range '
       'past the end is empty; a prefix longer than the file is the file',
       () async {
@@ -314,7 +308,7 @@ void registerWindowsRefusalTests() {
       },
     );
 
-    test('W7: a file written by dart:io reads back through a `/` path, and '
+    test('a file written by dart:io reads back through a `/` path, and '
         'through a path over 300 characters', () async {
       Directory('${dir.path}/sub').createSync();
       File('${dir.path}/sub/w7.bin').writeAsBytesSync(_bytesOf(10));
@@ -327,7 +321,7 @@ void registerWindowsRefusalTests() {
       expect(await port.readFile(long.path), _bytesOf(10));
     });
 
-    test('W7b: the same file through the \\\\localhost form of its drive, and '
+    test('the same file through the \\\\localhost form of its drive, and '
         'through a relative path; a path with a `.` added reads it without the '
         'dot', () async {
       Directory('${dir.path}/sub').createSync();
@@ -354,7 +348,7 @@ void registerWindowsRefusalTests() {
       expect(await port.readFile('${dir.path}/sub/w7.bin.'), _bytesOf(10));
     });
 
-    test('W8: a key materialized while a dart:io handle holds its file: the delete '
+    test('a key materialized while a dart:io handle holds its file: the delete '
         'returns without error, the key is gone, the handle reads the old bytes, a '
         'new write of the key succeeds while the handle is held, and no tombstone '
         'is left once the handle is closed and a sweep has run', () async {
@@ -374,7 +368,7 @@ void registerWindowsRefusalTests() {
       });
 
       final (took, error) = await _timedError(() => backend.delete('k'));
-      print('W8: delete took ${took.inMilliseconds} ms, ${_describe(error)}');
+      print('delete took ${took.inMilliseconds} ms, ${_describe(error)}');
       expect(error, isNull);
       expect(await backend.head('k'), isNull);
       final keys = [await for (final entry in backend.walk('')) entry.key];
@@ -398,7 +392,7 @@ void registerWindowsRefusalTests() {
       expect(tombstones, isEmpty);
     });
 
-    test('W8b: the same with the handle on the link opened without delete sharing: '
+    test('the same with the handle on the link opened without delete sharing: '
         'the delete and the write return without error, and the handle still reads '
         'the old bytes', () async {
       final backend = FileSystemBackend(dir.path);
@@ -416,7 +410,7 @@ void registerWindowsRefusalTests() {
         () => backend.write('k', _freshBytes()),
       );
       print(
-        'W8b: delete took ${took.inMilliseconds} ms, ${_describe(error)}; '
+        'delete took ${took.inMilliseconds} ms, ${_describe(error)}; '
         'write took ${writeTook.inMilliseconds} ms, ${_describe(writeError)}',
       );
       expect(error, isNull);
@@ -424,7 +418,7 @@ void registerWindowsRefusalTests() {
       expect(await File(linkPath).readAsBytes(), old);
     });
 
-    test('W9: the eviction of old, its sidecar held 200 ms: old is evicted and '
+    test('the eviction of old, its sidecar held 200 ms: old is evicted and '
         'no error is reported', () async {
       final (cellar, errors) = await _openEviction(dir.path);
       addTearDown(cellar.disposeWithBackends);
@@ -441,7 +435,7 @@ void registerWindowsRefusalTests() {
       expect(errors, isEmpty);
     });
 
-    test('W9: the same, the sidecar held 2 s: old is kept and one error whose '
+    test('the same, the sidecar held 2 s: old is kept and one error whose '
         'cause has code 32 is reported', () async {
       final (cellar, errors) = await _openEviction(dir.path);
       addTearDown(cellar.disposeWithBackends);

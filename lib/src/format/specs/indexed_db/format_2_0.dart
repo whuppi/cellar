@@ -1,6 +1,6 @@
 /// IndexedDB's format 2.0: every object store row, database and OPFS folder
-/// name a web bucket creates, and every record it writes, at database version
-/// 2 and format major 2, minor 0.
+/// name a web bucket creates, and every record it writes, at schema version 2
+/// (which opens database version 2000) and format major 2, minor 0.
 ///
 /// A record lists only the fields this build writes. A key the encoder always
 /// writes is required; a key it writes only sometimes is optional, and its

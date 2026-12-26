@@ -1,4 +1,4 @@
-// Laws of plan A9, group 7: a decrypted handle belongs to the instance that
+// A decrypted handle belongs to the instance that
 // made it. The encryption layer hands its plaintext to the backend's own
 // handles folder, which the backend's owner lock guards, and no instance
 // removes a handle of another. Runs on the volatile disk, so two instances
@@ -210,7 +210,7 @@ Future<List<String>> _handleFiles(VolatileFileSystem disk) async => [
 
 void registerPlaintextHandlesTests() {
   group(
-    'A9 group 7: a decrypted handle belongs to the instance that made it',
+    'two instances: a decrypted handle belongs to the instance that made it',
     () {
       test("a second instance's first materialize leaves the first instance's "
           'handles readable, on a filesystem that refuses links', () async {

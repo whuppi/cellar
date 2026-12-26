@@ -340,7 +340,7 @@ void _emissions() {
         lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
       );
       // The first run saves the stamp; the second run's open pass ages against
-      // it (P1), so its eviction is announced on the second cellar's stream.
+      // it, so its eviction is announced on the second cellar's stream.
       final first = open0();
       await first.open();
       await first.write('old', Uint8List.fromList([1]));
@@ -385,7 +385,7 @@ void _emissions() {
         keyPrefix: 'user/u1',
         lifecycles: {'cache': const Lifecycle(maxAge: Duration(days: 7))},
       );
-      // The first run saves the stamp; the second run ages against it (P1).
+      // The first run saves the stamp; the second run ages against it.
       final first = open0();
       await first.open();
       await first.write('notes/draft', Uint8List.fromList([1]));

@@ -116,9 +116,10 @@ final class BucketConfig {
   /// What this bucket holds in a cellar that was given encryption; a cellar
   /// without it stores every bucket plain.
   ///
-  /// By default every object is encrypted, and a plain one found in the store
-  /// is refused with `UnencryptedObjectError`: cellar cannot tell an object written
-  /// before the bucket was encrypted from one that another party put there.
+  /// By default every object is encrypted, and an unencrypted one found in the
+  /// store is refused with `UnencryptedObjectError`: cellar cannot tell an
+  /// object written before the bucket was encrypted from one that another party
+  /// put there.
   final EncryptionMode encryptionMode;
 }
 

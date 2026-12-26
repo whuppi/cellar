@@ -5,7 +5,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/src/testing/storage_backend/fixture_bytes.dart';
 
 /// A write that asks for encryption is stored encrypted or refused: a caller
-/// that asked for an encrypted object is never given a plain one.
+/// that asked for an encrypted object is never given an unencrypted one.
 void encryptionAskedLaw(Suite s, StorageBackend Function() backend) {
   final expect = s.expect;
   s.group('a write that asks for encryption is never stored plain', () {

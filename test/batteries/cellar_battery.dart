@@ -1282,7 +1282,7 @@ void _lifecycleEviction() {
         expect(await cellar.exists('old'), isTrue, reason: 'no stamp yet');
         await cellar.dispose();
 
-        // The next run ages against the stamp that first run saved (P1).
+        // The next run ages against the stamp that first run saved.
         final next = Cellar.withBackends(
           {'cache': backend},
           defaultBucket: 'cache',
@@ -1432,7 +1432,7 @@ void _lifecycleEviction() {
         DateTime.now().toUtc().subtract(const Duration(days: 8)),
       );
 
-      // The first run saves its stamp; the next run ages against it (P1).
+      // The first run saves its stamp; the next run ages against it.
       await cellar.runLifecycle();
       expect(await cellar.exists('old'), isTrue, reason: 'no stamp yet');
       await cellar.dispose();

@@ -1,4 +1,4 @@
-/// M16: a copy does not tear when its source is rewritten while it runs. The
+/// A copy does not tear when its source is rewritten while it runs. The
 /// copy pins the source's version before it reads that version's parts, so the
 /// destination is the pinned version whole, and the source keeps its new one.
 /// A verify takes the checksum and the bytes from one version in the same way.

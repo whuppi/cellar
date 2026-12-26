@@ -4,7 +4,7 @@
 # api_modifiers_guard_test.dart; a type exported from lib/cellar.dart,
 # lib/backend.dart or lib/testing.dart and not listed here is not checked.
 
-# Errors (P13): every error class is final; the root is abstract final.
+# Errors: every error class is final; the root is abstract final.
 StorageError	abstract final
 ObjectNotFoundError	final
 EncryptionKeyMissingError	final
@@ -30,7 +30,7 @@ CapabilityMissingError	final
 VolumeInUseError	final
 LifecycleStopTimeoutError	final
 
-# Closed classes (P14).
+# Closed classes.
 Cellar	final
 StorageScope	final
 ObjectInfo	final
@@ -52,7 +52,7 @@ FileSystemBackend	final
 IndexedDbBackend	final
 MemoryPartStore	final
 
-# The kit's stacks (P18): classes, not record typedefs.
+# The kit's stacks: classes, not record typedefs.
 ConditionsStack	final
 SameKeyStack	final
 KeyLocksStack	final

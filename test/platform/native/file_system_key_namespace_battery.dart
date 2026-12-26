@@ -66,11 +66,11 @@ void registerFileSystemKeyNamespaceTests() {
 
         // The reads, one comment line per number:
         //   readFile 4: the clock, three times: the fill's permission, the
-        //     commit's permission, and the commit's tick (part 17's rule), and
+        //     commit's permission, and the commit's tick, and
         //     the format mark's content, read under the volume lock before the
-        //     first write (P2)
-        //   fileExists 2: the format mark's existence, before its read (P2,
-        //     readFileSystemFormatMark), and the sidecar's existence, before the
+        //     first write
+        //   fileExists 2: the format mark's existence, before its read
+        //     (readFileSystemFormatMark), and the sidecar's existence, before the
         //     clock is taken (commitLocked's hadSidecar)
         //   statFile 2, folderExists 4: as before; no listing: the commit needs
         //     no walk. The folders look: the reserved folder and the bucket,
