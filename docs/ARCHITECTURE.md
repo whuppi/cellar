@@ -1198,9 +1198,11 @@ record, which passes: a first lock that gets it is asked for again for up to one
 second, also by a caller that does not wait, and only when every answer is
 `ENOLCK` are there no locks. After the first answered lock an `ENOLCK` fails the
 one call that got it, a write with `WriteError`, and a sweep that gets it leaves
-the leftover it asked about. No write fails
-because a filesystem has no locks; instances on such a filesystem are not coordinated with
-each other. `Cellar(name:)` passes its own `onNotice` to every backend it
+the leftover it asked about. No write is refused because a filesystem has no
+locks, but instances there are not coordinated with each other. An instance that
+opens the store removes every write temp it finds, since it cannot tell a live
+one, so a write of another instance that is under way can fail with a
+`WriteError`. It stores nothing, and no stored object is touched. `Cellar(name:)` passes its own `onNotice` to every backend it
 builds; a backend given to `Cellar.withBackends` keeps the one it was built
 with. A network filesystem may also give locks of another
 kind than `flock`'s. Linux emulates it over CIFS with byte-range locks on the

@@ -1250,7 +1250,7 @@ Going back is not supported. On the filesystem a 1.0.0 build opens a store that 
 - On the filesystem and on web there is no way back after the first open of 2.0.0. Ship every process and tab on 2.0.0 together.
 - A 1.0.0 build does not find an object whose key holds a capital letter, and it does not delete it. What it writes is found by the next open of 2.0.0; where both wrote one key, the object that 1.0.0 wrote replaces the older one.
 - For an encrypted object that 2.0.0 wrote, every read of a 1.0.0 build gives the stored, encrypted bytes, `head` gives the stored size, and nothing throws. A 1.0.0 build does not know the format.
-- An encrypted object that a 1.0.0 build writes is read by a 2.0.0 cellar with `legacy:` in a store that 1.0.0 created. In a store that 2.0.0 created it is taken for a plain object.
+- An encrypted object that a 1.0.0 build writes is read by a 2.0.0 cellar with `legacy:`, also in a store that 2.0.0 created.
 - A 1.0.0 build that reads an object that `ChunkedBackendUpgrade` moved sees `cellar.carriedEtag` in its metadata.
 - On web, a 1.0.0 build cannot open a database that 2.0.0 has upgraded: it fails with a version error.
 - Never run both versions on one store at the same time.
