@@ -1,0 +1,4 @@
+# The bounds of cellar's own dart_test.yaml.
+platforms: [vm]
+timeout: 0.1666x
+suite_load_timeout: 3m

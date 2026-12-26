@@ -41,6 +41,21 @@ VERBOSE := $(if $(CI),--verbose,)
 # support:begin make-check
 check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-downgrade test-example test-byob test-web
 # support:end make-check
+	@if [ -s $(NOT_RUN_LOG) ]; then echo "=== make check: these did not run ==="; cat $(NOT_RUN_LOG); fi
+
+# A target that uses cellar_ciphers cannot run where that package cannot be
+# had (tool/resolve_cipher_package.sh). By itself it then fails with one line.
+# Under `make check` it is listed at the end as not run, and the rest runs on.
+# A target of which only a part needs the package passes `part`: the line says
+# so, and the target goes on.
+NOT_RUN_LOG := $(TEST_RESULTS_DIR)/not-run
+IN_CHECK := $(filter check,$(MAKECMDGOALS))
+$(if $(IN_CHECK),$(shell rm -f $(NOT_RUN_LOG); mkdir -p $(TEST_RESULTS_DIR)))
+define WITH_CIPHERS
+rc=0; DART="$(DART)" NOT_RUN_LOG="$(if $(IN_CHECK),$(NOT_RUN_LOG))" bash tool/resolve_cipher_package.sh $@ $(1) || rc=$$?; \
+if [ $$rc -eq 3 ] && [ -n "$(IN_CHECK)$(2)" ]; then exit 0; fi; \
+if [ $$rc -ne 0 ]; then exit 1; fi
+endef
 
 # The support file against what was written from it: the jobs of checks.yml,
 # the `check:` line above and docs/SUPPORT.md. `make
@@ -105,15 +120,17 @@ FORMAT_DIRS := lib test example
 format:
 	@$(DART) format $(FORMAT_DIRS)
 
-# example_flutter is a Flutter package of its own. The shared core resolves it
-# and runs `flutter analyze --fatal-infos` over it; APP_FORMAT_DIRS formats its
-# Dart. lib/tour.dart is a byte copy of example/main.dart, formatted with it.
+# example_flutter is a Flutter package of its own, and test/example a Dart one.
+# Both use cellar_ciphers, so `analyze` reads each by itself. APP_FORMAT_DIRS
+# formats the app's Dart. lib/tour.dart is a byte copy of example/main.dart,
+# formatted with it: its analysis is the analysis of that file, which belongs
+# to no package.
 APP_FORMAT_DIRS := example_flutter/lib example_flutter/integration_test
 
 analyze:
 	@echo "=== Dart: pub get ==="
 	@$(DART) pub get
-	@rm -rf test/byob_example/.dart_tool test/readme_drift/.dart_tool test/downgrade_100/.dart_tool
+	@rm -rf test/byob_example/.dart_tool test/readme_drift/.dart_tool test/downgrade_100/.dart_tool test/example/.dart_tool
 	@cd test/byob_example && $(DART) pub get >/dev/null
 	@cd test/readme_drift && $(DART) pub get >/dev/null
 	@cd test/downgrade_100 && $(DART) pub get >/dev/null
@@ -124,7 +141,12 @@ analyze:
 	  $(DART) format $(FORMAT_DIRS) $(APP_FORMAT_DIRS); \
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
-	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="$(FORMAT_DIRS)" EXAMPLE_DIR="example_flutter" bash tool/ci_tool.sh tool/analyze_core.sh
+	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="lib test" EXAMPLE_DIR="" bash tool/ci_tool.sh tool/analyze_core.sh
+	@echo "=== Dart: analyze (the example, on phones and on the VM) ==="
+	@$(call WITH_CIPHERS,example_flutter,part); \
+	(cd example_flutter && $(FLUTTER) pub get >/dev/null && $(FLUTTER) analyze --fatal-infos)
+	@$(call WITH_CIPHERS,test/example,part); \
+	(cd test/example && $(DART) analyze --fatal-infos)
 
 analyze-floor:
 	@$(DART) pub get >/dev/null
@@ -196,8 +218,7 @@ lint-shell:
 #                      the web suite; a test/platform/web/ battery is
 #                      web-suite only; a test/platform/native/ battery
 #                      is native-file-system-runner only; a
-#                      test/example/ battery is
-#                      example-runner only; a test/stress/ battery is
+#                      test/stress/ battery is
 #                      native-stress-runner only
 # ═══════════════════════════════════════════════════════════════════
 
@@ -273,13 +294,13 @@ test-guards: words-guard
 	  echo "dart:io outside test/platform/native/ without a 'vm-only: <reason>'"; \
 	  echo "marker — a battery must compile for the browser:"; \
 	  echo "$$bad"; exit 1; fi
-	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/guards/*" ! -path "test/downgrade_100/*"); \
+	@bad=$$(find test -name "*_test.dart" ! -path "test/runners/*" ! -path "test/guards/*" ! -path "test/downgrade_100/*" ! -path "test/example/*"); \
 	if [ -n "$$bad" ]; then \
 	  echo "Test entry outside test/runners/ and test/guards/ — suites are"; \
 	  echo "batteries, runners are the only other *_test.dart entry points:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=""; \
-	for f in $$(find test -name "*_battery.dart" ! -path "test/example/*" ! -path "test/stress/*"); do \
+	for f in $$(find test -name "*_battery.dart" ! -path "test/stress/*"); do \
 	  rel=$${f#test/}; \
 	  case "$$f" in \
 	    test/platform/web/*) \
@@ -299,15 +320,6 @@ test-guards: words-guard
 	done; \
 	if [ -n "$$bad" ]; then \
 	  echo "battery/runner completeness violation:"; \
-	  printf "$$bad"; exit 1; fi
-	@bad=""; \
-	for f in $$(find test/example -name "*_battery.dart"); do \
-	  rel=$${f#test/}; \
-	  grep -q "$$rel" test/runners/example_runner_test.dart || bad="$$bad$$f (missing from example runner)\n"; \
-	  grep -q "$$rel" test/runners/web_batteries.dart && bad="$$bad$$f (vm-only battery in web runner)\n"; \
-	done; \
-	if [ -n "$$bad" ]; then \
-	  echo "example battery/runner violation:"; \
 	  printf "$$bad"; exit 1; fi
 	@bad=""; \
 	for f in $$(find test/stress -name "*_battery.dart"); do \
@@ -494,7 +506,7 @@ test-downgrade:
 # runs in a lane of its own, after the parallel suites: two processes or
 # isolates on one real folder slow down beside everything else, and its
 # tests' bounds are hang guards sized for it alone.
-UNIT_TEST_DIRS := $(filter-out test/guards/ test/readme_drift/ test/byob_example/ test/downgrade_100/,$(sort $(wildcard test/*/)))
+UNIT_TEST_DIRS := $(filter-out test/guards/ test/readme_drift/ test/byob_example/ test/downgrade_100/ test/example/,$(sort $(wildcard test/*/)))
 
 test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
@@ -504,15 +516,17 @@ test-unit:
 	$(DART) test $(TIMEOUT) test/runners/native_stress_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/stress.json
 
 # The example is the integration surface for a pure-Dart package: its
-# output is pinned line by line by the example battery (every claim the
-# pub.dev Example tab makes is proven), and a shipping binary is proven to
-# link against the package (make verify-example compiles example/main.dart to
-# a release executable and runs it). CI runs both on Linux, macOS,
-# and Windows runners.
+# output is pinned line by line (every claim the pub.dev Example tab makes is
+# proven), and a shipping program is proven to run against the package. Both
+# run from test/example, a package of its own, since example/main.dart uses
+# cellar_ciphers. `dart build cli` puts the cipher's native library beside the
+# program; `dart compile exe` leaves it out, and the program then stops at its
+# first encrypted object. CI runs both on Linux, macOS and Windows runners.
 test-example:
 	@echo "=== Example showcase (pinned output) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
-	@$(DART) test $(TIMEOUT) test/runners/example_runner_test.dart --file-reporter json:$(TEST_RESULTS_DIR)/example.json
+	@$(call WITH_CIPHERS,test/example); \
+	cd test/example && $(DART) test $(TIMEOUT) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/example.json
 
 test-byob:
 	@echo "=== Bring-your-own backend: the kit on test/byob_example ==="
@@ -544,10 +558,12 @@ example-tour:
 	@cp example/main.dart example_flutter/lib/tour.dart
 
 verify-example:
-	@mkdir -p build
-	@case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) out=build/example_cli.exe ;; *) out=build/example_cli ;; esac; \
-	$(DART) compile exe example/main.dart -o "$$out" && "./$$out" && \
-	echo "✓ compiled release executable runs against cellar ($$out)"
+	@rm -rf build/example_cli && mkdir -p build
+	@$(call WITH_CIPHERS,test/example); \
+	case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac; \
+	(cd test/example && $(DART) build cli -t bin/tour.dart -o ../../build/example_cli) && \
+	"./build/example_cli/bundle/bin/tour$$exe" && \
+	echo "✓ the built program runs against cellar (build/example_cli)"
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
 # Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names

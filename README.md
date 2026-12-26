@@ -511,7 +511,7 @@ final outcome = await cellar.verify('docs/a.pdf');
 
 ### Encrypt
 
-cellar encrypts every object with a cipher and a key that your app gives it. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the cipher, AES-256-GCM. On the web the browser does the work, on a page from `https` or `localhost`. Everywhere else a native library does it.
+cellar encrypts every object with a cipher and a key that your app gives it. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the cipher, AES-256-GCM. It needs Dart 3.13.3 or newer (Flutter 3.47.3). On the web the browser does the work, on a page from `https` or `localhost`. Everywhere else a native library does it.
 
 ```dart
 import 'package:cellar/cellar.dart';

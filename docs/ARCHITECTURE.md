@@ -4214,8 +4214,8 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `test-guards` | The mechanical rules over the test suite and the changelogs (see **Test architecture**). |
 | `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in a real browser, or both. The browser is Chrome unless `BROWSER` names another (see **Browsers**). |
 | `support`, `support-write` | Check `tool/support.yaml` against the lists written from it (the jobs of `checks.yml`, the `check:` line, `docs/SUPPORT.md`); write them again. |
-| `test-example` | Run the example battery, which pins the output of `example/main.dart`. |
-| `verify-example` | Compile `example/main.dart` to a release executable and run it. |
+| `test-example` | Run the tests of `test/example`, which pin the output of `example/main.dart`. |
+| `verify-example` | Build `example/main.dart` as a release program with its native library, and run it. |
 | `hooks`, `format`, `clean` | Local helpers; no workflow calls them. |
 | runner | In a workflow, the GitHub machine a job runs on. In the tests, a file under `test/runners/`. |
 | platform | In a gate or a workflow, an operating system or a pub.dev platform tag. In `lib/src/`, the word is not used: the code says world. |
@@ -4319,8 +4319,9 @@ test/
                 temp dirs, and the volatile filesystem: an in-memory
                 FileSystemOs that keeps durable and pending state apart
                 and builds every disk state a crash may leave
-  example/      the example battery: pins every line example/main.dart
-                prints
+  example/      a package of its own that runs example/main.dart: it pins
+                every line the tour prints and builds it as a program. The
+                tour uses cellar_ciphers, which cellar itself does not know
   guards/       tests of the suite itself: the bound every test carries
   platform/
     native/     batteries only a real disk can host: FileSystemBackend
@@ -4341,7 +4342,6 @@ test/
     web_runner_test.dart            the IDENTICAL batteries in a real browser,
                                     plus IndexedDB conformance, Blob, and
                                     volume suites
-    example_runner_test.dart        the example battery, on the VM
 ```
 
 `make test-guards` enforces the shape mechanically, one guard per
@@ -4366,8 +4366,7 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
 - Every battery is imported by both runners; a `test/platform/web/`
   battery by the web suite alone, a `test/platform/native/` battery by
   the native file system runner alone, a `test/stress/` battery by the
-  native stress runner alone, a `test/example/` battery by the example
-  runner alone.
+  native stress runner alone.
 - `test/guards/api_names_guard_test.dart` (public names, [The platform
   law](#the-platform-law)): no platform word or means word in a public
   name the facade library exports; the words are `tool/api_words.tsv`,
@@ -4408,8 +4407,10 @@ breaking changelog entry without its migration section → fails.
 
 This repo's `example/main.dart` is a runnable pure-Dart tour of every
 capability — and the integration surface: `make test-example` pins each
-line it prints, and `make verify-example` proves a compiled release
-executable runs against the package; CI runs both on Linux, macOS, and
+line it prints, and `make verify-example` proves a release program
+runs against the package. The tour uses `cellar_ciphers`, so both run from
+`test/example`, a package with a pubspec of its own, and `example/` has none:
+a pubspec there makes every `pub get` in cellar's folder resolve it too; CI runs both on Linux, macOS, and
 Windows runners. The Flutter showcase — the example app, its host-VM journeys
 and the per-platform integration smokes through the real path_provider —
 lives in the [cellar_flutter repo](https://github.com/whuppi/cellar_flutter),
