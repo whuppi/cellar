@@ -24,7 +24,7 @@ export SLOWDOWN
 TIMEOUT := --timeout=$(SLOWDOWN)x
 VERBOSE := $(if $(CI),--verbose,)
 
-.PHONY: check hooks support support-write support-lock \
+.PHONY: check hooks support support-write support-lock doc-samples doc-samples-write doc-samples-web \
         analyze analyze-example analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-web-fixtures compat-sealed-fixtures compat-manifest test-device test-tools test-downgrade test-example test-byob verify-example \
         test-archive test-headroom ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
@@ -129,9 +129,8 @@ APP_FORMAT_DIRS := example_flutter/lib example_flutter/integration_test
 analyze:
 	@echo "=== Dart: pub get ==="
 	@$(DART) pub get
-	@rm -rf test/byob_example/.dart_tool test/readme_drift/.dart_tool test/doc_samples/.dart_tool test/downgrade_100/.dart_tool test/example/.dart_tool
+	@rm -rf test/byob_example/.dart_tool test/doc_samples/.dart_tool test/downgrade_100/.dart_tool test/example/.dart_tool
 	@cd test/byob_example && $(DART) pub get >/dev/null
-	@cd test/readme_drift && $(DART) pub get >/dev/null
 	@cd test/doc_samples && $(DART) pub get >/dev/null
 	@cd test/downgrade_100 && $(DART) pub get >/dev/null
 	@echo "=== Dart: format ==="
@@ -227,6 +226,11 @@ lint-shell:
 #                      native-stress-runner only
 #                    - no test sets Directory.current — the runner files
 #                      are isolates of one process, with one current folder
+# make doc-samples   Every Dart sample of the README equals a region of a
+#                    file under test/doc_samples/ (part of test-guards).
+# make doc-samples-write  Fills the README's samples from those files.
+# make doc-samples-web    Builds the samples under web/ with dart2js
+#                    (part of test-guards).
 # ═══════════════════════════════════════════════════════════════════
 
 # The files that run the batteries of test/platform/native/, each battery in one.
@@ -235,9 +239,18 @@ FILE_SYSTEM_RUNNERS := test/runners/native_file_system_runner_test.dart test/run
 words-guard:
 	@bash tool/ci_tool.sh tool/words_guard.sh
 
+# `--only README.md` goes when the last document has moved to the tool.
+doc-samples:
+	@DART="$(DART)" bash tool/ci_tool.sh tool/doc_samples/doc_samples.sh check --only README.md
+doc-samples-write:
+	@DART="$(DART)" bash tool/ci_tool.sh tool/doc_samples/doc_samples.sh write --only README.md
+doc-samples-web:
+	@cd test/doc_samples && $(DART) pub get > /dev/null
+	@DART="$(DART)" bash tool/ci_tool.sh tool/doc_samples/doc_samples.sh web
+
 # Two guards read the published 1.0.0 out of the pub cache
 # (tool/compat/migration_samples.dart), so the target fetches it first.
-test-guards: words-guard
+test-guards: words-guard doc-samples doc-samples-web
 	@cd test/downgrade_100 && $(DART) pub get > /dev/null
 	@$(DART) test $(TIMEOUT) test/guards -p vm --concurrency=1
 	@bash tool/ci_tool.sh tool/check_changelog_shape.sh
@@ -246,7 +259,7 @@ test-guards: words-guard
 	  | grep -v "^test/runners/web_runner_test.dart" \
 	  | grep -v "^test/runners/web_no_writable_runner_test.dart" \
 	  | grep -v "^test/runners/web_no_blob_put_runner_test.dart" \
-	  | grep -v "^test/platform/web/" | grep -v "^test/readme_drift/" | grep -v "^test/doc_samples/" | grep -v "^test/downgrade_100/" || true); \
+	  | grep -v "^test/platform/web/" | grep -v "^test/doc_samples/" | grep -v "^test/downgrade_100/" || true); \
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
 	  echo "runner — everything else must compile without a browser:"; \
@@ -374,8 +387,6 @@ test-guards: words-guard
 	  echo "a type test, cast or pattern naming a capability interface —"; \
 	  echo "read the backend's capabilities value instead:"; \
 	  echo "$$bad"; exit 1; fi
-	@cd test/readme_drift && $(DART) pub get > /dev/null && $(DART) analyze --fatal-infos lib
-	@cd test/readme_drift && $(DART) compile js -O1 -o .dart_tool/volume_worker.dart.js lib/opfs_worker.dart > /dev/null
 	@echo "✓ test guards clean"
 
 # ═══════════════════════════════════════════════════════════════════
@@ -538,7 +549,7 @@ test-downgrade:
 # runs in a lane of its own, after the parallel suites: two processes or
 # isolates on one real folder slow down beside everything else, and its
 # tests' bounds are hang guards sized for it alone.
-UNIT_TEST_DIRS := $(filter-out test/guards/ test/readme_drift/ test/byob_example/ test/downgrade_100/ test/example/,$(sort $(wildcard test/*/)))
+UNIT_TEST_DIRS := $(filter-out test/guards/ test/doc_samples/ test/byob_example/ test/downgrade_100/ test/example/,$(sort $(wildcard test/*/)))
 
 test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="

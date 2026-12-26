@@ -105,7 +105,7 @@ cellar never guesses where your data lives. You decide:
 
 Open the cellar, put something on a shelf, and take it down again:
 
-```dart
+```dart @example /test/doc_samples/quick_start.dart#quick_start
 import 'package:cellar/cellar.dart';
 
 final cellar = Cellar(
@@ -197,7 +197,7 @@ Check a key from user input with `validateKey` or `validatePrefix`.
 
 A bucket is a kind of data with its own rules. If you need only one kind, use the default bucket and never name it.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#buckets
 final cellar = Cellar(
   name: 'jellyflix',
   roots: myRoots,
@@ -227,7 +227,7 @@ You can add `bucket:` to every call that takes a key.
 
 Set `keyPrefix` to keep the data of each user, or of each profile, separate. cellar adds it to every key that you give, and returns keys without it.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#key_prefix
 // this cellar is dad's profile
 final cellar = Cellar(
   name: 'jellyflix',
@@ -260,7 +260,7 @@ The samples use an open `cellar`. The [API reference](https://pub.dev/documentat
 
 ### Write
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#write
 await cellar.write(
   'subtitles/one-piece/s01e03.en',
   subtitleBytes,
@@ -297,7 +297,7 @@ await cellar.patchMetadata(
 
 ### Read
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#read
 final subtitles = await cellar.read('subtitles/one-piece/s01e03.en');
 
 // a whole episode, a small part at a time
@@ -326,7 +326,7 @@ A read of a missing key throws `ObjectNotFoundError`.
 
 ### Find and list
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#find_and_list
 // null when there is no object
 final info = await cellar.head('posters/spirited-away');
 print('${info?.size} bytes, ${info?.contentType}, ${info?.metadata}');
@@ -353,7 +353,7 @@ await for (final entry in cellar.walk('episodes/', withInfo: true)) {
 
 ### Delete
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#delete
 // one object. a missing key is not an error
 await cellar.delete('episodes/planet-earth/s01e03');
 // every object under the prefix: the whole series
@@ -372,7 +372,7 @@ await cellar.clearBucket('image_cache');
 
 ### Copy and move
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#copy_and_move
 await cellar.copy('watchlist', 'watchlist_backup');
 
 // a rename
@@ -401,7 +401,7 @@ await cellar.copy('watchlist', 'watchlist_2026', ifAbsent: true);
 
 Listen to `cellar.changes`. You get an event after this `Cellar` object stored a change.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#changes
 await for (final change in cellar.changes) {
   // a new episode is on the shelf: show the shelf again
   if (change.touches('episodes/re-zero/s03e07', bucket: 'library')) {
@@ -420,7 +420,7 @@ Two writers read the same object. Both change it, and both write it back. The se
 
 Every object has an `etag`: a stamp that changes with every write. Give the stamp back with your write. cellar then writes only if the stamp is still the same.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#if_match
 // where dad stopped, as this window sees it now
 final info = await cellar.head('continue-watching/planet-earth');
 
@@ -438,7 +438,7 @@ If the stamp has moved, the call throws `PreconditionFailedError`. Nothing was w
 
 **Create only if it does not exist yet.** Pass `ifAbsent: true`:
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#if_absent
 // the first writer wins. a second one gets PreconditionFailedError
 await cellar.write('watchlist', firstWatchlist, ifAbsent: true);
 ```
@@ -454,7 +454,7 @@ await cellar.write('watchlist', firstWatchlist, ifAbsent: true);
 
 It reads, changes and writes back, and starts again after a `PreconditionFailedError`. It also covers the first write, when there is no object yet:
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#count_play
 // pip pressed play again: count it.
 // read, change, write back. start again if another writer was faster
 while (true) {
@@ -484,7 +484,7 @@ while (true) {
 
 cellar changes one object at a time. To change a set, write the new objects under new keys. Then change one small object that names the set. Readers read the small object first, so they see the old set or the new set, never a mix.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#change_set
 final pointer = await cellar.head('shelf/current');
 // a new random id for each set, so two writers never share one
 final next = 'shelf/${newRandomId()}';
@@ -506,7 +506,7 @@ await cellar.write(
 
 Some things get better in a cellar with age. A cache does not. So give a bucket a size limit or an age limit. cellar checks the bucket on a timer and evicts (deletes) what is over the limit.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#limits
 final buckets = {
   // posters: at most 100 MB. cellar evicts the oldest objects first
   'image_cache': BucketConfig(
@@ -549,7 +549,7 @@ If an eviction fails, cellar calls the `onLifecycleError` function that you gave
 
 **`maxAge` and the clock.** `maxAge` deletes data, and the clock of a device can be wrong. So cellar never deletes by age after only one reading of the clock. If you have a better clock, for example the time from your server, give it as `trustedNow`. cellar then uses only that time for age.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#trusted_now
 final cellar = Cellar(
   name: 'jellyflix',
   roots: myRoots,
@@ -573,7 +573,7 @@ cellar deletes an object only when your code or your rules say so. But the syste
 
 A browser deletes everything of your site at once: every bucket and every volume.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#persistence
 // persistent, bestEffort or unknown
 final state = await cellar.persistence(bucket: 'library');
 
@@ -589,7 +589,7 @@ cellar never asks for the grant by itself. Ask when the user saves something imp
 
 A disk can return other bytes than you stored. Turn on a checksum for a bucket, and cellar can find such an object.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#checksum
 final cellar = Cellar(
   name: 'jellyflix',
   roots: myRoots,
@@ -613,6 +613,7 @@ final outcome = await cellar.verify('episodes/planet-earth/s01e03');
 
 Give cellar a cipher and a wrapping key: 32 secret bytes that your app keeps. cellar then encrypts every object that you write, in chunks. So you can still stream an encrypted object, and read any range of it. The cipher, AES-256-GCM, is in the package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers).
 
+<!-- sample: shown, it needs cellar_ciphers, which is not on pub.dev yet -->
 ```dart
 import 'package:cellar/cellar.dart';
 import 'package:cellar_ciphers/cellar_ciphers.dart';
@@ -640,7 +641,7 @@ In a browser, encryption needs a page served over `https` (or `localhost`), beca
 
 #### Stream an encrypted object
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#stream_encrypted
 const episode = 'episodes/planet-earth/s01e03';
 
 // a download for the flight: in, and never the whole object in memory
@@ -666,7 +667,7 @@ final part = await cellar.readRange(
 
 **Play while it downloads.** An object can be read when its write has ended, not before. So store a long download in parts, each part an object of its own. The player reads a part as soon as it is stored:
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#play_while_downloading
 var part = 0;
 // the episode arrives in parts, for example 1 MB each
 await for (final bytes in episodeInParts) {
@@ -681,7 +682,7 @@ The [example](https://pub.dev/packages/cellar/example) runs this with a reader t
 
 In a cellar with `encryption:`, every bucket holds only encrypted objects, unless its `encryptionMode` says something else:
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#encryption_modes
 buckets: {
   // no mode named: required
   'library': BucketConfig(),
@@ -708,7 +709,7 @@ Your wrapping key does not encrypt your bytes itself. For every write, cellar ma
 
 Give cellar the new wrapping key and the old ones:
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#wrapping_key_ring
 encryption: CellarEncryption(
   cipher: aes256Gcm,
   wrappingKeys: WrappingKeys.ring(
@@ -722,7 +723,7 @@ encryption: CellarEncryption(
 
 An object keeps its old wrapping key until you write, copy or move it. `head` and the listings say which wrapping key it has, in `info.seal`, and they need no wrapping key for that. So this loop finds the objects that still have the old wrapping key, and gives them the new one:
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#key_change
 final unread = <String>[];
 await for (final object in cellar.walk('', withInfo: true)) {
   final info = object.info;
@@ -748,8 +749,7 @@ await for (final object in cellar.walk('', withInfo: true)) {
 
 On a shared phone, one profile's PIN must not open another profile's downloads. With a `keyPrefix` for each profile, every storage key starts with its profile: `profile/dad/...`. cellar asks your `WrappingKeys` for each object's place, so each profile can have a wrapping key of its own:
 
-<!-- readme-drift: lib/profile_keys.dart -->
-```dart
+```dart @example /test/doc_samples/run/profile_keys.dart
 import 'package:cellar/cellar.dart';
 
 /// Each profile's objects under that profile's own wrapping key. A profile
@@ -824,7 +824,7 @@ Three things stay yours:
 
 Some code cannot take Dart bytes. It needs a file path or a URL: a native library, a plugin, a browser element with a `src`. Call `materialize` to get one.
 
-```dart
+```dart @example /test/doc_samples/web/materialize.dart#materialize
 final handle = await cellar.materialize('episodes/planet-earth/s01e03');
 
 switch (handle) {
@@ -849,8 +849,7 @@ await handle.dispose();
 
 A database engine, such as SQLite, opens its file and rewrites it in place. cellar never changes an object in place. So for an engine, cellar has a volume: a place in a bucket, with a key. cellar never reads what the engine keeps in it.
 
-<!-- readme-drift: lib/volume_switch.dart -->
-```dart
+```dart @example /test/doc_samples/volume_switch.dart
 import 'package:cellar/cellar.dart';
 
 import 'indexed_db_form.dart';
@@ -882,9 +881,9 @@ Future<Object> openProfile(Cellar cellar) async {
 
 The three functions that the sample calls are compiled, with drift and `package:sqlite3`:
 
-- [`native_form.dart`](test/readme_drift/lib/native_form.dart)
-- [`indexed_db_form.dart`](test/readme_drift/lib/indexed_db_form.dart)
-- [`opfs_form.dart`](test/readme_drift/lib/opfs_form.dart), and [its worker](test/readme_drift/lib/opfs_worker.dart)
+- [`native_form.dart`](test/doc_samples/native_form.dart)
+- [`indexed_db_form.dart`](test/doc_samples/indexed_db_form.dart)
+- [`opfs_form.dart`](test/doc_samples/opfs_form.dart), and [its worker](test/doc_samples/web/opfs_worker.dart)
 
 Full contract: `Volumes` in the [API reference](https://pub.dev/documentation/cellar/latest/).
 
@@ -892,7 +891,7 @@ Full contract: `Volumes` in the [API reference](https://pub.dev/documentation/ce
 
 Create a `FileSystemBackend` for each bucket, with the folder that you want. Give the backends to `Cellar.withBackends`.
 
-```dart
+```dart @example /test/doc_samples/folder_per_bucket.dart#folder_per_bucket
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 
@@ -927,8 +926,7 @@ Only your app can do two things.
 
 **1. Open the store behind your first screen.** If an older version of your app holds the store in another tab, `open()` waits for that tab, and then throws `StoreHeldError`. `heldStoreWait` sets how long it waits. This sample waits until the other tab closes, and opens then:
 
-<!-- readme-drift: lib/old_tab.dart -->
-```dart
+```dart @example /test/doc_samples/web/old_tab.dart
 import 'dart:async';
 
 import 'package:cellar/cellar.dart';
@@ -966,7 +964,7 @@ Two things about your host: serve the app over https, and let the browser check 
 
 A failure of the store at run time is a `StorageError`. Catch the errors that you can handle, and catch `StorageError` for the others.
 
-```dart
+```dart @example /test/doc_samples/run/readme.dart#errors
 try {
   await cellar.write('posters/spirited-away', bytes);
 } on StorageFullError {
@@ -1108,7 +1106,7 @@ Do you need something else? [Open an issue](https://github.com/whuppi/cellar/iss
 
 You can store objects in a place that cellar does not know, such as a cloud store or a database. Write one class that implements `StorageBackend`, and give it to `Cellar.withBackends`. cellar gives you the tests that its own backends pass:
 
-```dart
+```dart @example /test/doc_samples/run/conformance.dart#conformance
 import 'package:cellar/testing.dart';
 
 Future<void> main() async {

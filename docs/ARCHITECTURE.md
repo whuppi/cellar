@@ -4481,7 +4481,9 @@ test/
                 a package of its own over the released 1.0.0 (see Downgrades)
   fixtures/     committed stores and records of old formats
   format/       batteries of the stored forms: names, records and layouts
-  readme_drift/ a package of its own that compiles the README's drift sample
+  doc_samples/  a package of its own that holds the code of the README's
+                samples: a test calls each function of run/, and web/ is
+                built with dart2js
   vectors/      the seal format's test vectors, for any language
   harness/      in-memory backend, faulty backends, a capability
                 wrapper, fake encryptor,
@@ -4533,9 +4535,13 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
 - `check_changelog_shape.sh` (stamped from whuppi/ci, run through `tool/ci_tool.sh`): the shape of every changelog entry.
 - `tool/check_migration.sh`: the newest entry with a **Breaking:** bullet
   has its section in `docs/MIGRATION.md`, from version 2.0.0 on.
+- `make doc-samples` (the tool is in whuppi/ci, run through
+  `tool/ci_tool.sh`): every Dart sample of the README equals a region of a
+  file under `test/doc_samples/`; `make doc-samples-web` builds the ones a
+  browser runs.
 - Browser imports (`package:web/`, `dart:js_interop`) appear only in the web
   runners, in `test/platform/web/`, and in the two packages of their own
-  `test/readme_drift/` and `test/downgrade_100/`.
+  `test/doc_samples/` and `test/downgrade_100/`.
 - No `dart:ffi` in `test/` outside `test/platform/native/win32_ffi/`, which
   tests the Windows calls themselves: every other test drives the OS seam, not
   syscalls.
