@@ -484,6 +484,42 @@ void registerCellarAtPathTests() {
           await cellar.dispose();
         },
       );
+
+      test('a decrypted file that a crash left is gone once open returns, with '
+          'no materialize', () async {
+        final support = await makeTempDir('cellar_support_');
+        final cache = await makeTempDir('cellar_cache_');
+        addTearDown(() async {
+          await support.delete(recursive: true);
+          await cache.delete(recursive: true);
+        });
+        Cellar built() => Cellar(
+          name: 'app',
+          roots: StorageRoots(persistent: support.path, purgeable: cache.path),
+          encryption: _encryption(),
+        );
+        final first = built();
+        await first.open();
+        await first.write('k', _secret);
+        final held = fileOf(await first.materialize('k'));
+        // What a crash leaves beside the file that is still held: the owner's
+        // file with no lock on it, and its handle.
+        const dead = '00112233445566ff';
+        final own = File(held.path).parent.parent.parent.parent;
+        final left = File('${own.path}/handles/$dead/0/k');
+        await left.create(recursive: true);
+        await left.writeAsBytes(_secret);
+        await File('${own.path}/owners/$dead').create();
+
+        final second = built();
+        await second.open();
+
+        expect(left.existsSync(), isFalse);
+        expect(await File(held.path).readAsBytes(), _secret);
+        await held.dispose();
+        await second.dispose();
+        await first.dispose();
+      }, timeout: t(20));
     });
 
     group('Cellar.atPath', () {

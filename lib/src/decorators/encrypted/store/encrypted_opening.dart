@@ -20,7 +20,8 @@ import 'package:cellar/src/rules/key_validation.dart'
     show encryptedStateKey, isStateKey;
 
 /// The opening step of the layer: what an older build left in the stores is
-/// swept once.
+/// swept once, and the decrypted files of instances that are gone go from the
+/// plaintext store.
 final class EncryptedOpening {
   /// Made once by the backend, after the parts it works with.
   EncryptedOpening({
@@ -84,6 +85,7 @@ final class EncryptedOpening {
         plaintext: _plaintextStore,
       );
       hidesOldTemps = !complete;
+      await _sweepPlaintext();
       final mark = await readEncryptedFormatMark(_inner);
       // The rung ran to its end but its mark write did not land: the mark is
       // owed, and the first change writes it.
@@ -96,6 +98,22 @@ final class EncryptedOpening {
     } catch (error, stack) {
       opening = null;
       Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// Removes the decrypted files that instances which are gone left in the
+  /// plaintext store. That store runs its own opening step at its first
+  /// operation, and without this one its first operation is the next
+  /// `materialize`, which an application may never call.
+  ///
+  /// A failure fails no call here: the bucket's own objects are whole, and most
+  /// callers never decrypt into a file. The layer's `capabilities.leftovers`
+  /// sweeps the store again, and that sweep reports its error.
+  Future<void> _sweepPlaintext() async {
+    try {
+      await _plaintextStore?.capabilities.leftovers?.sweep();
+    } on Object {
+      // The next sweep asks again and names the error.
     }
   }
 

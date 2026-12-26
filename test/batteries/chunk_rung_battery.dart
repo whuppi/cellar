@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/contract/object_info.dart' show UnboundObjectInfo;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
     show chunkedUpgradeSlice;
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:test/test.dart';
 
 import '../../tool/compat/api_2/encryptor.dart';
@@ -57,6 +59,61 @@ final class _WalkingStore extends InMemoryBackend {
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     walks++;
     return super.walk(prefix, withInfo: withInfo);
+  }
+}
+
+/// A store whose record of every object does not describe its body, as a
+/// filesystem answers for a body that another program changed.
+final class _UnboundStore extends ForwardingBackend {
+  _UnboundStore(super.inner);
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  ObjectInfo? _unbound(ObjectInfo? info) => info == null
+      ? null
+      : UnboundObjectInfo(
+          key: info.key,
+          size: info.size,
+          storedBytes: info.storedBytes,
+          contentType: info.contentType,
+          metadata: info.metadata,
+          lastModified: info.lastModified,
+          encrypted: info.encrypted,
+          etag: info.etag,
+          agedFrom: info.agedFrom,
+          seal: info.seal,
+          namesAnotherBody: true,
+        );
+
+  @override
+  Future<ObjectInfo?> head(String key) async => _unbound(await inner.head(key));
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    bool withInfo = false,
+  }) async {
+    final page = await inner.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    );
+    return ListPage(
+      cursor: page.cursor,
+      entries: [
+        for (final entry in page.entries)
+          ObjectEntry(
+            key: entry.key,
+            storedBytes: entry.storedBytes,
+            lastModified: entry.lastModified,
+            info: _unbound(entry.info),
+          ),
+      ],
+    );
   }
 }
 
@@ -418,6 +475,64 @@ void runChunkRungBattery() {
       timeout: t(30),
     );
   });
+
+  test('an object moved into an encrypted store keeps its seal in head, in a '
+      'listing and in a walk', () async {
+    final old = InMemoryBackend();
+    final memory = InMemoryBackend();
+    final current = encryptedOver(memory);
+    await _oldObject(old, 'k', [1, 2, 3], metadata: {'who': 'ada'});
+    final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+    try {
+      await chunkedBackendUpgradeDrained(upgrade);
+      final below = (await current.head('k'))!;
+      expect(below.seal, isNotNull, reason: 'the move sealed the object');
+
+      final seen = (await upgrade.head('k'))!;
+      expect(seen.encrypted, isTrue);
+      expect(seen.metadata, {'who': 'ada'});
+      expect(seen.seal, below.seal);
+      final page = await upgrade.listPage('', limit: 10, withInfo: true);
+      expect(page.entries.single.info, seen);
+      final walked = await upgrade.walk('', withInfo: true).toList();
+      expect(walked.single.info, seen);
+    } finally {
+      await upgrade.dispose();
+      await current.dispose();
+      await memory.dispose();
+      await old.dispose();
+    }
+  }, timeout: t(10));
+
+  test('a moved object whose record does not describe its body is told so in '
+      'head and in a listing', () async {
+    final old = InMemoryBackend();
+    final memory = InMemoryBackend();
+    await _oldObject(old, 'k', [1, 2, 3], metadata: {'who': 'ada'});
+    final upgrade = ChunkedBackendUpgrade(
+      oldStore: old,
+      current: _UnboundStore(memory),
+    );
+    try {
+      await chunkedBackendUpgradeDrained(upgrade);
+      expect(
+        (await memory.head('k'))!.metadata,
+        contains(metaCarriedEtag),
+        reason: 'the name whose removal makes a new info',
+      );
+
+      final marked = isA<UnboundObjectInfo>()
+          .having((info) => info.namesAnotherBody, 'namesAnotherBody', isTrue)
+          .having((info) => info.metadata, 'metadata', {'who': 'ada'});
+      expect(await upgrade.head('k'), marked);
+      final page = await upgrade.listPage('', limit: 10, withInfo: true);
+      expect(page.entries.single.info, marked);
+    } finally {
+      await upgrade.dispose();
+      await memory.dispose();
+      await old.dispose();
+    }
+  }, timeout: t(10));
 
   group('the 1.0.0 encrypted chunk record', () {
     test('the object reads back byte for byte', () async {
