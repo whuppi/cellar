@@ -390,7 +390,8 @@ await cellar.copy('watchlist', 'watchlist_backup', ifAbsent: true);
 - A move inside one bucket on the filesystem is a rename. No bytes are copied, unless you pass `ifAbsent: true`.
 - A move into another bucket copies the object and then deletes the source.
 - With `ifAbsent: true`, cellar never replaces an object. It throws `PreconditionFailedError`.
-- An encrypted object stays encrypted when you copy or move it. Another bucket encrypts it again. If that bucket has no encryption, the call throws `CapabilityMissingError` and stores nothing.
+- An encrypted object stays encrypted when you copy or move it. Another bucket encrypts it again, and so does a place with another wrapping key.
+- If the other bucket has no encryption, the call throws `CapabilityMissingError` and stores nothing.
 - You also have `copyPrefix` and `moveBucket`.
 
 ### Know when something changes

@@ -101,6 +101,12 @@ abstract interface class WrappingKeys {
   /// wrapping key only if it is allowed to seal objects at [place]; a source that
   /// answers by id alone lets every holder of one of its keys write objects
   /// that read as valid at every place it serves.
+  ///
+  /// While a cellar is open, an [id] names the same key bytes at a place. Give
+  /// another key another id. A read can keep the chunk keys that an earlier
+  /// answer opened, so after other bytes under the same id it is undefined which
+  /// of the two a read goes by, until the cellar is disposed or this answers
+  /// null for the id.
   FutureOr<WrappingKey?> withId(String id, ObjectPlace place);
 }
 

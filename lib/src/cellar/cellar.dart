@@ -778,7 +778,7 @@ final class Cellar {
   /// stored and the source is untouched: [CapabilityMissingError] when the
   /// destination has no encryption, `EncryptionKeyMissingError` when the
   /// application gives no wrapping key for one of the two places. Another bucket
-  /// encrypts the object again.
+  /// encrypts the object again, and so does a place with another wrapping key.
   ///
   /// Onto its own key, the copy of an encrypted object seals it again under the
   /// current wrapping key, and one that an [EncryptorFormat] reads moves to
@@ -827,8 +827,9 @@ final class Cellar {
   ///
   /// An encrypted object stays encrypted, as [copy] says. A move of one inside
   /// one bucket copies no bytes where the store can rename: only its data key is
-  /// wrapped again, for the new storage key. An object that an [EncryptorFormat]
-  /// reads is written again, in cellar's own format.
+  /// wrapped again, for the new storage key. To a storage key with another
+  /// wrapping key it is written again, and then deleted at the source. So is an
+  /// object that an [EncryptorFormat] reads, in cellar's own format.
   ///
   /// With [ifAbsent] the move happens only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,
