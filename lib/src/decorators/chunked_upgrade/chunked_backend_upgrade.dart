@@ -359,6 +359,8 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     await Future.wait(_finishing.toList());
     markDisposed();
   }
+
+  void _checkForStamps() => checkNotDisposed();
 }
 
 /// Stamps the objects of the current store. Their etags are the ones a caller
@@ -377,7 +379,7 @@ final class _UpgradeStamps implements AgeStamper {
     required DateTime agedFrom,
     required String ifMatch,
   }) async {
-    _upgrade.checkNotDisposed();
+    _upgrade._checkForStamps();
     final current = await _upgrade._view.currentVisible(key);
     final condition = conditionIn(current, ifMatch);
     if (current == null || condition == null) {

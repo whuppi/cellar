@@ -201,6 +201,19 @@ void main() {
           'and stage 3 empty:\n${found.join('\n')}',
     );
   });
+
+  test('what the dispose mixin gives a backend for its own use is protected, '
+      'since the mixin puts it on every backend an application holds', () {
+    final guard = _declarations()['DisposeGuard']!.single;
+    final open = [
+      for (final member in _block((guard.node as MixinDeclaration).body))
+        if (member is MethodDeclaration &&
+            !member.isGetter &&
+            !member.metadata.any((a) => a.name.name == 'protected'))
+          member.name.lexeme,
+    ];
+    expect(open, isEmpty);
+  });
 }
 
 /// The breaks the tree has today. A line is removed when its method leaves the

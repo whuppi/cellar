@@ -123,7 +123,7 @@ Data written by any 1.0.0 build opens in 2.0.0. A 1.0.0 IndexedDB store (`files`
 - Added `StorageBackendConformance(damageObject:)` — a function of yours that makes an object of your store unreadable, for the checks that such an object stays listed and can be deleted and replaced; without it they are not applicable
 - Added `ContractCheck`, `CheckOutcome`, `CheckResult`, `ConformanceReport` and `ConformanceFailure`, the parts of those checks and their report, and `ConditionsStack`, `SameKeyStack` and `KeyLocksStack`, the backends the suites run over
 - Added `CapabilityMissingError`, an `Error` outside `StorageError` (a mistake of the calling code, so `on StorageError` does not catch it) and the one error for a call that needs an ability the backend does not offer (conditions, encryption, volumes, stored bytes, a verifier, handles), and `ObjectMaterializer`, the capability behind `materialize`
-- Added `disposedError` to the `DisposeGuard` mixin, for a backend of your own: the `StateError` that every call on a disposed backend throws
+- Added `disposedError` to the `DisposeGuard` mixin, for a backend of your own: the `StateError` that every call on a disposed backend throws; it, `markDisposed` and `checkNotDisposed` are `@protected`
 - Added `EncryptionHeader`, which `ObjectEncryptor.parseHeader` returns
 - Added `WriteOptions.copyWith`, a copy of a write's options with some fields replaced
 - Added `StorageScope(purgeableBucket:)`, the name of a bucket whose folder lies under `StorageRoots.purgeable`; such a bucket takes no volume
