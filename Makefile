@@ -558,7 +558,7 @@ test-byob:
 # android-emulator capability exports none, and puts adb on the target's path);
 # the target fails when neither is found.
 # The suite uses nothing of cellar_ciphers, but pub resolves the whole app, so
-# where that package cannot be had an empty one stands in for it. The tour, which
+# where that package cannot be had it gets an empty one of that name. The tour, which
 # uses it, then does not run, and one line says so.
 DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR > 1 && $$2 == "device" { print $$1; exit }'))
 
