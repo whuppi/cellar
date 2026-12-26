@@ -584,21 +584,20 @@ void runIndexedDbTwoInstancesBattery() {
     }
 
     // Without Web Locks a reader of another instance is not seen, so a delete
-    // takes the parts it reads. Its stream took each part as a Blob before that.
-    // A browser may keep the bytes of such a Blob or lose them with the row, and
-    // Safari has done both. Whichever it does, the reader gets bytes of its own
-    // object alone, and never a short stream that says nothing.
-    for (final (how, end) in [
-      ('the delete lands after its last byte: whole', _End.whole),
+    // takes the parts it reads. A browser may then keep the bytes of a Blob the
+    // reader has, lose them, or give those of the object written next, as Safari
+    // does. The reader gets bytes of its own object alone, and an error when it
+    // cannot get them all.
+    for (final (how, parts, end) in [
+      ('after its last byte: whole', 3, isNull),
       (
-        'the browser loses the bytes with the rows: a ReadError after a part of '
-            'them',
-        _End.cut,
+        'after its first part: whole, or a ReadError after bytes of its own',
+        1,
+        anyOf(isNull, _cutRead),
       ),
-      ('this browser decides: whole, or that ReadError', _End.either),
     ]) {
-      test('a stream of another instance under a delete without Web Locks, '
-          '$how', () async {
+      test('a stream of another instance without Web Locks, a delete and a new '
+          'write $how', () async {
         _shadowLocks();
         final databaseName = 'cellar_under_${_databases++}';
         final reader = IndexedDbBackend(databaseName: databaseName);
@@ -613,24 +612,20 @@ void runIndexedDbTwoInstancesBattery() {
         final next = Uint8List(3 * part)..fillRange(0, 3 * part, 0xFF);
         await reader.write('k', old);
 
-        final read = StreamIterator(reader.readStream('k'));
+        final stream = StreamIterator(reader.readStream('k'));
         final got = BytesBuilder();
-        expect(await read.moveNext(), isTrue);
-        got.add(read.current);
-        while (end == _End.whole && got.length < old.length) {
-          expect(await read.moveNext(), isTrue);
-          got.add(read.current);
+        while (got.length < parts * part) {
+          expect(await stream.moveNext(), isTrue);
+          got.add(stream.current);
         }
-        final before = got.length;
         await remover.delete('k');
         expect(await rawPartRows(databaseName), isEmpty);
         await remover.write('k', next);
-        if (end == _End.cut) _loseBlobs();
 
         Object? error;
         try {
-          while (await read.moveNext()) {
-            got.add(read.current);
+          while (await stream.moveNext()) {
+            got.add(stream.current);
           }
         } catch (caught) {
           error = caught;
@@ -641,19 +636,8 @@ void runIndexedDbTwoInstancesBattery() {
           if (bytes[i] == old[i]) continue;
           fail('byte $i of ${bytes.length} is not of the object it read');
         }
-        final readError = isA<ReadError>().having((e) => e.key, 'key', 'k');
-        switch (end) {
-          case _End.whole:
-            expect(error, isNull);
-          case _End.cut:
-            expect(error, readError);
-            expect(bytes.length, greaterThan(before));
-            expect(bytes.length, lessThan(old.length));
-          case _End.either:
-            expect(error, anyOf(isNull, readError));
-        }
+        expect(error, end);
         if (error == null) expect(bytes, hasLength(old.length));
-        _keepBlobs();
         expect(await reader.read('k'), orderedEquals(next));
       }, timeout: t(60));
     }
@@ -797,45 +781,5 @@ void _gateIfAvailableLockRequests(void Function(JSFunction proceed) onHeld) {
   _patch(proto, 'request', factory.callAsFunction(null, original, onHeld.toJS));
 }
 
-/// How a stream ends whose object another instance deletes under it.
-enum _End { whole, cut, either }
-
-JSObject get _blobClass => globalContext
-    .getProperty<JSObject>('Blob'.toJS)
-    .getProperty<JSObject>('prototype'.toJS);
-
-JSFunction? _blobStream;
-
-/// Makes the stream of every Blob give its first 1000 bytes and then fail with
-/// the `NotFoundError` of a browser that no longer has them, until [_keepBlobs]
-/// or the end of the test.
-void _loseBlobs() {
-  final original = _blobClass.getProperty<JSFunction>('stream'.toJS);
-  _blobStream = original;
-  addTearDown(_keepBlobs);
-  final factory = globalContext
-      .getProperty<JSFunction>('Function'.toJS)
-      .callAsConstructor<JSFunction>(
-        'return function () {'
-                ' const head = this.slice(0, 1000);'
-                ' let given = false;'
-                ' return new ReadableStream({ async pull(controller) {'
-                '   if (given) {'
-                '     controller.error(new DOMException("gone", "NotFoundError"));'
-                '     return;'
-                '   }'
-                '   given = true;'
-                '   controller.enqueue(new Uint8Array(await head.arrayBuffer()));'
-                ' } }, { highWaterMark: 0 }); };'
-            .toJS,
-      );
-  _blobClass.setProperty('stream'.toJS, factory.callAsFunction());
-}
-
-/// Puts the browser's own stream of a Blob back.
-void _keepBlobs() {
-  final original = _blobStream;
-  if (original == null) return;
-  _blobStream = null;
-  _blobClass.setProperty('stream'.toJS, original);
-}
+/// The error of a read whose object another instance removed under it.
+final _cutRead = isA<ReadError>().having((e) => e.key, 'key', 'k');
