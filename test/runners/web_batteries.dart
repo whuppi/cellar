@@ -165,6 +165,7 @@ import '../platform/web/indexed_db_stranger_battery.dart';
 import '../platform/web/indexed_db_transferred_battery.dart';
 import '../platform/web/indexed_db_two_instances_battery.dart';
 import '../platform/web/indexed_db_volume_key_path_battery.dart';
+import '../platform/web/readme_web_samples_battery.dart';
 import '../platform/web/sealed_format_web.dart';
 import '../platform/web/support_probe_battery.dart';
 import '../platform/web/volumes_battery.dart';
@@ -878,6 +879,7 @@ void runWebBatteries() {
       loseRecord: null,
     );
   });
+  runReadmeWebSamplesBattery();
   // The samples name their cellar themselves, so each test deletes its
   // databases.
   runReadmeOwnCellarBattery('IndexedDB', () async {
