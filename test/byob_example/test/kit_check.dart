@@ -7,17 +7,17 @@ import 'package:test/test.dart';
 /// kit's own runners is.
 void main() {
   group('StorageBackend contract', () {
-    _run(StorageBackendConformance(create: MapBackend.new).checks);
+    _run(StorageBackendConformance(create: (_) => MapBackend()).checks);
   });
 
   group('identity', () {
-    _run(IdentityConformance(create: MapBackend.new).checks);
+    _run(IdentityConformance(create: (_) => MapBackend()).checks);
   });
 
   group('conditions', () {
     _run(
       ConditionsConformance(
-        create: () =>
+        create: (_) =>
             ConditionsStack(stack: MapBackend(), files: null, dispose: null),
       ).checks,
     );
@@ -26,7 +26,7 @@ void main() {
   group('same key at once', () {
     _run(
       SameKeyConformance(
-        create: () => SameKeyStack(
+        create: (_) => SameKeyStack(
           stack: MapBackend(),
           checkResidue: null,
           dispose: null,

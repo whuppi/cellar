@@ -152,7 +152,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
       for (final level in Durability.values) {
         runStorageBackendConformance(
           'FileSystemBackend at $level',
-          create: () {
+          create: (_) {
             final root = '${tempRoot.path}/${counter++}';
             return tracked(
               damageable(
@@ -169,7 +169,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     for (final level in Durability.values) {
       runStorageBackendConformance(
         'FileSystemBackend over VolatileFileSystem at $level',
-        create: () => _volatileStack(
+        create: (_) => _volatileStack(
           _volatileBase(windowsStyle, '${counter++}'),
           VolatileFileSystem(windowsStyle: windowsStyle),
           durability: level,
@@ -180,7 +180,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
 
     runStorageBackendConformance(
       'FileSystemBackend over VolatileFileSystem',
-      create: () => _volatileStack(
+      create: (_) => _volatileStack(
         _volatileBase(windowsStyle, '${counter++}'),
         VolatileFileSystem(windowsStyle: windowsStyle),
       ),
@@ -191,7 +191,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     // instance does, and no write fails because a lock is missing.
     runStorageBackendConformance(
       'FileSystemBackend over a disk without file locks',
-      create: () => _volatileStack(
+      create: (_) => _volatileStack(
         _volatileBase(windowsStyle, '${counter++}'),
         VolatileFileSystem(windowsStyle: windowsStyle)..lockSupported = false,
       ),
@@ -202,7 +202,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     // are one file there, so the store must keep the keys apart by their names.
     runStorageBackendConformance(
       'FileSystemBackend over a disk that folds case',
-      create: () => _volatileStack(
+      create: (_) => _volatileStack(
         _volatileBase(windowsStyle, '${counter++}'),
         VolatileFileSystem(foldsCase: true, windowsStyle: windowsStyle),
       ),
@@ -213,11 +213,12 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     // the files.
     runStorageBackendConformance(
       'EncryptedBackend over FileSystemBackend',
-      create: () => damageableEncrypted(
+      create: (bucket) => damageableEncrypted(
         _volatileStack(
           _volatileBase(windowsStyle, '${counter++}'),
           VolatileFileSystem(windowsStyle: windowsStyle),
         ),
+        bucket: bucket,
       ),
     );
 

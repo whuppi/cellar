@@ -39,7 +39,7 @@
 ///
 /// ```dart
 /// final report = await StorageBackendConformance(
-///   create: MyBackend.new,
+///   create: (_) => MyBackend(),
 /// ).run();
 /// expect(report.passed, isTrue, reason: report.toString());
 /// ```
@@ -47,10 +47,22 @@
 /// Or one test per check, so a failure names the check:
 ///
 /// ```dart
-/// final suite = StorageBackendConformance(create: MyBackend.new);
+/// final suite = StorageBackendConformance(create: (_) => MyBackend());
 /// for (final check in suite.checks) {
 ///   test(check.name, check.run);
 /// }
+/// ```
+///
+/// Every suite gives `create` the name of the bucket it builds the stack for. A
+/// stack with no encryption may ignore it. An encryption layer binds each object
+/// to its bucket's name, so it takes it:
+///
+/// ```dart
+/// create: (bucket) => EncryptedBackend(
+///   inner: MyBackend(),
+///   bucket: bucket,
+///   encryption: encryption,
+/// )
 /// ```
 ///
 /// Each run of a check has its own variables, cleanups and expectations, so

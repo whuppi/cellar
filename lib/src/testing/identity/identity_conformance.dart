@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
@@ -33,7 +34,11 @@ final class IdentityConformance {
   final double timeFactor;
 
   /// A fresh, empty backend for each check.
-  final FutureOr<StorageBackend> Function() create;
+  ///
+  /// Its argument is the name of the bucket the backend is built for: give it to
+  /// an encryption layer, which binds every object to it. A stack with no
+  /// encryption may ignore it.
+  final FutureOr<StorageBackend> Function(String bucket) create;
 
   /// Every check, in order.
   List<ContractCheck> get checks => collectChecks(
@@ -46,11 +51,14 @@ final class IdentityConformance {
 }
 
 /// Declares every check of the identity contract on [s].
-void identityChecks(Suite s, FutureOr<StorageBackend> Function() create) {
+void identityChecks(
+  Suite s,
+  FutureOr<StorageBackend> Function(String bucket) create,
+) {
   late StorageBackend stack;
 
   s.setUp(() async {
-    stack = await create();
+    stack = await create(conformanceBucket);
   });
 
   s.tearDown(() => stack.dispose());

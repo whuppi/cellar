@@ -37,8 +37,7 @@ void runConditionsBattery(
 
     final expected = conditions ? supportedTag : refusedTag;
     for (final check in ConditionsConformance(
-      // The checks that open a cellar give the stack this bucket.
-      create: () => create(defaultBucketName),
+      create: create,
       timeFactor: kitTimeFactor,
     ).checks) {
       if (tagOf(check) != expected) continue;

@@ -172,7 +172,10 @@ void runWebBatteries() {
     replay: compatWebReplay,
   );
   // ── The same contract runs, byte-identical to the VM ──
-  runStorageBackendConformance('InMemoryBackend', create: InMemoryBackend.new);
+  runStorageBackendConformance(
+    'InMemoryBackend',
+    create: (_) => InMemoryBackend(),
+  );
   runRevLaw('InMemoryBackend', InMemoryBackend.new);
   runMoveRewritingBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarNamesStampBattery('InMemoryBackend', InMemoryBackend.new);
@@ -187,14 +190,14 @@ void runWebBatteries() {
   for (final limit in [1024, 400 * 1024, 1024 * 1024]) {
     runStorageBackendConformance(
       'PartStoreBackend on a capped fake of $limit bytes',
-      create: () => damageableBackend(
+      create: (_) => damageableBackend(
         damageablePartStore(partSize: limit, maxValueBytes: limit),
       ),
     );
   }
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
-    create: () => damageableEncrypted(InMemoryBackend()),
+    create: (bucket) => damageableEncrypted(InMemoryBackend(), bucket: bucket),
   );
 
   // ── What each stack declares, and what a scope does without it ──
@@ -433,7 +436,7 @@ void runWebBatteries() {
   );
   runStorageBackendConformance(
     'IndexedDbBackend',
-    create: () => damageableBackend(
+    create: (_) => damageableBackend(
       damageableIndexedDb('cellar_conformance_${dbCounter++}'),
     ),
     supportsMaterialize: true,

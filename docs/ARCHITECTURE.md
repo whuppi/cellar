@@ -4359,6 +4359,13 @@ application's own must pass: `StorageBackendConformance`,
 reports. A suite asserts nothing; the caller decides what to require, by the
 report or by one test per check.
 
+Every suite that takes a stack gives `create` the name of the bucket it is for,
+`conformanceBucket` (`lib/src/testing/kit/conformance_bucket.dart`), and a check
+that opens a cellar puts the stack under that name. An encryption layer built
+for another name is refused there. The shape is the same in the suites that open
+no cellar, since a later minor may add a check that does, and the type of
+`create` cannot change then.
+
 `SameKeyConformance` holds the checks that need only the backend: the writes of
 one key while another write is filling, the reads while the key is overwritten,
 deleted or removed by a prefix. The probes that hold a call open inside a stack

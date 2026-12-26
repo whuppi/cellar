@@ -2,6 +2,8 @@ import 'package:cellar/testing.dart';
 
 Never _noBackend() => throw StateError('a suite names its checks alone');
 
+Never _noStack(String bucket) => _noBackend();
+
 /// The names of the checks of six public suites, in order, one
 /// `suite<TAB>name` line each. The suites are declared, never run.
 List<String> kitCheckNames() {
@@ -14,21 +16,18 @@ List<String> kitCheckNames() {
 
   add(
     'StorageBackendConformance',
-    StorageBackendConformance(create: _noBackend).checks,
+    StorageBackendConformance(create: _noStack).checks,
   );
-  add(
-    'ConditionsConformance',
-    ConditionsConformance(create: _noBackend).checks,
-  );
+  add('ConditionsConformance', ConditionsConformance(create: _noStack).checks);
   add(
     'SameKeyConformance',
     SameKeyConformance(
-      create: _noBackend,
+      create: _noStack,
       serialisesStreams: false,
       reportsProgress: true,
     ).checks,
   );
-  add('IdentityConformance', IdentityConformance(create: _noBackend).checks);
+  add('IdentityConformance', IdentityConformance(create: _noStack).checks);
   add(
     'ObjectEncryptorConformance',
     const ObjectEncryptorConformance(

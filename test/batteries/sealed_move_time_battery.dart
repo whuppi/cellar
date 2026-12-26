@@ -79,7 +79,7 @@ final class _PlainMoverStore extends ForwardingBackend implements ObjectMover {
 /// Runs the kit's check of the time over the stacks [create] makes.
 Future<CheckOutcome> _kitCheck(StorageBackend Function() create) =>
     StorageBackendConformance(
-      create: create,
+      create: (_) => create(),
       timeFactor: kitTimeFactor,
     ).checks.singleWhere((check) => check.name == _check).run();
 

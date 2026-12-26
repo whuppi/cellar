@@ -7,6 +7,7 @@ import 'package:cellar/src/testing/conditions/failed_condition_law.dart';
 import 'package:cellar/src/testing/conditions/if_absent_law.dart';
 import 'package:cellar/src/testing/conditions/if_match_law.dart';
 import 'package:cellar/src/testing/conditions/refused_conditions_law.dart';
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/report.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
@@ -52,7 +53,11 @@ final class ConditionsConformance {
   final double timeFactor;
 
   /// A fresh, empty stack for each check.
-  final FutureOr<ConditionsStack> Function() create;
+  ///
+  /// Its argument is the name of the bucket the stack is built for: give it to
+  /// an encryption layer, which binds every object to it. A stack with no
+  /// encryption may ignore it.
+  final FutureOr<ConditionsStack> Function(String bucket) create;
 
   /// Every check, in order.
   ///
@@ -76,12 +81,15 @@ const String supportedTag = 'supported';
 const String refusedTag = 'refused';
 
 /// Declares every check of the conditions on [s].
-void conditionsChecks(Suite s, FutureOr<ConditionsStack> Function() create) {
+void conditionsChecks(
+  Suite s,
+  FutureOr<ConditionsStack> Function(String bucket) create,
+) {
   late ConditionsStack built;
   late StorageBackend stack;
 
   s.setUp(() async {
-    built = await create();
+    built = await create(conformanceBucket);
     stack = built.stack;
   });
 

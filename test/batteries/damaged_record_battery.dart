@@ -40,7 +40,7 @@ Matcher _damaged(String key) =>
 /// [create] builds, which the harness's `damageObject` can damage.
 void runDamagedObjectChecks(FutureOr<StorageBackend> Function() create) {
   final suite = StorageBackendConformance(
-    create: create,
+    create: (_) => create(),
     timeFactor: kitTimeFactor,
     damageObject: damageObject,
   );
