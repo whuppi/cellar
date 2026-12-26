@@ -380,13 +380,10 @@ await cellar.copy('recipes/a', 'recipes/b', ifAbsent: true);
 Listen to `cellar.changes`. You get an event after this `Cellar` object stored a change.
 
 ```dart
-Stream<Uint8List> avatarOf(String userId) async* {
-  final key = 'avatars/$userId';
-  yield await cellar.read(key);
-  await for (final change in cellar.changes) {
-    if (change.touches(key, bucket: cellar.defaultBucket)) {
-      yield await cellar.read(key);
-    }
+await for (final change in cellar.changes) {
+  // something changed this avatar: load it again
+  if (change.touches('avatars/ada', bucket: cellar.defaultBucket)) {
+    await showAvatar();
   }
 }
 ```
@@ -397,7 +394,43 @@ Stream<Uint8List> avatarOf(String userId) async* {
 
 ### Write only if nobody else did
 
-Every object has an `etag`. The etag changes with every write. Use it to write only if nobody else changed the object since you read it.
+Two writers read the same object. Both change it, and both write it back. The second write replaces the first, and nobody notices.
+
+Every object has an `etag`: a stamp that changes with every write. Give the stamp back with your write. cellar then writes only if the stamp is still the same.
+
+```dart
+// the etag is the stamp of the list as it is now
+final info = await cellar.head('notes/shopping-list');
+
+// ... the user edits the list ...
+
+// write it back, but only if nobody else wrote in between
+await cellar.write(
+  'notes/shopping-list',
+  editedBytes,
+  ifMatch: info!.etag,
+);
+```
+
+If the stamp has moved, the call throws `PreconditionFailedError`. Nothing was written: the object is as the other writer left it. Read it again, and decide with the new bytes.
+
+**Create only if it does not exist yet.** Pass `ifAbsent: true`:
+
+```dart
+// the first writer wins. a second one gets PreconditionFailedError
+await cellar.write('notes/shopping-list', firstBytes, ifAbsent: true);
+```
+
+- cellar checks the condition inside the commit. So the check is correct when other isolates, processes or tabs write too.
+- `delete`, `replaceMetadata` and `patchMetadata` take `ifMatch` too.
+- A counter must try again when another writer was faster. The whole loop is below.
+
+<details>
+<summary><b>🧰 the whole loop: try again when another writer was faster</b></summary>
+
+<br>
+
+It reads, changes and writes back, and starts again after a `PreconditionFailedError`. It also covers the first write, when there is no object yet:
 
 ```dart
 // read, change, write back. start again if another writer was faster
@@ -422,10 +455,7 @@ while (true) {
 }
 ```
 
-- `ifAbsent: true` writes only when the key has no object.
-- If the condition is false, the call throws `PreconditionFailedError` and the object does not change.
-- cellar checks the condition inside the commit. So the check is correct when other isolates, processes or tabs write too.
-- `delete`, `replaceMetadata` and `patchMetadata` take `ifMatch` too.
+</details>
 
 #### Change several objects as one step
 
@@ -575,7 +605,7 @@ final entry = await cellar.read('diary/today');
 - A password is not a wrapping key, and a hash of a password is not one either.
 - If you lose the wrapping key, nobody can read the objects.
 
-The format of an encrypted object is cellar's own, and [the seal format](docs/ARCHITECTURE.md#the-seal-format) describes every byte of it. No professional cryptographer has reviewed this format.
+The format of an encrypted object is cellar's own, and [the seal format](docs/ARCHITECTURE.md#the-seal-format) describes every byte of it.
 
 `cellar_ciphers` has a lowest Dart version of its own, and in a browser it needs a page from `https` or `localhost`. [Its page](https://pub.dev/packages/cellar_ciphers) has both.
 
