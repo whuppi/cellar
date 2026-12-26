@@ -535,8 +535,6 @@ The format of an encrypted object is cellar's own, and [the seal format](docs/AR
 
 `cellar_ciphers` has a lowest Dart version of its own, and in a browser it needs a page from `https` or `localhost`. [Its page](https://pub.dev/packages/cellar_ciphers) has both. To use another cipher, implement `SealCipher`.
 
-> **Did your app encrypt with an older major version of cellar?** Read [Encryptors](docs/MIGRATION.md#encryptors) in the migration guide before you update.
-
 #### Stream an encrypted object
 
 ```dart
@@ -775,7 +773,7 @@ For your own tests you need no backend. `memoryCellar()` from `package:cellar/te
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
 - On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
-- An upgrade from an older major version has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them. For example, an object `data.meta.json` that lies beside an object `data` cannot be read after the upgrade.
+- An upgrade from an older major version has exceptions, and the [migration guide](docs/MIGRATION.md#keys) lists them.
 - The row about an older build is true inside one major version. Do not go back to an older major version: the [migration guide](docs/MIGRATION.md) says why.
 
 ### What a newer version can change
