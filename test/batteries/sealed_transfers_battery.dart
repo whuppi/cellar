@@ -137,6 +137,76 @@ final class _HookedMover implements MetadataRewritingMover {
   }
 }
 
+/// A store of an application's own that keeps no etags and checks no
+/// conditions, with a mover that cannot rewrite a record.
+final class _NoEtags extends ForwardingBackend implements ObjectMover {
+  _NoEtags(super.inner);
+
+  /// Runs once, before the next streamed read of a body.
+  Future<void> Function()? beforeBody;
+
+  /// Runs once, after the next streamed write.
+  Future<void> Function()? afterWrite;
+
+  @override
+  BackendCapabilities get capabilities => BackendCapabilities(
+    volumes: null,
+    mover: this,
+    storedBytes: null,
+    conditions: false,
+    encryption: false,
+    otherWriters: null,
+    verifier: null,
+    materializer: null,
+    persistence: null,
+    leftovers: null,
+    ageStamps: null,
+    clearer: null,
+    keyLocks: null,
+    storeAccess: null,
+  );
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      inner.capabilities.mover!.move(sourceKey, destKey);
+
+  @override
+  Future<ObjectInfo?> head(String key) async {
+    final info = await super.head(key);
+    if (info == null) return null;
+    return ObjectInfo(
+      key: info.key,
+      size: info.size,
+      storedBytes: info.storedBytes,
+      lastModified: info.lastModified,
+      encrypted: info.encrypted,
+      contentType: info.contentType,
+      metadata: info.metadata,
+      agedFrom: info.agedFrom,
+    );
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) async* {
+    final act = beforeBody;
+    beforeBody = null;
+    await act?.call();
+    yield* super.readStream(key);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    await super.writeStream(key, byteStream, options);
+    final act = afterWrite;
+    afterWrite = null;
+    await act?.call();
+  }
+}
+
 void runSealedTransfersBattery(
   String label,
   FutureOr<SealedStore> Function() create,
@@ -286,6 +356,36 @@ void runSealedTransfersBattery(
       await mixed.capabilities.mover!.move('p', 'q');
       expect(store.heads, 1);
       expect((await mixed.head('q'))!.metadata, {'t': '1'});
+    });
+
+    test('over a store with no etags, a copy of a source that is written '
+        'before its body is read is one of the new version', () async {
+      final bare = _NoEtags(made.store);
+      final layer = sealedBox(bare);
+      addTearDown(layer.dispose);
+      bare.beforeBody = () => other.write('a', _bytes(9000, 9));
+      await layer.copy('a', 'b');
+      expect(await layer.read('b'), _bytes(9000, 9));
+    });
+
+    test('over a store with no etags, a move deletes no source that was '
+        'written meanwhile', () async {
+      final bare = _NoEtags(made.store);
+      final layer = sealedBox(bare);
+      addTearDown(layer.dispose);
+      bare.afterWrite = () => other.write('a', _bytes(9000, 9));
+      await expectLater(
+        layer.capabilities.mover!.move('a', 'b'),
+        throwsA(
+          isA<PreconditionFailedError>().having((e) => e.key, 'key', 'a'),
+        ),
+      );
+      expect(await layer.read('a'), _bytes(9000, 9));
+      expect(await layer.read('b'), _bytes(9000));
+
+      await layer.capabilities.mover!.move('a', 'b');
+      expect(await layer.exists('a'), isFalse);
+      expect(await layer.read('b'), _bytes(9000, 9));
     });
 
     test("a rewrite of cellar's names outside the layer keeps the object "

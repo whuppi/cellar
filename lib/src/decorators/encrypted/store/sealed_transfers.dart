@@ -123,11 +123,33 @@ final class SealedTransfers {
     }
     // The source goes only while it is the version that was carried: a write
     // that landed on it meanwhile is kept, and the move ends with the conflict.
-    await _inner.delete(
-      sourceKey,
-      ifMatch: _inner.capabilities.conditions ? info.etag : null,
-    );
+    final condition = _inner.capabilities.conditions ? info.etag : null;
+    if (condition == null) await _checkUnmoved(info);
+    await _inner.delete(sourceKey, ifMatch: condition);
   });
+
+  /// Throws a [PreconditionFailedError] when the key of [info] holds another
+  /// version. A store that checks no condition is asked right before the
+  /// delete: the least gap it leaves.
+  Future<void> _checkUnmoved(ObjectInfo info) async {
+    final now = await _inner.head(info.key);
+    if (now == null || _isVersionOf(info, now)) return;
+    throw PreconditionFailedError(
+      info.key,
+      expected: info.etag,
+      actual: now.etag,
+    );
+  }
+
+  /// Whether [now] is the version [info] describes: by the etags, and on a
+  /// store that keeps none by the seal entry, which every write makes anew,
+  /// with the size and the time for an object that has no entry.
+  static bool _isVersionOf(ObjectInfo info, ObjectInfo now) =>
+      info.etag != null && now.etag != null
+      ? now.etag == info.etag
+      : now.metadata[metaSeal] == info.metadata[metaSeal] &&
+            now.size == info.size &&
+            now.lastModified == info.lastModified;
 
   /// Whether a record holds a name that the encryption layer alone writes.
   static bool _hasSeal(Map<String, String> metadata) => metadata.keys.any(
@@ -304,10 +326,8 @@ final class SealedTransfers {
     Stream<List<int>> body,
   ) async* {
     yield* body;
-    final etag = info.etag;
-    if (etag != null && (await _inner.head(info.key))?.etag != etag) {
-      throw const _SourceMoved();
-    }
+    final now = await _inner.head(info.key);
+    if (now == null || !_isVersionOf(info, now)) throw const _SourceMoved();
   }
 
   /// Replaces the metadata of [key], and leaves its body. A sealed object keeps
