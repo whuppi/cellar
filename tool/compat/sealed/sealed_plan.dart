@@ -28,7 +28,7 @@ const int sealedSeed = 0;
 
 /// The folders of `test/fixtures/compat/` that hold these stores. A committed
 /// store never changes: a format that changes adds a folder.
-const List<String> sealedFixtureTags = [];
+const List<String> sealedFixtureTags = ['v2.0.0-dev.0'];
 
 /// The path of a store's two files under [tag], without their endings.
 String sealedFixturePath(String tag, String stack) =>
