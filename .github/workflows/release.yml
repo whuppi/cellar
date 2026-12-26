@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.branch || github.ref_name }}
       - name: Check the archive
-        uses: whuppi/ci/actions/row@v15.0.2
+        uses: whuppi/ci/actions/row@v15.1.0
         with:
           row: '{"name":"release: Archive","runner":"ubuntu-24.04","make":"test-archive","timeout_minutes":10}'
 
@@ -53,7 +53,7 @@ jobs:
     needs: archive
     permissions:
       contents: write  # create the release/tag, edit notes, ephemeral publish commit
-    uses: whuppi/ci/.github/workflows/release.yml@v15.0.2
+    uses: whuppi/ci/.github/workflows/release.yml@v15.1.0
     with:
       branch: ${{ inputs.branch || github.ref_name }}
       runner: ${{ inputs.runner || 'ubuntu-24.04' }}
