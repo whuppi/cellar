@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
@@ -70,12 +71,20 @@ final class SealedTransfers {
     );
   }
 
-  /// Copies [sourceKey] to [destKey]. An encrypted object stays encrypted.
+  /// Copies [sourceKey] to [destKey]. An encrypted object stays encrypted. A
+  /// sealed one onto its own key keeps its body, so only its grant is made
+  /// again, in its record, where the store can change that alone.
   Future<void> copy(String sourceKey, String destKey) =>
       _startingOver(sourceKey, destKey, (info) async {
         if (_isPlain(info)) {
           await _settle(info);
           return _copyPlain(sourceKey, destKey);
+        }
+        final stamper = _inner.capabilities.ageStamps;
+        if (sourceKey == destKey &&
+            stamper is CellarNamesStamper &&
+            _seen.isSealed(info)) {
+          return _sealGrantAgain(info, stamper! as CellarNamesStamper);
         }
         await _carry(info, destKey, agedFrom: null, moves: false);
       });
@@ -166,6 +175,29 @@ final class SealedTransfers {
         if (metadata[metaSeal] != opened) throw const _SourceMoved();
         return {...metadata, metaSeal: entry};
       });
+    } finally {
+      seal.dispose();
+    }
+  }
+
+  /// Seals the data key of the sealed object [info] again under the current
+  /// wrapping key, as one change of its record by [stamper]. The object keeps
+  /// its etag and its times: no byte of its content changes.
+  Future<void> _sealGrantAgain(
+    ObjectInfo info,
+    CellarNamesStamper stamper,
+  ) async {
+    final seal = await _open(info, proveLength: info is UnboundObjectInfo);
+    try {
+      final entry = await _sealed.entryFor(seal, info.key);
+      final opened = info.metadata[metaSeal];
+      await stamper.stampCellarNames(info.key, (metadata) {
+        // The etag stays over such a change, so it does not tell another one.
+        if (metadata[metaSeal] != opened) throw const _SourceMoved();
+        return {...metadata, metaSeal: entry};
+      }, ifMatch: _inner.capabilities.conditions ? info.etag : null);
+    } on PreconditionFailedError {
+      throw const _SourceMoved();
     } finally {
       seal.dispose();
     }

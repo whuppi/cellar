@@ -764,6 +764,15 @@ final class Cellar {
   /// application gives no wrapping key for one of the two places. Another bucket
   /// encrypts the object again.
   ///
+  /// Onto its own key, the copy of an encrypted object seals it again under the
+  /// current wrapping key, and one that 1.0.0 encrypted moves to the format of
+  /// this version. A write that lands meanwhile is never put back: the copy
+  /// starts over from it, and after three attempts it throws [WriteError]. A
+  /// backend with no conditions cannot promise that. An object already in this
+  /// version's format keeps its bytes and its times: on cellar's own backends
+  /// only its record changes, however large the object is, and that change is as
+  /// durable as a write in the bucket.
+  ///
   /// With [ifAbsent] the copy lands only when [toKey] holds no object: an
   /// object already there, or one that appears before the copy commits,
   /// throws [PreconditionFailedError] naming [toKey] and leaves the

@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart' show Cellar;
 import 'package:cellar/src/cellar/locked_backend.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/durable_point.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart'
     show MetadataRewritingMover;
@@ -1106,6 +1107,115 @@ void runSealedLayerBattery(
       expect(await without.read('a'), _bytes(60, 12));
     });
 
+    test('a copy of a sealed object onto its own key is one change of its '
+        'record, where the store has one', () async {
+      final stamper = store.capabilities.ageStamps;
+      if (stamper is! CellarNamesStamper) return;
+      final names = stamper as CellarNamesStamper;
+      final old = layer(EncryptionMode.required);
+      await old.write(
+        'a',
+        _bytes(9000),
+        const WriteOptions(contentType: 'c/t', metadata: {'m': '1'}),
+      );
+      await store.replaceMetadata(
+        'a',
+        contentType: 'c/t',
+        metadata: {
+          ...(await store.head('a'))!.metadata,
+          'cellar.later': 'x',
+          'cellar.enc.hint.h': 'y',
+        },
+      );
+      final body = await store.read('a');
+      final before = (await store.head('a'))!;
+      final watched = _Stamps(store);
+      final next = EncryptedBackend(
+        inner: watched,
+        bucket: 'photos',
+        encryption: CellarEncryption(
+          suite: testAes256Gcm,
+          wrappingKeys: WrappingKeys.ring(
+            current: WrappingKey('k2', _bytes(32, 5)),
+            retired: [WrappingKey('k1', _bytes(32))],
+          ),
+        ),
+      );
+      opened.add(next);
+      final seal = (await next.head('a'))!.seal!;
+      watched.calls.clear();
+      await next.copy('a', 'a');
+      expect(watched.calls, ['head', 'stamp']);
+
+      final after = (await store.head('a'))!;
+      expect(await store.read('a'), body);
+      expect(after.etag, before.etag);
+      expect(after.lastModified, before.lastModified);
+      expect(after.agedFrom, before.agedFrom);
+      expect(after.contentType, 'c/t');
+      expect(
+        {...after.metadata}..remove(metaSeal),
+        {...before.metadata}..remove(metaSeal),
+      );
+      final now = (await next.head('a'))!.seal!;
+      expect((now.sealId, now.wrappingKeyId), (seal.sealId, 'k2'));
+      // The new key alone opens it, at this place alone.
+      final alone = layer(EncryptionMode.required);
+      await expectLater(
+        alone.read('a'),
+        throwsA(isA<EncryptionKeyMissingError>()),
+      );
+      expect(await next.read('a'), _bytes(9000));
+      await store.copy('a', 'b');
+      await expectLater(
+        next.read('b'),
+        throwsA(isA<EncryptionKeyRejectedError>()),
+      );
+
+      // A write, a metadata change and another key change that land right
+      // before the stamp: none is lost.
+      // Another instance writes: this one's own writes wait for its copy.
+      final other = layer(EncryptionMode.required);
+      watched.before = () => other.write('a', _bytes(50, 9));
+      await next.copy('a', 'a');
+      expect(await next.read('a'), _bytes(50, 9));
+      watched.before = () =>
+          store.replaceMetadata('a', metadata: {'only': 'this'});
+      await expectLater(next.copy('a', 'a'), throwsA(anything));
+      expect((await store.head('a'))!.metadata, {'only': 'this'});
+      await next.write('a', _bytes(60));
+      String? between;
+      watched.before = () async {
+        final entry = (await store.head('a'))!.metadata[metaSeal]!;
+        between = '$entry.x';
+        await names.stampCellarNames('a', (m) => {...m, metaSeal: between!});
+      };
+      await expectLater(next.copy('a', 'a'), throwsA(isA<StorageError>()));
+      expect((await store.head('a'))!.metadata[metaSeal], between);
+    });
+
+    test('a copy onto its own key that changes no byte keeps the age, and one '
+        'that writes the object anew starts it', () async {
+      if (store.capabilities.ageStamps is! CellarNamesStamper) return;
+      await plantOld('old', _bytes(30));
+      final box = layer(EncryptionMode.byDefault, legacy: _legacy);
+      final (first, second) = (DateTime.utc(2021), DateTime.utc(2022));
+      final scope = StorageScope(box)..writeStamp = () => first;
+      await scope.write('sealed', _bytes(5000));
+      await scope.write('plain', _bytes(5), const WriteOptions.plaintext());
+      scope.writeStamp = () => second;
+      for (final (key, age) in [
+        ('sealed', first),
+        ('plain', second),
+        ('old', second),
+      ]) {
+        await scope.copy(key, key);
+        expect((await store.head(key))!.agedFrom, age, reason: key);
+      }
+      await scope.copy('sealed', 'other');
+      expect((await store.head('other'))!.agedFrom, second);
+    });
+
     test('a name of the layer is refused in a caller metadata', () async {
       final box = layer(EncryptionMode.required);
       for (final name in [metaSeal, 'cellar.enc.hint.x', 'cellar.enc.y']) {
@@ -1501,6 +1611,107 @@ final class _BeforeCommit extends ForwardingBackend {
     if (!always) before = null;
     await act?.call();
     return inner.write(key, Uint8List.fromList(body), options);
+  }
+}
+
+/// Tells the calls that reach the store, its stamps too, and can act right
+/// before a stamp.
+final class _Stamps extends ForwardingBackend
+    implements AgeStamper, CellarNamesStamper {
+  _Stamps(super.inner);
+
+  final List<String> calls = [];
+  Future<void> Function()? before;
+
+  /// The layer looks at its own mark before each change; that is no call on an
+  /// object.
+  void _tell(String call, String key) {
+    if (!isStateKey(key)) calls.add(call);
+  }
+
+  @override
+  BackendCapabilities get capabilities {
+    final of = inner.capabilities;
+    return BackendCapabilities(
+      volumes: null,
+      mover: null,
+      storedBytes: null,
+      conditions: of.conditions,
+      encryption: of.encryption,
+      otherWriters: null,
+      verifier: null,
+      materializer: null,
+      persistence: null,
+      clearer: null,
+      keyLocks: null,
+      storeAccess: null,
+      leftovers: null,
+      ageStamps: this,
+    );
+  }
+
+  @override
+  Future<ObjectInfo?> head(String key) {
+    _tell('head', key);
+    return super.head(key);
+  }
+
+  @override
+  Future<Uint8List> read(String key) {
+    _tell('read', key);
+    return super.read(key);
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) {
+    _tell('readStream', key);
+    return super.readStream(key);
+  }
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) {
+    _tell('readRange', key);
+    return super.readRange(key, start: start, length: length);
+  }
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) {
+    _tell('writeStream', key);
+    return super.writeStream(key, byteStream, options);
+  }
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) => inner.capabilities.ageStamps!.stamp(
+    key,
+    agedFrom: agedFrom,
+    ifMatch: ifMatch,
+  );
+
+  @override
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) async {
+    calls.add('stamp');
+    final act = before;
+    before = null;
+    await act?.call();
+    return (inner.capabilities.ageStamps! as CellarNamesStamper)
+        .stampCellarNames(key, rewrite, ifMatch: ifMatch, durable: durable);
   }
 }
 
