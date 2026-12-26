@@ -419,6 +419,34 @@ void runChunkRungBattery() {
     );
   });
 
+  test('an object moved into an encrypted store keeps its seal in head, in a '
+      'listing and in a walk', () async {
+    final old = InMemoryBackend();
+    final memory = InMemoryBackend();
+    final current = encryptedOver(memory);
+    await _oldObject(old, 'k', [1, 2, 3], metadata: {'who': 'ada'});
+    final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+    try {
+      await chunkedBackendUpgradeDrained(upgrade);
+      final below = (await current.head('k'))!;
+      expect(below.seal, isNotNull, reason: 'the move sealed the object');
+
+      final seen = (await upgrade.head('k'))!;
+      expect(seen.encrypted, isTrue);
+      expect(seen.metadata, {'who': 'ada'});
+      expect(seen.seal, below.seal);
+      final page = await upgrade.listPage('', limit: 10, withInfo: true);
+      expect(page.entries.single.info, seen);
+      final walked = await upgrade.walk('', withInfo: true).toList();
+      expect(walked.single.info, seen);
+    } finally {
+      await upgrade.dispose();
+      await current.dispose();
+      await memory.dispose();
+      await old.dispose();
+    }
+  }, timeout: t(10));
+
   group('the 1.0.0 encrypted chunk record', () {
     test('the object reads back byte for byte', () async {
       final store = InMemoryBackend();

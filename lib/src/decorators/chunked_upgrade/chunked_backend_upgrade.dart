@@ -245,16 +245,9 @@ final class ChunkedBackendUpgrade with DisposeGuard implements StorageBackend {
     if (info == null) return null;
     final carried = info.metadata[metaCarriedEtag];
     if (carried == null) return info;
-    return ObjectInfo(
-      key: info.key,
-      size: info.size,
-      storedBytes: info.storedBytes,
-      lastModified: info.lastModified,
-      encrypted: info.encrypted,
-      contentType: info.contentType,
+    return info.copyWith(
       metadata: _withoutCarried(info.metadata),
       etag: carried,
-      agedFrom: info.agedFrom,
     );
   }
 
