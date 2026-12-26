@@ -4275,6 +4275,9 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `test-guards` | The mechanical rules over the test suite and the changelogs (see **Test architecture**). |
 | `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in a real browser, or both. The browser is Chrome unless `BROWSER` names another (see **Browsers**). |
 | `support`, `support-write` | Check `tool/support.yaml` against the lists written from it (the jobs of `checks.yml`, the `check:` line, `docs/SUPPORT.md`); write them again. |
+| `analyze-example` | Analyze the example's two packages, which use `cellar_ciphers`. It fails, and says why, where that package cannot be had. |
+| `test-archive` | Hold what the published archive contains to a list. The release workflow runs it before it publishes. |
+| `needs-write`, `seal-vectors` | Write the README's blocks from `tool/needs.yaml`, and the seal format's test vectors with their Dart copies. |
 | `test-example` | Run the tests of `test/example`, which hold the output of `example/main.dart` to `test/example/expected_output.txt`. |
 | `verify-example` | Build `example/main.dart` as a release program with its native library, run it, and hold what it prints to the same file. |
 | `hooks`, `format`, `clean` | Local helpers; no workflow calls them. |

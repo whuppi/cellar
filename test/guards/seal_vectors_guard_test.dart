@@ -23,7 +23,7 @@ void main() {
       expect(
         text == file.replaceAll('\r\n', '\n'),
         isTrue,
-        reason: 'run tool/seal_vectors.py',
+        reason: 'run `make seal-vectors`',
       );
     });
   }

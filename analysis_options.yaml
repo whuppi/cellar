@@ -1,8 +1,8 @@
 include: package:lints/recommended.yaml
 
 analyzer:
-  # A package of its own, with a cipher that cellar does not know: `make analyze`
-  # analyzes it by itself.
+  # A package of its own, with a cipher that cellar does not know: `make
+  # analyze-example` analyzes it by itself.
   exclude:
     - test/example/**
 

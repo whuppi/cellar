@@ -313,7 +313,7 @@ void main() {
       expect(
         actual,
         renderBlock(loadNeeds(), block).trim(),
-        reason: 'run dart run tool/needs.dart to regenerate the README blocks',
+        reason: 'run `make needs-write`',
       );
     });
   }

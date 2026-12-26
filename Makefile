@@ -25,9 +25,9 @@ TIMEOUT := --timeout=$(SLOWDOWN)x
 VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock \
-        analyze analyze-floor lint-shell platforms format test-guards words-guard \
+        analyze analyze-example analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-web-fixtures compat-sealed-fixtures compat-manifest test-device test-tools test-downgrade test-example test-byob verify-example \
-        ask-mutation interface-members bench-seal migration-before migration-after migration-cases clean
+        test-archive ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -39,21 +39,20 @@ VERBOSE := $(if $(CI),--verbose,)
 # ═══════════════════════════════════════════════════════════════════
 
 # support:begin make-check
-check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-downgrade test-example test-byob test-web
+check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-downgrade analyze-example test-example test-byob test-web
 # support:end make-check
-	@if [ -s $(NOT_RUN_LOG) ]; then echo "=== make check: these did not run ==="; cat $(NOT_RUN_LOG); fi
+	@if [ -s $(NOT_RUN_LOG) ]; then echo "=== make check: not green, these did not run ==="; cat $(NOT_RUN_LOG); exit 1; fi
 
 # A target that uses cellar_ciphers cannot run where that package cannot be
 # had (tool/resolve_cipher_package.sh). By itself it then fails with one line.
-# Under `make check` it is listed at the end as not run, and the rest runs on.
-# A target of which only a part needs the package passes `part`: the line says
-# so, and the target goes on.
+# Under `make check` the rest runs on, and the check fails at its end with the
+# list of what did not run.
 NOT_RUN_LOG := $(TEST_RESULTS_DIR)/not-run
 IN_CHECK := $(filter check,$(MAKECMDGOALS))
 $(if $(IN_CHECK),$(shell rm -f $(NOT_RUN_LOG); mkdir -p $(TEST_RESULTS_DIR)))
 define WITH_CIPHERS
 rc=0; DART="$(DART)" NOT_RUN_LOG="$(if $(IN_CHECK),$(NOT_RUN_LOG))" bash tool/resolve_cipher_package.sh $@ $(1) || rc=$$?; \
-if [ $$rc -eq 3 ] && [ -n "$(IN_CHECK)$(2)" ]; then exit 0; fi; \
+if [ $$rc -eq 3 ] && [ -n "$(IN_CHECK)" ]; then exit 0; fi; \
 if [ $$rc -ne 0 ]; then exit 1; fi
 endef
 
@@ -121,7 +120,7 @@ format:
 	@$(DART) format $(FORMAT_DIRS)
 
 # example_flutter is a Flutter package of its own, and test/example a Dart one.
-# Both use cellar_ciphers, so `analyze` reads each by itself. APP_FORMAT_DIRS
+# Both use cellar_ciphers, so `analyze-example` reads each by itself. APP_FORMAT_DIRS
 # formats the app's Dart. lib/tour.dart is a byte copy of example/main.dart,
 # formatted with it: its analysis is the analysis of that file, which belongs
 # to no package.
@@ -142,10 +141,14 @@ analyze:
 	fi
 	@echo "=== Dart: analyze (shared core) ==="
 	@DART="$(DART)" FLUTTER="$(FLUTTER)" ANALYZE_DIRS="lib test" EXAMPLE_DIR="" bash tool/ci_tool.sh tool/analyze_core.sh
+
+# The two packages of the example, which need cellar_ciphers: a target of its
+# own, so that `analyze` never passes over a part it did not read.
+analyze-example:
 	@echo "=== Dart: analyze (the example, on phones and on the VM) ==="
-	@$(call WITH_CIPHERS,example_flutter,part); \
+	@$(call WITH_CIPHERS,example_flutter); \
 	(cd example_flutter && $(FLUTTER) pub get >/dev/null && $(FLUTTER) analyze --fatal-infos)
-	@$(call WITH_CIPHERS,test/example,part); \
+	@$(call WITH_CIPHERS,test/example); \
 	(cd test/example && $(DART) analyze --fatal-infos)
 
 analyze-floor:
@@ -641,6 +644,25 @@ test-hung:
 #                     change is in docs/UPDATING.md, S3c.
 interface-members:
 	@$(DART) run tool/interface_members.dart
+
+# make needs-write    Writes the generated blocks of README.md from
+#                     tool/needs.yaml. test-guards fails while they differ.
+needs-write:
+	@$(DART) run tool/needs.dart
+
+# make seal-vectors   Writes the seal format's test vectors, the JSON files and
+#                     their Dart copies. PYTHON names a Python that has the two
+#                     packages the script's header asks for.
+PYTHON ?= python3
+seal-vectors:
+	@$(PYTHON) tool/seal_vectors.py
+
+# make test-archive   What the published archive holds. test-guards runs the
+#                     same file; the release workflow runs it before it
+#                     publishes.
+test-archive:
+	@$(DART) pub get >/dev/null
+	@$(DART) test $(TIMEOUT) test/guards/archive_guard_test.dart
 
 # make ask-mutation   Runs the ask mutation proof over every ask on a copy of
 #                     the tree: each ask's reads in lib/ are replaced with its

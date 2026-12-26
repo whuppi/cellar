@@ -48,11 +48,11 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # full history and tags: the release tag is read
       - name: "Real 1.0.0 against this tree"
-        uses: whuppi/ci/actions/row@v14.0.0
+        uses: whuppi/ci/actions/row@v15.0.0
         with:
           row: ${{ format('{{"name":"cross-version {0}","runner":"{1}","make":"test-cross-version","chrome":true,"timeout_minutes":60}}', matrix.system, matrix.runner) }}
       - name: "Committed compat fixtures verified"
-        uses: whuppi/ci/actions/row@v14.0.0
+        uses: whuppi/ci/actions/row@v15.0.0
         with:
           row: ${{ format('{{"name":"compat-fixtures {0}","runner":"{1}","make":"compat-fixtures","args":"VERIFY=1","timeout_minutes":30}}', matrix.system, matrix.runner) }}
       - name: Keep the test results

@@ -26,9 +26,7 @@ below() {
   local a1 a2 a3 b1 b2 b3
   IFS=. read -r a1 a2 a3 <<< "$1"
   IFS=. read -r b1 b2 b3 <<< "$2"
-  (( a1 != b1 )) && { (( a1 < b1 )); return; }
-  (( a2 != b2 )) && { (( a2 < b2 )); return; }
-  (( a3 < b3 ))
+  (( a1 < b1 || (a1 == b1 && (a2 < b2 || (a2 == b2 && a3 < b3))) ))
 }
 
 # The lines of the first `## ` entry of a changelog, heading excluded.

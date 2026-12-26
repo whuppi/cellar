@@ -16,7 +16,7 @@ read -ra dart <<< "${DART:?resolve_cipher_package: DART must be set, e.g. fvm da
 
 rc=0
 out=$(cd "$2" && "${dart[@]}" pub get 2>&1) || rc=$?
-[ "$rc" -ne 0 ] || exit 0
+[ "$rc" -ne 0 ] || exit 0  # passes: the package resolved, so the target can run
 if grep -q "could not find package cellar_ciphers" <<< "$out"; then
   line="NOT RUN: $1: cellar_ciphers is not on pub.dev, and $2/pubspec_overrides.yaml names no checkout of it"
   echo "$line"
