@@ -87,12 +87,16 @@ void registerSealedFormatNativeTests() {
     }
 
     test('every committed store of sealed objects is opened here', () {
+      const fixtures = 'test/fixtures/compat';
       expect(
         [
-          for (final tag in Directory('test/fixtures/compat').listSync())
+          for (final folder in Directory(fixtures).listSync())
             for (final stack in [...sealedNativeStacks, sealedWebStack])
-              if (Directory('${tag.path}/$stack').existsSync())
-                '${tag.path}/$stack/seed_0',
+              if (Directory('${folder.path}/$stack').existsSync())
+                sealedFixturePath(
+                  packPathOf(folder.path, folder: fixtures),
+                  stack,
+                ),
         ],
         unorderedEquals([
           for (final tag in sealedFixtureTags)

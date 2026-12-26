@@ -15,6 +15,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
     show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
 import 'package:test/test.dart';
 
+import '../../../tool/compat/core/pack.dart' show packPathOf;
 import '../../../tool/compat/api_2/adapter.dart';
 import '../../../tool/compat/core/dump.dart';
 import '../../../tool/compat/core/fixture_plan.dart';
@@ -113,7 +114,7 @@ Future<void> _checkFixture(String tag, String stack, int seed) async {
     final temps = [
       for (final entity in Directory(bucket).listSync(recursive: true))
         if (entity is File && entity.path.contains(_tempMarker))
-          entity.path.substring(bucket.length + 1),
+          packPathOf(entity.path, folder: bucket),
     ];
     final (cellar, backends) = todayCellar(stack, folder);
     await cellar.open();

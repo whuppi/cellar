@@ -17,6 +17,7 @@ import 'package:cellar/src/format/specs/file_system/format_1_0.dart';
 import 'package:cellar/src/format/specs/indexed_db/format_1_0.dart';
 import 'package:test/test.dart';
 
+import '../../../tool/compat/core/pack.dart' show packPathOf;
 import '../../format/store_validator.dart' show validateNames;
 import '../../harness/committed_chunked_store.dart';
 import '../../harness/temp_dir.dart';
@@ -63,7 +64,7 @@ Map<String, Object?> _named(
   final root = Directory(path);
   final files = [
     for (final entity in root.listSync(recursive: true))
-      if (entity is File) entity.path.substring(root.path.length + 1),
+      if (entity is File) packPathOf(entity.path, folder: root.path),
   ]..sort();
   final problems = <String>[];
   final objectNames = <String>[];
