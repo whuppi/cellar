@@ -37,7 +37,7 @@ final class CommitClock {
   /// significant first. Frozen: stored files carry this shape.
 
   /// Counts one commit in the commit counter, which another writer reads
-  /// through [mark], under the stripe locks [change] proves. A commit that
+  /// through [commitToken], under the stripe locks [change] proves. A commit that
   /// [counts] raises the number of commits, and this instance's own share of
   /// it; a commit that does not (the record of the lifecycle runner) leaves it.
   /// The epoch the file holds is written back as it was read.
@@ -90,8 +90,8 @@ final class CommitClock {
   /// The commits this instance has counted in the clock's file.
   int _own = 0;
 
-  /// What `FileSystemBackend.mark` does.
-  Future<int> mark() async {
+  /// What `commitToken` of the other-writers object of `FileSystemBackend` does.
+  Future<int> commitToken() async {
     _context.checkNotDisposed();
     return _opening.reading('', () async {
       if (!await _context.os.folderExists(_context.baseDir)) return 0;
@@ -110,7 +110,7 @@ final class CommitClock {
     });
   }
 
-  /// What `FileSystemBackend.settle` does.
+  /// What `settle` of the other-writers object of `FileSystemBackend` does.
   Future<void> settle() async {
     _context.checkNotDisposed();
     await _opening.writing(

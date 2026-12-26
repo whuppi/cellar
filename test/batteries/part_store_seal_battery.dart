@@ -51,13 +51,13 @@ final class _BeforeWriteStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     final hook = before;
     before = null;
     await hook?.call();
-    return super.writeRecord(key, value, ifRev: ifRev, ifAbsent: ifAbsent);
+    return super.writeRecord(key, value, ifMatch: ifMatch, ifAbsent: ifAbsent);
   }
 }
 

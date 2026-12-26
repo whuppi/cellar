@@ -306,7 +306,10 @@ void registerCellarAtPathTests() {
             '${tempDir.path}/.cellar-plaintext/default',
           );
           final handle = fileOf(
-            await store.materializeStream(Stream.value(_secret), key: 'k'),
+            await store.capabilities.materializer!.materializeStream(
+              Stream.value(_secret),
+              key: 'k',
+            ),
           );
           await store.dispose();
           expect(File(handle.path).existsSync(), isTrue, reason: 'the premise');

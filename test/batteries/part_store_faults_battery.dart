@@ -83,7 +83,7 @@ final class _LostAnswerStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     final fault = _take(key, delete: false);
@@ -91,7 +91,7 @@ final class _LostAnswerStore extends ForwardingPartStore {
     final etag = await super.writeRecord(
       key,
       value,
-      ifRev: ifRev,
+      ifMatch: ifMatch,
       ifAbsent: ifAbsent,
     );
     if (fault != null) throw fault;
@@ -99,9 +99,9 @@ final class _LostAnswerStore extends ForwardingPartStore {
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) async {
+  Future<void> deleteRecord(String key, {String? ifMatch}) async {
     final fault = _take(key, delete: true);
-    await super.deleteRecord(key, ifRev: ifRev);
+    await super.deleteRecord(key, ifMatch: ifMatch);
     if (fault != null) throw fault;
   }
 }
@@ -114,7 +114,10 @@ final class _ListingStore extends ForwardingPartStore {
   Future<void> Function()? beforeGenerations;
 
   @override
-  PartHolds? get holds => holdless ? null : memory;
+  PartStoreCapabilities get capabilities => PartStoreCapabilities(
+    conditions: super.capabilities.conditions,
+    holds: holdless ? null : memory,
+  );
 
   @override
   Future<PartKeyPage> listGenerations({
@@ -248,7 +251,9 @@ void registerPartStoreFaultsBattery() {
         final backend = _engine(store);
         await backend.write('k', before);
         store.failDelete('k', fault);
-        final thrown = await _thrownBy(() => backend.move('k', 'dest'));
+        final thrown = await _thrownBy(
+          () => backend.capabilities.mover!.move('k', 'dest'),
+        );
         expect(await backend.read('dest'), before);
         expect(await backend.exists('k'), isFalse);
         expect(thrown, isNull);
@@ -263,7 +268,9 @@ void registerPartStoreFaultsBattery() {
         await backend.write('from', after);
         await backend.write('k', before);
         store.failWrite('k', fault);
-        final thrown = await _thrownBy(() => backend.move('from', 'k'));
+        final thrown = await _thrownBy(
+          () => backend.capabilities.mover!.move('from', 'k'),
+        );
         expect(thrown, isNull);
         expect(await backend.read('k'), after);
         expect(await backend.exists('from'), isFalse);

@@ -210,13 +210,13 @@ void _registerNestedFields() {
     }, timeout: t(20));
 
     test('a stamp and a move keep the identity\'s field', () async {
-      await backend.stamp(
+      await backend.capabilities.ageStamps!.stamp(
         'k',
         agedFrom: DateTime.utc(2020),
         ifMatch: (await backend.head('k'))!.etag!,
       );
       expect(fieldOf((await sidecarOf('k'))['body']), laterMinorFieldValue);
-      await backend.move('k', 'moved');
+      await backend.capabilities.mover!.move('k', 'moved');
       final json = await sidecarOf('moved');
       expect(fieldOf(json), laterMinorFieldValue);
       expect(fieldOf(json['body']), laterMinorFieldValue);

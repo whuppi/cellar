@@ -321,7 +321,8 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           'read': await cellar.read('k3'),
           'stored': await cellar.storedBytes(),
           'total': await cellar.storedBytes(prefix: ''),
-          'mark': (await other.capabilities.otherWriters!.mark()) - volumes,
+          'mark':
+              (await other.capabilities.otherWriters!.commitToken()) - volumes,
         };
 
         final plain = await open('${tempDir.path}/plain');

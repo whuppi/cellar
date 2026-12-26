@@ -136,7 +136,7 @@ void registerFileSystemTwoInstancesTests() {
           'waits to rename commits after the move', () async {
         await a.write('a', _bytes(40, 1), _by('a'));
         final held = disk.holdNextRename((from, to) => from == '/store/a');
-        final move = a.move('a', 'b');
+        final move = a.capabilities.mover!.move('a', 'b');
         await held.reached.boundedStep(
           _bound,
           'the held call reaches its hold',

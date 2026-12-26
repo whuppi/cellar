@@ -44,7 +44,14 @@ library;
 export 'src/contract/storage_backend.dart' show StorageBackend;
 export 'src/contract/object_info.dart' show ObjectInfo;
 export 'src/contract/object_seal.dart' show ObjectSeal;
-export 'src/contract/list_page.dart' show ListPage, ObjectEntry, fillInfo;
+export 'src/contract/list_page.dart'
+    show
+        ListPage,
+        ObjectEntry,
+        cursorKey,
+        fillInfo,
+        validatePageLimit,
+        walkOfPages;
 export 'src/contract/materialized_object.dart'
     show MaterializedFile, MaterializedObject, MaterializedUri;
 export 'src/contract/dispose_guard.dart' show DisposeGuard;
@@ -125,7 +132,13 @@ export 'src/encryption/wrapping_keys.dart'
 // The part-store kit: a store of records and parts, and the engine that
 // turns it into a whole StorageBackend.
 export 'src/backends/part_store/part_store.dart'
-    show PartStore, PartRecord, PartKeyPage, PartHolds;
+    show
+        PartStore,
+        PartStoreCapabilities,
+        PartRecord,
+        PartKeyPage,
+        PartHold,
+        PartHolds;
 export 'src/backends/part_store/part_store_backend.dart' show PartStoreBackend;
 
 // Upgrades of a format a released version wrote.

@@ -566,7 +566,9 @@ void runIndexedDbStorageBattery() {
           final streamed = BytesBuilder();
           await backend.readStream(key).forEach(streamed.add);
           expect(streamed.takeBytes(), body);
-          final handle = await backend.materialize(key);
+          final handle = await backend.capabilities.materializer!.materialize(
+            key,
+          );
           expect(await _fetchUrl('${handle.uri}'), body);
           await handle.dispose();
         }
@@ -613,7 +615,10 @@ void runIndexedDbStorageBattery() {
           backend.readRange(key, start: 0, length: 2),
           corrupted,
         );
-        await expectLater(backend.materialize(key), corrupted);
+        await expectLater(
+          backend.capabilities.materializer!.materialize(key),
+          corrupted,
+        );
       }
     }, timeout: t(30));
 
@@ -847,7 +852,9 @@ void runIndexedDbStorageBattery() {
         final lease = await _leaseOf(name, 'k');
         final lockName = _generationLock(name, lease);
 
-        final handle = await backend.materialize('k');
+        final handle = await backend.capabilities.materializer!.materialize(
+          'k',
+        );
         final held = await _locks(lockName);
         expect(held.where((l) => l.held && l.mode == 'shared'), hasLength(1));
 
@@ -932,7 +939,7 @@ void runIndexedDbStorageBattery() {
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       await backend.write('k', _bytes(10));
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materialize('k');
       addTearDown(handle.dispose);
 
       var deletes = 0;
@@ -1006,7 +1013,7 @@ void runIndexedDbStorageBattery() {
 
       var checks = 0;
       var bad = 0;
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materialize('k');
       final parts = await rawPartBlobs(name);
       expect(parts, hasLength(2));
       final composite = web.Blob(

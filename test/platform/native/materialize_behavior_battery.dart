@@ -27,6 +27,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
 import '../../harness/file_of.dart';
+import '../../harness/handle_path.dart';
 import '../../harness/host_win32_calls.dart';
 import '../../harness/system_path.dart';
 import '../../harness/test_encryption.dart';
@@ -87,7 +88,10 @@ void registerMaterializeBehaviorTests() {
       test(
         'privateCopy=false returns a hard link of the file (no copy)',
         () async {
-          final handle = await adapter.materialize('hello', privateCopy: false);
+          final handle = await adapter.capabilities.materializer!.materialize(
+            'hello',
+            privateCopy: false,
+          );
           expect(
             handle.path,
             startsWith(systemPath('${baseDir.path}/.cellar/handles/')),
@@ -109,7 +113,10 @@ void registerMaterializeBehaviorTests() {
       test(
         'privateCopy=true returns a temp copy, release deletes it',
         () async {
-          final handle = await adapter.materialize('hello', privateCopy: true);
+          final handle = await adapter.capabilities.materializer!.materialize(
+            'hello',
+            privateCopy: true,
+          );
           expect(handle.path, isNot(systemPath('${baseDir.path}/hello')));
           expect(handle.uri, Uri.file(handle.path));
           expect(handle.isSnapshot, isTrue);
@@ -133,7 +140,9 @@ void registerMaterializeBehaviorTests() {
         final spaced = FileSystemBackend(root.path);
         addTearDown(spaced.dispose);
         await spaced.write('hello', Uint8List.fromList('world'.codeUnits));
-        final handle = await spaced.materialize('hello');
+        final handle = await spaced.capabilities.materializer!.materialize(
+          'hello',
+        );
         addTearDown(handle.dispose);
         expect(await File(handle.path).readAsBytes(), 'world'.codeUnits);
         expect(handle.uri.toFilePath(), handle.path);
@@ -150,7 +159,10 @@ void registerMaterializeBehaviorTests() {
       }, timeout: t(10));
 
       test('a second release does nothing more', () async {
-        final handle = await adapter.materialize('hello', privateCopy: true);
+        final handle = await adapter.capabilities.materializer!.materialize(
+          'hello',
+          privateCopy: true,
+        );
         final first = handle.dispose();
         expect(handle.dispose(), same(first));
         await first;
@@ -173,7 +185,9 @@ void registerMaterializeBehaviorTests() {
         );
         final first = encryptedOver(firstInner);
         await first.write('k', Uint8List.fromList('one'.codeUnits));
-        final crashed = (await first.materialize('k')) as MaterializedFile;
+        final crashed = (await first.capabilities.materializer!.materialize(
+          'k',
+        )) as MaterializedFile;
         // The key changes after the crash, so the second instance writes other
         // bytes over the same name, if it takes it.
         await first.write('k', Uint8List.fromList('two'.codeUnits));
@@ -187,7 +201,9 @@ void registerMaterializeBehaviorTests() {
         try {
           // Without links the handle is the entry itself, so its path is the
           // name the instance chose for it.
-          next = (await second.materialize('k')) as MaterializedFile;
+          next = (await second.capabilities.materializer!.materialize(
+            'k',
+          )) as MaterializedFile;
           expect(
             next.path,
             isNot(crashed.path),
@@ -255,7 +271,10 @@ void registerMaterializeBehaviorTests() {
         'at the last release',
         () async {
           final h1 = fileOf(
-            await encryptedWithCache.materialize('secret', decrypt: true),
+            await encryptedWithCache.capabilities.materializer!.materialize(
+              'secret',
+              decrypt: true,
+            ),
           );
           final bytes1 = await File(h1.path).readAsBytes();
           expect(bytes1, Uint8List.fromList('plaintext'.codeUnits));
@@ -270,7 +289,10 @@ void registerMaterializeBehaviorTests() {
 
           // The next call decrypts again.
           final h2 = fileOf(
-            await encryptedWithCache.materialize('secret', decrypt: true),
+            await encryptedWithCache.capabilities.materializer!.materialize(
+              'secret',
+              decrypt: true,
+            ),
           );
           expect(await File(h2.path).readAsBytes(), bytes1);
           expect(await cacheAdapter.list(''), isEmpty);
@@ -282,7 +304,7 @@ void registerMaterializeBehaviorTests() {
       test('decrypt=true + privateCopy=true writes fresh plaintext; release '
           'deletes it', () async {
         final h = fileOf(
-          await encryptedWithCache.materialize(
+          await encryptedWithCache.capabilities.materializer!.materialize(
             'secret',
             decrypt: true,
             privateCopy: true,
@@ -301,7 +323,10 @@ void registerMaterializeBehaviorTests() {
         'decrypt=false returns the raw ciphertext path (no decryption)',
         () async {
           final h = fileOf(
-            await encryptedWithCache.materialize('secret', decrypt: false),
+            await encryptedWithCache.capabilities.materializer!.materialize(
+              'secret',
+              decrypt: false,
+            ),
           );
           final raw = await File(h.path).readAsBytes();
           // The bytes the store holds; decryption has NOT happened.
@@ -315,7 +340,7 @@ void registerMaterializeBehaviorTests() {
         'the one-shot plaintext entry is gone while its handle is held',
         () async {
           final h = fileOf(
-            await encryptedNoCache.materialize(
+            await encryptedNoCache.capabilities.materializer!.materialize(
               'secret',
               decrypt: true,
               privateCopy: true,
@@ -346,7 +371,10 @@ void registerMaterializeBehaviorTests() {
         'no cache wired: decrypt=true works, fresh plaintext each call',
         () async {
           final h = fileOf(
-            await encryptedNoCache.materialize('secret', decrypt: true),
+            await encryptedNoCache.capabilities.materializer!.materialize(
+              'secret',
+              decrypt: true,
+            ),
           );
           expect(
             await File(h.path).readAsBytes(),
@@ -393,7 +421,12 @@ void registerMaterializeBehaviorTests() {
           'primary store', () async {
         final enc = build(cache: cacheAdapter);
         await enc.write('k', Uint8List.fromList('data'.codeUnits));
-        final h = fileOf(await enc.materialize('k', privateCopy: true));
+        final h = fileOf(
+          await enc.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
+        );
         expect(h.path.startsWith(systemPath(cacheDir.path)), isTrue);
         expect(
           (await innerAdapter.list(''))
@@ -408,7 +441,10 @@ void registerMaterializeBehaviorTests() {
       test('cacheless temps are not listed while held', () async {
         final enc = build();
         await enc.write('k', Uint8List.fromList('data'.codeUnits));
-        final h = await enc.materialize('k', privateCopy: true);
+        final h = await enc.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
 
         // The handle is a snapshot, so the temp left the inner store at once…
         expect(

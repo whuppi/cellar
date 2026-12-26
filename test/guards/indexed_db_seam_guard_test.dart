@@ -35,6 +35,20 @@ void main() {
     expect(_publicConstructor(_unsupported), isNot(contains('clock')));
   });
 
+  test('neither class has a static member: a switch of the tests is a function '
+      'of its own beside the class', () {
+    for (final path in [_web, _unsupported]) {
+      expect(
+        [
+          for (final line in File(path).readAsLinesSync())
+            if (line.startsWith('  static ')) line.trim(),
+        ],
+        isEmpty,
+        reason: '$path: a static of a public class is public for good',
+      );
+    }
+  });
+
   test('both files declare indexedDbBackendWithSeams with a clock', () {
     for (final path in [_web, _unsupported]) {
       final text = File(path).readAsStringSync();

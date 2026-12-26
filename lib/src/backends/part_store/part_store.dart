@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-/// One record of a [PartStore]: the bytes of its value, and the revision the
-/// store gave that value.
+/// One record of a [PartStore]: the bytes of its value, and the etag the store
+/// gave that value.
 final class PartRecord {
   /// A record whose value is [value] and whose store etag is [etag].
   const PartRecord({required this.value, this.etag});
@@ -19,13 +19,56 @@ final class PartRecord {
 final class PartKeyPage {
   /// A page of [keys] and the [cursor] that continues the listing, or null
   /// when the listing is complete.
-  const PartKeyPage({required this.keys, this.cursor});
+  const PartKeyPage({required this.keys, required this.cursor});
 
   /// The keys (or generations) of this page.
   final List<String> keys;
 
   /// The cursor for the next page, or null when there is none.
   final String? cursor;
+}
+
+/// What a [PartStore] can do beyond its reads and writes.
+///
+/// A later minor version may add a field. Its default will say that the store
+/// lacks that ability, so a store written today keeps its meaning.
+final class PartStoreCapabilities {
+  /// The abilities of one store. Each is required, so a store says about each
+  /// one whether it has it.
+  const PartStoreCapabilities({required this.conditions, required this.holds});
+
+  /// Whether the store checks the etag of a record in its own write and
+  /// delete. When false, a plain write is last-writer-wins and the backend
+  /// answers `conditions: false`.
+  final bool conditions;
+
+  /// The holds that make readers and fillers of one store visible to every
+  /// instance, or null when this instance sees no other.
+  ///
+  /// Without holds, a clear or a sweep by one instance can remove the parts of a
+  /// write that another is still filling. So the engine reads one byte of the
+  /// first part of an object of more than one part just before it writes the
+  /// record, and the write fails with `WriteError` when that part is gone. Parts
+  /// that go between that read and the record write are not seen: the record then
+  /// names parts that are missing, and a read of the object throws
+  /// `CorruptedObjectError`. For an object of one part, that time runs from the
+  /// put of the part.
+  ///
+  /// A sweep without holds removes parts that no record names once their write
+  /// began more than a day ago, by the clock of the device that began it. So keep
+  /// the clocks of two devices on one store within a day of each other, and let
+  /// no write last a day.
+  final PartHolds? holds;
+}
+
+/// One hold of a generation, taken through [PartHolds].
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
+abstract interface class PartHold {
+  /// Ends the hold, and completes when it has ended. It may be called more than
+  /// once: a later call ends nothing else.
+  Future<void> release();
 }
 
 /// Who reads a generation and who fills it, across every instance on one
@@ -45,16 +88,13 @@ final class PartKeyPage {
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
 abstract interface class PartHolds {
-  /// Holds [generation] shared until the returned function is called. Waits
-  /// only while an exclusive hold of that generation is in progress. The
-  /// returned function may be called more than once; each call returns the
-  /// future that completes once the hold is released.
-  Future<Future<void> Function()> holdRead(String generation);
+  /// Holds [generation] shared until the answered hold is released. Waits only
+  /// while an exclusive hold of that generation is in progress.
+  Future<PartHold> holdShared(String generation);
 
-  /// Holds [generation] exclusively only when it is free, and answers the
-  /// release, or null when a reader or another exclusive hold has it. Never
-  /// waits.
-  Future<Future<void> Function()?> tryExclusive(String generation);
+  /// Holds [generation] exclusively only when it is free, and answers the hold,
+  /// or null when a reader or another exclusive hold has it. Never waits.
+  Future<PartHold?> tryHoldExclusive(String generation);
 }
 
 /// The two spaces of a store that caps the size of one value: a record space
@@ -101,14 +141,13 @@ abstract interface class PartStore {
   /// a provider offers beside an object: that room is often only 2 KB.
   int get maxValueBytes;
 
-  /// Whether the store checks the revision of a record in its own write and
-  /// delete. When false, a plain write is last-writer-wins and the backend
-  /// answers `conditions: false`.
-  bool get conditions;
+  /// What this store can do beyond this interface. Fixed for the life of the
+  /// store.
+  PartStoreCapabilities get capabilities;
 
   /// The record at [key], or null when the key holds none.
   ///
-  /// With [conditions] true its etag is never null, and every write of the key
+  /// With [PartStoreCapabilities.conditions] true its etag is never null, and every write of the key
   /// changes it. A null etag there is a [StateError] of the engine: without one a
   /// conditional write would have no condition.
   Future<PartRecord?> readRecord(String key);
@@ -116,7 +155,7 @@ abstract interface class PartStore {
   /// Writes [value] as the record at [key] and answers its new etag.
   ///
   /// With [ifAbsent] the write takes effect only when the key holds no record.
-  /// With [ifRev] it takes effect only when the record's revision is [ifRev].
+  /// With [ifMatch] it takes effect only when the record's etag is [ifMatch].
   /// A condition that does not hold throws `PreconditionFailedError` naming
   /// [key] and changes nothing.
   ///
@@ -127,19 +166,18 @@ abstract interface class PartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   });
 
-  /// Deletes the record at [key]. With [ifRev] it takes effect only when the
-  /// record's revision is [ifRev]; a missing record or another revision
-  /// throws `PreconditionFailedError` naming [key] and changes nothing.
+  /// Deletes the record at [key]. With [ifMatch] it takes effect only when the
+  /// record's etag is [ifMatch]; a missing record or another etag throws `PreconditionFailedError` naming [key] and changes nothing.
   ///
   /// A call that throws anything other than `PreconditionFailedError` may or
   /// may not have taken effect, and one that throws it may have met the result
   /// of its own first attempt; the engine reads the record again before it
   /// removes a part.
-  Future<void> deleteRecord(String key, {String? ifRev});
+  Future<void> deleteRecord(String key, {String? ifMatch});
 
   /// Up to [limit] record keys that begin with [prefix], after [cursor], and
   /// the cursor for the next page. Each record that exists for the whole
@@ -175,22 +213,4 @@ abstract interface class PartStore {
   /// Up to [limit] generations that hold at least one part, after [cursor],
   /// and the cursor for the next page.
   Future<PartKeyPage> listGenerations({String? cursor, required int limit});
-
-  /// The holds that make readers and fillers of one store visible to every
-  /// instance, or null when this instance sees no other.
-  ///
-  /// Without holds, a clear or a sweep by one instance can remove the parts of a
-  /// write that another is still filling. So the engine reads one byte of the
-  /// first part of an object of more than one part just before it writes the
-  /// record, and the write fails with `WriteError` when that part is gone. Parts
-  /// that go between that read and the record write are not seen: the record then
-  /// names parts that are missing, and a read of the object throws
-  /// `CorruptedObjectError`. For an object of one part, that time runs from the
-  /// put of the part.
-  ///
-  /// A sweep without holds removes parts that no record names once their write
-  /// began more than a day ago, by the clock of the device that began it. So keep
-  /// the clocks of two devices on one store within a day of each other, and let
-  /// no write last a day.
-  PartHolds? get holds;
 }

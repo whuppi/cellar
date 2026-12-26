@@ -191,13 +191,20 @@ void registerPlaintextHandlesTests() {
         final a = _Instance(disk);
         final content = _text('plain bytes');
         await a.layer.write('k', content);
-        final shared = fileOf(await a.layer.materialize('k'));
+        final shared = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         final privateCopy = fileOf(
-          await a.layer.materialize('k', privateCopy: true),
+          await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
         );
 
         final b = _Instance(disk);
-        final bShared = fileOf(await b.layer.materialize('k'));
+        final bShared = fileOf(
+          await b.layer.capabilities.materializer!.materialize('k'),
+        );
         expect(await disk.readFile(shared.path), content);
         expect(await disk.readFile(privateCopy.path), content);
 
@@ -212,15 +219,20 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem(now: () => now)..refuseHardLinks = true;
         final a = _Instance(disk);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = fileOf(await a.layer.materialize('k'));
+        final shared = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         final privateCopy = fileOf(
-          await a.layer.materialize('k', privateCopy: true),
+          await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
         );
         // The process ends: its locks go, its handles stay on the disk.
         final killed = disk.afterKill();
 
         final b = _Instance(killed);
-        await b.layer
+        await b.layer.capabilities.materializer!
             .materialize('k', privateCopy: true)
             .then((h) => h.dispose());
         await b.plain.capabilities.leftovers!.sweep();
@@ -245,16 +257,21 @@ void registerPlaintextHandlesTests() {
           ..refuseHardLinks = true;
         final a = _Instance(disk);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = fileOf(await a.layer.materialize('k'));
+        final shared = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         final privateCopy = fileOf(
-          await a.layer.materialize('k', privateCopy: true),
+          await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
         );
 
         clock = DateTime.utc(2027, 12, 16);
         final b = _Instance(disk);
         await b.plain.capabilities.leftovers!.sweep();
         await b.inner.capabilities.leftovers!.sweep();
-        await b.layer
+        await b.layer.capabilities.materializer!
             .materialize('k', privateCopy: true)
             .then((h) => h.dispose());
 
@@ -270,9 +287,12 @@ void registerPlaintextHandlesTests() {
         final a = _Instance(disk);
         await a.layer.write('k', _text('one'));
         await a.layer.write('j', _text('two'));
-        final h1 = await a.layer.materialize('k');
-        final h2 = await a.layer.materialize('k', privateCopy: true);
-        final h3 = await a.layer.materialize('j');
+        final h1 = await a.layer.capabilities.materializer!.materialize('k');
+        final h2 = await a.layer.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
+        final h3 = await a.layer.capabilities.materializer!.materialize('j');
         await h1.dispose();
 
         expect(
@@ -299,8 +319,11 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem();
         final a = _Instance(disk);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.materialize('k');
-        final privateCopy = await a.layer.materialize('k', privateCopy: true);
+        final shared = await a.layer.capabilities.materializer!.materialize(
+          'k',
+        );
+        final privateCopy = await a.layer.capabilities.materializer!
+            .materialize('k', privateCopy: true);
         expect(await _handleFiles(disk), isNotEmpty, reason: 'premise');
 
         await shared.dispose();
@@ -316,8 +339,12 @@ void registerPlaintextHandlesTests() {
           final counting = _CountingSuite({'first', 'second!'});
           final a = _Instance(disk, suite: counting);
           await a.layer.write('k', _text('first'));
-          final h1 = fileOf(await a.layer.materialize('k'));
-          final h2 = fileOf(await a.layer.materialize('k'));
+          final h1 = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
+          final h2 = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
           expect(
             counting.decrypts,
             1,
@@ -326,7 +353,9 @@ void registerPlaintextHandlesTests() {
           );
 
           await a.layer.write('k', _text('second!'));
-          final h3 = fileOf(await a.layer.materialize('k'));
+          final h3 = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
           expect(counting.decrypts, 2, reason: 'a new etag is decrypted again');
           expect(await disk.readFile(h1.path), _text('first'));
           expect(await disk.readFile(h2.path), _text('first'));
@@ -346,7 +375,9 @@ void registerPlaintextHandlesTests() {
         await a.layer.write('k', _text('old-bytes!'));
         disk.hook = () => writer.layer.write('k', _text('new-bytes!'));
 
-        final handle = fileOf(await a.layer.materialize('k'));
+        final handle = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         expect(await disk.readFile(handle.path), _text('new-bytes!'));
         await handle.dispose();
       });
@@ -378,7 +409,10 @@ void registerPlaintextHandlesTests() {
         // The first operation of the layer is its opening step.
         await a.layer.exists('k');
         await a.layer.write('k', _text('data'));
-        final h = await a.layer.materialize('k', privateCopy: true);
+        final h = await a.layer.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
         final keys = (await listAll(a.inner, '')).map((o) => o.key).toSet();
         expect(keys, isNot(contains(leftover)));
         expect(
@@ -422,7 +456,10 @@ void registerPlaintextHandlesTests() {
           }
 
           await expectLater(
-            a.layer.materializeStream(failing(), key: 'k'),
+            a.layer.capabilities.materializer!.materializeStream(
+              failing(),
+              key: 'k',
+            ),
             throwsStateError,
           );
           expect(await _handleFiles(disk), isEmpty);
@@ -436,9 +473,9 @@ void registerPlaintextHandlesTests() {
         await a.layer.write('k', _text('shared'));
 
         final handles = await Future.wait([
-          a.layer.materialize('k'),
-          a.layer.materialize('k'),
-          a.layer.materialize('k'),
+          a.layer.capabilities.materializer!.materialize('k'),
+          a.layer.capabilities.materializer!.materialize('k'),
+          a.layer.capabilities.materializer!.materialize('k'),
         ]);
         expect(counting.decrypts, 1);
         for (final h in handles) {
@@ -455,14 +492,25 @@ void registerPlaintextHandlesTests() {
           final wrappingKeys = TestWrappingKeys();
           final a = _Instance(disk, wrappingKeys: wrappingKeys);
           await a.layer.write('k', _text('secret'));
-          final held = await a.layer.materialize('k');
+          final held = await a.layer.capabilities.materializer!.materialize(
+            'k',
+          );
           wrappingKeys.locked = true;
           final noKey = throwsA(
             isA<EncryptionKeyMissingError>().having((e) => e.key, 'key', 'k'),
           );
           await expectLater(a.layer.read('k'), noKey);
-          await expectLater(a.layer.materialize('k'), noKey);
-          await expectLater(a.layer.materialize('k', privateCopy: true), noKey);
+          await expectLater(
+            a.layer.capabilities.materializer!.materialize('k'),
+            noKey,
+          );
+          await expectLater(
+            a.layer.capabilities.materializer!.materialize(
+              'k',
+              privateCopy: true,
+            ),
+            noKey,
+          );
           // The handle that was given out stays its holder's.
           expect(await disk.readFile(fileOf(held).path), _text('secret'));
           await held.dispose();
@@ -474,8 +522,10 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem();
         final a = _Instance(disk);
         await a.layer.write('k', _text('held'));
-        final first = await a.layer.materialize('k');
-        final second = fileOf(await a.layer.materialize('k'));
+        final first = await a.layer.capabilities.materializer!.materialize('k');
+        final second = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
 
         await first.dispose();
         expect(await disk.readFile(second.path), _text('held'));
@@ -495,8 +545,8 @@ void registerPlaintextHandlesTests() {
           final layer = encryptedOver(a.inner, plaintextStore: store);
           await layer.write('k', _text('after the failure'));
 
-          final failing = layer.materialize('k');
-          final joining = layer.materialize('k');
+          final failing = layer.capabilities.materializer!.materialize('k');
+          final joining = layer.capabilities.materializer!.materialize('k');
           await expectLater(failing, throwsA(isA<StorageError>()));
           final handle = fileOf(await joining);
           expect(await disk.readFile(handle.path), _text('after the failure'));
@@ -510,9 +560,14 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem();
         final a = _Instance(disk);
         await a.layer.write('k', _text('held past dispose'));
-        final shared = fileOf(await a.layer.materialize('k'));
+        final shared = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         final privateCopy = fileOf(
-          await a.layer.materialize('k', privateCopy: true),
+          await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          ),
         );
         await a.die();
 
@@ -534,7 +589,9 @@ void registerPlaintextHandlesTests() {
         final disk = VolatileFileSystem();
         final a = _Instance(disk);
         await a.layer.write('k', _text('released'));
-        final handle = fileOf(await a.layer.materialize('k'));
+        final handle = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         await a.die();
         await handle.dispose();
 
@@ -551,7 +608,9 @@ void registerPlaintextHandlesTests() {
           final disk = VolatileFileSystem();
           final a = _Instance(disk);
           await a.layer.write('k', _text('left behind'));
-          final handle = fileOf(await a.layer.materialize('k'));
+          final handle = fileOf(
+            await a.layer.capabilities.materializer!.materialize('k'),
+          );
           final killed = disk.afterKill();
 
           final b = _Instance(killed);
@@ -565,8 +624,11 @@ void registerPlaintextHandlesTests() {
         final counting = _CountingSuite({'again'});
         final a = _Instance(disk, suite: counting);
         await a.layer.write('k', _text('again'));
-        await (await a.layer.materialize('k')).dispose();
-        final h = fileOf(await a.layer.materialize('k'));
+        await (await a.layer.capabilities.materializer!.materialize('k'))
+            .dispose();
+        final h = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         expect(counting.decrypts, 2);
         expect(await disk.readFile(h.path), _text('again'));
         await h.dispose();
@@ -577,8 +639,12 @@ void registerPlaintextHandlesTests() {
         final a = _Instance(disk);
         await a.layer.write('a/b', _text('slash'));
         await a.layer.write('a_b', _text('under'));
-        final slash = fileOf(await a.layer.materialize('a/b'));
-        final under = fileOf(await a.layer.materialize('a_b'));
+        final slash = fileOf(
+          await a.layer.capabilities.materializer!.materialize('a/b'),
+        );
+        final under = fileOf(
+          await a.layer.capabilities.materializer!.materialize('a_b'),
+        );
         expect(await disk.readFile(slash.path), _text('slash'));
         expect(await disk.readFile(under.path), _text('under'));
         await slash.dispose();
@@ -592,9 +658,13 @@ void registerPlaintextHandlesTests() {
         );
         final a = _Instance(disk);
         await a.layer.write('k', _text('first-body'));
-        final first = fileOf(await a.layer.materialize('k'));
+        final first = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         await a.layer.write('k', _text('other-body'));
-        final second = fileOf(await a.layer.materialize('k'));
+        final second = fileOf(
+          await a.layer.capabilities.materializer!.materialize('k'),
+        );
         expect(await disk.readFile(first.path), _text('first-body'));
         expect(await disk.readFile(second.path), _text('other-body'));
         await first.dispose();

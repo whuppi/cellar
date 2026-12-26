@@ -5,6 +5,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
+import '../../harness/handle_path.dart';
 import '../../harness/system_path.dart';
 import '../../harness/temp_dir.dart';
 
@@ -304,7 +305,10 @@ void registerFileSystemBackendTests() {
           () async {
             final links = _makesLinks(tempDir);
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
-            final handle = await backend.materialize('a', privateCopy: false);
+            final handle = await backend.capabilities.materializer!.materialize(
+              'a',
+              privateCopy: false,
+            );
             expect(handle.isSnapshot, isTrue);
             expect(
               File(handle.path).readAsBytesSync(),
@@ -336,7 +340,10 @@ void registerFileSystemBackendTests() {
           'privateCopy: true returns a temp copy that release deletes',
           () async {
             await backend.write('a', Uint8List.fromList([1, 2, 3]));
-            final handle = await backend.materialize('a', privateCopy: true);
+            final handle = await backend.capabilities.materializer!.materialize(
+              'a',
+              privateCopy: true,
+            );
             expect(handle.path, isNot(systemPath('${tempDir.path}/a')));
             expect(File(handle.path).existsSync(), isTrue);
             await handle.dispose();
@@ -346,7 +353,7 @@ void registerFileSystemBackendTests() {
 
         test('throws ObjectNotFoundError on a missing key', () async {
           expect(
-            () => backend.materialize('missing'),
+            () => backend.capabilities.materializer!.materialize('missing'),
             throwsA(isA<ObjectNotFoundError>()),
           );
         });

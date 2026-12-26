@@ -173,7 +173,7 @@ void registerFileSystemFolderRaceTests() {
                   if (sidecar) disk.skip = 1;
                   await (how == _How.delete
                           ? one.delete('a/c')
-                          : one.move('a/c', 'z'))
+                          : one.capabilities.mover!.move('a/c', 'z'))
                       .boundedStep(_bound, 'the ${how.name} ends');
                   expect(disk.met, isTrue, reason: 'the folder went');
 
@@ -226,12 +226,12 @@ void registerFileSystemFolderRaceTests() {
     expect(disk.folders, ['/s/a', '/s/a']);
 
     disk.folders.clear();
-    await store.move('a/d', 'a/f');
+    await store.capabilities.mover!.move('a/d', 'a/f');
     // The destination's chain, the sidecar's folder, the chain at the end.
     expect(disk.folders, ['/s/a /s', '/s/a', '/s/a /s']);
 
     disk.folders.clear();
-    await store.move('a/e', 'x/z');
+    await store.capabilities.mover!.move('a/e', 'x/z');
     expect(disk.folders, ['/s/x /s', '/s/x', '/s/x /s /s/a']);
   });
 
@@ -275,7 +275,9 @@ void registerFileSystemFolderRaceTests() {
       expect(disk.heldLockPaths, contains('/s/.cellar/locks/10'));
     };
     disk._goOn.complete();
-    await one.move('a/c', 'z').boundedStep(_bound, 'the move ends');
+    await one.capabilities.mover!
+        .move('a/c', 'z')
+        .boundedStep(_bound, 'the move ends');
     expect(write, isNotNull);
     await write!.boundedStep(_bound, 'the write ends');
     expect(await one.read('z'), _leaving);

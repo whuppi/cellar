@@ -205,7 +205,7 @@ final class PartWrites {
                 leave,
                 key,
                 bytes,
-                ifRev: replaced?.storeRev,
+                ifMatch: replaced?.storeRev,
                 ifAbsent: replaced == null,
               );
             } else {
@@ -272,7 +272,7 @@ final class PartWrites {
     String generation,
     int partCount,
   ) async {
-    if (partCount < 2 || _store.holds != null) return;
+    if (partCount < 2 || _store.capabilities.holds != null) return;
     try {
       if (await _store.readPart(generation, 0, length: 1) != null) return;
     } on StorageError catch (error) {

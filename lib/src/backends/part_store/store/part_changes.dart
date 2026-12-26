@@ -75,7 +75,7 @@ final class PartChanges {
         _records.checkRecordSize(key, bytes.length);
         try {
           if (_conditional) {
-            await _store.writeRecord(leave, key, bytes, ifRev: rec.storeRev);
+            await _store.writeRecord(leave, key, bytes, ifMatch: rec.storeRev);
           } else {
             await _store.writeRecord(leave, key, bytes);
           }
@@ -141,7 +141,7 @@ final class PartChanges {
         _reports.changing(key, before: before);
         try {
           if (_conditional) {
-            await _store.deleteRecord(leave, key, ifRev: rec.storeRev);
+            await _store.deleteRecord(leave, key, ifMatch: rec.storeRev);
           } else {
             await _store.deleteRecord(leave, key);
           }
@@ -174,7 +174,7 @@ final class PartChanges {
           if (rec == null) continue;
           try {
             if (_conditional) {
-              await _store.deleteRecord(leave, key, ifRev: rec.storeRev);
+              await _store.deleteRecord(leave, key, ifMatch: rec.storeRev);
             } else {
               await _store.deleteRecord(leave, key);
             }
@@ -189,7 +189,7 @@ final class PartChanges {
     }
   }
 
-  /// What `PartStoreBackend.clear` does.
+  /// What `clear` of the clearer of `PartStoreBackend` does.
   ///
   /// A write that is filling holds its generation, and its parts stay: it
   /// commits after the clear, as any later write does. Parts under a read go
@@ -251,10 +251,10 @@ final class PartChanges {
     }
   }
 
-  /// What `PartStoreBackend.move` does: the destination's record holds what
-  /// [rewrite] answers for the source's metadata. A rewrite that throws, or
-  /// whose record the store could not take, changes nothing: it runs before the
-  /// source is marked shared.
+  /// What `move` of the mover of `PartStoreBackend` does: the destination's
+  /// record holds what [rewrite] answers for the source's metadata. A rewrite
+  /// that throws, or whose record the store could not take, changes nothing: it
+  /// runs before the source is marked shared.
   Future<void> move(
     String sourceKey,
     String destKey,
@@ -288,7 +288,7 @@ final class PartChanges {
                 leave,
                 sourceKey,
                 marked,
-                ifRev: source.storeRev,
+                ifMatch: source.storeRev,
               );
             } else {
               await _store.writeRecord(leave, sourceKey, marked);
@@ -316,7 +316,7 @@ final class PartChanges {
               leave,
               destKey,
               bytes,
-              ifRev: destOld?.storeRev,
+              ifMatch: destOld?.storeRev,
               ifAbsent: destOld == null,
             );
           } else {
@@ -349,7 +349,11 @@ final class PartChanges {
         _reports.changed(destKey, before: destBefore, after: source.size);
         try {
           if (_conditional) {
-            await _store.deleteRecord(leave, sourceKey, ifRev: source.storeRev);
+            await _store.deleteRecord(
+              leave,
+              sourceKey,
+              ifMatch: source.storeRev,
+            );
           } else {
             await _store.deleteRecord(leave, sourceKey);
           }
@@ -421,7 +425,7 @@ final class PartChanges {
         final bytes = _records.rewritten(rec, {fMetadata: metadata});
         try {
           if (_conditional) {
-            await _store.writeRecord(leave, key, bytes, ifRev: rec.storeRev);
+            await _store.writeRecord(leave, key, bytes, ifMatch: rec.storeRev);
           } else {
             await _store.writeRecord(leave, key, bytes);
           }
@@ -447,7 +451,7 @@ final class PartChanges {
       one.length == other.length &&
       one.entries.every((entry) => other[entry.key] == entry.value);
 
-  /// What `PartStoreBackend.stamp` does.
+  /// What `stamp` of the stamper of `PartStoreBackend` does.
   Future<void> stamp(
     String key, {
     required DateTime agedFrom,
@@ -470,7 +474,7 @@ final class PartChanges {
         });
         _records.checkRecordSize(key, bytes.length);
         try {
-          await _store.writeRecord(leave, key, bytes, ifRev: rec.storeRev);
+          await _store.writeRecord(leave, key, bytes, ifMatch: rec.storeRev);
           return;
         } on PreconditionFailedError catch (error, stack) {
           if (error.key != key) Error.throwWithStackTrace(error, stack);

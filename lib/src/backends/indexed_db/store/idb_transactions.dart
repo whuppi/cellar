@@ -176,8 +176,8 @@ final class IdbTransactions {
     return count == null || count < 0 ? 0 : count;
   }
 
-  /// What `IndexedDbStore.mark` does.
-  Future<int> mark() async {
+  /// What `IndexedDbStore.commitToken` does.
+  Future<int> commitToken() async {
     _connection.checkNotDisposed();
     int? count;
     int? others;

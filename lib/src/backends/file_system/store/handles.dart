@@ -44,7 +44,7 @@ final class Handles {
   final ObjectPairs _pairs;
   final StorePaths _paths;
 
-  /// What `FileSystemBackend.materialize` does.
+  /// What `materialize` of the materializer of `FileSystemBackend` does.
   Future<MaterializedFile> materialize(
     String key, {
     bool decrypt = true,
@@ -106,7 +106,7 @@ final class Handles {
     }
   }
 
-  /// What `FileSystemBackend.materializeStream` does.
+  /// What `materializeStream` of the materializer of `FileSystemBackend` does.
   Future<MaterializedFile> materializeStream(
     Stream<List<int>> stream, {
     required String key,

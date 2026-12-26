@@ -371,6 +371,8 @@ final class LockedBackend extends ForwardingBackend
     checkNotDisposed();
     return inner.capabilities.materializer!.materializeStream(stream, key: key);
   }
+
+  void _checkForMover() => checkNotDisposed();
 }
 
 final class _LockedMover implements ObjectMover {
@@ -381,7 +383,7 @@ final class _LockedMover implements ObjectMover {
 
   @override
   Future<void> move(String sourceKey, String destKey) async {
-    _backend.checkNotDisposed();
+    _backend._checkForMover();
     await _backend._refuseEncrypted(sourceKey);
     return _inner.move(sourceKey, destKey);
   }
@@ -406,7 +408,7 @@ final class _LockedRewritingMover implements MetadataRewritingMover {
     String destKey,
     Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
   ) async {
-    _backend.checkNotDisposed();
+    _backend._checkForMover();
     await _backend._refuseEncrypted(sourceKey);
     return _inner.moveRewritingMetadata(sourceKey, destKey, (metadata) {
       if (LockedBackend._namesSeal(metadata)) {

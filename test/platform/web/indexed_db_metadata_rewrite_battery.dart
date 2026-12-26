@@ -233,7 +233,7 @@ void runIndexedDbMetadataRewriteBattery() {
         ifMatch: (await tabs.a.head('a'))!.etag!,
       );
       final before = (await rawObjectRecord(tabs.name, 'a'))!;
-      final mark = await tabs.b.capabilities.otherWriters!.mark();
+      final token = await tabs.b.capabilities.otherWriters!.commitToken();
 
       await _stamper(tabs.a).stampCellarNames('a', _to('stamped'));
 
@@ -241,7 +241,7 @@ void runIndexedDbMetadataRewriteBattery() {
         ...before,
         'metadata': {'m': '1', _name: 'stamped'},
       });
-      expect(await tabs.b.capabilities.otherWriters!.mark(), mark);
+      expect(await tabs.b.capabilities.otherWriters!.commitToken(), token);
     });
 
     test('a rewrite that changes the caller\'s names in the map it was given '

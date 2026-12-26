@@ -182,6 +182,11 @@ final class IdbConnection with DisposeGuard {
     });
   }
 
+  /// Public here, since the parts of the store that share this connection check
+  /// it at the start of each call.
+  @override
+  void checkNotDisposed() => super.checkNotDisposed();
+
   /// What `IndexedDbStore.readyForOpen` does.
   Future<void> readyForOpen() async {
     checkNotDisposed();

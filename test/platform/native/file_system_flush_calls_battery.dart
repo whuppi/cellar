@@ -188,7 +188,7 @@ void registerFileSystemFlushCallsTests() {
         await backend.write('e/other', bytes('y'));
         disk.events.clear();
         final from = drawn.length;
-        await backend.move('d/src', 'e/dst');
+        await backend.capabilities.mover!.move('d/src', 'e/dst');
         final commit = drawn.sublist(from);
         expect(commit, hasLength(1), reason: 'a move writes one sidecar temp');
         final sidecarTemp = _tempIn('/store/e', commit.single);
@@ -308,7 +308,7 @@ void registerFileSystemFlushCallsTests() {
           expect(disk.events, [renamed, emptied], reason: 'prefix "$prefix"');
         }
         await fill();
-        await backend.clear();
+        await backend.capabilities.clearer!.clear();
         expect(disk.events.take(2), [renamed, emptied]);
         expect(disk.events.where((event) => event == renamed), hasLength(1));
       });

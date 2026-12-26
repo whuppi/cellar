@@ -145,13 +145,18 @@ void runIndexedDbPlaintextHandlesBattery() {
         addTearDown(a.inner.dispose);
         addTearDown(a.plain.dispose);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.materialize('k');
-        final privateCopy = await a.layer.materialize('k', privateCopy: true);
+        final shared = await a.layer.capabilities.materializer!.materialize(
+          'k',
+        );
+        final privateCopy = await a.layer.capabilities.materializer!
+            .materialize('k', privateCopy: true);
 
         final b = _Layer(name);
         addTearDown(b.inner.dispose);
         addTearDown(b.plain.dispose);
-        final bHandle = await b.layer.materialize('k');
+        final bHandle = await b.layer.capabilities.materializer!.materialize(
+          'k',
+        );
         expect(await _bytesAt(shared), _text('plain bytes'));
         expect(await _bytesAt(privateCopy), _text('plain bytes'));
 
@@ -197,7 +202,10 @@ void runIndexedDbPlaintextHandlesBattery() {
           addTearDown(a.inner.dispose);
           addTearDown(a.plain.dispose);
           await a.layer.write('k', _text('plain bytes'));
-          final held = await a.layer.materialize('k', privateCopy: true);
+          final held = await a.layer.capabilities.materializer!.materialize(
+            'k',
+            privateCopy: true,
+          );
           addTearDown(held.dispose);
           if (!web_backend.indexedDbBackendCanCreateWritable()) {
             expect(held, isA<MaterializedUri>());
@@ -280,14 +288,15 @@ void runIndexedDbPlaintextHandlesBattery() {
           addTearDown(a.plain.dispose);
           await a.layer.write('k', _text('plain bytes'));
           // The first handle decides that the page has files.
-          await (await a.layer.materialize('k')).dispose();
+          await (await a.layer.capabilities.materializer!.materialize('k'))
+              .dispose();
 
           final files = RefusingFiles();
           addTearDown(files.restore);
           final refused = <String?>{};
           for (final privateCopy in [false, true]) {
             final before = files.calls;
-            final probe = await a.layer.materialize(
+            final probe = await a.layer.capabilities.materializer!.materialize(
               'k',
               privateCopy: privateCopy,
             );
@@ -298,7 +307,7 @@ void runIndexedDbPlaintextHandlesBattery() {
               files.refuseCall(n, error);
               Object? failure;
               try {
-                await (await a.layer.materialize(
+                await (await a.layer.capabilities.materializer!.materialize(
                   'k',
                   privateCopy: privateCopy,
                 )).dispose();
@@ -333,7 +342,9 @@ void runIndexedDbPlaintextHandlesBattery() {
             ]),
           );
           files.restore();
-          final handle = await a.layer.materialize('k');
+          final handle = await a.layer.capabilities.materializer!.materialize(
+            'k',
+          );
           expect(await _bytesAt(handle), _text('plain bytes'));
           await handle.dispose();
         });
@@ -366,8 +377,11 @@ void runIndexedDbPlaintextHandlesBattery() {
         addTearDown(a.inner.dispose);
         addTearDown(a.plain.dispose);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.materialize('k');
-        final privateCopy = await a.layer.materialize('k', privateCopy: true);
+        final shared = await a.layer.capabilities.materializer!.materialize(
+          'k',
+        );
+        final privateCopy = await a.layer.capabilities.materializer!
+            .materialize('k', privateCopy: true);
 
         final b = _Layer(name);
         addTearDown(b.inner.dispose);
@@ -389,8 +403,11 @@ void runIndexedDbPlaintextHandlesBattery() {
         addTearDown(a.inner.dispose);
         addTearDown(a.plain.dispose);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.materialize('k');
-        final privateCopy = await a.layer.materialize('k', privateCopy: true);
+        final shared = await a.layer.capabilities.materializer!.materialize(
+          'k',
+        );
+        final privateCopy = await a.layer.capabilities.materializer!
+            .materialize('k', privateCopy: true);
 
         clock.wall = DateTime.utc(2027, 12, 16);
         final b = _Layer(name, clock: clock);
@@ -410,8 +427,11 @@ void runIndexedDbPlaintextHandlesBattery() {
         final name = _name('b2one');
         final a = _Layer(name);
         await a.layer.write('k', _text('held past dispose'));
-        final shared = await a.layer.materialize('k');
-        final privateCopy = await a.layer.materialize('k', privateCopy: true);
+        final shared = await a.layer.capabilities.materializer!.materialize(
+          'k',
+        );
+        final privateCopy = await a.layer.capabilities.materializer!
+            .materialize('k', privateCopy: true);
         await a.layer.dispose();
         await a.inner.dispose();
         await a.plain.dispose();
@@ -432,7 +452,10 @@ void runIndexedDbPlaintextHandlesBattery() {
         final name = _name('b2two');
         final a = _Layer(name);
         await a.layer.write('k', _text('released'));
-        final handle = await a.layer.materialize('k', privateCopy: true);
+        final handle = await a.layer.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
         await a.inner.dispose();
         await a.plain.dispose();
         await handle.dispose();
@@ -453,9 +476,12 @@ void runIndexedDbPlaintextHandlesBattery() {
         addTearDown(a.plain.dispose);
         await a.layer.write('k', _text('one'));
         await a.layer.write('j', _text('two'));
-        final h1 = await a.layer.materialize('k');
-        final h2 = await a.layer.materialize('k', privateCopy: true);
-        final h3 = await a.layer.materialize('j');
+        final h1 = await a.layer.capabilities.materializer!.materialize('k');
+        final h2 = await a.layer.capabilities.materializer!.materialize(
+          'k',
+          privateCopy: true,
+        );
+        final h3 = await a.layer.capabilities.materializer!.materialize('j');
         await h1.dispose();
 
         expect((await listAll(a.plain, '')).map((o) => o.key), isEmpty);
@@ -484,8 +510,11 @@ void runIndexedDbPlaintextHandlesBattery() {
         addTearDown(a.inner.dispose);
         addTearDown(a.plain.dispose);
         await a.layer.write('k', _text('plain bytes'));
-        final shared = await a.layer.materialize('k');
-        final privateCopy = await a.layer.materialize('k', privateCopy: true);
+        final shared = await a.layer.capabilities.materializer!.materialize(
+          'k',
+        );
+        final privateCopy = await a.layer.capabilities.materializer!
+            .materialize('k', privateCopy: true);
         if (!web_backend.indexedDbBackendCanCreateWritable()) {
           for (final handle in [shared, privateCopy]) {
             expect(handle, isA<MaterializedUri>());

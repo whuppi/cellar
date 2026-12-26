@@ -559,7 +559,9 @@ void runIndexedDbTwoInstancesBattery() {
           final read = StreamIterator(bare.readStream('a/k'));
           expect(await read.moveNext(), isTrue);
           final got = BytesBuilder()..add(read.current);
-          final handle = await (bare as ObjectMaterializer).materialize('a/k');
+          final handle = await bare.capabilities.materializer!.materialize(
+            'a/k',
+          );
           await remove(bare);
           expect(await bare.exists('a/k'), isFalse);
           expect(await rawPartRows(databaseName), hasLength(2));

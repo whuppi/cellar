@@ -27,6 +27,14 @@ final class KeyState {
   bool get isIdle => readers == 0 && fills == 0 && owedRemovals.isEmpty;
 }
 
+/// The hold of a generation in a store that offers none.
+final class _NoHold implements PartHold {
+  const _NoHold();
+
+  @override
+  Future<void> release() async {}
+}
+
 /// Who reads and who fills a generation, and the removal of one nobody holds.
 final class GenerationHolds {
   /// Made once by the backend, after the parts it works with.
@@ -57,16 +65,16 @@ final class GenerationHolds {
   bool closing = false;
 
   /// Holds [generation] alone, or answers null when another holds it.
-  Future<Future<void> Function()?> tryExclusive(String generation) async {
-    final holds = _store.holds;
-    if (holds == null) return () async {};
-    return holds.tryExclusive(generation);
+  Future<PartHold?> tryHoldExclusive(String generation) async {
+    final holds = _store.capabilities.holds;
+    if (holds == null) return const _NoHold();
+    return holds.tryHoldExclusive(generation);
   }
 
-  Future<Future<void> Function()> _holdRead(String generation) async {
-    final holds = _store.holds;
-    if (holds == null) return () async {};
-    return holds.holdRead(generation);
+  Future<PartHold> _holdShared(String generation) async {
+    final holds = _store.capabilities.holds;
+    if (holds == null) return const _NoHold();
+    return holds.holdShared(generation);
   }
 
   /// The record of a key with its generation held for a read.
@@ -89,9 +97,9 @@ final class GenerationHolds {
       final rec = _records.parse(key, stored);
       state.readers++;
       readers[rec.generation] = (readers[rec.generation] ?? 0) + 1;
-      final Future<void> Function() holdRelease;
+      final PartHold hold;
       try {
-        holdRelease = await _holdRead(rec.generation);
+        hold = await _holdShared(rec.generation);
       } on Object catch (error, stack) {
         state.readers--;
         _leaveRead(rec.generation);
@@ -102,7 +110,7 @@ final class GenerationHolds {
       Future<void> release() async {
         if (released) return;
         released = true;
-        await holdRelease();
+        await hold.release();
         state.readers--;
         _leaveRead(rec.generation);
         if (state.readers == 0 && state.owedRemovals.isNotEmpty) {
@@ -186,8 +194,8 @@ final class GenerationHolds {
   Future<bool> _tryRemoveGeneration(String generation, MayChange leave) async {
     if (filling.contains(generation)) return false;
     if ((readers[generation] ?? 0) > 0) return false;
-    final letGo = await tryExclusive(generation);
-    if (letGo == null) return false;
+    final hold = await tryHoldExclusive(generation);
+    if (hold == null) return false;
     try {
       if ((readers[generation] ?? 0) > 0 || filling.contains(generation)) {
         return false;
@@ -195,7 +203,7 @@ final class GenerationHolds {
       await _store.deleteParts(leave, generation);
       return true;
     } finally {
-      await letGo();
+      await hold.release();
     }
   }
 
@@ -248,13 +256,10 @@ final class GenerationHolds {
         );
         if (filling.contains(token)) continue;
         filling.add(token);
-        Future<void> Function()? held;
-        if (_store.holds != null) {
-          held = await _store.holds!.tryExclusive(token);
-          if (held == null) {
-            filling.remove(token);
-            continue;
-          }
+        final hold = await tryHoldExclusive(token);
+        if (hold == null) {
+          filling.remove(token);
+          continue;
         }
         var released = false;
         return (
@@ -263,7 +268,7 @@ final class GenerationHolds {
             if (released) return;
             released = true;
             try {
-              await held?.call();
+              await hold.release();
             } finally {
               filling.remove(token);
               state.fills--;

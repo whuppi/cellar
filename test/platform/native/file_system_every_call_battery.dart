@@ -15,6 +15,8 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:test/test.dart';
 
 import '../../harness/test_encryption.dart';
@@ -376,19 +378,36 @@ final _operations = <_Operation>[
     'replaceMetadata',
     (b) => b.replaceMetadata('k', metadata: {'a': '2'}),
   ),
-  _Operation('mover: move', (b) => b.move('k', 'k2'), keys: {'k', 'k2'}),
   _Operation(
-    'mover: moveRewritingMetadata',
-    (b) => b.moveRewritingMetadata('k', 'k2', (_) => {'a': '2'}),
+    'mover: move',
+    (b) => b.capabilities.mover!.move('k', 'k2'),
     keys: {'k', 'k2'},
   ),
-  _Operation('verifier: verify', (b) => b.verify('k')),
-  _Operation('otherWriters: mark', (b) => b.mark(), keys: {''}),
-  _Operation('otherWriters: settle', (b) => b.settle(), keys: {''}),
-  _Operation('leftovers: sweep', (b) => b.sweep(), keys: {''}),
+  _Operation(
+    'mover: moveRewritingMetadata',
+    (b) => (b.capabilities.mover! as MetadataRewritingMover)
+        .moveRewritingMetadata('k', 'k2', (_) => {'a': '2'}),
+    keys: {'k', 'k2'},
+  ),
+  _Operation('verifier: verify', (b) => b.capabilities.verifier!.verify('k')),
+  _Operation(
+    'otherWriters: commitToken',
+    (b) => b.capabilities.otherWriters!.commitToken(),
+    keys: {''},
+  ),
+  _Operation(
+    'otherWriters: settle',
+    (b) => b.capabilities.otherWriters!.settle(),
+    keys: {''},
+  ),
+  _Operation(
+    'leftovers: sweep',
+    (b) => b.capabilities.leftovers!.sweep(),
+    keys: {''},
+  ),
   _Operation(
     'clearer: clear',
-    (b) => b.clear(),
+    (b) => b.capabilities.clearer!.clear(),
     keys: {'', 'v'},
     arrange: (b) => _volumes(b).create('v'),
   ),
@@ -396,7 +415,11 @@ final _operations = <_Operation>[
     'ageStamps: stamp',
     (b) async {
       final etag = _etag;
-      await b.stamp('k', agedFrom: DateTime.utc(2026), ifMatch: etag);
+      await b.capabilities.ageStamps!.stamp(
+        'k',
+        agedFrom: DateTime.utc(2026),
+        ifMatch: etag,
+      );
     },
     arrange: (b) async {
       _etag = (await b.head('k'))!.etag!;
@@ -404,7 +427,7 @@ final _operations = <_Operation>[
   ),
   _Operation(
     'ageStamps: stampCellarNames',
-    (b) => b.stampCellarNames(
+    (b) => (b.capabilities.ageStamps! as CellarNamesStamper).stampCellarNames(
       'k',
       (metadata) => {...metadata, 'cellar.test': '1'},
     ),
@@ -450,24 +473,33 @@ final _operations = <_Operation>[
     arrange: (b) => _volumes(b).create('v'),
   ),
   _Operation('materialize, shared', (b) async {
-    await (await b.materialize('k')).dispose();
+    await (await b.capabilities.materializer!.materialize('k')).dispose();
   }),
   _Operation('materialize, a private copy', (b) async {
-    await (await b.materialize('k', privateCopy: true)).dispose();
+    await (await b.capabilities.materializer!.materialize(
+      'k',
+      privateCopy: true,
+    )).dispose();
   }),
   _Operation(
     'materialize of a missing key',
-    (b) => _ignoreMissing(b.materialize('k9')),
+    (b) => _ignoreMissing(b.capabilities.materializer!.materialize('k9')),
     keys: {'k9'},
   ),
   _Operation('materializeStream', (b) async {
-    await (await b.materializeStream(_chunks(), key: 'k')).dispose();
+    await (await b.capabilities.materializer!.materializeStream(
+      _chunks(),
+      key: 'k',
+    )).dispose();
   }),
   _Operation('materialize of an encrypted object, shared', (b) async {
-    await (await _layer(b).materialize('e')).dispose();
+    await (await _layer(b).capabilities.materializer!.materialize('e'))
+        .dispose();
   }, keys: {'e'}),
   _Operation('materialize of an encrypted object, a private copy', (b) async {
-    await (await _layer(b).materialize('e', privateCopy: true)).dispose();
+    await (await _layer(
+      b,
+    ).capabilities.materializer!.materialize('e', privateCopy: true)).dispose();
   }, keys: {'e'}),
   _Operation('encrypted: read', (b) => _layer(b).read('e'), keys: {'e'}),
   _Operation(
@@ -518,7 +550,7 @@ final _operations = <_Operation>[
     keys: {''},
   ),
   _Operation('a handle that ends after its backend', (b) async {
-    final handle = await b.materialize('k');
+    final handle = await b.capabilities.materializer!.materialize('k');
     await b.dispose();
     await handle.dispose();
   }, keys: {'k', ''}),
@@ -666,7 +698,7 @@ void registerFileSystemEveryCallTests() {
             'k2': (b) => b.write('k2', _body),
             'k3': (b) => b.readStream('k3').drain<void>(),
             'd/': (b) => b.listPage('d/', limit: 1),
-            '': (b) => b.clear(),
+            '': (b) => b.capabilities.clearer!.clear(),
           };
           for (final MapEntry(key: key, value: call) in calls.entries) {
             final disk = _RefusingDisk();
@@ -782,7 +814,7 @@ void registerFileSystemEveryCallTests() {
           }
           for (final root in ['/store', '/other']) {
             final next = fileSystemBackendWithSeams(root, os: disk);
-            await next.sweep();
+            await next.capabilities.leftovers!.sweep();
             await next.dispose();
           }
           expect(await filesOf(disk, 'trash'), isEmpty, reason: at);
@@ -880,11 +912,14 @@ void registerFileSystemEveryCallTests() {
   group('a handle that cannot be made', () {
     final forms =
         <String, Future<MaterializedObject> Function(FileSystemBackend)>{
-          'plain, shared': (b) => b.materialize('k'),
-          'plain, a private copy': (b) => b.materialize('k', privateCopy: true),
-          'encrypted, shared': (b) => _layer(b).materialize('e'),
+          'plain, shared': (b) => b.capabilities.materializer!.materialize('k'),
+          'plain, a private copy': (b) =>
+              b.capabilities.materializer!.materialize('k', privateCopy: true),
+          'encrypted, shared': (b) =>
+              _layer(b).capabilities.materializer!.materialize('e'),
           'encrypted, a private copy': (b) =>
-              _layer(b).materialize('e', privateCopy: true),
+              _layer(b).capabilities.materializer!
+                  .materialize('e', privateCopy: true),
         };
     for (final MapEntry(key: name, value: make) in forms.entries) {
       test('$name: leaves no file and the object as it was', () async {
@@ -905,7 +940,7 @@ void registerFileSystemEveryCallTests() {
             // Another instance's sweep takes what the failure left.
             await backend.dispose();
             final next = fileSystemBackendWithSeams('/store', os: disk);
-            await next.sweep();
+            await next.capabilities.leftovers!.sweep();
             expect(await _handleFiles(disk), isEmpty, reason: 'call $n');
             expect(await next.read('k'), _body, reason: 'call $n');
             expect(await _layer(next).read('e'), _body, reason: 'call $n');
@@ -931,7 +966,10 @@ void registerFileSystemEveryCallTests() {
       }
 
       await expectLater(
-        backend.materializeStream(failing(), key: 'k'),
+        backend.capabilities.materializer!.materializeStream(
+          failing(),
+          key: 'k',
+        ),
         throwsA(same(own)),
       );
       expect(await _handleFiles(disk), isEmpty);
@@ -963,7 +1001,10 @@ void registerFileSystemEveryCallTests() {
       }
       for (final privateCopy in [false, true]) {
         await expectLater(
-          layer.materialize('e', privateCopy: privateCopy),
+          layer.capabilities.materializer!.materialize(
+            'e',
+            privateCopy: privateCopy,
+          ),
           throwsA(
             isA<WriteError>()
                 .having((e) => e.key, 'key', 'e')
@@ -972,7 +1013,9 @@ void registerFileSystemEveryCallTests() {
         );
       }
       Process.runSync('chmod', ['700', handles.path]);
-      final handle = await layer.materialize('e') as MaterializedFile;
+      final handle = await layer.capabilities.materializer!.materialize(
+        'e',
+      ) as MaterializedFile;
       expect(File(handle.path).readAsBytesSync(), _body);
       await handle.dispose();
       expect(await layer.read('e'), _body);

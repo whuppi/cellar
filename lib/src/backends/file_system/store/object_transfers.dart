@@ -87,9 +87,9 @@ final class ObjectTransfers {
     }
   }
 
-  /// What `FileSystemBackend.move` does, and
-  /// `FileSystemBackend.moveRewritingMetadata`: the destination's record holds
-  /// what [rewrite] answers for the source's metadata.
+  /// What `move` and `moveRewritingMetadata` of the mover of `FileSystemBackend`
+  /// do: the destination's record holds what [rewrite] answers for the source's
+  /// metadata.
   Future<void> moveRewritingMetadata(
     String sourceKey,
     String destKey,

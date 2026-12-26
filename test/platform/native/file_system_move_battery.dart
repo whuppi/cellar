@@ -108,7 +108,7 @@ void registerFileSystemMoveTests() {
     test('renames the body and its metadata, and leaves no file of the '
         'source', () async {
       await backend.write('a/src', bytes('payload'), opts);
-      await backend.move('a/src', 'b/dst');
+      await backend.capabilities.mover!.move('a/src', 'b/dst');
       expect(await backend.read('b/dst'), bytes('payload'));
       final info = (await backend.head('b/dst'))!;
       expect(info.contentType, 'c/t');
@@ -124,7 +124,7 @@ void registerFileSystemMoveTests() {
         const Duration(milliseconds: 25),
         so: 'the move sees a later modification time',
       );
-      await backend.move('src', 'dst');
+      await backend.capabilities.mover!.move('src', 'dst');
       expect((await backend.head('dst'))!.lastModified, written);
     });
 
@@ -135,7 +135,7 @@ void registerFileSystemMoveTests() {
         bytes('older bytes'),
         const WriteOptions(contentType: 'old/t', metadata: {'o': '2'}),
       );
-      await backend.move('src', 'dst');
+      await backend.capabilities.mover!.move('src', 'dst');
       expect(await backend.read('dst'), bytes('new'));
       final info = (await backend.head('dst'))!;
       expect(info.contentType, 'c/t');
@@ -148,7 +148,7 @@ void registerFileSystemMoveTests() {
       () async {
         await backend.write('src', bytes('new'));
         await backend.write('dst', bytes('old'), opts);
-        await backend.move('src', 'dst');
+        await backend.capabilities.mover!.move('src', 'dst');
         final info = (await backend.head('dst'))!;
         expect(info.contentType, isNull);
         expect(info.metadata, isEmpty);
@@ -164,11 +164,11 @@ void registerFileSystemMoveTests() {
       await backend.write('x', bytes('x'));
       await backend.write('dir/z', bytes('z'));
       await expectLater(
-        backend.move('src', 'x/y'),
+        backend.capabilities.mover!.move('src', 'x/y'),
         throwsA(isA<KeyConflictError>()),
       );
       await expectLater(
-        backend.move('src', 'dir'),
+        backend.capabilities.mover!.move('src', 'dir'),
         throwsA(isA<KeyConflictError>()),
       );
       expect(await backend.read('src'), bytes('payload'));
@@ -189,7 +189,7 @@ void registerFileSystemMoveTests() {
 
     test('a missing source throws ObjectNotFoundError and writes nothing', () {
       return expectLater(
-        backend.move('nope', 'dst'),
+        backend.capabilities.mover!.move('nope', 'dst'),
         throwsA(isA<ObjectNotFoundError>()),
       ).then((_) => expect(files(), isEmpty));
     });
@@ -221,7 +221,7 @@ void registerFileSystemMoveTests() {
         }
       };
 
-      await backend.move('src', 'dst');
+      await backend.capabilities.mover!.move('src', 'dst');
 
       expect(await backend.read('src'), bytes('another writer'));
       final kept = (await backend.head('src'))!;

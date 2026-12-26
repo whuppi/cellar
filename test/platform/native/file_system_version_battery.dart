@@ -63,8 +63,8 @@ void registerFileSystemVersionTests() {
       for (var i = 0; i < 50; i++) {
         await fs.write('k', _bytes(i));
         etags.add((await fs.head('k'))!.etag);
-        await fs.move('k', 'j');
-        await fs.move('j', 'k');
+        await fs.capabilities.mover!.move('k', 'j');
+        await fs.capabilities.mover!.move('j', 'k');
       }
       expect(etags, hasLength(50));
     });
@@ -84,7 +84,7 @@ void registerFileSystemVersionTests() {
       final destination = <String?>{};
       for (var i = 0; i < 50; i++) {
         await fs.write('k', _bytes(i));
-        await fs.move('k', 'j');
+        await fs.capabilities.mover!.move('k', 'j');
         destination.add((await fs.head('j'))!.etag);
       }
       expect(destination, hasLength(50));

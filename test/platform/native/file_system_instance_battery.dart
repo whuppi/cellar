@@ -78,7 +78,7 @@ Future<void> _commit(
     case 'clear':
       await instance.replaceMetadata('k', metadata: const {});
     case 'move':
-      await instance.move('k', 'j');
+      await instance.capabilities.mover!.move('k', 'j');
   }
 }
 

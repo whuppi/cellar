@@ -168,7 +168,7 @@ final class ObjectReads {
   /// is read.
   static const int _verifyAttempts = 4;
 
-  /// What `FileSystemBackend.verify` does.
+  /// What `verify` of the verifier of `FileSystemBackend` does.
   Future<VerifyOutcome> verify(String key) async {
     _context.checkNotDisposed();
     final path = _paths.file(key);

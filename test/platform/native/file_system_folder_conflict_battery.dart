@@ -113,7 +113,7 @@ final Map<String, _Put> _puts = {
   'write': (store) => store.write('a/c', _under),
   'writeStream': (store) => store.writeStream('a/c', Stream.value(_under)),
   'copy': (store) => store.copy('src', 'a/c'),
-  'move': (store) => store.move('src', 'a/c'),
+  'move': (store) => store.capabilities.mover!.move('src', 'a/c'),
 };
 
 Future<void> _someTurns() async {
@@ -267,7 +267,9 @@ void registerFileSystemFolderConflictTests() {
                   call == _Call.deleteFile && path == '/s/a/c.meta.json',
             );
             final leaving = _told(
-              how == 'delete' ? one.delete('a/c') : one.move('a/c', 'z'),
+              how == 'delete'
+                  ? one.delete('a/c')
+                  : one.capabilities.mover!.move('a/c', 'z'),
             );
             await disk.reached;
             var ended = false;

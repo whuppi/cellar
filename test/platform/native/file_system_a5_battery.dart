@@ -26,7 +26,7 @@ void registerFileSystemA5Tests() {
         final store = fileSystemBackendWithSeams('/s', os: d);
         await store.write('k', _text('aaaaaaaa'));
         final before = (await store.head('k'))!.lastModified;
-        await store.move('k', 'j');
+        await store.capabilities.mover!.move('k', 'j');
         expect((await store.head('j'))!.lastModified, before);
       });
     }
@@ -39,9 +39,9 @@ void registerFileSystemA5Tests() {
         final store = fileSystemBackendWithSeams('/s', os: d);
         await store.write('a', _text('aaaa'));
         await store.write('b', _text('bbbb'));
-        await store.move('a', 'k');
+        await store.capabilities.mover!.move('a', 'k');
         final first = (await store.head('k'))!.etag;
-        await store.move('b', 'k');
+        await store.capabilities.mover!.move('b', 'k');
         expect((await store.head('k'))!.etag, isNot(first));
       },
     );
@@ -53,7 +53,7 @@ void registerFileSystemA5Tests() {
       await store.write('a', _text('aaaa'));
       await store.write('k', _text('kkkk'), WriteOptions(metadata: {'n': '1'}));
       final before = (await store.head('k'))!.etag;
-      await store.move('a', 'k');
+      await store.capabilities.mover!.move('a', 'k');
       expect((await store.head('k'))!.etag, isNot(before));
       await store.replaceMetadata('k', metadata: const {});
       expect(await d.fileExists('/s/k.meta.json'), isTrue);
@@ -70,7 +70,7 @@ void registerFileSystemA5Tests() {
       final seen = {(await store.head('k'))!.etag!};
       await d.deleteFile('/s/.cellar/clock');
       clock[0] = clock[0].subtract(const Duration(days: 365));
-      await store.move('a', 'k');
+      await store.capabilities.mover!.move('a', 'k');
       expect(seen, isNot(contains((await store.head('k'))!.etag)));
     });
 
@@ -87,7 +87,7 @@ void registerFileSystemA5Tests() {
         final seen = {(await store.head('k'))!.etag!};
         await d.deleteFile('/s/.cellar/clock');
         clock[0] = clock[0].subtract(const Duration(days: 365));
-        await store.move('a', 'k');
+        await store.capabilities.mover!.move('a', 'k');
         expect(seen, isNot(contains((await store.head('k'))!.etag)));
       },
     );
@@ -100,7 +100,7 @@ void registerFileSystemA5Tests() {
       await store.write('a', _text('aaaa'));
       clock[0] = clock[0].add(const Duration(seconds: 5));
       await store.write('k', _text('kkkk'));
-      await store.move('a', 'k');
+      await store.capabilities.mover!.move('a', 'k');
       expect(await d.fileExists('/s/k.meta.json'), isTrue);
     });
 
@@ -145,7 +145,7 @@ void registerFileSystemA5Tests() {
               await store.replaceMetadata('k', metadata: metadata);
             default:
               await store.write('a', _text('aaaa'));
-              await store.move('a', 'k');
+              await store.capabilities.mover!.move('a', 'k');
               content = 'aaaa';
               metadata = {};
           }
@@ -200,7 +200,7 @@ void registerFileSystemA5Tests() {
             content = 'aaaa';
             metadata = {};
             await store.write('a', _text(content));
-            await store.move('a', 'k');
+            await store.capabilities.mover!.move('a', 'k');
           default:
             await store.delete('k');
             continue;
@@ -220,7 +220,7 @@ void registerFileSystemA5Tests() {
       final d = VolatileFileSystem(now: () => _fixed);
       final store = fileSystemBackendWithSeams('/s', os: d);
       await store.write('tmp', _text('tmpt'));
-      await store.move('tmp', 'k');
+      await store.capabilities.mover!.move('tmp', 'k');
       expect(await d.fileExists('/s/k.meta.json'), isTrue);
       expect(await d.fileExists('/s/tmp.meta.json'), isFalse);
     });
@@ -250,8 +250,8 @@ void registerFileSystemA5Tests() {
           case 1:
             await store.replaceMetadata('k', metadata: meta);
           default:
-            await store.move('k', 'j');
-            await store.move('j', 'k');
+            await store.capabilities.mover!.move('k', 'j');
+            await store.capabilities.mover!.move('j', 'k');
         }
         final info = (await store.head('k'))!;
         final state = '$content ${jsonEncode(info.metadata)}';

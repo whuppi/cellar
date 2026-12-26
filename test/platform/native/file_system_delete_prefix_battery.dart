@@ -278,7 +278,7 @@ void _registerWholeFolder() {
           found++;
           final fresh = fileSystemBackendWithSeams('/store', os: state);
           expect(await listAll(fresh, 'dir/'), isEmpty);
-          await fresh.sweep();
+          await fresh.capabilities.leftovers!.sweep();
           expect(
             await state.listFolder(_trash, recursive: false).toList(),
             isEmpty,
@@ -370,7 +370,7 @@ void _registerWholeFolder() {
             durability: level,
           );
           await listAll(next, '');
-          await next.sweep();
+          await next.capabilities.leftovers!.sweep();
         }
 
         Future<void> check(VolatileFileSystem disk) async {
@@ -432,7 +432,7 @@ void _registerWholeFolder() {
         final next = fileSystemBackendWithSeams('/store', os: disk);
         addTearDown(next.dispose);
         expect(await listAll(next, ''), isEmpty);
-        await next.sweep();
+        await next.capabilities.leftovers!.sweep();
         expect(await disk.listFolder(_trash, recursive: false).isEmpty, isTrue);
       });
     }
@@ -534,7 +534,7 @@ void _registerRefusedPartWay() {
       'writeStream': (b) =>
           b.writeStream('dir/k1', Stream.value(_bytes('new'))),
       'copy': (b) => b.copy('plain', 'dir/k1'),
-      'move': (b) => b.move('plain', 'dir/k1'),
+      'move': (b) => b.capabilities.mover!.move('plain', 'dir/k1'),
     };
     for (final MapEntry(key: name, value: write) in writes.entries) {
       test('a $name with no metadata never takes the old metadata, at every '
@@ -599,7 +599,7 @@ void _registerRefusedPartWay() {
 
     for (final (name, remove)
         in <(String, Future<void> Function(FileSystemBackend))>[
-          ('a sweep', (b) => b.sweep()),
+          ('a sweep', (b) => b.capabilities.leftovers!.sweep()),
           ('a delete of the key', (b) => b.delete('dir/k1')),
         ]) {
       test('$name of the same instance removes the metadata file', () async {

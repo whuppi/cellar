@@ -88,7 +88,9 @@ Future<void> _checkAfterKill({
   // leaves no owner-named leftover, so a store never keeps one for ever.
   final latest = await latestModified(left, _root);
   if (latest != null) {
-    await fresh.sweep(deletionNow: latest.add(const Duration(hours: 25)));
+    await fresh.capabilities.leftovers!.sweep(
+      deletionNow: latest.add(const Duration(hours: 25)),
+    );
   }
   expect(
     await ownerNamedLeftovers(left, _root),

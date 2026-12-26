@@ -129,7 +129,7 @@ void registerFileSystemUndecodableNamesTests() {
             await _typed('volume delete', () => host.delete('k'));
             await _typed(
               'sweep',
-              () => backend.sweep(
+              () => backend.capabilities.leftovers!.sweep(
                 deletionNow: DateTime.now().add(const Duration(days: 3)),
               ),
             );

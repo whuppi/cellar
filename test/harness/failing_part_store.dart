@@ -46,7 +46,10 @@ final class FailingPartStore extends ForwardingPartStore {
   }
 
   @override
-  PartHolds? get holds => holdless ? null : memory;
+  PartStoreCapabilities get capabilities => PartStoreCapabilities(
+    conditions: super.capabilities.conditions,
+    holds: holdless ? null : memory,
+  );
 
   @override
   Future<PartRecord?> readRecord(String key) async {
@@ -62,14 +65,14 @@ final class FailingPartStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     touches++;
     final rev = await super.writeRecord(
       key,
       value,
-      ifRev: ifRev,
+      ifMatch: ifMatch,
       ifAbsent: ifAbsent,
     );
     await afterWrite?.call(key);
@@ -77,13 +80,13 @@ final class FailingPartStore extends ForwardingPartStore {
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) {
+  Future<void> deleteRecord(String key, {String? ifMatch}) {
     touches++;
     if (key == _failDelete) {
       _failDelete = null;
       throw WriteError(key, cause: 'injected delete fault');
     }
-    return super.deleteRecord(key, ifRev: ifRev);
+    return super.deleteRecord(key, ifMatch: ifMatch);
   }
 
   @override

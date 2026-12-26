@@ -218,7 +218,7 @@ void registerFileSystemMoveCrashTests() {
           run.failAt(n);
           var crashed = false;
           try {
-            await backendOver(run).move(srcKey, dstKey);
+            await backendOver(run).capabilities.mover!.move(srcKey, dstKey);
           } on SimulatedCrash {
             crashed = true;
           }
@@ -235,11 +235,11 @@ void registerFileSystemMoveCrashTests() {
             // gone because the first one had.
             if (source == null) {
               await expectLater(
-                backend.move(srcKey, dstKey),
+                backend.capabilities.mover!.move(srcKey, dstKey),
                 throwsA(isA<ObjectNotFoundError>()),
               );
             } else {
-              await backend.move(srcKey, dstKey);
+              await backend.capabilities.mover!.move(srcKey, dstKey);
             }
             expect(await look(backend, srcKey), isNull);
             expect(show(await look(backend, dstKey)), show(scenario.source));
@@ -419,7 +419,7 @@ void registerFileSystemMoveCrashTests() {
 
           Object? failure;
           try {
-            await backend.move(srcKey, dstKey);
+            await backend.capabilities.mover!.move(srcKey, dstKey);
           } on Object catch (error) {
             failure = error;
           }

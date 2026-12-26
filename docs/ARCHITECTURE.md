@@ -1033,7 +1033,7 @@ metadata on a barrier disk is held by
 that is left on Windows: the plain delete in place, on a volume that takes no
 POSIX delete.
 
-**A move goes through the same writer.** `FileSystemBackend.move` renames the
+**A move goes through the same writer.** The filesystem backend's mover renames the
 object's body instead of writing a new one: no temp is created, no byte of the
 body is read, written or flushed, since its bytes are not new. The sidecar of
 the destination names the moved body by the source file's size and modification
@@ -1265,7 +1265,7 @@ it read it. Nothing in it is a time. A commit holds its stripes, takes
 the counter's lock, reads the count, writes count plus one in place (one write at
 offset 0, `FileSystemOs.overwriteFile`, never truncating the file), and releases the
 lock, without a flush. A counter file that is missing or short counts zero. Another
-instance reads the count through `mark()`, and `readClock()` answers the same count;
+instance reads the count through `commitToken()`, and `readClock()` answers the same count;
 a count that differs from the one an instance last saw means another instance has
 written.
 
@@ -1831,8 +1831,9 @@ browser may also evict an origin's data whatever the level.
 A store that caps the size of one value keeps objects of any size by
 implementing `PartStore` (`lib/src/backends/part_store/part_store.dart`): a
 record space and a part space, `maxValueBytes` naming the largest value one
-put may carry, `conditions` saying whether the record space checks `ifRev` and
-`ifAbsent` in its own write and delete, and `holds` (a `PartHolds`, or null)
+put may carry, and `capabilities`, a `PartStoreCapabilities`: `conditions`
+says whether the record space checks `ifMatch` and
+`ifAbsent` in its own write and delete, and `holds` is a `PartHolds`, or null,
 when instances on the store must see each other's readers and fillers. A
 record is read, conditionally written and conditionally deleted by its key
 (`PartRecord`, `listRecords` by key page); a part is put and read by generation
@@ -1873,7 +1874,8 @@ write is filling and no read holds.
   refused with `IncompatibleStoreError` naming its key.
 - **Holds.** A reader holds its generation shared until it has read its
   parts; a writer holds the generation it fills exclusively; the sweep takes a
-  generation exclusively only when it is free (`PartHolds`; over IndexedDB
+  generation exclusively only when it is free (`PartHolds`, which answers a
+  `PartHold` with its `release`; over IndexedDB
   Web Locks named `cellar-gen:<database>:<lease>` in
   `lib/src/backends/indexed_db/browser/web_locks_coordination.dart`, and none when a
   store offers no holds, in which case one instance's own queue still
@@ -2917,16 +2919,16 @@ reports](#stored-bytes-reports)) and `conditions` (a bool: the backend checks
 [Etags and conditions](#etags-and-conditions)) and `otherWriters` (an
 `OtherWriters`, what a backend knows of other instances that change its store,
 see [Other writers](#other-writers); the filesystem backend and the raw
-IndexedDB store offer themselves, the encryption layer its inner backend's
+IndexedDB store offer their own, the encryption layer its inner backend's
 object unchanged, and the in-memory backend and `ForwardingBackend` offer null)
 and `verifier` (an `ObjectVerifier`, which checks one object's stored bytes
 against the checksum kept with it, see [Checksums](#checksums); the filesystem
-backend, `IndexedDbBackend` and `PartStoreBackend` offer themselves, the
+backend, `IndexedDbBackend` and `PartStoreBackend` offer their own, the
 encryption layer its inner backend's, and the in-memory backend and
 `ForwardingBackend` null) and `materializer` (an `ObjectMaterializer`, which
 hands out a platform-local handle of an object, see [Materialize](#the-facade);
-the filesystem backend and `IndexedDbBackend` offer themselves, the encryption
-layer itself when its inner backend offers one, and the in-memory backend and
+the filesystem backend and `IndexedDbBackend` offer their own, the encryption
+layer its own when its inner backend offers one, and the in-memory backend and
 `ForwardingBackend` null) and `persistence` (a `PersistencePermission`, which
 reads and requests whether the system may delete the bytes without asking, see
 [Persistence](#persistence); `IndexedDbBackend` and `FileSystemBackend` offer
@@ -2944,6 +2946,11 @@ filesystem backend, `IndexedDbBackend` and `PartStoreBackend`, and by the
 encryption layer, whose clearer clears the inner store and writes the layer's own
 mark again). The value is fixed for the life of the backend and built once, in its
 constructor.
+
+A capability is an object of its own, never the backend: a class that is an
+`AgeStamper` says yes to `backend is AgeStamper` on the instance whose
+`ageStamps` is null. So no exported backend implements a capability interface,
+and its `capabilities` value is the one place that says what it can do.
 
 `storeAccess` (a `StoreAccessReporter`, `lib/src/contract/store_access.dart`)
 says whether this build can use its store now: `free`, `heldByOlderBuild`,
@@ -2983,11 +2990,11 @@ null for the rest of the table below.
 
 | Backend | `volumes` | `mover` | `storedBytes` | `conditions` | `encryption` | `otherWriters` | `verifier` | `materializer` | `persistence` | `leftovers` | `ageStamps` | `clearer` | `keyLocks` | `storeAccess` |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `FileSystemBackend` (native) | a host of its own | itself: a rename | its own reports | true | false | itself | itself | itself | its own: `persistent`, or `bestEffort` when `purgeable` and the system cleans that folder file by file | itself | itself | itself | itself: a lock file per key space and stripe | null |
+| `FileSystemBackend` (native) | a host of its own | its own: a rename | its own reports | true | false | its own | its own | its own | its own: `persistent`, or `bestEffort` when `purgeable` and the system cleans that folder file by file | its own | its own | its own | its own: a lock file per key space and stripe | null |
 | `FileSystemBackend` (web stub) | null | null | null | false | false | null | null | null | null | null | null | null | null | null |
-| `IndexedDbBackend` | a host of its own | itself: records of a new generation, written time kept | its own reports | true | false | itself | itself | itself | its own: a `BrowserPersistence` over `navigator.storage` | itself | itself | itself | itself: a Web Lock per key and space; null where the page has no lock manager | its own |
-| `PartStoreBackend` | null | itself: the destination's record, no part copied | its own reports | the store's `conditions` | false | null | itself | null | null | itself | itself when `conditions`, else null | itself | null | null |
-| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | itself when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and writes its own mark again | the inner backend's | the inner backend's |
+| `IndexedDbBackend` | a host of its own | its own: records of a new generation, written time kept | its own reports | true | false | its own | its own | its own | its own: a `BrowserPersistence` over `navigator.storage` | its own | its own | its own | its own: a Web Lock per key and space; null where the page has no lock manager | its own |
+| `PartStoreBackend` | null | its own: the destination's record, no part copied | its own reports | the store's `conditions` | false | null | its own | null | null | its own | its own when `conditions`, else null | its own | null | null |
+| `EncryptedBackend(inner)` | the inner backend's | its own when the inner backend offers one, else null | the inner backend's; null when the inner offers none | the inner backend's | true | the inner backend's | the inner backend's | its own when the inner backend offers one, else null | the inner backend's | the inner backend's | the inner backend's | its own when the inner offers one, else null; clears the inner store and writes its own mark again | the inner backend's | the inner backend's |
 | `ForwardingBackend` and its subclasses | null, until a subclass overrides `capabilities` | null, likewise | null, likewise | the inner backend's | the inner backend's | null, likewise | null, likewise | null, likewise | null, likewise | the inner backend's | null, likewise | null, likewise | null, likewise | the inner backend's |
 | `InMemoryBackend` (test helper) | null | itself, so the batteries run both of `StorageScope.move`'s paths | its own: the exact reference | true, or false when built without | false | null | null | null | null | null | itself | null | null | null |
 
@@ -3208,17 +3215,17 @@ with a fresh walk, over the slow stack too).
 A second instance on one store (another tab, process or isolate) writes without
 telling the first, so a total kept from one instance's reports is false the
 moment the other commits. `capabilities.otherWriters` (`OtherWriters`,
-`lib/src/contract/capabilities/other_writers.dart`) lets a backend say so: `mark()` answers a
+`lib/src/contract/capabilities/other_writers.dart`) lets a backend say so: `commitToken()` answers a
 number that is different from the last answer when another instance has
 committed since, `settle()` completes when every commit counted before the last
-`mark()` is visible to a listing. A commit of this instance, whether it
-succeeds or fails and however many are in flight, never moves the mark. A
+`commitToken()` is visible to a listing. A commit of this instance, whether it
+succeeds or fails and however many are in flight, never changes the token. A
 backend that cannot tell offers null, and the runner then works as it does for
 one writer.
 
 **Where the count lives.** On the filesystem it is the number of commits in the
 commit counter (`.cellar/clock`, **The commit counter**), which every commit raises under the
-clock's lock; the backend subtracts the commits it made itself, so the mark is
+clock's lock; the backend subtracts the commits it made itself, so the token is
 the commits of the others. On IndexedDB it is the `commits` row of the `reserved` store, raised inside the
 transaction of every commit of an object: `write`, `writeStream`, `replaceMetadata`,
 `delete`, `deletePrefix`, `copy` and `move`, never a put of a chunk of a fill and never
@@ -3230,20 +3237,20 @@ key leaves the count alone.
 change is visible, and holds its stripe lock from before it counts until after
 its change. An instance that reads the count and then passes through every
 stripe lock has waited for every commit that had counted. A commit that counts
-after the read shows as a different mark later. IndexedDB counts and shows a
+after the read shows as a different token later. IndexedDB counts and shows a
 commit in one transaction, so its `settle()` completes at once.
 
 **Own commits on the web.** The instance counts its own completed commits when
-their transactions complete, and `mark()` reads the record through a
+their transactions complete, and `commitToken()` reads the record through a
 `readwrite` transaction that writes nothing. Transactions whose scopes overlap
 run in the order they were created, and every counted commit opens the objects
-store, so every commit created before a `mark()` has completed, and been counted,
-before the `mark()` reads, and none created after it has: neither a commit in
-flight nor a failed one (never counted, since it never completes) moves the mark.
+store, so every commit created before a `commitToken()` has completed, and been counted,
+before the `commitToken()` reads, and none created after it has: neither a commit in
+flight nor a failed one (never counted, since it never completes) changes the token.
 
-**The runner.** Each bucket keeps the mark at which its known total was proven.
-A walk takes a mark, settles, reads its pages, takes a mark again, and is exact
-only if the two are equal; `countBytes` asks for the mark before it answers from
+**The runner.** Each bucket keeps the token at which its known total was proven.
+A walk takes a token, settles, reads its pages, takes a token again, and is exact
+only if the two are equal; `countBytes` asks for the token before it answers from
 the known total, and walks when it differs. With `enforceOnWrite` each instance
 holds its own view of the size, its last walk plus its own changes, within the
 limit: with several instances the bucket can pass its limit by what the others
@@ -4435,7 +4442,8 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
   it, and only backends returned from it.
 - `test/guards/backend_contract_guard_test.dart` (contracts, [The
   platform law](#the-platform-law)): no public method of a backend class
-  outside `StorageBackend` and the capabilities it offers.
+  outside `StorageBackend`, no exported backend class that implements a
+  capability interface, and no unprotected helper in `DisposeGuard`.
 - `test/guards/clock_guard_test.dart` and
   `test/batteries/jump_battery.dart` (one clock for deletions, [The
   platform law](#the-platform-law)): a deletion reads the clock only

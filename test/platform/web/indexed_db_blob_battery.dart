@@ -12,7 +12,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     as web_backend
-    show IndexedDbBackend, indexedDbBackendCanCreateWritable;
+    show indexedDbBackendCanCreateWritable, indexedDbBackendPutHandlesInBlobs;
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show decryptTempMarker;
 import 'package:test/test.dart';
@@ -40,7 +40,9 @@ void runIndexedDbBlobBattery() {
         const WriteOptions(contentType: 'application/octet-stream'),
       );
 
-      final handle = await backend.materialize('media/clip');
+      final handle = await backend.capabilities.materializer!.materialize(
+        'media/clip',
+      );
       expect(handle.uri.scheme, 'blob');
       expect(handle, isA<MaterializedUri>());
       expect(handle.isSnapshot, isTrue);
@@ -91,7 +93,9 @@ void runIndexedDbBlobBattery() {
         );
         await backend.write('media/clip', data);
 
-        final handle = await backend.materialize('media/clip');
+        final handle = await backend.capabilities.materializer!.materialize(
+          'media/clip',
+        );
         addTearDown(handle.dispose);
         final text = handle.uri.toString();
         expect(text, startsWith('blob:'));
@@ -169,7 +173,9 @@ void runIndexedDbBlobBattery() {
         const WriteOptions(contentType: 'audio/mpeg'),
       );
 
-      final handle = await backend.materialize('media/clip');
+      final handle = await backend.capabilities.materializer!.materialize(
+        'media/clip',
+      );
       addTearDown(handle.dispose);
       expect(handle.uri.scheme, 'blob');
       expect(handle, isA<MaterializedUri>());
@@ -204,7 +210,7 @@ void runIndexedDbBlobBattery() {
         List<int>.generate(70000, (i) => i & 0xFF),
       );
       await backend.write('k', first);
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materialize('k');
       addTearDown(handle.dispose);
 
       await backend.write('k', Uint8List.fromList([9, 9, 9]));
@@ -220,8 +226,8 @@ void runIndexedDbBlobBattery() {
       final data = Uint8List.fromList([4, 5, 6]);
       await backend.write('k', data);
 
-      final one = await backend.materialize('k');
-      final two = await backend.materialize('k');
+      final one = await backend.capabilities.materializer!.materialize('k');
+      final two = await backend.capabilities.materializer!.materialize('k');
       addTearDown(two.dispose);
       expect(await _bytesOf(one), data);
       expect(await _bytesOf(two), data);
@@ -236,7 +242,7 @@ void runIndexedDbBlobBattery() {
       addTearDown(backend.dispose);
 
       await expectLater(
-        backend.materialize('nothing'),
+        backend.capabilities.materializer!.materialize('nothing'),
         throwsA(isA<ObjectNotFoundError>()),
       );
       expect(await _handleFiles(databaseName), isEmpty);
@@ -326,7 +332,7 @@ void runIndexedDbBlobBattery() {
           List<int>.generate(100000, (i) => i & 0xFF),
         );
 
-        web_backend.IndexedDbBackend.handlesInBlobs = true;
+        web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: true);
         final MaterializedObject first;
         final MaterializedObject second;
         try {
@@ -339,7 +345,7 @@ void runIndexedDbBlobBattery() {
             key: 'k',
           );
         } finally {
-          web_backend.IndexedDbBackend.handlesInBlobs = false;
+          web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: false);
         }
         expect(first.uri.scheme, 'blob');
         expect(first.isSnapshot, isTrue);
@@ -356,8 +362,10 @@ void runIndexedDbBlobBattery() {
 
     test('a notice of Blob handles that throws goes to the zone once, and the '
         'handle is handed out', () async {
-      web_backend.IndexedDbBackend.handlesInBlobs = true;
-      addTearDown(() => web_backend.IndexedDbBackend.handlesInBlobs = false);
+      web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: true);
+      addTearDown(
+        () => web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: false),
+      );
       final heard = await heardByZone(() async {
         final backend = IndexedDbBackend(
           databaseName: 'cellar_blob_notice_throws',
@@ -393,7 +401,7 @@ void runIndexedDbBlobBattery() {
       );
       await backend.write('secret', data);
 
-      final handle = await backend.materialize(
+      final handle = await backend.capabilities.materializer!.materialize(
         'secret',
         decrypt: true,
         privateCopy: true,
@@ -433,7 +441,7 @@ void runIndexedDbBlobBattery() {
       addTearDown(backend.dispose);
       await backend.write('k', Uint8List.fromList([1, 2, 3]));
 
-      final handle = await backend.materialize('k');
+      final handle = await backend.capabilities.materializer!.materialize('k');
       await handle.dispose();
 
       // A revoked object URL fails to fetch.
@@ -468,7 +476,7 @@ void runIndexedDbBlobBattery() {
         ),
       );
       await expectLater(
-        backend.materialize('media/clip'),
+        backend.capabilities.materializer!.materialize('media/clip'),
         throwsA(
           isA<CorruptedObjectError>().having((e) => e.key, 'key', 'media/clip'),
         ),
@@ -532,7 +540,9 @@ Future<void> _expectStoredAndReadable(
   int total,
   Uint8List expectedTail,
 ) async {
-  final handle = await backend.materialize('media/large');
+  final handle = await backend.capabilities.materializer!.materialize(
+    'media/large',
+  );
   try {
     // Firefox 126.0 leaves Range on a 600 MiB Blob URL unanswered; a plain fetch answers.
     final response = await web.window.fetch(handle.uri.toString().toJS).toDart;

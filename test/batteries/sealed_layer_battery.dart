@@ -892,14 +892,14 @@ void runSealedLayerBattery(
       }
       final box = layer(EncryptionMode.required);
       await box.write('a', _bytes(5000));
-      final first = await box.materialize('a');
+      final first = await box.capabilities.materializer!.materialize('a');
       keys.locked = true;
       await expectLater(
-        box.materialize('a'),
+        box.capabilities.materializer!.materialize('a'),
         throwsA(isA<EncryptionKeyMissingError>()),
       );
       keys.locked = false;
-      final second = await box.materialize('a');
+      final second = await box.capabilities.materializer!.materialize('a');
       await first.dispose();
       await second.dispose();
     });

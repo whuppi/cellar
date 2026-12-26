@@ -2119,18 +2119,17 @@ void runEncryptedBattery() {
       });
     }
 
-    test('a direct materialize over a backend that hands out no handle is a '
-        'CapabilityMissingError for the materializer', () async {
+    test('over a backend that hands out no handle the layer offers no '
+        'materializer, and a scope says so', () async {
       await enc.write('a', Uint8List.fromList([1, 2, 3]));
 
       expect(enc.capabilities.materializer, isNull);
       await expectLater(
-        enc.materialize('a'),
+        () => StorageScope(enc).materialize('a'),
         throwsA(
           isA<CapabilityMissingError>()
               .having((e) => e.capability, 'capability', 'materializer')
-              .having((e) => e.key, 'key', 'a')
-              .having((e) => e.backend, 'backend', 'InMemoryBackend'),
+              .having((e) => e.key, 'key', 'a'),
         ),
       );
       expect(await enc.read('a'), [1, 2, 3]);
@@ -2175,7 +2174,7 @@ void runEncryptedBattery() {
         await over.write('dir/a', Uint8List.fromList([1, 2, 3]));
         faulty.failWriteAt(1);
         await expectLater(
-          over.materialize('dir/a'),
+          over.capabilities.materializer!.materialize('dir/a'),
           throwsA(isA<WriteError>().having((e) => e.key, 'key', 'dir/a')),
         );
       });

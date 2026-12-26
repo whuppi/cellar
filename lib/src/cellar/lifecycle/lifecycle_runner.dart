@@ -508,7 +508,7 @@ class LifecycleRunner {
       final writers = bucket.writers;
       if (bucket.known != null &&
           writers != null &&
-          await writers.mark() != bucket.mark) {
+          await writers.commitToken() != bucket.commitToken) {
         bucket.known = null;
       }
       return bucket.known ??

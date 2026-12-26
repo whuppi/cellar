@@ -69,7 +69,7 @@ void registerFileSystemLostOwnerTests() {
 
       final b = fileSystemBackendWithSeams(_root, os: disk, ownerId: _ownerB);
       // The disk's clock stands at 2026-01-01: the temp is an hour young.
-      await b.sweep(
+      await b.capabilities.leftovers!.sweep(
         deletionNow: DateTime.utc(2026).add(const Duration(hours: 1)),
       );
       expect(await _temps(disk), temps, reason: 'a young temp was removed');
@@ -97,21 +97,25 @@ void registerFileSystemLostOwnerTests() {
           '$_root/.cellar/handles/cccccccccccccccc',
         ))!;
 
-        await b.sweep(deletionNow: made.add(const Duration(hours: 23)));
+        await b.capabilities.leftovers!.sweep(
+          deletionNow: made.add(const Duration(hours: 23)),
+        );
         expect(
           await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
           isTrue,
           reason: 'a handle folder is removed at 23 hours',
         );
 
-        await b.sweep();
+        await b.capabilities.leftovers!.sweep();
         expect(
           await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
           isTrue,
           reason: 'a handle folder is removed with no time given',
         );
 
-        await b.sweep(deletionNow: made.add(const Duration(hours: 25)));
+        await b.capabilities.leftovers!.sweep(
+          deletionNow: made.add(const Duration(hours: 25)),
+        );
         expect(
           await disk.folderExists('$_root/.cellar/handles/cccccccccccccccc'),
           isFalse,
@@ -133,7 +137,7 @@ void registerFileSystemLostOwnerTests() {
 
       // The owner file of the temp is missing, and the time is far past its
       // grace: only the change between the two stats keeps the temp.
-      await b.sweep(
+      await b.capabilities.leftovers!.sweep(
         deletionNow: DateTime.utc(2026).add(const Duration(days: 30)),
       );
 

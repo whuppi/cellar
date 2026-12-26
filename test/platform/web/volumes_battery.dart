@@ -513,7 +513,7 @@ void runVolumesBattery() {
         expect(await _workerAsk(worker, _message('open', held.path)), 'open');
         await volumes.delete('f/c');
 
-        await backend.clear().boundedStep(
+        await backend.capabilities.clearer!.clear().boundedStep(
           _bound,
           'clear returns with the folder held',
         );
@@ -1756,7 +1756,7 @@ void runVolumesBattery() {
         await backend.write('o', Uint8List(3));
         final marks = backend.capabilities.otherWriters!;
         final other = open(databaseName);
-        final before = await other.capabilities.otherWriters!.mark();
+        final before = await other.capabilities.otherWriters!.commitToken();
         final volume = await volumes.create('o') as VolumeIndexedDb;
         await volumes.create('o2');
         await volumes.moveTo('o2', volumes, 'o3');
@@ -1768,7 +1768,10 @@ void runVolumesBattery() {
         final page = await backend.listPage('', limit: 10);
         expect([for (final e in page.entries) e.key], ['o']);
         // Create, create, move, delete, delete: five changes of the registry.
-        expect(await other.capabilities.otherWriters!.mark(), before + 5);
+        expect(
+          await other.capabilities.otherWriters!.commitToken(),
+          before + 5,
+        );
         expect(marks, isNotNull);
       });
     });

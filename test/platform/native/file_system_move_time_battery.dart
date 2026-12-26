@@ -32,7 +32,7 @@ void registerFileSystemMoveTimeTests() {
       await probed.write('b', _bytes('same'));
       await probed.write('a', _bytes('same'));
       final start = probe.mutations;
-      await probed.move('a', 'b');
+      await probed.capabilities.mover!.move('a', 'b');
       final points = probe.mutations - start;
       expect(points, greaterThan(0), reason: 'the move performed no mutation');
 
@@ -45,7 +45,7 @@ void registerFileSystemMoveTimeTests() {
 
         disk.throwAt(point, FileSystemException('injected failure', _root));
         try {
-          await backend.move('a', 'b');
+          await backend.capabilities.mover!.move('a', 'b');
         } catch (_) {
           // A failed move is the point of this loop: its outcome is checked below.
         }
@@ -71,7 +71,7 @@ void registerFileSystemMoveTimeTests() {
     await probed.write('b', _bytes('same'));
     await probed.write('a', _bytes('same'));
     final start = probe.mutations;
-    await probed.move('a', 'b');
+    await probed.capabilities.mover!.move('a', 'b');
     final points = probe.mutations - start;
     expect(points, 12, reason: 'the move has a different number of mutations');
 
@@ -85,7 +85,7 @@ void registerFileSystemMoveTimeTests() {
 
       disk.throwAt(point, FileSystemException('injected failure', _root));
       try {
-        await backend.move('a', 'b');
+        await backend.capabilities.mover!.move('a', 'b');
       } catch (_) {
         // A failed move is the point of this loop.
       }

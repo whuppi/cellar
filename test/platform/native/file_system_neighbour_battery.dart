@@ -18,6 +18,7 @@ import 'package:cellar/src/backends/file_system/os/shared/unix/unix_flock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
+import '../../harness/handle_path.dart';
 import '../../harness/hold.dart';
 import '../../harness/holding_disk.dart';
 import '../../harness/step_log.dart';
@@ -174,10 +175,10 @@ void registerFileSystemNeighbourTests() {
     final held = disk.holdNextFlush(
       (files) => files.any((f) => f.contains('/.cellar/format.')),
     );
-    final move = a.move('k', 'to');
+    final move = a.capabilities.mover!.move('k', 'to');
     await held.reached.boundedStep(_bound, 'the move writes the mark');
     expect(disk.heldLockPaths, contains('$_root/.cellar/locks/10'));
-    final clear = a.clear();
+    final clear = a.capabilities.clearer!.clear();
     await _someTurns();
     held.release();
     await move.boundedStep(_bound, 'the move ends');
@@ -275,7 +276,7 @@ void registerFileSystemNeighbourTests() {
       final write = a.write('k', _bytes('one'));
       await held.reached.boundedStep(_bound, 'the owner file is made');
       final b = fileSystemBackendWithSeams(root, os: _reachedOs());
-      await b.sweep(deletionNow: DateTime.now());
+      await b.capabilities.leftovers!.sweep(deletionNow: DateTime.now());
       held.release();
       await write;
       expect(File('$root/.cellar/owners/$_ownerA').existsSync(), isTrue);
@@ -307,7 +308,7 @@ void registerFileSystemNeighbourTests() {
       ];
       expect(temps, hasLength(1), reason: 'a temp of A stands in the gap');
       final b = fileSystemBackendWithSeams(root, os: _reachedOs());
-      await b.sweep(deletionNow: DateTime.now());
+      await b.capabilities.leftovers!.sweep(deletionNow: DateTime.now());
       held.release();
       await deep;
       expect(File('$root/.cellar/owners/$_ownerA').existsSync(), isTrue);
@@ -330,8 +331,10 @@ void registerFileSystemNeighbourTests() {
       expect(await a.exists('b'), stored);
 
       // From here on the owner lives, however long a leftover of it stands.
-      final handle = await a.materialize('x/a');
-      await b.sweep(deletionNow: DateTime.now().add(const Duration(days: 2)));
+      final handle = await a.capabilities.materializer!.materialize('x/a');
+      await b.capabilities.leftovers!.sweep(
+        deletionNow: DateTime.now().add(const Duration(days: 2)),
+      );
       expect(File(handle.path).existsSync(), isTrue);
       await handle.dispose();
     });
@@ -400,7 +403,7 @@ void registerFileSystemNeighbourTests() {
         ownerId: _ownerA,
       );
       await a.write('k', _bytes('one'));
-      final handle = await a.materialize('k');
+      final handle = await a.capabilities.materializer!.materialize('k');
       final source = StreamController<List<int>>();
       final filling = Completer<void>();
       source.onListen = filling.complete;
@@ -476,9 +479,9 @@ void registerFileSystemNeighbourTests() {
         ownerId: _ownerA,
       );
       await a.write('k', _bytes('one'));
-      final handle = await a.materialize('k');
+      final handle = await a.capabilities.materializer!.materialize('k');
       os.noLockRecords = 1 << 30;
-      await b.sweep(deletionNow: DateTime.now());
+      await b.capabilities.leftovers!.sweep(deletionNow: DateTime.now());
       expect(os.lockSupported, isFalse);
       expect(File(handle.path).existsSync(), isTrue);
       await handle.dispose();

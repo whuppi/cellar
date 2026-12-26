@@ -40,14 +40,7 @@ export 'format/part_store_format.dart';
 /// record alone. The parts of the generation that a replaced or deleted record
 /// named are removed afterwards, or by the sweep. A move writes the
 /// destination's record and deletes the source's, and copies no part.
-final class PartStoreBackend
-    with DisposeGuard
-    implements
-        StorageBackend,
-        ObjectVerifier,
-        ObjectMover,
-        AgeStamper,
-        StoreClearer {
+final class PartStoreBackend with DisposeGuard implements StorageBackend {
   /// A backend over [store].
   ///
   /// [partSize] is the largest part a write makes; absent it is the store's
@@ -63,7 +56,7 @@ final class PartStoreBackend
     this.checksum = false,
     this.verifyReads = false,
   }) : _store = SpecCheckedPartStore(store),
-       _conditional = store.conditions,
+       _conditional = store.capabilities.conditions,
        partSize = partSize ?? store.maxValueBytes {
     if (store.maxValueBytes < 1) {
       throw ArgumentError.value(
@@ -197,12 +190,12 @@ final class PartStoreBackend
     conditions: _conditional,
     encryption: false,
     otherWriters: null,
-    verifier: this,
+    verifier: _PartVerifier(this),
     materializer: null,
     persistence: null,
     leftovers: _leftovers,
     ageStamps: _conditional ? _PartStamper(this) : null,
-    clearer: this,
+    clearer: _PartClearer(this),
     keyLocks: null,
     storeAccess: null,
   );
@@ -235,10 +228,6 @@ final class PartStoreBackend
     required int length,
   }) =>
       _keyed([key], () => _reader.readRange(key, start: start, length: length));
-
-  @override
-  Future<VerifyOutcome> verify(String key) =>
-      _keyed([key], () => _reader.verify(key));
 
   // ── Metadata and presence ───────────────────────────────────────────
 
@@ -274,12 +263,6 @@ final class PartStoreBackend
   @override
   Future<void> deletePrefix(String prefix) => _changes.deletePrefix(prefix);
 
-  /// Removes every record and part; the format mark stays, unchanged. A store
-  /// whose mark this build may not change is refused with
-  /// [IncompatibleStoreError] before anything is removed.
-  @override
-  Future<void> clear() => _changes.clear();
-
   // ── List ────────────────────────────────────────────────────────────
 
   @override
@@ -299,35 +282,11 @@ final class PartStoreBackend
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
       _listing.walk(prefix, withInfo: withInfo);
 
-  // ── Copy and move ───────────────────────────────────────────────────
+  // ── Copy ───────────────────────────────────────────────────
 
   @override
   Future<void> copy(String sourceKey, String destKey) =>
       _keyed([sourceKey, destKey], () => _changes.copy(sourceKey, destKey));
-
-  @override
-  Future<void> move(String sourceKey, String destKey) =>
-      _moveRewriting(sourceKey, destKey, (metadata) => metadata);
-
-  Future<void> _moveRewriting(
-    String sourceKey,
-    String destKey,
-    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
-  ) => _keyed([
-    sourceKey,
-    destKey,
-  ], () => _changes.move(sourceKey, destKey, rewrite));
-
-  // ── Age stamp ───────────────────────────────────────────────────────
-
-  @override
-  Future<void> stamp(
-    String key, {
-    required DateTime agedFrom,
-    required String ifMatch,
-  }) => _keyed([
-    key,
-  ], () => _changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch));
 
   @override
   Future<void> dispose() async {
@@ -377,14 +336,17 @@ final class _PartMover implements MetadataRewritingMover {
 
   @override
   Future<void> move(String sourceKey, String destKey) =>
-      _backend.move(sourceKey, destKey);
+      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
 
   @override
   Future<void> moveRewritingMetadata(
     String sourceKey,
     String destKey,
     Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
-  ) => _backend._moveRewriting(sourceKey, destKey, rewrite);
+  ) => _keyed([
+    sourceKey,
+    destKey,
+  ], () => _backend._changes.move(sourceKey, destKey, rewrite));
 }
 
 /// The stamper the engine offers as `capabilities.ageStamps`.
@@ -398,7 +360,9 @@ final class _PartStamper implements AgeStamper, CellarNamesStamper {
     String key, {
     required DateTime agedFrom,
     required String ifMatch,
-  }) => _backend.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
+  }) => _keyed([
+    key,
+  ], () => _backend._changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch));
 
   /// A part store has no durability levels, so [durable] changes nothing here.
   @override
@@ -421,4 +385,28 @@ final class _PartLeftovers implements LeftoverSweeper {
   @override
   Future<void> sweep({DateTime? deletionNow}) =>
       _backend._sweeper.run(deletionNow: deletionNow);
+}
+
+/// The verifier the engine offers as `capabilities.verifier`.
+final class _PartVerifier implements ObjectVerifier {
+  _PartVerifier(this._backend);
+
+  final PartStoreBackend _backend;
+
+  @override
+  Future<VerifyOutcome> verify(String key) =>
+      _keyed([key], () => _backend._reader.verify(key));
+}
+
+/// The clearer the engine offers as `capabilities.clearer`.
+final class _PartClearer implements StoreClearer {
+  _PartClearer(this._backend);
+
+  final PartStoreBackend _backend;
+
+  /// Removes every record and part; the format mark stays, unchanged. A store
+  /// whose mark this build may not change is refused with
+  /// [IncompatibleStoreError] before anything is removed.
+  @override
+  Future<void> clear() => _backend._changes.clear();
 }

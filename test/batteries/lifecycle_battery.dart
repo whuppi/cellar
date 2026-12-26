@@ -1893,13 +1893,13 @@ final class _SlowPartStore extends ForwardingPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     final rev = await super.writeRecord(
       key,
       value,
-      ifRev: ifRev,
+      ifMatch: ifMatch,
       ifAbsent: ifAbsent,
     );
     final hook = inGap;
@@ -1914,8 +1914,8 @@ final class _SlowPartStore extends ForwardingPartStore {
   }
 
   @override
-  Future<void> deleteRecord(String key, {String? ifRev}) async {
-    await super.deleteRecord(key, ifRev: ifRev);
+  Future<void> deleteRecord(String key, {String? ifMatch}) async {
+    await super.deleteRecord(key, ifMatch: ifMatch);
     final hook = inGap;
     if (hook != null) {
       inGap = null;

@@ -10,6 +10,7 @@ import 'package:cellar/backend.dart' hide FileSystemBackend;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
+import '../../harness/handle_path.dart';
 import '../../harness/test_encryption.dart';
 import '../../harness/file_of.dart';
 import '../../harness/volatile_file_system.dart';
@@ -17,13 +18,16 @@ import '../../harness/volatile_file_system.dart';
 Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
 
 /// Every form of handle of [key] on [backend], by a name for the failure.
-Future<Map<String, MaterializedFile>> _handles(
+Future<Map<String, MaterializedObject>> _handles(
   FileSystemBackend backend,
   String key,
 ) async => {
-  'shared': await backend.materialize(key),
-  'a private copy': await backend.materialize(key, privateCopy: true),
-  'of a stream': await backend.materializeStream(
+  'shared': await backend.capabilities.materializer!.materialize(key),
+  'a private copy': await backend.capabilities.materializer!.materialize(
+    key,
+    privateCopy: true,
+  ),
+  'of a stream': await backend.capabilities.materializer!.materializeStream(
     Stream.value(_bytes('streamed')),
     key: key,
   ),
@@ -60,8 +64,12 @@ void registerFileSystemMaterializeNameTests() {
       addTearDown(backend.dispose);
       await backend.write('A.txt', _bytes('upper'));
       await backend.write('a.txt', _bytes('lower'));
-      final upper = await backend.materialize('A.txt');
-      final lower = await backend.materialize('a.txt');
+      final upper = await backend.capabilities.materializer!.materialize(
+        'A.txt',
+      );
+      final lower = await backend.capabilities.materializer!.materialize(
+        'a.txt',
+      );
       expect(upper.path, endsWith('/A.txt'));
       expect(lower.path, endsWith('/a.txt'));
       expect(await disk.readFile(upper.path), _bytes('upper'));
@@ -102,9 +110,9 @@ void registerFileSystemMaterializeNameTests() {
       for (final key in [long, whole]) {
         await backend.write(key, _bytes('x'));
       }
-      final piece = await backend.materialize(long);
+      final piece = await backend.capabilities.materializer!.materialize(long);
       expect(piece.path.split('/').last, startsWith('!-'));
-      final named = await backend.materialize(whole);
+      final named = await backend.capabilities.materializer!.materialize(whole);
       expect(named.path.split('/').last, whole);
       await piece.dispose();
       await named.dispose();
@@ -120,7 +128,10 @@ void registerFileSystemMaterializeNameTests() {
       await layer.write('a/IMG_1.JPG', _bytes('x'));
       for (final privateCopy in [false, true]) {
         final handle = fileOf(
-          await layer.materialize('a/IMG_1.JPG', privateCopy: privateCopy),
+          await layer.capabilities.materializer!.materialize(
+            'a/IMG_1.JPG',
+            privateCopy: privateCopy,
+          ),
         );
         expect(handle.path, startsWith('/plain/'));
         expect(handle.path, endsWith('/IMG_1.JPG'));

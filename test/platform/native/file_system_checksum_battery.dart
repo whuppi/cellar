@@ -403,7 +403,7 @@ void registerFileSystemChecksumTests() {
           facts!.modified.add(const Duration(seconds: 5)),
         );
         await expectLater(
-          on.verify('k'),
+          on.capabilities.verifier!.verify('k'),
           throwsA(isA<CorruptedObjectError>()),
           reason:
               'verify reports the rewritten body as corrupted, not noChecksum',
@@ -441,7 +441,10 @@ void registerFileSystemChecksumTests() {
           isTrue,
           reason: '$key holds "${String.fromCharCodes(read)}"',
         );
-        expect(await fresh.verify(key), isIn(VerifyOutcome.values));
+        expect(
+          await fresh.capabilities.verifier!.verify(key),
+          isIn(VerifyOutcome.values),
+        );
       }
 
       test('a first write killed at any mutation', () {
@@ -467,7 +470,7 @@ void registerFileSystemChecksumTests() {
         return forEveryKillPoint(
           checksum: true,
           arrange: (b) => b.write('a', oldBody),
-          act: (b) => b.move('a', 'b'),
+          act: (b) => b.capabilities.mover!.move('a', 'b'),
           check: (fresh, at) async {
             await expectIntact(fresh, 'a', allowed: [oldBody]);
             await expectIntact(fresh, 'b', allowed: [oldBody]);
@@ -519,7 +522,10 @@ void registerFileSystemChecksumTests() {
         rewrites++;
         await backend.write('k', Uint8List(40 + rewrites));
       };
-      expect(await backend.verify('k'), VerifyOutcome.verified);
+      expect(
+        await backend.capabilities.verifier!.verify('k'),
+        VerifyOutcome.verified,
+      );
       expect(rewrites, 4);
     });
 

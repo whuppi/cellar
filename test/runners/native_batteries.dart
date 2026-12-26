@@ -181,6 +181,11 @@ void registerNativeBatteries() {
     },
   );
   runCapabilityLaw(
+    'PartStoreBackend over a store that checks no conditions',
+    () => partStoreBackend(conditions: false),
+    offers: {'mover', 'storedBytes', 'verifier', 'clearer'},
+  );
+  runCapabilityLaw(
     'EncryptedBackend over InMemory',
     () => encryptedOver(InMemoryBackend()),
     offers: {'mover', 'storedBytes', 'conditions', 'encryption', 'ageStamps'},
