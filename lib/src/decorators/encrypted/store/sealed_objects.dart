@@ -169,7 +169,7 @@ final class SealedObjects {
     known,
     (info) => _withSeal(key, info, (seal) async {
       final out = BytesBuilder(copy: false);
-      await seal.openWhole(_inner.readStream(key)).forEach(out.add);
+      await seal.openWhole(_bodyOf(key, seal)).forEach(out.add);
       return out.takeBytes();
     }),
   );
@@ -184,7 +184,7 @@ final class SealedObjects {
       final record = info;
       final seal = await _openFor(key, record);
       try {
-        await for (final chunk in seal.openWhole(_inner.readStream(key))) {
+        await for (final chunk in seal.openWhole(_bodyOf(key, seal))) {
           released = true;
           yield chunk;
         }
@@ -203,6 +203,18 @@ final class SealedObjects {
       }
     }
   }
+
+  /// The stored body of the object at [key], which [seal] opens. A body of one
+  /// chunk is one read, since the first plaintext waits for all of it either
+  /// way, and a store answers one read sooner than a stream. The read asks for
+  /// one byte more than the record tells, so a longer body is refused as the
+  /// stream of it is, and a much longer one is never held.
+  Stream<List<int>> _bodyOf(String key, OpenSeal seal) =>
+      seal.frame.chunkCount > 1
+      ? _inner.readStream(key)
+      : Stream.fromFuture(
+          _inner.readRange(key, start: 0, length: seal.frame.storedLength + 1),
+        );
 
   /// The plaintext of the object at [key] from [start], at most [length] bytes.
   Future<Uint8List> readRange(
