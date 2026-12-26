@@ -1533,6 +1533,9 @@ class VolatileFileSystem implements FileSystemOs {
     readPaths.add(path);
     _alive();
     _readable(path);
+    final run = hook;
+    hook = null;
+    if (run != null) await run();
     final node = _lookup(path);
     if (node is! _Inode) throw _missing(path);
     final data = node.visible;
