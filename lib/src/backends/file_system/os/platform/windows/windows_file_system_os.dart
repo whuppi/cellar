@@ -306,6 +306,10 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
             ),
           );
 
+  @override
+  Stream<String> linksUnder(String path) =>
+      super.linksUnder(listingPath(path)).map((link) => listedForm(link, path));
+
   /// The name a delete renames [filePath] to before it removes it: in the same
   /// folder, the tombstone marker and a random stamp, so no clock can repeat a
   /// name. The file's own name is left out, so a long name still fits.

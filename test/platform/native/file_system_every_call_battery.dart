@@ -172,6 +172,12 @@ final class _RefusingDisk extends VolatileFileSystem {
   }
 
   @override
+  Stream<String> linksUnder(String path) async* {
+    _call('linksUnder $path');
+    yield* super.linksUnder(path);
+  }
+
+  @override
   Future<void> writeFile(String path, Uint8List bytes) async {
     _call('writeFile $path');
     return super.writeFile(path, bytes);

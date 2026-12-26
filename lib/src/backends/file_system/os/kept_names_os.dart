@@ -575,6 +575,10 @@ final class KeptNamesOs implements FileSystemOs {
       ? _inner.listFolder(path, recursive: recursive)
       : _listKept(path, recursive: recursive);
 
+  /// Asked of a volume's folder, whose names are never kept ones.
+  @override
+  Stream<String> linksUnder(String path) => _inner.linksUnder(path);
+
   Stream<FolderEntry> _listKept(String path, {required bool recursive}) async* {
     for (final entry in await _list(path, recursive: recursive)) {
       yield entry;

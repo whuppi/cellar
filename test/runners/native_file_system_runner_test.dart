@@ -103,6 +103,7 @@ import '../platform/native/file_system_version_battery.dart';
 import '../platform/native/file_system_volume_bulk_battery.dart';
 import '../platform/native/file_system_volume_concurrency_battery.dart';
 import '../platform/native/file_system_volume_crash_battery.dart';
+import '../platform/native/file_system_volume_links_battery.dart';
 import '../platform/native/file_system_volume_marker_battery.dart';
 import '../platform/native/file_system_volume_names_battery.dart';
 import '../platform/native/file_system_volumes_battery.dart';
@@ -274,6 +275,7 @@ void main() {
   registerFileSystemVolumeBulkTests();
   registerFileSystemVolumeConcurrencyTests();
   registerFileSystemVolumeCrashTests();
+  registerFileSystemVolumeLinksTests();
   registerFileSystemVolumeMarkerTests();
   registerFileSystemOwnFoldersTests();
   registerFileSystemUndecodableNamesTests();

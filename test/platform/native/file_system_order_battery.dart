@@ -398,7 +398,7 @@ final List<_TwoDeviceAct> _twoDeviceActs = [
   (
     name: 'a volume moved to another device',
     moved: 1,
-    states: const {Durability.relaxed: 132, Durability.strict: 141},
+    states: const {Durability.relaxed: 134, Durability.strict: 144},
     relevant: (folder) =>
         RegExp(r'/\.cellar/(volumes|staging|trash)').hasMatch(folder),
     arrange: (disk, level) async {

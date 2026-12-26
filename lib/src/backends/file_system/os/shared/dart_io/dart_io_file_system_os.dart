@@ -276,6 +276,22 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   }
 
   @override
+  Stream<String> linksUnder(String path) async* {
+    try {
+      final entities = Directory(path)
+          .list(recursive: true, followLinks: false);
+      await for (final entity in entities) {
+        if (entity is Link) yield entity.path;
+      }
+    } on FileSystemException catch (error, stack) {
+      final failed = folderOfListingError(error.path ?? path);
+      if (!await isGoneNow(this, failed)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+    }
+  }
+
+  @override
   Future<void> deleteFolder(String path, {required bool recursive}) async {
     await Directory(path).delete(recursive: recursive);
   }
