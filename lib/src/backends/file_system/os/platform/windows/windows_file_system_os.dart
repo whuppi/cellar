@@ -33,7 +33,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
-    show baseForm;
+    show baseForm, parentOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/retry_while_shared.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_calls.dart';
@@ -299,8 +299,45 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
       _isThere(() => super.fileExists(path));
 
   @override
-  Future<bool> folderExists(String path) =>
-      _isThere(() => super.folderExists(path));
+  Future<bool> folderExists(String path) async {
+    try {
+      return await _isThere(() => super.folderExists(path));
+    } on FileSystemException catch (error, stack) {
+      if (error.osError?.errorCode == windowsAccessDenied &&
+          await _isDeletePending(path)) {
+        return false;
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// Whether [path] is deleted and only keeps its name until the last handle of
+  /// another program is closed. Win32 answers access denied for it, as for a
+  /// path this process may not use; the status of an NT open tells the two apart
+  /// (`STATUS_DELETE_PENDING`).
+  Future<bool> _isDeletePending(String path) async {
+    try {
+      await _calls.readBytes(path, length: 0);
+      return false;
+    } on FileSystemException catch (error) {
+      return error.osError?.errorCode == windowsDeletePending;
+    }
+  }
+
+  /// A folder on the way that is marked for deletion is waited for: until it is
+  /// gone, no folder can be made in it or in its place.
+  @override
+  Future<List<String>> createFolder(String path) => retryWhilePending(
+    () => super.createFolder(path),
+    code: windowsAccessDenied,
+    isPending: () async {
+      for (var level = path; ; level = parentOf(level)) {
+        if (await _isDeletePending(level)) return true;
+        if (!level.contains('/') || level == parentOf(level)) return false;
+      }
+    },
+    wait: refusalWait,
+  );
 
   /// Windows names a folder whose listing failed with a `\*` at its end: the
   /// folder itself is what the question of "gone" is asked of.

@@ -70,7 +70,53 @@ Hold holdSharingNothing(String path) => _holdWithShare(path, _shareNothing);
 Hold holdWithoutDelete(String path) =>
     _holdWithShare(path, win32ShareRead | win32ShareWrite);
 
-Hold _holdWithShare(String path, int share) {
+/// Opens the folder at [path] with every kind of sharing and holds it, as a
+/// listing or a virus scanner does. Throws a [StateError] when Windows refuses
+/// the hold.
+Hold holdFolder(String path) =>
+    _holdWithShare(path, win32ShareAll, attributes: _backupSemantics);
+
+/// `FILE_FLAG_BACKUP_SEMANTICS` (`winbase.h`): "You must set this flag to obtain
+/// a handle to a directory".
+const int _backupSemantics = 0x02000000;
+
+/// `DELETE` (`winnt.h`), the right to delete the file of a handle.
+const int _deleteAccess = 0x00010000;
+
+/// `FileDispositionInfo` of `FILE_INFO_BY_HANDLE_CLASS` (`minwinbase.h`).
+const int _fileDispositionInfo = 4;
+
+/// Marks the folder at [path] for deletion the classic way, without POSIX
+/// semantics: its name stays until every handle is closed.
+void markFolderForDeletion(String path) {
+  final own = _holdWithShare(
+    path,
+    win32ShareAll,
+    access: _deleteAccess,
+    attributes: _backupSemantics,
+  );
+  final setInformation = DynamicLibrary.open('kernel32.dll')
+      .lookupFunction<
+        Int32 Function(IntPtr, Int32, Pointer<Uint8>, Uint32),
+        int Function(int, int, Pointer<Uint8>, int)
+      >('SetFileInformationByHandle');
+  final marked = calloc<Uint8>()..value = 1;
+  try {
+    if (setInformation(own._handle!, _fileDispositionInfo, marked, 1) == 0) {
+      throw StateError('Windows refused to mark $path for deletion');
+    }
+  } finally {
+    calloc.free(marked);
+    own.release();
+  }
+}
+
+Hold _holdWithShare(
+  String path,
+  int share, {
+  int access = win32GenericRead,
+  int attributes = win32AttributeNormal,
+}) {
   final createFile = DynamicLibrary.open('kernel32.dll')
       .lookupFunction<
         _CreateFileNative,
@@ -80,11 +126,11 @@ Hold _holdWithShare(String path, int share) {
   try {
     final handle = createFile(
       name,
-      win32GenericRead,
+      access,
       share,
       nullptr,
       win32OpenExisting,
-      win32AttributeNormal,
+      attributes,
       0,
     );
     if (handle == win32InvalidHandle) {

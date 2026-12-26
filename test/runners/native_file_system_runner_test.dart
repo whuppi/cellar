@@ -130,6 +130,7 @@ import '../platform/native/record_of_body_battery.dart';
 import '../platform/native/soak_oracle_battery.dart';
 import '../platform/native/volatile_file_system_battery.dart';
 import '../platform/native/win32_ffi/win32_structs_battery.dart';
+import '../platform/native/windows_pending_folder_battery.dart';
 import '../platform/native/windows_refusals_battery.dart';
 import '../platform/native/windows_api_path_battery.dart';
 import '../platform/native/windows_names_battery.dart';
@@ -205,6 +206,7 @@ void main() {
   registerFileSystemOrderTests();
   registerFileSystemOsTests();
   registerWin32StructTests();
+  registerWindowsPendingFolderTests();
   registerWindowsRefusalTests();
   registerFileSystemOtherWritersTests();
   registerFileSystemPartialStateTests();

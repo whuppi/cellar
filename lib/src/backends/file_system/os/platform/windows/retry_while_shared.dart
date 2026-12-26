@@ -36,3 +36,40 @@ Future<T> retryWhileShared<T>(
     pause = pause * 2 > longest ? longest : pause * 2;
   }
 }
+
+/// Runs [make], which puts a name into a folder, and runs it again while it
+/// fails with [code] and [isPending] answers that a folder on the way is marked
+/// for deletion: Windows keeps such a name, and refuses every use of it, until
+/// the last handle of another program is closed. The pauses are those of
+/// [retryWhileShared]; after [wait] the last refusal is rethrown.
+///
+/// With no folder pending the refusal is a real one. It is believed at the
+/// second time in a row, since the folder can have gone between the refusal and
+/// the question.
+Future<T> retryWhilePending<T>(
+  Future<T> Function() make, {
+  required int code,
+  required Future<bool> Function() isPending,
+  Duration wait = const Duration(seconds: 1),
+}) async {
+  const longest = Duration(milliseconds: 20);
+  final started = systemClock.monotonic();
+  var pause = const Duration(milliseconds: 1);
+  var wasReal = false;
+  while (true) {
+    try {
+      return await make();
+    } on FileSystemException catch (error, stack) {
+      if (error.osError?.errorCode != code ||
+          systemClock.monotonic() - started >= wait) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      final isReal = !await isPending();
+      if (isReal && wasReal) Error.throwWithStackTrace(error, stack);
+      wasReal = isReal;
+      if (isReal) continue;
+    }
+    await Future<void>.delayed(pause);
+    pause = pause * 2 > longest ? longest : pause * 2;
+  }
+}
