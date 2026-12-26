@@ -254,6 +254,9 @@ final class EncryptedReads {
     required int length,
   }) async {
     checkNotDisposed();
+    // Chunks are found from [start], so one below 0 would name bytes that no
+    // chunk holds.
+    RangeError.checkNotNegative(start, 'start');
     await _opening.ready(key);
     if (isStateKey(key)) {
       return _inner.readRange(key, start: start, length: length);

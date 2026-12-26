@@ -343,13 +343,15 @@ final class StorageScope {
     return _forCallerStream(_backend.readStream(backendKey(key)), const {});
   }
 
-  /// Read [length] bytes starting at [start] from the scoped key.
+  /// Read [length] bytes starting at [start] from the scoped key. Throws a
+  /// [RangeError] for a [start] below 0.
   Future<Uint8List> readRange(
     String key, {
     required int start,
     required int length,
   }) {
     validateKey(key);
+    RangeError.checkNotNegative(start, 'start');
     return _forCaller(
       () => _backend.readRange(backendKey(key), start: start, length: length),
     );

@@ -885,6 +885,24 @@ void runSealedLayerBattery(
       }
     });
 
+    test('a range that starts below 0 is refused, whatever the object '
+        'is', () async {
+      await plantOld('old', _bytes(300));
+      final box = layer(
+        EncryptionMode.onRequest,
+        encryptorFormat: _encryptorFormat,
+      );
+      await box.write('sealed', _bytes(300), const WriteOptions(encrypt: true));
+      await box.write('plain', _bytes(300));
+      for (final key in ['old', 'sealed', 'plain', 'none']) {
+        await expectLater(
+          box.readRange(key, start: -5, length: 10),
+          throwsRangeError,
+          reason: key,
+        );
+      }
+    });
+
     test('a shared handle: a locked key lets no caller join', () async {
       if (store.capabilities.materializer == null) {
         markTestSkipped('the store hands out no handle');

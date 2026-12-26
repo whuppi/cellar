@@ -96,6 +96,13 @@ void runScopeBattery() {
         expect(out, [5, 6, 7]);
       });
 
+      test('readRange refuses a start below 0', () async {
+        await expectLater(
+          Future.sync(() => scope.readRange('data', start: -1, length: 4)),
+          throwsRangeError,
+        );
+      });
+
       test('readRange returns the requested slice', () async {
         await scope.write(
           'data',
