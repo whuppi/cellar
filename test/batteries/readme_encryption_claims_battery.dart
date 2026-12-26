@@ -234,7 +234,7 @@ void runReadmeEncryptionClaimsBattery(
       final ids = <String, String>{};
       for (var i = 0; i < 5; i++) {
         await before.write('p/$i', _bytes(i * 3000), metadata: {'n': '$i'});
-        ids['p/$i'] = (await before.head('p/$i'))!.seal!.sealId;
+        ids['p/$i'] = (await before.head('p/$i'))!.seal!.id;
       }
       await before.dispose();
 
@@ -267,14 +267,10 @@ void runReadmeEncryptionClaimsBattery(
         expect(await after.read('p/$i'), _bytes(i * 3000));
         final info = (await after.head('p/$i'))!;
         expect(info.metadata, {'n': '$i'});
-        expect(
-          info.seal!.sealId,
-          ids['p/$i'],
-          reason: 'the content is the same',
-        );
+        expect(info.seal!.id, ids['p/$i'], reason: 'the content is the same');
       }
       await after.write('p/1', _bytes(3000));
-      expect((await after.head('p/1'))!.seal!.sealId, isNot(ids['p/1']));
+      expect((await after.head('p/1'))!.seal!.id, isNot(ids['p/1']));
     });
 
     test('a copy onto its own key changes the record alone, and never puts an '
@@ -334,7 +330,10 @@ void runReadmeEncryptionClaimsBattery(
 
         final strict = await as(EncryptionMode.required);
         addTearDown(strict.dispose);
-        await expectLater(strict.read('a'), throwsA(isA<PlainObjectError>()));
+        await expectLater(
+          strict.read('a'),
+          throwsA(isA<UnencryptedObjectError>()),
+        );
       },
     );
   });
@@ -449,8 +448,8 @@ void runReadmeEncryptionLayerClaims() {
       'write of another instance', () async {
     for (final old in [false, true]) {
       final store = InMemoryBackend();
-      if (old) await plantLegacy(store, 'a', _bytes(300));
-      final encryption = testEncryption(legacy: testLegacy());
+      if (old) await plantEncryptorFormat(store, 'a', _bytes(300));
+      final encryption = testEncryption(encryptorFormat: testEncryptorFormat());
       final late = _LateWriter(store);
       final one = encryptedOver(late, encryption: encryption);
       final other = encryptedOver(store, encryption: encryption);
@@ -465,7 +464,7 @@ void runReadmeEncryptionLayerClaims() {
   test('the guide seals what 1.0.0 and a plain time left, and then finds '
       'nothing that needs the old reader', () async {
     final store = InMemoryBackend();
-    await plantLegacy(store, 'old', _bytes(300));
+    await plantEncryptorFormat(store, 'old', _bytes(300));
     await store.write(
       'plain',
       _bytes(300),
@@ -474,7 +473,7 @@ void runReadmeEncryptionLayerClaims() {
     final cellar = Cellar.withBackends(
       {'main': store},
       defaultBucket: 'main',
-      encryption: testEncryption(legacy: testLegacy()),
+      encryption: testEncryption(encryptorFormat: testEncryptorFormat()),
       encryptionModes: const {'main': EncryptionMode.byDefault},
     );
     await cellar.open();
@@ -514,10 +513,13 @@ void runReadmeEncryptionLayerClaims() {
 
   test('the guide names the keys that a chunked store of 1.0.0 cannot convert, '
       'and converts them when one of the two has moved', () async {
-    final legacy = testLegacy();
+    final encryptorFormat = testEncryptorFormat();
     final old = InMemoryBackend();
     for (final key in ['a', 'a/c', 'b']) {
-      final body = await legacy.encryptor.encryptBytes(_bytes(300), 'legacy');
+      final body = await encryptorFormat.encryptor.encryptBytes(
+        _bytes(300),
+        'encryptorFormat',
+      );
       await old.write('${key}__g0__c0', body);
       await old.write(
         '${key}__manifest',
@@ -536,7 +538,7 @@ void runReadmeEncryptionLayerClaims() {
     final cellar = Cellar.withBackends(
       {'main': ChunkedBackendUpgrade(oldStore: old, current: old)},
       defaultBucket: 'main',
-      encryption: testEncryption(legacy: legacy),
+      encryption: testEncryption(encryptorFormat: encryptorFormat),
     );
     addTearDown(cellar.dispose);
     await cellar.open();
@@ -564,7 +566,7 @@ void runReadmeEncryptionLayerClaims() {
     expect(await encryptedOver(store).read('a'), body);
     await expectLater(
       encryptedOver(store, mode: EncryptionMode.required).read('a'),
-      throwsA(isA<PlainObjectError>()),
+      throwsA(isA<UnencryptedObjectError>()),
     );
   });
 }

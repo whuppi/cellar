@@ -31,8 +31,8 @@ final class WrappingKey {
     _check();
   }
 
-  /// The id stored in clear in every grant this key seals. It is untrusted
-  /// text when it is read back: never use it as a path.
+  /// The id stored in clear beside every data key this key wraps. It is
+  /// untrusted text when it is read back: never use it as a path.
   final String id;
 
   /// A copy of the 32 bytes of the key.
@@ -65,7 +65,7 @@ final class WrappingKey {
 
 /// The application's wrapping keys, asked at every sealed write and read.
 ///
-/// Answer null when a place has no key now: a locked profile, a signed-out
+/// Answer null when a place has no wrapping key now: a locked profile, a signed-out
 /// user. The call then throws `EncryptionKeyMissingError` and leaves the store
 /// as it was.
 ///
@@ -78,8 +78,9 @@ abstract interface class WrappingKeys {
   /// write objects at every place.
   factory WrappingKeys.single(WrappingKey wrappingKey) = _SingleWrappingKey;
 
-  /// [current] for writes, and [retired] keys that still open what they
-  /// sealed.
+  /// [current] for writes, and [retired] keys for reads alone.
+  ///
+  /// A retired key still opens the data keys it wrapped, and wraps no new one.
   ///
   /// Every place is served by these keys, so whoever holds one of them can
   /// write objects at every place.
@@ -96,8 +97,8 @@ abstract interface class WrappingKeys {
   /// The wrapping key with [id] for the object at [place], or null.
   ///
   /// This answer is a security decision. The id comes from the object's
-  /// record, which anyone who can write the store can write. Answer a key
-  /// only if that key is allowed to seal objects at [place]; a source that
+  /// record, which anyone who can write the store can write. Answer a
+  /// wrapping key only if it is allowed to seal objects at [place]; a source that
   /// answers by id alone lets every holder of one of its keys write objects
   /// that read as valid at every place it serves.
   FutureOr<WrappingKey?> withId(String id, ObjectPlace place);

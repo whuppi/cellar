@@ -73,7 +73,7 @@ export 'src/cellar/cellar.dart' show Cellar;
 export 'src/cellar/cellar_change.dart'
     show CellarChange, KeyChanged, PrefixChanged;
 export 'src/decorators/encrypted/cellar_encryption.dart'
-    show CellarEncryption, LegacyEncryption;
+    show CellarEncryption, EncryptorFormat;
 export 'src/cellar/lifecycle/lifecycle.dart'
     show EvictionOrder, EvictionReason, Lifecycle;
 export 'src/cellar/lifecycle/eviction_callback.dart' show EvictionErrorCallback;

@@ -146,7 +146,7 @@ void registerFileSystemVersionTests() {
     test('law 9: a sidecar with no stamp parses and its object has the time '
         'form of the etag, with the size', () async {
       await disk.createFolder('/s');
-      await disk.writeFile('/s/k', _text('legacy-body'));
+      await disk.writeFile('/s/k', _text('stored-body'));
       await disk.setModified('/s/k', fixed);
       await disk.writeFile(
         '/s/k.meta.json',

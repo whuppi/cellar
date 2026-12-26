@@ -632,7 +632,7 @@ Future<void> _bornShape({
       FileSystemBackend(storeDir.path),
       bucket: 'default',
       encryption: testEncryption(
-        legacy: testLegacy(
+        encryptorFormat: testEncryptorFormat(
           encryptor: const TestObjectEncryptorV2(),
           key: testEncryptionKey,
         ),

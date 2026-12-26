@@ -59,16 +59,16 @@ final class SeenInfo {
   SeenInfo({
     required this._inner,
     required this._sealed,
-    required this._oldReader,
+    required this._encryptorFormat,
     required this._mode,
     required this._storeBorn,
   });
   final StorageBackend _inner;
   final SealedObjects _sealed;
-  final LegacyEncryption? _oldReader;
+  final EncryptorFormat? _encryptorFormat;
   final EncryptionMode _mode;
 
-  ObjectEncryptor get _encryptor => _oldReader!.encryptor;
+  ObjectEncryptor get _encryptor => _encryptorFormat!.encryptor;
 
   /// The store's birth, read once the opening step has run.
   final int Function() _storeBorn;
@@ -94,7 +94,7 @@ final class SeenInfo {
       final info = await _inner.head(key);
       if (info == null) return null;
       final settled = judgedBySizes(info, ask: ask);
-      final asksBytes = proven && _oldReader != null;
+      final asksBytes = proven && _encryptorFormat != null;
       if (settled != null && !(asksBytes && claims(settled))) return settled;
       final seen = await judgedByHeader(info);
       if (seen != null) return seen;
@@ -121,20 +121,22 @@ final class SeenInfo {
   bool isSealed(ObjectInfo info) => _sealed.isSealed(info);
 
   /// Refuses a read of [info]'s object, which is not sealed, when nothing of it
-  /// may be handed out: an old encrypted object with no reader for it, and a
-  /// plain one in a bucket that holds encrypted ones only.
+  /// may be handed out: one of the encryptor format with no encryptor given, and
+  /// a plain one in a bucket that holds encrypted ones only.
   void refuseUnreadable(ObjectInfo info) {
     if (isOldEncrypted(info)) {
-      if (_oldReader != null) return;
+      if (_encryptorFormat != null) return;
       throw UnsupportedEncryptionError(
         info.key,
-        reason: UnsupportedEncryptionReason.legacyNotGiven,
+        reason: UnsupportedEncryptionReason.encryptorNotGiven,
       );
     }
-    if (_mode == EncryptionMode.required) throw PlainObjectError(info.key);
+    if (_mode == EncryptionMode.required) {
+      throw UnencryptedObjectError(info.key);
+    }
   }
 
-  /// [info], which is not sealed, judged with no reader of old objects, so by
+  /// [info], which is not sealed, judged with no encryptor given, so by
   /// its record and its size alone. A body exactly as long as the plaintext its
   /// bare names tell is plain; any other claim stands.
   ObjectInfo _judgedWithoutReader(ObjectInfo info) {
@@ -174,7 +176,7 @@ final class SeenInfo {
   /// same either way, and every call that hands out the bytes asks.
   ObjectInfo? judgedBySizes(ObjectInfo info, {bool ask = true}) {
     if (isSealed(info)) return info;
-    if (_oldReader == null) return _judgedWithoutReader(info);
+    if (_encryptorFormat == null) return _judgedWithoutReader(info);
     final described = info is! UnboundObjectInfo;
     if (!claims(info)) return described ? info : null;
     final named = _sizeNamed(info);
@@ -333,7 +335,8 @@ final class SeenInfo {
 
   /// The marker a plain object needs beside the caller's [metadata]: one whose
   /// caller says the bare `encrypted` gets the name that says it is not, so no
-  /// store reads it as an old encrypted object. None for a sealed [info].
+  /// store reads it as an object of the encryptor format. None for a sealed
+  /// [info].
   Map<String, String> plainMark(
     ObjectInfo? info,
     Map<String, String> metadata,
@@ -354,11 +357,11 @@ final class SeenInfo {
     ifMatch: _inner.capabilities.conditions ? info.etag : null,
   );
 
-  /// Whether [info] is encrypted in the older format, by its record.
+  /// Whether [info] is encrypted in the encryptor format, by its record.
   bool isOldEncrypted(ObjectInfo info) =>
       !isSealed(info) && isEncryptedRecord(info.metadata, _storeBorn());
 
-  /// The layer's names in a record of the older format for [info], which
+  /// The layer's names in a record of the encryptor format for [info], which
   /// [isOldEncrypted]. They are cellar's own names, whichever [info] has: the
   /// bare ones are the caller's to use, and one of the caller's in their place
   /// would make the ciphertext pass for plain content.
@@ -368,7 +371,7 @@ final class SeenInfo {
   /// Whether the plaintext size of [info] comes from a header read: an
   /// encrypted object whose metadata names no size.
   bool needsHeader(ObjectInfo info) =>
-      _oldReader != null &&
+      _encryptorFormat != null &&
       isOldEncrypted(info) &&
       _namedSize(info, strict: true) == null;
 
@@ -431,7 +434,7 @@ final class SeenInfo {
     }
     // The plaintext size follows from the encryptor's own sizes, so without a
     // reader the stored size is what there is to say.
-    if (_oldReader == null) return _asSeen(info, size: info.size);
+    if (_encryptorFormat == null) return _asSeen(info, size: info.size);
     final named = _namedSize(info, strict: true);
     if (named != null) {
       if (info.size < _shortest(named) && !namesEmpty(info)) {

@@ -14,7 +14,7 @@ ChunkVerificationError	final
 InvalidHeaderError	final
 EncryptionKeyRejectedError	final
 UnsupportedEncryptionError	final
-PlainObjectError	final
+UnencryptedObjectError	final
 InvalidKeyError	final
 KeyTooLongError	final
 KeyConflictError	final
@@ -38,7 +38,7 @@ WriteOptions	final
 BucketConfig	final
 Lifecycle	final
 CellarEncryption	final
-LegacyEncryption	final
+EncryptorFormat	final
 StorageRoots	final
 EncryptedBackend	final
 ObjectSeal	final

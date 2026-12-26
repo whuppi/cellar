@@ -114,7 +114,10 @@ void runEncryptionTypesBattery() {
         const EncryptionKeyRejectedError('a/b').toString(),
         'EncryptionKeyRejectedError(a/b)',
       );
-      expect(const PlainObjectError('a/b').toString(), 'PlainObjectError(a/b)');
+      expect(
+        const UnencryptedObjectError('a/b').toString(),
+        'UnencryptedObjectError(a/b)',
+      );
       expect(
         const UnsupportedEncryptionError(
           'a/b',
@@ -126,9 +129,9 @@ void runEncryptionTypesBattery() {
       expect(
         const UnsupportedEncryptionError(
           'a/b',
-          reason: UnsupportedEncryptionReason.legacyNotGiven,
+          reason: UnsupportedEncryptionReason.encryptorNotGiven,
         ).toString(),
-        'UnsupportedEncryptionError(a/b, legacyNotGiven)',
+        'UnsupportedEncryptionError(a/b, encryptorNotGiven)',
       );
     });
   });

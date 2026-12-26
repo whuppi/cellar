@@ -31,6 +31,7 @@ import '../batteries/chunk_unchecked_copy_battery.dart';
 import '../batteries/chunk_window_battery.dart';
 import '../batteries/compat_driver_battery.dart';
 import '../batteries/conditions_battery.dart';
+import '../batteries/conflicting_pair_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/damaged_record_battery.dart';
@@ -57,7 +58,6 @@ import '../batteries/key_hash_battery.dart';
 import '../batteries/key_length_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/key_queue_battery.dart';
-import '../batteries/legacy_pair_battery.dart';
 import '../batteries/lifecycle_battery.dart';
 import '../batteries/list_contract_battery.dart';
 import '../batteries/list_page_keys_battery.dart';
@@ -718,8 +718,8 @@ void runWebBatteries() {
       bucket: bucket,
     ),
   );
-  runLegacyPairBattery('IndexedDbBackend', () {
-    final name = 'cellar_legacy_${dbCounter++}';
+  runConflictingPairBattery('IndexedDbBackend', () {
+    final name = 'cellar_conflicting_pair_${dbCounter++}';
     final backend = IndexedDbBackend(databaseName: name);
     var schemaMade = false;
     return (

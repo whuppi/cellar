@@ -31,20 +31,20 @@ Map<String, String> _ownNamesOf(Map<String, String> metadata) => {
 };
 
 void registerEncryptedMetadataSpecTests() {
-  group('the encryption layer metadata and the clock file meet their specs', () {
-    test(
-      'the three names of a buffered and of a streamed encrypted object of an '
-      'older format pass the spec, a change of the metadata keeps them, a move '
-      'leaves none of them, '
-      'and the clock file passes its layout',
-      () async {
+  group(
+    'the encryption layer metadata and the clock file meet their specs',
+    () {
+      test('the three names of a buffered and of a streamed object of the '
+          'encryptor format pass the spec, a change of the metadata keeps them, a move '
+          'leaves none of them, '
+          'and the clock file passes its layout', () async {
         final temp = await makeTempDir('cellar_spec_meta_');
         addTearDown(() => temp.delete(recursive: true));
         final inner = native.FileSystemBackend(temp.path);
-        final legacy = testLegacy();
+        final encryptorFormat = testEncryptorFormat();
         final layer = encryptedOver(
           inner,
-          encryption: testEncryption(legacy: legacy),
+          encryption: testEncryption(encryptorFormat: encryptorFormat),
         );
         addTearDown(() async {
           await layer.dispose();
@@ -53,18 +53,21 @@ void registerEncryptedMetadataSpecTests() {
 
         // As the build before the seal format stored them: the size by name,
         // or the chunk size where a stream had no size to name.
-        final key = (await legacy.keyResolver.resolveKey('any'))!;
+        final key = (await encryptorFormat.keyResolver.resolveKey('any'))!;
         final small = Uint8List.fromList([1, 2, 3]);
         await inner.write(
           'buffered',
-          await legacy.encryptor.encryptBytes(small, key),
+          await encryptorFormat.encryptor.encryptBytes(small, key),
           const WriteOptions(
             metadata: {metaEncrypted: 'true', metaOriginalSize: '3'},
           ),
         );
         await inner.writeStream(
           'streamed',
-          legacy.encryptor.encryptStream(Stream.value(Uint8List(300)), key),
+          encryptorFormat.encryptor.encryptStream(
+            Stream.value(Uint8List(300)),
+            key,
+          ),
           const WriteOptions(
             metadata: {metaEncrypted: 'true', metaEncryptionChunkSize: '64'},
           ),
@@ -103,8 +106,7 @@ void registerEncryptedMetadataSpecTests() {
           decodeLayout(fileSystemClockLayout2_0, clock)['commits'],
           greaterThan(0),
         );
-      },
-      timeout: t(60),
-    );
-  });
+      }, timeout: t(60));
+    },
+  );
 }

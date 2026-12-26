@@ -531,7 +531,7 @@ void registerFileSystemMigrationsTests() {
       final layer = encryptedOver(
         inner,
         encryption: testEncryption(
-          legacy: testLegacy(encryptor: encryptor, key: 'k'),
+          encryptorFormat: testEncryptorFormat(encryptor: encryptor, key: 'k'),
         ),
       );
 

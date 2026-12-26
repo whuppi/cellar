@@ -36,7 +36,7 @@ CellarEncryption compatEncryptionV2() => CellarEncryption(
     WrappingKey('compat', Uint8List.fromList(List.filled(32, 7))),
   ),
   chunkSize: 4096,
-  legacy: LegacyEncryption(
+  encryptorFormat: EncryptorFormat(
     encryptor: const TestObjectEncryptorV2(),
     keyResolver: const _OneKeyV2(),
   ),

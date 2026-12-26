@@ -45,15 +45,15 @@ final class ObjectNotFoundError extends StorageError {
   String toString() => 'ObjectNotFoundError($key)';
 }
 
-/// The application gave no key for an object that must be encrypted or
-/// decrypted.
+/// The application gave no encryption key for an object that must be encrypted
+/// or decrypted.
 ///
 /// Thrown by a write that encrypts, by a read of an encrypted object, and by a
 /// copy or a move of one, when the application answers no wrapping key for a
 /// place. A cellar with no encryption throws it for a read, a copy
 /// or a move of an object that a cellar with encryption stored encrypted.
 final class EncryptionKeyMissingError extends StorageError {
-  /// [key] is the object that has no key now.
+  /// [key] is the storage key of the object, never an encryption key.
   const EncryptionKeyMissingError(String key)
     : super('Encryption requested but no key available', key: key);
 
@@ -99,7 +99,7 @@ final class CorruptedMetadataError extends StorageError {
 }
 
 /// A chunk of an encrypted object does not open: it was changed, moved or
-/// damaged. For an object that the application's old encryptor reads, it can also
+/// damaged. For an object that the application's own encryptor wrote, it can also
 /// mean another encryption key.
 final class ChunkVerificationError extends StorageError {
   /// [key] is the object; [chunkIndex] the chunk that failed its MAC.
@@ -129,12 +129,12 @@ final class InvalidHeaderError extends StorageError {
 }
 
 /// The wrapping key the application answered does not open this object's
-/// grant.
+/// wrapped data key.
 ///
-/// The key is another one, the object's record was changed, or the object was
-/// put at this place from another one. Unlocking does not help.
+/// It is another wrapping key, the object's record was changed, or the object
+/// was put at this place from another one. Unlocking does not help.
 final class EncryptionKeyRejectedError extends StorageError {
-  /// [key] is the object whose grant did not open.
+  /// [key] is the storage key of the object whose wrapped data key did not open.
   const EncryptionKeyRejectedError(String key)
     : super('The wrapping key does not open this object', key: key);
 
@@ -142,7 +142,7 @@ final class EncryptionKeyRejectedError extends StorageError {
   String toString() => 'EncryptionKeyRejectedError($key)';
 }
 
-/// The object is encrypted in a form this cellar was not set up to open.
+/// The object is encrypted in a form this cellar was not set up to decrypt.
 final class UnsupportedEncryptionError extends StorageError {
   /// [key] is the object; [reason] says what is missing; [found] is the suite
   /// or version number met, when there is one.
@@ -167,7 +167,7 @@ final class UnsupportedEncryptionError extends StorageError {
       '${found != null ? ', found: $found' : ''})';
 }
 
-/// Why an encrypted object cannot be opened by this cellar. A minor version
+/// Why this cellar cannot decrypt an encrypted object. A minor version
 /// may add a value; switch with a default.
 enum UnsupportedEncryptionReason {
   /// The object's suite is not one the cellar was given.
@@ -177,25 +177,25 @@ enum UnsupportedEncryptionReason {
   /// read.
   laterFormat,
 
-  /// cellar 1.0.0 encrypted the object and the cellar was given no reader for
-  /// it.
-  legacyNotGiven,
+  /// The application's own encryptor wrote the object, and the cellar was given
+  /// no `EncryptorFormat` to read it with.
+  encryptorNotGiven,
 }
 
 /// A plain object stands where the bucket holds only encrypted ones.
 ///
 /// The object was put there from outside cellar, or was written before the
 /// bucket required encryption. Nothing of it is handed out.
-final class PlainObjectError extends StorageError {
+final class UnencryptedObjectError extends StorageError {
   /// [key] is the plain object.
-  const PlainObjectError(String key)
+  const UnencryptedObjectError(String key)
     : super(
         'A plain object in a bucket that holds only encrypted ones',
         key: key,
       );
 
   @override
-  String toString() => 'PlainObjectError($key)';
+  String toString() => 'UnencryptedObjectError($key)';
 }
 
 /// The storage key contains invalid characters or structure.

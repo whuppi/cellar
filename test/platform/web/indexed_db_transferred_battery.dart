@@ -73,7 +73,7 @@ void registerIndexedDbTransferredTests() {
     EncryptedBackend over(IndexedDbBackend backend) => encryptedOver(
       backend,
       encryption: testEncryption(
-        legacy: LegacyEncryption(
+        encryptorFormat: EncryptorFormat(
           encryptor: const TestObjectEncryptorV2(),
           keyResolver: const FixedKeyResolver('key'),
         ),

@@ -56,7 +56,7 @@ EncryptedBackend _over(
   encryption: testEncryption(
     chunkSize: chunkSize,
     wrappingKeys: wrappingKeys,
-    legacy: testLegacy(key: 'one-commit'),
+    encryptorFormat: testEncryptorFormat(key: 'one-commit'),
   ),
 );
 

@@ -30,8 +30,8 @@ final Uint8List _secret = Uint8List.fromList(
   'the plaintext of an encrypted object'.codeUnits,
 );
 
-CellarEncryption _encryption({LegacyEncryption? legacy}) =>
-    testEncryption(legacy: legacy);
+CellarEncryption _encryption({EncryptorFormat? encryptorFormat}) =>
+    testEncryption(encryptorFormat: encryptorFormat);
 
 /// A file-system backend whose deletes wait on [stuck], which the test never
 /// completes: the first delete a pass makes is the one that never returns.
@@ -423,7 +423,7 @@ void registerCellarAtPathTests() {
         // (so no sweep has completed in it), with a decrypted temp beside it.
         final bucketDir = '${tempDir.path}/default';
         final bucket = FileSystemBackend(bucketDir);
-        await plantLegacy(bucket, 'k', _secret);
+        await plantEncryptorFormat(bucket, 'k', _secret);
         await bucket.write(
           'k.__decrypted.1700000000000000-0',
           Uint8List.fromList(_secret),
@@ -438,7 +438,7 @@ void registerCellarAtPathTests() {
         final cellar = cellarAtPath(
           tempDir.path,
           name: 'exports',
-          encryption: _encryption(legacy: testLegacy()),
+          encryption: _encryption(encryptorFormat: testEncryptorFormat()),
         );
         await cellar.open();
         expect((await cellar.list('')).map((o) => o.key), ['k']);

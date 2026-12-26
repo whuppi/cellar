@@ -511,7 +511,7 @@ final outcome = await cellar.verify('docs/a.pdf');
 
 ### Encrypt
 
-cellar encrypts every object with a cipher and a key that your app gives it. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the cipher, AES-256-GCM. It needs Dart 3.13.3 or newer (Flutter 3.47.3). On the web the browser does the work, on a page from `https` or `localhost`. Everywhere else a native library does it.
+cellar encrypts every object with a cipher and a wrapping key that your app gives it. The package [`cellar_ciphers`](https://pub.dev/packages/cellar_ciphers) has the cipher, AES-256-GCM. It needs Dart 3.13.3 or newer (Flutter 3.47.3). On the web the browser does the work, on a page from `https` or `localhost`. Everywhere else a native library does it.
 
 ```dart
 import 'package:cellar/cellar.dart';
@@ -528,9 +528,9 @@ await cellar.write('diary/today', entryBytes);   // stored encrypted
 final entry = await cellar.read('diary/today');  // the plain bytes
 ```
 
-`wrappingKeyBytes` is 32 random bytes. Make them one time with `Random.secure()`, and keep them where the system keeps secrets, such as the Keychain or the Android Keystore. A password is not a key, and a hash of a password is not one either. If you lose the key, nobody can read the objects.
+`wrappingKeyBytes` is 32 random bytes. Make them one time with `Random.secure()`, and keep them where the system keeps secrets, such as the Keychain or the Android Keystore. A password is not a wrapping key, and a hash of a password is not one either. If you lose the wrapping key, nobody can read the objects.
 
-It is called a wrapping key because it does not encrypt your bytes itself. For every write, cellar makes a new random key and encrypts the object with it. Then it stores that key beside the object, encrypted ("wrapped") under yours.
+It is called a wrapping key because it does not encrypt your bytes itself. For every write, cellar makes a new random key, the data key, and encrypts the object with it. Then it stores the data key beside the object, encrypted ("wrapped") under your wrapping key.
 
 cellar owns the format of an encrypted object, and [the seal format](docs/ARCHITECTURE.md#the-seal-format) describes every byte of it. No professional cryptographer has reviewed this format.
 
@@ -544,7 +544,7 @@ An encrypted object is a row of chunks, and each chunk is encrypted and checked 
 await cellar.writeStream('videos/trip', download);           // never the whole object in memory
 await cellar.readStream('videos/trip').forEach(player.add);  // the same on the way back
 
-final size = (await cellar.head('videos/trip'))!.size;       // the plain size; this needs no key
+final size = (await cellar.head('videos/trip'))!.size;       // the plain size; this needs no wrapping key
 final part = await cellar.readRange('videos/trip', start: size ~/ 2, length: 1000);
 ```
 
@@ -587,7 +587,7 @@ buckets: {
 
 | `encryptionMode` | A write | A plain object in the bucket |
 |:---|:---|:---|
-| `required` (the default) | is encrypted. With `encrypt: false` it throws `ArgumentError`. | A read throws `PlainObjectError`. `head` and listings show it. |
+| `required` (the default) | is encrypted. With `encrypt: false` it throws `ArgumentError`. | A read throws `UnencryptedObjectError`. `head` and listings show it. |
 | `byDefault` | is encrypted, unless you pass `encrypt: false` | is read |
 | `onRequest` | is plain, unless you pass `encrypt: true` | is read |
 | `none` | is plain. With `encrypt: true` it throws `CapabilityMissingError`. | is read |
@@ -596,21 +596,21 @@ buckets: {
 
 Keep `required` where you can. cellar cannot tell a plain object that you wrote from one that somebody else put there, so only a `required` bucket refuses both.
 
-#### Use more than one key
+#### Use more than one wrapping key
 
-To change the key, give cellar the new one and the old ones:
+To change the wrapping key, give cellar the new one and the old ones:
 
 ```dart
 encryption: CellarEncryption(
   suite: aes256Gcm,
   wrappingKeys: WrappingKeys.ring(
     current: WrappingKey('2027', newKeyBytes),    // every new object
-    retired: [WrappingKey('2026', oldKeyBytes)],  // opens the objects that it wrapped
+    retired: [WrappingKey('2026', oldKeyBytes)],  // unwraps the data keys that it wrapped
   ),
 ),
 ```
 
-An object keeps its old key until you write, copy or move it. `head` and the listings say which key it has, in `info.seal`, and they need no key for that. So this loop finds the objects that the old key still wraps, and gives them the new one:
+An object keeps its old wrapping key until you write, copy or move it. `head` and the listings say which wrapping key it has, in `info.seal`, and they need no wrapping key for that. So this loop finds the objects that still have the old wrapping key, and gives them the new one:
 
 ```dart
 await for (final object in cellar.walk('', withInfo: true)) {
@@ -621,24 +621,24 @@ await for (final object in cellar.walk('', withInfo: true)) {
 ```
 
 - On the stores that cellar brings, this copy changes only the record of the object, however large the object is. Its bytes are not read or written, and it keeps its times and its age. A store of your own that cannot change a record alone writes the stored bytes again, still encrypted, and the object starts a new age.
-- Use `copy` here: a move onto the same key leaves the object with its old key.
+- Use `copy` here: a move onto the same storage key leaves the object with its old wrapping key.
 - If something else writes the object during the copy, the newer version stays. A store of your own whose `capabilities.conditions` is false cannot promise that. Let nothing else write to such a store while the loop runs.
-- Run it for each bucket, with a cellar that has no `keyPrefix`. When it finds nothing more, and no other device or tab writes with the old key, you can delete that key. A backup from before the change still needs it.
-- A person who has the old key and an old copy of your files can still read that copy.
+- Run it for each bucket, with a cellar that has no `keyPrefix`. When it finds nothing more, and no other device or tab writes with the old wrapping key, you can delete that wrapping key. A backup from before the change still needs it.
+- A person who has the old wrapping key and an old copy of your files can still read that copy.
 
-For one key for each user, or for a key that you can lock, implement `WrappingKeys`. cellar asks it at every write and every read. Answer null while the key is locked: the call then throws `EncryptionKeyMissingError`, and your store stays as it was. `withId` gets the id of a key from the stored object, and another person can have changed that id. So answer a key only if it can be used for that bucket and that key name.
+For one wrapping key for each user, or for a wrapping key that you can lock, implement `WrappingKeys`. cellar asks it at every write and every read. Answer null while the wrapping key is locked: the call then throws `EncryptionKeyMissingError`, and your store stays as it was. `withId` gets the id of a wrapping key from the stored object, and another person can have changed that id. So answer a wrapping key only if it can be used for that bucket and that storage key.
 
-- An encrypted object stays encrypted when you copy or move it. A move inside one bucket on the filesystem is a rename here too: cellar only wraps the object's key again, for the new name.
+- An encrypted object stays encrypted when you copy or move it. A move inside one bucket on the filesystem is a rename here too: cellar only wraps the object's data key again, for the new storage key.
 - To make a copy that is not encrypted, read the object and write it into a bucket that takes plain objects.
 - After a cellar with encryption has used a bucket, a cellar without encryption throws `EncryptionKeyMissingError` for its encrypted objects. The same is true of a bucket with `EncryptionMode.none`. A mark in the store says that the bucket was encrypted. In a store that never had this mark, for example one into which somebody copied the files of an encrypted object, a read without encryption gives you the encrypted bytes.
 - To use another cipher, implement `CipherSuite` and give it an id from 128 to 255. Test it with `CipherSuiteConformance` from `package:cellar/testing.dart`. cellar also tests each cipher when it opens, and throws `StateError` for one that fails.
 
 #### What encryption protects
 
-In a `required` bucket, a person who can read and change your stored files, but does not have the key:
+In a `required` bucket, a person who can read and change your stored files, but does not have the wrapping key:
 
 - cannot read the bytes of an object
-- cannot make a read return bytes that you did not write under that name. A chunk that was changed, moved or cut off fails its check. An object that was put under another key name or into another bucket does not open.
+- cannot make a read return bytes that you did not write under that name. A chunk that was changed, moved or cut off fails its check. An object that was put under another storage key or into another bucket cannot be decrypted.
 
 #### What encryption does not protect
 
@@ -653,20 +653,20 @@ These limits matter when another person or program can read or change your store
 
 **They can do this, and no read fails:**
 
-- delete an object, or put back an older version of it with its record. To notice an older version, remember its `info.seal!.sealId` in a place that the other person cannot change. Every write gives a new one. `head` only repeats what the record says, so trust the id only for an object that you then read without an error.
+- delete an object, or put back an older version of it with its record. To notice an older version, remember its `info.seal!.id` in a place that the other person cannot change. Every write gives a new one. `head` only repeats what the record says, so trust the id only for an object that you then read without an error.
 - make `head` and the listings show a wrong size. A read that reaches the end of the object finds it.
 - change the content type or the metadata. Do not decide what to do with an object by its content type alone.
 - in a bucket that is not `required`: put a plain object in the place of an encrypted one.
 
 **What can be lost:**
 
-- The bytes of an object and its record belong together. The record holds the wrapped key, so without it nobody can read the bytes. On the filesystem the record is the `.meta.json` file beside the object. Back up and restore the whole folder.
+- The bytes of an object and its record belong together. The record holds the wrapped data key, so without it nobody can read the bytes. On the filesystem the record is the `.meta.json` file beside the object. Back up and restore the whole folder.
 - In a bucket that is not `required`, an encrypted object whose record lost that entry looks like a plain object. A read then gives you the encrypted bytes, with no error.
 
 **On the device itself:**
 
-- Your key is in the memory of your app while your app gives it to cellar. When cellar has finished with a key it calls `dispose`, which frees only what the platform lets it free. `aes256Gcm` cannot overwrite a key, so its bytes stay in memory until the system uses that memory again.
-- Everybody who has the key can read and write every object that you use it for. Nothing says who wrote an object.
+- Your wrapping key is in the memory of your app while your app gives it to cellar. When cellar has finished with an encryption key it calls `dispose`, which frees only what the platform lets it free. `aes256Gcm` cannot overwrite an encryption key, so its bytes stay in memory until the system uses that memory again.
+- Everybody who has the wrapping key can read and write every object that you use it for. Nothing says who wrote an object.
 - `materialize` writes the decrypted bytes of an object to a file, until you call `dispose()`. After a crash the file stays until your app opens the bucket again. `Cellar(name:)` keeps these files in your `purgeable` folder, outside the bucket, and on iOS and macOS it marks them to be left out of a backup. With `Cellar.withBackends`, give your `EncryptedBackend` a `plaintextStore`: a `FileSystemBackend` in a cache folder, with `excludeFromBackup: true`. Without one, the files are in the bucket's own folder, and a backup of that folder can hold them.
 
 ### Give other code a file path or a URL
@@ -923,9 +923,9 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | `ReadError` | cellar could not read the store. A missing key is never this error. |
 | `CorruptedObjectError` | The object is damaged, its bytes do not match their checksum, or an encrypted object was cut. Write the key again to replace the object, or delete it. |
 | `CorruptedMetadataError` | A record that cellar keeps about the store or a volume is damaged, and cellar cannot build it again. |
-| `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your app gave no key for it. |
-| `EncryptionKeyRejectedError` | Your app gave a key, and it does not open the object. It is another key, the record was changed, or the object belongs to another key name or bucket. |
-| `PlainObjectError` | A plain object is in a bucket that holds only encrypted ones. |
+| `EncryptionKeyMissingError` | The object is encrypted, or the write encrypts it, and your app gave no encryption key for it. |
+| `EncryptionKeyRejectedError` | Your app gave a wrapping key, and it does not decrypt the object. It is another wrapping key, the record was changed, or the object belongs to another storage key or bucket. |
+| `UnencryptedObjectError` | A plain object is in a bucket that holds only encrypted ones. |
 | `UnsupportedEncryptionError` | The object is encrypted in a way that this cellar was not set up for. `reason` says what is missing. |
 | `ChunkVerificationError` | A chunk of an encrypted object was changed. `chunkIndex` says which chunk. |
 | `InvalidHeaderError` | cellar cannot read the header of an encrypted object. |

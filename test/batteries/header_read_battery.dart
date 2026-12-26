@@ -18,7 +18,7 @@ EncryptedBackend _reading(StorageBackend inner, ObjectEncryptor encryptor) =>
     encryptedOver(
       inner,
       encryption: testEncryption(
-        legacy: testLegacy(encryptor: encryptor, key: 'key'),
+        encryptorFormat: testEncryptorFormat(encryptor: encryptor, key: 'key'),
       ),
     );
 

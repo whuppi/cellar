@@ -1,5 +1,5 @@
 /// The encryption layer over a store: what each mode of a bucket reads and
-/// writes, how an object of the older format and a damaged record are judged,
+/// writes, how an object of the encryptor format and a damaged record are judged,
 /// and copies, moves and metadata changes. Platform-blind: runs on the store it
 /// is given.
 library;
@@ -29,7 +29,7 @@ import 'sealed_objects_battery.dart' show SealedStore;
 Uint8List _bytes(int length, [int seed = 3]) =>
     Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + seed) % 251]);
 
-final _legacy = LegacyEncryption(
+final _encryptorFormat = EncryptorFormat(
   encryptor: FakeEncryptor(streamChunkSize: 64),
   keyResolver: const FixedKeyResolver('old'),
 );
@@ -136,8 +136,8 @@ final class _Unbound extends ForwardingBackend {
 Matcher _unsupported(UnsupportedEncryptionReason reason) =>
     isA<UnsupportedEncryptionError>().having((e) => e.reason, 'reason', reason);
 
-final Matcher _legacyNotGiven = _unsupported(
-  UnsupportedEncryptionReason.legacyNotGiven,
+final Matcher _encryptorNotGiven = _unsupported(
+  UnsupportedEncryptionReason.encryptorNotGiven,
 );
 
 void runSealedLayerBattery(
@@ -152,7 +152,7 @@ void runSealedLayerBattery(
 
     EncryptedBackend layer(
       EncryptionMode mode, {
-      LegacyEncryption? legacy,
+      EncryptorFormat? encryptorFormat,
       StorageBackend? over,
       CipherSuite? suite,
     }) {
@@ -164,7 +164,7 @@ void runSealedLayerBattery(
           suite: suite ?? testAes256Gcm,
           wrappingKeys: keys,
           chunkSize: 4096,
-          legacy: legacy,
+          encryptorFormat: encryptorFormat,
         ),
       );
       opened.add(backend);
@@ -205,10 +205,10 @@ void runSealedLayerBattery(
       expect(await store.exists(key), isTrue);
     }
 
-    /// Stores [plain] at [key] as the older release did: its bare names, in a
+    /// Stores [plain] at [key] as cellar 1.0.0 did: its bare names, in a
     /// store with no mark.
     Future<Uint8List> plantOld(String key, Uint8List plain) async {
-      final body = await _legacy.encryptor.encryptBytes(plain, 'old');
+      final body = await _encryptorFormat.encryptor.encryptBytes(plain, 'old');
       await store.write(
         key,
         body,
@@ -250,7 +250,7 @@ void runSealedLayerBattery(
       final box = layer(EncryptionMode.required);
       await box.write('a', _bytes(10));
       await store.write('a', _bytes(4));
-      await allThrow(box, 'a', isA<PlainObjectError>());
+      await allThrow(box, 'a', isA<UnencryptedObjectError>());
       final info = (await box.head('a'))!;
       expect(info.encrypted, isFalse);
       expect(info.size, 4);
@@ -269,13 +269,13 @@ void runSealedLayerBattery(
       await box.write('a', _bytes(10));
       final stored = await store.read('a');
       await store.write('a', stored);
-      await allThrow(box, 'a', isA<PlainObjectError>());
+      await allThrow(box, 'a', isA<UnencryptedObjectError>());
       // The mark says nothing that is believed over the mode.
       await store.delete(encryptedStateKey);
       await allThrow(
         layer(EncryptionMode.required),
         'a',
-        isA<PlainObjectError>(),
+        isA<UnencryptedObjectError>(),
       );
     });
 
@@ -288,7 +288,7 @@ void runSealedLayerBattery(
       await allThrow(
         layer(EncryptionMode.required),
         'a',
-        isA<PlainObjectError>(),
+        isA<UnencryptedObjectError>(),
       );
       expect(await layer(EncryptionMode.byDefault).read('a'), _bytes(4));
     });
@@ -359,7 +359,10 @@ void runSealedLayerBattery(
         'refused', () async {
       final plain = _bytes(100);
       await plantOld('a', plain);
-      final box = layer(EncryptionMode.required, legacy: _legacy);
+      final box = layer(
+        EncryptionMode.required,
+        encryptorFormat: _encryptorFormat,
+      );
       expect(await box.read('a'), plain);
       expect(
         await box.readRange('a', start: 60, length: 10),
@@ -368,7 +371,7 @@ void runSealedLayerBattery(
       final info = (await box.head('a'))!;
       expect((info.encrypted, info.size), (true, 100));
       expect(info.metadata, {'title': 'x'});
-      await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
+      await allThrow(layer(EncryptionMode.byDefault), 'a', _encryptorNotGiven);
     });
 
     for (final rewrites in [true, false]) {
@@ -391,7 +394,7 @@ void runSealedLayerBattery(
           );
           final box = layer(
             EncryptionMode.byDefault,
-            legacy: _legacy,
+            encryptorFormat: _encryptorFormat,
             over: rewrites ? store : _OnlyMoves(store),
           );
           await box.write('sealed', _bytes(5000));
@@ -464,7 +467,10 @@ void runSealedLayerBattery(
         body.sublist(0, 32 + 2 * 68),
         WriteOptions(metadata: metadata),
       );
-      final box = layer(EncryptionMode.required, legacy: _legacy);
+      final box = layer(
+        EncryptionMode.required,
+        encryptorFormat: _encryptorFormat,
+      );
       await expectLater(box.read('a'), throwsA(isA<StorageError>()));
       await expectLater(
         box.readStream('a').drain<void>(),
@@ -474,7 +480,7 @@ void runSealedLayerBattery(
 
     test('an old body that its encryptor does not notice was cut is '
         'refused by its named size', () async {
-      final careless = LegacyEncryption(
+      final careless = EncryptorFormat(
         encryptor: _Careless(),
         keyResolver: const FixedKeyResolver('old'),
       );
@@ -485,7 +491,7 @@ void runSealedLayerBattery(
         ))
           ...part,
       ];
-      final box = layer(EncryptionMode.required, legacy: careless);
+      final box = layer(EncryptionMode.required, encryptorFormat: careless);
       Future<void> plant(List<int> bytes) => store.write(
         'a',
         Uint8List.fromList(bytes),
@@ -537,15 +543,18 @@ void runSealedLayerBattery(
           metadata: {'encrypted': 'true', 'originalSize': '10', 'title': 'x'},
         ),
       );
-      for (final legacy in [null, _legacy]) {
+      for (final encryptorFormat in [null, _encryptorFormat]) {
         expect(
-          await layer(EncryptionMode.byDefault, legacy: legacy).read('a'),
+          await layer(
+            EncryptionMode.byDefault,
+            encryptorFormat: encryptorFormat,
+          ).read('a'),
           _bytes(10),
         );
         await allThrow(
-          layer(EncryptionMode.required, legacy: legacy),
+          layer(EncryptionMode.required, encryptorFormat: encryptorFormat),
           'a',
-          isA<PlainObjectError>(),
+          isA<UnencryptedObjectError>(),
         );
       }
     });
@@ -553,7 +562,7 @@ void runSealedLayerBattery(
     test('the marker of an unreleased build is never read as '
         'plain', () async {
       final plain = _bytes(50);
-      final body = await _legacy.encryptor.encryptBytes(plain, 'old');
+      final body = await _encryptorFormat.encryptor.encryptBytes(plain, 'old');
       await store.write(
         'a',
         body,
@@ -561,9 +570,12 @@ void runSealedLayerBattery(
           metadata: {metaEncrypted: 'true', metaOriginalSize: '50'},
         ),
       );
-      await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
+      await allThrow(layer(EncryptionMode.byDefault), 'a', _encryptorNotGiven);
       expect(
-        await layer(EncryptionMode.byDefault, legacy: _legacy).read('a'),
+        await layer(
+          EncryptionMode.byDefault,
+          encryptorFormat: _encryptorFormat,
+        ).read('a'),
         plain,
       );
     });
@@ -571,11 +583,11 @@ void runSealedLayerBattery(
     test('a record the store cannot tie to its body: the entry stands, and a '
         'damaged one is no plain object', () async {
       final loose = _Unbound(store);
-      for (final legacy in [null, _legacy]) {
+      for (final encryptorFormat in [null, _encryptorFormat]) {
         final box = layer(
           EncryptionMode.byDefault,
           over: loose,
-          legacy: legacy,
+          encryptorFormat: encryptorFormat,
         );
         await box.write('a', _bytes(5000));
         loose.loose.add('a');
@@ -655,7 +667,10 @@ void runSealedLayerBattery(
       final before = await locked();
       expect(before, same(store));
       expect(await before.read('a'), body);
-      await layer(EncryptionMode.required, legacy: _legacy).exists('a');
+      await layer(
+        EncryptionMode.required,
+        encryptorFormat: _encryptorFormat,
+      ).exists('a');
       await expectLater(
         (await locked()).read('a'),
         throwsA(isA<EncryptionKeyMissingError>()),
@@ -665,7 +680,10 @@ void runSealedLayerBattery(
     test('an info says what its record tells of the seal, and nothing for a '
         'plain or an old object', () async {
       await plantOld('old', _bytes(30));
-      final box = layer(EncryptionMode.byDefault, legacy: _legacy);
+      final box = layer(
+        EncryptionMode.byDefault,
+        encryptorFormat: _encryptorFormat,
+      );
       await box.write('sealed', _bytes(5000));
       await box.write('plain', _bytes(5), const WriteOptions.plaintext());
       keys.locked = true;
@@ -680,9 +698,9 @@ void runSealedLayerBattery(
         expect(info.seal, key == 'sealed' ? isNotNull : isNull, reason: key);
       }
       final seal = listed['sealed']!.seal!;
-      expect(seal.sealId, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(seal.id, matches(RegExp(r'^[0-9a-f]{64}$')));
       expect(seal.wrappingKeyId, 'k1');
-      expect((seal.suiteId, seal.grantSuiteId), (1, 1));
+      expect((seal.suiteId, seal.wrappingSuiteId), (1, 1));
       expect(seal.chunkSize, 4096);
       keys.locked = false;
 
@@ -703,7 +721,7 @@ void runSealedLayerBattery(
       await box.replaceMetadata('sealed', metadata: {'a': 'b'});
       expect((await box.head('sealed'))!.seal, seal);
       await box.write('sealed', _bytes(5000));
-      expect((await box.head('sealed'))!.seal!.sealId, isNot(seal.sealId));
+      expect((await box.head('sealed'))!.seal!.id, isNot(seal.id));
     });
 
     test('a move under other settings changes the grant alone', () async {
@@ -730,8 +748,8 @@ void runSealedLayerBattery(
       }
       final after = (await other.head('b'))!.seal!;
       expect(after.wrappingKeyId, 'k2');
-      expect((after.suiteId, after.grantSuiteId), (1, 2));
-      expect(after.sealId, before.sealId);
+      expect((after.suiteId, after.wrappingSuiteId), (1, 2));
+      expect(after.id, before.id);
       expect(after.chunkSize, 4096);
       expect(await other.read('b'), _bytes(5000));
     });
@@ -966,7 +984,10 @@ void runSealedLayerBattery(
 
     test('a write, a copy and a move of an old object seal it', () async {
       final plain = _bytes(300);
-      final box = layer(EncryptionMode.required, legacy: _legacy);
+      final box = layer(
+        EncryptionMode.required,
+        encryptorFormat: _encryptorFormat,
+      );
       for (final key in ['written', 'copied', 'moved']) {
         await plantOld(key, plain);
       }
@@ -1004,7 +1025,10 @@ void runSealedLayerBattery(
         'alone', () async {
       final plain = _bytes(300);
       final body = await plantOld('a', plain);
-      final box = layer(EncryptionMode.byDefault, legacy: _legacy);
+      final box = layer(
+        EncryptionMode.byDefault,
+        encryptorFormat: _encryptorFormat,
+      );
       await box.exists('a');
       keys.locked = true;
       // The caller's own `encrypted` never decides what the object is.
@@ -1034,14 +1058,17 @@ void runSealedLayerBattery(
         );
         await box.replaceMetadata('a', metadata: {'z': '1'}, ifMatch: etag);
       }
-      await allThrow(layer(EncryptionMode.byDefault), 'a', _legacyNotGiven);
+      await allThrow(layer(EncryptionMode.byDefault), 'a', _encryptorNotGiven);
       expect(await store.read('a'), body);
     });
 
     test('a metadata change of an old object that was cut is refused, before '
         'and after an earlier change', () async {
       final whole = await plantOld('a', _bytes(200));
-      final box = layer(EncryptionMode.required, legacy: _legacy);
+      final box = layer(
+        EncryptionMode.required,
+        encryptorFormat: _encryptorFormat,
+      );
       await box.exists('a');
       for (final changed in [false, true]) {
         await store.write(
@@ -1070,7 +1097,10 @@ void runSealedLayerBattery(
       final plain = _bytes(300);
       await plantOld('a', plain);
       await plantOld('raced', plain);
-      final box = layer(EncryptionMode.required, legacy: _legacy);
+      final box = layer(
+        EncryptionMode.required,
+        encryptorFormat: _encryptorFormat,
+      );
       final without = layer(EncryptionMode.required);
       final before = (await box.head('a'))!;
       expect((before.encrypted, before.seal), (true, null));
@@ -1082,7 +1112,7 @@ void runSealedLayerBattery(
       expect(await without.read('a'), plain);
       // A sealed one keeps its content and takes a new grant.
       await box.copy('a', 'a');
-      expect((await without.head('a'))!.seal!.sealId, after.seal!.sealId);
+      expect((await without.head('a'))!.seal!.id, after.seal!.id);
       expect(await without.read('a'), plain);
 
       // Another writer, right before the copy commits.
@@ -1090,7 +1120,7 @@ void runSealedLayerBattery(
       final racing = _BeforeCommit(store);
       final slow = layer(
         EncryptionMode.required,
-        legacy: _legacy,
+        encryptorFormat: _encryptorFormat,
         over: racing,
       );
       for (final (key, seed) in [('raced', 9), ('a', 11)]) {
@@ -1158,7 +1188,7 @@ void runSealedLayerBattery(
         {...before.metadata}..remove(metaSeal),
       );
       final now = (await next.head('a'))!.seal!;
-      expect((now.sealId, now.wrappingKeyId), (seal.sealId, 'k2'));
+      expect((now.id, now.wrappingKeyId), (seal.id, 'k2'));
       // The new key alone opens it, at this place alone.
       final alone = layer(EncryptionMode.required);
       await expectLater(
@@ -1198,7 +1228,10 @@ void runSealedLayerBattery(
         'that writes the object anew starts it', () async {
       if (store.capabilities.ageStamps is! CellarNamesStamper) return;
       await plantOld('old', _bytes(30));
-      final box = layer(EncryptionMode.byDefault, legacy: _legacy);
+      final box = layer(
+        EncryptionMode.byDefault,
+        encryptorFormat: _encryptorFormat,
+      );
       final (first, second) = (DateTime.utc(2021), DateTime.utc(2022));
       final scope = StorageScope(box)..writeStamp = () => first;
       await scope.write('sealed', _bytes(5000));
@@ -1239,7 +1272,7 @@ void runSealedLayerBattery(
       (32, 0, 'encryptor.chunkMacSize'),
     ]) {
       expect(
-        () => LegacyEncryption(
+        () => EncryptorFormat(
           encryptor: _Sized(header, mac),
           keyResolver: const FixedKeyResolver('old'),
         ),
@@ -1379,7 +1412,10 @@ void runSealedLayerBattery(
   test('an old object below another, as 1.0.0 stored them in chunks, takes a '
       'metadata change and no copy onto itself', () async {
     final store = InMemoryBackend();
-    final body = await _legacy.encryptor.encryptBytes(_bytes(30), 'old');
+    final body = await _encryptorFormat.encryptor.encryptBytes(
+      _bytes(30),
+      'old',
+    );
     for (final key in ['a', 'a/c']) {
       await store.write('${key}__g0__c0', body);
       await store.write(
@@ -1402,7 +1438,7 @@ void runSealedLayerBattery(
       encryption: CellarEncryption(
         suite: testAes256Gcm,
         wrappingKeys: _Keys(),
-        legacy: _legacy,
+        encryptorFormat: _encryptorFormat,
       ),
     );
     for (final key in ['a', 'a/c']) {

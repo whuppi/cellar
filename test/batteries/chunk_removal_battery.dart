@@ -501,21 +501,21 @@ void runChunkRemovalBattery() {
       // The records of the old layout, each encrypted as 1.0.0 did it.
       final plain = InMemoryBackend();
       await writeOldTwoChunks(plain, 'k', 0);
-      final legacy = testLegacy();
+      final encryptorFormat = testEncryptorFormat();
       for (final key in await keysOf(plain)) {
         final info = (await plain.head(key))!;
-        await plantLegacy(
+        await plantEncryptorFormat(
           inner,
           key,
           await plain.read(key),
-          legacy: legacy,
+          encryptorFormat: encryptorFormat,
           metadata: info.metadata,
           contentType: info.contentType,
         );
       }
       final old = encryptedOver(
         inner,
-        encryption: testEncryption(legacy: legacy),
+        encryption: testEncryption(encryptorFormat: encryptorFormat),
       );
       await old.replaceMetadata(
         'k__manifest',

@@ -127,7 +127,7 @@ Future<void> expectOldOrNew(
 }
 
 /// A sidecar as 1.0.0 wrote it: the two fields and nothing else.
-Future<void> writeLegacySidecar(VolatileFileSystem disk, String key) =>
+Future<void> writeBareSidecar(VolatileFileSystem disk, String key) =>
     disk.writeFile(
       '/store/$key.meta.json',
       Uint8List.fromList(
@@ -137,7 +137,7 @@ Future<void> writeLegacySidecar(VolatileFileSystem disk, String key) =>
 
 /// A prior state of the key an act runs over.
 final class Prior {
-  const Prior(this.name, this.old, {this.legacySidecar = false});
+  const Prior(this.name, this.old, {this.bareSidecar = false});
 
   final String name;
 
@@ -146,7 +146,7 @@ final class Prior {
 
   /// Whether the metadata sits in a 1.0.0 sidecar written to the disk
   /// directly.
-  final bool legacySidecar;
+  final bool bareSidecar;
 }
 
 final priors = [
@@ -156,7 +156,7 @@ final priors = [
   Prior(
     'an object with a 1.0.0 sidecar',
     Stored(oldBody, oldType, oldMeta),
-    legacySidecar: true,
+    bareSidecar: true,
   ),
 ];
 
@@ -412,7 +412,7 @@ void _registerCrashCases(Durability? level) {
         // nothing, and so does nothing to crash.
         if (act.name == 'replaceMetadata to none' &&
             prior.old!.contentType == null &&
-            !prior.legacySidecar) {
+            !prior.bareSidecar) {
           continue;
         }
 
@@ -438,7 +438,7 @@ void _registerCrashCases(Durability? level) {
                 await b.write(
                   _key,
                   old.body,
-                  prior.legacySidecar
+                  prior.bareSidecar
                       ? const WriteOptions()
                       : WriteOptions(
                           contentType: old.contentType,
@@ -447,8 +447,8 @@ void _registerCrashCases(Durability? level) {
                 );
               }
             },
-            arrangeOnDisk: prior.legacySidecar
-                ? (disk) => writeLegacySidecar(disk, _key)
+            arrangeOnDisk: prior.bareSidecar
+                ? (disk) => writeBareSidecar(disk, _key)
                 : null,
             act: (b) => act.run(b, _key),
             check: (fresh, returned) async {
@@ -494,7 +494,7 @@ void _registerCrashCases(Durability? level) {
         '${_on(level)}', () {
       final first = Stored(bytes('aaaa'), 'a/a', const {'who': 'first'});
       final second = Stored(bytes('bbbb'), 'b/b', const {'who': 'second'});
-      final legacy = Stored(bytes('aaaa'), oldType, oldMeta);
+      final bare = Stored(bytes('aaaa'), oldType, oldMeta);
 
       WriteOptions optionsOf(Stored s) =>
           WriteOptions(contentType: s.contentType, metadata: s.metadata);
@@ -551,20 +551,20 @@ void _registerCrashCases(Durability? level) {
         'a copy over an object with a 1.0.0 sidecar',
         arrange: (b) async {
           await b.write('src', second.body, optionsOf(second));
-          await b.write(_key, legacy.body);
+          await b.write(_key, bare.body);
         },
-        arrangeOnDisk: (disk) => writeLegacySidecar(disk, _key),
+        arrangeOnDisk: (disk) => writeBareSidecar(disk, _key),
         act: (b) => b.copy('src', _key),
-        old: legacy,
+        old: bare,
         next: second,
       );
 
       sameTick(
         'a write over an object with a 1.0.0 sidecar',
-        arrange: (b) => b.write(_key, legacy.body),
-        arrangeOnDisk: (disk) => writeLegacySidecar(disk, _key),
+        arrange: (b) => b.write(_key, bare.body),
+        arrangeOnDisk: (disk) => writeBareSidecar(disk, _key),
         act: (b) => b.write(_key, second.body, optionsOf(second)),
-        old: legacy,
+        old: bare,
         next: second,
       );
 
@@ -684,7 +684,7 @@ void _registerSingleCases() {
       final disk = _ReplacingSidecarDisk('/store/$_key.meta.json', 3);
       final backend = fileSystemBackendWithSeams('/store', os: disk);
       await backend.write(_key, oldBody);
-      await writeLegacySidecar(disk, _key);
+      await writeBareSidecar(disk, _key);
       disk.arm();
       final info = (await backend.head(_key))!;
       expect(disk.replaced, 3);
@@ -700,7 +700,7 @@ void _registerSingleCases() {
         final disk = _ReplacingSidecarDisk('/store/$_key.meta.json', 3);
         final backend = fileSystemBackendWithSeams('/store', os: disk);
         await backend.write(_key, oldBody);
-        await writeLegacySidecar(disk, _key);
+        await writeBareSidecar(disk, _key);
         disk.arm();
         final page = await backend.listPage('', limit: 10, withInfo: true);
         final entry = page.entries.single;

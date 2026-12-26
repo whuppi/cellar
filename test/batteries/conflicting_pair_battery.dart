@@ -6,7 +6,7 @@ import 'package:test/test.dart';
 
 /// A stack under test, and the way to store an object in it as an older
 /// version did, past the key rule.
-typedef LegacyStack = ({
+typedef ConflictingPairStack = ({
   StorageBackend stack,
   Future<void> Function(String key, Uint8List bytes) plant,
   bool readable,
@@ -19,9 +19,12 @@ typedef LegacyStack = ({
 ///
 /// `readable` says the objects planted in a stack read back as planted, which
 /// a stack that encrypts cannot do.
-void runLegacyPairBattery(String name, LegacyStack Function() create) {
+void runConflictingPairBattery(
+  String name,
+  ConflictingPairStack Function() create,
+) {
   group('A store that holds an object and one below it, over $name', () {
-    late LegacyStack under;
+    late ConflictingPairStack under;
     final one = Uint8List.fromList(utf8.encode('one'));
     final two = Uint8List.fromList(utf8.encode('two'));
     final fresh = Uint8List.fromList(utf8.encode('fresh'));
