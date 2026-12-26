@@ -22,8 +22,8 @@ fvm dart run bin/tour.dart
 
 In an app of your own, add both packages with `dart pub add cellar
 cellar_ciphers`, copy `main.dart` into `bin/` and run it. `dart build cli` makes
-a program of it. `dart compile exe` leaves out the native library of the cipher,
-and the program stops when it opens an encrypted bucket.
+a program of it and puts the native library of the cipher beside it. `dart
+compile exe` cannot do that, and refuses.
 
 ## Tests
 

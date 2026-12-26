@@ -4214,8 +4214,8 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `test-guards` | The mechanical rules over the test suite and the changelogs (see **Test architecture**). |
 | `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in a real browser, or both. The browser is Chrome unless `BROWSER` names another (see **Browsers**). |
 | `support`, `support-write` | Check `tool/support.yaml` against the lists written from it (the jobs of `checks.yml`, the `check:` line, `docs/SUPPORT.md`); write them again. |
-| `test-example` | Run the tests of `test/example`, which pin the output of `example/main.dart`. |
-| `verify-example` | Build `example/main.dart` as a release program with its native library, and run it. |
+| `test-example` | Run the tests of `test/example`, which hold the output of `example/main.dart` to `test/example/expected_output.txt`. |
+| `verify-example` | Build `example/main.dart` as a release program with its native library, run it, and hold what it prints to the same file. |
 | `hooks`, `format`, `clean` | Local helpers; no workflow calls them. |
 | runner | In a workflow, the GitHub machine a job runs on. In the tests, a file under `test/runners/`. |
 | platform | In a gate or a workflow, an operating system or a pub.dev platform tag. In `lib/src/`, the word is not used: the code says world. |

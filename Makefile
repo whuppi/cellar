@@ -519,9 +519,10 @@ test-unit:
 # output is pinned line by line (every claim the pub.dev Example tab makes is
 # proven), and a shipping program is proven to run against the package. Both
 # run from test/example, a package of its own, since example/main.dart uses
-# cellar_ciphers. `dart build cli` puts the cipher's native library beside the
-# program; `dart compile exe` leaves it out, and the program then stops at its
-# first encrypted object. CI runs both on Linux, macOS and Windows runners.
+# cellar_ciphers. test/example/expected_output.txt holds the lines: the test
+# reads them, and the built program's output is compared with them.
+# example/README.md says why it is built with `dart build cli`. CI runs both on
+# Linux, macOS and Windows runners.
 test-example:
 	@echo "=== Example showcase (pinned output) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
@@ -562,8 +563,9 @@ verify-example:
 	@$(call WITH_CIPHERS,test/example); \
 	case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac; \
 	(cd test/example && $(DART) build cli -t bin/tour.dart -o ../../build/example_cli) && \
-	"./build/example_cli/bundle/bin/tour$$exe" && \
-	echo "✓ the built program runs against cellar (build/example_cli)"
+	"./build/example_cli/bundle/bin/tour$$exe" > build/example_cli/output && \
+	tr -d '\r' < build/example_cli/output | diff -u test/example/expected_output.txt - && \
+	echo "✓ the built program prints every pinned line (build/example_cli)"
 
 # The browser is a variable: `make test-web BROWSER=firefox` (or safari, on a
 # Mac; or iphone-safari, with an iOS simulator booted: dart_test.yaml names

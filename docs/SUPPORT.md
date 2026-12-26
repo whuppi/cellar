@@ -322,17 +322,17 @@ Every call the code makes outside the package, and the first version that has it
 | int: CLI example (ubuntu-x64) | `make test-example SLOWDOWN=6` |
 | int: CLI example (macos-arm64) [portability] | `make test-example SLOWDOWN=6` |
 | int: CLI example (windows-x64) [portability] | `make test-example SLOWDOWN=6` |
-| verify: Compile exe (ubuntu-x64) | `make verify-example SLOWDOWN=6` |
-| verify: Compile exe (macos-arm64) [portability] | `make verify-example SLOWDOWN=6` |
-| verify: Compile exe (windows-x64) [portability] | `make verify-example SLOWDOWN=6` |
+| verify: Build and run the example (ubuntu-x64) | `make verify-example SLOWDOWN=6` |
+| verify: Build and run the example (macos-arm64) [portability] | `make verify-example SLOWDOWN=6` |
+| verify: Build and run the example (windows-x64) [portability] | `make verify-example SLOWDOWN=6` |
 | pkg: Unit (macos-x64) [sample] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit Dart floor (macos-x64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
 | pkg: Unit (windows-arm64) [sample] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit Dart floor (windows-arm64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
 | int: CLI example (macos-x64) [sample] | `make test-example SLOWDOWN=6` |
 | int: CLI example (windows-arm64) [sample] | `make test-example SLOWDOWN=6` |
-| verify: Compile exe (macos-x64) [sample] | `make verify-example SLOWDOWN=6` |
-| verify: Compile exe (windows-arm64) [sample] | `make verify-example SLOWDOWN=6` |
+| verify: Build and run the example (macos-x64) [sample] | `make verify-example SLOWDOWN=6` |
+| verify: Build and run the example (windows-arm64) [sample] | `make verify-example SLOWDOWN=6` |
 
 ### Rules for what does not run
 
@@ -384,12 +384,12 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 | `native/test-example/macos/arm64/pinned` | 🟩 run | int: CLI example (macos-arm64) [portability] |
 | `native/test-example/windows/x64/pinned` | 🟩 run | int: CLI example (windows-x64) [portability] |
 | `native/test-example/windows/arm64/pinned` | 🟩 run | argued, sampled by int: CLI example (windows-arm64) [sample] |
-| `native/verify-example/linux/x64/pinned` | 🟩 run | verify: Compile exe (ubuntu-x64) |
+| `native/verify-example/linux/x64/pinned` | 🟩 run | verify: Build and run the example (ubuntu-x64) |
 | `native/verify-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/macos/x64/pinned` | 🟩 run | argued, sampled by verify: Compile exe (macos-x64) [sample] |
-| `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Compile exe (macos-arm64) [portability] |
-| `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Compile exe (windows-x64) [portability] |
-| `native/verify-example/windows/arm64/pinned` | 🟩 run | argued, sampled by verify: Compile exe (windows-arm64) [sample] |
+| `native/verify-example/macos/x64/pinned` | 🟩 run | argued, sampled by verify: Build and run the example (macos-x64) [sample] |
+| `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Build and run the example (macos-arm64) [portability] |
+| `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Build and run the example (windows-x64) [portability] |
+| `native/verify-example/windows/arm64/pinned` | 🟩 run | argued, sampled by verify: Build and run the example (windows-arm64) [sample] |
 
 </details>
 
