@@ -17,11 +17,4 @@ class MyBackend extends ForwardingBackend {
   /// The store under every new backend. A test puts a broken one here.
   static StorageBackend Function() store = () =>
       PartStoreBackend(store: MemoryPartStore());
-
-  /// The kit wants the error of a disposed backend from the stream, and the
-  /// base class throws it from the call.
-  @override
-  Stream<List<int>> readStream(String key) async* {
-    yield* super.readStream(key);
-  }
 }
