@@ -413,11 +413,13 @@ rows:
   - { cell: native/test-unit/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-downgrade/linux/x64/pinned, runner: ubuntu-24.04 }
   - { cell: native/test-unit/macos/arm64/pinned,   runner: macos-15 }
-  - { cell: native/test-unit/windows/x64/pinned,   runner: windows-2025-vs2026, timeout_minutes: 35 }
+  # Tests of 30 minutes and up to 6 for the lane of the committed stores, times 1.3
+  # for a slow machine, and the setup: 2 minutes, and 5 on the Dart floor.
+  - { cell: native/test-unit/windows/x64/pinned,   runner: windows-2025-vs2026, timeout_minutes: 45 }
   - { cell: native/test-unit/linux/arm64/pinned,   runner: ubuntu-24.04-arm }
   - { cell: native/test-unit/linux/x64/floor,      runner: ubuntu-24.04 }
   - { cell: native/test-unit/macos/arm64/floor,    runner: macos-15 }
-  - { cell: native/test-unit/windows/x64/floor,    runner: windows-2025-vs2026, timeout_minutes: 35 }
+  - { cell: native/test-unit/windows/x64/floor,    runner: windows-2025-vs2026, timeout_minutes: 50 }
   - { cell: web/test-web/chrome/linux/newest/normal/js/pinned,  runner: ubuntu-24.04 }
   - { cell: web/test-web/chrome/macos/newest/normal/js/pinned,  runner: macos-15 }
   - { cell: web/test-web/chrome/windows/newest/normal/js/pinned, runner: windows-2025-vs2026, timeout_minutes: 40 }
@@ -426,7 +428,9 @@ rows:
   - { cell: web/test-web/firefox/windows/newest/normal/js/pinned, runner: windows-2025-vs2026, timeout_minutes: 40 }
   - { cell: web/test-web/safari/macos/newest/normal/js/pinned,  runner: macos-15 }
   - { cell: web/test-web/chrome/linux/floor/normal/js/pinned,   runner: ubuntu-24.04 }
-  - { cell: web/test-web/firefox/linux/floor/normal/js/pinned,  runner: ubuntu-24.04 }
+  # Firefox 111 takes 2.5 times as long as the newest: 39 minutes for the suite,
+  # times 1.3 for a slow machine.
+  - { cell: web/test-web/firefox/linux/floor/normal/js/pinned,  runner: ubuntu-24.04, timeout_minutes: 55 }
   - { cell: web/test-web/iphone-safari/macos/newest/normal/js/pinned, runner: macos-15, timeout_minutes: 45 }
   - { cell: web/test-web/iphone-safari/macos/floor/normal/js/pinned, runner: macos-15, timeout_minutes: 60 }
   - { cell: web/test-web/android-chrome/linux/newest/normal/js/pinned, runner: ubuntu-24.04, timeout_minutes: 45 }
