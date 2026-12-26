@@ -133,6 +133,9 @@ Matcher _unsupported(UnsupportedEncryptionReason reason, {int? found}) =>
 
 final Matcher _corrupted = isA<CorruptedObjectError>();
 
+Matcher _notGiven(int suite) =>
+    _unsupported(UnsupportedEncryptionReason.suiteNotGiven, found: suite);
+
 /// The error of a row's outcome, as the layer names it.
 Matcher _errorOf(_Json outcome) {
   final found = outcome['found'] as int?;
@@ -488,6 +491,94 @@ void runSealedObjectsBattery(
       expect(released, _plaintext(8192));
     });
 
+    test('a body of one chunk is one ranged read, and a longer one the '
+        'stream', () async {
+      for (final (length, stored) in [(0, 16), (1, 33), (4096, 4128)]) {
+        await write('a', length);
+        for (final read in [sealed.read, streamed]) {
+          inner.calls.clear();
+          expect(await read('a'), _plaintext(length));
+          expect(inner.calls, ['head', 'range 0+${stored + 1}']);
+        }
+      }
+      await write('a', 4097);
+      for (final read in [sealed.read, streamed]) {
+        inner.calls.clear();
+        expect(await read('a'), _plaintext(4097));
+        expect(inner.calls, ['head', 'stream']);
+      }
+    });
+
+    test('a ranged read of a whole body refuses what the stream of it '
+        'refuses', () async {
+      await write('a', 10);
+      final whole = await made.store.read('a');
+      final flipped = Uint8List.fromList(whole)..[3] ^= 1;
+      for (final (what, body, refusal) in <(String, List<int>, Matcher)>[
+        ('one byte less', whole.sublist(0, whole.length - 1), _corrupted),
+        ('one byte more', [...whole, 0], _corrupted),
+        ('much more', [...whole, ...Uint8List(9000)], _corrupted),
+        ('nothing', [], _corrupted),
+        ('the chunk cut', whole.sublist(0, 20), _corrupted),
+        ('a bit changed', flipped, isA<ChunkVerificationError>()),
+      ]) {
+        // The record still tells the length of the whole body.
+        final other = _OtherBody(made.store, Uint8List.fromList(body));
+        final objects = SealedObjects(
+          inner: other,
+          bucket: 'photos',
+          suite: suite,
+          wrappingKeys: keys,
+          chunkExponent: 12,
+        );
+        final info = (await other.head('a'))!;
+        final seal = await objects.open(
+          'a',
+          info,
+          (_, _) => throw UnimplementedError(),
+        );
+        Object? byStream;
+        try {
+          await seal.openWhole(other.readStream('a')).drain<void>();
+        } on Exception catch (failure) {
+          byStream = sealErrorOf('a', failure);
+        }
+        seal.dispose();
+        expect(byStream, refusal, reason: what);
+        for (final read in [
+          () => objects.read('a'),
+          () => objects.readStream('a').drain<void>(),
+        ]) {
+          await expectLater(
+            read(),
+            throwsA(
+              isA<StorageError>().having((e) => '$e', 'text', '$byStream'),
+            ),
+            reason: what,
+          );
+        }
+        expect(other.most, lessThanOrEqualTo(whole.length + 1), reason: what);
+        objects.dispose();
+      }
+    });
+
+    test('an object replaced under the read of its one chunk is read as the '
+        'new one', () async {
+      for (final (before, after) in [
+        (10, 11),
+        (10, 9),
+        (10, 9000),
+        (9000, 10),
+      ]) {
+        for (final read in [sealed.read, streamed]) {
+          await write('a', before);
+          inner.beforeBody = () => write('a', after);
+          expect(await read('a'), _plaintext(after), reason: '$before, $after');
+          expect(inner.beforeBody, isNull);
+        }
+      }
+    });
+
     test('an object whose body went bad is told from one that '
         'changed', () async {
       await write('a', 9000);
@@ -580,6 +671,43 @@ void runSealedObjectsBattery(
       expect(entry, hasLength(metaSealLongestValue));
     });
 
+    test('a suite that was not given is refused before a length no body has, '
+        "and the body's suite before the grant's", () async {
+      await write('a', 1);
+      final fields = (await made.store.head('a'))!.metadata[metaSeal]!
+          .split('.');
+      // The body's suite is byte 5 of the header, the grant's byte 2 of it.
+      String naming({required int body, required int grant}) {
+        String changed(String field, int at, int suite) => base64Url
+            .encode(base64Url.decode(base64Url.normalize(field))..[at] = suite)
+            .replaceAll('=', '');
+        return '1.${changed(fields[1], 5, body)}'
+            '.${changed(fields[2], 2, grant)}';
+      }
+
+      final own = suite.id;
+      for (final (body, grant, length, refusal) in [
+        // Five bytes are the length of no body: the frame refuses it alone.
+        (own, own, 5, _corrupted),
+        (130, own, 5, _notGiven(130)),
+        (own, 131, 5, _notGiven(131)),
+        (130, 131, 5, _notGiven(130)),
+        (131, 130, 17, _notGiven(131)),
+      ]) {
+        await made.store.write(
+          'a',
+          Uint8List(length),
+          WriteOptions(
+            metadata: {metaSeal: naming(body: body, grant: grant)},
+          ),
+        );
+        final reason = 'suites $body and $grant over $length bytes';
+        await expectLater(sealed.read('a'), throwsA(refusal), reason: reason);
+        final info = (await made.store.head('a'))!;
+        expect(() => sealed.describe(info), throwsA(refusal), reason: reason);
+      }
+    });
+
     test('a suite that was not given names its number', () async {
       await over(writes: testOwnSuite)
           .write('a', Stream.value([1]), const WriteOptions());
@@ -649,6 +777,32 @@ OpenSeal _sealOf(void Function() onDispose) {
     chunkKeys: [_TellingKey(onDispose)],
     stored: (_, _) => throw UnimplementedError(),
   );
+}
+
+/// A store that answers [_body] for the body of every object, whatever their
+/// records say.
+final class _OtherBody extends ForwardingBackend {
+  _OtherBody(super.inner, this._body);
+
+  final Uint8List _body;
+
+  /// The most bytes a ranged read answered.
+  int most = 0;
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async {
+    final from = start < _body.length ? start : _body.length;
+    final to = from + length < _body.length ? from + length : _body.length;
+    if (to - from > most) most = to - from;
+    return _body.sublist(from, to);
+  }
+
+  @override
+  Stream<List<int>> readStream(String key) => Stream.value(_body);
 }
 
 /// A store whose next streamed read gives [_first], runs [_then], and gives no
