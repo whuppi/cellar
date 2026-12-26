@@ -64,7 +64,11 @@ String? _symbolicLink(String path, String target) {
 }
 
 String? _junction(String path, String target) {
-  final made = Process.runSync('cmd', ['/c', 'mklink', '/J', path, target]);
+  // `mklink` reads a `/` as the start of a switch.
+  final [link, folder] = [
+    for (final name in [path, target]) name.replaceAll('/', r'\'),
+  ];
+  final made = Process.runSync('cmd', ['/c', 'mklink', '/J', link, folder]);
   return made.exitCode == 0
       ? null
       : 'this system refuses a junction here: ${made.stderr}';
