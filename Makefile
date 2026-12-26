@@ -650,6 +650,7 @@ endif
 
 test-web:
 	@echo "=== Web: batteries + IndexedDB + Blob in real $(BROWSER), variant $(VARIANT) (dart test) ==="
+	@bash tool/disk_free.sh "at the start"
 	@mkdir -p $(TEST_RESULTS_DIR)
 	@if [ "$(BROWSER)" = "chrome" ] && [ "$$(uname -s)" = "Linux" ] && [ -n "$$CI" ]; then \
 	  base="$${CHROME_EXECUTABLE:-$$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)}"; \
@@ -660,6 +661,7 @@ test-web:
 	CI_ROOT=$$(bash tool/ci_tool.sh --root); \
 	rm -f $(TEST_RESULTS_DIR)/web.json; \
 	rc=0; env PATH="$$CI_ROOT/tool:$$PATH" $(DART) test $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json || rc=$$?; \
+	bash tool/disk_free.sh "at the end"; \
 	if [ $$rc -ne 0 ]; then echo "test-web: dart test ended with exit code $$rc"; $(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR); exit 1; fi; \
 	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER) || { echo "test-web: the check of the run's report failed"; exit 1; }
 
