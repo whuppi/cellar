@@ -94,7 +94,7 @@ import 'package:cellar/src/contract/write_options.dart';
 //
 // 2. No disk-space queries. `availableDiskSpace()` was always a lie —
 //    IndexedDB can't report it, and native answers vary by OS quota.
-//    Callers should handle WriteError (disk full) instead.
+//    Callers should handle StorageFullError instead.
 //
 // 3. Stream-first. `writeStream`/`readStream` are the primary paths.
 //    `write`/`read` buffer internally and exist for small-file

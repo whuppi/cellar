@@ -974,7 +974,8 @@ final class Cellar {
   /// (see [VolumeInUseError]) does not stop the rest, and one error names those
   /// that stayed.
   ///
-  /// Each object keeps its age.
+  /// Each object keeps its age, so an object older than the destination's
+  /// `maxAge` is evicted at the destination's next pass.
   ///
   /// An encrypted object stays encrypted, as [copy] says. The call stops at the
   /// first object it cannot carry, and the objects before it are done.
