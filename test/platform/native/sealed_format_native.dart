@@ -15,6 +15,7 @@ import '../../../tool/compat/native/pack_io.dart';
 import '../../../tool/compat/sealed/sealed_plan.dart';
 import '../../batteries/sealed_fixtures_shared.dart';
 import '../../batteries/sealed_on_disk_shared.dart';
+import '../../guards/pack_manifest.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 
@@ -86,12 +87,16 @@ void registerSealedFormatNativeTests() {
     }
 
     test('every committed store of sealed objects is opened here', () {
+      const fixtures = 'test/fixtures/compat';
       expect(
         [
-          for (final tag in Directory('test/fixtures/compat').listSync())
+          for (final folder in Directory(fixtures).listSync())
             for (final stack in [...sealedNativeStacks, sealedWebStack])
-              if (Directory('${tag.path}/$stack').existsSync())
-                '${tag.path}/$stack/seed_0',
+              if (Directory('${folder.path}/$stack').existsSync())
+                sealedFixturePath(
+                  packPathOf(folder.path, folder: fixtures),
+                  stack,
+                ),
         ],
         unorderedEquals([
           for (final tag in sealedFixtureTags)
@@ -101,6 +106,38 @@ void registerSealedFormatNativeTests() {
         reason: 'sealedFixtureTags names each folder that holds one',
       );
     });
+
+    test('a manifest has the same rows in the same order, whatever the system '
+        'puts between the names of a path', () {
+      const folder = 'test/fixtures/compat/v9.9.9';
+      const packs = [
+        'sealed/seed_0.cellarpack.gz',
+        'sealed/seed_1.cellarpack.gz',
+        'sealedParts/seed_0.cellarpack.gz',
+        'webSealed/seed_0.idb.json.gz',
+      ];
+      Map<String, String> rows(String separator) => packRows(folder, {
+        for (final (i, pack) in packs.indexed.toList().reversed)
+          '$folder$separator${pack.replaceAll('/', separator)}':
+              Uint8List.fromList([i]),
+      });
+      expect(rows(r'\').keys, packs);
+      expect('${rows(r'\').entries.toList()}', '${rows('/').entries.toList()}');
+    });
+
+    test('the manifest of each committed folder has the rows this system '
+        'reads there', () {
+      for (final tag in sealedFixtureTags) {
+        final folder = 'test/fixtures/compat/$tag';
+        final committed = File('$folder/$manifestName').readAsStringSync();
+        final rows = (jsonDecode(committed) as Map)['packs'] as Map;
+        expect(
+          packHashes(folder).entries.map((row) => '$row'),
+          rows.entries.map((row) => '$row'),
+        );
+        expect(withNewRows(committed, packHashes(folder)), committed);
+      }
+    }, timeout: t(30));
 
     test('the generator writes the two files of each stack, and then skips '
         'them', () async {
@@ -156,9 +193,14 @@ void registerSealedFormatNativeTests() {
 
 /// The files under [folder], by their path below it, in order.
 Map<String, Uint8List> _files(String folder) {
-  final files = Directory(folder).listSync(recursive: true).whereType<File>();
+  final files = {
+    for (final file in Directory(
+      folder,
+    ).listSync(recursive: true).whereType<File>())
+      packPathOf(file.path, folder: folder): file,
+  };
   return {
-    for (final file in files.toList()..sort((a, b) => a.path.compareTo(b.path)))
-      file.path.substring(folder.length + 1): file.readAsBytesSync(),
+    for (final path in files.keys.toList()..sort())
+      path: files[path]!.readAsBytesSync(),
   };
 }

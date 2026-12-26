@@ -4,6 +4,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import '../harness/real_time.dart';
 import '../harness/timeouts.dart';
 
 /// `copyPrefix` and `movePrefix` over the stack [create] builds: both work
@@ -329,6 +330,9 @@ void runMovePrefixBattery(
           try {
             await cellar.write('in/a', Uint8List.fromList([1]));
             final before = (await cellar.head('in/a'))!.agedFrom!;
+            // Each bucket stamps by itself: only inside one is a second stamp
+            // of the same clock step a later one.
+            await clockReadsLaterThan(before);
 
             await call(cellar);
 
@@ -338,7 +342,12 @@ void runMovePrefixBattery(
                     .agedFrom!;
             expect(
               after,
-              isMove ? before : predicate<DateTime>((t) => t.isAfter(before)),
+              isMove
+                  ? before
+                  : predicate<DateTime>(
+                      (t) => t.isAfter(before),
+                      'is later than $before, the age of the source',
+                    ),
             );
           } finally {
             await cellar.dispose();

@@ -113,13 +113,7 @@ void registerFileSystemForeignFilesTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('foreign_files_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     final disks = <String, Disk Function()>{
       'over the fake disk': FakeDisk.new,

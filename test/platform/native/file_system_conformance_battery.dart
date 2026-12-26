@@ -132,14 +132,7 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('conformance_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: a leaked temp dir is the OS's problem, not
-        // a test failure.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     FileSystemBackend tracked(FileSystemBackend backend) {
       addTearDown(backend.dispose);
