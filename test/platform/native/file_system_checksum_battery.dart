@@ -198,6 +198,8 @@ ChecksumStack _stackOver(
       checksum: checksum,
       verifyReads: verifyReads,
     );
+    // The encryption layer leaves the store under it to the one that opened it.
+    addTearDown(files.dispose);
     if (!encrypted) return files;
     return encryptedOver(files);
   },
@@ -210,13 +212,7 @@ void registerFileSystemChecksumTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('checksum_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     ChecksumStack realFolder({required bool encrypted}) {
       final base = '${tempRoot.path}/${counter++}';

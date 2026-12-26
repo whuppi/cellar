@@ -2,7 +2,7 @@
 /// and what it leaves behind.
 library;
 
-import 'dart:io' show Directory, File, FileSystemException;
+import 'dart:io' show Directory, File;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
@@ -90,11 +90,7 @@ void registerFileSystemMoveTests() {
     });
     tearDown(() async {
       await backend.dispose();
-      try {
-        await root.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
+      await deleteTempDir(root);
     });
 
     /// Every file under the root, relative, sorted.

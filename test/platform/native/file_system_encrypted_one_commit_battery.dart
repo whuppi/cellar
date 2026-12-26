@@ -14,13 +14,7 @@ void registerFileSystemEncryptedOneCommitTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('one_commit_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     runEncryptedOneCommitBattery('FileSystemBackend over a folder', () {
       final files = FileSystemBackend('${tempRoot.path}/${counter++}');

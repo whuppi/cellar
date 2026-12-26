@@ -29,24 +29,19 @@ void runRealFolderModel({
   late Directory tempRoot;
   var counter = 0;
   setUpAll(() async => tempRoot = await makeTempDir('stored_total_fs_'));
-  tearDownAll(() async {
-    try {
-      await tempRoot.delete(recursive: true);
-    } on FileSystemException {
-      // A failed delete is ignored: the folder is left in the temp area.
-    }
-  });
-
-  FileSystemBackend realFolder() =>
-      FileSystemBackend('${tempRoot.path}/${counter++}');
+  tearDownAll(() => deleteTempDir(tempRoot));
 
   runStoredTotalModelMode(
     encrypted
         ? 'EncryptedBackend over a real folder'
         : 'FileSystemBackend on a real folder',
-    () => plainStack(
-      encrypted ? storedBytesEncrypted(realFolder()) : realFolder(),
-    ),
+    () {
+      final files = FileSystemBackend('${tempRoot.path}/${counter++}');
+      return plainStack(
+        encrypted ? storedBytesEncrypted(files) : files,
+        close: files.dispose,
+      );
+    },
     seeds: 20,
     maxTouched: maxTouched,
     enforceOnWrite: enforceOnWrite,

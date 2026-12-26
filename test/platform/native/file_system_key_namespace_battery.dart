@@ -39,13 +39,7 @@ void registerFileSystemKeyNamespaceTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('key_namespace_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     group('FileSystemBackend over VolatileFileSystem', () {
       late VolatileFileSystem disk;
