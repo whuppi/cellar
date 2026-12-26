@@ -582,6 +582,35 @@ void registerRecordOfBodyTests() {
       }
       expect(evicted.length, lessThan(truth.length));
     });
+
+    test('that evicts reads one header for each encrypted object it evicts, '
+        'and none for a plain one', () async {
+      final raw = FileSystemBackend(laid('whole'));
+      addTearDown(raw.dispose);
+      final reads = HeaderReads(raw, _encryptor.headerSize);
+      final evicted = <String>[];
+      final cellar = Cellar.withBackends(
+        {'main': reads},
+        defaultBucket: 'main',
+        encryption: testEncryption(
+          legacy: testLegacy(encryptor: _encryptor, key: 'key'),
+        ),
+        encryptionModes: const {'main': EncryptionMode.byDefault},
+        lifecycles: {
+          'main': Lifecycle(
+            maxBytes: 1,
+            onEvicted: (_, entry, _) => evicted.add(entry.key),
+          ),
+        },
+      );
+      await cellar.open();
+      await cellar.runLifecycle();
+      await cellar.dispose();
+
+      expect(evicted, unorderedEquals(truth.keys));
+      final encrypted = truth.values.where((of) => of.$1);
+      expect(reads.count, encrypted.length);
+    });
   });
 
   group('a store of this build whose file times were lost', () {
