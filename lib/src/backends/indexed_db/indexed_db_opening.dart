@@ -373,12 +373,16 @@ StoreAccess accessOfName(String databaseName) {
 }
 
 /// Records whether the mark of [databaseName] forbids this build to change it,
-/// and tells each listener once when that starts. Called at every mark read.
+/// and tells each listener the access once, when that starts and when it ends.
+/// Called at every mark read. Under a worse access nothing changes for a
+/// listener, so nothing is told.
 void setReadOnly(String databaseName, {required bool forbidden}) {
   final name = _nameAccessOf(databaseName);
   if (name._readOnly == forbidden) return;
+  final before = accessOfName(databaseName);
   name._readOnly = forbidden;
-  if (forbidden) name._changes.add(StoreAccess.readOnlyByNewerBuild);
+  final now = accessOfName(databaseName);
+  if (now != before) name._changes.add(now);
 }
 
 /// Records that a newer build holds [databaseName], refused with [error], and
