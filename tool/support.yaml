@@ -412,13 +412,14 @@ rows:
   - { cell: native/support/linux/x64/pinned,       runner: ubuntu-24.04 }
   - { cell: native/test-unit/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-downgrade/linux/x64/pinned, runner: ubuntu-24.04 }
-  - { cell: native/test-unit/macos/arm64/pinned,   runner: macos-15 }
+  # Tests of 28 minutes, times 1.3, and a setup of 2: 82% and 86% of the default.
+  - { cell: native/test-unit/macos/arm64/pinned,   runner: macos-15, timeout_minutes: 40 }
   # Tests of 30 minutes and up to 6 for the lane of the committed stores, times 1.3
   # for a slow machine, and the setup: 2 minutes, and 5 on the Dart floor.
   - { cell: native/test-unit/windows/x64/pinned,   runner: windows-2025-vs2026, timeout_minutes: 45 }
   - { cell: native/test-unit/linux/arm64/pinned,   runner: ubuntu-24.04-arm }
   - { cell: native/test-unit/linux/x64/floor,      runner: ubuntu-24.04 }
-  - { cell: native/test-unit/macos/arm64/floor,    runner: macos-15 }
+  - { cell: native/test-unit/macos/arm64/floor,    runner: macos-15, timeout_minutes: 40 }
   - { cell: native/test-unit/windows/x64/floor,    runner: windows-2025-vs2026, timeout_minutes: 50 }
   - { cell: web/test-web/chrome/linux/newest/normal/js/pinned,  runner: ubuntu-24.04 }
   - { cell: web/test-web/chrome/macos/newest/normal/js/pinned,  runner: macos-15 }

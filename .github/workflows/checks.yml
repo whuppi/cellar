@@ -219,10 +219,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "pkg: Unit (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 36, hung: test-hung, class: portability }
+          - { name: "pkg: Unit (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 46, hung: test-hung, class: portability }
           - { name: "pkg: Unit (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 51, hung: test-hung, class: portability }
           - { name: "pkg: Unit (ubuntu-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04-arm'] }}", make: test-unit, args: "SLOWDOWN=6", timeout_minutes: 36, hung: test-hung, class: portability }
-          - { name: "pkg: Unit Dart floor (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 36, hung: test-hung, class: portability }
+          - { name: "pkg: Unit Dart floor (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 46, hung: test-hung, class: portability }
           - { name: "pkg: Unit Dart floor (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-unit, args: "SDK=floor SLOWDOWN=6", fvm-floor: true, timeout_minutes: 56, hung: test-hung, class: portability }
           - { name: "pkg: Web Chrome (macos-arm64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['macos-15'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, timeout_minutes: 36, hung: test-hung, class: portability }
           - { name: "pkg: Web Chrome (windows-x64) [portability]", runner: "${{ fromJSON(needs.plan.outputs.runners)['windows-2025-vs2026'] }}", make: test-web, args: "SLOWDOWN=6", chrome: true, timeout_minutes: 46, hung: test-hung, class: portability }
