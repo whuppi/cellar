@@ -1011,9 +1011,11 @@ void runCellarDisposeOpenBattery() {
           expect(store.late, isEmpty, reason: name);
           expect(
             store.made,
-            containsAll([if (name == 'one') 'sweep', 'stamp', 'commitToken']),
+            containsAll([if (name == 'one') 'sweep', 'stamp']),
             reason: 'the test reaches the capabilities of $name',
           );
+          // The pass and the count behind it ask the store nothing more.
+          expect(store.made, isNot(contains('commitToken')), reason: name);
         }
       });
     });

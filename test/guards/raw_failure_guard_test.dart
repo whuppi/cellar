@@ -354,8 +354,8 @@ void main() {
       ),
       (
         'handles.dart',
-        'await _failures.write(key, _owners.giveUp);',
-        'await _owners.giveUp();',
+        'await _failures.write(key, () => _owners.giveUp(keepFile: left.keepFile));',
+        'await _owners.giveUp(keepFile: left.keepFile);',
         'dispose of a handle',
       ),
       (
@@ -384,8 +384,8 @@ void main() {
       ),
       (
         'file_system_backend_io.dart',
-        "await _failures.write('', () => _owners.giveUp(keepFile: !idle));",
-        'await _owners.giveUp(keepFile: !idle);',
+        "await _failures.write('', () => _owners.giveUp(keepFile: keepFile));",
+        'await _owners.giveUp(keepFile: keepFile);',
         'dispose',
       ),
       (
