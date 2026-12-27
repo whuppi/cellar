@@ -15,8 +15,8 @@ import 'package:web/web.dart' as web;
 
 import '../../../tool/compat/web/idb_io.dart';
 import '../../batteries/hostile_record_battery.dart';
-import '../../harness/ends_with_test.dart';
 import '../../harness/damageable_store.dart';
+import '../../harness/test_scoped_store.dart';
 
 /// Opens [databaseName] through the browser, runs [body] and closes it.
 Future<T> _withDb<T>(

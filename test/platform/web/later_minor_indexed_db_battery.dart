@@ -11,7 +11,7 @@ import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/later_minor_shared.dart';
-import '../../harness/ends_with_test.dart';
+import '../../harness/test_scoped_store.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 

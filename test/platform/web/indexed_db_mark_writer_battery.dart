@@ -26,8 +26,8 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
         indexedDbBackendSettled;
 
 import '../../../tool/compat/web/idb_io.dart';
-import '../../harness/ends_with_test.dart';
 import '../../harness/gate_refusal_matcher.dart';
+import '../../harness/test_scoped_store.dart';
 import 'indexed_db_fixture_loader.dart';
 import 'indexed_db_helpers.dart';
 import 'old_stores.dart';

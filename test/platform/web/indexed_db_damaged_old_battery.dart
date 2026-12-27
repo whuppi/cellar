@@ -14,8 +14,8 @@ import 'package:test/test.dart';
 
 import '../../batteries/damaged_record_battery.dart'
     show runDamagedObjectChecks;
-import '../../harness/ends_with_test.dart';
 import '../../harness/damageable_store.dart';
+import '../../harness/test_scoped_store.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 

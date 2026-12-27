@@ -1,7 +1,7 @@
 /// Every IndexedDB database of the web suite ends with the test that opened it.
 ///
 /// A browser gives an origin a share of the disk, and a phone's share is small:
-/// a suite that keeps its databases to its end fills it. A web runner calls
+/// a suite that keeps its databases to its end fills it. The web suite calls
 /// [endDatabasesWithTheirTest] before it registers a battery. A battery gets a
 /// store with `endsWithTest`, or disposes the one it made.
 library;
@@ -123,7 +123,6 @@ void endDatabasesWithTheirTest() {
             for (final name in seen().left)
               if (await databaseExists(name)) name,
           ];
-    // ignore: avoid_print
     print(
       'databases at the end of the run: ${names.length}, and the origin stores '
       '${(estimate.usage / 1e6).round()} of ${(estimate.quota / 1e6).round()} '

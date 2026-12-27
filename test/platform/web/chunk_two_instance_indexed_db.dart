@@ -7,7 +7,7 @@ import 'package:cellar/backend.dart';
 
 import '../../batteries/chunk_drain_race_battery.dart' show GatedStore;
 import '../../batteries/chunk_two_instance_battery.dart';
-import '../../harness/ends_with_test.dart';
+import '../../harness/test_scoped_store.dart';
 import 'indexed_db_helpers.dart';
 
 var _databases = 0;

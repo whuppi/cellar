@@ -133,7 +133,6 @@ import '../batteries/stream_error_place_battery.dart';
 import '../batteries/two_writers_battery.dart';
 import '../batteries/walk_battery.dart';
 import '../batteries/whole_number_battery.dart';
-import '../harness/ends_with_test.dart';
 import '../harness/damageable_store.dart';
 import '../harness/checksum_stacks.dart';
 import '../harness/faulty_backend.dart';
@@ -175,6 +174,7 @@ import '../platform/web/support_probe_battery.dart';
 import '../platform/web/volumes_battery.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/test_encryption.dart';
+import '../harness/test_scoped_store.dart';
 
 void runWebBatteries() {
   runPureKeyLengthBatteries();
