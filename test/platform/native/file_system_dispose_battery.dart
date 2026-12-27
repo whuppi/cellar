@@ -6,11 +6,14 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cellar/backend.dart' show Durability;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/helper_isolate.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../harness/hold.dart';
+import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -32,7 +35,100 @@ final class _HeldOpening extends VolatileFileSystem {
   }
 }
 
+/// A disk whose next flush is held while [hold] is set: a native call that has
+/// not come back.
+final class _HeldFlush extends VolatileFileSystem {
+  Hold? hold;
+
+  @override
+  Future<void> flush({
+    required List<String> files,
+    required List<String> folders,
+    required Durability level,
+  }) async {
+    final held = hold;
+    hold = null;
+    await held?.arrive();
+    await super.flush(files: files, folders: folders, level: level);
+  }
+
+  /// Whether the owner [id] of the store at [bucket] is alive to every other
+  /// instance: its file is there and its lock is taken.
+  Future<bool> ownerLives(String bucket, String id) async {
+    final path = '$bucket/.cellar/owners/$id';
+    return await fileExists(path) && await isLockFree(path) == false;
+  }
+}
+
+/// Opens the named pipe at [path] to read: a native call that comes back only
+/// once somebody opens it to write.
+void Function() _openPipe(String path) =>
+    () => File(path).openSync().closeSync();
+
 void registerFileSystemDisposeTests() {
+  test('a native call that outlives the dispose keeps the owner until it has '
+      'ended', () async {
+    final disk = _HeldFlush();
+    final backend = fileSystemBackendWithSeams(
+      '/bucket',
+      os: disk,
+      ownerId: _ownerId,
+      disposeWait: Duration.zero,
+    );
+    await backend.write('x', Uint8List(3));
+    expect(await disk.ownerLives('/bucket', _ownerId), isTrue);
+
+    final native = disk.hold = Hold();
+    final write = backend
+        .write('a', Uint8List(3))
+        .then<void>((_) {}, onError: (Object _) {});
+    await native.reached;
+    await backend.dispose();
+    expect(
+      await disk.ownerLives('/bucket', _ownerId),
+      isTrue,
+      reason: 'the call still runs, and another instance may take its files',
+    );
+
+    native.release();
+    await write;
+    for (var i = 0; i < 20; i++) {
+      await eventLoopTurn();
+    }
+    expect(
+      await disk.ownerLives('/bucket', _ownerId),
+      isFalse,
+      reason: 'the call has ended, and the owner goes with it',
+    );
+  });
+
+  test(
+    'dispose returns at its bound when the native helper never answers',
+    () async {
+      final root = await makeTempDir('fs_helper_');
+      addTearDown(() => root.delete(recursive: true));
+      final pipe = '${root.path}/pipe';
+      final made = Process.runSync('mkfifo', [pipe]);
+      expect(made.exitCode, 0, reason: '${made.stderr}');
+      final backend = fileSystemBackendWithSeams(
+        '${root.path}/bucket',
+        ownerId: _ownerId,
+        disposeWait: const Duration(milliseconds: 200),
+      );
+      await backend.write('x', Uint8List(3));
+      final native = helperIsolate.run(_openPipe(pipe));
+      addTearDown(() async {
+        File(pipe).openSync(mode: FileMode.writeOnly).closeSync();
+        await native;
+      });
+      await backend.dispose().boundedStep(
+        const Duration(seconds: 3),
+        'the dispose returns while the helper is in its call',
+      );
+    },
+    skip: Platform.isWindows ? 'Windows has no pipe in a folder' : false,
+  );
+
   for (final (what, start) in [
     ('a read', (FileSystemBackend store) => store.readStream('a')),
     ('a walk', (FileSystemBackend store) => store.walk('')),
