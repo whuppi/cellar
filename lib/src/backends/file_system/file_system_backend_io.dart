@@ -578,7 +578,8 @@ final class FileSystemBackend with DisposeGuard implements StorageBackend {
   /// Waits at most five seconds: for the calls in flight, for the owner file and
   /// its lock, and for the native helper.
   ///
-  /// At the bound a write from a stream lets go of the stream and throws the
+  /// At the bound the backend takes on nothing more and ends what it began. A
+  /// write from a stream lets go of the stream, closes its file and throws the
   /// disposed [StateError]. A file call that has not come back is left to end by
   /// itself, and this backend stays the owner of its files until it has: no
   /// other backend on the folder removes them before. A call that never comes
