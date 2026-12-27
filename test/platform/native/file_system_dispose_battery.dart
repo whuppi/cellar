@@ -301,7 +301,9 @@ void registerFileSystemDisposeTests() {
         'the dispose returns while the helper is in its call',
       );
     },
-    skip: Platform.isWindows ? 'Windows has no pipe in a folder' : false,
+    skip: Platform.isMacOS || Platform.isLinux
+        ? false
+        : 'no mkfifo to make a named pipe with',
   );
 
   for (final (what, start) in [
