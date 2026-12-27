@@ -11,6 +11,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/cellar/cellar_assembly.dart';
 import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/cellar_stores.dart';
+import 'package:cellar/src/cellar/dispose_together.dart';
 import 'package:cellar/src/cellar/store_access_watch.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
@@ -350,6 +351,23 @@ Cellar _cellarOver(_HeldFirstCall backend) => Cellar.withBackends(
   lifecycles: {'default': const Lifecycle(maxAge: Duration(days: 1))},
 );
 
+/// A backend whose dispose ends when [release] says so, and then throws when it
+/// [fails].
+final class _SlowDispose extends ForwardingBackend {
+  _SlowDispose({this.fails}) : super(InMemoryBackend());
+
+  final String? fails;
+  final Completer<void> release = Completer<void>();
+  int disposes = 0;
+
+  @override
+  Future<void> dispose() async {
+    disposes++;
+    await release.future;
+    if (fails case final what?) throw StateError(what);
+  }
+}
+
 /// How long, in fake time, the dispose of a cellar takes when each of its
 /// [count] buckets is stuck in a pass and in a sweep of its leftovers.
 Future<Duration> _stuckDispose(int count) => runFakeTime((time) async {
@@ -617,6 +635,31 @@ void runCellarDisposeOpenBattery() {
       }
     },
   );
+
+  group('backends that are disposed together', () {
+    test('side by side, each once, and a failure stops no other', () async {
+      final slow = _SlowDispose(), torn = _SlowDispose(fails: 'torn');
+      final last = _SlowDispose(fails: 'last');
+      final together = disposeTogether([slow, torn, slow, last, torn]);
+      await eventLoopTurn();
+      expect([slow, torn, last].map((backend) => backend.disposes), [
+        1,
+        1,
+        1,
+      ], reason: 'one waits for another, or is disposed twice');
+      // The last one given fails first by the clock.
+      last.release.complete();
+      await eventLoopTurn();
+      torn.release.complete();
+      await eventLoopTurn();
+      slow.release.complete();
+      expect(
+        [for (final failure in await together) '${failure?.error}'],
+        ['null', 'Bad state: torn', 'Bad state: last'],
+        reason: 'every failure is kept, in the order given',
+      );
+    });
+  });
 
   group('Cellar.dispose and the layers a cellar builds', () {
     test('every layer is disposed, and no backend of the caller is', () async {
