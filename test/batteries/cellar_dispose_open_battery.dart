@@ -13,13 +13,146 @@ import 'package:cellar/src/cellar/cellar_origin.dart';
 import 'package:cellar/src/cellar/cellar_stores.dart';
 import 'package:cellar/src/cellar/store_access_watch.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 
+import '../harness/capability_wrapper.dart';
+import '../harness/fake_time.dart';
+import '../harness/hold.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/no_timers.dart';
 import '../harness/step_log.dart';
 import '../harness/test_encryption.dart';
 import '../harness/test_seal_ciphers.dart';
+
+/// Counts the calls that begin or end once [closed] is set, and holds each
+/// write of the bucket's record while [records] is set. It offers no
+/// capability, so every call a cellar makes comes through here.
+final class _AfterClose extends CapabilityWrapper {
+  _AfterClose(super.inner);
+
+  Hold? records;
+  int recordsWritten = 0;
+  bool closed = false;
+  final List<String> late = [];
+
+  void _note(String what) {
+    if (closed) late.add(what);
+  }
+
+  Future<T> _call<T>(String name, Future<T> Function() run) async {
+    _note('$name begins');
+    try {
+      return await run();
+    } finally {
+      _note('$name ends');
+    }
+  }
+
+  Stream<T> _stream<T>(String name, Stream<T> Function() run) async* {
+    _note('$name begins');
+    try {
+      yield* run();
+    } finally {
+      _note('$name ends');
+    }
+  }
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) => _call('write of $key', () async {
+    if (isStateKey(key)) await records?.arrive();
+    await super.write(key, bytes, options);
+    if (isStateKey(key)) recordsWritten++;
+  });
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) => _call(
+    'writeStream of $key',
+    () => super.writeStream(key, byteStream, options),
+  );
+
+  @override
+  Stream<List<int>> readStream(String key) =>
+      _stream('readStream of $key', () => super.readStream(key));
+
+  @override
+  Future<Uint8List> read(String key) =>
+      _call('read of $key', () => super.read(key));
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) => _call(
+    'readRange of $key',
+    () => super.readRange(key, start: start, length: length),
+  );
+
+  @override
+  Future<ObjectInfo?> head(String key) =>
+      _call('head of $key', () => super.head(key));
+
+  @override
+  Future<bool> exists(String key) =>
+      _call('exists of $key', () => super.exists(key));
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) =>
+      _call('delete of $key', () => super.delete(key, ifMatch: ifMatch));
+
+  @override
+  Future<void> deletePrefix(String prefix) =>
+      _call('deletePrefix', () => super.deletePrefix(prefix));
+
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
+      _stream('walk', () => super.walk(prefix, withInfo: withInfo));
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    bool withInfo = false,
+  }) => _call(
+    'listPage',
+    () => super.listPage(
+      prefix,
+      cursor: cursor,
+      limit: limit,
+      withInfo: withInfo,
+    ),
+  );
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) =>
+      _call('copy of $sourceKey', () => super.copy(sourceKey, destKey));
+
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) => _call(
+    'replaceMetadata of $key',
+    () => super.replaceMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+      ifMatch: ifMatch,
+    ),
+  );
+}
 
 /// A backend whose first call (a read or a head) waits until [release], then
 /// answers, or fails when [failAfterRelease] is set.
@@ -417,6 +550,105 @@ void runCellarDisposeOpenBattery() {
         await pass.then<void>((_) {}, onError: (Object _) {});
       },
     );
+
+    // A pass asks for the save of its bucket's record as it ends, and nobody
+    // waits for that save but the dispose.
+    for (final count in [1, 2, 3]) {
+      for (final together in [false, true]) {
+        test('$count ${count == 1 ? 'bucket' : 'buckets'}, each in a pass that '
+            'ends ${together ? 'with the others' : 'before the next one'}: no '
+            'call of a backend begins or ends after the dispose', () {
+          return runFakeTime((time) async {
+            final names = [for (var i = 0; i < count; i++) 'bucket$i'];
+            final stores = {
+              for (final name in names) name: _AfterClose(InMemoryBackend()),
+            };
+            final passes = {for (final name in names) name: Hold()};
+            // Each answer is later than the one before, so every pass has a
+            // time to save.
+            var answers = 0;
+            final cellar = Cellar.withBackends(
+              stores,
+              defaultBucket: names.first,
+              trustedNow: () async => DateTime.utc(2030, 1, 1, 0, answers++),
+              lifecycles: {
+                for (final name in names)
+                  name: Lifecycle(
+                    maxBytes: 4,
+                    // A bucket keeps a record when it has an age rule.
+                    maxAge: const Duration(days: 3650),
+                    canEvict: (_) async {
+                      await passes[name]!.arrive();
+                      return false;
+                    },
+                  ),
+              },
+            );
+            // Fake time that passes lets all go on that nothing holds.
+            Future<void> settle() => time.elapse(const Duration(seconds: 1));
+
+            await cellar.open();
+            await settle();
+            for (final name in names) {
+              await cellar.write('a', Uint8List(5), bucket: name);
+            }
+            await settle();
+            final written = {
+              for (final name in names) name: stores[name]!.recordsWritten,
+            };
+            for (final store in stores.values) {
+              store.records = Hold();
+            }
+
+            final running = [
+              for (final name in names)
+                cellar
+                    .runLifecycle(bucket: name)
+                    .then<void>((_) {}, onError: (Object _) {}),
+            ];
+            await settle();
+            for (final name in names) {
+              await passes[name]!.reached;
+            }
+
+            final disposing = cellar.dispose().then((_) {
+              for (final store in stores.values) {
+                store.closed = true;
+              }
+            });
+            for (final name in names) {
+              passes[name]!.release();
+              if (!together) await settle();
+            }
+            await settle();
+            // Every pass has ended, and the first save of a record is held in
+            // its store: a dispose that has returned by now left it behind.
+            for (final store in stores.values) {
+              store.records!.release();
+            }
+            await disposing;
+            await Future.wait(running);
+            await settle();
+
+            expect(
+              {
+                for (final name in names)
+                  if (stores[name]!.late.isNotEmpty) name: stores[name]!.late,
+              },
+              isEmpty,
+              reason: 'the calls that began or ended after the dispose',
+            );
+            for (final name in names) {
+              expect(
+                stores[name]!.recordsWritten,
+                greaterThan(written[name]!),
+                reason: 'the record of $name is saved',
+              );
+            }
+          });
+        });
+      }
+    }
 
     test('runLifecycle before open throws StateError', () async {
       final cellar = Cellar.withBackends({
