@@ -375,7 +375,10 @@ void registerIndexedDbDisposeWorkTests() {
             calls.at('getAll', takeAway);
             return;
           }
-          store.transaction.db.dispatchEvent(web.Event('close'));
+          final lost = store.transaction.db;
+          lost.dispatchEvent(web.Event('close'));
+          // As the browser has: it ends once this read has.
+          lost.close();
           calls.at('open', refuse);
         }
 
