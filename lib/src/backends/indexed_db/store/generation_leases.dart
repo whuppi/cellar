@@ -326,6 +326,7 @@ final class GenerationLeases {
     );
     if (release == null) return;
     try {
+      if (_connection.isDisposed) return;
       await _deletePartsIfDead(key, generation);
     } finally {
       await release();

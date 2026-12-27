@@ -271,6 +271,7 @@ final class IdbConnection with DisposeGuard {
       final refusal = supersededOf(databaseName);
       if (refusal != null) throw refusal;
       await awaitClosedConnections(databaseName);
+      if (isDisposed) throw disposedError();
       _repairing = version != databaseVersionOf(indexedDbSchemaVersion);
       var answer = await _openRound(version, key, opening);
       if (answer.versionError) {
@@ -458,6 +459,11 @@ final class IdbConnection with DisposeGuard {
     String key,
     IndexedDbOpening opening,
   ) async {
+    // A backend disposed while its request ran reads nothing from it.
+    if (isDisposed) {
+      connectionClosed(db);
+      throw disposedError();
+    }
     try {
       await _checkFormatMark(db, key);
     } catch (error, stack) {
@@ -467,7 +473,7 @@ final class IdbConnection with DisposeGuard {
       Error.throwWithStackTrace(error, stack);
     }
     if (!isOpenConnection(db)) return null;
-    // A backend disposed while its request ran keeps no connection.
+    // Nor does one disposed while the mark was read keep it.
     if (isDisposed) {
       connectionClosed(db);
       throw disposedError();
@@ -507,6 +513,7 @@ final class IdbConnection with DisposeGuard {
 
   Future<int?> _openedVersion() async {
     await awaitClosedConnections(databaseName);
+    if (isDisposed && !hasListenersOf(databaseName)) return null;
     final completer = Completer<int?>();
     final web.IDBOpenDBRequest request;
     try {

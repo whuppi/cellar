@@ -49,7 +49,14 @@ final class IndexedDbOpening {
   ) {
     final locks = _locks;
     if (locks != null) {
-      _poll = _openingPeriodic(heldAfter, (_) => unawaited(_askHeld(locks)));
+      // A question the page refuses, as one that is going away does, proves no
+      // hold: the next one asks again.
+      _poll = _openingPeriodic(
+        heldAfter,
+        (_) => unawaited(
+          _askHeld(locks).then<void>((_) {}, onError: (Object _) {}),
+        ),
+      );
     }
   }
 

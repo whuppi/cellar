@@ -107,6 +107,7 @@ final class IndexedDbBackend with DisposeGuard implements StorageBackend {
       handles: _handles,
       raw: _raw,
       checkNotDisposed: checkNotDisposed,
+      onNotice: onNotice,
     );
     _raw.onFirstOperation = _startOpening;
     if (globalLockManager() == null) {
@@ -136,25 +137,30 @@ final class IndexedDbBackend with DisposeGuard implements StorageBackend {
   /// awaited by it.
   Future<void>? _opening;
 
-  Future<void> _trackOpening(Future<void> run) {
-    final tracked = run.then<void>((_) {}, onError: (Object _) {});
-    _raw.background.add(tracked);
-    return tracked;
+  /// Starts [sweep], the first one of this backend or a later one. A dispose
+  /// waits for each. The answer completes when it has ended, however it ends.
+  Future<void> _tracked(Future<void> sweep) {
+    final ended = sweep.then<void>((_) {}, onError: (Object _) {});
+    _raw.background.add(ended);
+    return ended;
   }
 
   void _startOpening() {
     if (_opening != null) return;
-    _opening = _trackOpening(_sweepLeftovers());
+    _opening = _tracked(_sweepLeftovers());
   }
 
   /// Starts the open sweep: tombstone retries, handle folders of gone
   /// instances, the older-layout check once, and the parts no record names. A
   /// failure of the opening's run is ignored: the next sweep removes what this
-  /// one did not.
+  /// one did not. A backend that is disposed meanwhile stops it at its next
+  /// step.
   Future<void> _sweepLeftovers({DateTime? deletionNow}) async {
     try {
       await _raw.ensureOlder();
+      if (_raw.isDisposed) return;
       await _volumes.sweepTombstones(deletionNow: deletionNow);
+      if (_raw.isDisposed) return;
       await _raw.sweepGenerations();
     } on IncompatibleStoreError catch (error, stack) {
       // A mark that forbids changes skips the sweep in silence.
@@ -455,10 +461,17 @@ final class _IndexedDbSweeper implements LeftoverSweeper {
     final opening = _backend._opening;
     if (opening == null) {
       final run = _backend._sweepLeftovers(deletionNow: deletionNow);
-      _backend._opening = _backend._trackOpening(run);
+      _backend._opening = _backend._tracked(run);
       return run;
     }
+    final run = _after(opening, deletionNow);
+    unawaited(_backend._tracked(run));
+    return run;
+  }
+
+  Future<void> _after(Future<void> opening, DateTime? deletionNow) async {
     await opening;
+    if (_backend._raw.isDisposed) return;
     await _backend._sweepLeftovers(deletionNow: deletionNow);
   }
 }

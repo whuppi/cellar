@@ -13,8 +13,10 @@ import 'package:cellar/src/backends/indexed_db/store/volume_registry.dart'
     show VolumeRecord;
 import 'package:cellar/src/contract/capabilities/volume_host.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/volume.dart';
 import 'package:cellar/src/foundation/background_work.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
@@ -83,9 +85,13 @@ final class VolumeHostStore {
     required this._handles,
     required this._raw,
     required this.checkNotDisposed,
+    required this.onNotice,
   });
   final Handles _handles;
   final IndexedDbStore _raw;
+
+  /// Hears of the storage of a deleted volume that could not be removed.
+  final void Function(StorageNotice notice)? onNotice;
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
@@ -135,8 +141,10 @@ final class VolumeHostStore {
     }
 
     Future<void> send() async {
-      final leave = await _raw.mayChangeOrNull('');
-      if (leave == null) {
+      // A disposed backend asks for nothing: the volume stays for the next
+      // sweep of the store.
+      final leave = _raw.isDisposed ? null : await _raw.mayChangeOrNull('');
+      if (leave == null || _raw.isDisposed) {
         answered();
         giveUp();
         return;
@@ -174,17 +182,33 @@ final class VolumeHostStore {
       settle();
       finishRemoved();
     });
+    // Nobody waits for the request itself, and its call may have answered: an
+    // error of the store is told, and the volume stays for the next sweep.
+    void failed(Object error, StackTrace _) {
+      answered();
+      giveUp();
+      if (_raw.isDisposed) return;
+      tell(
+        () => onNotice?.call(
+          StorageNotice(
+            'The storage of a deleted volume, the database "$name", could not '
+            'be removed now: $error. The next open of the store removes it.',
+          ),
+        ),
+      );
+    }
+
     // At once, or after the page's closed connections of this name are gone,
     // as an open does.
-    if (hasClosedConnections(name)) {
-      unawaited(awaitClosedConnections(name).then((_) => send()));
-    } else {
-      unawaited(send());
-    }
+    final sent = hasClosedConnections(name)
+        ? awaitClosedConnections(name).then((_) => send())
+        : send();
+    unawaited(sent.then<void>((_) {}, onError: failed));
     return answer;
   }
 
   Future<void> _forget(String name) async {
+    if (_raw.isDisposed) return;
     try {
       await _raw.removeTombstone(name);
     } catch (_) {
@@ -193,11 +217,13 @@ final class VolumeHostStore {
   }
 
   /// Removes the databases and folders that tombstones name, then the handles
-  /// of gone instances.
+  /// of gone instances. A backend that is disposed meanwhile stops it at its
+  /// next step.
   Future<void> sweepTombstones({DateTime? deletionNow}) async {
     checkNotDisposed();
     final removals = <Future<void>>[];
     for (final tombstone in await _raw.tombstones()) {
+      if (_raw.isDisposed) break;
       if (tombstone.copy) {
         await _sweepCopy(
           tombstone.name,
@@ -210,6 +236,7 @@ final class VolumeHostStore {
       }
     }
     await Future.wait(removals);
+    if (_raw.isDisposed) return;
     await _handles.sweep();
   }
 
@@ -236,6 +263,7 @@ final class VolumeHostStore {
     );
     if (release == null) return;
     try {
+      if (_raw.isDisposed) return;
       if (await _raw.hasTombstone(name)) await discard(name, form);
     } finally {
       await release();
@@ -295,14 +323,19 @@ final class VolumeHostStore {
     throw VolumeInUseError([key]);
   }
 
-  Future<void> _removeVolumeFolder(String name) async {
+  /// Removes the folder [name], and answers whether it is gone. A backend that
+  /// is disposed meanwhile leaves it to the next sweep.
+  Future<bool> _removeVolumeFolder(String name) async {
+    if (_raw.isDisposed) return false;
     final parent = await VolumeOpfs.at(
       '${VolumeOpfs.root}/d-${Uri.encodeComponent(_raw.databaseName)}',
     );
-    if (parent == null) return;
+    if (parent == null) return true;
+    if (_raw.isDisposed) return false;
     await parent
         .removeEntry(name, web.FileSystemRemoveOptions(recursive: true))
         .toDart;
+    return true;
   }
 
   ({Future<void> settled, Future<void> removed}) _discardFolderEnds(
@@ -311,13 +344,16 @@ final class VolumeHostStore {
     late final Future<void> run;
     run = () async {
       try {
-        await _removeVolumeFolder(name);
+        if (!await _removeVolumeFolder(name)) return;
       } catch (_) {
         return;
       }
       await _forget(name);
     }();
     released.add(run);
+    // No open handle holds a folder back as an engine holds a database, so a
+    // dispose waits for this one.
+    _raw.background.add(run);
     return (settled: run, removed: run);
   }
 

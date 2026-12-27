@@ -214,12 +214,15 @@ final class Handles {
 
   /// Removes the handle folders of instances that are gone.
   Future<void> sweep() async {
+    if (_raw.isDisposed) return;
     final locks = globalLockManager();
     final storage = VolumeOpfs.manager();
     if (locks == null || storage == null) return;
     try {
       final root = await storage.getDirectory().toDart;
+      if (_raw.isDisposed) return;
       final handles = await root.getDirectoryHandle(_handlesFolder).toDart;
+      if (_raw.isDisposed) return;
       final database = await handles
           .getDirectoryHandle(_handleDatabaseFolder)
           .toDart;
@@ -233,6 +236,7 @@ final class Handles {
         instances.add(step.getProperty<JSString>('value'.toJS).toDart);
       }
       for (final instance in instances) {
+        if (_raw.isDisposed) return;
         if (instance == _handleInstance) continue;
         try {
           final letGo = await holdLock(
@@ -242,6 +246,7 @@ final class Handles {
           );
           if (letGo == null) continue;
           try {
+            if (_raw.isDisposed) return;
             await database
                 .removeEntry(
                   instance,
