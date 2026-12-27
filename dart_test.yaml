@@ -32,8 +32,11 @@ tags:
 timeout: 0.1666x
 
 # A suite that never loads gives up after this long on every row. It is an
-# exact time, not multiplied by SLOW: the runner's default is no limit.
-suite_load_timeout: 3m
+# exact time, not multiplied by SLOW: the runner's default is no limit. It holds
+# the compile, the start of the browser and the declaration of every test. The
+# web suite took 170 seconds to its first result on the slowest row, an iPhone
+# simulator: times 1.3 that is 221.
+suite_load_timeout: 4m
 
 # On CI (Chrome for Testing), --no-sandbox is required because the SUID
 # sandbox binary isn't included. Locally this flag is harmless.
