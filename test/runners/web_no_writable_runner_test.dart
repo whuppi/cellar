@@ -16,9 +16,11 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
+import '../platform/web/test_databases.dart';
 import 'web_batteries.dart';
 
 void main() {
+  endDatabasesWithTheirTest();
   _deleteCreateWritable();
 
   test(

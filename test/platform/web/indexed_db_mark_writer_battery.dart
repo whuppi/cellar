@@ -26,6 +26,7 @@ import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
         indexedDbBackendSettled;
 
 import '../../../tool/compat/web/idb_io.dart';
+import '../../harness/ends_with_test.dart';
 import '../../harness/gate_refusal_matcher.dart';
 import 'indexed_db_fixture_loader.dart';
 import 'indexed_db_helpers.dart';
@@ -386,7 +387,7 @@ void registerIndexedDbMarkWriterTests() {
         'pass and its state record change nothing', () async {
       final name = await _seededAndRaised('cellar_mark_cellar_${_databases++}');
       final before = await _dumpOf(name);
-      final backend = IndexedDbBackend(databaseName: name);
+      final backend = endsWithTest(IndexedDbBackend(databaseName: name));
       final cellar = Cellar.withBackends({
         'default': backend,
       }, defaultBucket: 'default');

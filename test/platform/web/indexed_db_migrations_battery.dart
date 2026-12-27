@@ -2948,6 +2948,10 @@ void runIndexedDbMigrationsBattery() {
       } finally {
         db.close();
         await host.dispose();
+        // The dispose ends the drain, which waits for the test until now.
+        final gone = built.dispose();
+        drainHeld.complete();
+        await gone;
       }
     }, timeout: t(20));
   });

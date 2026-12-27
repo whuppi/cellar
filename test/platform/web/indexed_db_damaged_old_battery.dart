@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 
 import '../../batteries/damaged_record_battery.dart'
     show runDamagedObjectChecks;
+import '../../harness/ends_with_test.dart';
 import '../../harness/damageable_store.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
@@ -95,7 +96,9 @@ void registerIndexedDbDamagedOldTests() {
         // so the store keeps its reader of the old layout.
         await makeOldStore(name);
         await plantPlainOldRecord(name, 'keep__g0__c0', _bytes('kept'));
-        return damageable(IndexedDbBackend(databaseName: name), (key) async {
+        return damageable(endsWithTest(IndexedDbBackend(databaseName: name)), (
+          key,
+        ) async {
           await rawDelete(name, 'objects', key.toJS);
           await shape.plant(name, key);
         });

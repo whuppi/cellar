@@ -13,8 +13,10 @@ import 'dart:js_interop_unsafe';
 import 'package:test/test.dart';
 
 import '../platform/web/indexed_db_no_blob_put_battery.dart';
+import '../platform/web/test_databases.dart';
 
 void main() {
+  endDatabasesWithTheirTest();
   _refuseBlobPuts();
   runNoBlobPutBattery();
 }

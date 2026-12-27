@@ -15,6 +15,7 @@ import 'package:web/web.dart' as web;
 
 import '../../../tool/compat/web/idb_io.dart';
 import '../../batteries/hostile_record_battery.dart';
+import '../../harness/ends_with_test.dart';
 import '../../harness/damageable_store.dart';
 
 /// Opens [databaseName] through the browser, runs [body] and closes it.
@@ -147,7 +148,7 @@ Future<Map<String, Object?>?> rawObjectRecord(
 
 /// An IndexedDB store whose records a test can damage.
 DamageableStore damageableIndexedDb(String databaseName) => (
-  backend: IndexedDbBackend(databaseName: databaseName),
+  backend: endsWithTest(IndexedDbBackend(databaseName: databaseName)),
   damage: (key, how) async {
     final record = (await rawObjectRecord(databaseName, key))!;
     await rawPut(
@@ -178,7 +179,7 @@ Object? _hostileValue(Object? value) {
 
 /// An IndexedDB store whose object rows a test can rewrite field by field.
 HostileStore hostileIndexedDb(String databaseName) => (
-  backend: IndexedDbBackend(databaseName: databaseName),
+  backend: endsWithTest(IndexedDbBackend(databaseName: databaseName)),
   change: (key, change) async {
     final row = change((await rawObjectRecord(databaseName, key))!);
     await rawPut(
@@ -359,7 +360,7 @@ Future<void> makeOldStore(String databaseName) async {
 /// Creates the 2.0.0 stores of [databaseName] without writing a record, so a
 /// test can plant records straight through the browser.
 Future<void> ensureStoreSchema(String databaseName) async {
-  final backend = IndexedDbBackend(databaseName: databaseName);
+  final backend = endsWithTest(IndexedDbBackend(databaseName: databaseName));
   try {
     await backend.exists('');
   } finally {
