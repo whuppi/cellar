@@ -12,6 +12,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
+import '../../harness/bytes_by.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 import 'repointed_blobs.dart';
@@ -19,9 +20,7 @@ import 'repointed_blobs.dart';
 const int _part = 4 * 1024 * 1024;
 
 /// Three parts, no two bytes near each other alike.
-final Uint8List _old = Uint8List.fromList([
-  for (var i = 0; i < 3 * _part; i++) i % 251,
-]);
+final Uint8List _old = bytesBy(3 * _part, (i) => i % 251);
 
 final Uint8List _next = Uint8List(3 * _part)..fillRange(0, 3 * _part, 0xFF);
 

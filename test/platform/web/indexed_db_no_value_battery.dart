@@ -6,13 +6,13 @@ library;
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
-import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart'
     show debugBeforeDrain;
 import 'package:test/test.dart';
 
+import '../../harness/bytes_by.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -84,7 +84,7 @@ const _noValue = 'the browser returned no value for a stored row';
 
 void runIndexedDbNoValueBattery() {
   group('IndexedDbBackend row without a value', () {
-    final body = Uint8List.fromList([for (var i = 0; i < 40000; i++) i & 0xff]);
+    final body = bytesBy(40000, (i) => i & 0xff);
     late String name;
     late IndexedDbBackend backend;
 

@@ -11,11 +11,12 @@ import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/timeouts.dart';
 
-Uint8List _bytes(int n) => Uint8List.fromList(List<int>.filled(n, 7));
+Uint8List _bytes(int n) => bytesBy(n, (_) => 7);
 
 /// A device clock a test moves: its wall time is set, and its monotonic
 /// reading moves only when [elapse] says time went by.

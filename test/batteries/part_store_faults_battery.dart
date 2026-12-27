@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreSettled;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/failing_part_store.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/timeouts.dart';
@@ -19,7 +20,7 @@ import '../harness/timeouts.dart';
 const _partSize = 64;
 
 Uint8List _bytes(int length, [int salt = 0]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// A store that answers a fault in place of a result: once, for the next change
 /// of [_key], after or before the change took effect.

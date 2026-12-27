@@ -15,6 +15,7 @@ import '../conformance/broken_backends.dart';
 import '../doc_samples/run/conformance.dart' as conformance;
 import '../doc_samples/run/profile_keys.dart';
 import '../doc_samples/run/readme.dart' as readme;
+import '../harness/bytes_by.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/test_encryption.dart';
 import '../harness/test_seal_ciphers.dart';
@@ -30,7 +31,7 @@ final WrappingKey _newKey = WrappingKey(
 );
 
 Uint8List _bytes(int length, int seed) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i + seed) % 251]);
+    bytesBy(length, (i) => (i + seed) % 251);
 
 Future<Cellar> _open(InMemoryBackend store, WrappingKeys keys) async {
   final cellar = Cellar.withBackends(

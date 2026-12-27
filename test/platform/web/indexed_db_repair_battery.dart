@@ -16,6 +16,7 @@ import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
@@ -75,8 +76,7 @@ Future<void> _upgradeDroppingObjects(String name, int version) {
   );
 }
 
-Uint8List _bytes(int length) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) i % 256]);
+Uint8List _bytes(int length) => bytesBy(length, (i) => i % 256);
 
 /// A backend on [name] works: it writes, reads back what it wrote, and the
 /// name is neither superseded nor held.

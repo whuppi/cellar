@@ -8,6 +8,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/rules/key_validation.dart' show stateKey;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/test_seal_ciphers.dart';
 import '../harness/test_encryption.dart';
@@ -28,8 +29,7 @@ typedef ClaimStore = ({
 
 const int _chunk = 4096;
 
-Uint8List _bytes(int length) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) i % 251]);
+Uint8List _bytes(int length) => bytesBy(length, (i) => i % 251);
 
 WrappingKey _key(String id, int seed) =>
     WrappingKey(id, Uint8List.fromList(List.filled(32, seed)));

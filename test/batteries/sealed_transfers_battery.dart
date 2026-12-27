@@ -19,6 +19,7 @@ import 'package:cellar/src/rules/reserved_metadata.dart'
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/no_etags_backend.dart';
 import '../harness/test_seal_ciphers.dart';
@@ -29,7 +30,7 @@ import 'sealed_objects_battery.dart' show SealedStore;
 final Uint8List _key = Uint8List.fromList(List.generate(32, (i) => i + 1));
 
 Uint8List _bytes(int length, [int seed = 3]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + seed) % 251]);
+    bytesBy(length, (i) => (i * 7 + seed) % 251);
 
 /// The encryption layer over [inner] under one wrapping key named [id], as the
 /// bucket `box`.

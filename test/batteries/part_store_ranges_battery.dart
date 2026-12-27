@@ -8,13 +8,13 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/timeouts.dart';
 
 const _partSize = 4096;
 
-Uint8List _bytes(int length) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7) % 251]);
+Uint8List _bytes(int length) => bytesBy(length, (i) => (i * 7) % 251);
 
 /// A store that notes what each part read asked for and how many bytes it
 /// answered.

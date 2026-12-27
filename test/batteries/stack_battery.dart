@@ -7,6 +7,7 @@ import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
@@ -29,8 +30,7 @@ void runStackBattery() {
   _keyNamespace();
   _conflictingPairs();
   group('Decorator stacks', () {
-    Uint8List seq(int n) =>
-        Uint8List.fromList(List.generate(n, (i) => i % 256));
+    Uint8List seq(int n) => bytesBy(n, (i) => i % 256);
 
     group('Encrypted over PartStoreBackend', () {
       late ForwardingPartStore store;
@@ -299,7 +299,7 @@ void _volumeClaims() {
       StorageBackend stack,
       void Function(String key, DateTime when) restamp,
     ) async {
-      final body = Uint8List.fromList(List.generate(9000, (i) => i % 251));
+      final body = bytesBy(9000, (i) => i % 251);
       await stack.write(
         'from',
         body,

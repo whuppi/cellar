@@ -16,6 +16,7 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/test_seal_ciphers.dart';
 import '../harness/timeouts.dart';
 import '../vectors/seal_1.dart';
@@ -31,8 +32,7 @@ final Uint8List _vectorKey = Uint8List.fromList([
   for (var i = 0; i < 32; i++) 0x40 + i,
 ]);
 
-Uint8List _plaintext(int length) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) i % 251]);
+Uint8List _plaintext(int length) => bytesBy(length, (i) => i % 251);
 
 /// Where [got] first differs from [want], or null when they are the same bytes.
 /// The matcher of two lists takes over a second for sixteen million bytes.

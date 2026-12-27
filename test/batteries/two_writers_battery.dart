@@ -12,6 +12,7 @@ import 'package:cellar/cellar.dart' show Lifecycle;
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/step_log.dart';
 
@@ -53,7 +54,7 @@ final _keys = [
 ];
 
 Uint8List _bytes(int length, int salt) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 5 + salt) % 251]);
+    bytesBy(length, (i) => (i * 5 + salt) % 251);
 
 /// The stored bytes of every object [scope] lists, by a fresh walk.
 Future<int> _walk(StorageScope scope) async {

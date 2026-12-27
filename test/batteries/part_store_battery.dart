@@ -17,6 +17,7 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/failing_part_store.dart';
 import '../harness/hold.dart';
 import '../harness/step_log.dart';
@@ -27,8 +28,7 @@ import '../harness/forwarding_part_store.dart';
 const _partSize = 64;
 const _limit = 64 * 1024;
 
-Uint8List seq(int n, [int salt = 0]) =>
-    Uint8List.fromList(List.generate(n, (i) => (i + salt) % 251));
+Uint8List seq(int n, [int salt = 0]) => bytesBy(n, (i) => (i + salt) % 251);
 
 /// A [PartStore] that counts the calls that change the store, and forwards
 /// every call to [_inner].
@@ -2150,9 +2150,7 @@ void runPartStoreBattery() {
         addTearDown(backend.dispose);
         final sizes = [0, 1, limit ~/ 2, limit, limit + 1, limit * 3 + 7];
         for (var i = 0; i < sizes.length; i++) {
-          final data = Uint8List.fromList(
-            List.generate(sizes[i].clamp(0, 200000), (j) => (j + i) % 251),
-          );
+          final data = bytesBy(sizes[i].clamp(0, 200000), (j) => (j + i) % 251);
           await backend.write('k$i', data);
           expect(
             await backend.read('k$i'),

@@ -23,6 +23,7 @@ import 'package:cellar/src/rules/key_validation.dart'
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
@@ -632,8 +633,7 @@ void _recordLoad() {
   });
 }
 
-Uint8List _bytes(int n, [int fill = 7]) =>
-    Uint8List.fromList(List<int>.filled(n, fill));
+Uint8List _bytes(int n, [int fill = 7]) => bytesBy(n, (_) => fill);
 
 /// A cellar over [probe] with one lifecycle bucket named `cache`, closed
 /// after the test.

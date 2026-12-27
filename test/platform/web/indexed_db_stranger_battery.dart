@@ -14,6 +14,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:test/test.dart';
 
+import '../../harness/bytes_by.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -21,9 +22,8 @@ var _databases = 0;
 
 String _name() => 'cellar_stranger_${_databases++}';
 
-Uint8List _bytes(int length, int salt) => Uint8List.fromList([
-  for (var i = 0; i < length; i++) (i * 31 + salt) % 251,
-]);
+Uint8List _bytes(int length, int salt) =>
+    bytesBy(length, (i) => (i * 31 + salt) % 251);
 
 String _hex(Random rng, int bytes) => [
   for (var i = 0; i < bytes; i++)

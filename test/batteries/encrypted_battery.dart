@@ -19,6 +19,7 @@ import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../../tool/compat/api_2/encryptor.dart';
+import '../harness/bytes_by.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/faulty_backend.dart';
 import '../harness/gate_refusal_matcher.dart';
@@ -155,8 +156,7 @@ Uint8List _hex(String digits) => Uint8List.fromList([
 ]);
 
 /// The bytes 0, 1, 2 ... of [length].
-Uint8List seqBytes(int length) =>
-    Uint8List.fromList(List.generate(length, (i) => i));
+Uint8List seqBytes(int length) => bytesBy(length, (i) => i);
 
 /// Cuts the stored object `k` to the header, its names kept.
 Future<void> _cutToHeader(InMemoryBackend inner) async {
@@ -2067,9 +2067,7 @@ void runEncryptedBattery() {
       test('a streamed read of $kind over a store that fills one buffer again '
           'returns the bytes', () async {
         // More than one chunk, so that the store's stream is what is read.
-        final data = Uint8List.fromList([
-          for (var i = 0; i < 9000; i++) (i * 7 + i ~/ 256) & 0xFF,
-        ]);
+        final data = bytesBy(9000, (i) => (i * 7 + i ~/ 256) & 0xFF);
         final inner = InMemoryBackend();
         if (kind == 'an object of 1.0.0') await _plant(inner, 'k', data);
         final backend = _reading(_RefillsItsBuffer(inner));
@@ -2270,7 +2268,7 @@ void runEncryptedBattery() {
       test('different sizes round-trip correctly', () async {
         final sizes = [0, 1, 64, 256, 1024, 4096, 65537];
         for (final size in sizes) {
-          final plain = Uint8List.fromList(List.generate(size, (i) => i % 256));
+          final plain = bytesBy(size, (i) => i % 256);
           await enc.write('size-$size', plain);
           expect(await enc.read('size-$size'), plain, reason: 'size=$size');
         }
@@ -2983,9 +2981,7 @@ void runEncryptedBattery() {
       for (final (kind, body, heads) in [
         (
           'an encrypted object',
-          Uint8List.fromList([
-            for (var i = 0; i < 5 * 4096; i++) (i * 7 + i ~/ 256) & 0xFF,
-          ]),
+          bytesBy(5 * 4096, (i) => (i * 7 + i ~/ 256) & 0xFF),
           ['head', 'readStream'],
         ),
         ('an object of 1.0.0', plain, ['head', 'readStream', 'head']),

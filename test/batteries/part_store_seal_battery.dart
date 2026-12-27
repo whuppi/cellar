@@ -15,6 +15,7 @@ import 'package:cellar/src/rules/reserved_metadata.dart'
     show metaSeal, metaSealLongestValue;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/failing_part_store.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/timeouts.dart';
@@ -39,7 +40,7 @@ String _entry({int id = 1, int runs = 0}) => [
 ].join('.');
 
 Uint8List _bytes(int length, [int salt = 0]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// A store that runs a hook once, before it writes a record.
 final class _BeforeWriteStore extends ForwardingPartStore {

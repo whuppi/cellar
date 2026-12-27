@@ -24,6 +24,7 @@ import 'package:cellar/src/testing/seal_cipher/seal_vectors.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/faulty_ciphers.dart';
 import '../harness/test_seal_ciphers.dart';
 import '../harness/timeouts.dart';
@@ -54,8 +55,7 @@ Uint8List _unhex(String text) => Uint8List.fromList([
     int.parse(text.substring(i, i + 2), radix: 16),
 ]);
 
-Uint8List _plaintext(int length) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) i % 251]);
+Uint8List _plaintext(int length) => bytesBy(length, (i) => i % 251);
 
 Uint8List _flipped(Uint8List bytes, int index) =>
     Uint8List.fromList(bytes)..[index] ^= 1;

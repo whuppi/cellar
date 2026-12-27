@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
 import '../harness/step_log.dart';
@@ -39,7 +40,7 @@ const _pageBound = 10000;
 final Timeout _testTimeout = t(5);
 
 Uint8List _bytes(int length, [int salt = 1]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// The key a scope's backend sees, for a scope of [stack].
 StoredBytesReporter? _reporterOf(StoredBytesStack stack) => stack.scope == null

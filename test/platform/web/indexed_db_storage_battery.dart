@@ -30,6 +30,7 @@ import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
@@ -49,7 +50,7 @@ String _name(String label) {
 }
 
 Uint8List _bytes(int length, [int salt = 1]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 // ── Reading the browser's stores directly ─────────────────────────────
 

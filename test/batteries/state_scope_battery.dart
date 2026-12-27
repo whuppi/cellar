@@ -10,12 +10,13 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/test_encryption.dart';
 import 'stored_bytes_battery.dart';
 
 Uint8List _bytes(int length, [int salt = 1]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// Runs the hidden-record tests over every stack that needs no platform, with
 /// and without a key prefix.

@@ -15,6 +15,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -61,7 +62,7 @@ JSObject _withoutEtag(
         as JSObject;
 
 Uint8List _bytes(int length, int salt) =>
-    Uint8List.fromList(List.generate(length, (i) => (i * 7 + salt) % 256));
+    bytesBy(length, (i) => (i * 7 + salt) % 256);
 
 /// Creates the database [name] as tag v1.0.0 did, so old-layout records can be
 /// planted before any build opens it and builds its rung.

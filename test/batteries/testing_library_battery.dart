@@ -8,11 +8,16 @@ import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart' as kit;
 import 'package:cellar/src/testing/kit/suite.dart';
+import 'package:cellar/src/testing/storage_backend/fixture_bytes.dart'
+    show sized;
 import 'package:cellar/testing.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/part_stacks.dart';
+import '../harness/sha256.dart';
 import '../harness/step_log.dart';
 import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
@@ -26,6 +31,34 @@ void runTestingLibraryBattery() {
     _collector();
     _reports();
     _kitRules();
+
+    test('the bytes of a sized fixture count up and wrap at 256', () {
+      for (final n in [0, 1, 255, 256, 257, 300 * 1024]) {
+        expect(
+          sized(n),
+          Uint8List.fromList(List<int>.generate(n, (i) => i & 0xFF)),
+          reason: '$n bytes',
+        );
+      }
+    });
+
+    test('the SHA-256 of the test harness is that of package:crypto, at every '
+        'length around a block', () {
+      for (final n in [
+        for (var length = 0; length <= 130; length++) length,
+        4096,
+        100 * 1024 + 7,
+      ]) {
+        final message = bytesBy(n, (i) => (i * 7 + 3) % 251);
+        final digest = '${crypto.sha256.convert(message)}';
+        expect(sha256Hex(message), digest, reason: '$n bytes');
+        expect(
+          sha256Hex(message.toList()),
+          digest,
+          reason: '$n bytes in a plain list',
+        );
+      }
+    });
   });
 }
 

@@ -12,11 +12,11 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/timeouts.dart';
 
-Uint8List _bytes(int n, [int fill = 7]) =>
-    Uint8List.fromList(List<int>.filled(n, fill));
+Uint8List _bytes(int n, [int fill = 7]) => bytesBy(n, (_) => fill);
 
 const Duration _maxAge = Duration(days: 7);
 

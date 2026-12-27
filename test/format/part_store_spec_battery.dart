@@ -10,10 +10,11 @@ import 'package:cellar/src/format/specs/part_store/format_1_0.dart';
 import 'package:test/test.dart';
 
 import 'store_validator.dart';
+import '../harness/bytes_by.dart';
 import '../harness/forwarding_part_store.dart';
 
 Uint8List _seq(int length, [int salt = 0]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 3 + salt) % 251]);
+    bytesBy(length, (i) => (i * 3 + salt) % 251);
 
 /// Every problem of [store] against the part store's spec: its names, each
 /// record it holds, and each part a generation holds under `part-space/`.

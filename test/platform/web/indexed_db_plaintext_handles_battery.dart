@@ -27,6 +27,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/test_encryption.dart';
 import 'refusing_files.dart';
 
@@ -167,9 +168,7 @@ void runIndexedDbPlaintextHandlesBattery() {
       final backend = _Layer(_name('narrower'));
       addTearDown(backend.inner.dispose);
       addTearDown(backend.plain.dispose);
-      final data = Uint8List.fromList([
-        for (var i = 0; i < 300 * 1024; i++) i % 251,
-      ]);
+      final data = bytesBy(300 * 1024, (i) => i % 251);
       // As a decrypted copy is streamed, and as a caller's own stream.
       Stream<Uint8List> narrower() async* {
         for (var at = 0; at < data.length; at += 100 * 1024) {

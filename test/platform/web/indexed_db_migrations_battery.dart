@@ -60,6 +60,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/fixture_law.dart';
 import '../../harness/heard_by_zone.dart';
 import '../../harness/no_timers.dart';
@@ -1124,9 +1125,7 @@ void runIndexedDbMigrationsBattery() {
   });
 
   group('a reap of a live object whose manifest answers nothing once', () {
-    final bytes = Uint8List.fromList(
-      List.generate(3 * 64 * 1024, (i) => i % 251),
-    );
+    final bytes = bytesBy(3 * 64 * 1024, (i) => i % 251);
 
     test('reapIn keeps the chunks of the live object (the manifest answers '
         'nothing once)', () async {
@@ -1167,9 +1166,7 @@ void runIndexedDbMigrationsBattery() {
   });
 
   group('a get that answers nothing for a row that is there', () {
-    final bytes = Uint8List.fromList(
-      List.generate(3 * 64 * 1024, (i) => i % 251),
-    );
+    final bytes = bytesBy(3 * 64 * 1024, (i) => i % 251);
 
     test(
       'readStream delivers every byte when chunk 1 answers nothing once',
@@ -1708,9 +1705,7 @@ void runIndexedDbMigrationsBattery() {
   group(
     'a chunk-shaped plain row, with and without a manifest of its owner',
     () {
-      final chunked = Uint8List.fromList(
-        List.generate(2 * 64 * 1024, (i) => i % 251),
-      );
+      final chunked = bytesBy(2 * 64 * 1024, (i) => i % 251);
       final plain = Uint8List.fromList([7, 7, 7, 7]);
 
       test('8 with no manifest, the plain row at report__g1__c2 survives the drain and '
@@ -1783,9 +1778,7 @@ void runIndexedDbMigrationsBattery() {
   );
 
   group('leak check: after each change the files store holds no row of the old object', () {
-    final chunked = Uint8List.fromList(
-      List.generate(2 * 64 * 1024, (i) => i % 251),
-    );
+    final chunked = bytesBy(2 * 64 * 1024, (i) => i % 251);
     final plain = Uint8List.fromList([7, 7, 7, 7]);
 
     Future<String> fixture(String label) async {
@@ -1926,9 +1919,7 @@ void runIndexedDbMigrationsBattery() {
     // Three parts: the delete below runs after the first part is delivered and
     // before the second is read, so a stream that still needs the chunks sees
     // them gone.
-    final bytes = Uint8List.fromList(
-      List.generate(3 * bodyPartSize, (i) => i % 251),
-    );
+    final bytes = bytesBy(3 * bodyPartSize, (i) => i % 251);
 
     test(
       'a delete while a stream is open: the stream finishes whole, and the key '

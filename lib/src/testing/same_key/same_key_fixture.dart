@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/testing/kit/bytes_by.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/same_key/streamed_write.dart';
 
@@ -16,7 +17,7 @@ final Uint8List sameKeyNewer = patternBytes(500, 11);
 
 /// [length] bytes of a pattern that [salt] shifts, so two objects differ.
 Uint8List patternBytes(int length, int salt) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// Expects [key] on [backend] to hold [bytes] with [type] and [metadata], in
 /// one piece: the size `head` names and the bytes a read returns agree.

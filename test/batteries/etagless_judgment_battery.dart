@@ -11,13 +11,14 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/no_etags_backend.dart';
 import '../harness/test_encryption.dart';
 import '../harness/timeouts.dart';
 
 Uint8List _bytes(int length, int seed) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + seed) % 251]);
+    bytesBy(length, (i) => (i * 7 + seed) % 251);
 
 /// Hands out the bytes of [_store] as a `data:` URL, with no look at anything
 /// else, as a store of an application's own may.
