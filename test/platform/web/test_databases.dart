@@ -15,7 +15,7 @@ import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
 import '../../../tool/compat/web/idb_io.dart'
-    show databaseExists, listsDatabases;
+    show allDatabases, databaseExists, listsDatabases;
 import '../../harness/step_log.dart';
 
 /// Wraps `IDBFactory.open`, `IDBFactory.deleteDatabase` and
@@ -114,11 +114,10 @@ void endDatabasesWithTheirTest() {
   tearDownAll(() async {
     final estimate = await web.window.navigator.storage.estimate().toDart;
     final names = listsDatabases
-        ? [
-            for (final info
-                in (await web.window.indexedDB.databases().toDart).toDart)
-              info.name,
-          ]
+        ? await allDatabases().boundedStep(
+            const Duration(seconds: 5),
+            'the browser lists its databases, which a blocked delete holds up',
+          )
         : [
             for (final name in seen().left)
               if (await databaseExists(name)) name,

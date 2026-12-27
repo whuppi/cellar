@@ -12,6 +12,8 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
+    show indexedDbBackendCanCreateWritable;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
@@ -387,6 +389,11 @@ void registerIndexedDbDisposeWorkTests() {
     for (final MapEntry(key: what, value: (call, start)) in stuck.entries) {
       test('the browser never answers $what: the dispose returns at its bound, '
           'and a late answer starts nothing', () async {
+        final materializes = what.startsWith('a materialized');
+        if (materializes && !indexedDbBackendCanCreateWritable()) {
+          markTestSkipped('this page makes no file for a handle');
+          return;
+        }
         final name = _name();
         final opening = what.startsWith('the opening sweep');
         final timers = <Duration>[];
@@ -418,12 +425,15 @@ void registerIndexedDbDisposeWorkTests() {
             );
             calls.returned();
             expect(timers, contains(const Duration(seconds: 5)));
+            timers.clear();
+            await backend.dispose();
+            expect(timers, isEmpty, reason: 'a second dispose waited again');
             held.release();
             for (var i = 0; i < 2; i++) {
               await _handlesOf(name);
               await eventLoopTurn();
             }
-            if (what.startsWith('a materialized')) return;
+            if (materializes) return;
             expect(
               calls.late.where(
                 (call) =>

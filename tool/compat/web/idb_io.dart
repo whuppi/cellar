@@ -64,6 +64,13 @@ Future<List<String>> databasesNamed(String name) async {
   ];
 }
 
+/// Every IndexedDB database of the origin. Only a browser that [listsDatabases]
+/// can answer, and Firefox 126 does not while a delete is blocked.
+Future<List<String>> allDatabases() async {
+  final infos = await web.window.indexedDB.databases().toDart;
+  return [for (final info in infos.toDart) info.name];
+}
+
 /// Deletes each database named in [document] that exists, then creates it with
 /// its recorded version, stores and indexes, and puts its rows. Returns once
 /// every transaction has committed.
