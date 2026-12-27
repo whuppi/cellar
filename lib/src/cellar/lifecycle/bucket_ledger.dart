@@ -66,8 +66,8 @@ class BucketLedger {
   /// call of the store has ended, and then completes, never with an error.
   final Queue<Completer<void>> jobs = Queue();
 
-  /// A dispose has stopped waiting for a job of the bucket that is stuck: the
-  /// last save, which waits behind it, writes nothing when its turn comes.
+  /// A dispose has stopped waiting for the jobs of the bucket: the last save,
+  /// which waits behind the others, writes nothing when its turn comes.
   bool abandoned = false;
 
   /// Whether a job of the bucket runs or waits.

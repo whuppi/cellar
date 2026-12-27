@@ -335,10 +335,12 @@ final class Cellar {
   /// A lifecycle pass that is running stops first: dispose completes after it
   /// has, then it saves the record of each bucket whose marks, size or saved
   /// times changed since the last save, and the lifecycle runner calls no
-  /// backend once dispose has returned. A pass that is stuck in a call of its
-  /// store for 5 seconds is not waited for any longer: dispose releases the
-  /// rest and throws a [LifecycleStopTimeoutError]. Calling
-  /// dispose again while it runs waits for the same dispose.
+  /// backend once dispose has returned. All of that has 5 seconds in all, for
+  /// any number of buckets: work that is still in a call of its store then is
+  /// not waited for any longer, and dispose releases the rest and throws a
+  /// [LifecycleStopTimeoutError]. The backends this cellar built are then
+  /// disposed side by side. Calling dispose again while it runs waits for the
+  /// same dispose.
   ///
   /// The [changes] stream ends, and a listener gets its done event when it
   /// next runs; a listener that is paused does not hold dispose.

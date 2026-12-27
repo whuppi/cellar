@@ -4214,11 +4214,12 @@ timer and lets nothing more into the queues but one last save of each bucket,
 which decides at its own turn whether the record changed. It returns when every
 queue is empty and every sweep has ended, before any backend is disposed, so no
 call reaches a backend once it has returned. A pass looks at the closing flag
-before each page and each eviction. A job that is stuck in a call is waited for
-five seconds at most: then the other buckets are still brought to rest, the
-rest is released, and `dispose` throws `LifecycleStopTimeoutError`. The bound is
-for each job and each sweep, one bucket after another, so a dispose with several
-stuck buckets takes that much longer. A
+before each page and each eviction. The queues and the sweeps of all buckets are
+waited for together, five seconds at most: then the rest is released, no job
+that waits begins a call, and `dispose` throws `LifecycleStopTimeoutError`. Slow
+jobs of one bucket share those seconds. The backends the cellar built are then
+disposed side by side, each once, and of several failures the caller gets the
+first in the order lifecycle, layers, backends, plaintext stores. A
 pass that fails as a whole is reported through `onLifecycleError` with a null
 key on the timer and retried at the next tick, and is thrown to the caller of
 `runLifecycle` or `shrinkTo`. Held by the "one at a time, and close" and "one

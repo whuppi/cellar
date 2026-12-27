@@ -140,6 +140,8 @@ final class EvictionPass {
     bool writesOnly = false,
     bool fromTimer = false,
   }) async {
+    // A pass whose turn comes when the runner is disposing does nothing.
+    if (_stopped.isCompleted) return bucket.known ?? bucket.estimate ?? 0;
     if (bucket.keepsState && !bucket.recordLoaded) await _records.load(bucket);
     final source = _trustedSource;
     if (source != null) {
@@ -333,6 +335,7 @@ final class EvictionPass {
       // theirs that was counted is visible to the pages below.
       final writers = bucket.writers;
       final tokenBefore = writers == null ? null : await writers.commitToken();
+      if (_stopped.isCompleted) return current();
       await writers?.settle();
       if (_stopped.isCompleted) return current();
       // A commit whose notice came before the walk may show its change to a
@@ -355,6 +358,7 @@ final class EvictionPass {
               !await _judge.canRead(bucket, entry, failed)) {
             continue;
           }
+          if (_stopped.isCompleted) return current();
           var judged = entry;
           var aged = false;
           if (maxAge != null) {
@@ -400,6 +404,8 @@ final class EvictionPass {
               }
             }
           }
+          // A stamp may have been written since the last look.
+          if (_stopped.isCompleted) return current();
           if (aged) {
             if (!await _judge.mayEvict(
               bucket,
@@ -451,6 +457,7 @@ final class EvictionPass {
             }
           }
         }
+        if (_stopped.isCompleted) return current();
         // Reports that arrive during this await still reach the walk.
         final tokenAfter = writers == null ? null : await writers.commitToken();
         // No await from here to the end of the block: no report can arrive

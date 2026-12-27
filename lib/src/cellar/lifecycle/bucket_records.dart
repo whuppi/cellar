@@ -129,6 +129,8 @@ final class BucketRecords {
           bucket.dirty = false;
           return;
         }
+        // The load may have ended after the dispose gave the bucket up.
+        if (bucket.abandoned) return;
         if (!bucket.recordLoaded || !bucket.dirty) return;
         bucket.saving = true;
         bucket.dirty = false;

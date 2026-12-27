@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cellar/src/cellar/dispose_together.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/encryption/encryption_mode.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
@@ -372,21 +373,9 @@ final class CellarStores {
     Iterable<StorageBackend> layers,
     Iterable<StorageBackend> built,
   ) async {
-    try {
-      await runner.dispose();
-    } catch (_) {
-      // Dropped, as the doc says: the open's own error is reported.
-    }
-    for (final backend in [
-      ...layers,
-      if (_origin != CellarOrigin.withBackends) ...built,
-    ]) {
-      try {
-        await backend.dispose();
-      } catch (_) {
-        // Dropped, as above.
-      }
-    }
+    await failureOf(runner.dispose);
+    await disposeTogether(layers);
+    if (_origin != CellarOrigin.withBackends) await disposeTogether(built);
   }
 
   /// [future] as [open] awaits it: its result, or the disposed cellar's error
@@ -459,35 +448,26 @@ final class CellarStores {
         onError: (Object error, StackTrace stack) {},
       );
     }
-    // Every step runs whatever the others did, and the first error is thrown
-    // once the cellar's own resources are released. A runner that cannot stop
-    // its pass is the first step, so its error is the first one.
+    // Every step runs whatever the others did, and one error is thrown once the
+    // cellar's own resources are released: the first in the order of the steps,
+    // not of the clock. The lifecycle's comes first, then the layers' and the
+    // backends', each in the order of the buckets, then the plaintext stores'.
     Object? firstError;
     StackTrace? firstStack;
-    Future<void> step(Future<void> Function() close) async {
-      try {
-        await close();
-      } catch (error, stack) {
-        firstError ??= error;
-        firstStack ??= stack;
-      }
+    void note(DisposeFailure? failure) {
+      if (failure == null) return;
+      firstError ??= failure.error;
+      firstStack ??= failure.stack;
     }
 
     try {
-      await step(() async {
-        await runner?.dispose();
-      });
-      for (final layer in _layers) {
-        await step(layer.dispose);
-      }
+      note(await failureOf(() async => runner?.dispose()));
+      (await disposeTogether(_layers)).forEach(note);
       if (_origin != CellarOrigin.withBackends) {
-        for (final backend
-            in _rawBackends?.values ?? const <StorageBackend>[]) {
-          await step(backend.dispose);
-        }
-        for (final backend in _plaintextBackends) {
-          await step(backend.dispose);
-        }
+        (await disposeTogether([
+          ...?_rawBackends?.values,
+          ..._plaintextBackends,
+        ])).forEach(note);
       }
       // An answer that has come is told before the dispose ends; one that has
       // not is not waited for.

@@ -124,7 +124,8 @@ class LifecycleRunner {
     onEvicted: onEvicted,
   );
 
-  /// How long [dispose] waits for a running pass to stop after asking it to.
+  /// How long [dispose] waits for the work of all buckets together: their
+  /// passes, counts, saves and sweeps, after asking them to stop.
   /// A pass checks the stop request before each page and before each delete,
   /// so a pass that is not inside a backend call stops within one page's
   /// listing or one delete's work. Past this bound the pass is stuck in a call
@@ -389,8 +390,8 @@ class LifecycleRunner {
 
   /// Stop the timers, wait until the queue of every bucket is empty, its last
   /// job being the save of a record that changed since its last save, and clear
-  /// state. Called by `Cellar.dispose`; once it returns, no call reaches a
-  /// bucket.
+  /// state. Waits at most [stopBound], for all buckets together. Called by
+  /// `Cellar.dispose`; once it returns, no call of a bucket begins.
   Future<void> dispose() async {
     _disposing = true;
     if (!_stopped.isCompleted) _stopped.complete();
@@ -409,43 +410,65 @@ class LifecycleRunner {
       bucket.stateTimer?.cancel();
       bucket.stateTimer = null;
     }
-    LifecycleStopTimeoutError? stuck;
-    Future<bool> ended(BucketLedger bucket, Future<void> job, [String? step]) =>
-        job
-            .then((_) => true)
-            .timeout(
-              stopBound,
-              onTimeout: () {
-                stuck ??= LifecycleStopTimeoutError(
-                  bucket: bucket.name,
-                  step: step ?? bucket.step,
-                  bound: stopBound,
-                );
-                return false;
-              },
-            );
     // The backends are not disposed yet: the last chance to save what changed
     // since the last record. Every other way into a bucket's queue is closed
     // since `_disposing` and `_stopped` were set, so this save is behind every
     // job of the bucket and nothing comes behind it: a queue that is empty here
     // stays empty. That holds for one bucket as for many, in whatever order
     // their passes end, since an entry leaves the queue only when its last call
-    // of the store has ended. A job that is stuck is not waited for any longer,
-    // and the other buckets are still brought to rest.
+    // of the store has ended.
     for (final bucket in _buckets.values) {
       unawaited(_records.saveLast(bucket));
-      while (bucket.busy) {
-        if (await ended(bucket, bucket.jobs.first.future)) continue;
-        bucket.abandoned = true;
-        break;
-      }
     }
-    for (final bucket in _buckets.values) {
-      final sweep = bucket.sweeping;
-      if (sweep != null) await ended(bucket, sweep, 'sweeping the leftovers');
+    // One bound for all of it: the queues and the sweeps of every bucket are
+    // waited for together, so the wait does not grow with their number.
+    LifecycleStopTimeoutError? stuck;
+    final work = [
+      for (final bucket in _buckets.values) _emptied(bucket),
+      for (final bucket in _buckets.values) ?bucket.sweeping,
+    ];
+    if (work.isNotEmpty) {
+      await Future.wait(work).timeout(
+        stopBound,
+        onTimeout: () {
+          stuck = _abandon();
+          return const [];
+        },
+      );
     }
     _buckets.clear();
     if (stuck case final error?) throw error;
+  }
+
+  /// Completes when the queue of [bucket] is empty.
+  Future<void> _emptied(BucketLedger bucket) async {
+    while (bucket.busy) {
+      await bucket.jobs.first.future;
+    }
+  }
+
+  /// Gives up on the work that outlived the bound of [dispose]: a job behind a
+  /// stuck one begins no call of the store when its turn comes, and a job under
+  /// way none after the one it is in. Answers the error that names the first
+  /// bucket, in the order they were registered, whose queue is not empty, and
+  /// when all are, the first whose sweep still runs.
+  LifecycleStopTimeoutError? _abandon() {
+    LifecycleStopTimeoutError? first;
+    void stuck(BucketLedger bucket, String step) =>
+        first ??= LifecycleStopTimeoutError(
+          bucket: bucket.name,
+          step: step,
+          bound: stopBound,
+        );
+    for (final bucket in _buckets.values) {
+      if (!bucket.busy) continue;
+      bucket.abandoned = true;
+      stuck(bucket, bucket.step);
+    }
+    for (final bucket in _buckets.values) {
+      if (bucket.sweeping != null) stuck(bucket, 'sweeping the leftovers');
+    }
+    return first;
   }
 
   /// Run one pass for the registered bucket [name] and complete when it has
@@ -511,6 +534,7 @@ class LifecycleRunner {
       final writers = bucket.writers;
       if (bucket.known != null &&
           writers != null &&
+          !_disposing &&
           await writers.commitToken() != bucket.commitToken) {
         bucket.known = null;
       }
