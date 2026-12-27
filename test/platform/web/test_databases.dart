@@ -112,8 +112,8 @@ void endDatabasesWithTheirTest() {
   });
 
   tearDownAll(() async {
-    final estimate = await web.window.navigator.storage.estimate().toDart;
-    final names = listsDatabases
+    final lists = listsDatabases;
+    final names = lists
         ? await allDatabases().boundedStep(
             const Duration(seconds: 5),
             'the browser lists its databases, which a blocked delete holds up',
@@ -123,12 +123,24 @@ void endDatabasesWithTheirTest() {
               if (await databaseExists(name)) name,
           ];
     print(
-      'databases at the end of the run: ${names.length}, and the origin stores '
-      '${(estimate.usage / 1e6).round()} of ${(estimate.quota / 1e6).round()} '
-      'MB',
+      'databases at the end of the run: ${names.length} '
+      '(${lists ? 'listed by the browser' : 'each name looked up: this browser lists none'}), '
+      'and the origin stores ${await _stored()}',
     );
     expect(names, isEmpty, reason: 'databases the suite leaves behind');
   });
+}
+
+/// How much the origin stores, and how much it may. Safari 15.4 has
+/// `navigator.storage` and no `estimate`.
+Future<String> _stored() async {
+  final storage = web.window.navigator.storage;
+  if (!(storage as JSObject).has('estimate')) {
+    return 'an amount that this browser does not tell';
+  }
+  final estimate = await storage.estimate().toDart;
+  return '${(estimate.usage / 1e6).round()} of '
+      '${(estimate.quota / 1e6).round()} MB';
 }
 
 /// Deletes the database [name].
