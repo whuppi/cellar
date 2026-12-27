@@ -29,6 +29,7 @@ test/harness/step_log.dart	timeout	1	the one bound behind boundedStep
 test/harness/no_timers.dart	timer	10	the recording zone names each timer it sees and forwards it
 test/harness/real_time.dart	delayed	2	the named real waits of the testing library
 test/harness/real_time.dart	timer	1	the sampler beside real work
+test/platform/web/indexed_db_dispose_work_battery.dart	timer	4	the zone hooks that record the timers a dispose makes, and that run the poll of a pending open without waiting for it: they pass each timer on to the parent zone and start none
 test/platform/web/indexed_db_key_locks_battery.dart	timer	2	the release of a holder in the same turn as a waiting take's abort, in either order
 test/harness/fake_time.dart	timer	4	the fake-time driver records due times and delegates each timer to the fake zone
 test/batteries/fake_time_battery.dart	timer	2	a fake timer proves the driver runs root work before it at the same fake moment

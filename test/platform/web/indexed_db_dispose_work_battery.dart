@@ -398,14 +398,14 @@ void registerIndexedDbDisposeWorkTests() {
       final name = _name();
       await (await _settled(name)).dispose();
       final errors = <Object>[];
-      final polls = <void Function(Timer)>[];
+      final polls = <void Function()>[];
       final asked = _refuseLocks();
       await runZonedGuarded(
         () async {
           final backend = IndexedDbBackend(databaseName: name);
           final call = backend.exists('x');
           // The poll of a pending open, a second early.
-          polls.single(Timer(Duration.zero, () {}));
+          polls.single();
           expect(asked(), isPositive);
           await call;
           await backend.dispose();
@@ -414,8 +414,9 @@ void registerIndexedDbDisposeWorkTests() {
         (error, stack) => errors.add(error),
         zoneSpecification: ZoneSpecification(
           createPeriodicTimer: (self, parent, zone, period, callback) {
-            polls.add(callback);
-            return parent.createPeriodicTimer(zone, period, callback);
+            final timer = parent.createPeriodicTimer(zone, period, callback);
+            polls.add(() => callback(timer));
+            return timer;
           },
         ),
       );
