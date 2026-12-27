@@ -414,6 +414,7 @@ final class EncryptedBackend
     // Ownership rule: inner and plaintextStore are caller-provided, so
     // their creators dispose them — this layer only arms its own guard.
     markDisposed();
+    _opening.dispose();
     _files.shared.clear();
     _sealed.dispose();
   }

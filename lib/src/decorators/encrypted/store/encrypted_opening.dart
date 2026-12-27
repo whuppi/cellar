@@ -12,6 +12,7 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart'
 import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
     show isDecryptedTempKey, provenFresh, runEncryptedOpening;
 import 'package:cellar/src/decorators/encrypted/sealed/cipher_self_test.dart';
+import 'package:cellar/src/decorators/encrypted/store/opening_door.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/format/mark_law.dart'
     show buildMinorOf, encryptionOwner, gateRefusal, mayWrite;
@@ -33,6 +34,22 @@ final class EncryptedOpening {
   final StorageBackend _inner;
   final StorageBackend? _plaintextStore;
   final List<SealCipher> _ciphers;
+
+  /// The two stores as the opening step reaches them: through a door that
+  /// [dispose] shuts.
+  late final OpeningDoor _innerDoor = OpeningDoor(_inner);
+  late final OpeningDoor? _plaintextDoor = switch (_plaintextStore) {
+    null => null,
+    final store => OpeningDoor(store),
+  };
+
+  /// Ends an opening step that still runs: it begins no further call of a store.
+  /// It is not waited for, since a store may hold its call for ever, and an
+  /// open that a dispose cuts ends all the same.
+  void dispose() {
+    _innerDoor.dispose().ignore();
+    _plaintextDoor?.dispose().ignore();
+  }
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
@@ -81,12 +98,13 @@ final class EncryptedOpening {
         await selfTestCipher(cipher);
       }
       final complete = await runEncryptedOpening(
-        inner: _inner,
-        plaintext: _plaintextStore,
+        inner: _innerDoor,
+        plaintext: _plaintextDoor,
       );
       hidesOldTemps = !complete;
+      checkNotDisposed();
       await _sweepPlaintext();
-      final mark = await readEncryptedFormatMark(_inner);
+      final mark = await readEncryptedFormatMark(_innerDoor);
       // The rung ran to its end but its mark write did not land: the mark is
       // owed, and the first change writes it.
       if (complete &&
