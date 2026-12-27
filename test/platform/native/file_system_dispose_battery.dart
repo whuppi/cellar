@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show Durability;
@@ -119,6 +120,23 @@ FileSystemBackend _backendOn(_HeldDisk disk) => fileSystemBackendWithSeams(
 /// once somebody opens it to write.
 void Function() _openPipe(String path) =>
     () => File(path).openSync().closeSync();
+
+/// Disposes a backend while the native helper is in a call that does not come
+/// back. In an isolate of its own, which has a helper of its own: the helper
+/// stops with its last user, and another backend of the test's isolate may
+/// still be one.
+Future<void> _disposeBesideStuckHelper(String bucket, String pipe) =>
+    Isolate.run(() async {
+      final backend = fileSystemBackendWithSeams(
+        bucket,
+        disposeWait: const Duration(milliseconds: 200),
+      );
+      await backend.write('x', Uint8List(3));
+      // The helper runs before the call that holds it is sent.
+      await helperIsolate.run(() => 0);
+      helperIsolate.run(_openPipe(pipe)).ignore();
+      await backend.dispose();
+    });
 
 void registerFileSystemDisposeTests() {
   test('a native call that outlives the dispose keeps the owner until it has '
@@ -285,18 +303,11 @@ void registerFileSystemDisposeTests() {
       final pipe = '${root.path}/pipe';
       final made = Process.runSync('mkfifo', [pipe]);
       expect(made.exitCode, 0, reason: '${made.stderr}');
-      final backend = fileSystemBackendWithSeams(
-        '${root.path}/bucket',
-        ownerId: _ownerId,
-        disposeWait: const Duration(milliseconds: 200),
+      // Lets the helper out of its call, whatever became of the dispose.
+      addTearDown(
+        () => File(pipe).openSync(mode: FileMode.writeOnly).closeSync(),
       );
-      await backend.write('x', Uint8List(3));
-      final native = helperIsolate.run(_openPipe(pipe));
-      addTearDown(() async {
-        File(pipe).openSync(mode: FileMode.writeOnly).closeSync();
-        await native;
-      });
-      await backend.dispose().boundedStep(
+      await _disposeBesideStuckHelper('${root.path}/bucket', pipe).boundedStep(
         const Duration(seconds: 3),
         'the dispose returns while the helper is in its call',
       );
