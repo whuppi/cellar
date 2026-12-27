@@ -9,6 +9,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/testing/seal_cipher/seal_cipher_known_answers.dart';
 import 'package:cellar/src/testing/seal_cipher/seal_vectors.dart';
+import 'package:cellar/src/testing/kit/bytes_by.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:crypto/crypto.dart';
@@ -85,9 +86,7 @@ void sealVectorsLaw(Suite s, SealCipher Function() cipher) {
       for (final row in rowsOfCipher('objects')) {
         final name = row['name'];
         final exponent = row['chunkExponent']! as int;
-        final text = Uint8List.fromList([
-          for (var i = 0; i < (row['plaintextLength']! as int); i++) i % 251,
-        ]);
+        final text = bytesBy(row['plaintextLength']! as int, (i) => i % 251);
         final keys = [
           for (final hex in (row['chunkKeys']! as List<Object?>).cast<String>())
             await imported(hex),

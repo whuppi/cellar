@@ -6,6 +6,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/cipher_self_test.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/testing/seal_cipher/seal_cipher_known_answers.dart';
 import 'package:cellar/src/testing/seal_cipher/seal_vectors_law.dart';
+import 'package:cellar/src/testing/kit/bytes_by.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/report.dart';
@@ -607,7 +608,7 @@ void sealCipherChecks(Suite s, FutureOr<SealCipher> Function() create) {
     }
     // The published texts are short; a full chunk shows the rest of a cipher.
     final chunk = sealChunkAnswers[cipher.id]!;
-    final text = Uint8List.fromList([for (var i = 0; i < 4096; i++) i % 251]);
+    final text = bytesBy(4096, (i) => i % 251);
     expect(
       '${sha256.convert(await cipher.seal(await imported(bytesOfHex(chunk.key)), Uint8List(cipher.nonceLength), text, nothing))}',
       chunk.sha256,
