@@ -147,6 +147,7 @@ import '../platform/web/idb_dump_battery.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_commit_battery.dart';
 import '../platform/web/indexed_db_conditions_battery.dart';
+import '../platform/web/indexed_db_dispose_work_battery.dart';
 import '../platform/web/indexed_db_helpers.dart';
 import '../platform/web/indexed_db_key_locks_battery.dart';
 import '../platform/web/indexed_db_metadata_rewrite_battery.dart';
@@ -334,6 +335,7 @@ void runWebBatteries() {
   runEncryptionMarkClearBattery();
   registerLockedTests();
   registerIndexedDbTransferredTests();
+  registerIndexedDbDisposeWorkTests();
   runHeaderReadBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarDisposeOpenBattery();
   runStoreAccessBattery();
