@@ -71,6 +71,18 @@ void registerHelperIsolateTests() {
     await io.release();
   });
 
+  test(
+    'a helper that dies in the middle of a call fails the call that waits',
+    () async {
+      helperIsolate.acquire();
+      await expectLater(
+        helperIsolate.run<void>(Isolate.exit),
+        throwsStateError,
+      );
+      await helperIsolate.release();
+    },
+  );
+
   test('two users share lifecycle and release the helper at zero', () async {
     final io = _RecordingHelperIsolate(helperIsolate);
     io.acquire();

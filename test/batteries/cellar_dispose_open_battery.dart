@@ -218,6 +218,57 @@ final class _AfterCloseOffers extends _AfterClose
   );
 }
 
+/// An [_AfterCloseOffers] whose walk gives no information of an object, as a
+/// store of an application's own may.
+final class _BareWalk extends _AfterCloseOffers {
+  _BareWalk(super.inner);
+
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) => super
+      .walk(prefix, withInfo: withInfo)
+      .map(
+        (entry) => ObjectEntry(
+          key: entry.key,
+          storedBytes: entry.storedBytes,
+          lastModified: entry.lastModified,
+        ),
+      );
+}
+
+/// An [_AfterClose] whose reads of the bucket's record fail while [torn].
+final class _TornRecord extends _AfterClose {
+  _TornRecord(super.inner);
+
+  bool torn = true;
+
+  @override
+  Future<Uint8List> read(String key) => key == '.cellar-state' && torn
+      ? Future.error(ReadError(key, cause: 'the record is torn'))
+      : super.read(key);
+}
+
+/// Disposes [cellar], whose one bucket is held at [late] in [store], lets the
+/// call come back after the bound, and expects that no call begins behind it.
+Future<void> _outlives(
+  FakeTime time,
+  Cellar cellar,
+  _AfterClose store,
+  Hold late,
+) async {
+  final disposing = expectLater(
+    cellar.dispose(),
+    throwsA(isA<LifecycleStopTimeoutError>()),
+  );
+  await time.elapse(const Duration(seconds: 1));
+  await late.reached;
+  await time.elapse(const Duration(seconds: 5));
+  await disposing;
+  store.closed = true;
+  late.release();
+  await time.elapse(const Duration(seconds: 1));
+  expect(store.late.where((call) => call.endsWith('begins')), isEmpty);
+}
+
 /// A backend whose first call (a read or a head) waits until [release], then
 /// answers, or fails when [failAfterRelease] is set.
 final class _HeldFirstCall extends ForwardingBackend {
@@ -1019,7 +1070,8 @@ void runCellarDisposeOpenBattery() {
                 store.closed = true;
               }
             });
-        // All buckets share the five seconds: the other one ends within them.
+        // The promise changed: all buckets share the five seconds, so the other
+        // one ends its pass after three and no longer after six.
         await time.elapse(const Duration(seconds: 3));
         passes['two']!.release();
         await time.elapse(const Duration(seconds: 3));
@@ -1168,6 +1220,97 @@ void runCellarDisposeOpenBattery() {
         },
       );
     }
+
+    test(
+      'a pass that outlives the bound while it reads an unlisted object again '
+      'does not ask for its head',
+      () {
+        return runFakeTime((time) async {
+          final store = _BareWalk(InMemoryBackend());
+          final cellar = Cellar.withBackends(
+            {'one': store},
+            defaultBucket: 'one',
+            lifecycles: {
+              'one': Lifecycle(maxBytes: 4, canEvict: (_) async => true),
+            },
+          );
+          await cellar.open();
+          await time.elapse(const Duration(seconds: 1));
+          await store.inner.write('a', Uint8List(9));
+          final late = store.named = Hold((call) => call == 'head of a');
+          final running = cellar
+              .runLifecycle(bucket: 'one')
+              .then<void>((_) {}, onError: (Object _) {});
+          await time.elapse(const Duration(seconds: 1));
+          await late.reached;
+          await _outlives(time, cellar, store, late);
+          await running;
+        });
+      },
+    );
+
+    test(
+      'a pass that outlives the bound while it stamps an object does not ask '
+      'for its head',
+      () {
+        return runFakeTime((time) async {
+          final store = _AfterCloseOffers(InMemoryBackend());
+          final cellar = Cellar.withBackends(
+            {'one': store},
+            defaultBucket: 'one',
+            trustedNow: () async => DateTime.utc(2030),
+            lifecycles: {
+              'one': Lifecycle(
+                maxBytes: 4,
+                maxAge: const Duration(days: 3650),
+                canEvict: (_) async => true,
+              ),
+            },
+          );
+          await cellar.open();
+          await time.elapse(const Duration(seconds: 1));
+          // An object with no age stamp: the pass writes it one.
+          await store.inner.write('a', Uint8List(9));
+          final late = store.named = Hold((call) => call == 'stamp');
+          final running = cellar
+              .runLifecycle(bucket: 'one')
+              .then<void>((_) {}, onError: (Object _) {});
+          await time.elapse(const Duration(seconds: 1));
+          await late.reached;
+          await _outlives(time, cellar, store, late);
+          await running;
+        });
+      },
+    );
+
+    test(
+      'a last save that outlives the bound while it loads the record does not '
+      'write it',
+      () {
+        return runFakeTime((time) async {
+          final store = _TornRecord(InMemoryBackend());
+          final cellar = Cellar.withBackends(
+            {'one': store},
+            defaultBucket: 'one',
+            onLifecycleError: (_) {},
+            lifecycles: {
+              'one': const Lifecycle(
+                maxBytes: 1000,
+                order: EvictionOrder.unreadFirst,
+              ),
+            },
+          );
+          // No load works, so the record is still to be read at the dispose.
+          await cellar.open();
+          await time.elapse(const Duration(seconds: 1));
+          await cellar.write('a', Uint8List(9));
+          await cellar.read('a');
+          store.torn = false;
+          final late = store.named = Hold((call) => call.startsWith('read of'));
+          await _outlives(time, cellar, store, late);
+        });
+      },
+    );
 
     test('runLifecycle before open throws StateError', () async {
       final cellar = Cellar.withBackends({
