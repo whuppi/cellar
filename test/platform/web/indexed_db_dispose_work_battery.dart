@@ -29,7 +29,8 @@ String _name() => 'cellar_dispose_work_${_databases++}';
 
 /// Wraps the storage calls of the page. `hook(name, target)` runs before each
 /// one; a promise it answers is awaited first, by the calls that answer a
-/// promise themselves.
+/// promise themselves; a request that gets one is never made, and its answer
+/// never comes.
 const _wrap = r'''
 const undo = [];
 const wrap = (prototype, method, label, waits) => {
@@ -37,6 +38,7 @@ const wrap = (prototype, method, label, waits) => {
   prototype[method] = function (...args) {
     const held = hook(label(args), this);
     if (waits && held) return held.then(() => original.apply(this, args));
+    if (held) return {};
     return original.apply(this, args);
   };
   undo.push(() => { prototype[method] = original; });
@@ -83,7 +85,8 @@ final class _Calls {
   Future<void> next(String call) =>
       (_next[call] ??= Completer<void>()).future.boundedStep(_bound, call);
 
-  /// Holds the next [call], one that answers a promise.
+  /// Holds the next [call]. One that answers a promise goes on at the release;
+  /// one that answers a request stays without an answer for ever.
   Hold hold(String call) => _holds[call] = Hold();
 
   /// Runs [act] at the next [call], before the browser's own function.
@@ -199,7 +202,12 @@ void registerIndexedDbDisposeWorkTests() {
           calls.returned();
         });
         expect(left.errors, isEmpty, reason: 'errors that nobody heard');
-        expect(left.timers, isEmpty, reason: 'the dispose waited for a timer');
+        expect(
+          left.timers.where((wait) => wait != const Duration(seconds: 5)),
+          isEmpty,
+          reason:
+              'a timer beside the bound of the dispose: a removal was asked',
+        );
         expect(calls.late, isEmpty, reason: 'calls after the dispose');
         expect(await databaseExists(volume), isTrue);
 
@@ -343,6 +351,106 @@ void registerIndexedDbDisposeWorkTests() {
       await eventLoopTurn();
       expect(calls.late, ['close'], reason: 'calls after the dispose');
     });
+
+    // The browser may never answer. Each case stops one call of the work a
+    // dispose waits for; the timer of the bound is run at once.
+    void unheard(Future<void> work) =>
+        unawaited(work.then<void>((_) {}, onError: (Object _) {}));
+    void sweep(IndexedDbBackend backend) =>
+        unheard(backend.capabilities.leftovers!.sweep());
+    final stuck = <String, (String, FutureOr<void> Function(IndexedDbBackend))>{
+      'the opening sweep, at its read of the deleted volumes': (
+        'getAllKeys',
+        (backend) async => backend.exists('x'),
+      ),
+      'a later sweep, at its read of the deleted volumes': (
+        'getAllKeys',
+        sweep,
+      ),
+      'a later sweep, at the folder of the handle files': (
+        'getDirectory',
+        sweep,
+      ),
+      'the removal of the folder of a deleted volume': (
+        'getDirectory',
+        (backend) => backend.capabilities.volumes!.delete('v'),
+      ),
+      'a materialized object, at the folder of its file': (
+        'getDirectory',
+        (backend) => unheard(
+          backend.capabilities.materializer!
+              .materializeStream(Stream.value([1]), key: 'k')
+              .then((handle) => handle.dispose()),
+        ),
+      ),
+    };
+    for (final MapEntry(key: what, value: (call, start)) in stuck.entries) {
+      test('the browser never answers $what: the dispose returns at its bound, '
+          'and a late answer starts nothing', () async {
+        final name = _name();
+        final opening = what.startsWith('the opening sweep');
+        final timers = <Duration>[];
+        await runZoned(
+          () async {
+            final IndexedDbBackend backend;
+            if (opening) {
+              await (await _settled(name)).dispose();
+              backend = IndexedDbBackend(databaseName: name);
+            } else {
+              backend = await _settled(name);
+              if (what.contains('deleted volume')) {
+                await backend.capabilities.volumes!.create(
+                  'v',
+                  form: VolumeForm.directory,
+                );
+              }
+            }
+            final calls = _Calls();
+            final held = calls.hold(call);
+            await start(backend);
+            await held.reached.boundedStep(
+              const Duration(seconds: 6),
+              'the call is made',
+            );
+            await backend.dispose().boundedStep(
+              const Duration(seconds: 8),
+              'the dispose returns within its bound of five seconds',
+            );
+            calls.returned();
+            expect(timers, contains(const Duration(seconds: 5)));
+            held.release();
+            for (var i = 0; i < 2; i++) {
+              await _handlesOf(name);
+              await eventLoopTurn();
+            }
+            if (what.startsWith('a materialized')) return;
+            expect(
+              calls.late.where(
+                (call) =>
+                    call.startsWith('removeEntry') ||
+                    call.startsWith('get') &&
+                        !call.startsWith('getDirectory') ||
+                    call.startsWith('transaction') ||
+                    call.startsWith('deleteDatabase'),
+              ),
+              isEmpty,
+              reason: 'calls after the dispose',
+            );
+          },
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) {
+              timers.add(duration);
+              final early = duration == const Duration(seconds: 5);
+              return parent.createTimer(
+                zone,
+                early ? Duration.zero : duration,
+                callback,
+              );
+            },
+          ),
+        );
+      });
+    }
 
     test('a removal that fails for its own reason is told, and the volume '
         'stays for the next sweep', () async {
