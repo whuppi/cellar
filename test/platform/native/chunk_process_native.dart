@@ -11,6 +11,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:cellar/backend.dart' show KeyLockSpace;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show ChunkedBackendUpgrade, chunkedBackendUpgradeDrained;
@@ -97,9 +98,28 @@ typedef _Instance = ({ChunkedBackendUpgrade up, FileSystemBackend store});
 
 Future<_Instance> _open(String path) async {
   final store = FileSystemBackend(path);
-  final up = ChunkedBackendUpgrade(oldStore: store, current: store);
+  final up = ChunkedBackendUpgrade(
+    oldStore: store,
+    current: store,
+    // What the drain left, and why: a failed test shows it.
+    onNotice: (notice) => printOnFailure('the layer tells: ${notice.message}'),
+  );
   return (up: up, store: store);
 }
+
+/// Completes when nobody else holds [key] in [space]. Windows frees the locks of
+/// a process that was killed some time after its end, and a drain passes a held
+/// key by, so a test waits for the lock before it asks for what the drain left.
+Future<void> _comesFree(_Instance mine, String key, KeyLockSpace space) async {
+  final lock = await mine.store.capabilities.keyLocks!
+      .take(key, space, exclusive: true, wait: true)
+      .boundedStep(_bound, 'the ${space.name} lock of $key comes free');
+  await lock!.release();
+}
+
+Future<void> _sweep(_Instance mine) => mine.up.capabilities.leftovers!
+    .sweep()
+    .boundedStep(_bound, 'the sweep ends');
 
 Future<void> _close(_Instance instance) async {
   await instance.up.dispose();
@@ -230,62 +250,77 @@ void registerChunkProcessTests() {
       expect(_oldNames(await _rawKeys(root.path)), isEmpty);
     }, timeout: t(30));
 
-    test('is killed after another process deleted its key, and the next open '
-        'removes the chunks it pinned', () async {
-      final holder = await _Child.start(['stream', root.path]);
-      await holder.expectSays('held');
-      final deleting = await _open(root.path);
-      await chunkedBackendUpgradeDrained(deleting.up)
-          .boundedStep(_bound, 'this instance drains past the held key');
-      await deleting.up.delete('k');
-      await _close(deleting);
-      expect(
-        _oldNames(await _rawKeys(root.path)).where((k) => k.startsWith('k__')),
-        isNotEmpty,
-        reason: 'the live stream keeps the chunks of its object',
-      );
-      await holder.kill();
-      final mine = await _open(root.path);
-      await chunkedBackendUpgradeDrained(mine.up)
-          .boundedStep(_bound, 'the open drains once the holder is dead');
-      expect(await mine.up.read('a'), [1, 2, 3, 4]);
-      expect(await mine.up.exists('k'), isFalse);
-      await _close(mine);
-      expect(_oldNames(await _rawKeys(root.path)), isEmpty);
-    }, timeout: t(30));
+    test(
+      'is killed after another process deleted its key: its locks come free, '
+      'and a sweep after that removes the chunks it pinned',
+      () async {
+        final holder = await _Child.start(['stream', root.path]);
+        await holder.expectSays('held');
+        final deleting = await _open(root.path);
+        await chunkedBackendUpgradeDrained(deleting.up)
+            .boundedStep(_bound, 'this instance drains past the held key');
+        await deleting.up.delete('k');
+        await _close(deleting);
+        expect(
+          _oldNames(await _rawKeys(root.path))
+              .where((k) => k.startsWith('k__')),
+          isNotEmpty,
+          reason: 'the live stream keeps the chunks of its object',
+        );
+        await holder.kill();
+        final mine = await _open(root.path);
+        await chunkedBackendUpgradeDrained(mine.up)
+            .boundedStep(_bound, 'the open drains once the holder is dead');
+        expect(await mine.up.read('a'), [1, 2, 3, 4]);
+        expect(await mine.up.exists('k'), isFalse);
+        // The holder had the change of a, and pinned k.
+        await _comesFree(mine, 'a', KeyLockSpace.change);
+        await _comesFree(mine, 'k', KeyLockSpace.pins);
+        await _sweep(mine);
+        await _close(mine);
+        expect(_oldNames(await _rawKeys(root.path)), isEmpty);
+      },
+      timeout: t(30),
+    );
   });
 
   group('a process killed during its move', () {
     for (final point in ['before-copy', 'after-copy', 'after-record']) {
-      test('killed at $point: the lock is free at once, the key reads whole, '
-          'and after a drain no old record is left', () async {
-        final root = await makeTempDir('chunk_process_');
-        try {
-          final store = FileSystemBackend(root.path);
-          await writeOldTwoChunks(store, 'k', 0);
-          await store.dispose();
-          final helper = await _Child.start(['move', root.path, point]);
-          await helper.expectSays('at $point');
-          await helper.kill();
+      test(
+        'killed at $point: the key reads whole at once, the lock comes free, '
+        'and a sweep after that leaves no old record',
+        () async {
+          final root = await makeTempDir('chunk_process_');
+          try {
+            final store = FileSystemBackend(root.path);
+            await writeOldTwoChunks(store, 'k', 0);
+            await store.dispose();
+            final helper = await _Child.start(['move', root.path, point]);
+            await helper.expectSays('at $point');
+            await helper.kill();
 
-          final mine = await _open(root.path);
-          await chunkedBackendUpgradeDrained(mine.up)
-              .boundedStep(_bound, 'the open drains at once');
-          expect(
-            await mine.up.read('k').boundedStep(_bound, 'the key is read'),
-            [1, 2, 3, 4],
-          );
-          await mine.up
-              .replaceMetadata('k', metadata: {'m': 'new'})
-              .boundedStep(_bound, 'the change takes the lock at once');
-          expect((await mine.up.head('k'))!.metadata, {'m': 'new'});
-          await _close(mine);
+            final mine = await _open(root.path);
+            await chunkedBackendUpgradeDrained(mine.up)
+                .boundedStep(_bound, 'the open drains at once');
+            expect(
+              await mine.up.read('k').boundedStep(_bound, 'the key is read'),
+              [1, 2, 3, 4],
+            );
+            await mine.up
+                .replaceMetadata('k', metadata: {'m': 'new'})
+                .boundedStep(_bound, 'the change waits for the lock');
+            await _comesFree(mine, 'k', KeyLockSpace.change);
+            await _sweep(mine);
+            expect((await mine.up.head('k'))!.metadata, {'m': 'new'});
+            await _close(mine);
 
-          expect(await _rawKeys(root.path), ['k']);
-        } finally {
-          await root.delete(recursive: true);
-        }
-      }, timeout: t(30));
+            expect(await _rawKeys(root.path), ['k']);
+          } finally {
+            await root.delete(recursive: true);
+          }
+        },
+        timeout: t(30),
+      );
     }
   });
 }
