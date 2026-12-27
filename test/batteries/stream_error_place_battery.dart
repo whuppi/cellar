@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/cellar/cellar.dart' show cellarOpenPassesIdle;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
@@ -129,8 +130,26 @@ typedef _Stack = ({Cellar cellar, _Counts cipher, List<StorageBackend> layers});
 /// below. `null` for a stack that the store cannot carry.
 typedef _Case = ({
   FutureOr<_Stack?> Function(_Ends one, _Ends two) build,
-  Map<String, Future<void> Function(Cellar cellar)> calls,
+  Map<String, _Call> calls,
 });
+
+/// A call under test. One that reads a body answers it with the bytes that were
+/// stored, and every other one answers null.
+typedef _Call = Future<_Body?> Function(Cellar cellar);
+
+typedef _Body = ({List<int> got, List<int> stored});
+
+Future<_Body> _body(FutureOr<List<int>> got, List<int> stored) async =>
+    (got: await got, stored: stored);
+
+Future<List<int>> _whole(Stream<List<int>> stream) async => [
+  await for (final piece in stream) ...piece,
+];
+
+Future<_Body?> _nothing(Future<Object?> call) async {
+  await call;
+  return null;
+}
 
 Future<void> _drain(Stream<Object?> Function() open) async {
   await for (final _ in open()) {}
@@ -141,38 +160,55 @@ void runStreamErrorPlaceBattery(
   String label,
   FutureOr<StreamErrorStore> Function() create,
 ) {
-  final reads = <String, Future<void> Function(Cellar)>{
-    'readStream': (c) => _drain(() => c.readStream('k')),
-    'readStream of a plain object': (c) => _drain(() => c.readStream('plain')),
-    'walk': (c) => _drain(() => c.walk('')),
-    'walk with info': (c) => _drain(() => c.walk('', withInfo: true)),
+  final reads = <String, _Call>{
+    'readStream': (c) => _body(_whole(c.readStream('k')), _long),
+    'readStream of a plain object': (c) =>
+        _body(_whole(c.readStream('plain')), _long),
+    'walk': (c) => _nothing(_drain(() => c.walk(''))),
+    'walk with info': (c) => _nothing(_drain(() => c.walk('', withInfo: true))),
   };
-  final transfers = <String, Future<void> Function(Cellar)>{
-    'copy to another bucket': (c) => c.copy('k', 'd', toBucket: 'two'),
-    'move to another bucket': (c) => c.move('k', 'd', toBucket: 'two'),
+  final transfers = <String, _Call>{
+    'copy to another bucket': (c) =>
+        _nothing(c.copy('k', 'd', toBucket: 'two')),
+    'move to another bucket': (c) =>
+        _nothing(c.move('k', 'd', toBucket: 'two')),
     'copyPrefix to another bucket': (c) =>
-        c.copyPrefix('k', 'd', toBucket: 'two'),
-    'moveBucket': (c) => c.moveBucket(fromBucket: 'one', toBucket: 'two'),
+        _nothing(c.copyPrefix('k', 'd', toBucket: 'two')),
+    'moveBucket': (c) =>
+        _nothing(c.moveBucket(fromBucket: 'one', toBucket: 'two')),
   };
-  final inside = <String, Future<void> Function(Cellar)>{
-    'read': (c) => c.read('k'),
-    'copy': (c) => c.copy('k', 'd'),
-    'copy onto itself': (c) => c.copy('k', 'k'),
-    'move': (c) => c.move('k', 'd'),
-    'list': (c) => c.list(''),
-    'storedBytes': (c) => c.storedBytes(),
-    'materialize': (c) async => (await c.materialize('k')).dispose(),
-    'a pass': (c) => c.runLifecycle(),
-    'shrinkTo': (c) => c.shrinkTo(0),
+  final inside = <String, _Call>{
+    'read': (c) => _body(c.read('k'), _long),
+    'readRange': (c) => _body(
+      c.readRange('k', start: 100, length: 8000),
+      _long.sublist(100, 8100),
+    ),
+    'copy': (c) => _nothing(c.copy('k', 'd')),
+    'copy onto itself': (c) => _nothing(c.copy('k', 'k')),
+    'move': (c) => _nothing(c.move('k', 'd')),
+    'list': (c) => _nothing(c.list('')),
+    'storedBytes': (c) => _nothing(c.storedBytes()),
+    // Its answer is a handle, whose bytes only the platform can read.
+    'materialize': (c) async {
+      await (await c.materialize('k')).dispose();
+      return null;
+    },
+    'a pass': (c) => _nothing(c.runLifecycle()),
+    'shrinkTo': (c) => _nothing(c.shrinkTo(0)),
   };
   final all = {...reads, ...transfers, ...inside};
   // An object of 1.0.0 that the drain leaves where it is, since the current
   // store holds one below it: its body is chunks of the old store.
-  final old = <String, Future<void> Function(Cellar)>{
-    'readStream of an old object': (c) => _drain(() => c.readStream('old')),
-    'read of an old object': (c) => c.read('old'),
-    'copy of an old object': (c) => c.copy('old', 'd'),
-    'move of an old object': (c) => c.move('old', 'd'),
+  final old = <String, _Call>{
+    'readStream of an old object': (c) =>
+        _body(_whole(c.readStream('old')), _bytes(10)),
+    'read of an old object': (c) => _body(c.read('old'), _bytes(10)),
+    'readRange of an old object': (c) => _body(
+      c.readRange('old', start: 2, length: 5),
+      _bytes(10).sublist(2, 7),
+    ),
+    'copy of an old object': (c) => _nothing(c.copy('old', 'd')),
+    'move of an old object': (c) => _nothing(c.move('old', 'd')),
   };
   // What the lifecycle told of the calls of one run.
   final failures = <String>[];
@@ -196,6 +232,9 @@ void runStreamErrorPlaceBattery(
       ),
     },
     onLifecycleError: (failure) => failures.add('$failure'),
+    // One time for the whole run: a pass after the first has nothing new to
+    // save. See where the stores are armed.
+    trustedNow: () async => DateTime.utc(2030),
   );
 
   Future<_Stack> stackOf(
@@ -407,6 +446,13 @@ void runStreamErrorPlaceBattery(
               }
             });
             await cellar.open();
+            // A pass saves the bucket's record after it has ended, and nobody
+            // waits for that. Over a chunk store the save walks the old store:
+            // in an armed one it would meet the error in the call's place. The
+            // save of the open's pass is under way once that pass has ended, a
+            // bucket runs one job at a time, so the pass below ends after it,
+            // and starts none of its own.
+            await cellarOpenPassesIdle(cellar);
             await cellar.write('k', _long, metadata: const {'n': '1'});
             await cellar.write('plain', _long, encrypt: false);
             await cellar.runLifecycle();
@@ -420,8 +466,9 @@ void runStreamErrorPlaceBattery(
             failures.clear();
             one.armed = two.armed = true;
             String outcome;
+            _Body? body;
             try {
-              await run(
+              body = await run(
                 cellar,
               ).boundedStep(const Duration(seconds: 10), '$name: $call ends');
               outcome = 'done';
@@ -431,6 +478,13 @@ void runStreamErrorPlaceBattery(
             one.armed = two.armed = false;
             final told = [...failures];
             final met = one.told + two.told > 0;
+            if (body case (:final got, :final stored)) {
+              expect(
+                got,
+                stored,
+                reason: '$name: $call is done, with other bytes than stored',
+              );
+            }
 
             if (outcome.startsWith('CapabilityMissingError')) {
               expect(met, isFalse);
