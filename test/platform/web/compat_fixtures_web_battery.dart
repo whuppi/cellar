@@ -44,14 +44,12 @@ Future<dynamic> _ask(
 /// Today's cellar over the database [name] of a web stack, as the release's
 /// stack is layered: the encryption over the chunk layer when the stack is
 /// encrypted.
-Cellar _todayCellar(String stack, String name) {
-  final backend = IndexedDbBackend(databaseName: name);
-  return Cellar.withBackends(
-    {'default': backend},
-    defaultBucket: 'default',
-    encryption: stack == 'webEncrypted' ? compatEncryptionV2() : null,
-  );
-}
+Cellar _todayCellar(String stack, StorageBackend backend) =>
+    Cellar.withBackends(
+      {'default': backend},
+      defaultBucket: 'default',
+      encryption: stack == 'webEncrypted' ? compatEncryptionV2() : null,
+    );
 
 /// Checks one committed run of [stack] under [seed], written by [tag].
 Future<void> _checkRun(String tag, String stack, int seed) async {
@@ -130,7 +128,8 @@ Future<void> _checkRun(String tag, String stack, int seed) async {
         record['dump'],
         reason: '$stack/$seed: the committed dump differs from its own model',
       );
-      final cellar = _todayCellar(stack, names.single);
+      final backend = IndexedDbBackend(databaseName: names.single);
+      final cellar = _todayCellar(stack, backend);
       await cellar.open();
       final today = CellarCompatStore(cellar);
       try {
@@ -161,6 +160,10 @@ Future<void> _checkRun(String tag, String stack, int seed) async {
         );
       } finally {
         await today.dispose();
+        // The cellar leaves a backend it was given to the caller. One that is
+        // open while its database is deleted looks for the database again, and
+        // Safari 15.4 keeps the name of a database such a look did not find.
+        await backend.dispose();
       }
     } finally {
       await deleteDatabases(names);

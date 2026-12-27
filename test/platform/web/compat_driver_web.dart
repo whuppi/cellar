@@ -37,7 +37,7 @@ String compatWebReplay(int seed) =>
     'test/runners/web_runner_test.dart -n compat';
 
 /// The compat driver over the IndexedDB backend. Each seed gets its own
-/// database name; the browser keeps the databases for the run's life.
+/// database name, and the database ends with the seed's test.
 void registerCompatIndexedDbTests() {
   registerCompatDriverTests(
     label: 'IndexedDbBackend',
