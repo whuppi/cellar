@@ -8,6 +8,8 @@ import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/contract_check.dart';
 import 'package:cellar/src/testing/kit/expect.dart' as kit;
 import 'package:cellar/src/testing/kit/suite.dart';
+import 'package:cellar/src/testing/storage_backend/fixture_bytes.dart'
+    show sized;
 import 'package:cellar/testing.dart';
 import 'package:test/test.dart';
 
@@ -26,6 +28,16 @@ void runTestingLibraryBattery() {
     _collector();
     _reports();
     _kitRules();
+
+    test('the bytes of a sized fixture count up and wrap at 256', () {
+      for (final n in [0, 1, 255, 256, 257, 300 * 1024]) {
+        expect(
+          sized(n),
+          Uint8List.fromList(List<int>.generate(n, (i) => i & 0xFF)),
+          reason: '$n bytes',
+        );
+      }
+    });
   });
 }
 
