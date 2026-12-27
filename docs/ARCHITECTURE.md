@@ -4207,11 +4207,16 @@ every stack), `batteries/state_record_battery.dart` (round trip, restart with
 
 *One pass at a time.* A bucket runs one pass at a time. A pass asked for
 while one runs marks that one more is wanted, however many ask, and each of
-those callers completes when that extra pass has ended. `Cellar.dispose` stops
-the timer, then waits for every running pass to stop before any backend is
-disposed, at most five seconds for each: then it releases the rest and throws
-`LifecycleStopTimeoutError`. A pass looks at the closing flag before each page
-and each eviction, so no call reaches a backend once `dispose` has returned. A
+those callers completes when that extra pass has ended. The passes, counts and
+saves of a bucket stand in one queue (`BucketLedger.jobs`), and an entry leaves
+it only when its last call of the store has ended. `Cellar.dispose` stops the
+timer and lets nothing more into the queues but one last save of each bucket,
+which decides at its own turn whether the record changed. It returns when every
+queue is empty and every sweep has ended, before any backend is disposed, so no
+call reaches a backend once it has returned. A pass looks at the closing flag
+before each page and each eviction. A job that is stuck in a call is waited for
+five seconds at most: then the other buckets are still brought to rest, the
+rest is released, and `dispose` throws `LifecycleStopTimeoutError`. A
 pass that fails as a whole is reported through `onLifecycleError` with a null
 key on the timer and retried at the next tick, and is thrown to the caller of
 `runLifecycle` or `shrinkTo`. Held by the "one at a time, and close" and "one

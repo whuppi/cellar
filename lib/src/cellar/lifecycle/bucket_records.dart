@@ -54,7 +54,7 @@ final class BucketRecords {
         _armState(bucket);
         return;
       }
-      unawaited(save(bucket));
+      save(bucket);
     });
   }
 
@@ -101,14 +101,29 @@ final class BucketRecords {
     }
   }
 
+  /// Asks for a save of the bucket's record when it changed. Nobody waits for
+  /// it. A runner that is disposing takes no new job: its [saveLast], which is
+  /// behind every job of the bucket, saves the change.
+  void save(BucketLedger bucket) {
+    if (!bucket.dirty || _stopped.isCompleted) return;
+    unawaited(_save(bucket));
+  }
+
+  /// The last job of the bucket's queue, for a runner that is disposing. It
+  /// is always queued, whatever [BucketLedger.dirty] says now: a save that is
+  /// writing has cleared that already, and one that fails sets it again. The
+  /// job looks when its turn comes, with every earlier job ended.
+  Future<void> saveLast(BucketLedger bucket) => _save(bucket);
+
   /// Saves the bucket's record as the bucket's own exclusive job, when it
   /// changed. A failure goes to [onLifecycleError] and leaves the record
   /// changed: the next change asks again. A record of a higher version is
   /// never written.
-  Future<void> save(BucketLedger bucket) async {
-    if (!bucket.dirty) return;
+  Future<void> _save(BucketLedger bucket) async {
     try {
       await _exclusive(bucket, () async {
+        if (!bucket.dirty || bucket.abandoned) return;
+        bucket.step = 'saving the record';
         if (!bucket.recordLoaded) await load(bucket);
         if (bucket.newerRecord) {
           bucket.dirty = false;

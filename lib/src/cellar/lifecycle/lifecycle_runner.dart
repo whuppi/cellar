@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cellar/src/cellar/clear_store.dart';
 import 'package:cellar/src/cellar/lifecycle/believed_time.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_records.dart';
@@ -238,7 +239,8 @@ class LifecycleRunner {
   Future<void> get idle async {
     while (true) {
       final running = <Future<void>>[
-        for (final bucket in _buckets.values) ?bucket.active,
+        for (final bucket in _buckets.values)
+          if (bucket.busy) bucket.jobs.last.future,
       ];
       if (running.isEmpty) return;
       await Future.wait(running);
@@ -300,8 +302,10 @@ class LifecycleRunner {
   Future<void> loadStates() async {
     for (final bucket in _buckets.values.toList()) {
       if (!bucket.keepsState) continue;
+      if (_disposing) return;
       await _records.load(bucket);
     }
+    if (_disposing) return;
     // Each bucket with a rule gets one pass shortly after open, which is the
     // first observation of this run. Open is not held for it.
     for (final bucket in _buckets.values.toList()) {
@@ -367,7 +371,7 @@ class LifecycleRunner {
       );
     }
 
-    if (bucket.active != null) {
+    if (bucket.busy) {
       if (bucket.extra != null) return;
       final extra = bucket.extra = Completer<void>();
       unawaited(extra.future.then<void>((_) {}, onError: failed));
@@ -383,9 +387,10 @@ class LifecycleRunner {
     );
   }
 
-  /// Stop the timers, wait for every running pass to stop, save the record of
-  /// each bucket that changed since its last save, and clear state. Called by
-  /// `Cellar.dispose`; once it returns, no call reaches a bucket.
+  /// Stop the timers, wait until the queue of every bucket is empty, its last
+  /// job being the save of a record that changed since its last save, and clear
+  /// state. Called by `Cellar.dispose`; once it returns, no call reaches a
+  /// bucket.
   Future<void> dispose() async {
     _disposing = true;
     if (!_stopped.isCompleted) _stopped.complete();
@@ -404,45 +409,43 @@ class LifecycleRunner {
       bucket.stateTimer?.cancel();
       bucket.stateTimer = null;
     }
+    LifecycleStopTimeoutError? stuck;
+    Future<bool> ended(BucketLedger bucket, Future<void> job, [String? step]) =>
+        job
+            .then((_) => true)
+            .timeout(
+              stopBound,
+              onTimeout: () {
+                stuck ??= LifecycleStopTimeoutError(
+                  bucket: bucket.name,
+                  step: step ?? bucket.step,
+                  bound: stopBound,
+                );
+                return false;
+              },
+            );
+    // The backends are not disposed yet: the last chance to save what changed
+    // since the last record. Every other way into a bucket's queue is closed
+    // since `_disposing` and `_stopped` were set, so this save is behind every
+    // job of the bucket and nothing comes behind it: a queue that is empty here
+    // stays empty. That holds for one bucket as for many, in whatever order
+    // their passes end, since an entry leaves the queue only when its last call
+    // of the store has ended. A job that is stuck is not waited for any longer,
+    // and the other buckets are still brought to rest.
     for (final bucket in _buckets.values) {
-      while (bucket.active != null) {
-        await bucket.active!.timeout(
-          stopBound,
-          onTimeout: () => throw LifecycleStopTimeoutError(
-            bucket: bucket.name,
-            step: bucket.step,
-            bound: stopBound,
-          ),
-        );
+      unawaited(_records.saveLast(bucket));
+      while (bucket.busy) {
+        if (await ended(bucket, bucket.jobs.first.future)) continue;
+        bucket.abandoned = true;
+        break;
       }
     }
     for (final bucket in _buckets.values) {
       final sweep = bucket.sweeping;
-      if (sweep == null) continue;
-      await sweep.timeout(
-        stopBound,
-        onTimeout: () => throw LifecycleStopTimeoutError(
-          bucket: bucket.name,
-          step: 'sweeping the leftovers',
-          bound: stopBound,
-        ),
-      );
-    }
-    // Every pass and save has ended and the backends are not disposed yet:
-    // the last chance to save what changed since the last record.
-    for (final bucket in _buckets.values) {
-      await _records
-          .save(bucket)
-          .timeout(
-            stopBound,
-            onTimeout: () => throw LifecycleStopTimeoutError(
-              bucket: bucket.name,
-              step: 'saving the record',
-              bound: stopBound,
-            ),
-          );
+      if (sweep != null) await ended(bucket, sweep, 'sweeping the leftovers');
     }
     _buckets.clear();
+    if (stuck case final error?) throw error;
   }
 
   /// Run one pass for the registered bucket [name] and complete when it has
@@ -456,7 +459,7 @@ class LifecycleRunner {
     if (_disposing) return Future<void>.error(_disposed());
     final bucket = _buckets[name];
     if (bucket == null) return Future<void>.value();
-    if (bucket.active != null) {
+    if (bucket.busy) {
       bucket.extraFromCaller = true;
       if (fromTimer) bucket.extraFromTimer = true;
       return (bucket.extra ??= Completer<void>()).future;
@@ -522,15 +525,19 @@ class LifecycleRunner {
   /// Run clearOnOpen across all buckets whose lifecycle requests it.
   /// Called by `Cellar.open` before any user calls happen.
   Future<void> runClearOnOpen() async {
-    for (final p in _buckets.values) {
+    for (final p in _buckets.values.toList()) {
+      // A dispose that ends the open does not wait for the call it is held in:
+      // nothing more is cleared once that call has come back.
+      if (_disposing) return;
       if (p.lifecycle?.clearOnOpen ?? false) {
         // A clear at open removes what this cellar can name. The store may
         // hold the objects of other cellars, under other prefixes.
         if (p.scope.keyPrefix == null) {
-          await clearStore(p.scope.backend);
+          await clearStore(p.scope.backend, stopped: () => _disposing);
         } else {
           await p.scope.deletePrefix('');
-          await p.scope.deleteVolumesUnder('');
+          if (_disposing) return;
+          await p.scope.deleteVolumesUnder('', stopped: () => _disposing);
         }
       }
     }
@@ -642,19 +649,20 @@ class LifecycleRunner {
     }
   }
 
-  /// Runs [job] as the only pass of [bucket], after any pass running now.
-  /// When the job ends, the one extra pass that was asked for meanwhile
-  /// starts.
+  /// Runs [job] as the only job of [bucket], after every one asked for before
+  /// it. When the job ends, the one extra pass that was asked for meanwhile
+  /// joins the queue.
   Future<T> _exclusive<T>(BucketLedger bucket, Future<T> Function() job) async {
-    while (bucket.active != null) {
-      await bucket.active;
-    }
+    final before = bucket.busy ? bucket.jobs.last.future : null;
     final done = Completer<void>();
-    bucket.active = done.future;
+    bucket.jobs.add(done);
     try {
+      if (before != null) await before;
+      bucket.step = 'starting';
       return await job();
     } finally {
-      bucket.active = null;
+      // Each job waits for the one before it, so this one is the first.
+      bucket.jobs.removeFirst();
       done.complete();
       _startExtra(bucket);
     }

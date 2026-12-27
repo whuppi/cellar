@@ -168,7 +168,7 @@ final class EvictionPass {
       } finally {
         if (moved) {
           _records.changed(bucket);
-          unawaited(_records.save(bucket));
+          _records.save(bucket);
         }
       }
     }
@@ -229,7 +229,7 @@ final class EvictionPass {
       );
     } finally {
       _records.changed(bucket);
-      if (moved) unawaited(_records.save(bucket));
+      if (moved) _records.save(bucket);
     }
   }
 

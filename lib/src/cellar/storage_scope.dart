@@ -5,7 +5,6 @@ import 'package:cellar/src/cellar/cellar_change.dart';
 import 'package:cellar/src/cellar/scope_errors.dart';
 import 'package:cellar/src/cellar/scope_metadata.dart';
 import 'package:cellar/src/cellar/scope_stored_bytes.dart';
-import 'package:cellar/src/cellar/scope_volumes.dart';
 import 'package:cellar/src/cellar/volumes.dart';
 import 'package:cellar/src/contract/capabilities/object_materializer.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
@@ -24,21 +23,6 @@ import 'package:cellar/src/rules/metadata_validation.dart';
 import 'package:cellar/src/rules/object_version.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:meta/meta.dart';
-
-/// Clears the whole store of [backend] for `Cellar.clearBucket` and
-/// `Lifecycle.clearOnOpen` of a cellar with no `keyPrefix`: every object and
-/// the whole reserved space, strangers included, when the backend offers
-/// `capabilities.clearer`; else the objects and the known volumes.
-@internal
-Future<void> clearStore(StorageBackend backend) async {
-  final clearer = backend.capabilities.clearer;
-  if (clearer != null) {
-    await clearer.clear();
-    return;
-  }
-  await backend.deletePrefix('');
-  await StorageScope(backend).deleteVolumesUnder('');
-}
 
 /// Tenant-scoping wrapper around a [StorageBackend].
 ///
