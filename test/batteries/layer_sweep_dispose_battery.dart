@@ -16,6 +16,13 @@ import '../harness/test_encryption.dart';
 
 const _bound = Duration(seconds: 5);
 
+/// What a plaintext store must offer, which no test here asks for anything.
+final class _NoHandles implements ObjectMaterializer {
+  @override
+  dynamic noSuchMethod(Invocation call) =>
+      throw StateError('no test here makes a handle');
+}
+
 /// A store whose sweeps are counted, and held while [hold] is set. Its writes
 /// are held while [writes] is.
 final class _Swept extends ForwardingBackend implements LeftoverSweeper {
@@ -36,7 +43,7 @@ final class _Swept extends ForwardingBackend implements LeftoverSweeper {
     encryption: false,
     otherWriters: null,
     verifier: null,
-    materializer: null,
+    materializer: _NoHandles(),
     persistence: null,
     leftovers: this,
     ageStamps: null,
