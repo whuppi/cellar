@@ -976,9 +976,10 @@ void runCellarDisposeOpenBattery() {
                 store.closed = true;
               }
             });
-        await time.elapse(const Duration(seconds: 6));
+        // All buckets share the five seconds: the other one ends within them.
+        await time.elapse(const Duration(seconds: 3));
         passes['two']!.release();
-        await time.elapse(const Duration(seconds: 1));
+        await time.elapse(const Duration(seconds: 3));
         await disposing;
         stuck.release();
         await Future.wait(running);
@@ -1011,6 +1012,119 @@ void runCellarDisposeOpenBattery() {
         expect(three, one, reason: 'the wait grows with the number of buckets');
       },
     );
+
+    test('the slow jobs of one bucket have five seconds in all, and none begins '
+        'a call of the store after them', () {
+      return runFakeTime((time) async {
+        final store = _AfterCloseOffers(InMemoryBackend());
+        var answers = 0;
+        final cellar = Cellar.withBackends(
+          {'one': store},
+          defaultBucket: 'one',
+          // Each answer is later than the one before: the pass has a time to
+          // save.
+          trustedNow: () async => DateTime.utc(2030, 1, 1, 0, answers++),
+          lifecycles: {'one': const Lifecycle(maxAge: Duration(days: 3650))},
+        );
+        await cellar.open();
+        await time.elapse(const Duration(seconds: 1));
+        final walk = store.named = Hold({'walk', 'listPage'}.contains);
+        final save = store.records = Hold();
+        final running = [
+          for (final call in [
+            cellar.runLifecycle(bucket: 'one'),
+            cellar.storedBytes(bucket: 'one'),
+            cellar.shrinkTo(0, bucket: 'one'),
+          ])
+            call.then<void>((_) {}, onError: (Object _) {}),
+        ];
+        await time.elapse(const Duration(seconds: 1));
+        await walk.reached;
+
+        final asked = time.elapsed;
+        Duration? took;
+        Object? error;
+        final disposing = cellar
+            .dispose()
+            .then<void>((_) {}, onError: (Object caught) => error = caught)
+            .whenComplete(() {
+              took = time.elapsed - asked;
+              store.closed = true;
+            });
+        // The pass moves on after three seconds, and the save it leaves to the
+        // dispose takes longer than what is left.
+        await time.elapse(const Duration(seconds: 3));
+        walk.release();
+        await time.elapse(const Duration(seconds: 1));
+        await save.reached;
+        await time.elapse(const Duration(seconds: 5));
+        save.release();
+        await disposing;
+        await Future.wait(running);
+        await time.elapse(const Duration(seconds: 1));
+
+        expect(took, const Duration(seconds: 5));
+        expect(
+          error,
+          isA<LifecycleStopTimeoutError>().having(
+            (error) => error.step,
+            'step',
+            'saving the record',
+          ),
+        );
+        expect(store.late.where((call) => call.endsWith('begins')), isEmpty);
+      });
+    });
+
+    for (final (what, held) in [
+      ('its count of commits', 'commitToken'),
+      ('the walk of an empty bucket', 'walk'),
+      ('a head', 'head of a'),
+    ]) {
+      test(
+        'a pass that outlives the bound in $what begins no call of the store '
+        'when that comes back',
+        () {
+          return runFakeTime((time) async {
+            final store = _AfterCloseOffers(InMemoryBackend());
+            final cellar = Cellar.withBackends(
+              {'one': store},
+              defaultBucket: 'one',
+              lifecycles: {
+                'one': Lifecycle(maxBytes: 4, canEvict: (_) async => true),
+              },
+            );
+            await cellar.open();
+            // An empty walk ends where a full one meets its first object.
+            if (held != 'walk') {
+              await cellar.write('a', Uint8List(9));
+              await cellar.write('b', Uint8List(9));
+            }
+            await time.elapse(const Duration(seconds: 1));
+            final late = store.named = Hold((call) => call == held);
+            final running = cellar
+                .shrinkTo(0, bucket: 'one')
+                .then<void>((_) {}, onError: (Object _) {});
+            await time.elapse(const Duration(seconds: 1));
+            await late.reached;
+            final disposing = expectLater(
+              cellar.dispose(),
+              throwsA(isA<LifecycleStopTimeoutError>()),
+            );
+            await time.elapse(const Duration(seconds: 6));
+            await disposing;
+            store.closed = true;
+            late.release();
+            await running;
+            await time.elapse(const Duration(seconds: 1));
+            expect(
+              store.late.where((call) => call.endsWith('begins')),
+              isEmpty,
+            );
+          });
+        },
+      );
+    }
 
     test('runLifecycle before open throws StateError', () async {
       final cellar = Cellar.withBackends({
