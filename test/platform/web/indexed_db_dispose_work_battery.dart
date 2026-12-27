@@ -12,6 +12,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
 import 'package:cellar/backend.dart';
+import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show indexedDbBackendCanCreateWritable;
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
@@ -461,6 +462,60 @@ void registerIndexedDbDisposeWorkTests() {
         );
       });
     }
+
+    test('a cellar of two buckets whose browser never answers: the bounds of '
+        'its two backends run side by side', () async {
+      final name = _name();
+      final calls = _Calls();
+      final both = Completer<void>();
+      var stuck = 0;
+      // Every read of the deleted volumes stays without an answer: the opening
+      // sweep of each bucket.
+      void hold(JSObject _) {
+        calls.hold('getAllKeys');
+        calls.at('getAllKeys', hold);
+        if (++stuck == 2) both.complete();
+      }
+
+      calls.at('getAllKeys', hold);
+      final cellar = Cellar(
+        name: name,
+        defaultBucket: 'one',
+        buckets: const {'one': BucketConfig(), 'two': BucketConfig()},
+      );
+      await cellar.open();
+      await both.future.boundedStep(_bound, 'both opening sweeps are stuck');
+
+      final bounds = <({Timer timer, void Function() end})>[];
+      final disposed = runZoned(
+        cellar.dispose,
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            final timer = parent.createTimer(zone, duration, callback);
+            if (duration == _bound) bounds.add((timer: timer, end: callback));
+            return timer;
+          },
+        ),
+      );
+      Future<int> running() async {
+        for (var i = 0; i < 20; i++) {
+          await eventLoopTurn();
+        }
+        return bounds.where((bound) => bound.timer.isActive).length;
+      }
+
+      final atOnce = await running();
+      // Each bound is ended here, so the test waits for none.
+      while (await running() > 0) {
+        for (final bound in [...bounds]) {
+          if (!bound.timer.isActive) continue;
+          bound.timer.cancel();
+          bound.end();
+        }
+      }
+      await disposed.boundedStep(_bound, 'the dispose returns');
+      expect(atOnce, 2, reason: 'one backend waits for the bound of another');
+    });
 
     test('a removal that fails for its own reason is told, and the volume '
         'stays for the next sweep', () async {

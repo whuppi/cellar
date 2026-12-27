@@ -350,6 +350,73 @@ Cellar _cellarOver(_HeldFirstCall backend) => Cellar.withBackends(
   lifecycles: {'default': const Lifecycle(maxAge: Duration(days: 1))},
 );
 
+/// How long, in fake time, the dispose of a cellar takes when each of its
+/// [count] buckets is stuck in a pass and in a sweep of its leftovers.
+Future<Duration> _stuckDispose(int count) => runFakeTime((time) async {
+  const interval = Duration(minutes: 1);
+  final stores = {
+    for (var i = 0; i < count; i++)
+      'bucket$i': _AfterCloseOffers(InMemoryBackend()),
+  };
+  final cellar = Cellar.withBackends(
+    stores,
+    defaultBucket: 'bucket0',
+    lifecycles: {
+      for (final name in stores.keys)
+        name: const Lifecycle(
+          maxAge: Duration(days: 3650),
+          runInterval: interval,
+        ),
+    },
+  );
+  await cellar.open();
+  await time.elapse(const Duration(seconds: 1));
+
+  final holds = <Hold>[];
+  Hold hold(_AfterCloseOffers store, Set<String> calls) {
+    final held = store.named = Hold(calls.contains);
+    holds.add(held);
+    return held;
+  }
+
+  // The timer sweeps one bucket after another and waits at a stuck one, so the
+  // last bucket is stuck first.
+  for (final store in stores.values.toList().reversed) {
+    final sweep = hold(store, {'sweep'});
+    await time.elapse(interval);
+    await sweep.reached;
+  }
+  final passes = [
+    for (final store in stores.values) hold(store, {'walk', 'listPage'}),
+  ];
+  final running = [
+    for (final name in stores.keys)
+      cellar
+          .runLifecycle(bucket: name)
+          .then<void>((_) {}, onError: (Object _) {}),
+  ];
+  await time.elapse(const Duration(seconds: 1));
+  for (final pass in passes) {
+    await pass.reached;
+  }
+
+  final asked = time.elapsed;
+  Duration? took;
+  Object? error;
+  final disposing = cellar
+      .dispose()
+      .then<void>((_) {}, onError: (Object caught) => error = caught)
+      .whenComplete(() => took = time.elapsed - asked);
+  await time.elapse(const Duration(minutes: 5));
+  for (final held in holds) {
+    held.release();
+  }
+  await disposing;
+  await Future.wait(running);
+  expect(error, isA<LifecycleStopTimeoutError>());
+  return took!;
+});
+
 /// Registers the dispose-while-open tests of [Cellar].
 void runCellarDisposeOpenBattery() {
   group('Cellar.dispose while open runs', () {
@@ -933,6 +1000,17 @@ void runCellarDisposeOpenBattery() {
         );
       });
     });
+
+    test(
+      'three buckets, each stuck in a pass and in a sweep, hold a dispose no '
+      'longer than one does',
+      () async {
+        final one = await _stuckDispose(1);
+        final three = await _stuckDispose(3);
+        expect(one, lessThanOrEqualTo(const Duration(seconds: 10)));
+        expect(three, one, reason: 'the wait grows with the number of buckets');
+      },
+    );
 
     test('runLifecycle before open throws StateError', () async {
       final cellar = Cellar.withBackends({
