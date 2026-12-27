@@ -426,7 +426,8 @@ final class EncryptedBackend
 
 /// Sweeps the inner store and the plaintext store. A layer that is disposed
 /// during the first begins no sweep of the second. It does not wait for the
-/// first: the store is the caller's, and may hold its call for ever.
+/// first: the store is the caller's, and may hold its call for ever. A call
+/// that is under way in the caller's store is not one begun after the dispose.
 final class _BothSweepers implements LeftoverSweeper {
   _BothSweepers(this._inner, this._plaintext, {required this.isDisposed});
 

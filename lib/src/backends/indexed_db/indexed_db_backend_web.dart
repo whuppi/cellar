@@ -208,16 +208,24 @@ final class IndexedDbBackend with DisposeGuard implements StorageBackend {
 
   final BrowserPersistence _persistence = browserPersistence();
 
+  /// How long [dispose] waits for work the browser does not answer.
+  static const Duration _disposeWait = Duration(seconds: 5);
+
+  /// Closes the connection, and waits at most five seconds for the work this
+  /// backend started itself: its sweeps, the drain of older objects, and the
+  /// removal of a deleted volume's folder. An answer that comes later starts no
+  /// further call, and what is left goes with the next sweep of the store.
   @override
   Future<void> dispose() async {
     markDisposed();
-    await _handles.inTurn(() async {
+    final handles = _handles.inTurn(() async {
       if (_handles.live != 0) return;
       final letGo = _handles.letGo;
       _handles.letGo = null;
       await letGo?.call();
     });
-    await _raw.dispose();
+    await Future.wait([handles, _raw.dispose()])
+        .timeout(_disposeWait, onTimeout: () => const []);
   }
 
   /// The check for the objects this backend offers in [capabilities].

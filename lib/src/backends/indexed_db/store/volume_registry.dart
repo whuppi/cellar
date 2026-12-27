@@ -213,10 +213,12 @@ final class VolumeRegistry {
     final prefix = _tombstoneRowKey('');
     final range = keysUnder(prefix);
     final store = await _readStoreNamed(indexedDbReservedStore, '');
-    final keys =
-        (await readRequest(store.getAllKeys(range), ''))! as JSArray<JSAny?>;
-    final values =
-        (await readRequest(store.getAll(range), ''))! as JSArray<JSAny?>;
+    // Both are asked at once: nothing is asked after an answer, which may come
+    // when the backend is disposed.
+    final keysRequest = store.getAllKeys(range);
+    final valuesRequest = store.getAll(range);
+    final keys = (await readRequest(keysRequest, ''))! as JSArray<JSAny?>;
+    final values = (await readRequest(valuesRequest, ''))! as JSArray<JSAny?>;
     final dartKeys = keys.toDart;
     final dartValues = values.toDart;
     final found =

@@ -15,6 +15,7 @@ lib/src/backends/file_system/os/platform/windows/retry_while_shared.dart	delayed
 lib/src/testing/kit/contract_check.dart	timeout	1	the bound of a check
 lib/src/foundation/callbacks.dart	timeout	1	the bound of an asking callback in background work: a call that never completes sends no event
 lib/src/testing/kit/real_time.dart	delayed	1	a clock the test does not own must move on
+lib/src/backends/indexed_db/indexed_db_backend_web.dart	timeout	1	the bound of a dispose on the work the backend started itself: a call the browser never answers sends no event, and what it leaves goes with the next sweep
 lib/src/backends/indexed_db/indexed_db_key_locks.dart	timer	1	the bound of a key lock's wait: the browser sends no event while another tab holds the lock, so the timer aborts the request
 lib/src/backends/indexed_db/store/generation_leases.dart	timer	1	the bound of a change's wait for an old object's lease with the page's own count, when the page has no lock manager: no event comes while another holder keeps it
 lib/src/backends/indexed_db/store/old_objects_host.dart	timer	1	the bound of a change's wait for an old object's lease with the browser's lock: no event comes while another holder keeps it
