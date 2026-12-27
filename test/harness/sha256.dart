@@ -74,7 +74,8 @@ const List<int> _k = [
 int _rotr(int value, int bits) =>
     ((value >>> bits) | (value << (32 - bits))) & 0xFFFFFFFF;
 
-/// The lower-case hex SHA-256 of [message].
+/// The lower-case hex SHA-256 of [message], which is read in place: only its
+/// last bytes, with the padding, are copied.
 String sha256Hex(List<int> message) {
   final h = Uint32List.fromList([
     0x6a09e667,
@@ -87,25 +88,27 @@ String sha256Hex(List<int> message) {
     0x5be0cd19,
   ]);
   final bitLength = message.length * 8;
-  final padded = <int>[...message, 0x80];
-  while (padded.length % 64 != 56) {
-    padded.add(0);
-  }
-  final lengthBytes = ByteData(8)
+  // The whole blocks of the message, then its rest with the padding: one block,
+  // or two when the length does not fit behind the rest.
+  final whole = message.length - message.length % 64;
+  final rest = message.length - whole;
+  final tail = Uint8List(rest < 56 ? 64 : 128)
+    ..setRange(0, rest, message, whole)
+    ..[rest] = 0x80;
+  ByteData.sublistView(tail, tail.length - 8)
     ..setUint32(0, (bitLength ~/ 0x100000000) & 0xFFFFFFFF)
     ..setUint32(4, bitLength & 0xFFFFFFFF);
-  for (var i = 0; i < 8; i++) {
-    padded.add(lengthBytes.getUint8(i));
-  }
   final w = Uint32List(64);
-  for (var block = 0; block < padded.length; block += 64) {
+  for (var block = 0; block < whole + tail.length; block += 64) {
+    final from = block < whole ? message : tail;
+    final start = block < whole ? block : block - whole;
     for (var i = 0; i < 16; i++) {
-      final at = block + i * 4;
+      final at = start + i * 4;
       w[i] =
-          ((padded[at] << 24) |
-              (padded[at + 1] << 16) |
-              (padded[at + 2] << 8) |
-              padded[at + 3]) &
+          ((from[at] << 24) |
+              (from[at + 1] << 16) |
+              (from[at + 2] << 8) |
+              from[at + 3]) &
           0xFFFFFFFF;
     }
     for (var i = 16; i < 64; i++) {
