@@ -190,9 +190,9 @@ void registerIndexedDbDisposeWorkTests() {
         final name = _name();
         final volume = await _leftVolume(name);
         final calls = _Calls();
+        final reads = calls.next('getAllKeys');
         final left = await _watched(() async {
           final backend = IndexedDbBackend(databaseName: name);
-          final reads = calls.next('getAllKeys');
           await backend.exists('x');
           await reads;
           await backend.dispose();
@@ -349,22 +349,40 @@ void registerIndexedDbDisposeWorkTests() {
       final name = _name();
       final volume = await _leftVolume(name);
       final notices = <StorageNotice>[];
+      final told = Completer<void>();
+      final heard = told.future.boundedStep(_bound, 'the notice comes');
       final calls = _Calls();
       final left = await _watched(() async {
         final backend = IndexedDbBackend(
           databaseName: name,
-          onNotice: notices.add,
+          onNotice: (notice) {
+            notices.add(notice);
+            told.complete();
+          },
         );
         // The browser takes the connection away while the sweep reads, and
-        // refuses the next open.
-        calls.at('getAll', (store) {
-          (store as web.IDBObjectStore).transaction.db.dispatchEvent(
-            web.Event('close'),
-          );
-          calls.at('open', (_) => throw StateError('the browser refuses'));
-        });
+        // refuses every open until the notice has come.
+        var refuses = true;
+        void refuse(JSObject _) {
+          if (!refuses) return;
+          calls.at('open', refuse);
+          throw StateError('the browser refuses');
+        }
+
+        void takeAway(JSObject target) {
+          final store = target as web.IDBObjectStore;
+          if (store.name != 'reserved') {
+            calls.at('getAll', takeAway);
+            return;
+          }
+          store.transaction.db.dispatchEvent(web.Event('close'));
+          calls.at('open', refuse);
+        }
+
+        calls.at('getAll', takeAway);
         await backend.exists('x');
-        await backend.capabilities.leftovers!.sweep();
+        await heard;
+        refuses = false;
         await backend.dispose();
       });
       expect(left.errors, isEmpty, reason: 'errors that nobody heard');
