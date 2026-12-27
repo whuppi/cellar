@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/clear_store.dart';
 import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/bucket_config.dart';
 import 'package:cellar/src/cellar/bucket_transfers.dart';
@@ -15,7 +16,6 @@ import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
-import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/cellar/store_access_watch.dart';
 import 'package:cellar/src/cellar/volumes.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:cellar/src/cellar/lifecycle/eviction_marks.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
@@ -59,12 +60,21 @@ class BucketLedger {
   /// What is left of the wait before the record is saved.
   Duration stateLeft = Duration.zero;
 
-  /// Completes, never with an error, when the running pass ends. Null when
-  /// no pass runs.
-  Future<void>? active;
+  /// The bucket's queue: one entry for each pass, count and save that runs or
+  /// waits, in the order they were asked for. The first is the one that runs.
+  /// An entry is in the queue from the moment it is asked for until its last
+  /// call of the store has ended, and then completes, never with an error.
+  final Queue<Completer<void>> jobs = Queue();
 
-  /// What the running pass is doing now, for the error
-  /// `LifecycleRunner.dispose` throws when the pass does not stop.
+  /// A dispose has stopped waiting for a job of the bucket that is stuck: the
+  /// last save, which waits behind it, writes nothing when its turn comes.
+  bool abandoned = false;
+
+  /// Whether a job of the bucket runs or waits.
+  bool get busy => jobs.isNotEmpty;
+
+  /// What the running job is doing now, for the error
+  /// `LifecycleRunner.dispose` throws when the job does not stop.
   String step = 'starting';
 
   /// Set while one more pass is wanted after the running one.

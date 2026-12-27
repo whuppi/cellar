@@ -74,9 +74,11 @@ final class StoreOpening {
 
   /// The one-time opening step, started by the first operation; every operation
   /// waits for it, and a failure names [key], the key or prefix of its call. An
-  /// error about the format mark keeps the mark's own path.
+  /// error about the format mark keeps the mark's own path. The step is a call
+  /// in flight of its own: a stream that nobody listens to starts it, and no
+  /// other call then tells [waitIdle] that it runs.
   Future<void> ready(String key) =>
-      namingFailedOpening(key, () => _opening ??= _runOpening());
+      namingFailedOpening(key, () => _opening ??= _counted(_runOpening));
 
   /// Runs the schema rungs, the open sweep and applies the backup setting,
   /// once. A failure clears the step so the next operation tries again.

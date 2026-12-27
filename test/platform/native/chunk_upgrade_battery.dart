@@ -30,6 +30,7 @@ import '../../batteries/encrypted_chunk_record.dart';
 import '../../harness/test_encryption.dart';
 import '../../harness/committed_chunked_store.dart';
 import '../../harness/fixture_law.dart';
+import '../../harness/hold.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
@@ -269,6 +270,31 @@ final class _DrainProbe extends ForwardingBackend {
   Future<ObjectInfo?> head(String key) async {
     _note('head $key');
     return inner.head(key);
+  }
+}
+
+/// A backend that is full for its first streamed write and holds the next.
+final class _FullThenHeld extends ForwardingBackend {
+  _FullThenHeld(super.inner);
+
+  final Hold hold = Hold();
+  bool _full = true;
+
+  @override
+  BackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) async {
+    if (_full) {
+      _full = false;
+      throw StorageFullError(key, cause: 'a full store');
+    }
+    await hold.arrive();
+    return inner.writeStream(key, byteStream, options);
   }
 }
 
@@ -2098,6 +2124,41 @@ void runChunkUpgradeTests() {
       }, timeout: t(60));
     }
   });
+
+  test(
+    'two sweeps asked for together both wait for the drain that runs again',
+    () async {
+      final old = InMemoryBackend();
+      await old.write('k__g0__c0', Uint8List.fromList([1, 2, 3, 4]));
+      await old.write(
+        'k__manifest',
+        Uint8List(0),
+        const WriteOptions(
+          metadata: {'generation': '0', 'chunkCount': '1', 'totalSize': '4'},
+        ),
+      );
+      final current = _FullThenHeld(InMemoryBackend());
+      final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+      addTearDown(() async {
+        current.hold.release();
+        await upgrade.dispose();
+      });
+      await chunkedBackendUpgradeDrained(upgrade);
+      final sweeper = upgrade.capabilities.leftovers!;
+      final ended = <int>[];
+      final sweeps = [
+        for (final n in [1, 2]) sweeper.sweep().then((_) => ended.add(n)),
+      ];
+      await current.hold.reached.boundedStep(_bound, 'the drain writes');
+      for (var i = 0; i < 20; i++) {
+        await eventLoopTurn();
+      }
+      expect(ended, isEmpty, reason: 'the drain still runs');
+      current.hold.release();
+      await Future.wait(sweeps).boundedStep(_bound, 'the sweeps end');
+    },
+    timeout: t(30),
+  );
 
   group('dispose joins the drain', () {
     test('dispose waits for the drain it started', () async {

@@ -152,10 +152,14 @@ extension ScopeVolumes on StorageScope {
   /// that refuses does not stop the rest: the others are removed, and then one
   /// [VolumeInUseError] names those that stayed. A backend that hosts no
   /// volumes has none to delete.
-  Future<void> deleteVolumesUnder(String prefix) async {
+  Future<void> deleteVolumesUnder(
+    String prefix, {
+    bool Function()? stopped,
+  }) async {
     if (backend.capabilities.volumes == null) return;
     final refused = <String>[];
     for (final key in await volumeKeys(prefix)) {
+      if (stopped?.call() ?? false) return;
       try {
         await volumeDelete(key);
       } on VolumeInUseError catch (error) {

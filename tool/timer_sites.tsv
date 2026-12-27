@@ -7,7 +7,7 @@
 lib/src/cellar/cellar_stores.dart	timeout	1	the bound of the open's wait for a permission's answer: a backend that never answers sends no event
 lib/src/cellar/lifecycle/bucket_records.dart	timer	1	the scheduled save
 lib/src/cellar/lifecycle/lifecycle_runner.dart	timer	1	the scheduled pass
-lib/src/cellar/lifecycle/lifecycle_runner.dart	timeout	3	the bounds on a pass, a sweep and the last save at dispose
+lib/src/cellar/lifecycle/lifecycle_runner.dart	timeout	1	the bound on each job of a bucket's queue and on its sweep at dispose
 lib/src/cellar/lifecycle/deletion_now.dart	timer	1	the bound on the trusted source
 lib/src/backends/file_system/os/store_lock.dart	delayed	1	another process holds the lock and sends no event
 lib/src/backends/file_system/os/shared/unix/unix_file_system_os.dart	delayed	1	a lock record that the kernel gets back sends no event

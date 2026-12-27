@@ -7,9 +7,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
+import '../../harness/hold.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/volatile_file_system.dart';
 
 const _ownerId = 'abcdef0123456789';
 
@@ -18,7 +21,39 @@ final class _TornSource implements Exception {
   const _TornSource();
 }
 
+/// A disk whose first look for a folder, which the opening step takes, is held.
+final class _HeldOpening extends VolatileFileSystem {
+  final Hold hold = Hold();
+
+  @override
+  Future<bool> folderExists(String path) async {
+    await hold.arrive();
+    return super.folderExists(path);
+  }
+}
+
 void registerFileSystemDisposeTests() {
+  for (final (what, start) in [
+    ('a read', (FileSystemBackend store) => store.readStream('a')),
+    ('a walk', (FileSystemBackend store) => store.walk('')),
+  ]) {
+    test('dispose waits for the opening step that $what started, also when '
+        'nobody listens to its stream', () async {
+      final disk = _HeldOpening();
+      final backend = fileSystemBackendWithSeams('/bucket', os: disk);
+      start(backend);
+      await disk.hold.reached;
+      var disposed = false;
+      final dispose = backend.dispose().then((_) => disposed = true);
+      for (var i = 0; i < 20; i++) {
+        await eventLoopTurn();
+      }
+      expect(disposed, isFalse, reason: 'the opening step still runs');
+      disk.hold.release();
+      await dispose;
+    });
+  }
+
   group('dispose with a write in flight', () {
     late Directory root;
     late String bucket;

@@ -323,7 +323,8 @@ abstract interface class StorageBackend {
   /// of the stream, and a caller is ready for both. A dispose completes after
   /// the work this backend started by itself has stopped. The filesystem
   /// backend waits for that work, and for the calls that still run, five
-  /// seconds at most.
+  /// seconds at most. The encryption layer does not wait for the one call of its
+  /// inner backend that its opening step may be held in, and begins no other.
   ///
   /// Ownership rule: a backend disposes ONLY what it created. Decorators
   /// (`EncryptedBackend`, `ForwardingBackend`, `ChunkedBackendUpgrade`) never dispose the backend
