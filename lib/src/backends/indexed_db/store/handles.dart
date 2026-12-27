@@ -136,9 +136,16 @@ final class Handles {
 
   Future<void> _handleTurn = Future<void>.value();
 
+  /// The calls of [inTurn] that have not ended.
+  int _turns = 0;
+
+  /// Whether no turn runs or waits, and no lock of a handle folder is held.
+  bool get atRest => _turns == 0 && letGo == null;
+
   /// Runs [body] after every earlier call: handles are counted one at a time.
   Future<T> inTurn<T>(Future<T> Function() body) {
-    final run = _handleTurn.then((_) => body());
+    _turns++;
+    final run = _handleTurn.then((_) => body()).whenComplete(() => _turns--);
     _handleTurn = run.then<void>((_) {}, onError: (_) {});
     return run;
   }
