@@ -409,9 +409,7 @@ final class _UpgradeLeftovers implements LeftoverSweeper {
   @override
   Future<void> sweep({DateTime? deletionNow}) async {
     await _upgrade._drain.running;
-    if (_upgrade._drain.drainSkipped || _upgrade._pins.anyOwed) {
-      await _upgrade._drain.again();
-    }
+    await _upgrade._drain.again();
     await _upgrade._current.capabilities.leftovers?.sweep(
       deletionNow: deletionNow,
     );

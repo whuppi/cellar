@@ -550,13 +550,13 @@ final class UpgradeDrain {
     }
   }
 
-  /// Runs the drain again for what an earlier run skipped or put off. A run in
-  /// progress is the one waited for.
-  Future<void> again() async {
-    if (_draining || closing) return;
+  /// Runs the drain again when an earlier run skipped or put something off. A
+  /// run in progress is the one waited for, whoever started it.
+  Future<void> again() {
+    if (_draining || closing) return running;
+    if (!drainSkipped && !_pins.anyOwed) return Future<void>.value();
     drainSkipped = false;
-    running = run();
-    await running;
+    return running = run();
   }
 
   /// The drain's work on [key]: a live manifest moves, and a key with only a
