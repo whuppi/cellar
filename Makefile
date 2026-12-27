@@ -683,6 +683,13 @@ test-web:
 	if [ $$rc -ne 0 ]; then echo "test-web: dart test ended with exit code $$rc"; $(DART) run tool/hung_tests.dart $(TEST_RESULTS_DIR); exit 1; fi; \
 	$(DART) "$$CI_ROOT/tool/web_report_check.dart" $(TEST_RESULTS_DIR)/web.json $(BROWSER) || { echo "test-web: the check of the run's report failed"; exit 1; }
 
+# make probe-load  Loads the web suite many times and prints what is known of a
+#                  lost page: the recipe of test-web under tool/probe_load.py.
+probe-load:
+	@mkdir -p $(TEST_RESULTS_DIR)
+	@CI_ROOT=$$(bash tool/ci_tool.sh --root) || exit 1; \
+	env PATH="$$CI_ROOT/tool:$$PATH" CI_ROOT="$$CI_ROOT" python3 -u tool/probe_load.py $(DART) -- $(TIMEOUT) -p $(BROWSER) $(COMPILER_FLAG) $(WEB_RUNNER) --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/web.json
+
 # Names every test that started in a run and never finished, from the json
 # reporter files of the test targets: a bound that could not fire (a blocked
 # isolate) still leaves its name. It also names the test in which a run was cut off:

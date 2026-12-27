@@ -1,0 +1,49 @@
+# A probe, never merged: how often an iPhone simulator loses the page of the web
+# suite while it loads, and why. Each job is the setup of the row "Web iPhone
+# Safari, Dart floor" with `make probe-load` in place of `make test-web`.
+name: Probe
+
+on:
+  push:
+    branches: ['probe/**']
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  as-it-is:
+    name: "probe: iPhone loads, the machine as it is"
+    runs-on: macos-15
+    timeout-minutes: 100
+    permissions:
+      contents: read  # reads the checkout the row runs in
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run the loads
+        uses: whuppi/ci/actions/row@v16.0.1
+        with:
+          row: '{ "name": "probe: iPhone loads, the machine as it is", "runner": "macos-15", "make": "probe-load", "args": "BROWSER=iphone-safari SDK=floor SLOWDOWN=12", "ios-simulator": true, "ios-simulator-runtime": "26.2", "ios-simulator-model": "iPhone 16", "fvm-floor": true, "timeout_minutes": 100, "class": "base" }'
+
+  busy:
+    name: "probe: iPhone loads, a busy machine"
+    runs-on: macos-15
+    timeout-minutes: 100
+    permissions:
+      contents: read  # reads the checkout the row runs in
+    env:
+      PROBE_BUSY: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run the loads
+        uses: whuppi/ci/actions/row@v16.0.1
+        with:
+          row: '{ "name": "probe: iPhone loads, a busy machine", "runner": "macos-15", "make": "probe-load", "args": "BROWSER=iphone-safari SDK=floor SLOWDOWN=12", "ios-simulator": true, "ios-simulator-runtime": "26.2", "ios-simulator-model": "iPhone 16", "fvm-floor": true, "timeout_minutes": 100, "class": "base" }'
