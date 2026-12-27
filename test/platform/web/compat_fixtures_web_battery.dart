@@ -41,9 +41,9 @@ Future<dynamic> _ask(
   return replies.current! as Map<Object?, Object?>;
 }
 
-/// Today's cellar over the database [name] of a web stack, as the release's
+/// Today's cellar over [backend], the store of a web stack, as the release's
 /// stack is layered: the encryption over the chunk layer when the stack is
-/// encrypted.
+/// encrypted. The caller disposes [backend].
 Cellar _todayCellar(String stack, StorageBackend backend) =>
     Cellar.withBackends(
       {'default': backend},
@@ -162,7 +162,8 @@ Future<void> _checkRun(String tag, String stack, int seed) async {
         await today.dispose();
         // The cellar leaves a backend it was given to the caller. One that is
         // open while its database is deleted looks for the database again, and
-        // Safari 15.4 keeps the name of a database such a look did not find.
+        // Safari on an iPhone (15.4, 26.2) keeps the name of a database such a
+        // look did not find.
         await backend.dispose();
       }
     } finally {
