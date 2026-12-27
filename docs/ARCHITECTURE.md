@@ -4216,7 +4216,9 @@ queue is empty and every sweep has ended, before any backend is disposed, so no
 call reaches a backend once it has returned. A pass looks at the closing flag
 before each page and each eviction. A job that is stuck in a call is waited for
 five seconds at most: then the other buckets are still brought to rest, the
-rest is released, and `dispose` throws `LifecycleStopTimeoutError`. A
+rest is released, and `dispose` throws `LifecycleStopTimeoutError`. The bound is
+for each job and each sweep, one bucket after another, so a dispose with several
+stuck buckets takes that much longer. A
 pass that fails as a whole is reported through `onLifecycleError` with a null
 key on the timer and retried at the next tick, and is thrown to the caller of
 `runLifecycle` or `shrinkTo`. Held by the "one at a time, and close" and "one
