@@ -68,6 +68,7 @@ import '../batteries/key_hash_battery.dart';
 import '../batteries/key_length_battery.dart';
 import '../batteries/key_namespace_battery.dart';
 import '../batteries/key_queue_battery.dart';
+import '../batteries/layer_sweep_dispose_battery.dart';
 import '../batteries/lifecycle_battery.dart';
 import '../batteries/list_contract_battery.dart';
 import '../batteries/list_page_keys_battery.dart';
@@ -338,6 +339,7 @@ void runWebBatteries() {
   registerIndexedDbDisposeWorkTests();
   runHeaderReadBattery('InMemoryBackend', InMemoryBackend.new);
   runCellarDisposeOpenBattery();
+  runLayerSweepDisposeBattery();
   runStoreAccessBattery();
   runChangesBattery();
   runLifecycleBattery();
