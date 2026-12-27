@@ -12,6 +12,7 @@ import 'package:test/test.dart';
 
 import 'package:cellar/src/decorators/encrypted/format/encrypted_format.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/fake_time.dart';
 import '../harness/heard_by_zone.dart';
 import '../harness/in_memory_backend.dart';
@@ -1407,7 +1408,7 @@ void _lifecycleEviction() {
   });
 
   group('lifecycle eviction', () {
-    Uint8List sized(int n) => Uint8List.fromList(List<int>.filled(n, 7));
+    Uint8List sized(int n) => bytesBy(n, (_) => 7);
 
     test('age eviction removes only objects older than maxAge', () async {
       final backing = InMemoryBackend();

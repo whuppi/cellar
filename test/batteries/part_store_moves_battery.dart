@@ -10,6 +10,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/foundation/generation.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/failing_part_store.dart';
 import '../harness/gate_refusal_matcher.dart';
 
@@ -17,7 +18,7 @@ const _partSize = 64;
 final _gen = 'ab' * 16;
 
 Uint8List _bytes(int length, [int salt = 0]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 Uint8List _encode(Map<String, Object?> map) =>
     Uint8List.fromList(utf8.encode(jsonEncode(map)));

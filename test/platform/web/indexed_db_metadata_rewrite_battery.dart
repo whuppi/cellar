@@ -18,6 +18,7 @@ import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:test/test.dart';
 
+import '../../harness/bytes_by.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -25,8 +26,7 @@ var _databases = 0;
 
 const _name = 'cellar.test';
 
-Uint8List _bytes(int length) =>
-    Uint8List.fromList(List.generate(length, (i) => i % 251));
+Uint8List _bytes(int length) => bytesBy(length, (i) => i % 251);
 
 /// What a rewrite of the encryption layer throws to start its move over: no
 /// error of cellar.

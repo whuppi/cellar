@@ -27,6 +27,7 @@ import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
 import 'refusing_files.dart';
@@ -801,7 +802,11 @@ void runVolumesBattery() {
           expect(await volumes.keys('wr2'), isEmpty);
           return;
         }
-        await _writeFile(source.path, 'data', List.filled(9 * 1024 * 1024, 7));
+        await _writeFile(
+          source.path,
+          'data',
+          bytesBy(9 * 1024 * 1024, (_) => 7),
+        );
         final failing = _FailRead();
         try {
           await expectLater(

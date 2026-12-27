@@ -17,6 +17,7 @@ import 'package:cellar/src/backends/indexed_db/whole_number.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -25,7 +26,7 @@ var _databases = 0;
 String _name(String label) => 'cellar_reserved_${label}_${_databases++}';
 
 Uint8List _bytes(int n, [int salt = 0]) =>
-    Uint8List.fromList([for (var i = 0; i < n; i++) (i * 3 + salt) % 251]);
+    bytesBy(n, (i) => (i * 3 + salt) % 251);
 
 Future<T> _withDb<T>(
   String name,

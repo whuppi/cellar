@@ -18,6 +18,7 @@ import 'package:cellar/src/decorators/encrypted/format/encrypted_ladder.dart'
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/heard_by_zone.dart';
 import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
@@ -31,9 +32,7 @@ void runIndexedDbBlobBattery() {
 
       // 200 KiB at the 64 KiB default chunk size — four chunk records
       // assembled into one Blob.
-      final data = Uint8List.fromList(
-        List<int>.generate(200 * 1024, (i) => i & 0xFF),
-      );
+      final data = bytesBy(200 * 1024, (i) => i & 0xFF);
       await backend.write(
         'media/clip',
         data,
@@ -206,9 +205,7 @@ void runIndexedDbBlobBattery() {
     test('an overwrite or a delete leaves a held handle as it was', () async {
       final backend = IndexedDbBackend(databaseName: 'cellar_blob_snapshot');
       addTearDown(backend.dispose);
-      final first = Uint8List.fromList(
-        List<int>.generate(70000, (i) => i & 0xFF),
-      );
+      final first = bytesBy(70000, (i) => i & 0xFF);
       await backend.write('k', first);
       final handle = await backend.capabilities.materializer!.materialize('k');
       addTearDown(handle.dispose);
@@ -328,9 +325,7 @@ void runIndexedDbBlobBattery() {
           onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(backend.dispose);
-        final data = Uint8List.fromList(
-          List<int>.generate(100000, (i) => i & 0xFF),
-        );
+        final data = bytesBy(100000, (i) => i & 0xFF);
 
         web_backend.indexedDbBackendPutHandlesInBlobs(inBlobs: true);
         final MaterializedObject first;
@@ -455,10 +450,7 @@ void runIndexedDbBlobBattery() {
       const databaseName = 'cellar_blob_lost_chunk';
       final backend = IndexedDbBackend(databaseName: databaseName);
       addTearDown(backend.dispose);
-      await backend.write(
-        'media/clip',
-        Uint8List.fromList(List<int>.generate(200 * 1024, (i) => i & 0xFF)),
-      );
+      await backend.write('media/clip', bytesBy(200 * 1024, (i) => i & 0xFF));
       final record = (await rawObjectRecord(databaseName, 'media/clip'))!;
       final generation = record['generation']! as String;
       final partCount = (record['partCount']! as num).toInt();

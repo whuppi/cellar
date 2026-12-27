@@ -9,6 +9,7 @@ import 'package:cellar/src/rules/reserved_metadata.dart' show metaSeal;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/counting_backend.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/step_log.dart';
@@ -32,7 +33,7 @@ const _chunk = 4096;
 const _largeChunk = 65536;
 
 Uint8List _pattern(int length, int salt) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// [bytes] as a stream of events of at most [piece] bytes.
 Stream<List<int>> _pieces(Uint8List bytes, [int piece = 70000]) =>

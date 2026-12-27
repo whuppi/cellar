@@ -11,13 +11,14 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/timeouts.dart';
 
 const String _seal = 'cellar.enc.seal';
 final DateTime _aged = DateTime.utc(2021, 3, 4, 5, 6, 7);
 
 Uint8List _bytes(int length, int salt) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// Metadata with [value] in place of the seal entry.
 Map<String, String> Function(Map<String, String>) _resealed(String value) =>

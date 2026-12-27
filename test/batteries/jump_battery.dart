@@ -15,9 +15,10 @@ import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/timeouts.dart';
 
-Uint8List _bytes(int n) => Uint8List.fromList(List<int>.filled(n, 7));
+Uint8List _bytes(int n) => bytesBy(n, (_) => 7);
 
 const Duration _maxAge = Duration(days: 7);
 

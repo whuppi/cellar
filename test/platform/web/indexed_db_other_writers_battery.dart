@@ -13,6 +13,7 @@ import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
+import '../../harness/bytes_by.dart';
 import '../../harness/step_log.dart';
 import 'indexed_db_helpers.dart';
 
@@ -20,8 +21,7 @@ var _databases = 0;
 
 const Duration _bound = Duration(seconds: 20);
 
-Uint8List _bytes(int length, [int value = 1]) =>
-    Uint8List.fromList(List.filled(length, value));
+Uint8List _bytes(int length, [int value = 1]) => bytesBy(length, (_) => value);
 
 /// The stored bytes of every object the scope lists, by a fresh walk.
 Future<int> _walk(StorageScope scope) async {

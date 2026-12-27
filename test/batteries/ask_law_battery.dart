@@ -13,6 +13,7 @@ import 'package:cellar/src/foundation/clock.dart';
 import 'package:test/test.dart';
 
 import '../../tool/compat/api_2/encryptor.dart';
+import '../harness/bytes_by.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/fake_time.dart';
 import '../harness/in_memory_backend.dart';
@@ -24,8 +25,7 @@ import 'ask_law.dart';
 
 Uint8List _b(String text) => Uint8List.fromList(text.codeUnits);
 
-Uint8List _bytes(int n, [int fill = 7]) =>
-    Uint8List.fromList(List<int>.filled(n, fill));
+Uint8List _bytes(int n, [int fill = 7]) => bytesBy(n, (_) => fill);
 
 String _text(List<int> bytes) => String.fromCharCodes(bytes);
 

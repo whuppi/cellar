@@ -20,6 +20,7 @@ import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaSeal;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/forwarding_part_store.dart';
 import '../harness/sha256.dart';
 import '../harness/test_seal_ciphers.dart';
@@ -65,13 +66,10 @@ const String _key = 'user/u1/a.jpg';
 const String _contentType = 'image/jpeg';
 const Map<String, String> _metadata = {'album': 'x'};
 
-Uint8List _run(int first, int length) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) first + i]);
+Uint8List _run(int first, int length) => bytesBy(length, (i) => first + i);
 
 final Uint8List _wrappingKey = _run(0x40, 32);
-final Uint8List _plaintext = Uint8List.fromList([
-  for (var i = 0; i < 4097; i++) i % 251,
-]);
+final Uint8List _plaintext = bytesBy(4097, (i) => i % 251);
 
 String _hex(Uint8List bytes) =>
     [for (final byte in bytes) byte.toRadixString(16).padLeft(2, '0')].join();

@@ -21,13 +21,14 @@ import 'package:cellar/src/rules/key_validation.dart'
 import 'package:cellar/src/rules/reserved_metadata.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 import '../harness/test_seal_ciphers.dart';
 import 'sealed_objects_battery.dart' show SealedStore;
 
 Uint8List _bytes(int length, [int seed = 3]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + seed) % 251]);
+    bytesBy(length, (i) => (i * 7 + seed) % 251);
 
 final _encryptorFormat = EncryptorFormat(
   encryptor: FakeEncryptor(streamChunkSize: 64),

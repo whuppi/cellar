@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/hold.dart';
 import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
@@ -28,7 +29,7 @@ const _bound = Duration(seconds: 10);
 final Timeout _testTimeout = t(15);
 
 Uint8List _pattern(int length, int salt) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// The verifier a stack offers, which it must.
 ObjectVerifier _verifier(StorageBackend backend) {

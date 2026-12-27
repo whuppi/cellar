@@ -15,6 +15,7 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/capability_wrapper.dart';
 import '../harness/heard_by_zone.dart';
 import '../harness/step_log.dart';
@@ -118,7 +119,7 @@ final class _Key implements CipherKey {
 }
 
 Uint8List _bytes(int length, [int seed = 3]) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + seed) % 251]);
+    bytesBy(length, (i) => (i * 7 + seed) % 251);
 
 /// Long enough for several chunks, so a body is read as a stream.
 final Uint8List _long = _bytes(9000);

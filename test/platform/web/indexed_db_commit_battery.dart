@@ -30,6 +30,7 @@ import 'package:cellar/src/testing/kit/real_time.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/step_log.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
@@ -481,8 +482,7 @@ List<_Opened> _recordTransactions() {
   return opened;
 }
 
-Uint8List _bytes(int length) =>
-    Uint8List.fromList(List<int>.generate(length, (i) => i & 0xFF));
+Uint8List _bytes(int length) => bytesBy(length, (i) => i & 0xFF);
 
 void runIndexedDbCommitBattery() {
   group('IndexedDbBackend failed writes', () {

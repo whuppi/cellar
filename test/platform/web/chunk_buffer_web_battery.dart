@@ -8,6 +8,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:test/test.dart';
 
+import '../../harness/bytes_by.dart';
 import '../../harness/test_seal_ciphers.dart';
 import '../../harness/timeouts.dart';
 
@@ -75,7 +76,7 @@ void registerChunkBufferWebBattery() {
         'copy', () async {
       final cipher = _WatchingCipher();
       final key = await cipher.importKey(Uint8List(32));
-      final text = Uint8List.fromList([for (var i = 0; i < 9000; i++) i % 251]);
+      final text = bytesBy(9000, (i) => i % 251);
       final body = BytesBuilder();
       await sealStream(
         Stream.value(text),
