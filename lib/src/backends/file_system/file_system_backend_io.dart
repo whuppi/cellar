@@ -43,6 +43,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:meta/meta.dart';
@@ -560,19 +561,28 @@ final class FileSystemBackend with DisposeGuard implements StorageBackend {
 
   // ── Lifecycle ──
 
-  /// How long [dispose] waits for the calls in flight before it gives the owner
-  /// file up for the sweep; five seconds, and a test seam only.
+  /// How long [dispose] waits; five seconds, and a test seam only.
   late final Duration _disposeWait;
 
   /// Set when dispose's wait has ended: no change starts after it. A change
   /// that holds its locks already runs to its end.
   bool _stopped = false;
 
+  /// Set when the wait ended at its bound.
+  bool _pastBound = false;
+
   void _checkNotStopped() {
-    if (_stopped) throw StateError('FileSystemBackend has been disposed');
+    if (_stopped) throw disposedError();
   }
 
-  /// Waits at most five seconds for the calls in flight.
+  /// Waits at most five seconds: for the calls in flight, for the owner file and
+  /// its lock, and for the native helper.
+  ///
+  /// At the bound a write from a stream lets go of the stream and throws the
+  /// disposed [StateError]. A file call that has not come back is left to end by
+  /// itself, and this backend stays the owner of its files until it has: no
+  /// other backend on the folder removes them before. A call that never comes
+  /// back keeps that hold until the process ends.
   ///
   /// On Windows a store's folder cannot be deleted or moved until every backend
   /// on it is disposed and every handle of theirs is disposed too: each backend
@@ -580,21 +590,48 @@ final class FileSystemBackend with DisposeGuard implements StorageBackend {
   @override
   Future<void> dispose() => _disposing ??= _disposeOnce();
 
-  /// The one dispose: the backend is marked disposed, the calls in flight end
-  /// within [_disposeWait] or the owner file is left for the sweep, then the
-  /// owner lock and the helper are given up.
   Future<void>? _disposing;
 
   Future<void> _disposeOnce() async {
     markDisposed();
-    final idle = await _opening.waitIdle(_disposeWait);
+    await _end().timeout(
+      _disposeWait,
+      onTimeout: () {
+        _stopped = true;
+        _pastBound = true;
+        _opening.letSourcesGo(disposedError());
+      },
+    );
+  }
+
+  /// The end of this backend, which goes on behind the bound of [dispose]: once
+  /// the last call in flight has ended the owner is given up, and the helper
+  /// told to stop. The helper answers the calls it has first. One that dies
+  /// fails the calls that wait for it, and they end so.
+  Future<void> _end() async {
+    await _opening.idle;
+    // A call that outlived the bound left its temps, and the owner file tells
+    // the sweep whose they are.
+    final keepFile = _pastBound;
     _stopped = true;
-    // A handle outlives this backend: the owner stays while one is live, and
-    // the last handle's release gives it up (see _uncountHandle).
     try {
       if (_handles.live == 0) {
-        await _failures.write('', () => _owners.giveUp(keepFile: !idle));
+        await _failures.write('', () => _owners.giveUp(keepFile: keepFile));
+      } else {
+        _handles.leaveOwner(keepFile: keepFile);
       }
+    } catch (error, stack) {
+      if (!_pastBound) Error.throwWithStackTrace(error, stack);
+      // Dispose has returned, so nobody waits for this error.
+      tell(
+        () => _context.onNotice?.call(
+          StorageNotice(
+            'The owner file of ${_context.os.systemPath(_context.baseDir)} '
+            'could not be given up after the dispose: $error. The next open '
+            'sweeps what it left once this process has ended.',
+          ),
+        ),
+      );
     } finally {
       await helperIsolate.release();
     }

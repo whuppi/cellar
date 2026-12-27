@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart'
 import 'package:cellar/src/backends/file_system/store/backup_setting.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
+import 'package:cellar/src/backends/file_system/store/caller_sources.dart';
 import 'package:cellar/src/backends/file_system/store/leftover_sweep.dart';
 import 'package:cellar/src/backends/file_system/store/names_upgrade.dart';
 import 'package:cellar/src/backends/file_system/store/owners.dart';
@@ -76,7 +77,7 @@ final class StoreOpening {
   /// waits for it, and a failure names [key], the key or prefix of its call. An
   /// error about the format mark keeps the mark's own path. The step is a call
   /// in flight of its own: a stream that nobody listens to starts it, and no
-  /// other call then tells [waitIdle] that it runs.
+  /// other call then tells [idle] that it runs.
   Future<void> ready(String key) =>
       namingFailedOpening(key, () => _opening ??= _counted(_runOpening));
 
@@ -247,6 +248,8 @@ final class StoreOpening {
   Future<T> writing<T>(String key, Future<T> Function() body) =>
       _counted(() async {
         await ready(key);
+        // A call of several steps begins none after dispose has returned.
+        _context.checkNotStopped();
         return _failures.write(key, body);
       });
 
@@ -256,7 +259,10 @@ final class StoreOpening {
     String key,
     Stream<List<int>> source,
     Future<T> Function(Stream<List<int>> carried) body,
-  ) => withCallerStream(source, (carried) => writing(key, () => body(carried)));
+  ) => withCallerStream(
+    source,
+    (carried) => writing(key, () => body(_sources.carry(carried))),
+  );
 
   /// Runs [body], a read of [key]: a failed operation is a [ReadError]. A
   /// missing key is the [ObjectNotFoundError] the body decides by existence,
@@ -270,8 +276,8 @@ final class StoreOpening {
   /// The calls of [writing] and [reading] that have not returned.
   int _inFlight = 0;
 
-  /// Completes when [_inFlight] falls to zero; made by [waitIdle] and taken
-  /// away when it does.
+  /// Completes when [_inFlight] falls to zero; made by [idle] and taken away
+  /// when it does.
   Completer<void>? _idle;
 
   /// Runs [run] as one call in flight.
@@ -282,26 +288,25 @@ final class StoreOpening {
     } finally {
       _inFlight--;
       if (_inFlight == 0) {
-        // The bound of a waitIdle may have completed this already.
-        final idle = _idle;
+        _idle?.complete();
         _idle = null;
-        if (idle != null && !idle.isCompleted) idle.complete();
       }
     }
   }
 
-  /// Waits until no call is in flight, or until [bound] has passed, and says
-  /// whether none was in flight when it returned.
-  Future<bool> waitIdle(Duration bound) async {
-    if (_inFlight == 0) return true;
-    final idle = _idle ??= Completer<void>();
-    final timer = Timer(bound, () {
-      if (!idle.isCompleted) idle.complete();
-    });
-    await idle.future;
-    timer.cancel();
-    return _inFlight == 0;
+  /// Completes when no call is in flight.
+  Future<void> get idle async {
+    while (_inFlight != 0) {
+      await (_idle ??= Completer<void>()).future;
+    }
   }
+
+  /// The streams callers gave to the writes in flight.
+  final CallerSources _sources = CallerSources();
+
+  /// Lets go of the caller's stream of every write in flight, which then fails
+  /// with [error] once the file call it is in has ended.
+  void letSourcesGo(Object error) => _sources.letGo(error);
 
   /// Starts the opening step before a stream-returning operation returns. A
   /// disposed backend answers null, and the stream reports the error when it

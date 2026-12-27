@@ -214,6 +214,8 @@ final class ObjectCommit {
     }
     final temps = <String>[];
     await _owners.take();
+    // A write that dispose stopped waiting for makes no temp.
+    _context.checkNotStopped();
     final bodyPath = _owners.tempBeside(path);
     final int? crc;
     // The fill is the long part, and holds no key: another write of the key

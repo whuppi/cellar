@@ -4218,7 +4218,8 @@ before each page and each eviction. The queues and the sweeps of all buckets are
 waited for together, five seconds at most: then the rest is released, no job
 that waits begins a call, and `dispose` throws `LifecycleStopTimeoutError`. Slow
 jobs of one bucket share those seconds. The backends the cellar built are then
-disposed side by side, each once, and of several failures the caller gets the
+disposed side by side, each once and each within five seconds, so the dispose
+takes ten at most, and of several failures the caller gets the
 first in the order lifecycle, layers, backends, plaintext stores. A
 pass that fails as a whole is reported through `onLifecycleError` with a null
 key on the timer and retried at the next tick, and is thrown to the caller of

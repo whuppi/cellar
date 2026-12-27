@@ -169,12 +169,21 @@ final class Handles {
     } on FileSystemException {
       // The handle that needs the lease asks for it itself.
     }
-    // The backend was disposed while this handle was live: its last handle
-    // lets the owner go.
-    if (_context.isDisposed && live == 0) {
-      await _failures.write(key, _owners.giveUp);
+    // The backend ended while this handle was live: its last handle lets the
+    // owner go. Before that end the owner is the backend's to give up, which
+    // waits for its late calls: this handle does not.
+    final left = _ownerLeft;
+    if (left != null && live == 0) {
+      await _failures.write(key, () => _owners.giveUp(keepFile: left.keepFile));
     }
   }
+
+  ({bool keepFile})? _ownerLeft;
+
+  /// Leaves the owner to the handles that are still open: the last one gives it
+  /// up. Called once, when the backend has ended and no call of it runs.
+  void leaveOwner({required bool keepFile}) =>
+      _ownerLeft = (keepFile: keepFile);
 
   /// Hands out a copy of the object's file in the handle folder [folder]: a
   /// write, so a full disk stops it as it stops any other.
@@ -200,6 +209,7 @@ final class Handles {
     String folder,
     String path,
   ) => _opening.reading(key, () async {
+    _context.checkNotStopped();
     await _context.os.createFolder(folder);
     try {
       await _context.os.hardLink(file, path);

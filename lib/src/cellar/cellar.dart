@@ -339,8 +339,10 @@ final class Cellar {
   /// any number of buckets: work that is still in a call of its store then is
   /// not waited for any longer, and dispose releases the rest and throws a
   /// [LifecycleStopTimeoutError]. The backends this cellar built are then
-  /// disposed side by side. Calling dispose again while it runs waits for the
-  /// same dispose.
+  /// disposed side by side, each within 5 seconds, so dispose returns within 10
+  /// seconds in all. A backend of your own adds nothing to that, and takes its
+  /// own time when you dispose it. Calling dispose again while it runs waits for
+  /// the same dispose.
   ///
   /// The [changes] stream ends, and a listener gets its done event when it
   /// next runs; a listener that is paused does not hold dispose.
