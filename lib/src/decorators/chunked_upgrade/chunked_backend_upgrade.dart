@@ -410,6 +410,8 @@ final class _UpgradeLeftovers implements LeftoverSweeper {
   Future<void> sweep({DateTime? deletionNow}) async {
     await _upgrade._drain.running;
     await _upgrade._drain.again();
+    // A layer that is disposed meanwhile begins no sweep of the store below.
+    if (_upgrade._drain.closing) return;
     await _upgrade._current.capabilities.leftovers?.sweep(
       deletionNow: deletionNow,
     );

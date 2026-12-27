@@ -262,7 +262,11 @@ final class EncryptedBackend
     )) {
       (final inner, null) => inner,
       (null, final plaintext) => plaintext,
-      (final inner?, final plaintext?) => _BothSweepers(inner, plaintext),
+      (final inner?, final plaintext?) => _BothSweepers(
+        inner,
+        plaintext,
+        isDisposed: () => isDisposed,
+      ),
     },
     // The age stamp is the inner record's: this layer changes neither the
     // key nor the etag of the object it describes.
@@ -420,12 +424,17 @@ final class EncryptedBackend
   }
 }
 
-/// Sweeps the inner store and the plaintext store.
+/// Sweeps the inner store and the plaintext store. A layer that is disposed
+/// during the first begins no sweep of the second. It does not wait for the
+/// first: the store is the caller's, and may hold its call for ever.
 final class _BothSweepers implements LeftoverSweeper {
-  _BothSweepers(this._inner, this._plaintext);
+  _BothSweepers(this._inner, this._plaintext, {required this.isDisposed});
 
   final LeftoverSweeper _inner;
   final LeftoverSweeper _plaintext;
+
+  /// Whether the layer is disposed.
+  final bool Function() isDisposed;
 
   /// A failure of the inner store does not keep the decrypted files: they are
   /// swept too before it is thrown.
@@ -434,7 +443,7 @@ final class _BothSweepers implements LeftoverSweeper {
     try {
       await _inner.sweep(deletionNow: deletionNow);
     } finally {
-      await _plaintext.sweep(deletionNow: deletionNow);
+      if (!isDisposed()) await _plaintext.sweep(deletionNow: deletionNow);
     }
   }
 }
