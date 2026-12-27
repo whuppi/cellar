@@ -168,6 +168,7 @@ def keep_evidence(number, end, since, watch, before):
 
 
 def fresh_phone():
+    """Whether the phone, erased and booted, showed a page of this machine."""
     say('the phone is erased, booted and proven again')
     begun = time.time()
     for step, limit in ((['shutdown', UDID], 120), (['erase', UDID], 180), (['bootstatus', UDID, '-b'], 600)):
@@ -176,7 +177,12 @@ def fresh_phone():
             say(f'simctl {step[0]}: {out[-300:]}')
     proof = run('bash', f'{ROOT}/actions/capabilities/ios-simulator/prove_safari_page.sh', limit=660)
     drawn = re.search(r'loaded and drew the page after \d+s', proof)
-    say(f'the phone is ready after {time.time() - begun:.0f} s; {drawn[0] if drawn else "NO PAGE: " + proof[-600:]}')
+    if drawn:
+        say(f'the phone is ready after {time.time() - begun:.0f} s; {drawn[0]}')
+    else:
+        why = [line for line in proof.split('\n') if 'did not show a page' in line]
+        say(f'NO PAGE after {time.time() - begun:.0f} s, so no load on this phone: {(why or [proof[-300:]])[0]}')
+    return drawn is not None
 
 
 def load(number, fresh):
@@ -238,21 +244,24 @@ def main():
         + run('defaults', 'read', 'com.apple.CrashReporter')[:300], machine()]))
     hands = [subprocess.Popen(['yes'], stdout=subprocess.DEVNULL) for _ in range(BUSY)]
     say(f'{LOADS} loads at most, none started after {MINUTES:.0f} minutes, {BUSY} busy processes beside them')
-    told = []
+    told, unready = [], 0
     try:
         for number in range(1, LOADS + 1):
-            if time.time() - START > MINUTES * 60:
+            fresh = number % 2 == 1
+            # The row starts nothing on a phone that shows no page, so neither do these.
+            ready = not fresh or number == 1
+            while not ready and time.time() - START < MINUTES * 60:
+                ready = fresh_phone()
+                unready += not ready
+            if not ready or time.time() - START > MINUTES * 60:
                 say(f'no time for load {number}')
                 break
-            fresh = number % 2 == 1
-            if fresh and number > 1:
-                fresh_phone()
             told.append(load(number, fresh))
     finally:
         for hand in hands:
             hand.kill()
     lost = [line for line in told if ': loaded' not in line]
-    say('\n'.join(['', '=== The loads ===', *told, f'{sum(": LOST" in line for line in told)} of {len(told)} lost their page, {len(lost)} did not load']))
+    say('\n'.join(['', '=== The loads ===', *told, f'{sum(": LOST" in line for line in told)} of {len(told)} lost their page, {len(lost)} did not load; {unready} times a new phone showed no page']))
     # A failed row uploads the screens of test-results/.
     sys.exit(1 if lost else 0)
 
