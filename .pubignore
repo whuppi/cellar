@@ -7,6 +7,13 @@ Makefile
 docs/
 .githooks/
 dart_test.yaml
+analysis_options.yaml
+
+# pub.dev links these to the repository, and shows CHANGELOG.md, which a
+# release stamps with the prerelease entries it needs.
+CHANGELOG.pre.md
+CONTRIBUTING.md
+SECURITY.md
 
 # Banner: ship only the optimized *-web-min.webp the README embeds. The
 # heavy *-3x.png sources stay tracked in git (org-quality preservation)

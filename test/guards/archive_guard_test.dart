@@ -11,12 +11,8 @@ import 'package:test/test.dart';
 /// named in `.pubignore`, so each addition is a red diff in this list.
 const _archiveEntries = {
   'CHANGELOG.md',
-  'CHANGELOG.pre.md',
-  'CONTRIBUTING.md',
   'LICENSE',
   'README.md',
-  'SECURITY.md',
-  'analysis_options.yaml',
   'assets',
   'example',
   'lib',
