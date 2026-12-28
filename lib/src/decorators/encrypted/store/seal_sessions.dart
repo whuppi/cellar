@@ -11,7 +11,7 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/foundation/event_loop/loop_share.dart';
-import 'package:cellar/src/foundation/large_bytes.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 
 /// Stored bytes of one version of one object.
 typedef StoredBytes = Future<Uint8List> Function(int offset, int length);

@@ -554,8 +554,8 @@ it lets the page draw and take input between slices.
 that is already there is no turn: it goes on before the event loop takes its
 next event. So a loop over the bytes or the names of a large store asks
 `LoopShare.due()` (`event_loop/loop_share.dart`) between two pieces of its
-work, and awaits the turn it answers once the isolate has worked for half a
-millisecond. `large_bytes.dart` and `sort_in_turns.dart` in
+work, and awaits a turn when the last one taken this way is older than half a
+millisecond: at most one turn in that time, needed or not. `bytes_in_turns.dart` and `sort_in_turns.dart` in
 `lib/src/foundation/` hold the loops that several layers need: the checksum, a
 copy, a join, a sort. On the filesystem a body with a checksum is written in
 slices of 256 KiB, each a copy that is summed and then written, so the checksum

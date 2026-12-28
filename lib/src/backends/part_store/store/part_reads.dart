@@ -9,7 +9,7 @@ import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
-import 'package:cellar/src/foundation/large_bytes.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 
 /// The bytes part [index] of [rec] must hold: a full part, or the rest of the

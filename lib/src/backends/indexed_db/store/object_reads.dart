@@ -26,7 +26,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
-import 'package:cellar/src/foundation/large_bytes.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 

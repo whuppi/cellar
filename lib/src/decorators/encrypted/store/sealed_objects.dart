@@ -20,7 +20,7 @@ import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/encryption/wrapping_keys.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
-import 'package:cellar/src/foundation/large_bytes.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// The record of a sealed object, with its seal entry parsed: what one read

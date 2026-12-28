@@ -21,7 +21,7 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
-import 'package:cellar/src/foundation/large_bytes.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';

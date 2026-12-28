@@ -1,8 +1,10 @@
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
-/// Lets the event loop take a turn when this isolate has worked for longer
-/// than its share since the last turn that was taken here.
+/// Lets the event loop take a turn when the last one taken here is older than
+/// the share. The clock runs on while the isolate waits, so a loop that begins
+/// after a pause of its own takes one turn it did not need, and no more than one
+/// in each share.
 ///
 /// A loop over a large body asks between two pieces of its work:
 ///
