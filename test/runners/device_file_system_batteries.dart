@@ -16,6 +16,7 @@ import '../platform/native/crc32_battery.dart';
 import '../platform/native/encrypted_metadata_spec_battery.dart';
 import '../platform/native/file_system_backend_battery.dart';
 import '../platform/native/file_system_blocking_battery.dart';
+import '../platform/native/file_system_crc32_battery.dart';
 import '../platform/native/file_system_dispose_battery.dart';
 import '../platform/native/file_system_encrypted_one_commit_battery.dart';
 import '../platform/native/file_system_sealed_objects_battery.dart';
@@ -67,6 +68,7 @@ void registerDeviceFileSystemBatteries(String folder) {
   registerEncryptedMetadataSpecTests();
   registerFileSystemBackendTests();
   registerFileSystemBlockingTests();
+  registerFileSystemCrc32Tests();
   registerFileSystemDisposeTests();
   registerFileSystemEncryptedOneCommitTests();
   registerFileSystemSealedObjectsTests();

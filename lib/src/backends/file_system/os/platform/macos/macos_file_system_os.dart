@@ -18,6 +18,7 @@ import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_numbers.dar
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_sync.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_zlib.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 
@@ -103,7 +104,7 @@ class MacosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
   Future<HeldFile?> holdOpen(String path) async => null;
 
   @override
-  SystemCrc32? get systemCrc32 => null;
+  late final SystemCrc32? systemCrc32 = zlibCrc32('/usr/lib/libz.1.dylib');
 
   @override
   bool get cacheRootIsCleanedFileByFile => false;

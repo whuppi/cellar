@@ -216,6 +216,7 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol close` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol crc32` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after the system's zlib has opened and providesSymbol says the name is there (unix_zlib.dart), and taken only when it gives the standard's check value; anywhere else the tables of crc32.dart sum, so no floor is set by it |
 | `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
@@ -352,7 +353,7 @@ The model states the name, kind and subject of each proof. What `make check` che
 | Rule | Where | Verdict | Why | Cells |
 |---|---|---|---|---|
 | 1 | `system=macos, cpu=x64` | argued | an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU | 0 |
-| 2 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 0 |
+| 2 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same calls of ntdll and kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 0 |
 
 
 Rule 1 is argued by its `rests_on` cell; every pair of its cells is shown by a tested cell.

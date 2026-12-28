@@ -300,6 +300,13 @@ final _symbolHomes = [
   ),
   (RegExp(r'''['"](__errno_location)['"]'''), 'platform/linux/'),
   (RegExp(r'''['"](__errno)['"]'''), 'platform/android/'),
+  // The lookup and not the bare name, which is also a field of stored records.
+  (
+    RegExp(
+      r'''(?:providesSymbol|lookup\w*(?:<[^;]*?>)?)\(\s*['"](crc32)['"]''',
+    ),
+    'shared/unix/',
+  ),
 ];
 
 RuleRun _p5(List<String> files) {
@@ -316,6 +323,28 @@ RuleRun _p5(List<String> files) {
   return RuleRun(
     'P5',
     'a native name is looked up only in its own folder',
+    files.length,
+    out,
+  );
+}
+
+/// The web build must never see `dart:ffi`: it is imported behind the switch of
+/// the filesystem backend alone.
+RuleRun _p9(List<String> files) {
+  final out = <Breach>[];
+  for (final path in files) {
+    if (path.startsWith(_os)) continue;
+    for (final directive in directivesOf(_read(path))) {
+      for (final uri in directive.uris) {
+        if (uri == 'dart:ffi' || uri.startsWith('package:ffi/')) {
+          out.add(Breach('P9', path, 'imports $uri'));
+        }
+      }
+    }
+  }
+  return RuleRun(
+    'P9',
+    'native calls are imported only under os/',
     files.length,
     out,
   );
@@ -346,13 +375,14 @@ RuleRun _s3(List<String> files) {
 final _constInt = RegExp(r'\bconst int (\w+)');
 
 /// The `const int`s that are not OS numbers, each with its reason: a retry
-/// count, the byte a lock is taken on, a read's buffer size, and the message
-/// id of the helper's stop request.
+/// count, the byte a lock is taken on, a read's buffer size, the message id of
+/// the helper's stop request, and how many bytes one sum is handed.
 const _notOsNumbers = {
   '_interruptedTries',
   '_lockedByte',
   '_readChunk',
   '_stopId',
+  '_sumBlock',
 };
 
 RuleRun _p6(List<String> files) {
@@ -979,6 +1009,7 @@ List<RuleRun> runLayoutRules() {
     _p7(files),
     _p7b(files),
     _p8(files),
+    _p9(files),
     _s1(files),
     _s2(files),
     _s3(files),

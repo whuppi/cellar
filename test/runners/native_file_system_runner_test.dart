@@ -40,6 +40,7 @@ import '../platform/native/file_system_conditions_battery.dart';
 import '../platform/native/file_system_conformance_battery.dart';
 import '../platform/native/file_system_delete_prefix_battery.dart';
 import '../platform/native/file_system_door_battery.dart';
+import '../platform/native/file_system_crc32_battery.dart';
 import '../platform/native/file_system_dispose_battery.dart';
 import '../platform/native/file_system_clear_crash_battery.dart';
 import '../platform/native/file_system_names_etag_battery.dart';
@@ -203,6 +204,7 @@ void main() {
   });
   registerFileSystemEnforceOnWriteTests();
   registerFileSystemEpochTests();
+  registerFileSystemCrc32Tests();
   registerFileSystemDisposeTests();
   registerFileSystemClearCrashTests();
   registerFileSystemNamesEtagTests();

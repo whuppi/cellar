@@ -5,6 +5,7 @@ import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/linux_ker
 import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_zlib.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 
 /// Linux: the asm-generic numbers of the kernel, glibc or musl's `errno`, and a
@@ -25,7 +26,7 @@ class LinuxFileSystemOs extends UnixFileSystemOs with NoBackupExclusion {
   Future<bool> keepsOrder(String first, {required String? then}) async => true;
 
   @override
-  SystemCrc32? get systemCrc32 => null;
+  late final SystemCrc32? systemCrc32 = zlibCrc32('libz.so.1');
 
   @override
   bool get cacheRootIsCleanedFileByFile => false;

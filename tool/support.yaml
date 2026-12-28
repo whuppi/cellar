@@ -111,6 +111,9 @@ exceptions:
   - call: [native.fstat$INODE64, native.fstat]
     how: ignored
     why: "read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there"
+  - call: [native.crc32]
+    how: ignored
+    why: "looked up only after the system's zlib has opened and providesSymbol says the name is there (unix_zlib.dart), and taken only when it gives the standard's check value; anywhere else the tables of crc32.dart sum, so no floor is set by it"
   - call: [FileSystemFileHandle.createWritable, "FileSystemWritableFileStream.*"]
     how: detected
     variant: no-writable-files
@@ -248,7 +251,7 @@ worlds:
       - at: { system: windows, cpu: arm64 }
         verdict: argued
         rests_on: { system: windows, cpu: x64 }
-        why: "Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU"
+        why: "Windows on arm64 makes the same calls of ntdll and kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU"
   web:
     view: [browser, host]
     factors:

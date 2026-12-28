@@ -12,6 +12,7 @@ import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/linux_ker
 import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_zlib.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 
 /// Android: the system clears the app's cache folder file by file.
@@ -32,7 +33,7 @@ class AndroidFileSystemOs extends UnixFileSystemOs with NoBackupExclusion {
   Future<bool> keepsOrder(String first, {required String? then}) async => true;
 
   @override
-  SystemCrc32? get systemCrc32 => null;
+  late final SystemCrc32? systemCrc32 = zlibCrc32('libz.so');
 
   /// The system clears the app's cache folder file by file when short of
   /// space.

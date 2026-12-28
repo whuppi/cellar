@@ -315,6 +315,19 @@
       ]
     },
     {
+      "call": "native symbol crc32",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
+        "macos"
+      ]
+    },
+    {
       "call": "native symbol fcntl",
       "since": {
         "android": "9",

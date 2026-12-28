@@ -5,8 +5,8 @@
 /// `fsync` on Apple platforms, which is neither of the two Apple levels, so the
 /// calls go through `dart:ffi` directly. The Apple calls are in
 /// `shared/darwin/xnu_fcntl_sync.dart`; the calls block, so [flushPosix] runs
-/// the whole list in one short-lived isolate and the caller's isolate never
-/// waits on the disk.
+/// the whole list on the helper isolate and the caller's isolate never waits on
+/// the disk.
 library;
 
 import 'dart:ffi';
