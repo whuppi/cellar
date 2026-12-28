@@ -1254,6 +1254,42 @@ void registerFileSystemOsTests() {
       }
     }, timeout: t(15));
 
+    test(
+      'the path of a listed folder is resolved once, not for every name',
+      () {
+        const names = 20000;
+        final asked = 'C:/${List.filled(24, 'folder').join('/')}';
+        final listed = '${listingPath(asked)}\\000123';
+        int least(void Function() work) {
+          var least = 1 << 62;
+          for (var run = 0; run < 7; run++) {
+            final clock = Stopwatch()..start();
+            work();
+            least = min(least, clock.elapsedMicroseconds);
+          }
+          return least;
+        }
+
+        final form = listedFormsOf(asked);
+        expect(form(listed), '$asked/000123');
+        var length = 0;
+        final given = least(() {
+          for (var i = 0; i < names; i++) {
+            length += form(listed).length;
+          }
+        });
+        final resolved = least(() {
+          for (var i = 0; i < names; i++) {
+            length += listingPath(asked).length;
+          }
+        });
+        expect(length, isPositive);
+        print('listed: $names names $given us, as many resolves $resolved us');
+        expect(given, lessThan(resolved ~/ 2));
+      },
+      timeout: t(15),
+    );
+
     test('a file that another program shortens while it is read ends with the '
         'bytes that were there, and no error', () async {
       final dir = await makeTempDir('os_seam_shortened_');

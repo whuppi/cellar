@@ -85,18 +85,21 @@ String listingPath(String path) {
   return long.startsWith(r'\\') ? long : path;
 }
 
-/// The entry [listed], which a listing of [asked] gave in the form
-/// [listingPath] makes, in cellar's form. Throws a [StateError] when [listed]
-/// is not below [asked]: the system answered for another folder.
-String listedForm(String listed, String asked) {
+/// What gives an entry of a listing of [asked], which comes back in the form
+/// [listingPath] makes, in cellar's form. The folder's own path is resolved once,
+/// for however many names. The answer throws a [StateError] for an entry that is
+/// not below [asked]: the system answered for another folder.
+String Function(String listed) listedFormsOf(String asked) {
   final prefix = listingPath(asked).replaceAll('/', r'\');
   final stem = prefix.endsWith(r'\') ? prefix : '$prefix\\';
-  final native = listed.replaceAll('/', r'\');
-  if (!native.startsWith(stem)) {
-    throw StateError('a listing of $asked gives $listed, not below it');
-  }
-  final below = native.substring(stem.length).replaceAll(r'\', '/');
-  return asked.endsWith('/') ? '$asked$below' : '$asked/$below';
+  final folder = asked.endsWith('/') ? asked : '$asked/';
+  return (listed) {
+    final native = listed.replaceAll('/', r'\');
+    if (!native.startsWith(stem)) {
+      throw StateError('a listing of $asked gives $listed, not below it');
+    }
+    return '$folder${native.substring(stem.length).replaceAll(r'\', '/')}';
+  };
 }
 
 /// [path] with `.`, `..` and empty names resolved; the first [keep] names, the
@@ -355,21 +358,20 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   }
 
   /// A listing is always asked in the `\\?\` form (see [listingPath]), and each
-  /// entry comes back in cellar's form (see [listedForm]).
+  /// entry comes back in cellar's form (see [listedFormsOf]).
   @override
-  Stream<FolderEntry> listFolder(String path, {required bool recursive}) =>
-      super
-          .listFolder(listingPath(path), recursive: recursive)
-          .map(
-            (entry) => FolderEntry(
-              path: listedForm(entry.path, path),
-              isFile: entry.isFile,
-            ),
-          );
+  Stream<FolderEntry> listFolder(String path, {required bool recursive}) {
+    final form = listedFormsOf(path);
+    return super
+        .listFolder(listingPath(path), recursive: recursive)
+        .map(
+          (entry) => FolderEntry(path: form(entry.path), isFile: entry.isFile),
+        );
+  }
 
   @override
   Stream<String> linksUnder(String path) =>
-      super.linksUnder(listingPath(path)).map((link) => listedForm(link, path));
+      super.linksUnder(listingPath(path)).map(listedFormsOf(path));
 
   /// The name a delete renames [filePath] to before it removes it: in the same
   /// folder, the tombstone marker and a random stamp, so no clock can repeat a
