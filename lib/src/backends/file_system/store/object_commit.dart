@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/store/body_slices.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show parentOf;
@@ -12,7 +13,6 @@ import 'package:cellar/src/backends/file_system/format/file_system_ladder.dart'
     show isCellarOwnedSidecar;
 import 'package:cellar/src/backends/file_system/store/body_times.dart';
 import 'package:cellar/src/backends/file_system/store/commit_clock.dart';
-import 'package:cellar/src/backends/file_system/store/body_slices.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/filled_body.dart';
 import 'package:cellar/src/backends/file_system/store/key_folders.dart';

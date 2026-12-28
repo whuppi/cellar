@@ -1,7 +1,9 @@
 /// What other code may do while a call pauses between two slices of a large
 /// body: change the buffer it gave, dispose, write or delete the same key,
 /// cancel the stream. Each happens after a different number of turns, so it
-/// meets the call before, inside and after its pauses.
+/// meets the call before, inside and after its pauses. Every ask for a turn is
+/// given one: a fast machine sums the whole body within one share of the event
+/// loop, and a call that never pauses would pass every check here.
 library;
 
 import 'dart:async';
@@ -9,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 import 'package:test/test.dart';
 
 import '../harness/bytes_by.dart';
@@ -55,6 +58,25 @@ void runPauseBattery(String label, Future<BlockingStore> Function() create) {
     group(
       'while a call pauses, over $label${encrypted ? ', encrypted' : ''}',
       () {
+        var pauses = 0;
+        setUp(() => debugEveryAskTurns = () => pauses++);
+        tearDown(() => debugEveryAskTurns = null);
+
+        test('it does pause', () async {
+          final (_, cellar) = await opened();
+          final bytes = _body(1);
+          for (final (name, call) in <(String, Future<void> Function())>[
+            ('write', () => cellar.write('a', bytes)),
+            ('writeStream', () => cellar.writeStream('a', Stream.value(bytes))),
+            ('read', () => cellar.read('a')),
+          ]) {
+            pauses = 0;
+            await call();
+            // All but the last of the [_turns] end inside the call.
+            expect(pauses, greaterThan(_turns[4]), reason: name);
+          }
+        }, timeout: t(30));
+
         test('the caller changes the buffer it gave: the stored checksum is of '
             'the stored bytes', () async {
           final (_, cellar) = await opened();

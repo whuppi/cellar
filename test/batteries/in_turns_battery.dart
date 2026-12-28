@@ -8,11 +8,11 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/sealed/overwrite.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/foundation/event_loop/loop_share.dart';
-import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/sort_in_turns.dart';
 import 'package:test/test.dart';
 

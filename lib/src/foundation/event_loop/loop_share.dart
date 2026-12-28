@@ -1,5 +1,11 @@
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:meta/meta.dart';
+
+/// Test hook: while it is set, every ask of [LoopShare] is given a turn, however
+/// fast the machine works, and this is called for each. Null outside tests.
+@visibleForTesting
+void Function()? debugEveryAskTurns;
 
 /// Lets the event loop take a turn when the last one taken here is older than
 /// the share. The clock runs on while the isolate waits, so a loop that begins
@@ -28,8 +34,13 @@ abstract final class LoopShare {
   static Duration _lastTurn = systemClock.monotonic();
 
   /// A turn to await, or null while the share is not used up.
-  static Future<void>? due() =>
-      systemClock.monotonic() - _lastTurn < share ? null : _turn();
+  static Future<void>? due() {
+    if (debugEveryAskTurns case final asked?) {
+      asked();
+      return _turn();
+    }
+    return systemClock.monotonic() - _lastTurn < share ? null : _turn();
+  }
 
   /// [due], for the piece at [index] of many small ones, such as the names of a
   /// folder: it asks at every 256th. An ask reads the clock, about 30 ns in a

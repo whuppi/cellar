@@ -13,8 +13,8 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
-import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/bytes_in_turns.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 
 /// Reads an object: its bytes, its information, its checksum.
 final class ObjectReads {
