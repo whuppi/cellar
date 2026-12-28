@@ -16,7 +16,7 @@ import 'package:cellar/src/format/name_check.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:cellar/src/rules/key_validation.dart'
-    show reservedFolderName, tombstoneSuffix;
+    show reservedFolderName, tombstoneSuffix, writeTempSuffix;
 
 /// A [FileSystemOs] for one bucket whose files live under the base folder.
 final class SpecCheckedFileSystemOs implements FileSystemOs {
@@ -96,7 +96,10 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     final relative = path.substring(_base.length + 1);
     if (_engineFile.hasMatch(relative)) return false;
     if (_tombstoneName.hasMatch(relative)) return true;
-    return !relative.startsWith('$reservedFolderName/') &&
+    // The first format's rule asks for the marker too, and a sweep asks of every
+    // name in the store: the look for the marker is a hundred times cheaper.
+    return relative.contains(tombstoneSuffix) &&
+        !relative.startsWith('$reservedFolderName/') &&
         ruleFor(_oldest, relative)?.id == _tombstone;
   }
 
@@ -106,7 +109,9 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   /// of the first format's.
   bool isOlderWriteTemp(String path) {
     final relative = path.substring(_base.length + 1);
-    return !relative.startsWith('$reservedFolderName/') &&
+    // The marker first, as in [isTombstone].
+    return relative.contains(writeTempSuffix) &&
+        !relative.startsWith('$reservedFolderName/') &&
         ruleFor(_oldest, relative)?.id == 'writeTemp';
   }
 
@@ -298,15 +303,13 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   }
 
   @override
-  Stream<FolderEntry> listFolder(
-    String path, {
-    required bool recursive,
-  }) async* {
-    await for (final entry in _inner.listFolder(path, recursive: recursive)) {
-      _checkListed(path, entry.path);
-      yield entry;
-    }
-  }
+  Stream<FolderEntry> listFolder(String path, {required bool recursive}) =>
+      // Not an async* function, which makes several objects for every name: in a
+      // large folder their collection takes longer than any work on the names.
+      _inner.listFolder(path, recursive: recursive).map((entry) {
+        _checkListed(path, entry.path);
+        return entry;
+      });
 
   @override
   Stream<String> linksUnder(String path) async* {
@@ -319,13 +322,12 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   /// Refuses a listed path that is not below the asked folder, or that has an
   /// empty name in it: the system answered something the spec cannot hold.
   void _checkListed(String asked, String listed) {
-    final prefix = asked.endsWith('/') ? asked : '$asked/';
-    final below = listed.startsWith(prefix)
-        ? listed.substring(prefix.length)
-        : null;
-    if (below == null ||
-        below.isEmpty ||
-        below.split('/').any((s) => s.isEmpty)) {
+    // The place of the `/` before the first name below the asked folder.
+    final slash = asked.endsWith('/') ? asked.length - 1 : asked.length;
+    if (!listed.startsWith(asked) ||
+        !listed.startsWith('/', slash) ||
+        listed.endsWith('/') ||
+        listed.indexOf('//', slash) >= 0) {
       throw FormatSpecViolation('file_system names', [
         'a listing of $asked gives $listed, which is not a name below it',
       ]);

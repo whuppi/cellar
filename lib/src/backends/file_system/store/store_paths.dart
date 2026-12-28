@@ -23,7 +23,8 @@ final class StorePaths {
   );
 
   /// Whether [path] is a write temp of cellar's.
-  bool isWriteTemp(String path) => _writeTempEnd.hasMatch(path);
+  bool isWriteTemp(String path) =>
+      path.contains(keys.writeTempSuffix) && _writeTempEnd.hasMatch(path);
 
   /// The folder of cellar's own files.
   String get reservedFolder => '${_context.baseDir}/${keys.reservedFolderName}';
