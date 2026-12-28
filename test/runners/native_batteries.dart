@@ -16,7 +16,9 @@ import 'package:cellar/src/rules/key_validation.dart'
 
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
+import '../batteries/blocking_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
+import '../batteries/longest_block_battery.dart';
 import '../batteries/callbacks_battery.dart';
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
@@ -215,6 +217,8 @@ void registerNativeBatteries() {
   runCallbacksBattery();
   runChunkBufferBattery();
   runEventLoopBattery();
+  runLongestBlockBattery();
+  runPartStoreBlockingBattery();
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();

@@ -6,7 +6,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/cellar.dart' show BucketConfig, Cellar;
+import 'package:cellar/cellar.dart' show BucketConfig, Cellar, CellarEncryption;
 import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
     show indexedDbObjectsRow2_0;
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
@@ -20,7 +20,9 @@ import 'package:test/test.dart' show addTearDown;
 import '../../tool/compat/web/idb_io.dart' show deleteDatabases;
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
+import '../batteries/blocking_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
+import '../batteries/longest_block_battery.dart';
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/cellar_dispose_open_battery.dart';
@@ -258,6 +260,8 @@ void runWebBatteries() {
   runChunkBufferBattery();
   registerChunkBufferWebBattery();
   runEventLoopBattery();
+  runLongestBlockBattery();
+  runPartStoreBlockingBattery();
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
@@ -401,6 +405,18 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  runBlockingBattery('IndexedDbBackend', () async {
+    final name = 'cellar_blocking_${dbCounter++}';
+    return ({CellarEncryption? encryption}) {
+      final cellar = Cellar(
+        name: name,
+        buckets: const {'default': blockingBucket},
+        encryption: encryption,
+      );
+      addTearDown(cellar.dispose);
+      return cellar;
+    };
+  });
   runMoveRewritingBattery(
     'IndexedDbBackend',
     () => endsWithTest(

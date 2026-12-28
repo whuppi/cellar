@@ -31,6 +31,7 @@ import '../platform/native/encryption_refusal_battery.dart';
 import '../platform/native/file_system_move_checksum_battery.dart';
 import '../platform/native/file_system_backend_battery.dart';
 import '../platform/native/file_system_big_folder_battery.dart';
+import '../platform/native/file_system_blocking_battery.dart';
 import '../platform/native/file_system_checksum_battery.dart';
 import '../platform/native/file_system_clock_version_battery.dart';
 import '../platform/native/file_system_clock_reads_battery.dart';
@@ -293,6 +294,7 @@ void main() {
   registerFileSystemWalkTests();
   registerFileSystemVanishTests();
   registerFileSystemBigFolderTests();
+  registerFileSystemBlockingTests();
   registerFileSystemWriteTempTests();
   registerFileSystemLongNamesTests();
   registerBucketFolderTests();
