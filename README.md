@@ -607,7 +607,7 @@ await cellar.open();
 final outcome = await cellar.verify('episodes/planet-earth/s01e03');
 ```
 
-- `checksum: true` stores a checksum with every object that you write from now on.
+- `checksum: true` stores a checksum with every object that you write from now on. It is the checksum of the bytes that cellar stored, also when you change your buffer during the write.
 - `verifyReads: true` checks every `read` and every `readStream`. It does not check `readRange` and `materialize`.
 - `verifyReads` does not check the checksum of an encrypted object of at most one chunk. Its encryption checks those bytes anyway.
 - A checksum finds damage. It does not protect you from a person who changes the bytes.
@@ -1052,11 +1052,13 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | Two writes reach one key at the same time | One of them, complete: the one that commits last. |
 | Two isolates, processes or tabs use one store | cellar coordinates them with locks. |
 | A key is replaced or deleted while you read it | Your read gives you one complete version or an error, never a mix of two versions. |
+| You write, read or list a lot of data while your app draws | cellar pauses again and again while it works, so your app can draw in between. You need no isolate of your own for it. |
 | You install a newer version of cellar | Every key, every byte and every metadata entry is as you wrote it. |
 | An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
 | Somebody reads or changes your stored files, and has no wrapping key | In a `required` bucket they cannot read an object, or make a read return bytes that you did not write under that name. [Its condition and its limits](#what-encryption-protects). |
 
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
+- cellar cannot pause inside one step of the system or of a cipher. `read` gives you the whole object in one step, so use `readStream` for a very large one.
 - On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
 
