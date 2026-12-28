@@ -109,25 +109,29 @@ final class PartWrites {
         var index = 0;
         var totalSize = 0;
         final crc = checksum ? Crc32() : null;
-        final buffer = BytesBuilder(copy: false);
+        var pieces = <Uint8List>[];
+        var fill = 0;
 
         Future<void> flush() async {
-          if (buffer.isEmpty) return;
-          await put(index, buffer.takeBytes());
+          if (fill == 0) return;
+          await put(index, await joinInTurns(pieces));
           index++;
+          pieces = [];
+          fill = 0;
         }
 
         await for (final chunk in byteStream) {
           var offset = 0;
           while (offset < chunk.length) {
-            final remaining = partSize - buffer.length;
+            final remaining = partSize - fill;
             final take = (chunk.length - offset) < remaining
                 ? chunk.length - offset
                 : remaining;
-            buffer.add(await copyInTurns(chunk, offset, offset + take, crc));
+            pieces.add(await copyInTurns(chunk, offset, offset + take, crc));
+            fill += take;
             offset += take;
             totalSize += take;
-            if (buffer.length == partSize) await flush();
+            if (fill == partSize) await flush();
           }
           tell(() => options.onProgress?.call(totalSize, null));
         }

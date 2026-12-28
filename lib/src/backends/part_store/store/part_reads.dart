@@ -182,11 +182,11 @@ final class PartReads {
       if (end <= start) return Uint8List(0);
       final firstPart = start ~/ rec.partSize;
       final lastPart = (end - 1) ~/ rec.partSize;
-      final builder = BytesBuilder(copy: false);
+      final pieces = <Uint8List>[];
       for (var i = firstPart; i <= lastPart; i++) {
         final partStart = i * rec.partSize;
         final partLength = _partLength(rec, i);
-        builder.add(
+        pieces.add(
           await _readPiece(
             key,
             rec,
@@ -196,7 +196,7 @@ final class PartReads {
           ),
         );
       }
-      return builder.takeBytes();
+      return await joinInTurns(pieces);
     } finally {
       await held.release();
     }

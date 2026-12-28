@@ -626,7 +626,7 @@ the facade.
 |---|---|---|
 | The OS seam, `lib/src/backends/file_system/os/` | the calls that differ between native systems | yes: it is the only code that does |
 | The event loop seam, `lib/src/foundation/event_loop/` | one turn of the event loop, by a port message on native and a MessageChannel on the web, never a timer | native against web |
-| The chunk buffer seam, `lib/src/foundation/chunk_buffer/` | the buffer the seal format gathers a chunk in: a plain list on native, and one the browser made on the web, which WebCrypto reads with no copy | native against web |
+| The chunk buffer seam, `lib/src/foundation/chunk_buffer/` | who made a list of bytes, and the quickest copy between two makers. Native has one maker. A page compiled to WebAssembly has two, Dart and the browser: a copy within one maker is a move of memory, one between them is over a hundred times slower, and WebCrypto and IndexedDB read only the browser's with no copy. The loops of `bytes_in_turns.dart` and the overwrite of a plaintext go through it | native against web |
 | The elapsed-time seam, `lib/src/foundation/monotonic/` | the reading behind `Clock.monotonic`: a `Stopwatch` on native, and `performance.now()` on the web, since a compiled `Stopwatch` reads the wall clock in a worker | native against web |
 | A backend, `lib/src/backends/` | one substrate; it says what it can do in `BackendCapabilities`, by need | its own substrate |
 | The switch, `lib/src/cellar/default_backend/` | the one choice between native and web, by conditional import; its functions return backends and nothing else | native against web |

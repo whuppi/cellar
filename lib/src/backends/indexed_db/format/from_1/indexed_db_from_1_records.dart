@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
+import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:cellar/src/foundation/instants.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaRemoved;
 
@@ -105,13 +106,17 @@ Uint8List bodyOf(String key, JSAny record) {
   final body = (record as _V1Record).body;
   // A copy: a view would keep the browser's own buffer, and a stream of
   // parts must hold one part of the browser's values at a time.
+  final Uint8List bytes;
   if (body.isA<JSUint8Array>()) {
-    return Uint8List.fromList((body! as JSUint8Array).toDart);
+    bytes = (body! as JSUint8Array).toDart;
+  } else if (body.isA<JSArrayBuffer>()) {
+    bytes = (body! as JSArrayBuffer).toDart.asUint8List();
+  } else {
+    throw CorruptedObjectError(key, cause: 'Unexpected record body format');
   }
-  if (body.isA<JSArrayBuffer>()) {
-    return Uint8List.fromList((body! as JSArrayBuffer).toDart.asUint8List());
-  }
-  throw CorruptedObjectError(key, cause: 'Unexpected record body format');
+  final copy = newChunkBuffer(bytes.length);
+  fillChunkBuffer(copy, 0, bytes, 0, bytes.length);
+  return copy;
 }
 
 /// The value [metaRemoved] holds in a removal record.

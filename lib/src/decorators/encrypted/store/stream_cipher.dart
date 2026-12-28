@@ -6,6 +6,7 @@ import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart'
     show checkChunkSize, cutToHeader;
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 
 /// Decrypts, as streams, the bodies of the encryptor format.
@@ -42,7 +43,7 @@ final class StreamCipher {
       var ended = false;
       Future<void> more() async {
         if (await iterator.moveNext()) {
-          buffer = _joined(buffer, iterator.current);
+          buffer = await _joined(buffer, iterator.current);
         } else {
           ended = true;
         }
@@ -113,10 +114,9 @@ final class StreamCipher {
     }
   }
 
-  Uint8List _joined(Uint8List head, List<int> next) {
+  Future<Uint8List> _joined(Uint8List head, List<int> next) async {
     // A copy: the store may fill its buffer again for the next chunk.
-    return Uint8List(head.length + next.length)
-      ..setAll(0, head)
-      ..setAll(head.length, next);
+    final copied = await copyInTurns(next, 0, next.length, null);
+    return head.isEmpty ? copied : joinInTurns([head, copied]);
   }
 }

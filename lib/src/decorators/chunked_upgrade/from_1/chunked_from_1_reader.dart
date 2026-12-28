@@ -16,6 +16,7 @@ import 'package:cellar/src/contract/errors.dart'
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 
 /// Frozen names of the 1.0.0 chunk layout.
 ///
@@ -168,15 +169,15 @@ final class ChunkedFrom1Reader implements OldChunkReader {
   /// caller's metadata can have replaced the size, and 1.0.0 read by the count.
   @override
   Future<Uint8List> read(StorageBackend store, OldChunkObject object) async {
-    final builder = BytesBuilder(copy: false);
+    final chunks = <Uint8List>[];
     final lengths = <int>[];
     for (var i = 0; i < object.chunkCount; i++) {
       final chunk = await _chunk(store, object, i);
       lengths.add(chunk.length);
-      builder.add(chunk);
+      chunks.add(chunk);
     }
     _checkLengths(object, lengths);
-    return builder.takeBytes();
+    return joinInTurns(chunks);
   }
 
   /// Refuses counted chunks of [lengths] that are neither the size the manifest
@@ -288,7 +289,7 @@ final class ChunkedFrom1Reader implements OldChunkReader {
     if (end <= start || full == 0) return Uint8List(0);
     final first = start ~/ full;
     final last = (end - 1) ~/ full;
-    final builder = BytesBuilder(copy: false);
+    final pieces = <Uint8List>[];
     for (var i = first; i <= last; i++) {
       final chunk = await _chunk(store, object, i);
       if (counted) _checkChunk(object, i, chunk.length, full);
@@ -297,9 +298,9 @@ final class ChunkedFrom1Reader implements OldChunkReader {
       final hi =
           (end < chunkStart + chunk.length ? end : chunkStart + chunk.length) -
           chunkStart;
-      if (hi > lo) builder.add(chunk.sublist(lo, hi));
+      if (hi > lo) pieces.add(await copyInTurns(chunk, lo, hi, null));
     }
-    return builder.takeBytes();
+    return joinInTurns(pieces);
   }
 
   @override

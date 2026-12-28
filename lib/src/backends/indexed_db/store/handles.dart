@@ -10,8 +10,10 @@ import 'package:cellar/src/backends/indexed_db/store/indexed_db_store.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_opfs.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/caller_stream.dart';
+import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:web/web.dart' as web;
 
 /// Hands out decrypted objects as files of the origin private file system, or
@@ -45,13 +47,22 @@ final class Handles {
     );
   }
 
+  /// A copy of [bytes] that the browser reads with no copy of its own.
+  static Future<Uint8List> _browserCopy(List<int> bytes) => copyInTurns(
+    bytes,
+    0,
+    bytes.length,
+    null,
+    into: newChunkBuffer(bytes.length),
+  );
+
   Future<MaterializedUri> _blobOfBytes(
     String key,
     Stream<List<int>> bytes,
   ) async {
     final parts = <JSAny>[];
     await for (final chunk in bytes) {
-      parts.add(web.Blob([Uint8List.fromList(chunk).toJS].toJS));
+      parts.add(web.Blob([(await _browserCopy(chunk)).toJS].toJS));
     }
     final url = web.URL.createObjectURL(web.Blob(parts.toJS));
     return MaterializedUri(
@@ -78,7 +89,7 @@ final class Handles {
       final writable = await file.createWritable().toDart;
       try {
         await for (final chunk in bytes) {
-          await writable.write(Uint8List.fromList(chunk).toJS).toDart;
+          await writable.write((await _browserCopy(chunk)).toJS).toDart;
         }
         await writable.close().toDart;
       } catch (error, stack) {

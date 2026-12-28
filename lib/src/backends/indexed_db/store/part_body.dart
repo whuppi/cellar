@@ -1,6 +1,7 @@
 import 'dart:js_interop';
 import 'dart:typed_data';
 
+import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:web/web.dart' as web;
 
 /// The most bytes a part has that is stored as bytes in its row. A larger part
@@ -29,10 +30,10 @@ final class PartBody {
       );
     }
     // A list of its own: a row keeps the whole buffer under a view.
-    final bytes = Uint8List(size);
+    final bytes = newChunkBuffer(size);
     var offset = 0;
     for (final piece in pieces) {
-      bytes.setAll(offset, piece);
+      fillChunkBuffer(bytes, offset, piece, 0, piece.length);
       offset += piece.length;
     }
     return PartBody._(bytes, null);

@@ -99,27 +99,29 @@ final class OpenSeal {
       for (var at = first; at <= last; at += step) {
         final to = min(at + step - 1, last);
         final chunks = await _open(at, to, withEnd: proves && to == last);
-        final partStart = max(start, at * frame.chunkSize);
-        final part = Uint8List(
-          min(end, (to + 1) * frame.chunkSize) - partStart,
-        );
-        for (final (i, chunk) in chunks.indexed) {
-          final chunkStart = (at + i) * frame.chunkSize;
-          final from = max(0, start - chunkStart);
-          part.setRange(
-            chunkStart + from - partStart,
-            min(end, chunkStart + chunk.length) - partStart,
-            chunk,
-            from,
+        try {
+          final wanted = await joinInTurns([
+            for (final (i, chunk) in chunks.indexed)
+              Uint8List.sublistView(
+                chunk,
+                max(0, start - (at + i) * frame.chunkSize),
+                min(end - (at + i) * frame.chunkSize, chunk.length),
+              ),
+          ]);
+          // A join of one chunk is a view of it, which is overwritten below.
+          parts.add(
+            chunks.length == 1
+                ? await copyInTurns(wanted, 0, wanted.length, null)
+                : wanted,
           );
-          overwrite(chunk);
+        } finally {
+          await overwriteInTurns(chunks);
         }
-        parts.add(part);
       }
       if (parts.length == 1) return parts.removeLast();
       return await joinInTurns(parts);
     } finally {
-      parts.forEach(overwrite);
+      await overwriteInTurns(parts);
     }
   }
 

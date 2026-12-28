@@ -194,7 +194,7 @@ final class SealedObjects {
         if (chunks.length == 1) return chunks.removeLast();
         return await joinInTurns(chunks);
       } finally {
-        chunks.forEach(overwrite);
+        await overwriteInTurns(chunks);
       }
     }),
   );

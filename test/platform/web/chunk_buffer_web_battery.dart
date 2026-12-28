@@ -72,6 +72,16 @@ void registerChunkBufferWebBattery() {
       expect(_needsNoCopy(Uint8List.sublistView(buffer, 16, 32)), isTrue);
     }, timeout: t(10));
 
+    test('it is told apart from a list of Dart\'s, where there are two', () {
+      final own = Uint8List(64);
+      expect(isPlatformMade(newChunkBuffer(64)), isTrue);
+      expect(isPlatformMade(own), _needsNoCopy(own));
+      expect(
+        isPlatformMade(Uint8List.sublistView(own, 8, 9)),
+        isPlatformMade(own),
+      );
+    }, timeout: t(10));
+
     test('sealStream and openBody hand the cipher no list that needs a '
         'copy', () async {
       final cipher = _WatchingCipher();
