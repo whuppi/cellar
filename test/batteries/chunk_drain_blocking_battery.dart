@@ -15,46 +15,27 @@ import '../harness/timeouts.dart';
 import '../harness/turning_part_store.dart';
 import 'blocking_battery.dart' show holdBytesLaw, holdObjectsLaw;
 
-/// The drain over stores in memory, which answer at once.
-void runChunkDrainInMemoryBattery() => runChunkDrainBlockingBattery(
-  'InMemoryBackend',
-  () async => endsWithTest(InMemoryBackend()),
-  createOldForChunk: () => _parts(_largeChunk),
-  createForChunk: () => _parts(1024 * 1024),
-);
+const int _largeChunk = 16 * 1024 * 1024;
 
-/// Registers the drain under the law of the blocking battery, over the empty
-/// stores that [create] makes. [stores] are the two numbers of small objects, and
-/// [createOldForChunk] and [createForChunk] make the old and the current store of
-/// the large chunk where they are two.
-void runChunkDrainBlockingBattery(
-  String label,
-  Future<StorageBackend> Function() create, {
-  (int, int) stores = (8, 2048),
-  Future<StorageBackend> Function()? createOldForChunk,
-  Future<StorageBackend> Function()? createForChunk,
-}) {
-  group('the drain of 1.0.0 chunks holds the isolate no longer for more data, '
-      'over $label', () {
+const String _law =
+    'the drain of 1.0.0 chunks holds the isolate no longer for more data';
+
+/// The drain over stores in memory. They answer at once, so nothing but the
+/// drain itself lets the event loop turn. Over a folder or a database every call
+/// waits for the system, and many small objects would show its gaps alone.
+void runChunkDrainInMemoryBattery() {
+  group('$_law, over InMemoryBackend', () {
     late StorageBackend store;
-    StorageBackend? oldStore;
-    Future<void> drain() async {
-      final upgrade = ChunkedBackendUpgrade(
-        oldStore: oldStore ?? store,
-        current: store,
-      );
-      await chunkedBackendUpgradeDrained(upgrade);
-      await upgrade.dispose();
-    }
 
     test('many small objects', () async {
       await holdObjectsLaw(
-        '$label, drain of',
+        'InMemoryBackend, drain of',
         5,
-        (count) async => drain,
-        stores: stores,
+        (count) async =>
+            () => _drained(store, store),
+        stores: (8, 2048),
         before: (count) async {
-          store = await create();
+          store = endsWithTest(InMemoryBackend());
           await _plantMany(store, count);
         },
       );
@@ -63,47 +44,72 @@ void runChunkDrainBlockingBattery(
     }, timeout: t(60));
 
     test('a page of a listing over many small objects', () async {
-      await holdObjectsLaw('$label over 1.0.0 chunks, listPage of', 5, (
-        count,
-      ) async {
-        store = await create();
-        await _plantMany(store, count);
-        final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
-        addTearDown(upgrade.dispose);
-        await chunkedBackendUpgradeDrained(upgrade);
-        return () async {
-          final page = await upgrade.listPage('', limit: 4);
-          expect(page.entries, hasLength(4));
-        };
-      }, stores: (stores.$1, stores.$2 * 3));
-    }, timeout: t(60));
-
-    // The application chose the size of a chunk.
-    test('one object in one large chunk', () async {
-      await holdBytesLaw(
-        '$label, drain of a chunk of',
+      await holdObjectsLaw(
+        'InMemoryBackend over 1.0.0 chunks, listPage of',
         5,
-        (size) async => drain,
-        before: (size) async {
-          store = await (createForChunk ?? create)();
-          oldStore = await createOldForChunk?.call();
-          await _plant(oldStore ?? store, 'a', bytesBy(size, _byte));
+        (count) async {
+          store = endsWithTest(InMemoryBackend());
+          await _plantMany(store, count);
+          final upgrade = ChunkedBackendUpgrade(
+            oldStore: store,
+            current: store,
+          );
+          addTearDown(upgrade.dispose);
+          await chunkedBackendUpgradeDrained(upgrade);
+          return () async {
+            final page = await upgrade.listPage('', limit: 4);
+            expect(page.entries, hasLength(4));
+          };
         },
+        stores: (8, 6144),
       );
-      expect((await store.head('a'))!.size, _largeChunk);
-      expect(await (oldStore ?? store).exists('a__manifest'), isFalse);
     }, timeout: t(60));
   });
+  // A part store in memory hands over a part as the one list it holds. A store
+  // that copies a large chunk in one step would be measured as the drain.
+  runLargeChunkDrainBattery(
+    'PartStoreBackend',
+    () async => _parts(1024 * 1024),
+    createOld: () async => _parts(_largeChunk),
+  );
+}
+
+/// The drain of one object in one large chunk, whose size the application chose,
+/// over the empty stores that [create] makes. The old store is the same one
+/// unless [createOld] makes another.
+void runLargeChunkDrainBattery(
+  String label,
+  Future<StorageBackend> Function() create, {
+  Future<StorageBackend> Function()? createOld,
+}) {
+  test('$_law, over $label: one object in one large chunk', () async {
+    late StorageBackend store;
+    late StorageBackend old;
+    await holdBytesLaw(
+      '$label, drain of a chunk of',
+      5,
+      (size) async =>
+          () => _drained(old, store),
+      before: (size) async {
+        store = await create();
+        old = await createOld?.call() ?? store;
+        await _plant(old, 'a', bytesBy(size, _byte));
+      },
+    );
+    expect((await store.head('a'))!.size, _largeChunk);
+    expect(await old.exists('a__manifest'), isFalse);
+  }, timeout: t(60));
+}
+
+Future<void> _drained(StorageBackend old, StorageBackend current) async {
+  final upgrade = ChunkedBackendUpgrade(oldStore: old, current: current);
+  await chunkedBackendUpgradeDrained(upgrade);
+  await upgrade.dispose();
 }
 
 int _byte(int i) => i * 7 + 3;
 
-const int _largeChunk = 16 * 1024 * 1024;
-
-/// A store in parts of [partSize] bytes. It hands over a part as the one list it
-/// holds: a store's own copy of a large chunk in one step would be measured as
-/// the drain's.
-Future<StorageBackend> _parts(int partSize) async => endsWithTest(
+StorageBackend _parts(int partSize) => endsWithTest(
   PartStoreBackend(
     store: TurningPartStore(maxValueBytes: partSize),
     partSize: partSize,

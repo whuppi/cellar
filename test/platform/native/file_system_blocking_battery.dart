@@ -16,7 +16,7 @@ import '../../harness/temp_dir.dart';
 void registerFileSystemBlockingTests() {
   runBlockingBattery('FileSystemBackend', _folderStore);
   runPauseBattery('FileSystemBackend', _folderStore);
-  runChunkDrainBlockingBattery('FileSystemBackend', () async {
+  runLargeChunkDrainBattery('FileSystemBackend', () async {
     final folder = await makeTempDir('cellar_drain_');
     final store = FileSystemBackend(folder.path);
     addTearDown(() async {
@@ -24,8 +24,7 @@ void registerFileSystemBlockingTests() {
       await deleteTempDir(folder);
     });
     return store;
-    // A short run: a long one beside the other suites meets their gaps too.
-  }, stores: (8, 32));
+  });
 }
 
 Future<BlockingStore> _folderStore() async {
