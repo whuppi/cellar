@@ -1,0 +1,36 @@
+import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+
+/// Lets the event loop take a turn when this isolate has worked for longer
+/// than its share since the last turn that was taken here.
+///
+/// A loop over a large body asks between two pieces of its work:
+///
+/// ```dart
+/// if (LoopShare.due() case final turn?) await turn;
+/// ```
+///
+/// The share is time and not a number of bytes, so it is right on a slow phone
+/// and in a slow browser alike. All loops of an isolate have one share, since
+/// they run in one event loop: a cipher's loop that feeds a checksum's loop
+/// takes no longer than either alone.
+///
+/// An await of something that is already there is no turn: it goes on before
+/// the event loop takes its next event.
+abstract final class LoopShare {
+  /// How long the loops of an isolate may work between two turns. With one
+  /// piece of work on top of it, it stays well under the 8.3 ms of a frame at
+  /// 120 a second.
+  static const Duration share = Duration(microseconds: 500);
+
+  static Duration _lastTurn = systemClock.monotonic();
+
+  /// A turn to await, or null while the share is not used up.
+  static Future<void>? due() =>
+      systemClock.monotonic() - _lastTurn < share ? null : _turn();
+
+  static Future<void> _turn() async {
+    await eventLoopTurn();
+    _lastTurn = systemClock.monotonic();
+  }
+}
