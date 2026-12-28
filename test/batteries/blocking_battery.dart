@@ -24,7 +24,8 @@ import '../harness/turning_part_store.dart';
 const int _mebibyte = 1024 * 1024;
 
 /// The two bodies of the scenarios that count bytes.
-const (int, int) _bodies = (64 * 1024, 16 * _mebibyte);
+const int _smallBody = 64 * 1024;
+const int _largeBody = 16 * _mebibyte;
 
 /// The two stores of the scenarios that count objects.
 const (int, int) _stores = (512, 8192);
@@ -64,7 +65,7 @@ void runBlockingBattery(String label, Future<BlockingStore> Function() create) {
 
       test('${kind}write of a buffer', () async {
         final cellar = await opened(encrypted: encrypted);
-        await _lawByBytes('$label, ${kind}write', runs, (size) async {
+        await holdBytesLaw('$label, ${kind}write', runs, (size) async {
           final bytes = _bytes(size);
           return () => cellar.write('a', bytes);
         });
@@ -72,7 +73,7 @@ void runBlockingBattery(String label, Future<BlockingStore> Function() create) {
 
       test('${kind}read of a buffer', () async {
         final cellar = await opened(encrypted: encrypted);
-        await _lawByBytes('$label, ${kind}read', runs, (size) async {
+        await holdBytesLaw('$label, ${kind}read', runs, (size) async {
           await cellar.write('a', _bytes(size));
           return () => cellar.read('a');
         });
@@ -80,7 +81,7 @@ void runBlockingBattery(String label, Future<BlockingStore> Function() create) {
 
       test('${kind}writeStream of one chunk', () async {
         final cellar = await opened(encrypted: encrypted);
-        await _lawByBytes('$label, ${kind}writeStream', runs, (size) async {
+        await holdBytesLaw('$label, ${kind}writeStream', runs, (size) async {
           final bytes = _bytes(size);
           return () => cellar.writeStream('a', Stream.value(bytes));
         });
@@ -159,14 +160,28 @@ Future<void> _fill(BlockingStore store, int count) async {
 }
 
 /// Brings the store to one size and answers the call to measure.
-typedef _Prepare = Future<Future<void> Function()> Function(int size);
+typedef PrepareSize = Future<Future<void> Function()> Function(int size);
 
-/// The law over the two [_bodies].
-Future<void> _lawByBytes(String scenario, int runs, _Prepare prepare) =>
-    _law(scenario, runs, _bodies, (size) => '${size ~/ 1024} KiB', prepare);
+/// The law over a body of 64 KiB and one of [large] bytes. [before] brings the
+/// store back to the size before each call, for a call that can be made only
+/// once.
+Future<void> holdBytesLaw(
+  String scenario,
+  int runs,
+  PrepareSize prepare, {
+  int large = _largeBody,
+  Future<void> Function(int size)? before,
+}) => _law(
+  scenario,
+  runs,
+  (_smallBody, large),
+  (size) => '${size ~/ 1024} KiB',
+  prepare,
+  before,
+);
 
 /// The law over the two [_stores].
-Future<void> _lawByObjects(String scenario, _Prepare prepare) =>
+Future<void> _lawByObjects(String scenario, PrepareSize prepare) =>
     _law(scenario, 9, _stores, (count) => '$count objects', prepare);
 
 Future<void> _law(
@@ -174,10 +189,15 @@ Future<void> _law(
   int runs,
   (int, int) sizes,
   String Function(int size) named,
-  _Prepare prepare,
-) async {
+  PrepareSize prepare, [
+  Future<void> Function(int size)? before,
+]) async {
   Future<Duration> measured(int size) async {
-    final spread = await blockSpread(await prepare(size), runs: runs);
+    final spread = await blockSpread(
+      await prepare(size),
+      runs: runs,
+      before: before == null ? null : () => before(size),
+    );
     print(
       'freeze: $scenario ${named(size)} '
       'min ${_ms(spread.min)} max ${_ms(spread.max)}',

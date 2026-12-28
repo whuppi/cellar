@@ -40,12 +40,18 @@ Future<Duration> longestBlock(Future<void> Function() work) async {
 /// largest shows the spread.
 typedef BlockSpread = ({Duration min, Duration max});
 
-/// Measures [work] [runs] times.
+/// Measures [work] [runs] times. [before] runs before each of them and is not
+/// measured.
 Future<BlockSpread> blockSpread(
   Future<void> Function() work, {
   required int runs,
+  Future<void> Function()? before,
 }) async {
-  final blocks = [for (var i = 0; i < runs; i++) await longestBlock(work)]
-    ..sort();
+  final blocks = <Duration>[];
+  for (var i = 0; i < runs; i++) {
+    await before?.call();
+    blocks.add(await longestBlock(work));
+  }
+  blocks.sort();
   return (min: blocks.first, max: blocks.last);
 }
