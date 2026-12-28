@@ -85,7 +85,7 @@ cellar is not a database, not a store for small settings and not a file picker. 
 
 ```yaml
 dependencies:
-  cellar:
+  cellar: ^2.0.0-dev.0
 ```
 
 To store and read data, you need no setup step and no permissions.
@@ -1066,7 +1066,7 @@ cellar runs on Android, iOS, macOS, Windows and Linux, and in the browsers below
 | Opera | JavaScript | 78 and newer |
 | Samsung Internet | JavaScript | 21.0 and newer |
 | Android WebView | JavaScript | 109 and newer |
-Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
+Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v2.0.0-dev.0/docs/SUPPORT.md)
 <!-- support:end readme -->
 
 - The Linux rows are what the Dart SDK needs. cellar adds nothing to that. An app made with Flutter follows [Flutter's list](https://docs.flutter.dev/reference/supported-platforms) instead.
