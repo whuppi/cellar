@@ -1,0 +1,42 @@
+{
+  "seed": 4,
+  "first": 0,
+  "answers": [
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "info size=65536 type=- meta={}",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "keys h/one",
+      "defect": null
+    }
+  ],
+  "interrupted": [
+    {
+      "key": "interrupted/new",
+      "error": "StateError"
+    },
+    {
+      "key": "h/one",
+      "error": "StateError"
+    }
+  ],
+  "maxBody": 200000,
+  "dump": "h/one size=65536 type=- meta={} fnv=70c3a325 mur=de3c83c7"
+}
