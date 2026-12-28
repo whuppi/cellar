@@ -113,7 +113,9 @@ final class UpgradeDrain {
   final KeyQueue _doors;
   final void Function(StorageNotice notice)? _onNotice;
 
-  /// The drain that runs, or the last one.
+  /// The drain that runs, or the last one. An error that is no storage error ends
+  /// it: whoever waits for it then gets the error, or the zone when nobody does,
+  /// and a later wait has nothing to hear.
   Future<void> running = Future<void>.value();
   bool _draining = false;
 
@@ -515,10 +517,10 @@ final class UpgradeDrain {
       }
     } on StorageError {
       // The next open drains what is left.
-    } on Object {
+    } on Object catch (error, stack) {
       running = Future<void>.value();
       drainSkipped = true;
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     } finally {
       _draining = false;
       final unsafe = _alone.unsafe && !_unsafeNoticed;
