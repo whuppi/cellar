@@ -19,6 +19,7 @@ import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_sync.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 
 /// The 61-byte binary plist that macOS's property layer writes to
 /// the exclusion attribute, read back with `getxattr` after
@@ -100,6 +101,9 @@ class MacosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
 
   @override
   Future<HeldFile?> holdOpen(String path) async => null;
+
+  @override
+  SystemCrc32? get systemCrc32 => null;
 
   @override
   bool get cacheRootIsCleanedFileByFile => false;

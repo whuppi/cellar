@@ -26,6 +26,7 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show foldersAbove, nameOf, parentOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/rules/reserved_key_names.dart' show sidecarSuffix;
 
 /// [path] without the `/` that ends a folder's path: the form the entries use.
@@ -667,6 +668,9 @@ final class KeptNamesOs implements FileSystemOs {
 
   @override
   bool get lockSupported => _inner.lockSupported;
+
+  @override
+  SystemCrc32? get systemCrc32 => _inner.systemCrc32;
 
   @override
   bool get cacheRootIsCleanedFileByFile => _inner.cacheRootIsCleanedFileByFile;

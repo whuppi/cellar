@@ -27,7 +27,6 @@ import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
-import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
@@ -597,7 +596,7 @@ final class ObjectCommit {
       // upload would otherwise be served as complete.
       late final FilledBody streamed;
       streamed = FilledBody((fill, temp, {required wantCrc}) async {
-        final crc = wantCrc ? Crc32() : null;
+        final crc = wantCrc ? _context.newCrc32() : null;
         await throughSink(fill, temp, (sink) async {
           streamed.begun = true;
           var bytesWritten = 0;
@@ -654,7 +653,7 @@ final class ObjectCommit {
             fill,
             temp,
             bytes,
-            wantCrc ? Crc32() : null,
+            wantCrc ? _context.newCrc32() : null,
             checkGoesOn: _context.checkNotStopped,
           ),
         ),

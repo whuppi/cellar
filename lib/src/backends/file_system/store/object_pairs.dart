@@ -13,7 +13,6 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/foundation/callbacks.dart';
-import 'package:cellar/src/foundation/crc32.dart';
 
 /// One object on the disk: its body file and its sidecar, read as a pair that
 /// belongs together, and the sidecar written.
@@ -475,7 +474,7 @@ final class ObjectPairs {
 
   /// The CRC-32 of the file at [path], read whole.
   Future<int> crcOf(String path) async {
-    final crc = Crc32();
+    final crc = _context.newCrc32();
     await for (final chunk in _context.os.openRead(path)) {
       crc.add(chunk);
     }

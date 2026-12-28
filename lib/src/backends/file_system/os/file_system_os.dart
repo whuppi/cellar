@@ -29,6 +29,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 
 /// Size and modification time of a file.
 final class FileFacts {
@@ -355,6 +356,10 @@ abstract interface class FileSystemOs {
   /// space runs low. A volume cannot survive a partial delete; a storage
   /// deleted whole is not such a place.
   bool get cacheRootIsCleanedFileByFile;
+
+  /// This system's own CRC-32, or null where it has none that cellar may call.
+  /// It gives the value the tables of `Crc32` give, and only the time differs.
+  SystemCrc32? get systemCrc32;
 
   /// Sets the modification time of the file at [path] to [time].
   Future<void> setModified(String path, DateTime time);

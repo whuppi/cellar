@@ -64,7 +64,7 @@ final class ObjectReads {
     }
     // The bytes go to the caller as they are read; the check comes when the
     // stream ends, and the end is then the error.
-    final crc = Crc32();
+    final crc = _context.newCrc32();
     await for (final chunk in _failures.stream(
       key,
       _context.os.openRead(file),
@@ -90,7 +90,7 @@ final class ObjectReads {
     final kept = _context.verifyReads
         ? await _opening.reading(key, () => _keptCrc(path))
         : null;
-    final crc = Crc32();
+    final crc = _context.newCrc32();
     final bytes = await _opening.reading(key, () async {
       if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       try {

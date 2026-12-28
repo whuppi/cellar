@@ -15,6 +15,7 @@ import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/format/name_check.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/rules/key_validation.dart'
     show reservedFolderName, tombstoneSuffix, writeTempSuffix;
 
@@ -405,6 +406,9 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
 
   @override
   bool get lockSupported => _inner.lockSupported;
+
+  @override
+  SystemCrc32? get systemCrc32 => _inner.systemCrc32;
 
   @override
   bool get cacheRootIsCleanedFileByFile => _inner.cacheRootIsCleanedFileByFile;

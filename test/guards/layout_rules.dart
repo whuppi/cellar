@@ -321,6 +321,28 @@ RuleRun _p5(List<String> files) {
   );
 }
 
+final _bareCrc32 = RegExp(r'\bCrc32\(\)');
+
+/// The filesystem store has a sum of the system's own. One that is made without
+/// it takes the tables and gives the same value, so nothing else tells.
+RuleRun _s3(List<String> files) {
+  const home = 'lib/src/backends/file_system/';
+  final out = <Breach>[];
+  var checked = 0;
+  for (final path in files.where((path) => path.startsWith(home))) {
+    checked++;
+    if (_bareCrc32.hasMatch(_read(path))) {
+      out.add(Breach('S3', path, 'makes a Crc32() without the system'));
+    }
+  }
+  return RuleRun(
+    'S3',
+    'the filesystem store makes a checksum by StoreContext.newCrc32',
+    checked,
+    out,
+  );
+}
+
 final _constInt = RegExp(r'\bconst int (\w+)');
 
 /// The `const int`s that are not OS numbers, each with its reason: a retry
@@ -959,6 +981,7 @@ List<RuleRun> runLayoutRules() {
     _p8(files),
     _s1(files),
     _s2(files),
+    _s3(files),
     _i1(files),
     _c1(files),
     _size(files),

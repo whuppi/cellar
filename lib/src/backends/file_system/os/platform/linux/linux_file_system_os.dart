@@ -5,6 +5,7 @@ import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/linux_ker
 import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/proc_fd_hold.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 
 /// Linux: the asm-generic numbers of the kernel, glibc or musl's `errno`, and a
 /// held file named by `/proc/<pid>/fd`.
@@ -22,6 +23,9 @@ class LinuxFileSystemOs extends UnixFileSystemOs with NoBackupExclusion {
   /// `fsync` returns once the change is on the disk.
   @override
   Future<bool> keepsOrder(String first, {required String? then}) async => true;
+
+  @override
+  SystemCrc32? get systemCrc32 => null;
 
   @override
   bool get cacheRootIsCleanedFileByFile => false;

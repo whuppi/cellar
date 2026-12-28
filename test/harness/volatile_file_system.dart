@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/file_system/os/shared/linux_kernel/linux_ker
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/foundation/clock.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
 /// Thrown by every call of a [VolatileFileSystem] once its crash point is
@@ -1696,6 +1697,9 @@ class VolatileFileSystem implements FileSystemOs {
   /// network volume; [lockFile] then creates the file and holds nothing.
   @override
   bool lockSupported = true;
+
+  @override
+  SystemCrc32? get systemCrc32 => null;
 
   /// Whether this disk drops the trailing dots of a name, as Windows does for a
   /// path without the long form. Off by default; a test turns it on.

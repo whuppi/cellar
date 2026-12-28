@@ -43,6 +43,7 @@ import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_s
 import 'package:cellar/src/backends/file_system/os/shared/dart_io/no_backup_exclusion.dart';
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/random_hex.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
@@ -146,6 +147,10 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
 
   @override
   String systemPath(String path) => windowsSeparators(path);
+
+  /// Windows documents no CRC-32 of its own for a program to call.
+  @override
+  SystemCrc32? get systemCrc32 => null;
 
   @override
   Uri fileUri(String path) => Uri.file(systemPath(path), windows: true);
