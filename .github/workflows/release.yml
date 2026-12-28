@@ -33,6 +33,7 @@ concurrency:
 
 jobs:
   # What pub would publish, against the list of what the archive may hold.
+  # It keeps the files no other row reads: two of them are in the archive.
   archive:
     name: "release: Archive"
     permissions:
@@ -47,7 +48,7 @@ jobs:
       - name: Check the archive
         uses: whuppi/ci/actions/row@v16.0.1
         with:
-          row: '{"name":"release: Archive","runner":"ubuntu-24.04","make":"test-archive","timeout_minutes":10}'
+          row: '{"name":"release: Archive","runner":"ubuntu-24.04","make":"test-archive","unread":"keep","timeout_minutes":10}'
 
   release:
     needs: archive
