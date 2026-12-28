@@ -13,7 +13,7 @@ No API and no stored byte changes: large objects and large stores no longer free
 - Fixed an app that drops frames while a large object with a checksum is written or read — cellar now pauses between slices of the bytes, on native and on web
 - Fixed an app that drops frames while a large encrypted object is written or read — cellar now pauses between chunks and overwrites the plaintext it held much faster
 - Fixed a freeze when a bucket on the filesystem with thousands of objects opens or is listed, also with `listPage` — the open and the listing now pause
-- Fixed slow checksums: a bucket with `checksum: true` or `verifyReads: true` writes and reads large objects several times faster, most of all in a browser
+- Fixed slow checksums: a bucket with `checksum: true` or `verifyReads: true` writes and reads large objects several times faster, most of all in a browser and in files on Android, iOS, macOS and Linux, where the system's own zlib sums the bytes
 - Fixed an object that `verify` calls damaged when you change the buffer you gave to `write` or `writeStream` before the call completes — the checksum is now of the bytes that cellar stored
 
 ## 2.0.0-dev.0

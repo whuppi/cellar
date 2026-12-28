@@ -407,7 +407,8 @@ lib/
                                        their status), its numbers and retry
           shared/dart_io/              ← the behaviour dart:io shares: DartIoFileSystemOs, and
                                        no_backup_exclusion.dart for a system with no backup exclusion
-          shared/unix/                 ← the POSIX calls and UnixFileSystemOs (abstract)
+          shared/unix/                 ← the POSIX calls, zlib's crc32, and UnixFileSystemOs
+                                       (abstract)
           shared/linux_kernel/         ← the asm-generic numbers and the proc fd of a held file
           shared/darwin/               ← XNU's numbers, the fcntl flushes, errno, and the backup
                                        attribute through core_foundation_calls.dart and xattr_calls.dart
@@ -509,7 +510,8 @@ them:
 sending any other to `unsupportedSystem()` (`os/unsupported_system.dart`),
 which throws `UnsupportedError`. The interface is the port for every file
 operation of `FileSystemBackend`, the OS quirk points (locks, flush,
-rename-over, tombstone sweep, backup exclusion, links, handles) among them;
+rename-over, tombstone sweep, backup exclusion, links, handles, the
+checksum) among them;
 a step that needs its own system's call is a method on it. It speaks paths
 and small value types, never a `dart:io` type, so an implementation needs no
 real file: a test can stand an in-memory disk behind it. `DartIoFileSystemOs`
@@ -550,23 +552,34 @@ posts a message to a `RawReceivePort` and the web posts one through a
 are throttled does not stretch the turn, and a long loop that yields through
 it lets the page draw and take input between slices.
 
-**No call holds the isolate longer for more data.** An `await` of something
-that is already there is no turn: it goes on before the event loop takes its
-next event. So a loop over the bytes or the names of a large store asks
-`LoopShare.due()` (`event_loop/loop_share.dart`) between two pieces of its
-work, and awaits a turn when the last one taken this way is older than half a
-millisecond: at most one turn in that time, needed or not. `bytes_in_turns.dart` and `sort_in_turns.dart` in
-`lib/src/foundation/` hold the loops that several layers need: the checksum, a
-copy, a join, a sort. On the filesystem a body with a checksum is written in
-slices of 256 KiB, each a copy that is summed and then written, so the checksum
-is of the bytes in the file also when the caller changes its buffer meanwhile;
-the part store and IndexedDB copy and sum a part the same way. One call of a
-`SealCipher` is one piece, and cellar cannot pause inside it. What still grows
-with the data is what the platform hands over in one piece: the bytes of a
-whole `read`, about 1 ms for 64 MiB on a desktop machine. Held by
-`test/batteries/blocking_battery.dart`, which measures each call at two sizes,
-and `test/batteries/pause_battery.dart`, which changes, writes, deletes,
+**No call holds the isolate longer for more data.** An `await` of something that
+is already there is no turn: it goes on before the event loop takes its next
+event. So a loop over the bytes or the names of a large store asks
+`LoopShare.due()` (`event_loop/loop_share.dart`) between two pieces of its work,
+and awaits a turn when the last one taken this way is older than half a
+millisecond: at most one turn in that time, needed or not. `bytes_in_turns.dart`
+and `sort_in_turns.dart` in `lib/src/foundation/` hold the loops that several
+layers need: the checksum, a copy, a join, a sort. On the filesystem a body with
+a checksum is written in slices of 256 KiB, each a copy that is summed and then
+written, so the checksum is of the bytes in the file also when the caller
+changes its buffer meanwhile; the part store and IndexedDB copy and sum a part
+the same way. One call of a `SealCipher` is one piece, and cellar cannot pause
+inside it. What still grows with the data is what the platform hands over in one
+piece: the bytes of a whole `read`, about 1 ms for 64 MiB on a desktop machine.
+Held by `test/batteries/blocking_battery.dart`, which measures each call at two
+sizes, and `test/batteries/pause_battery.dart`, which changes, writes, deletes,
 cancels and disposes while a call pauses.
+
+**The filesystem sums by the system's zlib.** `FileSystemOs.systemCrc32` is
+`crc32` of the zlib that Android, iOS, macOS and Linux ship
+(`os/shared/unix/unix_zlib.dart`), and `StoreContext.newCrc32()` hands it to
+every checksum of the store. It uses the processor's own instructions, which
+Dart cannot reach, and it gives the value that the tables of `Crc32` give, so no
+stored byte tells which of the two summed it. The port answers null when the
+library does not open, has no such name, or fails the standard's check value, and
+always on Windows, which documents no such function; then the tables sum. The
+bytes go through one block of native memory of 64 KiB, allocated and freed within
+one synchronous call. The part store and the web builds have the tables only.
 
 ---
 
