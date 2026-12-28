@@ -1697,7 +1697,7 @@ void _reports() {
       expect(report.toString(), contains('N/A   materialize'));
     }, timeout: t(30));
 
-    // The snippet of the README's "Store somewhere else" section, with
+    // The snippet of the README's "Use your own storage" section, with
     // `MyBackend` as `InMemoryBackend`.
     test('the README example runs', () async {
       final report = await StorageBackendConformance(

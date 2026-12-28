@@ -157,7 +157,7 @@ checks:
       - { name: compat-manifest, kind: sync, subject: source, data: [test/fixtures/compat], write: compat-manifest }
       - { name: seal-vector-copies, kind: sync, subject: source, data: [test/vectors, lib/src/testing/seal_cipher/seal_vectors.dart], write: seal-vectors }
       - { name: example-tour, kind: sync, subject: source, data: [example/main.dart, example_flutter/lib/tour.dart], write: example-tour }
-      - { name: readme-needs, kind: sync, subject: doc, data: [README.md, tool/needs.yaml], write: needs-write }
+      - { name: readme-needs, kind: sync, subject: doc, data: [README.md, docs/CAPABILITY_ROADMAP.md, tool/needs.yaml], write: needs-write }
       - { name: guide-samples, kind: build, subject: doc, data: [docs/MIGRATION.md] }
       - { name: docs-and-changelog, kind: lint, subject: doc, data: [README.md, docs, example/README.md, CHANGELOG.md, CHANGELOG.pre.md, test/doc_samples] }
   support:

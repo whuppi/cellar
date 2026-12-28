@@ -247,7 +247,7 @@ The model states the name, kind and subject of each proof. What `make check` che
 | `compat-manifest` | sync | source | `test/fixtures/compat` | `compat-manifest` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `seal-vector-copies` | sync | source | `test/vectors` `lib/src/testing/seal_cipher/seal_vectors.dart` | `seal-vectors` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `example-tour` | sync | source | `example/main.dart` `example_flutter/lib/tour.dart` | `example-tour` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
-| `readme-needs` | sync | doc | `README.md` `tool/needs.yaml` | `needs-write` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `readme-needs` | sync | doc | `README.md` `docs/CAPABILITY_ROADMAP.md` `tool/needs.yaml` | `needs-write` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `guide-samples` | build | doc | `docs/MIGRATION.md` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `docs-and-changelog` | lint | doc | `README.md` `docs` `example/README.md` `CHANGELOG.md` `CHANGELOG.pre.md` `test/doc_samples` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `calls-and-floors` | outside | source | `tool/support.lock.json` `lib/src/backends` `lib/src/foundation` |  | `support` | pkg: Support file (ubuntu-x64) |  |

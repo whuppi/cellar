@@ -2,14 +2,15 @@
 # Read by test/guards/needs_guard_test.dart, which fails when a public member
 # of lib/cellar.dart is in no row or in two, when a row names no member, when
 # a not_for use names no row, when a call member's doc comment misses its
-# not_for line, when a README chooser or the later list differs from this file,
+# not_for line, when a README chooser or the list of planned calls in
+# docs/CAPABILITY_ROADMAP.md differs from this file,
 # or when a cost claim that states a number names no test.
 #
 # A row is one need. `members` are the public names it owns, exactly as
 # lib/cellar.dart exports them, including a named parameter as
 # `Cellar.write(ifAbsent)` when that parameter is a need of its own. A row
-# marked `ruled: true` is the design's promise, not built yet; the README's
-# later block lists it, and no chooser names it. A shorthand row points at the
+# marked `ruled: true` is the design's promise, not built yet; the later block of
+# docs/CAPABILITY_ROADMAP.md lists it, and no chooser names it. A shorthand row points at the
 # row it stands for. A row named by readme_choices is a choice of the README:
 # `say` is the sentence a reader gets beside its call.
 

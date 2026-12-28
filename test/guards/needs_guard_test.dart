@@ -296,20 +296,21 @@ void main() {
   });
 
   for (final block in generatedBlocks) {
-    test('guard 6: README block $block is generated from tool/needs.yaml', () {
-      final readme = File('README.md').readAsStringSync();
+    test('guard 6: the block $block is generated from tool/needs.yaml', () {
+      final path = fileOfBlock(block);
+      final text = File(path).readAsStringSync();
       final begin = needsBegin(block);
       final end = needsEnd(block);
-      final start = readme.indexOf(begin);
-      final stop = readme.indexOf(end);
-      expect(start, greaterThanOrEqualTo(0), reason: 'README lacks $begin');
-      expect(stop, greaterThan(start), reason: 'README lacks $end');
+      final start = text.indexOf(begin);
+      final stop = text.indexOf(end);
+      expect(start, greaterThanOrEqualTo(0), reason: '$path lacks $begin');
+      expect(stop, greaterThan(start), reason: '$path lacks $end');
       expect(
-        readme.indexOf(begin, start + 1),
+        text.indexOf(begin, start + 1),
         -1,
-        reason: 'README holds more than one $block block',
+        reason: '$path holds more than one $block block',
       );
-      final actual = readme.substring(start + begin.length, stop).trim();
+      final actual = text.substring(start + begin.length, stop).trim();
       expect(
         actual,
         renderBlock(loadNeeds(), block).trim(),

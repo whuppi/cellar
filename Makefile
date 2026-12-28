@@ -698,8 +698,8 @@ test-hung:
 interface-members:
 	@$(DART) run tool/interface_members.dart
 
-# make needs-write    Writes the generated blocks of README.md from
-#                     tool/needs.yaml. test-guards fails while they differ.
+# make needs-write    Writes the generated blocks of README.md and
+#                     docs/CAPABILITY_ROADMAP.md from tool/needs.yaml. test-guards fails while they differ.
 needs-write:
 	@$(DART) run tool/needs.dart
 
