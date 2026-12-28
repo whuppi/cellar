@@ -438,7 +438,9 @@ void runWebBatteries() {
     () async => endsWithTest(
       IndexedDbBackend(databaseName: 'cellar_drain_blocking_${dbCounter++}'),
     ),
-    stores: (8, 128),
+    // Chrome itself holds a page for 5 ms and more several times a second while a
+    // database works, with no cellar in it, so a run here has to be a short one.
+    stores: (8, 32),
   );
   runMoveRewritingBattery(
     'IndexedDbBackend',
