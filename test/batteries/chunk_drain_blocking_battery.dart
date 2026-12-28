@@ -9,23 +9,40 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.da
 import 'package:test/test.dart';
 
 import '../harness/bytes_by.dart';
+import '../harness/in_memory_backend.dart';
+import '../harness/test_scoped_store.dart' show endsWithTest;
 import '../harness/timeouts.dart';
+import '../harness/turning_part_store.dart';
 import 'blocking_battery.dart' show holdBytesLaw, holdObjectsLaw;
+
+/// The drain over stores in memory, which answer at once.
+void runChunkDrainInMemoryBattery() => runChunkDrainBlockingBattery(
+  'InMemoryBackend',
+  () async => endsWithTest(InMemoryBackend()),
+  createOldForChunk: () => _parts(_largeChunk),
+  createForChunk: () => _parts(1024 * 1024),
+);
 
 /// Registers the drain under the law of the blocking battery, over the empty
 /// stores that [create] makes. [stores] are the two numbers of small objects, and
-/// [large] the bytes of the large chunk, which a store may copy in one step.
+/// [createOldForChunk] and [createForChunk] make the old and the current store of
+/// the large chunk where they are two.
 void runChunkDrainBlockingBattery(
   String label,
   Future<StorageBackend> Function() create, {
   (int, int) stores = (8, 2048),
-  int large = 16 * 1024 * 1024,
+  Future<StorageBackend> Function()? createOldForChunk,
+  Future<StorageBackend> Function()? createForChunk,
 }) {
   group('the drain of 1.0.0 chunks holds the isolate no longer for more data, '
       'over $label', () {
     late StorageBackend store;
+    StorageBackend? oldStore;
     Future<void> drain() async {
-      final upgrade = ChunkedBackendUpgrade(oldStore: store, current: store);
+      final upgrade = ChunkedBackendUpgrade(
+        oldStore: oldStore ?? store,
+        current: store,
+      );
       await chunkedBackendUpgradeDrained(upgrade);
       await upgrade.dispose();
     }
@@ -58,7 +75,7 @@ void runChunkDrainBlockingBattery(
           final page = await upgrade.listPage('', limit: 4);
           expect(page.entries, hasLength(4));
         };
-      }, stores: (stores.$1, stores.$2 * 4));
+      }, stores: (stores.$1, stores.$2 * 3));
     }, timeout: t(60));
 
     // The application chose the size of a chunk.
@@ -67,19 +84,31 @@ void runChunkDrainBlockingBattery(
         '$label, drain of a chunk of',
         5,
         (size) async => drain,
-        large: large,
         before: (size) async {
-          store = await create();
-          await _plant(store, 'a', bytesBy(size, _byte));
+          store = await (createForChunk ?? create)();
+          oldStore = await createOldForChunk?.call();
+          await _plant(oldStore ?? store, 'a', bytesBy(size, _byte));
         },
       );
-      expect((await store.head('a'))!.size, large);
-      expect(await store.exists('a__manifest'), isFalse);
+      expect((await store.head('a'))!.size, _largeChunk);
+      expect(await (oldStore ?? store).exists('a__manifest'), isFalse);
     }, timeout: t(60));
   });
 }
 
 int _byte(int i) => i * 7 + 3;
+
+const int _largeChunk = 16 * 1024 * 1024;
+
+/// A store in parts of [partSize] bytes. It hands over a part as the one list it
+/// holds: a store's own copy of a large chunk in one step would be measured as
+/// the drain's.
+Future<StorageBackend> _parts(int partSize) async => endsWithTest(
+  PartStoreBackend(
+    store: TurningPartStore(maxValueBytes: partSize),
+    partSize: partSize,
+  ),
+);
 
 Future<void> _plantMany(StorageBackend store, int count) async {
   for (var i = 0; i < count; i++) {

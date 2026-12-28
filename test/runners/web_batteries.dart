@@ -273,11 +273,7 @@ void runWebBatteries() {
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
-  runChunkDrainBlockingBattery(
-    'InMemoryBackend',
-    () async => endsWithTest(InMemoryBackend()),
-    large: 4 * 1024 * 1024,
-  );
+  runChunkDrainInMemoryBattery();
   runChunkUncheckedCopyBattery();
   registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();
