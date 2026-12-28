@@ -4,39 +4,29 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 
-/// How many bytes are copied and summed before they are handed to the disk: a
-/// third of a millisecond of work on a desktop machine.
+/// The bytes the disk is handed in one write. Two slices are held at a time.
 const int _sliceLength = 256 * 1024;
 
-/// The slice of [bytes] that begins at [at], as a copy that is added to [crc]:
-/// the caller may change its own list while the disk writes, and the sum has to
-/// be of what the file holds.
-Uint8List _sliceOf(List<int> bytes, int at, Crc32 crc) {
-  final length = min(_sliceLength, bytes.length - at);
-  final slice = Uint8List(length)..setRange(0, length, bytes, at);
-  crc.add(slice);
-  return slice;
-}
-
-/// Writes [bytes] into the file at [temp], and answers their CRC-32 when
-/// [wantCrc] is true. [checkGoesOn] is asked before each slice and throws when
-/// the write must end.
+/// Writes [bytes] into the file at [temp] and, unless [crc] is null, adds what
+/// it writes to [crc], and answers that checksum. [checkGoesOn] is asked before
+/// each slice and throws when the write must end.
 Future<int?> writeBody(
   MayChange fill,
   String temp,
-  Uint8List bytes, {
-  required bool wantCrc,
+  Uint8List bytes,
+  Crc32? crc, {
   required void Function() checkGoesOn,
 }) async {
-  if (!wantCrc) {
+  if (crc == null) {
     await fill.os.writeFile(temp, bytes);
-    return null;
-  }
-  final crc = Crc32();
-  if (bytes.length <= _sliceLength) {
-    await fill.os.writeFile(temp, _sliceOf(bytes, 0, crc));
+  } else if (bytes.length <= _sliceLength) {
+    await fill.os.writeFile(
+      temp,
+      await copyInTurns(bytes, 0, bytes.length, crc),
+    );
   } else {
     await throughSink(
       fill,
@@ -44,12 +34,12 @@ Future<int?> writeBody(
       (sink) => addSlices(sink, bytes, crc, checkGoesOn: checkGoesOn),
     );
   }
-  return crc.value;
+  return crc?.value;
 }
 
 /// Writes [bytes] to [sink] and, unless [crc] is null, adds what it writes to
-/// [crc]. While the disk writes one slice the next is made ready, so at most
-/// two are held.
+/// [crc]: each slice is a copy, since the caller may change its own list while
+/// the disk writes. While one slice is written the next is made ready.
 Future<void> addSlices(
   FileWriter sink,
   List<int> bytes,
@@ -59,10 +49,16 @@ Future<void> addSlices(
   if (crc == null) return sink.add(bytes);
   Future<void>? before;
   for (var at = 0; at < bytes.length; at += _sliceLength) {
-    final slice = _sliceOf(bytes, at, crc);
+    final slice = await copyInTurns(
+      bytes,
+      at,
+      min(at + _sliceLength, bytes.length),
+      crc,
+    );
     if (before != null) await before;
     checkGoesOn();
-    before = sink.add(slice);
+    // It may fail while the next slice is made, before anything waits for it.
+    before = sink.add(slice)..ignore();
   }
   if (before != null) await before;
 }

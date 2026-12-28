@@ -654,7 +654,7 @@ final class ObjectCommit {
             fill,
             temp,
             bytes,
-            wantCrc: wantCrc,
+            wantCrc ? Crc32() : null,
             checkGoesOn: _context.checkNotStopped,
           ),
         ),
