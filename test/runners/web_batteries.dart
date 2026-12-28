@@ -22,6 +22,7 @@ import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
 import '../batteries/blocking_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
+import '../batteries/crc32_forms_battery.dart';
 import '../batteries/longest_block_battery.dart';
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
@@ -260,6 +261,7 @@ void runWebBatteries() {
   runChunkBufferBattery();
   registerChunkBufferWebBattery();
   runEventLoopBattery();
+  runCrc32FormsBattery();
   runLongestBlockBattery();
   runPartStoreBlockingBattery();
   runRethrowBattery();
