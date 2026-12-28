@@ -1,0 +1,208 @@
+/// The pieces that let a long loop pause: the share of the event loop, work on
+/// large bytes in slices, and the sort in runs. Platform-blind.
+library;
+
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
+import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
+import 'package:cellar/src/foundation/large_bytes.dart';
+import 'package:cellar/src/foundation/sort_in_turns.dart';
+import 'package:test/test.dart';
+
+import '../harness/bytes_by.dart';
+import '../harness/longest_block.dart';
+import '../harness/test_seal_ciphers.dart';
+import '../harness/timeouts.dart';
+
+const int _large = 4 * 1024 * 1024;
+
+void _useUpTheShare() {
+  final clock = Stopwatch()..start();
+  while (clock.elapsed < LoopShare.share * 2) {}
+}
+
+Uint8List _data(int length) => bytesBy(length, (i) => i * 7 + 3);
+
+/// Holds each piece to what it answers and to the pauses it makes.
+void runInTurnsBattery() {
+  group('LoopShare', () {
+    test('a turn is due once the share is used up, and not before', () async {
+      _useUpTheShare();
+      final turn = LoopShare.due();
+      expect(turn, isNotNull);
+      await turn;
+      expect(LoopShare.due(), isNull);
+    }, timeout: t(10));
+
+    test('the turn lets an event that waits come first', () async {
+      var came = false;
+      unawaited(eventLoopTurn().then((_) => came = true));
+      _useUpTheShare();
+      await LoopShare.due();
+      expect(came, isTrue);
+    }, timeout: t(10));
+  });
+
+  group('large bytes in slices', () {
+    test('the sum, the copy and the join are those of the whole', () async {
+      for (final length in [0, 1, 65535, 65536, 65537, 200000]) {
+        final bytes = _data(length);
+        final want = Crc32.of(bytes);
+        final summed = Crc32();
+        await addInTurns(summed, bytes);
+        expect(summed.value, want, reason: '$length');
+
+        final copied = Crc32();
+        final from = length ~/ 3;
+        final part = Uint8List.sublistView(bytes, from);
+        expect(await copyInTurns(bytes, from, length, copied), part);
+        expect(copied.value, Crc32.of(part), reason: '$length');
+
+        expect(
+          await joinInTurns([
+            Uint8List.sublistView(bytes, 0, from),
+            Uint8List.sublistView(bytes, from),
+          ]),
+          bytes,
+        );
+      }
+      expect(await joinInTurns([]), isEmpty);
+    }, timeout: t(10));
+
+    test('the sum of a copy is of the copy when the list changes in a '
+        'turn', () async {
+      final bytes = _data(_large);
+      final crc = Crc32();
+      var over = false;
+      final copying = copyInTurns(
+        bytes,
+        0,
+        _large,
+        crc,
+      ).whenComplete(() => over = true);
+      while (!over) {
+        bytes.fillRange(0, 1000, 0);
+        bytes.fillRange(_large - 1000, _large, 0);
+        await eventLoopTurn();
+      }
+      expect(Crc32.of(await copying), crc.value);
+    }, timeout: t(10));
+
+    test('zeros are written over every byte, and over no byte beside', () {
+      for (final length in [0, 1, 65536, 65537, 200000]) {
+        final around = Uint8List(length + 2)..fillRange(0, length + 2, 9);
+        overwrite(Uint8List.sublistView(around, 1, length + 1));
+        expect(around.first, 9);
+        expect(around.last, 9);
+        expect(around.where((byte) => byte != 0), hasLength(2));
+      }
+    }, timeout: t(10));
+  });
+
+  group('sortInTurns', () {
+    test('answers what List.sort does, for every number of runs', () async {
+      final random = Random(7);
+      for (final length in [
+        0,
+        1,
+        sortRunLength - 1,
+        sortRunLength,
+        sortRunLength + 1,
+        5 * sortRunLength + 3,
+      ]) {
+        final names = [
+          for (var i = 0; i < length; i++) '${random.nextInt(1 << 30)}',
+        ];
+        final given = [...names];
+        final sorted = await sortInTurns(names, (a, b) => a.compareTo(b));
+        expect(names, given, reason: 'the given list stays as it is');
+        expect(sorted, [...names]..sort(), reason: '$length names');
+      }
+    }, timeout: t(10));
+  });
+
+  group('the seal stream', () {
+    test('a listener that cancels between two chunks ends the work: the '
+        'source is cancelled and no chunk is sealed after it', () async {
+      final key = await testOwnCipher.importKey(Uint8List(32));
+      var sourceCancelled = false;
+      final source = StreamController<List<int>>(
+        onCancel: () => sourceCancelled = true,
+      )..add(_data(16 * 65536));
+      addTearDown(source.close);
+      var chunks = 0;
+      final enough = Completer<void>();
+      final cancelled =
+          sealStream(
+            source.stream,
+            cipher: testOwnCipher,
+            chunkKey: key,
+            chunkExponent: 16,
+          ).listen((_) {
+            if (++chunks == 3) enough.complete();
+          });
+      await enough.future;
+      await cancelled.cancel();
+      expect(sourceCancelled, isTrue);
+      expect(chunks, lessThan(16));
+      final then = chunks;
+      for (var i = 0; i < 20; i++) {
+        await eventLoopTurn();
+      }
+      expect(chunks, then);
+    }, timeout: t(20));
+
+    test('a listener that pauses during a turn gets no chunk until it goes '
+        'on', () async {
+      final key = await testOwnCipher.importKey(Uint8List(32));
+      var chunks = 0;
+      final done = Completer<void>();
+      final listening = sealStream(
+        Stream.value(_data(8 * 65536)),
+        cipher: testOwnCipher,
+        chunkKey: key,
+        chunkExponent: 16,
+      ).listen((_) => chunks++, onDone: done.complete);
+      addTearDown(listening.cancel);
+      while (chunks < 2) {
+        await eventLoopTurn();
+      }
+      listening.pause();
+      final then = chunks;
+      for (var i = 0; i < 20; i++) {
+        await eventLoopTurn();
+      }
+      expect(chunks, then);
+      listening.resume();
+      await done.future;
+      expect(chunks, 9, reason: 'eight chunks and the end mark');
+    }, timeout: t(20));
+
+    test('a cipher that answers at once holds the isolate for a chunk or '
+        'two, not for all of them', () async {
+      final key = await quickCipher.importKey(Uint8List(32));
+      Future<Duration> held(int chunks) async {
+        final bytes = _data(chunks * 65536);
+        final spread = await blockSpread(
+          () => sealStream(
+            Stream.value(bytes),
+            cipher: quickCipher,
+            chunkKey: key,
+            chunkExponent: 16,
+          ).drain<void>(),
+          runs: 9,
+        );
+        return spread.min;
+      }
+
+      final few = await held(16);
+      final many = await held(256);
+      expect(many, lessThan(few * 4));
+    }, timeout: t(20));
+  });
+}

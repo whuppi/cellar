@@ -94,6 +94,7 @@ import '../platform/native/file_system_restore_battery.dart';
 import '../platform/native/file_system_same_key_battery.dart';
 import '../platform/native/file_system_sealed_move_crash_battery.dart';
 import '../platform/native/file_system_sidecar_battery.dart';
+import '../platform/native/file_system_slices_battery.dart';
 import '../platform/native/file_system_spec_battery.dart';
 import '../platform/native/file_system_state_battery.dart';
 import '../platform/native/file_system_stored_bytes_battery.dart';
@@ -295,6 +296,7 @@ void main() {
   registerFileSystemVanishTests();
   registerFileSystemBigFolderTests();
   registerFileSystemBlockingTests();
+  registerFileSystemSlicesTests();
   registerFileSystemWriteTempTests();
   registerFileSystemLongNamesTests();
   registerBucketFolderTests();

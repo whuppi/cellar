@@ -23,6 +23,8 @@ import '../batteries/ask_law_battery.dart';
 import '../batteries/blocking_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
 import '../batteries/crc32_forms_battery.dart';
+import '../batteries/in_turns_battery.dart';
+import '../batteries/pause_battery.dart';
 import '../batteries/longest_block_battery.dart';
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
@@ -264,6 +266,8 @@ void runWebBatteries() {
   runCrc32FormsBattery();
   runLongestBlockBattery();
   runPartStoreBlockingBattery();
+  runInTurnsBattery();
+  runPartStorePauseBattery();
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
@@ -407,7 +411,7 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
-  runBlockingBattery('IndexedDbBackend', () async {
+  Future<BlockingStore> blockingStore() async {
     final name = 'cellar_blocking_${dbCounter++}';
     return ({CellarEncryption? encryption}) {
       final cellar = Cellar(
@@ -418,7 +422,10 @@ void runWebBatteries() {
       addTearDown(cellar.dispose);
       return cellar;
     };
-  });
+  }
+
+  runBlockingBattery('IndexedDbBackend', blockingStore);
+  runPauseBattery('IndexedDbBackend', blockingStore);
   runMoveRewritingBattery(
     'IndexedDbBackend',
     () => endsWithTest(

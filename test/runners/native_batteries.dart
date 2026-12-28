@@ -19,6 +19,8 @@ import '../batteries/ask_law_battery.dart';
 import '../batteries/blocking_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
 import '../batteries/crc32_forms_battery.dart';
+import '../batteries/in_turns_battery.dart';
+import '../batteries/pause_battery.dart';
 import '../batteries/longest_block_battery.dart';
 import '../batteries/callbacks_battery.dart';
 import '../batteries/capability_law_battery.dart';
@@ -221,6 +223,8 @@ void registerNativeBatteries() {
   runCrc32FormsBattery();
   runLongestBlockBattery();
   runPartStoreBlockingBattery();
+  runInTurnsBattery();
+  runPartStorePauseBattery();
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();

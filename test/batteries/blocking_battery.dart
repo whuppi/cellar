@@ -2,8 +2,9 @@
 /// that this time does not grow with the data.
 ///
 /// The law needs no number for a machine: work that pauses holds the isolate as
-/// long for sixteen times the data, and work that does not holds it sixteen
-/// times longer. Every measurement prints one line,
+/// long for a store many times larger, and work that does not holds it that many
+/// times longer. The smaller body is less than one part of a store, so the work
+/// on a whole part is seen too. Every measurement prints one line,
 /// `freeze: <scenario> <size> min <ms> max <ms>`, so the true times of each
 /// machine are in its log.
 library;
@@ -22,11 +23,11 @@ import '../harness/turning_part_store.dart';
 
 const int _mebibyte = 1024 * 1024;
 
-/// The smaller store of the scenarios that count objects.
-const int _objects = 512;
+/// The two bodies of the scenarios that count bytes.
+const (int, int) _bodies = (64 * 1024, 16 * _mebibyte);
 
-/// The larger size of a scenario is this many times the smaller one.
-const int _growth = 16;
+/// The two stores of the scenarios that count objects.
+const (int, int) _stores = (512, 8192);
 
 /// Two blocks under this time are both short, whatever their ratio.
 const Duration _floor = Duration(milliseconds: 4);
@@ -49,7 +50,7 @@ void runBlockingBattery(String label, Future<BlockingStore> Function() create) {
     final store = await create();
     final cellar = store(
       encryption: encrypted
-          ? testEncryption(cipher: testOwnCipher, chunkSize: 64 * 1024)
+          ? testEncryption(cipher: quickCipher, chunkSize: 64 * 1024)
           : null,
     );
     await cellar.open();
@@ -107,29 +108,31 @@ void runBlockingBattery(String label, Future<BlockingStore> Function() create) {
   });
 }
 
-/// The scenarios over the part store engine, with parts of 1 MiB.
-void runPartStoreBlockingBattery() {
-  runBlockingBattery('PartStoreBackend', () async {
-    final parts = TurningPartStore(maxValueBytes: _mebibyte);
-    return ({CellarEncryption? encryption}) {
-      final backend = partStoreBackend(
-        store: parts,
-        partSize: _mebibyte,
-        checksum: true,
-        verifyReads: true,
-      );
-      final cellar = Cellar.withBackends(
-        {'main': backend},
-        defaultBucket: 'main',
-        encryption: encryption,
-      );
-      addTearDown(() async {
-        await cellar.dispose();
-        await backend.dispose();
-      });
-      return cellar;
-    };
-  });
+/// The scenarios over the part store engine.
+void runPartStoreBlockingBattery() =>
+    runBlockingBattery('PartStoreBackend', partStoreOfTurns);
+
+/// A part store with parts of 1 MiB, whose every answer takes a turn.
+Future<BlockingStore> partStoreOfTurns() async {
+  final parts = TurningPartStore(maxValueBytes: _mebibyte);
+  return ({CellarEncryption? encryption}) {
+    final backend = partStoreBackend(
+      store: parts,
+      partSize: _mebibyte,
+      checksum: true,
+      verifyReads: true,
+    );
+    final cellar = Cellar.withBackends(
+      {'main': backend},
+      defaultBucket: 'main',
+      encryption: encryption,
+    );
+    addTearDown(() async {
+      await cellar.dispose();
+      await backend.dispose();
+    });
+    return cellar;
+  };
 }
 
 Uint8List _bytes(int size) {
@@ -158,23 +161,18 @@ Future<void> _fill(BlockingStore store, int count) async {
 /// Brings the store to one size and answers the call to measure.
 typedef _Prepare = Future<Future<void> Function()> Function(int size);
 
-/// The law over a buffer of 1 MiB and one of 16.
-Future<void> _lawByBytes(String scenario, int runs, _Prepare prepare) => _law(
-  scenario,
-  runs,
-  _mebibyte,
-  (size) => '${size ~/ _mebibyte} MiB',
-  prepare,
-);
+/// The law over the two [_bodies].
+Future<void> _lawByBytes(String scenario, int runs, _Prepare prepare) =>
+    _law(scenario, runs, _bodies, (size) => '${size ~/ 1024} KiB', prepare);
 
-/// The law over a store of [_objects] objects and one of sixteen times as many.
+/// The law over the two [_stores].
 Future<void> _lawByObjects(String scenario, _Prepare prepare) =>
-    _law(scenario, 9, _objects, (count) => '$count objects', prepare);
+    _law(scenario, 9, _stores, (count) => '$count objects', prepare);
 
 Future<void> _law(
   String scenario,
   int runs,
-  int small,
+  (int, int) sizes,
   String Function(int size) named,
   _Prepare prepare,
 ) async {
@@ -187,15 +185,17 @@ Future<void> _law(
     return spread.min;
   }
 
+  final (small, large) = sizes;
   final few = await measured(small);
-  final many = await measured(small * _growth);
+  final many = await measured(large);
   final most = few * 2 > _floor ? few * 2 : _floor;
   expect(
     many,
     lessThanOrEqualTo(most),
     reason:
-        '$_growth times the data held the isolate for ${_ms(many)} ms and the '
-        'smaller size for ${_ms(few)} ms, so work of this call does not pause',
+        '${named(large)} held the isolate for ${_ms(many)} ms and '
+        '${named(small)} for ${_ms(few)} ms, so work of this call does not '
+        'pause',
   );
 }
 

@@ -42,6 +42,12 @@ final SealCipher testXChaCha20Poly1305 = _LibraryCipher(
   ),
 );
 
+/// A cipher that answers at once and about as fast as a native one, for a test
+/// of what cellar does around a cipher. It keeps every promise for a small
+/// input, which is what an open checks, and a chunk of 64 KiB or more is only
+/// changed byte by byte, with a tag of zeros. NOT secure.
+final SealCipher quickCipher = _Quick();
+
 /// The ciphers that keep every promise.
 final List<SealCipher> goodCiphers = [
   testAes256Gcm,
@@ -101,7 +107,7 @@ final Map<String, SealCipher> brokenCiphers = {
   ),
 };
 
-SealCipher _chaCha20(int id) => _LibraryCipher(
+_LibraryCipher _chaCha20(int id) => _LibraryCipher(
   id,
   12,
   (key, nonce, plaintext, data) => const DartChacha20.poly1305Aead()
@@ -188,6 +194,58 @@ final class _LibraryCipher implements SealCipher {
     if (nonce.length != nonceLength) {
       throw ArgumentError.value(nonce.length, 'nonce', 'is $nonceLength bytes');
     }
+  }
+}
+
+final class _Quick implements SealCipher {
+  static const int _whole = 64 * 1024;
+  static const int _tag = 16;
+
+  final _LibraryCipher _real = _chaCha20(202);
+
+  @override
+  int get id => _real.id;
+
+  @override
+  int get nonceLength => _real.nonceLength;
+
+  @override
+  CipherKey importKey(Uint8List keyBytes) => _real.importKey(keyBytes);
+
+  static void _change(Uint8List to, Uint8List from, int length) {
+    for (var i = 0; i < length; i++) {
+      to[i] = from[i] ^ 0x5A;
+    }
+  }
+
+  @override
+  Uint8List seal(
+    CipherKey cipherKey,
+    Uint8List nonce,
+    Uint8List plaintext,
+    Uint8List associatedData,
+  ) {
+    if (plaintext.length < _whole) {
+      return _real.seal(cipherKey, nonce, plaintext, associatedData);
+    }
+    final sealed = Uint8List(plaintext.length + _tag);
+    _change(sealed, plaintext, plaintext.length);
+    return sealed;
+  }
+
+  @override
+  Uint8List open(
+    CipherKey cipherKey,
+    Uint8List nonce,
+    Uint8List sealed,
+    Uint8List associatedData,
+  ) {
+    if (sealed.length < _whole + _tag) {
+      return _real.open(cipherKey, nonce, sealed, associatedData);
+    }
+    final plaintext = Uint8List(sealed.length - _tag);
+    _change(plaintext, sealed, plaintext.length);
+    return plaintext;
   }
 }
 
