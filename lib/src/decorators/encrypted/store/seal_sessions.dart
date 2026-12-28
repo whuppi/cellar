@@ -9,6 +9,8 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_keys.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
+import 'package:cellar/src/foundation/large_bytes.dart';
 
 /// Stored bytes of one version of one object.
 typedef StoredBytes = Future<Uint8List> Function(int offset, int length);
@@ -106,7 +108,7 @@ final class OpenSeal {
           chunk,
           from,
         );
-        chunk.fillRange(0, chunk.length, 0);
+        overwrite(chunk);
       }
       parts.add(part);
     }
@@ -116,7 +118,7 @@ final class OpenSeal {
     for (final part in parts) {
       out.setAll(filled, part);
       filled += part.length;
-      part.fillRange(0, part.length, 0);
+      overwrite(part);
     }
     return out;
   }
@@ -130,7 +132,7 @@ final class OpenSeal {
     if (_lengthProven) return;
     final last = frame.chunkCount - 1;
     for (final chunk in await _open(last < 0 ? 0 : last, last, withEnd: true)) {
-      chunk.fillRange(0, chunk.length, 0);
+      overwrite(chunk);
     }
   }
 
@@ -168,6 +170,7 @@ final class OpenSeal {
           ),
         ),
       );
+      if (LoopShare.due() case final turn?) await turn;
     }
     if (withEnd) {
       await openEndMark(

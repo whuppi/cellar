@@ -8,6 +8,9 @@ import 'dart:typed_data';
 /// key, a nonce, associated data or an input. The caller uses each again once
 /// the call has completed.
 ///
+/// cellar pauses between two chunks, never inside one: a call that answers at
+/// once holds the isolate for as long as it computes.
+///
 /// No 2.x release adds a member or a parameter here. A new ability is a new
 /// capability, or a second interface that extends this one.
 abstract interface class SealCipher {

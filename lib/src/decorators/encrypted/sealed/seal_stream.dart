@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 
 import 'seal_constants.dart';
 import 'seal_frame.dart';
@@ -260,6 +261,9 @@ final class _Pipe {
   Future<void> _emit(Uint8List bytes) async {
     if (_over) throw const _Stopped();
     _out.add(bytes);
+    // A cipher may answer at once and the listener may be done at once, and
+    // then nothing else in this loop lets the event loop go on.
+    if (LoopShare.due() case final turn? when !_over) await turn;
     if (_out.isPaused && !_over) {
       await (_resumed ??= Completer<void>()).future;
     }
