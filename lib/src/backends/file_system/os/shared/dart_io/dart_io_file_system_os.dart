@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
@@ -13,6 +14,9 @@ import 'package:cellar/src/backends/file_system/file_system_paths.dart'
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
+
+/// The bytes one read asks the system for.
+const int _readChunk = 256 * 1024;
 
 /// The behavior every file system class shares: the file operations that use
 /// `dart:io` alone. A system's class extends it and supplies the ones that need
@@ -180,7 +184,30 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   }
 
   @override
-  Future<Uint8List> readFile(String path) => File(path).readAsBytes();
+  Future<Uint8List> readFile(String path) async {
+    final raf = await File(path).open();
+    try {
+      return await _readUpTo(raf, await raf.length());
+    } finally {
+      await raf.close();
+    }
+  }
+
+  /// The next [wanted] bytes of [raf], or fewer when the file ends first.
+  ///
+  /// They are read in slices into one list: one read of a large file hands all
+  /// of it over in one step of this isolate, which takes longer for more data.
+  static Future<Uint8List> _readUpTo(RandomAccessFile raf, int wanted) async {
+    if (wanted <= _readChunk) return raf.read(wanted);
+    final bytes = Uint8List(wanted);
+    for (var got = 0; got < wanted;) {
+      final end = min(got + _readChunk, wanted);
+      final count = await raf.readInto(bytes, got, end);
+      if (count == 0) return bytes.sublist(0, got);
+      got += count;
+    }
+    return bytes;
+  }
 
   @override
   Future<Uint8List> readFilePrefix(String path, {required int max}) async {
@@ -204,7 +231,9 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
     final raf = await File(path).open(mode: FileMode.read);
     try {
       await raf.setPosition(start);
-      return await raf.read(length);
+      if (length <= _readChunk) return await raf.read(length);
+      final left = max(0, await raf.length() - start);
+      return await _readUpTo(raf, min(length, left));
     } finally {
       await raf.close();
     }

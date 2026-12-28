@@ -1058,7 +1058,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | Somebody reads or changes your stored files, and has no wrapping key | In a `required` bucket they cannot read an object, or make a read return bytes that you did not write under that name. [Its condition and its limits](#what-encryption-protects). |
 
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
-- cellar cannot pause inside one step of the system or of a cipher. `read` gives you the whole object in one step, so use `readStream` for a very large one.
+- cellar cannot pause inside one step of the system or of a cipher. `read` holds the whole object in memory, so use `readStream` for a very large one.
 - On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
 

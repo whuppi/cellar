@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
@@ -1222,6 +1223,35 @@ void registerFileSystemOsTests() {
         );
       },
     );
+
+    test('a file and a range are read whole at every length around a slice, '
+        'and end where the file ends', () async {
+      final dir = await makeTempDir('os_seam_slices_');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}${Platform.pathSeparator}object';
+      const slice = 256 * 1024;
+      final os = currentFileSystemOs();
+      for (final length in [0, 1, slice - 1, slice, slice + 1, 3 * slice + 5]) {
+        final written = Uint8List.fromList(
+          List<int>.generate(length, (i) => (i * 7 + 3) & 0xFF),
+        );
+        await File(path).writeAsBytes(written);
+        expect(await os.readFile(path), written, reason: '$length');
+        for (final (start, wanted) in [
+          (0, length),
+          (0, length + 10 * slice),
+          (length ~/ 2, 2 * slice),
+          (length, 2 * slice),
+          (length + 5, 2 * slice),
+        ]) {
+          expect(
+            await os.readFileRange(path, start: start, length: wanted),
+            written.sublist(min(start, length), min(start + wanted, length)),
+            reason: '$wanted from $start of $length',
+          );
+        }
+      }
+    }, timeout: t(15));
 
     test(
       'iOS exclusion round-trips through the CFURL resource layer',
