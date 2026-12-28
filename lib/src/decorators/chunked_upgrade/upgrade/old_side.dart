@@ -12,7 +12,7 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_removal.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
-import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 
@@ -207,7 +207,7 @@ final class OldSide {
           contentType: options.contentType,
         ),
       );
-      await breathe();
+      if (LoopShare.due() case final turn?) await turn;
     }
     await _old.write(
       _reader.manifestKey(key),
@@ -261,7 +261,9 @@ final class OldSide {
     final live = <String>[];
     final removed = <String>[];
     final unreadable = <String>[];
+    var met = 0;
     await for (final entry in _old.walk(prefix, withInfo: true)) {
+      if (LoopShare.dueAt(met++) case final turn?) await turn;
       final info = entry.info;
       final owner = _reader.keyOfManifest(entry.key);
       if (owner == null || !owner.startsWith(prefix)) continue;

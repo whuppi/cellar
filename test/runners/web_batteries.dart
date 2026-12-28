@@ -126,6 +126,7 @@ import '../batteries/stored_total_model_battery.dart';
 import '../batteries/testing_library_battery.dart';
 import '../batteries/callbacks_battery.dart';
 import '../batteries/cellar_names_stamp_battery.dart';
+import '../batteries/chunk_drain_blocking_battery.dart';
 import '../batteries/gate_refusal_battery.dart';
 import '../batteries/move_rewriting_battery.dart';
 import '../batteries/readme_encryption_claims_battery.dart';
@@ -272,6 +273,11 @@ void runWebBatteries() {
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
+  runChunkDrainBlockingBattery(
+    'InMemoryBackend',
+    () async => endsWithTest(InMemoryBackend()),
+    large: 4 * 1024 * 1024,
+  );
   runChunkUncheckedCopyBattery();
   registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();
@@ -427,6 +433,13 @@ void runWebBatteries() {
 
   runBlockingBattery('IndexedDbBackend', blockingStore);
   runPauseBattery('IndexedDbBackend', blockingStore);
+  runChunkDrainBlockingBattery(
+    'IndexedDbBackend',
+    () async => endsWithTest(
+      IndexedDbBackend(databaseName: 'cellar_drain_blocking_${dbCounter++}'),
+    ),
+    stores: (8, 128),
+  );
   runMoveRewritingBattery(
     'IndexedDbBackend',
     () => endsWithTest(

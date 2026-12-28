@@ -13,7 +13,9 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_writes.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/foundation/sort_in_turns.dart';
 
 /// A read opened under its pin: the object's info, its body, the old manifest
 /// the body reads when the object is an old one (null for a current object),
@@ -124,10 +126,16 @@ final class UpgradeView {
     final found = <String, ObjectEntry?>{
       for (final key in [...old.live, ...old.unreadable]) key: null,
     };
+    var met = 0;
     await for (final entry in _current.walk(prefix)) {
+      if (LoopShare.dueAt(met++) case final turn?) await turn;
       if (!await _oldSide.isHiddenRecord(entry.key)) found[entry.key] = entry;
     }
-    return {for (final key in found.keys.toList()..sort()) key: found[key]};
+    final keys = await sortInTurns(
+      found.keys.toList(),
+      (a, b) => a.compareTo(b),
+    );
+    return {for (final key in keys) key: found[key]};
   }
 
   /// Ends one stream of [key] and gives back its shared pin. When it was the

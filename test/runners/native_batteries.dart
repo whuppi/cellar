@@ -59,6 +59,7 @@ import '../batteries/header_read_battery.dart';
 import '../batteries/locked_battery.dart';
 import '../batteries/encrypted_one_commit_battery.dart';
 import '../batteries/chunk_buffer_battery.dart';
+import '../batteries/chunk_drain_blocking_battery.dart';
 import '../batteries/etagless_judgment_battery.dart';
 import '../batteries/event_loop_battery.dart';
 import '../batteries/eviction_order_battery.dart';
@@ -127,6 +128,7 @@ import '../harness/key_length_stacks.dart';
 import '../harness/part_stacks.dart';
 import '../harness/same_key_stacks.dart';
 import '../harness/shuffled_walk_backend.dart';
+import '../harness/test_scoped_store.dart' show endsWithTest;
 import '../harness/volatile_file_system.dart';
 import '../platform/native/compat_driver_native.dart';
 import '../harness/forwarding_part_store.dart';
@@ -228,6 +230,11 @@ void registerNativeBatteries() {
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
+  runChunkDrainBlockingBattery(
+    'InMemoryBackend',
+    () async => endsWithTest(InMemoryBackend()),
+    large: 4 * 1024 * 1024,
+  );
   runChunkUncheckedCopyBattery();
   registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();

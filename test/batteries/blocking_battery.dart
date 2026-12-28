@@ -90,7 +90,7 @@ void runBlockingBattery(String label, Future<BlockingStore> Function() create) {
 
     test('open of a store with many objects', () async {
       final store = await create();
-      await _lawByObjects('$label, open', (count) async {
+      await holdObjectsLaw('$label, open', 9, (count) async {
         await _fill(store, count);
         return () => store().open();
       });
@@ -98,7 +98,7 @@ void runBlockingBattery(String label, Future<BlockingStore> Function() create) {
 
     test('list of many keys', () async {
       final store = await create();
-      await _lawByObjects('$label, list', (count) async {
+      await holdObjectsLaw('$label, list', 9, (count) async {
         await _fill(store, count);
         final cellar = store();
         await cellar.open();
@@ -180,18 +180,25 @@ Future<void> holdBytesLaw(
   before,
 );
 
-/// The law over the two [_stores].
-Future<void> _lawByObjects(String scenario, PrepareSize prepare) =>
-    _law(scenario, 9, _stores, (count) => '$count objects', prepare);
+/// The law over two [stores] of so many objects. [before] is as in
+/// [holdBytesLaw].
+Future<void> holdObjectsLaw(
+  String scenario,
+  int runs,
+  PrepareSize prepare, {
+  (int, int) stores = _stores,
+  Future<void> Function(int count)? before,
+}) =>
+    _law(scenario, runs, stores, (count) => '$count objects', prepare, before);
 
 Future<void> _law(
   String scenario,
   int runs,
   (int, int) sizes,
   String Function(int size) named,
-  PrepareSize prepare, [
+  PrepareSize prepare,
   Future<void> Function(int size)? before,
-]) async {
+) async {
   Future<Duration> measured(int size) async {
     final spread = await blockSpread(
       await prepare(size),

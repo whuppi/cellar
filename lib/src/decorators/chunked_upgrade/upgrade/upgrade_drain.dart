@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
@@ -10,18 +11,14 @@ import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_pins.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
-import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
-import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/foundation/sort_in_turns.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:meta/meta.dart';
-
-/// The longest the drain works before it lets the event loop turn: half a
-/// frame at 60 Hz. A choice, not a measurement.
-@visibleForTesting
-Duration chunkedUpgradeSlice = const Duration(milliseconds: 8);
 
 /// Test hook: awaited by the drain after it has read an old object and checked
 /// that it is still the one it chose, before it writes the copy into the
@@ -42,15 +39,6 @@ Future<void> Function(String key)? debugBeforeOldRead;
 /// and before the record's chunks are removed. Null outside tests.
 @visibleForTesting
 Future<void> Function(String key)? debugAfterRemovalRecord;
-
-Duration _sliceStart = systemClock.monotonic();
-
-/// Lets the event loop turn when this drain has worked for a slice.
-Future<void> breathe() async {
-  if (systemClock.monotonic() - _sliceStart < chunkedUpgradeSlice) return;
-  await eventLoopTurn();
-  _sliceStart = systemClock.monotonic();
-}
 
 /// What a move of one key answered.
 enum Move {
@@ -235,7 +223,10 @@ final class UpgradeDrain {
     final crc = Crc32();
     var size = 0;
     await for (final piece in body) {
-      crc.add(piece);
+      await addInTurns(
+        crc,
+        piece is Uint8List ? piece : Uint8List.fromList(piece),
+      );
       size += piece.length;
     }
     return (size: size, crc: crc.value);
@@ -295,7 +286,7 @@ final class UpgradeDrain {
     Stream<List<int>> source() async* {
       try {
         await for (final piece in _oldSide.oldBody(manifest)) {
-          sent.add(piece);
+          await addInTurns(sent, piece);
           sentBytes += piece.length;
           yield piece;
         }
@@ -436,7 +427,6 @@ final class UpgradeDrain {
     if (_draining) return;
     _draining = true;
     _moved = 0;
-    _sliceStart = systemClock.monotonic();
     var left = 0;
     var busy = 0;
     var writing = 0;
@@ -455,7 +445,10 @@ final class UpgradeDrain {
           drainSkipped = true;
           left++;
         }
-        final keys = {...found.live, ...found.removed}.toList()..sort();
+        final keys = await sortInTurns(
+          {...found.live, ...found.removed}.toList(),
+          (a, b) => a.compareTo(b),
+        );
         final pending = [
           for (final key in keys)
             if (!skipped.contains(key) &&
@@ -511,7 +504,7 @@ final class UpgradeDrain {
           } on StorageError {
             return;
           }
-          await breathe();
+          if (LoopShare.due() case final turn?) await turn;
         }
         if (!progressed) break;
       }

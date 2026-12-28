@@ -4,9 +4,11 @@
 library;
 
 import 'package:cellar/cellar.dart';
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/blocking_battery.dart';
+import '../../batteries/chunk_drain_blocking_battery.dart';
 import '../../batteries/pause_battery.dart';
 import '../../harness/temp_dir.dart';
 
@@ -14,6 +16,15 @@ import '../../harness/temp_dir.dart';
 void registerFileSystemBlockingTests() {
   runBlockingBattery('FileSystemBackend', _folderStore);
   runPauseBattery('FileSystemBackend', _folderStore);
+  runChunkDrainBlockingBattery('FileSystemBackend', () async {
+    final folder = await makeTempDir('cellar_drain_');
+    final store = FileSystemBackend(folder.path);
+    addTearDown(() async {
+      await store.dispose();
+      await deleteTempDir(folder);
+    });
+    return store;
+  }, stores: (8, 128));
 }
 
 Future<BlockingStore> _folderStore() async {
