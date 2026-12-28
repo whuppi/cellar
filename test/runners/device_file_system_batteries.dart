@@ -32,6 +32,7 @@ import '../platform/native/file_system_state_battery.dart';
 import '../platform/native/file_system_stranger_battery.dart';
 import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
+import '../platform/native/unix_ffi/zlib_crc32_battery.dart';
 
 /// Registers the device's file-system batteries. The contract runs over a
 /// filesystem store in [folder]: each check gets a store of its own under it,
@@ -69,6 +70,7 @@ void registerDeviceFileSystemBatteries(String folder) {
   registerFileSystemBackendTests();
   registerFileSystemBlockingTests();
   registerFileSystemCrc32Tests();
+  registerZlibCrc32Tests();
   registerFileSystemDisposeTests();
   registerFileSystemEncryptedOneCommitTests();
   registerFileSystemSealedObjectsTests();

@@ -176,10 +176,11 @@ lint-shell:
 #                    - package:web / dart:js_interop only under
 #                      test/platform/web/ or the web suite (the VM
 #                      suites must compile without a browser target)
-#                    - no dart:ffi in test/ outside
-#                      test/platform/native/win32_ffi/ — FFI stays behind
-#                      the FileSystemOs seam; tests drive the seam, not
-#                      the syscalls; that folder tests the Windows calls
+#                    - no dart:ffi outside the FileSystemOs seam in lib/ and
+#                      the two folders of test/platform/native/ that test a
+#                      binding itself, unix_ffi/ and win32_ffi/ — every
+#                      other test drives the seam, not the syscalls (rule P9
+#                      of test/guards/layout_rules.dart)
 #                    - dart:io in lib/src/backends/file_system/ only under
 #                      os/ (the backend may import FileSystemException
 #                      alone, to catch what the port throws)
@@ -263,10 +264,6 @@ test-guards: words-guard doc-samples doc-samples-web
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
 	  echo "runner — everything else must compile without a browser:"; \
-	  echo "$$bad"; exit 1; fi
-	@bad=$$(grep -rln "dart:ffi" test/ --include="*.dart" | grep -v "^test/platform/native/win32_ffi/" || true); \
-	if [ -n "$$bad" ]; then \
-	  echo "dart:ffi in a test outside test/platform/native/win32_ffi/ — FFI stays behind the FileSystemOs seam; that folder tests the Windows calls themselves:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=$$(grep -rlE "import 'dart:io'" lib/src/backends/file_system --include="*.dart" \
 	  | grep -v "^lib/src/backends/file_system/os/" \

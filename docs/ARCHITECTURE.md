@@ -4606,9 +4606,10 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
 - Browser imports (`package:web/`, `dart:js_interop`) appear only in the web
   runners, in `test/platform/web/`, and in the two packages of their own
   `test/doc_samples/` and `test/downgrade_100/`.
-- No `dart:ffi` in `test/` outside `test/platform/native/win32_ffi/`, which
-  tests the Windows calls themselves: every other test drives the OS seam, not
-  syscalls.
+- No `dart:ffi` in `lib/` outside `file_system/os/`, and none in `test/` outside
+  `test/platform/native/unix_ffi/` and `win32_ffi/`, which test the zlib and the
+  Windows calls themselves: every other test drives the OS seam, not syscalls
+  (rule P9 of `test/guards/layout_rules.dart`).
 - `dart:io` in `lib/src/backends/file_system/` only under `os/`; the
   backend imports `FileSystemException` alone, to catch what the port
   throws.

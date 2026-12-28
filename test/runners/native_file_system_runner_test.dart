@@ -138,6 +138,7 @@ import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
 import '../platform/native/record_of_body_battery.dart';
 import '../platform/native/soak_oracle_battery.dart';
+import '../platform/native/unix_ffi/zlib_crc32_battery.dart';
 import '../platform/native/volatile_file_system_battery.dart';
 import '../platform/native/win32_ffi/win32_structs_battery.dart';
 import '../platform/native/windows_pending_folder_battery.dart';
@@ -205,6 +206,7 @@ void main() {
   registerFileSystemEnforceOnWriteTests();
   registerFileSystemEpochTests();
   registerFileSystemCrc32Tests();
+  registerZlibCrc32Tests();
   registerFileSystemDisposeTests();
   registerFileSystemClearCrashTests();
   registerFileSystemNamesEtagTests();

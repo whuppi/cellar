@@ -328,12 +328,21 @@ RuleRun _p5(List<String> files) {
   );
 }
 
-/// The web build must never see `dart:ffi`: it is imported behind the switch of
-/// the filesystem backend alone.
-RuleRun _p9(List<String> files) {
+/// Where native calls may be imported. In lib/ it is behind the switch of the
+/// filesystem backend, since the web build must never see `dart:ffi`. In test/
+/// it is the folders that test a binding itself: every other test drives the
+/// port.
+const _nativeCallHomes = [
+  _os,
+  'test/platform/native/unix_ffi/',
+  'test/platform/native/win32_ffi/',
+];
+
+RuleRun _p9(List<String> libFiles) {
+  final files = [...libFiles, ...dartFilesUnder('test')];
   final out = <Breach>[];
   for (final path in files) {
-    if (path.startsWith(_os)) continue;
+    if (_nativeCallHomes.any(path.startsWith)) continue;
     for (final directive in directivesOf(_read(path))) {
       for (final uri in directive.uris) {
         if (uri == 'dart:ffi' || uri.startsWith('package:ffi/')) {
@@ -344,7 +353,7 @@ RuleRun _p9(List<String> files) {
   }
   return RuleRun(
     'P9',
-    'native calls are imported only under os/',
+    'native calls are imported only under os/ and by the tests of a binding',
     files.length,
     out,
   );
