@@ -20,9 +20,9 @@ import 'package:test/test.dart';
 import '../../tool/compat/api_2/encryptor.dart';
 import '../../tool/compat/core/test_encryptor.dart';
 import '../harness/bytes_by.dart';
-import '../harness/longest_block.dart';
 import '../harness/test_seal_ciphers.dart';
 import '../harness/timeouts.dart';
+import 'blocking_battery.dart' show holdBytesLaw;
 
 const int _large = 4 * 1024 * 1024;
 
@@ -206,26 +206,18 @@ void runInTurnsBattery() {
       expect(chunks, 9, reason: 'eight chunks and the end mark');
     }, timeout: t(20));
 
-    test('a cipher that answers at once holds the isolate for a chunk or '
-        'two, not for all of them', () async {
+    test('a cipher that answers at once holds the isolate no longer for more '
+        'chunks', () async {
       final key = await quickCipher.importKey(Uint8List(32));
-      Future<Duration> held(int chunks) async {
-        final bytes = _data(chunks * 65536);
-        final spread = await blockSpread(
-          () => sealStream(
-            Stream.value(bytes),
-            cipher: quickCipher,
-            chunkKey: key,
-            chunkExponent: 16,
-          ).drain<void>(),
-          runs: 9,
-        );
-        return spread.min;
-      }
-
-      final few = await held(16);
-      final many = await held(256);
-      expect(many, lessThan(few * 4));
+      await holdBytesLaw('the seal stream', 9, (size) async {
+        final bytes = _data(size);
+        return () => sealStream(
+          Stream.value(bytes),
+          cipher: quickCipher,
+          chunkKey: key,
+          chunkExponent: 16,
+        ).drain<void>();
+      });
     }, timeout: t(20));
   });
 
@@ -233,21 +225,11 @@ void runInTurnsBattery() {
     'what 1.0.0 encrypted is read with a pause between two chunks',
     () async {
       final cipher = StreamCipher(compatEncryptionV2().encryptorFormat!);
-      Future<Duration> held(int chunks) async {
-        final body = testEncryptBytes(
-          _data(chunks * testChunkSize),
-          testEncryptionKey,
-        );
-        final spread = await blockSpread(
-          () => cipher.decrypting('a', Stream.value(body)).drain<void>(),
-          runs: 9,
-        );
-        return spread.min;
-      }
-
-      final few = await held(256);
-      final many = await held(16384);
-      expect(many, lessThan(few * 8));
+      // The chunks hold 64 bytes, so there are 65,536 of them in 4 MiB.
+      await holdBytesLaw('the read of what 1.0.0 encrypted', 9, (size) async {
+        final body = testEncryptBytes(_data(size), testEncryptionKey);
+        return () => cipher.decrypting('a', Stream.value(body)).drain<void>();
+      }, large: 4 * 1024 * 1024);
     },
     timeout: t(20),
   );

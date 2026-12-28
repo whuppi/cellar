@@ -24,7 +24,8 @@ void registerFileSystemBlockingTests() {
       await deleteTempDir(folder);
     });
     return store;
-  }, stores: (8, 128));
+    // A short run: a long one beside the other suites meets their gaps too.
+  }, stores: (8, 32));
 }
 
 Future<BlockingStore> _folderStore() async {
