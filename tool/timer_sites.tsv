@@ -36,6 +36,7 @@ test/platform/web/indexed_db_key_locks_battery.dart	timer	2	the release of a hol
 test/harness/fake_time.dart	timer	4	the fake-time driver records due times and delegates each timer to the fake zone
 test/batteries/fake_time_battery.dart	timer	2	a fake timer proves the driver runs root work before it at the same fake moment
 test/batteries/fake_time_battery.dart	stopwatch	1	a law times the 30-day driver elapse to prove it stays well under a second
+test/batteries/in_turns_battery.dart	stopwatch	1	a test uses up the share of the event loop before it asks for a turn
 test/batteries/longest_block_battery.dart	stopwatch	1	the proof of the instrument holds the isolate for a known time
 test/harness/longest_block.dart	stopwatch	1	the instrument measures the time between two turns of the event loop
 tool/ask_mutation.dart	timeout	1	the bound on a child test process, which is killed when it expires
