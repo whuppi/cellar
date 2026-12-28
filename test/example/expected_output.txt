@@ -1,0 +1,35 @@
+store.copied: Quarterly numbers
+store.size: 17
+store.contentType: text/plain
+store.metadata: export/2
+store.listed: docs/report,docs/report_backup
+store.afterDeletePrefix: 0
+stream.range: [250, 0, 1, 2]
+stream.bytes: 65536
+stream.size: 65536
+buckets.evicted: true
+buckets.cleared: true
+buckets.mainSurvives: true
+scope.scoped: photos/cat
+scope.stored: user/ada/photos/cat
+watch.events: 2
+watch.key: avatars/ada
+watch.keyTouches: true
+watch.prefix: avatars/
+encrypt.read: Dear diary
+encrypt.size: 10
+encrypt.stored: 42
+encrypt.range: [212, 213, 214, 215]
+encrypt.played: beginning, middle, end
+encrypt.otherKey: EncryptionKeyRejectedError
+materialize.exists: true
+materialize.contents: weights
+volume.form: VolumeDirectory
+volume.listed: profiles/ada
+volume.size: 4
+volume.objects: 0
+volume.deleted: true
+backend.size: 3000
+backend.keys: blob
+errors.missing: ObjectNotFoundError
+errors.badKey: InvalidKeyError

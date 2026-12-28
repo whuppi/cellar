@@ -14,8 +14,9 @@ None.
 | iOS | Arm64 | 15 to 27 | 15 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
 | macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) | 12 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
 | Windows | x64, Arm64 | 10, 11 | 10 | 11 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Linux: Debian | x64, Arm64 | 10 to 13 | 10 | 13 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Linux: Ubuntu | x64, Arm64 | 20.04 LTS to 24.04 LTS | 20.04 | 24.04 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
+| Linux | x64 | glibc 2.28 and newer | 2.28 |  | [Linux](UPDATING.md#the-linux-versions) |
+| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer | 2.28 |  | [Linux, with Dart 3.13](UPDATING.md#the-linux-versions) |
+| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer | 2.34 |  | [Linux, with Dart 3.14 and newer](UPDATING.md#the-linux-versions) |
 | Chrome | JavaScript | 92 and newer | 92 |  | the package's own calls |
 | Chrome on Android | JavaScript | 109 and newer | 109 |  | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
 | Firefox | JavaScript | 111 and newer | 111 |  | the package's own calls |
@@ -28,7 +29,7 @@ None.
 
 ## Browser calls
 
-Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/foundation/event_loop`.
+Every call the code makes outside the package, and the first version that has it. Found by scanning `lib/src/backends/indexed_db`, `lib/src/foundation/chunk_buffer`, `lib/src/foundation/event_loop`, `lib/src/foundation/monotonic`.
 
 | Call | Data | chrome | chrome_android | firefox | safari | safari_ios | edge | opera | samsunginternet_android | webview_android | firefox_android | Note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -64,6 +65,8 @@ Every call the code makes outside the package, and the first version that has it
 | `member Blob.size` | `api.Blob.size` | 5 | 18 | 4 | 6 | 6 | 12 | 11 | 1.0 | 4.4 | 4 |  |
 | `member Blob.slice` | `api.Blob.slice` | 21 | 25 | 13 | 7 | 7 | 12 | 12 | 1.5 | 4.4 | 14 |  |
 | `member Blob.stream` | `api.Blob.stream` | 76 | 76 | 69 | 14.1 | 14.5 | 79 | 63 | 12.0 | 76 | 79 |  |
+| `member DOMException.message` | `api.DOMException.message` | 1 | 18 | 1 | 1 | 1 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
+| `member DOMException.name` | `api.DOMException.name` | 1 | 18 | 1 | 1 | 1 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
 | `member DOMStringList.contains` | `api.DOMStringList.contains` | 1 | 18 | 1.5 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
 | `member DOMStringList.item` | `api.DOMStringList.item` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 3 | 4 |  |
 | `member DOMStringList.length` | `api.DOMStringList.length` | 1 | 18 | 1 | 5.1 | 5 | 12 | 12.1 | 1.0 | 4.4 | 4 |  |
@@ -201,15 +204,14 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol CFURLCopyResourcePropertyForKey` |  |  | 4.0 | 10.6 |  |  |  |
 | `symbol CFURLCreateFromFileSystemRepresentation` |  |  | 15.0 | 12.0 |  |  |  |
 | `symbol CFURLSetResourcePropertyForKey` |  |  | 4.0 | 10.6 |  |  |  |
-| `symbol CloseHandle` |  |  |  |  | 5.0 |  |  |
-| `symbol CreateFileW` |  |  |  |  | 5.1 |  |  |
-| `symbol CreateHardLinkW` |  |  |  |  | 5.1 |  |  |
-| `symbol FlushFileBuffers` |  |  |  |  | 5.1 |  |  |
-| `symbol GetFileSizeEx` |  |  |  |  | 5.1 |  |  |
+| `symbol GetFullPathNameW` |  |  |  |  | 5.1 |  |  |
+| `symbol NtClose` |  |  |  |  | 5.0 |  |  |
+| `symbol NtCreateFile` |  |  |  |  | 5.0 |  |  |
 | `symbol NtFlushBuffersFileEx` |  |  |  |  | 6.2 |  |  |
-| `symbol ReadFile` |  |  |  |  | 5.1 |  |  |
-| `symbol SetFileInformationByHandle` |  |  |  |  | 6.0 |  |  |
-| `symbol SetFilePointerEx` |  |  |  |  | 5.1 |  |  |
+| `symbol NtQueryInformationFile` |  |  |  |  | 5.0 |  |  |
+| `symbol NtReadFile` |  |  |  |  | 5.0 |  |  |
+| `symbol NtSetInformationFile` |  |  |  |  | 5.0 |  |  |
+| `symbol RtlNtStatusToDosError` |  |  |  |  | 5.1 |  |  |
 | `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
@@ -228,78 +230,99 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol setxattr` |  | 9 | 15.0 | 10.4 |  | 2.17 |  |
 | `symbol strerror` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 
+## Proofs: claimed, not checked
+
+The model states the name, kind and subject of each proof. What `make check` checks is its writer, its data files and, for an artifact, the release job that runs it.
+
+| Proof | Kind | Subject | Data | Writer | Check | Rows | Release |
+|---|---|---|---|---|---|---|---|
+| `analyze` | build | source |  |  | `analyze` | pkg: Analyze (ubuntu-x64) |  |
+| `analyze-floor` | build | source |  |  | `analyze-floor` | pkg: Analyze floor (ubuntu-x64) |  |
+| `platforms` | outside | source | `pubspec.yaml` `lib` |  | `platforms` | pkg: Platforms (ubuntu-x64) |  |
+| `code-rules` | lint | source | `lib` `test` `tool/timer_sites.tsv` `tool/real_time_sites.tsv` `tool/old_format_allowed.tsv` `tool/old_objects_seam.txt` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `public-api` | lint | source | `lib` `tool/api_words.tsv` `tool/api_words_allowed.tsv` `tool/doc_words.tsv` `test/guards/api_modifiers.txt` `test/guards/kit_check_names.txt` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `frozen-formats` | lint | source | `lib/src/format/specs` `tool/formats.yaml` `test/fixtures` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `record-corpus` | test | product | `test/fixtures/records` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `interface-members` | sync | source | `test/guards/interface_members.txt` | `interface-members` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `compat-manifest` | sync | source | `test/fixtures/compat` | `compat-manifest` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `seal-vector-copies` | sync | source | `test/vectors` `lib/src/testing/seal_cipher/seal_vectors.dart` | `seal-vectors` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `example-tour` | sync | source | `example/main.dart` `example_flutter/lib/tour.dart` | `example-tour` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `readme-needs` | sync | doc | `README.md` `tool/needs.yaml` | `needs-write` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `guide-samples` | build | doc | `docs/MIGRATION.md` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `docs-and-changelog` | lint | doc | `README.md` `docs` `example/README.md` `CHANGELOG.md` `CHANGELOG.pre.md` `test/doc_samples` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `calls-and-floors` | outside | source | `tool/support.lock.json` `lib/src/backends` `lib/src/foundation` |  | `support` | pkg: Support file (ubuntu-x64) |  |
+| `ci-rows` | sync | source | `tool/support.yaml` `.github/workflows/checks.yml` `tool/support.plan.json` | `support-write` | `support` | pkg: Support file (ubuntu-x64) |  |
+| `support-page` | sync | doc | `docs/SUPPORT.md` `README.md` | `support-write` | `support` | pkg: Support file (ubuntu-x64) |  |
+| `unit` | test | product |  |  | `test-unit` | pkg: Unit (ubuntu-x64); pkg: Unit (macos-arm64) [portability]; pkg: Unit (windows-x64) [portability]; pkg: Unit (ubuntu-arm64) [portability]; pkg: Unit Dart floor (ubuntu-x64); pkg: Unit Dart floor (macos-arm64) [portability]; pkg: Unit Dart floor (windows-x64) [portability]; pkg: Unit (macos-x64) [sample]; pkg: Unit Dart floor (macos-x64) [sample]; pkg: Unit (windows-arm64) [sample]; pkg: Unit Dart floor (windows-arm64) [sample] |  |
+| `stores-of-releases` | outside | product | `test/fixtures/compat` `test/fixtures/cut_1_0_0` `test/fixtures/old_states` |  | `test-unit` | pkg: Unit (ubuntu-x64); pkg: Unit (macos-arm64) [portability]; pkg: Unit (windows-x64) [portability]; pkg: Unit (ubuntu-arm64) [portability]; pkg: Unit Dart floor (ubuntu-x64); pkg: Unit Dart floor (macos-arm64) [portability]; pkg: Unit Dart floor (windows-x64) [portability]; pkg: Unit (macos-x64) [sample]; pkg: Unit Dart floor (macos-x64) [sample]; pkg: Unit (windows-arm64) [sample]; pkg: Unit Dart floor (windows-arm64) [sample] |  |
+| `seal-vectors` | outside | product | `test/vectors` `lib/src/testing/seal_cipher/seal_vectors.dart` `lib/src/testing/seal_cipher/seal_cipher_known_answers.dart` |  | `test-unit` | pkg: Unit (ubuntu-x64); pkg: Unit (macos-arm64) [portability]; pkg: Unit (windows-x64) [portability]; pkg: Unit (ubuntu-arm64) [portability]; pkg: Unit Dart floor (ubuntu-x64); pkg: Unit Dart floor (macos-arm64) [portability]; pkg: Unit Dart floor (windows-x64) [portability]; pkg: Unit (macos-x64) [sample]; pkg: Unit Dart floor (macos-x64) [sample]; pkg: Unit (windows-arm64) [sample]; pkg: Unit Dart floor (windows-arm64) [sample] |  |
+| `test-downgrade` | outside | product | `test/downgrade_100` |  | `test-downgrade` | pkg: Downgrade law (ubuntu-x64) |  |
+| `analyze-example` | build | source |  |  | `analyze-example` | a developer's machine only |  |
+| `test-example` | test | product | `test/example/expected_output.txt` |  | `test-example` | a developer's machine only |  |
+| `verify-example` | test | product | `test/example/expected_output.txt` |  | `verify-example` | a developer's machine only |  |
+| `test-byob` | test | product | `test/byob_example` |  | `test-byob` | pkg: Bring your own backend (ubuntu-x64) |  |
+| `web` | test | product |  |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
+| `stores-of-releases-web` | outside | product | `test/fixtures/compat` |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
+| `seal-vectors-web` | outside | product | `test/vectors/seal_1.dart` `lib/src/testing/seal_cipher/seal_vectors.dart` `lib/src/testing/seal_cipher/seal_cipher_known_answers.dart` |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
+| `suite-on-a-phone` | test | product |  |  | `test-device` | pkg: Phone Android emulator (ubuntu-x64); pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise] |  |
+| `test-archive` | lint | artifact | `.pubignore` `test/guards/archive_guard_test.dart` |  | `test-archive` | no row and not in make check: what runs it is claimed, not checked | `.github/workflows/release.yml` |
+
 ## World: native
 
-270 combinations, 42 exist: tested 29, covered 13.
+240 combinations, 19 exist: tested 18, covered 1.
 
-### `make analyze`: each target, normal and with one thing changed
-
-| system / cpu | normal | Dart floor |
-|---|---|---|
-| linux / x64 | 🟩 run |  |
-
-### `make analyze-floor`: each target, normal and with one thing changed
+### `make analyze`: each place, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
-| linux / x64 | 🟩 run |  |
+| linux / x64 | 🟩 tested |  |
 
-### `make platforms`: each target, normal and with one thing changed
-
-| system / cpu | normal | Dart floor |
-|---|---|---|
-| linux / x64 | 🟩 run |  |
-
-### `make test-guards`: each target, normal and with one thing changed
+### `make analyze-floor`: each place, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
-| linux / x64 | 🟩 run |  |
+| linux / x64 | 🟩 tested |  |
 
-### `make support`: each target, normal and with one thing changed
-
-| system / cpu | normal | Dart floor |
-|---|---|---|
-| linux / x64 | 🟩 run |  |
-
-### `make test-unit`: each target, normal and with one thing changed
+### `make platforms`: each place, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
-| linux / x64 | 🟩 run | 🟩 run |
-| linux / arm64 | 🟩 run | 🟦 pairs |
-| macos / x64 | 🟩 run | 🟩 run |
-| macos / arm64 | 🟩 run | 🟩 run |
-| windows / x64 | 🟩 run | 🟩 run |
-| windows / arm64 | 🟩 run | 🟩 run |
+| linux / x64 | 🟩 tested |  |
 
-### `make test-downgrade`: each target, normal and with one thing changed
+### `make test-guards`: each place, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
-| linux / x64 | 🟩 run |  |
+| linux / x64 | 🟩 tested |  |
 
-### `make test-example`: each target, normal and with one thing changed
-
-| system / cpu | normal | Dart floor |
-|---|---|---|
-| linux / x64 | 🟩 run | 🟩 run |
-| linux / arm64 | 🟦 pairs | 🟦 pairs |
-| macos / x64 | 🟩 run | 🟦 pairs |
-| macos / arm64 | 🟩 run | 🟦 pairs |
-| windows / x64 | 🟩 run | 🟦 pairs |
-| windows / arm64 | 🟩 run | 🟦 pairs |
-
-### `make verify-example`: each target, normal and with one thing changed
+### `make support`: each place, normal and with one thing changed
 
 | system / cpu | normal | Dart floor |
 |---|---|---|
-| linux / x64 | 🟩 run | 🟩 run |
-| linux / arm64 | 🟦 pairs | 🟦 pairs |
-| macos / x64 | 🟩 run | 🟦 pairs |
-| macos / arm64 | 🟩 run | 🟦 pairs |
-| windows / x64 | 🟩 run | 🟦 pairs |
-| windows / arm64 | 🟩 run | 🟦 pairs |
+| linux / x64 | 🟩 tested |  |
+
+### `make test-unit`: each place, normal and with one thing changed
+
+| system / cpu | normal | Dart floor |
+|---|---|---|
+| linux / x64 | 🟩 tested | 🟩 tested |
+| linux / arm64 | 🟩 tested | 🟦 covered |
+| macos / x64 | 🟩 tested | 🟩 tested |
+| macos / arm64 | 🟩 tested | 🟩 tested |
+| windows / x64 | 🟩 tested | 🟩 tested |
+| windows / arm64 | 🟩 tested | 🟩 tested |
+
+### `make test-downgrade`: each place, normal and with one thing changed
+
+| system / cpu | normal | Dart floor |
+|---|---|---|
+| linux / x64 | 🟩 tested |  |
+
+### `make test-byob`: each place, normal and with one thing changed
+
+| system / cpu | normal | Dart floor |
+|---|---|---|
+| linux / x64 | 🟩 tested |  |
 
 ### Rows that run
 
@@ -307,9 +330,10 @@ Every call the code makes outside the package, and the first version that has it
 |---|---|
 | pkg: Analyze (ubuntu-x64) | `make analyze` |
 | pkg: Analyze floor (ubuntu-x64) | `make analyze-floor` |
+| pkg: Bring your own backend (ubuntu-x64) | `make test-byob` |
 | pkg: Platforms (ubuntu-x64) | `make platforms` |
-| pkg: Guards (ubuntu-x64) | `make test-guards` |
-| pkg: Support file (ubuntu-x64) | `make support` |
+| pkg: Guards (ubuntu-x64) | `make test-guards` with unread: keep |
+| pkg: Support file (ubuntu-x64) | `make support` with unread: keep |
 | pkg: Unit (ubuntu-x64) | `make test-unit SLOWDOWN=6` |
 | pkg: Downgrade law (ubuntu-x64) | `make test-downgrade` |
 | pkg: Unit (macos-arm64) [portability] | `make test-unit SLOWDOWN=6` |
@@ -318,22 +342,10 @@ Every call the code makes outside the package, and the first version that has it
 | pkg: Unit Dart floor (ubuntu-x64) | `make test-unit SDK=floor SLOWDOWN=6` |
 | pkg: Unit Dart floor (macos-arm64) [portability] | `make test-unit SDK=floor SLOWDOWN=6` |
 | pkg: Unit Dart floor (windows-x64) [portability] | `make test-unit SDK=floor SLOWDOWN=6` |
-| int: CLI example (ubuntu-x64) | `make test-example SLOWDOWN=6` |
-| int: CLI example (macos-arm64) [portability] | `make test-example SLOWDOWN=6` |
-| int: CLI example (windows-x64) [portability] | `make test-example SLOWDOWN=6` |
-| int: CLI example Dart floor (ubuntu-x64) | `make test-example SDK=floor SLOWDOWN=6` |
-| verify: Compile exe (ubuntu-x64) | `make verify-example SLOWDOWN=6` |
-| verify: Compile exe (macos-arm64) [portability] | `make verify-example SLOWDOWN=6` |
-| verify: Compile exe (windows-x64) [portability] | `make verify-example SLOWDOWN=6` |
-| verify: Compile exe Dart floor (ubuntu-x64) | `make verify-example SDK=floor SLOWDOWN=6` |
 | pkg: Unit (macos-x64) [sample] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit Dart floor (macos-x64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
 | pkg: Unit (windows-arm64) [sample] | `make test-unit SLOWDOWN=6` |
 | pkg: Unit Dart floor (windows-arm64) [sample] | `make test-unit SDK=floor SLOWDOWN=6` |
-| int: CLI example (macos-x64) [sample] | `make test-example SLOWDOWN=6` |
-| int: CLI example (windows-arm64) [sample] | `make test-example SLOWDOWN=6` |
-| verify: Compile exe (macos-x64) [sample] | `make verify-example SLOWDOWN=6` |
-| verify: Compile exe (windows-arm64) [sample] | `make verify-example SLOWDOWN=6` |
 
 ### Rules for what does not run
 
@@ -343,65 +355,41 @@ Every call the code makes outside the package, and the first version that has it
 | 2 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 0 |
 
 
-Rule 1 is argued by its `rests_on` cell; every pair of its cells is shown by a run cell.
+Rule 1 is argued by its `rests_on` cell; every pair of its cells is shown by a tested cell.
 
-Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a run cell.
+Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a tested cell.
 ### Cannot exist
 
 | Where | Why |
 |---|---|
-| `check=test-example\|verify-example, system=android\|ios` | the example is a command-line program, and a phone installs none |
 | `cpu=arm32, system=linux\|macos\|windows\|ios` | Flutter builds for 32-bit arm on Android only |
 | `cpu=x64, system=ios` | an iPhone or an iPad is arm64 |
 | `check=test-unit, system=android\|ios` | a phone has no Dart VM command line; its cells are test-device's |
 
 <details>
-<summary>All 42 cells of native</summary>
+<summary>All 19 cells of native</summary>
 
-| Cell | CellVerdict | From |
+| Cell | Verdict | From |
 |---|---|---|
-| `native/analyze/linux/x64/pinned` | 🟩 run | pkg: Analyze (ubuntu-x64) |
-| `native/analyze-floor/linux/x64/pinned` | 🟩 run | pkg: Analyze floor (ubuntu-x64) |
-| `native/platforms/linux/x64/pinned` | 🟩 run | pkg: Platforms (ubuntu-x64) |
-| `native/test-guards/linux/x64/pinned` | 🟩 run | pkg: Guards (ubuntu-x64) |
-| `native/support/linux/x64/pinned` | 🟩 run | pkg: Support file (ubuntu-x64) |
-| `native/test-unit/linux/x64/pinned` | 🟩 run | pkg: Unit (ubuntu-x64) |
-| `native/test-unit/linux/x64/floor` | 🟩 run | pkg: Unit Dart floor (ubuntu-x64) |
-| `native/test-unit/linux/arm64/pinned` | 🟩 run | pkg: Unit (ubuntu-arm64) [portability] |
-| `native/test-unit/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-unit/macos/x64/pinned` | 🟩 run | argued, sampled by pkg: Unit (macos-x64) [sample] |
-| `native/test-unit/macos/x64/floor` | 🟩 run | argued, sampled by pkg: Unit Dart floor (macos-x64) [sample] |
-| `native/test-unit/macos/arm64/pinned` | 🟩 run | pkg: Unit (macos-arm64) [portability] |
-| `native/test-unit/macos/arm64/floor` | 🟩 run | pkg: Unit Dart floor (macos-arm64) [portability] |
-| `native/test-unit/windows/x64/pinned` | 🟩 run | pkg: Unit (windows-x64) [portability] |
-| `native/test-unit/windows/x64/floor` | 🟩 run | pkg: Unit Dart floor (windows-x64) [portability] |
-| `native/test-unit/windows/arm64/pinned` | 🟩 run | argued, sampled by pkg: Unit (windows-arm64) [sample] |
-| `native/test-unit/windows/arm64/floor` | 🟩 run | argued, sampled by pkg: Unit Dart floor (windows-arm64) [sample] |
-| `native/test-downgrade/linux/x64/pinned` | 🟩 run | pkg: Downgrade law (ubuntu-x64) |
-| `native/test-example/linux/x64/pinned` | 🟩 run | int: CLI example (ubuntu-x64) |
-| `native/test-example/linux/x64/floor` | 🟩 run | int: CLI example Dart floor (ubuntu-x64) |
-| `native/test-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/macos/x64/pinned` | 🟩 run | argued, sampled by int: CLI example (macos-x64) [sample] |
-| `native/test-example/macos/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/macos/arm64/pinned` | 🟩 run | int: CLI example (macos-arm64) [portability] |
-| `native/test-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/windows/x64/pinned` | 🟩 run | int: CLI example (windows-x64) [portability] |
-| `native/test-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/test-example/windows/arm64/pinned` | 🟩 run | argued, sampled by int: CLI example (windows-arm64) [sample] |
-| `native/test-example/windows/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/linux/x64/pinned` | 🟩 run | verify: Compile exe (ubuntu-x64) |
-| `native/verify-example/linux/x64/floor` | 🟩 run | verify: Compile exe Dart floor (ubuntu-x64) |
-| `native/verify-example/linux/arm64/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/linux/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/macos/x64/pinned` | 🟩 run | argued, sampled by verify: Compile exe (macos-x64) [sample] |
-| `native/verify-example/macos/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/macos/arm64/pinned` | 🟩 run | verify: Compile exe (macos-arm64) [portability] |
-| `native/verify-example/macos/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/windows/x64/pinned` | 🟩 run | verify: Compile exe (windows-x64) [portability] |
-| `native/verify-example/windows/x64/floor` | 🟦 pairs | every pair of its values meets in a run row |
-| `native/verify-example/windows/arm64/pinned` | 🟩 run | argued, sampled by verify: Compile exe (windows-arm64) [sample] |
-| `native/verify-example/windows/arm64/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `native/analyze/linux/x64/pinned` | 🟩 tested | pkg: Analyze (ubuntu-x64) |
+| `native/analyze-floor/linux/x64/pinned` | 🟩 tested | pkg: Analyze floor (ubuntu-x64) |
+| `native/platforms/linux/x64/pinned` | 🟩 tested | pkg: Platforms (ubuntu-x64) |
+| `native/test-guards/linux/x64/pinned` | 🟩 tested | pkg: Guards (ubuntu-x64) |
+| `native/support/linux/x64/pinned` | 🟩 tested | pkg: Support file (ubuntu-x64) |
+| `native/test-unit/linux/x64/pinned` | 🟩 tested | pkg: Unit (ubuntu-x64) |
+| `native/test-unit/linux/x64/floor` | 🟩 tested | pkg: Unit Dart floor (ubuntu-x64) |
+| `native/test-unit/linux/arm64/pinned` | 🟩 tested | pkg: Unit (ubuntu-arm64) [portability] |
+| `native/test-unit/linux/arm64/floor` | 🟦 covered | every pair of its values meets in a tested row |
+| `native/test-unit/macos/x64/pinned` | 🟩 tested | argued, sampled by pkg: Unit (macos-x64) [sample] |
+| `native/test-unit/macos/x64/floor` | 🟩 tested | argued, sampled by pkg: Unit Dart floor (macos-x64) [sample] |
+| `native/test-unit/macos/arm64/pinned` | 🟩 tested | pkg: Unit (macos-arm64) [portability] |
+| `native/test-unit/macos/arm64/floor` | 🟩 tested | pkg: Unit Dart floor (macos-arm64) [portability] |
+| `native/test-unit/windows/x64/pinned` | 🟩 tested | pkg: Unit (windows-x64) [portability] |
+| `native/test-unit/windows/x64/floor` | 🟩 tested | pkg: Unit Dart floor (windows-x64) [portability] |
+| `native/test-unit/windows/arm64/pinned` | 🟩 tested | argued, sampled by pkg: Unit (windows-arm64) [sample] |
+| `native/test-unit/windows/arm64/floor` | 🟩 tested | argued, sampled by pkg: Unit Dart floor (windows-arm64) [sample] |
+| `native/test-downgrade/linux/x64/pinned` | 🟩 tested | pkg: Downgrade law (ubuntu-x64) |
+| `native/test-byob/linux/x64/pinned` | 🟩 tested | pkg: Bring your own backend (ubuntu-x64) |
 
 </details>
 
@@ -409,49 +397,49 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a r
 
 288 combinations, 160 exist: tested 24, covered 12, argued 42, todo 82.
 
-### `make test-web`: each target, normal and with one thing changed
+### `make test-web`: each place, normal and with one thing changed
 
 | browser / host | normal | floor | no-writable-files | dart2wasm | Dart floor |
 |---|---|---|---|---|---|
-| chrome / linux | 🟩 run | 🟩 run | 🟩 run | 🟩 run | 🟩 run |
-| chrome / macos | 🟩 run | 🟦 pairs | 🟦 pairs | 🟧 todo | 🟦 pairs |
-| chrome / windows | 🟩 run | 🟨 argued | 🟨 argued | 🟧 todo | 🟦 pairs |
-| firefox / linux | 🟩 run | 🟩 run | 🟩 run | 🟩 run | 🟩 run |
-| firefox / macos | 🟩 run | 🟦 pairs | 🟦 pairs | 🟧 todo | 🟦 pairs |
-| firefox / windows | 🟩 run | 🟨 argued | 🟨 argued | 🟧 todo | 🟦 pairs |
-| safari / macos | 🟩 run | 🟨 argued | 🟩 run | 🟧 todo | 🟩 run |
-| iphone-safari / macos | 🟩 run | 🟩 run | 🟩 run | 🟧 todo | 🟩 run |
-| android-chrome / linux | 🟩 run | 🟨 argued | 🟨 argued | 🟧 todo | 🟨 argued |
-| android-firefox / linux | 🟩 run | 🟧 todo | 🟨 argued | 🟧 todo | 🟨 argued |
+| chrome / linux | 🟩 tested | 🟩 tested | 🟩 tested | 🟩 tested | 🟩 tested |
+| chrome / macos | 🟩 tested | 🟦 covered | 🟦 covered | 🟧 todo | 🟦 covered |
+| chrome / windows | 🟩 tested | 🟨 argued | 🟨 argued | 🟧 todo | 🟦 covered |
+| firefox / linux | 🟩 tested | 🟩 tested | 🟩 tested | 🟩 tested | 🟩 tested |
+| firefox / macos | 🟩 tested | 🟦 covered | 🟦 covered | 🟧 todo | 🟦 covered |
+| firefox / windows | 🟩 tested | 🟨 argued | 🟨 argued | 🟧 todo | 🟦 covered |
+| safari / macos | 🟩 tested | 🟨 argued | 🟩 tested | 🟧 todo | 🟩 tested |
+| iphone-safari / macos | 🟩 tested | 🟩 tested | 🟩 tested | 🟧 todo | 🟩 tested |
+| android-chrome / linux | 🟩 tested | 🟨 argued | 🟨 argued | 🟧 todo | 🟨 argued |
+| android-firefox / linux | 🟩 tested | 🟧 todo | 🟨 argued | 🟧 todo | 🟨 argued |
 
 ### Rows that run
 
 | Row | Run it locally |
 |---|---|
-| pkg: Web (ubuntu-x64) | `make test-web SLOWDOWN=6` |
-| pkg: Web (macos-arm64) [portability] | `make test-web SLOWDOWN=6` |
-| pkg: Web (windows-x64) [portability] | `make test-web SLOWDOWN=6` |
+| pkg: Web Chrome (ubuntu-x64) | `make test-web SLOWDOWN=6` |
+| pkg: Web Chrome (macos-arm64) [portability] | `make test-web SLOWDOWN=6` |
+| pkg: Web Chrome (windows-x64) [portability] | `make test-web SLOWDOWN=6` |
 | pkg: Web Firefox (ubuntu-x64) | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Firefox (macos-arm64) [portability] | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Firefox (windows-x64) [portability] | `make test-web BROWSER=firefox SLOWDOWN=6` |
 | pkg: Web Safari (macos-arm64) | `make test-web BROWSER=safari SLOWDOWN=6` |
-| pkg: Web 92 (ubuntu-x64) | `make test-web SLOWDOWN=48` with chrome: 92 |
+| pkg: Web Chrome, 92 (ubuntu-x64) | `make test-web SLOWDOWN=48` with chrome: 92 |
 | pkg: Web Firefox, 111 (ubuntu-x64) | `make test-web BROWSER=firefox SLOWDOWN=6` with firefox: 111 |
 | pkg: Web iPhone Safari (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
 | pkg: Web iPhone Safari, 15.4 (macos-arm64) | `make test-web BROWSER=iphone-safari SLOWDOWN=12` with ios-simulator-runtime: 15.4, ios-simulator-model: iPhone 13 |
 | pkg: Web Android Chrome (ubuntu-x64) | `make test-web BROWSER=android-chrome SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
 | pkg: Web Android Firefox (ubuntu-x64) | `make test-web BROWSER=android-firefox SLOWDOWN=12` with api-level: 37.0, android-emulator-image: google_apis, android-emulator-reconcile: false |
-| pkg: Web dart2wasm (ubuntu-x64) | `make test-web COMPILER=dart2wasm SLOWDOWN=6` |
+| pkg: Web Chrome, dart2wasm (ubuntu-x64) | `make test-web COMPILER=dart2wasm SLOWDOWN=6` |
 | pkg: Web Firefox, dart2wasm (ubuntu-x64) | `make test-web BROWSER=firefox COMPILER=dart2wasm SLOWDOWN=6` |
-| pkg: Web no-writable-files (ubuntu-x64) [sample] | `make test-web VARIANT=no-writable-files SLOWDOWN=6` |
+| pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample] | `make test-web VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample] | `make test-web BROWSER=firefox VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web Safari, no-writable-files (macos-arm64) [sample] | `make test-web BROWSER=safari VARIANT=no-writable-files SLOWDOWN=6` |
 | pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample] | `make test-web BROWSER=iphone-safari VARIANT=no-writable-files SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
-| pkg: Web Dart floor (ubuntu-x64) | `make test-web SDK=floor SLOWDOWN=6` |
+| pkg: Web Chrome, Dart floor (ubuntu-x64) | `make test-web SDK=floor SLOWDOWN=6` |
 | pkg: Web Firefox, Dart floor (ubuntu-x64) | `make test-web BROWSER=firefox SDK=floor SLOWDOWN=6` |
 | pkg: Web Safari, Dart floor (macos-arm64) | `make test-web BROWSER=safari SDK=floor SLOWDOWN=6` |
 | pkg: Web iPhone Safari, Dart floor (macos-arm64) | `make test-web BROWSER=iphone-safari SDK=floor SLOWDOWN=12` with ios-simulator-runtime: 26.2, ios-simulator-model: iPhone 16 |
-| pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] | `make test-web SDK=floor SLOWDOWN=48` with chrome: 92 |
+| pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] | `make test-web SDK=floor SLOWDOWN=48` with chrome: 92 |
 
 ### Rules for what does not run
 
@@ -506,42 +494,42 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 <details>
 <summary>All 160 cells of web</summary>
 
-| Cell | CellVerdict | From |
+| Cell | Verdict | From |
 |---|---|---|
-| `web/test-web/chrome/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web (ubuntu-x64) |
-| `web/test-web/chrome/linux/newest/normal/js/floor` | 🟩 run | pkg: Web Dart floor (ubuntu-x64) |
-| `web/test-web/chrome/linux/newest/normal/dart2wasm/pinned` | 🟩 run | pkg: Web dart2wasm (ubuntu-x64) |
+| `web/test-web/chrome/linux/newest/normal/js/pinned` | 🟩 tested | pkg: Web Chrome (ubuntu-x64) |
+| `web/test-web/chrome/linux/newest/normal/js/floor` | 🟩 tested | pkg: Web Chrome, Dart floor (ubuntu-x64) |
+| `web/test-web/chrome/linux/newest/normal/dart2wasm/pinned` | 🟩 tested | pkg: Web Chrome, dart2wasm (ubuntu-x64) |
 | `web/test-web/chrome/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/newest/no-writable-files/js/pinned` | 🟩 run | argued, sampled by pkg: Web no-writable-files (ubuntu-x64) [sample] |
+| `web/test-web/chrome/linux/newest/no-writable-files/js/pinned` | 🟩 tested | argued, sampled by pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample] |
 | `web/test-web/chrome/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/chrome/linux/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web 92 (ubuntu-x64) |
-| `web/test-web/chrome/linux/floor/normal/js/floor` | 🟩 run | pkg: Web 92, Dart floor (ubuntu-x64) [pairwise] |
+| `web/test-web/chrome/linux/floor/normal/js/pinned` | 🟩 tested | pkg: Web Chrome, 92 (ubuntu-x64) |
+| `web/test-web/chrome/linux/floor/normal/js/floor` | 🟩 tested | pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |
 | `web/test-web/chrome/linux/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
 | `web/test-web/chrome/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/chrome/linux/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/linux/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web (macos-arm64) [portability] |
-| `web/test-web/chrome/macos/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/chrome/macos/newest/normal/js/pinned` | 🟩 tested | pkg: Web Chrome (macos-arm64) [portability] |
+| `web/test-web/chrome/macos/newest/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/chrome/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/newest/no-writable-files/js/pinned` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/chrome/macos/newest/no-writable-files/js/pinned` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/chrome/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/chrome/macos/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/macos/floor/normal/js/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/chrome/macos/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/chrome/macos/floor/normal/js/pinned` | 🟦 covered | every pair of its values meets in a tested row |
+| `web/test-web/chrome/macos/floor/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/chrome/macos/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
 | `web/test-web/chrome/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/chrome/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/chrome/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web (windows-x64) [portability] |
-| `web/test-web/chrome/windows/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/chrome/windows/newest/normal/js/pinned` | 🟩 tested | pkg: Web Chrome (windows-x64) [portability] |
+| `web/test-web/chrome/windows/newest/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/chrome/windows/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/windows/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/windows/newest/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
@@ -556,40 +544,40 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 | `web/test-web/chrome/windows/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
 | `web/test-web/chrome/windows/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/chrome/windows/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (ubuntu-x64) |
-| `web/test-web/firefox/linux/newest/normal/js/floor` | 🟩 run | pkg: Web Firefox, Dart floor (ubuntu-x64) |
-| `web/test-web/firefox/linux/newest/normal/dart2wasm/pinned` | 🟩 run | pkg: Web Firefox, dart2wasm (ubuntu-x64) |
+| `web/test-web/firefox/linux/newest/normal/js/pinned` | 🟩 tested | pkg: Web Firefox (ubuntu-x64) |
+| `web/test-web/firefox/linux/newest/normal/js/floor` | 🟩 tested | pkg: Web Firefox, Dart floor (ubuntu-x64) |
+| `web/test-web/firefox/linux/newest/normal/dart2wasm/pinned` | 🟩 tested | pkg: Web Firefox, dart2wasm (ubuntu-x64) |
 | `web/test-web/firefox/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/newest/no-writable-files/js/pinned` | 🟩 run | argued, sampled by pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample] |
+| `web/test-web/firefox/linux/newest/no-writable-files/js/pinned` | 🟩 tested | argued, sampled by pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample] |
 | `web/test-web/firefox/linux/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/firefox/linux/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/linux/floor/normal/js/pinned` | 🟩 run | pkg: Web Firefox, 111 (ubuntu-x64) |
-| `web/test-web/firefox/linux/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/firefox/linux/floor/normal/js/pinned` | 🟩 tested | pkg: Web Firefox, 111 (ubuntu-x64) |
+| `web/test-web/firefox/linux/floor/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/firefox/linux/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
 | `web/test-web/firefox/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/firefox/linux/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/linux/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (macos-arm64) [portability] |
-| `web/test-web/firefox/macos/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/firefox/macos/newest/normal/js/pinned` | 🟩 tested | pkg: Web Firefox (macos-arm64) [portability] |
+| `web/test-web/firefox/macos/newest/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/firefox/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/macos/newest/no-writable-files/js/pinned` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/firefox/macos/newest/no-writable-files/js/pinned` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/firefox/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/firefox/macos/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/macos/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/macos/floor/normal/js/pinned` | 🟦 pairs | every pair of its values meets in a run row |
-| `web/test-web/firefox/macos/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/firefox/macos/floor/normal/js/pinned` | 🟦 covered | every pair of its values meets in a tested row |
+| `web/test-web/firefox/macos/floor/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/firefox/macos/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/macos/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
 | `web/test-web/firefox/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/firefox/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/firefox/windows/newest/normal/js/pinned` | 🟩 run | pkg: Web Firefox (windows-x64) [portability] |
-| `web/test-web/firefox/windows/newest/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/firefox/windows/newest/normal/js/pinned` | 🟩 tested | pkg: Web Firefox (windows-x64) [portability] |
+| `web/test-web/firefox/windows/newest/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/firefox/windows/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/windows/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/windows/newest/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
@@ -604,11 +592,11 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 | `web/test-web/firefox/windows/floor/no-writable-files/js/floor` | 🟨 argued | rule 5 |
 | `web/test-web/firefox/windows/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/firefox/windows/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/safari/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web Safari (macos-arm64) |
-| `web/test-web/safari/macos/newest/normal/js/floor` | 🟩 run | pkg: Web Safari, Dart floor (macos-arm64) |
+| `web/test-web/safari/macos/newest/normal/js/pinned` | 🟩 tested | pkg: Web Safari (macos-arm64) |
+| `web/test-web/safari/macos/newest/normal/js/floor` | 🟩 tested | pkg: Web Safari, Dart floor (macos-arm64) |
 | `web/test-web/safari/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/safari/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/safari/macos/newest/no-writable-files/js/pinned` | 🟩 run | argued, sampled by pkg: Web Safari, no-writable-files (macos-arm64) [sample] |
+| `web/test-web/safari/macos/newest/no-writable-files/js/pinned` | 🟩 tested | argued, sampled by pkg: Web Safari, no-writable-files (macos-arm64) [sample] |
 | `web/test-web/safari/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/safari/macos/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/safari/macos/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
@@ -620,23 +608,23 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 | `web/test-web/safari/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 6 |
 | `web/test-web/safari/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/safari/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/iphone-safari/macos/newest/normal/js/pinned` | 🟩 run | pkg: Web iPhone Safari (macos-arm64) |
-| `web/test-web/iphone-safari/macos/newest/normal/js/floor` | 🟩 run | pkg: Web iPhone Safari, Dart floor (macos-arm64) |
+| `web/test-web/iphone-safari/macos/newest/normal/js/pinned` | 🟩 tested | pkg: Web iPhone Safari (macos-arm64) |
+| `web/test-web/iphone-safari/macos/newest/normal/js/floor` | 🟩 tested | pkg: Web iPhone Safari, Dart floor (macos-arm64) |
 | `web/test-web/iphone-safari/macos/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/iphone-safari/macos/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/iphone-safari/macos/newest/no-writable-files/js/pinned` | 🟩 run | argued, sampled by pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample] |
+| `web/test-web/iphone-safari/macos/newest/no-writable-files/js/pinned` | 🟩 tested | argued, sampled by pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample] |
 | `web/test-web/iphone-safari/macos/newest/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/iphone-safari/macos/newest/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/iphone-safari/macos/newest/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/iphone-safari/macos/floor/normal/js/pinned` | 🟩 run | pkg: Web iPhone Safari, 15.4 (macos-arm64) |
-| `web/test-web/iphone-safari/macos/floor/normal/js/floor` | 🟦 pairs | every pair of its values meets in a run row |
+| `web/test-web/iphone-safari/macos/floor/normal/js/pinned` | 🟩 tested | pkg: Web iPhone Safari, 15.4 (macos-arm64) |
+| `web/test-web/iphone-safari/macos/floor/normal/js/floor` | 🟦 covered | every pair of its values meets in a tested row |
 | `web/test-web/iphone-safari/macos/floor/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/iphone-safari/macos/floor/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
 | `web/test-web/iphone-safari/macos/floor/no-writable-files/js/pinned` | 🟨 argued | rule 8 |
 | `web/test-web/iphone-safari/macos/floor/no-writable-files/js/floor` | 🟨 argued | rule 7 |
 | `web/test-web/iphone-safari/macos/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/iphone-safari/macos/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/android-chrome/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web Android Chrome (ubuntu-x64) |
+| `web/test-web/android-chrome/linux/newest/normal/js/pinned` | 🟩 tested | pkg: Web Android Chrome (ubuntu-x64) |
 | `web/test-web/android-chrome/linux/newest/normal/js/floor` | 🟨 argued | rule 9 |
 | `web/test-web/android-chrome/linux/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/android-chrome/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
@@ -652,7 +640,7 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 | `web/test-web/android-chrome/linux/floor/no-writable-files/js/floor` | 🟨 argued | rule 4 |
 | `web/test-web/android-chrome/linux/floor/no-writable-files/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/android-chrome/linux/floor/no-writable-files/dart2wasm/floor` | 🟧 todo | rule 1 |
-| `web/test-web/android-firefox/linux/newest/normal/js/pinned` | 🟩 run | pkg: Web Android Firefox (ubuntu-x64) |
+| `web/test-web/android-firefox/linux/newest/normal/js/pinned` | 🟩 tested | pkg: Web Android Firefox (ubuntu-x64) |
 | `web/test-web/android-firefox/linux/newest/normal/js/floor` | 🟨 argued | rule 3 |
 | `web/test-web/android-firefox/linux/newest/normal/dart2wasm/pinned` | 🟧 todo | rule 1 |
 | `web/test-web/android-firefox/linux/newest/normal/dart2wasm/floor` | 🟧 todo | rule 1 |
@@ -675,11 +663,11 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 
 36 combinations, 8 exist: tested 2, argued 6.
 
-### `make test-device`: each target, normal and with one thing changed
+### `make test-device`: each place, normal and with one thing changed
 
 | system | normal | iPhone simulator | arm64 | arm32 | Dart floor |
 |---|---|---|---|---|---|
-| linux | 🟩 run |  | 🟨 argued | 🟨 argued | 🟨 argued |
+| linux | 🟩 tested |  | 🟨 argued | 🟨 argued | 🟨 argued |
 
 ### Rows that run
 
@@ -714,15 +702,15 @@ Rule 3 is argued by its `rests_on` cell and assumes these pairs do not interact:
 <details>
 <summary>All 8 cells of phones</summary>
 
-| Cell | CellVerdict | From |
+| Cell | Verdict | From |
 |---|---|---|
-| `phones/test-device/linux/android/x64/pinned` | 🟩 run | pkg: Phone Android emulator (ubuntu-x64) |
+| `phones/test-device/linux/android/x64/pinned` | 🟩 tested | pkg: Phone Android emulator (ubuntu-x64) |
 | `phones/test-device/linux/android/x64/floor` | 🟨 argued | rule 2 |
 | `phones/test-device/linux/android/arm64/pinned` | 🟨 argued | rule 1 |
 | `phones/test-device/linux/android/arm64/floor` | 🟨 argued | rule 1 |
 | `phones/test-device/linux/android/arm32/pinned` | 🟨 argued | rule 1 |
 | `phones/test-device/linux/android/arm32/floor` | 🟨 argued | rule 1 |
-| `phones/test-device/macos/iphone/arm64/pinned` | 🟩 run | pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise] |
+| `phones/test-device/macos/iphone/arm64/pinned` | 🟩 tested | pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise] |
 | `phones/test-device/macos/iphone/arm64/floor` | 🟨 argued | rule 3 |
 
 </details>
@@ -731,8 +719,8 @@ Rule 3 is argued by its `rests_on` cell and assumes these pairs do not interact:
 
 | Word | Means |
 |---|---|
-| 🟩 run | a Checks row runs it |
-| 🟦 pairs | no row runs it, but every pair of its values meets in a row that runs |
+| 🟩 tested | a Checks row runs it |
+| 🟦 covered | no row runs it, but every pair of its values meets in a row that runs |
 | 🟨 argued | not run; a rule below gives the reason |
 | 🟪 upstream | the layer below us promises it |
 | 🟧 todo | a gap we mean to close; it has a line in the roadmap |

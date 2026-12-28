@@ -16,7 +16,7 @@ import 'package:cellar/src/format/specs/file_system/format_2_0.dart';
 import 'package:test/test.dart';
 
 import '../../format/store_validator.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 
 /// The fields of [layout] that hold a constant, as their bytes must read.
 List<String> _layoutProblems(
@@ -108,11 +108,11 @@ Future<void> _scenario(Directory root, {required bool checksum}) async {
     await backend.writeStream('s', Stream.value(bytes));
     await backend.write('dir/k', bytes);
     await backend.copy('a', 'c');
-    await backend.move('c', 'moved');
+    await backend.capabilities.mover!.move('c', 'moved');
     await backend.write('onto', bytes);
-    await backend.move('moved', 'onto');
+    await backend.capabilities.mover!.move('moved', 'onto');
     await backend.replaceMetadata('a', metadata: {'m': '2'});
-    await backend.stamp(
+    await backend.capabilities.ageStamps!.stamp(
       'a',
       agedFrom: DateTime.utc(2024),
       ifMatch: (await backend.head('a'))!.etag!,
@@ -121,7 +121,7 @@ Future<void> _scenario(Directory root, {required bool checksum}) async {
     await backend.capabilities.volumes!.create('db/gone');
     await backend.capabilities.volumes!.delete('db/gone');
     await backend.capabilities.volumes!.create('db/kept');
-    final handle = await backend.materialize('a');
+    final handle = await backend.capabilities.materializer!.materialize('a');
     final held = await _folderProblems(root, fileSystemFormat2_0);
     expect(
       held,
@@ -184,11 +184,7 @@ void registerFileSystemSpecTests() {
       final root = await Directory.systemTemp.createTemp('cellar_spec_enc_');
       addTearDown(() => root.delete(recursive: true));
       final inner = FileSystemBackend(root.path);
-      final layer = EncryptedBackend(
-        inner: inner,
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('key'),
-      );
+      final layer = encryptedOver(inner);
       await layer.write('k', Uint8List.fromList([1, 2, 3]));
       await layer.dispose();
       await inner.dispose();

@@ -216,14 +216,36 @@ void registerFileSystemLeftoverTests() {
         final bare = VolatileFileSystem()..lockSupported = false;
         await bare.createFolder('/s');
         const temp = '/s/x.cellar_write.0123456789abcdef';
-        await bare.writeFile(temp, bytes('half'));
         final direct = fileSystemBackendWithSeams('/s', os: bare);
+        // The backend opens first, so the opening's own sweep has run before the
+        // temp exists: the run sweep below is the only one that can see it.
+        await direct.exists('nothing');
+        await bare.writeFile(temp, bytes('half'));
 
         await direct.capabilities.leftovers!.sweep();
         expect(await bare.fileExists(temp), isTrue);
 
-        await direct.exists('nothing');
+        // A new open runs the opening step again, which removes the temp.
+        final reopened = fileSystemBackendWithSeams('/s', os: bare);
+        await reopened.exists('nothing');
         expect(await bare.fileExists(temp), isFalse);
+      });
+
+      test('on a fresh backend whose first call is sweep(), the opening has '
+          'completed when sweep() returns', () async {
+        final bare = VolatileFileSystem()..lockSupported = false;
+        await bare.createFolder('/s');
+        const temp = '/s/x.cellar_write.0123456789abcdef';
+        await bare.writeFile(temp, bytes('half'));
+
+        // Only the opening step removes this temp, where locks are unsupported.
+        final fresh = fileSystemBackendWithSeams('/s', os: bare);
+        await fresh.capabilities.leftovers!.sweep();
+        expect(
+          await bare.fileExists(temp),
+          isFalse,
+          reason: 'sweep() returned before the opening step had run',
+        );
       });
     });
 

@@ -303,8 +303,8 @@ void main() {
       found,
       _expected,
       reason:
-          'the ask hits must be exactly the expected list, which stage 2 '
-          'and later stages empty:\n${found.join('\n')}',
+          'the ask hits must be exactly the expected list:\n'
+          '${found.join('\n')}',
     );
   });
 

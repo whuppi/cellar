@@ -1,0 +1,25 @@
+/// Makes the IndexedDB store of transferred objects with 1.0.0 in Chrome, and
+/// prints its dump. Run through make_web_states.sh.
+@TestOn('browser')
+library;
+
+import 'dart:convert';
+
+import 'package:cellar/cellar_lowlevel.dart' show IndexedDbBackend;
+import 'package:cut_1_0_0/transfers.dart';
+import 'package:cut_1_0_0/web/idb_io.dart';
+import 'package:test/test.dart';
+
+void main() {
+  for (final layered in [false, true]) {
+    final name = layered ? 'transferNoLayer' : 'transferDefaultOff';
+    test(name, () async {
+      await makeTransfers(
+        (partition) => IndexedDbBackend(dbName: '${name}__$partition'),
+        layered: layered,
+      );
+      final dump = await dumpDatabases(['${name}__other']);
+      print('DUMP $name ${base64Encode(dump)}');
+    });
+  }
+}

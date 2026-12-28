@@ -13,3 +13,37 @@ dart_test.yaml
 # but out of the published download — nothing references them on pub.dev.
 assets/cellar-banner-dark-3x.png
 assets/cellar-banner-light-3x.png
+
+# The example Flutter app and the phone suite run from the repo only. The
+# secrets files hold names and settings a consumer never needs, and the phone
+# run's results are a build product.
+example_flutter/
+ci.secrets
+secrets.config
+test-results/
+
+# What `make verify-example` compiles.
+build/
+
+# Secret and credential files, as the root .gitignore names them: a root
+# .pubignore replaces that file for the archive, so they are declared again.
+.env
+.env.local
+.env.production
+.env.development
+.env.test
+.env.*.local
+**/.env
+**/.env.*
+*.token
+*.pem
+*.key
+secrets.json
+secrets*.json
+secrets_*.json
+**/secrets.json
+**/secrets-*.json
+cookies.json
+cookies*.json
+cookies_*.json
+cookies.txt

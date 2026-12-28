@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:cellar/src/backends/indexed_db/store/idb_requests.dart'
+    show jsErrorName;
 import 'package:cellar/src/contract/errors.dart';
 import 'package:web/web.dart' as web;
 
@@ -15,7 +17,8 @@ abstract final class VolumeOpfs {
   /// The folder of every volume, in the origin private file system.
   static const String root = 'cellar-volumes';
 
-  /// The folder at [path], or null when it or the file system is not there.
+  /// The folder at [path], or null when it or the file system is not there. Any
+  /// other failure of the browser is thrown as it is, for the caller to type.
   static Future<web.FileSystemDirectoryHandle?> at(
     String path, {
     bool create = false,
@@ -32,8 +35,8 @@ abstract final class VolumeOpfs {
             )
             .toDart;
       } catch (error, stack) {
-        if (create) Error.throwWithStackTrace(error, stack);
-        return null;
+        if (!create && jsErrorName(error) == 'NotFoundError') return null;
+        Error.throwWithStackTrace(error, stack);
       }
     }
     return folder;

@@ -1,7 +1,8 @@
 import 'package:test/test.dart';
 
-/// The bound of one test, in seconds at a desk. CI multiplies it by the row's
-/// `SLOW`, the factor of its machine, so the same number holds on every row.
+/// The bound of one test, in seconds on the reference machine. CI multiplies it
+/// by the row's `SLOWDOWN`, the factor of its machine, so the same number holds on
+/// every row.
 ///
 /// Every test is bounded. `dart_test.yaml` gives a test with no bound of its
 /// own [defaultSeconds]; a test that needs longer says `timeout: t(N)`, with
@@ -24,12 +25,13 @@ Timeout t(int seconds) {
   return Timeout.factor(seconds / defaultSeconds);
 }
 
-/// The longest bound a test may state, in seconds at a desk. The row guard
-/// adds it, times the row's `SLOWDOWN`, to each test row's limit (`inner_limit_seconds`
-/// in tool/support.yaml); `make test-guards` checks the two agree.
+/// The longest bound a test may state, in seconds on the reference machine. The
+/// row guard adds it, times the row's `SLOWDOWN`, to each test row's limit
+/// (`inner_limit_seconds` in tool/support.yaml); `make test-guards` checks the
+/// two agree.
 const int longestSeconds = 60;
 
-/// What a test with no bound of its own gets, in seconds at a desk: the
-/// `timeout` line of `dart_test.yaml` is one number with this one, which
-/// `make test-guards` checks.
+/// What a test with no bound of its own gets, in seconds on the reference
+/// machine: the `timeout` line of `dart_test.yaml` is one number with this one,
+/// which `make test-guards` checks.
 const int defaultSeconds = 5;

@@ -4,6 +4,7 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/testing/conditions/conditions_conformance.dart';
 import 'package:cellar/src/testing/conditions/conditions_observed.dart';
+import 'package:cellar/src/testing/kit/conformance_bucket.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
@@ -12,7 +13,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// nothing.
 void refusedConditionsLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
-  StorageBackend stack() => built().stack;
+  StorageBackend stack() => built().backend;
   s.check('has no etag', () async {
     await stack().write('a', conditionBytes('one'), conditionsMeta);
 
@@ -85,8 +86,8 @@ void refusedConditionsLaw(Suite s, ConditionsStack Function() built) {
 
   s.check('refuses a conditional Cellar write without announcing it', () async {
     final cellar = Cellar.withBackends({
-      'default': stack(),
-    }, defaultBucket: 'default');
+      conformanceBucket: stack(),
+    }, defaultBucket: conformanceBucket);
     await cellar.open();
     final heard = <CellarChange>[];
     final subscription = cellar.changes.listen(heard.add);

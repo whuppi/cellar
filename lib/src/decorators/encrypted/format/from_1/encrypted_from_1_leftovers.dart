@@ -5,7 +5,8 @@
 /// `<escaped key>.dec.<microseconds>-<size>` with the source `decrypt-cache`,
 /// and decrypted temp objects named
 /// `<key>.__decrypted.<microseconds>-<counter>` with the source
-/// `decrypt-fresh` in the bucket or the plaintext store. It handles only
+/// `decrypt-fresh`, or with no metadata at all, in the bucket or the plaintext
+/// store. It handles only
 /// those old shapes and never writes the current mark.
 ///
 /// Retirement: never (a store any released version wrote opens in every
@@ -21,6 +22,9 @@ const String decryptTempMarker = '.__decrypted.';
 /// The shape of a version 1.0.0 temp's key: the marker, then the time in
 /// microseconds, a dash and the counter.
 final RegExp _versionOneTemp = RegExp(r'\.__decrypted\.\d+-\d+$');
+
+/// The key of a temp with the time it was made, 16 digits from 2001 to 2286.
+final RegExp _timedVersionOneTemp = RegExp(r'\.__decrypted\.\d{16}-\d+$');
 
 /// The shape of a version 1.0.0 cache entry's key: one escaped flat segment,
 /// the marker `.dec.`, the time in microseconds, a dash and the size.
@@ -41,7 +45,7 @@ const int _tempSweepPage = 500;
 bool isDecryptedTempKey(String key) => _versionOneTemp.hasMatch(key);
 
 /// Removes only the decrypted cache entries and temp objects that version
-/// 1.0.0 wrote, in [plaintext] and [inner]; answers false when a leftover
+/// 1.0.0 wrote (a temp whose metadata a crash left out included), in [plaintext] and [inner]; answers false when a leftover
 /// could not be removed so the next open runs the sweep again.
 Future<bool> removeEncryptedFrom1Leftovers({
   required StorageBackend inner,
@@ -75,10 +79,19 @@ Future<bool> _removeLeftovers(
       final isCache = cacheEntries && _versionOneCacheEntry.hasMatch(key);
       final isTemp = _versionOneTemp.hasMatch(key);
       if (!isCache && !isTemp) continue;
-      final source = (await store.head(key))?.metadata['source'];
+      final info = await store.head(key);
+      if (info == null) continue;
+      final source = info.metadata['source'];
+      // Version 1.0.0 stored the decrypted bytes first and their metadata after
+      // them, so a kill in between left bytes that nothing names. It deleted
+      // every key with the marker itself, whatever its metadata.
+      final cut =
+          _timedVersionOneTemp.hasMatch(key) &&
+          info.metadata.isEmpty &&
+          info.contentType == null;
       final remove =
           (isCache && source == _versionOneCacheSource) ||
-          (isTemp && source == _versionOneSource);
+          (isTemp && (source == _versionOneSource || cut));
       if (!remove) continue;
       try {
         await store.delete(key);

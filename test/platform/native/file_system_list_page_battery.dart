@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
@@ -39,6 +40,110 @@ void registerFileSystemListPageTests({bool windowsStyle = false}) {
 }
 
 void _listPageTests() {
+  group('a listing beside a change of the object it reads', () {
+    late VolatileFileSystem disk;
+    late FileSystemBackend backend;
+
+    setUp(() async {
+      disk = VolatileFileSystem(windowsStyle: _windows);
+      backend = fileSystemBackendWithSeams(_storeArg, os: disk);
+      for (final key in ['a', 'k', 'z']) {
+        await backend.write(
+          key,
+          bytes('old-$key'),
+          const WriteOptions(metadata: {'v': '1'}),
+        );
+      }
+    });
+
+    /// Replaces the sidecar of `k` at each stat of it, so the listing's own
+    /// read of the pair gives up, and runs [then] before the read of `k` under
+    /// its stripe.
+    Future<void> contend(Future<void> Function() then) async {
+      final sidecar = '$_store/k$sidecarSuffix';
+      // The sidecar of `a` describes another body, so its time is read.
+      final weak = await disk.readFile('$_store/a$sidecarSuffix');
+      await disk.writeFile(sidecar, weak);
+      var rounds = 0;
+      late Future<void> Function(String path) step;
+      step = (path) async {
+        disk.beforeStat = step;
+        if (path == sidecar) {
+          rounds++;
+          await disk.writeFile(
+            sidecar,
+            Uint8List.fromList([...weak, for (var i = 0; i < rounds; i++) 32]),
+          );
+        } else if (path == '$_store/k' && rounds >= 3) {
+          disk.beforeStat = null;
+          await then();
+        }
+      };
+      disk.beforeStat = step;
+    }
+
+    Future<List<ObjectEntry>> listed(String how) async => how == 'listPage'
+        ? (await backend.listPage('', limit: 9, withInfo: true)).entries
+        : await backend.walk('', withInfo: true).toList();
+
+    for (final how in ['listPage', 'walk']) {
+      test('$how leaves out an object that goes before it is read under its '
+          'lock', () async {
+        var ran = false;
+        await contend(() async {
+          ran = true;
+          await disk.deleteFile('$_store/k');
+          await disk.deleteFile('$_store/k$sidecarSuffix');
+        });
+        final entries = await listed(how);
+        expect(ran, isTrue);
+        expect(entries.map((entry) => entry.key), ['a', 'z']);
+        expect(entries.map((entry) => entry.info), everyElement(isNotNull));
+      });
+
+      test('$how keeps the entry, with a null info, of an object that cannot '
+          'be read under its lock', () async {
+        await contend(
+          () async => disk.makeUnreadable('$_store/k$sidecarSuffix'),
+        );
+        final entries = await listed(how);
+        expect(entries.map((entry) => entry.key), ['a', 'k', 'z']);
+        expect(entries[1].info, isNull);
+        expect(entries[1].storedBytes, 5);
+        await expectLater(backend.head('k'), throwsA(isA<ReadError>()));
+      });
+
+      test('$how gives an object replaced before it is read under its lock as '
+          'one version', () async {
+        await contend(
+          () => disk.writeFile('$_store/k', bytes('a longer body')),
+        );
+        final entry = (await listed(how))[1];
+        expect(entry.key, 'k');
+        expect(entry.info!.size, 13);
+        expect(entry.storedBytes, 13);
+        expect(entry.lastModified, entry.info!.lastModified);
+      });
+
+      test('$how leaves out an object that is gone when its information cannot '
+          'be read', () async {
+        disk.makeUnreadable('$_store/a$sidecarSuffix');
+        // The bodies of a batch are stated in order before any sidecar is read.
+        late Future<void> Function(String path) step;
+        step = (path) async {
+          if (path != '$_store/z') {
+            disk.beforeStat = step;
+            return;
+          }
+          await disk.deleteFile('$_store/a');
+        };
+        disk.beforeStat = step;
+        final entries = await listed(how);
+        expect(entries.map((entry) => entry.key), ['k', 'z']);
+      });
+    }
+  });
+
   group('listing order on the filesystem', () {
     // Names that sit around `/` in plain order: `-`, `.`, `_` and digits
     // sort before it, letters and uppercase after, and non-ASCII names
@@ -169,7 +274,10 @@ void _listPageTests() {
 
         expect(page.entries.map((entry) => entry.key), keys.take(10));
         expect(disk.calls['statFile'], 10);
-        expect(disk.calls['readFile'], isNull);
+        // The page reads the clock once, at its end (the table's one per page);
+        // no sidecar is among the files read.
+        expect(disk.readPaths, everyElement(endsWith('/.cellar/clock')));
+        expect(disk.readPaths, hasLength(1));
         expect(disk.calls['openRead'], isNull);
         expect(disk.calls['fileExists'], isNull);
         expect(page.cursor, isNotNull);
@@ -186,7 +294,10 @@ void _listPageTests() {
           // showed: one read each, with no stat of the sidecar.
           expect(disk.calls['statFile'], 10);
           expect(disk.calls['readFilePrefix'], 10);
-          expect(disk.calls['readFile'], isNull);
+          // The page's one whole-file read is the clock, at its end; the
+          // sidecars are read by prefix, never whole.
+          expect(disk.readPaths, everyElement(endsWith('/.cellar/clock')));
+          expect(disk.readPaths, hasLength(1));
           expect(disk.calls['openRead'], isNull);
           expect(page.entries.map((entry) => entry.info?.key), keys.take(10));
         },
@@ -255,10 +366,20 @@ void _listPageTests() {
         expect(listed.metadata, head.metadata);
         expect(listed.etag, head.etag);
         // One body stat; the sidecar, which is longer than 4,096 bytes, read by
-        // its first 4,096 and then whole.
+        // its first 4,096 and then whole. The page also reads the clock once,
+        // at its end (the table's one per page), so two whole-file reads: the
+        // sidecar's and the clock's.
         expect(disk.calls['statFile'], 1);
         expect(disk.calls['readFilePrefix'], 1);
-        expect(disk.calls['readFile'], 1);
+        expect(
+          disk.readPaths.where((p) => p.endsWith('.meta.json')),
+          hasLength(1),
+        );
+        expect(
+          disk.readPaths.where((p) => p.endsWith('/.cellar/clock')),
+          hasLength(1),
+        );
+        expect(disk.calls['readFile'], 2);
       });
 
       test('a sidecar that names another body gives the weak form, and only '
@@ -312,29 +433,29 @@ void _listPageTests() {
         ]);
       });
 
-      test(
-        'a resumed page at the end lists only the folders on the path to its '
-        'cursor and the ones it fills from',
-        () async {
-          // The page before the last ends at g09/s08/o9.
-          final cursor = 'kg09/s08/o9';
-          final page = await backend.listPage('', cursor: cursor, limit: 10);
+      test('a resumed page at the end lists only the folders on the path to its '
+          'cursor and the ones it fills from', () async {
+        // The page before the last ends at g09/s08/o9.
+        final cursor = 'kg09/s08/o9';
+        final page = await backend.listPage('', cursor: cursor, limit: 10);
 
-          expect(page.entries.map((entry) => entry.key), keys.skip(990));
-          expect(page.cursor, isNull);
-          // The bound: the root, each folder on the path to the cursor (g09 and
-          // g09/s08), and each folder entered after it to fill the page
-          // (g09/s09). The 98 folders before the cursor are never listed.
-          expect(disk.listings.map((listing) => listing.path), [
-            '$_store/',
-            '$_store/g09',
-            '$_store/g09/s08',
-            '$_store/g09/s09',
-          ]);
-          expect(disk.calls['statFile'], 10);
-          expect(disk.calls['readFile'], isNull);
-        },
-      );
+        expect(page.entries.map((entry) => entry.key), keys.skip(990));
+        expect(page.cursor, isNull);
+        // The bound: the root, each folder on the path to the cursor (g09 and
+        // g09/s08), and each folder entered after it to fill the page
+        // (g09/s09). The 98 folders before the cursor are never listed.
+        expect(disk.listings.map((listing) => listing.path), [
+          '$_store/',
+          '$_store/g09',
+          '$_store/g09/s08',
+          '$_store/g09/s09',
+        ]);
+        expect(disk.calls['statFile'], 10);
+        // The page's one whole-file read is the clock, at its end (the table's
+        // one per page); no sidecar is read.
+        expect(disk.readPaths, everyElement(endsWith('/.cellar/clock')));
+        expect(disk.readPaths, hasLength(1));
+      });
 
       test(
         'a whole walk stats each object once and never lists recursively',
@@ -356,7 +477,12 @@ void _listPageTests() {
           expect(seen, 1000);
           expect(disk.listings.every((listing) => !listing.recursive), isTrue);
           expect(disk.calls['statFile'], 1000);
-          expect(disk.calls['readFile'], isNull);
+          // 1,000 objects in pages of 10 are 100 pages, and each page reads the
+          // clock once at its end (the table's one per page). Nothing else is
+          // read whole.
+          expect(pages, 100);
+          expect(disk.readPaths, everyElement(endsWith('/.cellar/clock')));
+          expect(disk.readPaths, hasLength(100));
         },
       );
     });
@@ -384,9 +510,11 @@ void _listPageTests() {
             {for (var i = 0; i < 200; i++) 'many/k$i': '$i'},
           );
           // 200 objects, each with a sidecar under 4,096 bytes: one prefix read
-          // of each, and no whole-file read.
+          // of each. The 200 fit one page of 256, which reads the clock once at
+          // its end (the table's one per page); no sidecar is read whole.
           expect(disk.calls['readFilePrefix'], 200);
-          expect(disk.calls['readFile'], isNull);
+          expect(disk.readPaths, everyElement(endsWith('/.cellar/clock')));
+          expect(disk.readPaths, hasLength(1));
           expect(disk.maxReadsInFlight, greaterThan(1));
           expect(disk.maxReadsInFlight, lessThanOrEqualTo(32));
           expect(disk.listings.every((listing) => !listing.recursive), isTrue);

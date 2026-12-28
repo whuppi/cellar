@@ -30,8 +30,12 @@ final class RuleRun {
 
 const _src = 'lib/src/';
 const _os = 'lib/src/backends/file_system/os/';
-const _legacy = ['lib/src/core/', 'lib/src/event_loop/'];
+const _dissolved = ['lib/src/core/', 'lib/src/event_loop/'];
 const _sizeLimit = 600;
+
+/// One string that a tool writes, line for line the text of a JSON file. It has
+/// no code to read, so the size limit does not apply to it.
+const _vectorText = 'lib/src/testing/seal_cipher/seal_vectors.dart';
 
 String _read(String path) => File(path).readAsStringSync();
 
@@ -51,6 +55,7 @@ String? layerOf(String path) {
     'rules' ||
     'cellar' ||
     'testing' ||
+    'encryption' ||
     'format' => parts.first,
     'backends' ||
     'decorators' when parts.length > 2 => '${parts[0]}/${parts[1]}',
@@ -58,15 +63,20 @@ String? layerOf(String path) {
   };
 }
 
-/// The layer of a path a file imports: a layer, `legacy` for a folder the
+/// The layer of a path a file imports: a layer, `dissolved` for a folder the
 /// target dissolves, or `other` for a library or an unplaced file.
 String _layerOfTarget(String target) {
-  if (_legacy.any((p) => target.startsWith(p))) return 'legacy';
+  if (_dissolved.any((p) => target.startsWith(p))) return 'dissolved';
   return layerOf(target) ?? 'other';
 }
 
-bool _eventLoopFoundation(String path) =>
-    path.startsWith('lib/src/foundation/event_loop/');
+/// Whether [path] is in one of the three seams of the foundation: the turn of
+/// the event loop, the elapsed-time reading behind the clock, and the buffer a
+/// chunk is gathered in.
+bool _foundationSeam(String path) =>
+    path.startsWith('lib/src/foundation/chunk_buffer/') ||
+    path.startsWith('lib/src/foundation/event_loop/') ||
+    path.startsWith('lib/src/foundation/monotonic/');
 
 /// The breach of one import [uri] written in [path], which is in [layer], under
 /// the layer law, or null.
@@ -75,24 +85,25 @@ String? _lawBreach(String path, String layer, String uri) {
     final library = uri.substring('dart:'.length);
     final banned = switch (layer) {
       'foundation' =>
-        _eventLoopFoundation(path)
-            ? const <String>[]
-            : const ['io', 'js_interop'],
-      'contract' || 'rules' || 'format' => const ['io', 'js_interop', 'ffi'],
+        _foundationSeam(path) ? const <String>[] : const ['io', 'js_interop'],
+      'contract' ||
+      'rules' ||
+      'format' ||
+      'encryption' => const ['io', 'js_interop', 'ffi'],
       _ => const <String>[],
     };
     return banned.contains(library) ? 'imports $uri' : null;
   }
   final resolved = resolveTarget(path, uri);
   if (resolved == null) {
-    const pure = {'foundation', 'contract', 'rules', 'format'};
+    const pure = {'foundation', 'contract', 'rules', 'format', 'encryption'};
     final package = uri.split('/').first.substring('package:'.length);
     final allowed =
-        package == 'meta' || (_eventLoopFoundation(path) && package == 'web');
+        package == 'meta' || (_foundationSeam(path) && package == 'web');
     return pure.contains(layer) && !allowed ? 'imports $uri (a package)' : null;
   }
   final target = _layerOfTarget(resolved);
-  if (target == 'legacy') return 'imports $uri (core/ or event_loop/)';
+  if (target == 'dissolved') return 'imports $uri (core/ or event_loop/)';
   if (target == 'other') return null;
   if (layer == 'testing') return null;
   if (layer == 'cellar') {
@@ -103,9 +114,24 @@ String? _lawBreach(String path, String layer, String uri) {
     'contract' => const {'contract', 'foundation'},
     'rules' => const {'rules', 'format', 'contract', 'foundation'},
     'format' => const {'format', 'contract', 'foundation'},
-    _ => {layer, 'foundation', 'contract', 'rules', 'format'},
+    'encryption' => const {'encryption', 'contract', 'foundation'},
+    _ => {
+      layer,
+      'foundation',
+      'contract',
+      'rules',
+      'format',
+      if (layer.startsWith('decorators/')) 'encryption',
+    },
   };
   return allowed.contains(target) ? null : 'imports $uri ($target)';
+}
+
+/// The breach of the layer law when [path] imports [uri], or null when the law
+/// allows it or does not place [path].
+String? layerBreach(String path, String uri) {
+  final layer = layerOf(path);
+  return layer == null ? null : _lawBreach(path, layer, uri);
 }
 
 RuleRun _l1(List<String> files) {
@@ -262,7 +288,7 @@ RuleRun _p4(List<String> files) {
 
 /// Where each native name is looked up: the pattern of the name and the
 /// folder under os/ that may hold it (P5). Win32 names
-/// have no list in the plan, so they are not checked here.
+/// have no such list, so they are not checked here.
 final _symbolHomes = [
   (
     RegExp(r'''['"](flock|open|close|fsync|link|strerror)['"]'''),
@@ -501,6 +527,137 @@ RuleRun _p7(List<String> files) {
   );
 }
 
+/// The names a helper is held by: a parameter or local that is named as the
+/// helper is, or whose declared type names `HelperIsolate`.
+const _helperNames = {'helperIsolate', '_helperIsolate'};
+
+bool _holdsHelper(String name, String declaration) =>
+    _helperNames.contains(name) || declaration.contains('HelperIsolate');
+
+/// The helper-holding names a function declares: its parameters and its locals.
+final class _HelperDeclarations extends RecursiveAstVisitor<void> {
+  final Set<String> names = {};
+
+  @override
+  void visitFormalParameterList(FormalParameterList node) {
+    for (final parameter in node.parameters) {
+      final name = parameter.name?.lexeme;
+      if (name != null && _holdsHelper(name, parameter.toSource())) {
+        names.add(name);
+      }
+    }
+    super.visitFormalParameterList(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    final name = node.name.lexeme;
+    final declared = node.parent?.parent?.toSource() ?? '';
+    if (_holdsHelper(name, declared)) names.add(name);
+    super.visitVariableDeclaration(node);
+  }
+}
+
+/// The names of a function that give a closure literal to `run` while a closure
+/// of the same function names the helper. The closure given to run shares the
+/// context of the function it is written in, and the context of a closure is
+/// every variable of its scope, not only the names its body uses: so the helper
+/// would be sent with the closure, and the message fails with it unsendable.
+final class _HelperCaptures extends RecursiveAstVisitor<void> {
+  _HelperCaptures(this.report);
+
+  final void Function(String what) report;
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    _check(node);
+    super.visitFunctionDeclaration(node);
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    _check(node);
+    super.visitMethodDeclaration(node);
+  }
+
+  void _check(AstNode function) {
+    final declarations = _HelperDeclarations();
+    function.accept(declarations);
+    if (declarations.names.isEmpty) return;
+    final gives = _RunLiterals();
+    function.accept(gives);
+    if (!gives.found) return;
+    final closures = _Closures();
+    function.accept(closures);
+    for (final closure in closures.found) {
+      final names = _NamesIn();
+      closure.accept(names);
+      for (final name
+          in names.found.intersection(declarations.names).toList()..sort()) {
+        report(
+          'a function gives a closure to run and a closure of it names $name: '
+          'the closure given to run shares the context, and sending it would '
+          'send the helper too',
+        );
+      }
+    }
+  }
+}
+
+/// Whether a function gives a closure literal to `run`.
+final class _RunLiterals extends RecursiveAstVisitor<void> {
+  bool found = false;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final args = node.argumentList.arguments;
+    if (node.methodName.name == 'run' &&
+        args.isNotEmpty &&
+        args.first is FunctionExpression) {
+      found = true;
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// Every closure written in a function, the closures given to run among them.
+final class _Closures extends RecursiveAstVisitor<void> {
+  final List<FunctionExpression> found = [];
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    // A declared function's own signature and body are a FunctionExpression
+    // under the declaration: that is not a closure written in the function.
+    if (node.parent is! FunctionDeclaration) found.add(node);
+    super.visitFunctionExpression(node);
+  }
+}
+
+/// The names a closure's body uses.
+final class _NamesIn extends RecursiveAstVisitor<void> {
+  final Set<String> found = {};
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    found.add(node.name);
+    super.visitSimpleIdentifier(node);
+  }
+}
+
+RuleRun _p7b(List<String> files) {
+  final out = <Breach>[];
+  for (final path in files) {
+    final unit = _parse(_read(path));
+    unit.accept(_HelperCaptures((what) => out.add(Breach('P7b', path, what))));
+  }
+  return RuleRun(
+    'P7b',
+    'a closure given to run shares no context with a helper the function holds',
+    files.length,
+    out,
+  );
+}
+
 RuleRun _p8(List<String> files) {
   const iface = '${_os}file_system_os.dart';
   final out = <Breach>[];
@@ -683,6 +840,7 @@ RuleRun _size(List<String> files) {
   final out = <Breach>[];
   var checked = 0;
   for (final path in files.where((p) => p.startsWith(_src))) {
+    if (path == _vectorText) continue;
     checked++;
     final lines = nonDocLines(_read(path));
     if (lines > _sizeLimit) {
@@ -797,6 +955,7 @@ List<RuleRun> runLayoutRules() {
     _p5(files),
     _p6(files),
     _p7(files),
+    _p7b(files),
     _p8(files),
     _s1(files),
     _s2(files),

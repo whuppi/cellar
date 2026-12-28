@@ -1,0 +1,11 @@
+name: seal_stream_bench
+publish_to: none
+
+# A package of its own, so that cellar depends on no cipher. `make bench-seal`
+# writes pubspec_overrides.yaml, which says where cellar_ciphers is.
+environment:
+  sdk: ">=3.13.3 <4.0.0"
+
+dependencies:
+  cellar: any
+  cellar_ciphers: any

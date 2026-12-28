@@ -6,6 +6,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/failure_mapping.dart';
 import 'package:cellar/src/backends/file_system/store/object_pairs.dart';
+import 'package:cellar/src/backends/file_system/store/own_files.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_opening.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
@@ -21,6 +22,7 @@ final class ObjectReads {
     required this._context,
     required this._gate,
     required this._opening,
+    required this._ownFiles,
     required this._pairs,
     required this._paths,
     required this._failures,
@@ -28,27 +30,35 @@ final class ObjectReads {
   final StoreContext _context;
   final CommitGate _gate;
   final StoreOpening _opening;
+  final OwnFiles _ownFiles;
   final ObjectPairs _pairs;
   final StorePaths _paths;
   final FailureMapping _failures;
 
   /// What `FileSystemBackend.readStream` does.
   Stream<List<int>> readStream(String key) {
-    return _readStream(key, _opening.forStream());
+    return _readStream(key, _opening.forStream(key));
   }
 
   Stream<List<int>> _readStream(String key, Future<void>? ready) async* {
     _context.checkNotDisposed();
     if (ready != null) await ready;
     final file = _paths.file(key);
-    if (!await _opening.reading(key, () => _context.os.fileExists(file))) {
-      throw ObjectNotFoundError(key);
-    }
+    // The body is opened after this look, so it can be gone by then: an open
+    // that fails looks again.
+    await _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
+      await _requireBody(key, file);
+    });
     final kept = _context.verifyReads
         ? await _opening.reading(key, () => _keptCrc(file))
         : null;
     if (kept == null) {
-      yield* _failures.stream(key, _context.os.openRead(file));
+      yield* _failures.stream(
+        key,
+        _context.os.openRead(file),
+        onUnread: () => _requireBody(key, file),
+      );
       return;
     }
     // The bytes go to the caller as they are read; the check comes when the
@@ -57,11 +67,19 @@ final class ObjectReads {
     await for (final chunk in _failures.stream(
       key,
       _context.os.openRead(file),
+      onUnread: () => _requireBody(key, file),
     )) {
       crc.add(chunk);
       yield chunk;
     }
     await _checkRead(key, file, kept, crc.value);
+  }
+
+  /// Throws [ObjectNotFoundError] when [key] has no body at [file].
+  Future<void> _requireBody(String key, String file) async {
+    if (await _context.os.fileExists(file)) return;
+    await _gate.checkEpoch();
+    throw ObjectNotFoundError(key);
   }
 
   /// What `FileSystemBackend.read` does.
@@ -72,13 +90,17 @@ final class ObjectReads {
         ? await _opening.reading(key, () => _keptCrc(path))
         : null;
     final bytes = await _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       try {
         return await _context.os.readFile(path);
       } on FileSystemException catch (error, stack) {
         // Subtype varies by substrate (PathNotFoundException on the real
         // filesystem, base FileSystemException on dart:io-compatible
         // fakes) — decide not-found by existence, then rethrow.
-        if (!await _context.os.fileExists(path)) throw ObjectNotFoundError(key);
+        if (!await _context.os.fileExists(path)) {
+          await _gate.checkEpoch();
+          throw ObjectNotFoundError(key);
+        }
         Error.throwWithStackTrace(error, stack);
       }
     });
@@ -94,7 +116,7 @@ final class ObjectReads {
   ) async {
     final facts = await _context.os.statFile(path);
     if (facts == null) return null;
-    final crcs = await _pairs.committedCrcsAt(path);
+    final crcs = await _pairs.committedCrcsAt(path, facts);
     return crcs.isEmpty ? null : (facts: facts, crcs: crcs);
   }
 
@@ -117,12 +139,15 @@ final class ObjectReads {
     int actual,
   ) async {
     if (_namedBy(kept.crcs, kept.facts.size, actual)) return;
-    final now = await _opening.reading(key, () => _context.os.statFile(path));
-    if (now == null || !_pairs.sameBody(now, kept.facts)) return;
-    throw CorruptedObjectError(
-      key,
-      cause: _mismatch(kept.facts.size, actual, kept.crcs),
-    );
+    await _opening.reading(key, () async {
+      final now = await _context.os.statFile(path);
+      if (now == null || !_pairs.sameBody(now, kept.facts)) return;
+      await _gate.checkEpoch();
+      throw CorruptedObjectError(
+        key,
+        cause: _mismatch(kept.facts.size, actual, kept.crcs),
+      );
+    });
   }
 
   static String _mismatch(
@@ -143,18 +168,26 @@ final class ObjectReads {
   /// is read.
   static const int _verifyAttempts = 4;
 
-  /// What `FileSystemBackend.verify` does.
+  /// What `verify` of the verifier of `FileSystemBackend` does.
   Future<VerifyOutcome> verify(String key) async {
     _context.checkNotDisposed();
     final path = _paths.file(key);
-    return _opening.reading(
-      key,
-      () => _gate.readingPair(
-        key,
-        () => _verifyRounds(key, path),
-        ifAbsent: () => throw ObjectNotFoundError(key),
-      ),
-    );
+    return _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
+      try {
+        return await _gate.readingPair(
+          key,
+          () => _verifyRounds(key, path),
+          ifAbsent: () => throw ObjectNotFoundError(key),
+        );
+      } on ObjectNotFoundError catch (error, stack) {
+        await _gate.checkEpoch();
+        Error.throwWithStackTrace(error, stack);
+      } on CorruptedObjectError catch (error, stack) {
+        await _gate.checkEpoch();
+        Error.throwWithStackTrace(error, stack);
+      }
+    });
   }
 
   /// The checks of [verify] without the key's stripe lock: a body replaced
@@ -164,7 +197,7 @@ final class ObjectReads {
     for (var attempt = 0; attempt < _verifyAttempts; attempt++) {
       final facts = await _context.os.statFile(path);
       if (facts == null) throw ObjectNotFoundError(key);
-      final crcs = await _pairs.committedCrcsAt(path);
+      final crcs = await _pairs.committedCrcsAt(path, facts);
       if (crcs.isEmpty) {
         // A body replaced since the stat has an entry this stat does not
         // match, which must not read as a missing checksum.
@@ -204,6 +237,7 @@ final class ObjectReads {
   }) async {
     _context.checkNotDisposed();
     return _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       try {
         return await _context.os.readFileRange(
           _paths.file(key),
@@ -213,6 +247,7 @@ final class ObjectReads {
       } on FileSystemException catch (error, stack) {
         // Same substrate-varying subtype as in read() — decide by existence.
         if (!await _context.os.fileExists(_paths.file(key))) {
+          await _gate.checkEpoch();
           throw ObjectNotFoundError(key);
         }
         Error.throwWithStackTrace(error, stack);
@@ -223,11 +258,17 @@ final class ObjectReads {
   /// What `FileSystemBackend.head` does.
   Future<ObjectInfo?> head(String key) async {
     _context.checkNotDisposed();
-    return _opening.reading(
-      key,
-      () =>
-          _gate.readingPair(key, () => _headRounds(key), ifAbsent: () => null),
-    );
+    return _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
+      final info = await _gate.readingPair(
+        key,
+        () => _headRounds(key),
+        ifAbsent: () => null,
+      );
+      // A missing key is answered only under a mark this build may use.
+      if (info == null) await _gate.checkEpoch();
+      return info;
+    });
   }
 
   /// The information of [key] read in rounds without its stripe lock. The body
@@ -258,9 +299,11 @@ final class ObjectReads {
   /// What `FileSystemBackend.exists` does.
   Future<bool> exists(String key) async {
     _context.checkNotDisposed();
-    return _opening.reading(
-      key,
-      () => _context.os.fileExists(_paths.file(key)),
-    );
+    return _opening.reading(key, () async {
+      if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
+      final present = await _context.os.fileExists(_paths.file(key));
+      if (!present) await _gate.checkEpoch();
+      return present;
+    });
   }
 }

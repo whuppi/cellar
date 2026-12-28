@@ -14,7 +14,7 @@ import 'package:test/test.dart';
 
 import '../../batteries/ask_law.dart';
 import '../../harness/backup_model_os.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/in_memory_backend.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
@@ -55,7 +55,7 @@ Future<AskSeen> _excludeSeen(BackupSystem system, Object? value) async {
         roots: roots,
         buckets: {'main': BucketConfig(excludeFromBackup: value! as bool)},
         defaultBucket: 'main',
-        onNotice: notices.add,
+        onNotice: (notice) => notices.add(notice.message),
       );
       await cellar.open();
       await cellar.write('k', Uint8List.fromList([1]));
@@ -106,6 +106,7 @@ void registerAskLawNativeTests() {
   _registerTrustedNowAsk();
   _registerDefaultConstructorAsks();
   _registerBucketConfigAsks();
+  _registerEncryptionModeAsk();
   _registerMaterializeAsks();
   _registerVerifyAsk();
   _registerVolumeParameterAsks();
@@ -130,6 +131,7 @@ void _registerTrustedNowAsk() {
           return calls == 1 ? now : now.add(const Duration(days: 30));
         };
       }
+      final evictionErrors = <String>[];
       final cellar = Cellar(
         name: 'app',
         roots: StorageRoots(
@@ -146,6 +148,9 @@ void _registerTrustedNowAsk() {
         },
         defaultBucket: 'main',
         trustedNow: source,
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.open();
       try {
@@ -157,6 +162,7 @@ void _registerTrustedNowAsk() {
         }
         await cellar.write('old', Uint8List(10));
         await cellar.runLifecycle();
+        expect(evictionErrors, isEmpty);
         return AskSeen(await cellar.exists('old') ? 'kept' : 'deleted');
       } finally {
         await cellar.dispose();
@@ -211,8 +217,8 @@ Future<Cellar> _openDefault(
   String? keyPrefix,
   CellarEncryption? encryption,
   StorageRoots? roots,
-  EvictionErrorCallback? onEvictionError,
-  void Function(String message)? onNotice,
+  void Function(LifecycleFailure failure)? onLifecycleError,
+  void Function(StorageNotice notice)? onNotice,
 }) async {
   final cellar = Cellar(
     name: name,
@@ -226,7 +232,7 @@ Future<Cellar> _openDefault(
           persistent: '${base.path}/support',
           purgeable: '${base.path}/cache',
         ),
-    onEvictionError: onEvictionError,
+    onLifecycleError: onLifecycleError,
     onNotice: onNotice,
   );
   await cellar.open();
@@ -290,13 +296,7 @@ void _registerDefaultConstructorAsks() {
 
   _askNative(
     'ask: Cellar.encryption',
-    <Object?>[
-      null,
-      CellarEncryption(
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      ),
-    ],
+    <Object?>[null, testEncryption()],
     (value) => _inBase((base) async {
       final cellar = await _openDefault(
         base,
@@ -344,8 +344,8 @@ void _registerDefaultConstructorAsks() {
   );
 
   _askNative(
-    'ask: Cellar.onEvictionError',
-    <Object?>[null, (String bucket, String? key, Object error) {}],
+    'ask: Cellar.onLifecycleError',
+    <Object?>[null, (LifecycleFailure failure) {}],
     (value) => withFileSystemOs(VolatileFileSystem(), () async {
       final errors = <String>[];
       final heard = Completer<void>();
@@ -357,15 +357,18 @@ void _registerDefaultConstructorAsks() {
             lifecycle: Lifecycle(
               maxBytes: 10,
               runInterval: const Duration(milliseconds: 20),
-              canEvict: (entry) => throw StateError('refused'),
+              canEvict: (_) => throw StateError('refused'),
             ),
           ),
         },
         defaultBucket: 'main',
-        onEvictionError: value == null
+        onLifecycleError: value == null
             ? null
-            : (bucket, key, error) {
-                errors.add('$bucket/${key ?? 'null'}/${error.runtimeType}');
+            : (failure) {
+                errors.add(
+                  '${failure.bucket}/${failure.key ?? 'null'}/'
+                  '${failure.error.runtimeType}',
+                );
                 if (!heard.isCompleted) heard.complete();
               },
       );
@@ -385,7 +388,7 @@ void _registerDefaultConstructorAsks() {
 
   _askNative(
     'ask: Cellar.onNotice',
-    <Object?>[null, (String m) {}],
+    <Object?>[null, (StorageNotice notice) {}],
     (value) => withFileSystemOs(VolatileFileSystem(), () async {
       final notices = <String>[];
       final cellar = Cellar(
@@ -393,7 +396,9 @@ void _registerDefaultConstructorAsks() {
         roots: StorageRoots(persistent: '/p', purgeable: '/c'),
         buckets: {'main': const BucketConfig(excludeFromBackup: true)},
         defaultBucket: 'main',
-        onNotice: value == null ? null : notices.add,
+        onNotice: value == null
+            ? null
+            : (notice) => notices.add(notice.message),
       );
       await cellar.open();
       await cellar.write('k', Uint8List(1));
@@ -468,14 +473,19 @@ void _registerBucketConfigAsks() {
       Lifecycle(maxBytes: 10, runInterval: const Duration(days: 1)),
     ],
     (value) => _inBase((base) async {
+      final evictionErrors = <String>[];
       final cellar = await _openDefault(
         base,
         buckets: {'main': BucketConfig(lifecycle: value as Lifecycle?)},
+        onLifecycleError: (failure) => evictionErrors.add(
+          '${failure.bucket}/${failure.key}: ${failure.error}',
+        ),
       );
       await cellar.runLifecycle();
       await cellar.write('k1', Uint8List(10));
       await cellar.write('k2', Uint8List(10));
       await cellar.runLifecycle();
+      expect(evictionErrors, isEmpty);
       final count = (await cellar.listKeys('')).length;
       await cellar.dispose();
       return AskSeen(count.toString());
@@ -506,6 +516,108 @@ void _registerBucketConfigAsks() {
       return AskSeen(outcome);
     }),
   );
+}
+
+/// What a bucket opened with [config] does in a cellar with encryption, over a
+/// store that already holds a plain and an encrypted object. A write is shown
+/// as the file it left, `plain` or `encrypted`; a call that fails as its error.
+Future<AskSeen> _encryptionModeSeen(BucketConfig config) =>
+    _inBase((base) async {
+      final body = Uint8List.fromList('the body'.codeUnits);
+      final before = await _openDefault(
+        base,
+        buckets: const {
+          'main': BucketConfig(encryptionMode: EncryptionMode.byDefault),
+        },
+        encryption: testEncryption(),
+      );
+      await before.write('was-plain', body, encrypt: false);
+      await before.write('was-encrypted', body, encrypt: true);
+      await before.dispose();
+
+      final cellar = await _openDefault(
+        base,
+        buckets: {'main': config},
+        encryption: testEncryption(),
+      );
+      File file(String key) => File('${base.path}/support/app/main/$key');
+      Future<String> written(String key, {bool? encrypt}) async {
+        try {
+          await cellar.write(key, body, encrypt: encrypt);
+        } on ArgumentError {
+          expect(file(key).existsSync(), isFalse);
+          return 'ArgumentError';
+        } on CapabilityMissingError {
+          expect(file(key).existsSync(), isFalse);
+          return 'CapabilityMissingError';
+        }
+        expect(await cellar.read(key), body);
+        final stored = String.fromCharCodes(file(key).readAsBytesSync());
+        return stored == 'the body' ? 'plain' : 'encrypted';
+      }
+
+      Future<String> read(String key) async {
+        try {
+          expect(await cellar.read(key), body);
+          return 'read';
+        } on UnencryptedObjectError {
+          return 'UnencryptedObjectError';
+        } on EncryptionKeyMissingError {
+          return 'EncryptionKeyMissingError';
+        }
+      }
+
+      final seen = [
+        'write: ${await written('untold')}',
+        'write as plain: ${await written('plain', encrypt: false)}',
+        'write encrypted: ${await written('encrypted', encrypt: true)}',
+        'plain object: ${await read('was-plain')}',
+        'encrypted object: ${await read('was-encrypted')}',
+      ];
+      await cellar.dispose();
+      return AskSeen(seen.join(', '));
+    });
+
+void _registerEncryptionModeAsk() {
+  test('ask: BucketConfig.encryptionMode', () async {
+    final seen = <EncryptionMode, Object?>{};
+    final outcome = await askLaw(
+      'ask: BucketConfig.encryptionMode',
+      values: EncryptionMode.values,
+      observe: (value) async {
+        final mode = value! as EncryptionMode;
+        final answer = await _encryptionModeSeen(
+          BucketConfig(encryptionMode: mode),
+        );
+        seen[mode] = answer.seen;
+        return answer;
+      },
+    );
+    expect(outcome, AskOutcome.kept);
+    expect(seen, {
+      EncryptionMode.required:
+          'write: encrypted, write as plain: ArgumentError, '
+          'write encrypted: encrypted, plain object: UnencryptedObjectError, '
+          'encrypted object: read',
+      EncryptionMode.byDefault:
+          'write: encrypted, write as plain: plain, '
+          'write encrypted: encrypted, plain object: read, '
+          'encrypted object: read',
+      EncryptionMode.onRequest:
+          'write: plain, write as plain: plain, '
+          'write encrypted: encrypted, plain object: read, '
+          'encrypted object: read',
+      EncryptionMode.none:
+          'write: plain, write as plain: plain, '
+          'write encrypted: CapabilityMissingError, plain object: read, '
+          'encrypted object: EncryptionKeyMissingError',
+    });
+    expect(
+      (await _encryptionModeSeen(const BucketConfig())).seen,
+      seen[EncryptionMode.required],
+      reason: 'the default is required',
+    );
+  });
 }
 
 void _registerMaterializeAsks() {
@@ -540,10 +652,7 @@ void _registerMaterializeAsks() {
       final cellar = Cellar.withBackends(
         {'a': backend},
         defaultBucket: 'a',
-        encryption: CellarEncryption(
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('k'),
-        ),
+        encryption: testEncryption(),
       );
       await cellar.open();
       await cellar.write('k', Uint8List.fromList('plain'.codeUnits));
@@ -623,34 +732,24 @@ void _registerVolumeParameterAsks() {
     (value) => _inBase((base) async {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('v', bucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
   );
 
   _askNative(
-    'ask: Volumes.list.bucket',
+    'ask: Volumes.listKeys.bucket',
     <Object?>['a', 'b'],
     (value) => _inBase((base) async {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('x', bucket: 'a');
       await volumes.create('y', bucket: 'b');
-      final listed = (await volumes.list(bucket: value! as String)).join(',');
-      await cellar.dispose();
-      return AskSeen(listed);
-    }),
-  );
-
-  _askNative(
-    'ask: Volumes.list.prefix',
-    <Object?>['x', ''],
-    (value) => _inBase((base) async {
-      final (cellar, volumes) = await volumeCellar(base);
-      await volumes.create('x/1', bucket: 'a');
-      await volumes.create('y/2', bucket: 'a');
-      final listed = (await volumes.list(prefix: value! as String)).join(',');
+      final listed = (await volumes.listKeys(
+        '',
+        bucket: value! as String,
+      )).join(',');
       await cellar.dispose();
       return AskSeen(listed);
     }),
@@ -681,8 +780,8 @@ void _registerVolumeParameterAsks() {
       await volumes.create('v', bucket: 'a');
       await volumes.create('v', bucket: 'b');
       await volumes.delete('v', bucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
@@ -714,8 +813,8 @@ void _registerVolumeParameterAsks() {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('src', bucket: 'a');
       await volumes.copy('src', 'dst', bucket: 'a', toBucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
@@ -734,7 +833,7 @@ void _registerVolumeParameterAsks() {
       } on ObjectNotFoundError {
         outcome = 'missing';
       }
-      final a = (await volumes.list(bucket: 'a')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
       await cellar.dispose();
       return AskSeen('$a:$outcome');
     }),
@@ -747,8 +846,8 @@ void _registerVolumeParameterAsks() {
       final (cellar, volumes) = await volumeCellar(base);
       await volumes.create('src', bucket: 'a');
       await volumes.move('src', 'dst', bucket: 'a', toBucket: value! as String);
-      final a = (await volumes.list(bucket: 'a')).join(',');
-      final b = (await volumes.list(bucket: 'b')).join(',');
+      final a = (await volumes.listKeys('', bucket: 'a')).join(',');
+      final b = (await volumes.listKeys('', bucket: 'b')).join(',');
       await cellar.dispose();
       return AskSeen('$a|$b');
     }),
@@ -833,11 +932,14 @@ final class _BestEffortWrapper extends ForwardingBackend {
   _BestEffortWrapper(super.inner);
 
   @override
-  BackendCapabilities get capabilities => BackendCapabilities(
+  BackendCapabilities get capabilities => _capabilities;
+
+  late final BackendCapabilities _capabilities = BackendCapabilities(
     volumes: null,
     mover: null,
     storedBytes: null,
     conditions: inner.capabilities.conditions,
+    encryption: inner.capabilities.encryption,
     otherWriters: null,
     verifier: null,
     materializer: null,
@@ -1011,17 +1113,17 @@ void _registerWithBackendsNoticeAsk() {
   test('ask: Cellar.withBackends.onNotice', () async {
     final outcome = await askLaw(
       'Cellar.withBackends.onNotice',
-      values: <Object?>[null, (String message) {}],
+      values: <Object?>[null, (StorageNotice notice) {}],
       observe: (value) async {
         final notices = <String>[];
-        final callback = value as void Function(String)?;
+        final callback = value as void Function(StorageNotice)?;
         final cellar = Cellar.withBackends(
           {'main': _BestEffortWrapper(InMemoryBackend())},
           defaultBucket: 'main',
           onNotice: callback == null
               ? null
-              : (String message) {
-                  notices.add(message);
+              : (notice) {
+                  notices.add(notice.message);
                 },
         );
         await cellar.open();

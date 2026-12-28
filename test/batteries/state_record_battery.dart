@@ -153,9 +153,9 @@ Cellar _cellar(_Spy spy, Lifecycle lifecycle, {List<String?>? errors}) {
     {'cache': spy},
     defaultBucket: 'cache',
     lifecycles: {'cache': lifecycle},
-    onEvictionError: errors == null
+    onLifecycleError: errors == null
         ? null
-        : (bucket, key, error) => errors.add(key),
+        : (failure) => errors.add(failure.key),
   );
   addTearDown(cellar.dispose);
   return cellar;
@@ -245,7 +245,7 @@ void runStateRecordBattery(
         await second.write(_key(i), _bytes(10));
       }
       await cellarOpenPassesIdle(second);
-      // The open pass (P1) walks once; the writes under the limit list nothing.
+      // The open pass walks once; the writes under the limit list nothing.
       expect(spy.walks, 1, reason: 'writes under the limit list nothing');
 
       for (var i = 8; i < 11; i++) {
@@ -266,7 +266,7 @@ void runStateRecordBattery(
 
       final spy = makeSpy();
       final second = await _openWith(spy, enforcing);
-      // The open pass (P1) walks once, and that walk counts the bytes. The pass
+      // The open pass walks once, and that walk counts the bytes. The pass
       // is serialised behind open, so its walk starts after open has returned.
       await cellarOpenPassesIdle(second);
       expect(spy.walks, 1);
@@ -301,9 +301,9 @@ void runStateRecordBattery(
       expect(await second.storedBytes(), left);
     });
 
-    test('records that do not parse, hold another version or give sets of '
-        'the wrong size are ignored without an error, and replaced by the '
-        'next save', () async {
+    test('records that do not parse, hold a version below this build or give '
+        'sets of the wrong size are ignored without an error, and replaced by '
+        'the next save', () async {
       final good = BucketState(
         bits: 1024,
         current: Uint8List(128),
@@ -322,9 +322,9 @@ void runStateRecordBattery(
       );
       final bad = <String, Uint8List>{
         'not json': Uint8List.fromList('not json'.codeUnits),
-        'another version': Uint8List.fromList(
+        'a version below this build': Uint8List.fromList(
           String.fromCharCodes(good.toBytes())
-              .replaceFirst('"v":1', '"v":2')
+              .replaceFirst('"v":1', '"v":0')
               .codeUnits,
         ),
         'sets of the wrong size': wrongSize.toBytes(),
@@ -351,6 +351,32 @@ void runStateRecordBattery(
       }
     });
 
+    test('a record of a higher version is left as it is, byte for byte, by an '
+        'open, a write and a close', () async {
+      final good = BucketState(
+        bits: 1024,
+        current: Uint8List(128),
+        previous: Uint8List(128),
+        turnBytes: 0,
+        estimate: 0,
+        objects: 0,
+      );
+      final newer = Uint8List.fromList(
+        String.fromCharCodes(good.toBytes())
+            .replaceFirst('"v":1', '"v":2')
+            .codeUnits,
+      );
+      make = newStore();
+      final spy = makeSpy();
+      await spy.write(keys.stateKey, newer);
+      final cellar = _cellar(spy, read);
+      await cellar.open();
+      await cellar.write('a', _bytes(5));
+      await cellar.dispose();
+
+      expect(await spy.read(keys.stateKey), newer);
+    });
+
     test('G8: a record of another version or garbage is dropped, never '
         'parsed: the bucket is counted again and nothing throws', () async {
       final good = BucketState(
@@ -360,8 +386,28 @@ void runStateRecordBattery(
         turnBytes: 9000,
         estimate: 9000,
         objects: 9000,
+        lastPassAt: DateTime.utc(2020),
+        believed: DateTime.utc(2020),
       );
+      Uint8List withTime(String name, int was, String now) {
+        final text = String.fromCharCodes(good.toBytes());
+        expect(text, contains('"$name":$was'));
+        return Uint8List.fromList(
+          text.replaceFirst('"$name":$was', '"$name":$now').codeUnits,
+        );
+      }
+
       final records = <String, Uint8List>{
+        'a last pass that no DateTime holds': withTime(
+          'lastPassAt',
+          1577836800000,
+          '8640000000000001',
+        ),
+        'a clock that no DateTime holds': withTime(
+          'believed',
+          1577836800000000,
+          '9000000000000000000',
+        ),
         'another version': Uint8List.fromList(
           String.fromCharCodes(good.toBytes())
               .replaceFirst('"v":1', '"v":2')
@@ -523,7 +569,7 @@ void runStateTimerBattery() {
       final runner = LifecycleRunner(
         clock: clock,
         stateInterval: const Duration(milliseconds: 50),
-        onEvictionError: (bucket, key, error) => errors.add(error),
+        onLifecycleError: (failure) => errors.add(failure.error),
       );
       runner.register(
         'b',
@@ -568,7 +614,7 @@ void runStateTimerBattery() {
       });
     });
 
-    test('a failed save reaches onEvictionError, and the next change saves '
+    test('a failed save reaches onLifecycleError, and the next change saves '
         'again', () async {
       await runFakeTime((time) async {
         final (spy, runner, errors) = rig(

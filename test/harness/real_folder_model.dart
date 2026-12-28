@@ -7,16 +7,13 @@ import 'package:test/test.dart';
 
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
-import 'fake_encryptor.dart';
+import 'test_encryption.dart';
 import 'temp_dir.dart';
 
 /// The encryption layer the stored-bytes tests of the filesystem put over a
 /// backend.
-EncryptedBackend storedBytesEncrypted(StorageBackend inner) => EncryptedBackend(
-  inner: inner,
-  encryptor: FakeEncryptor(streamChunkSize: 64),
-  keyResolver: const FixedKeyResolver('stored-bytes'),
-);
+EncryptedBackend storedBytesEncrypted(StorageBackend inner) =>
+    encryptedOver(inner);
 
 /// One mode of the stored total model over a real folder, plain or under the
 /// encryption layer, with 20 seeds.
@@ -32,24 +29,19 @@ void runRealFolderModel({
   late Directory tempRoot;
   var counter = 0;
   setUpAll(() async => tempRoot = await makeTempDir('stored_total_fs_'));
-  tearDownAll(() async {
-    try {
-      await tempRoot.delete(recursive: true);
-    } on FileSystemException {
-      // A failed delete is ignored: the folder is left in the temp area.
-    }
-  });
-
-  FileSystemBackend realFolder() =>
-      FileSystemBackend('${tempRoot.path}/${counter++}');
+  tearDownAll(() => deleteTempDir(tempRoot));
 
   runStoredTotalModelMode(
     encrypted
         ? 'EncryptedBackend over a real folder'
         : 'FileSystemBackend on a real folder',
-    () => plainStack(
-      encrypted ? storedBytesEncrypted(realFolder()) : realFolder(),
-    ),
+    () {
+      final files = FileSystemBackend('${tempRoot.path}/${counter++}');
+      return plainStack(
+        encrypted ? storedBytesEncrypted(files) : files,
+        close: files.dispose,
+      );
+    },
     seeds: 20,
     maxTouched: maxTouched,
     enforceOnWrite: enforceOnWrite,

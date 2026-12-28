@@ -5,11 +5,13 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:test/test.dart';
 
+import '../../harness/kill_points.dart' show differentDisks;
 import '../../harness/step_log.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -260,7 +262,155 @@ void registerVolatileFileSystemTests() {
           reason: 'exactly one of the two names exists in $names',
         );
       }
-      expect(states, hasLength(2 * 3));
+      // Two names; the temp's bytes, unflushed, have four choices: what the
+      // disk held before (empty), the first half, the whole, and the zero-filled
+      // length, which exists because no flush ordered those bytes.
+      expect(states, hasLength(2 * 4));
+    });
+  });
+
+  group('each different disk once', () {
+    /// All that the calls of the port answer about [fs], from the root down.
+    Future<String> told(VolatileFileSystem fs) async {
+      final out = <String>[];
+      Future<void> look(String folder) async {
+        out.add('$folder/ ${await fs.statFolder(folder)}');
+        final entries = await fs.listFolder(folder, recursive: false).toList();
+        for (final entry in entries) {
+          if (!entry.isFile) {
+            await look(entry.path);
+            continue;
+          }
+          final facts = (await fs.statFile(entry.path))!;
+          out.add(
+            '${entry.path} ${facts.size} ${facts.modified} '
+            '${await fs.readFile(entry.path)}',
+          );
+        }
+      }
+
+      await look('/d');
+      return out.join('\n');
+    }
+
+    test('the removal of a tree leaves few disks many times over, and none is '
+        'left out', () async {
+      final fs = await diskWithFolder();
+      await fs.createFolder('/d/t');
+      for (final name in ['a', 'b', 'c', 'd']) {
+        await fs.writeFile('/d/t/$name', bytes(name));
+      }
+      fs.settle();
+      await fs.deleteFolder('/d/t', recursive: true);
+
+      final states = fs.crashStates();
+      final kept = differentDisks(states).toList();
+
+      // Five names, so 32 states: any subset of the four files while the
+      // folder stands, and one disk without the folder.
+      expect(states, hasLength(32));
+      expect(kept, hasLength(17));
+      final all = {for (final state in states) await told(state)};
+      expect({for (final state in kept) await told(state)}, all);
+      expect(all, hasLength(17));
+      expect([
+        for (final state in fs.differentCrashStates()) state.image,
+      ], unorderedEquals([for (final state in kept) state.image]));
+    });
+
+    for (final model in FlushModel.values) {
+      test('are all the disks of the crash states, over random calls, '
+          '${model.name}', () async {
+        var states = 0;
+        var different = 0;
+        for (var seed = 0; seed < 60; seed++) {
+          final random = Random(seed);
+          final fs = VolatileFileSystem(flushModel: model);
+          const folders = ['/d', '/d/t', '/d/t/u', '/e'];
+          for (final folder in ['/d', '/e']) {
+            await fs.createFolder(folder);
+          }
+          await fs.writeFile('/d/a', bytes('old'));
+          fs.settle();
+          String folder() => folders[random.nextInt(folders.length)];
+          String file() => '${folder()}/${'abc'[random.nextInt(3)]}';
+          for (var step = 0; step < 7; step++) {
+            try {
+              switch (random.nextInt(9)) {
+                case 0 || 1:
+                  await fs.createFolder(folder());
+                case 2 || 3:
+                  await fs.writeFile(file(), bytes('step $step'));
+                case 4:
+                  await fs.renameOver(file(), file());
+                case 5:
+                  await fs.renameFolder(folder(), folder());
+                case 6:
+                  await fs.deleteFolder(folder(), recursive: true);
+                case 7:
+                  await fs.hardLink(file(), file());
+                case 8:
+                  await fs.flushFolder(folder());
+              }
+            } on FileSystemException {
+              // A call the disk refuses changes nothing.
+            }
+          }
+          final all = fs.crashStates();
+          final once = fs.differentCrashStates();
+          states += all.length;
+          different += once.length;
+          final images = [for (final state in once) state.image];
+          expect(images.toSet(), hasLength(images.length), reason: '$seed');
+          expect(images.toSet(), {
+            for (final state in all) state.image,
+          }, reason: 'seed $seed');
+        }
+        expect(different, lessThan(states));
+        expect(different, greaterThan(200));
+      });
+    }
+
+    test('two disks that differ in one thing a call can see are two', () async {
+      Future<VolatileFileSystem> disk({
+        String text = 'text',
+        int second = 0,
+        List<String> order = const ['x', 'y'],
+        bool oneFile = false,
+        bool extraFolder = false,
+        bool secondDevice = false,
+      }) async {
+        final fs = VolatileFileSystem(now: () => DateTime.utc(2026));
+        await fs.createFolder('/d');
+        if (secondDevice) await fs.mount('/d/m');
+        if (extraFolder) await fs.createFolder('/d/m');
+        for (final name in order) {
+          await fs.writeFile('/d/$name', bytes(text));
+        }
+        await fs.setModified('/d/x', DateTime.utc(2026, 1, 1, 0, 0, second));
+        await fs.hardLink('/d/x', '/d/z');
+        if (!oneFile) {
+          await fs.deleteFile('/d/z');
+          await fs.writeFile('/d/z', bytes(text));
+          await fs.setModified('/d/z', DateTime.utc(2026, 1, 1, 0, 0, second));
+        }
+        fs.settle();
+        return fs;
+      }
+
+      expect(differentDisks([await disk(), await disk()]), hasLength(1));
+      expect(
+        differentDisks([
+          await disk(),
+          await disk(text: 'tex_'),
+          await disk(second: 1),
+          await disk(order: ['y', 'x']),
+          await disk(oneFile: true),
+          await disk(extraFolder: true),
+          await disk(secondDevice: true),
+        ]),
+        hasLength(7),
+      );
     });
   });
 
@@ -272,7 +422,8 @@ void registerVolatileFileSystemTests() {
       final contents = {
         for (final state in fs.crashStates()) (await files(state))['/d/a'],
       };
-      expect(contents, {null, '', 'da', 'data'});
+      // The fourth choice is the zero-filled length: no flush ordered the bytes.
+      expect(contents, {null, '', 'da', 'data', '\u0000' * 4});
     });
 
     test('writeFile data survives in every state where its name does, '
@@ -302,7 +453,8 @@ void registerVolatileFileSystemTests() {
         final contents = {
           for (final state in fs.crashStates()) (await files(state))['/d/dest'],
         };
-        expect(contents, {'OLD', 'NEWNEW', 'NEW'});
+        // The zero-filled length of the new data: no flush ordered its bytes.
+        expect(contents, {'OLD', 'NEWNEW', 'NEW', '\u0000' * 6});
       },
     );
 
@@ -314,7 +466,8 @@ void registerVolatileFileSystemTests() {
       final contents = {
         for (final state in fs.crashStates()) (await files(state))['/d/dest'],
       };
-      expect(contents, {null, '', 'NEW', 'NEWNEW'});
+      // The zero-filled length of the new data: no flush ordered its bytes.
+      expect(contents, {null, '', 'NEW', 'NEWNEW', '\u0000' * 6});
     });
 
     test('openWrite on an existing file truncates it at once, and a crash '
@@ -329,7 +482,8 @@ void registerVolatileFileSystemTests() {
       final contents = {
         for (final state in fs.crashStates()) (await files(state))['/d/a'],
       };
-      expect(contents, {'OLDOLD', 'ZZ', 'Z'});
+      // The zero-filled length of the new data: no flush ordered its bytes.
+      expect(contents, {'OLDOLD', 'ZZ', 'Z', '\u0000' * 2});
     });
 
     group('writeFile and copyFile are two mutations', () {
@@ -541,6 +695,33 @@ void registerVolatileFileSystemTests() {
       expect(names, {'[]', '[/d/a]'});
     });
 
+    test('a recursive deleteFolder removes each entry on its own: a state may '
+        'keep any of them, and one that lost the folder shows none', () async {
+      final fs = await diskWithFolder();
+      await fs.createFolder('/d/sub');
+      await writeDurable(fs, '/d/a', 'a');
+      await writeDurable(fs, '/d/b', 'b');
+      await writeDurable(fs, '/d/sub/c', 'c');
+      fs.settle();
+      final before = fs.mutations;
+      await fs.deleteFolder('/d', recursive: true);
+      expect(fs.mutations - before, 1);
+      expect(await files(fs), isEmpty);
+      expect(await fs.folderExists('/d'), isFalse);
+      expect(await describe(fs.crashStates()), {
+        '',
+        '/d/a=a',
+        '/d/b=b',
+        '/d/sub/c=c',
+        '/d/a=a /d/b=b',
+        '/d/a=a /d/sub/c=c',
+        '/d/b=b /d/sub/c=c',
+        '/d/a=a /d/b=b /d/sub/c=c',
+      });
+      await fs.flushFolder('/');
+      expect(await describe(fs.crashStates()), {''});
+    });
+
     test('crash states are independent copies', () async {
       final fs = await diskWithFolder();
       await fs.writeFile('/d/a', bytes('x'));
@@ -556,24 +737,33 @@ void registerVolatileFileSystemTests() {
       }
     });
 
-    test('more than 4096 states throws, 4096 does not', () async {
-      final ok = await diskWithFolder();
-      for (var i = 0; i < 12; i++) {
-        await writeDurable(ok, '/d/f$i', 'x');
+    // Each folder keeps at most 12 pending names, so the limit is reached
+    // across two folders: 2^12 states for `/d` times 2^2 for `/e` is exactly
+    // the limit, and one more name in `/e` doubles it past it.
+    test('more than 16384 states throws, 16384 does not', () async {
+      Future<VolatileFileSystem> withTwoFolders(int inE) async {
+        final fs = await diskWithFolder();
+        await fs.createFolder('/e');
+        fs.settle();
+        for (var i = 0; i < 12; i++) {
+          await writeDurable(fs, '/d/f$i', 'x');
+        }
+        for (var i = 0; i < inE; i++) {
+          await writeDurable(fs, '/e/f$i', 'x');
+        }
+        return fs;
       }
-      expect(ok.crashStates(), hasLength(4096));
 
-      final tooMany = await diskWithFolder();
-      for (var i = 0; i < 13; i++) {
-        await writeDurable(tooMany, '/d/f$i', 'x');
-      }
+      expect((await withTwoFolders(2)).crashStates(), hasLength(16384));
+
+      final tooMany = await withTwoFolders(3);
       expect(
         tooMany.crashStates,
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
             'message',
-            contains('4096'),
+            contains('16384'),
           ),
         ),
       );
@@ -666,7 +856,7 @@ void registerVolatileFileSystemTests() {
     test('the port members for backup and tombstones are inert', () async {
       final fs = VolatileFileSystem();
       expect(await fs.excludeFromBackup('/d'), isFalse);
-      await fs.sweepTombstones('/d');
+      await fs.sweepTombstones('/d', isTombstone: (_) => true);
       expect(fs.mutations, 0);
       expect(fs, isA<FileSystemOs>());
     });

@@ -1,7 +1,15 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
+import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
+    show fileSystemSidecar2_0;
 import 'package:test/test.dart';
+
+import '../../batteries/hostile_record_battery.dart';
+import '../../harness/damageable_store.dart' show hostileJson;
+import '../../harness/volatile_file_system.dart';
 
 const _previousBody = BodyIdentity(size: 4, modified: 100, crc32: 0xaaaa);
 const _currentBody = BodyIdentity(size: 4, modified: 100, crc32: 0xbbbb);
@@ -22,7 +30,26 @@ const _current = SidecarEntry(
 String? resolved(Sidecar sidecar, {required int size, required int modified}) =>
     sidecar.resolve(size: size, modified: modified).contentType;
 
+/// A bucket of the test disk whose sidecars a test can rewrite.
+HostileStore _hostile() {
+  final disk = VolatileFileSystem();
+  return (
+    backend: fileSystemBackendWithSeams('/store', os: disk),
+    change: (key, change) async {
+      final path = '/store/$key.meta.json';
+      final record = jsonDecode(utf8.decode(await disk.readFile(path))) as Map;
+      await disk.writeFile(
+        path,
+        Uint8List.fromList(
+          utf8.encode(hostileJson(change(record.cast<String, Object?>()))),
+        ),
+      );
+    },
+  );
+}
+
 void registerSidecarTests() {
+  runHostileRecordBattery('FileSystemBackend', fileSystemSidecar2_0, _hostile);
   group('Sidecar.resolve', () {
     const both = Sidecar(current: _current, previous: _previous);
 

@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart' show VolumeHost;
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:test/test.dart';
 
 import '../../harness/step_log.dart';
@@ -40,6 +41,22 @@ Map<String, List<int>> _filesOf(Volume volume) {
         entity.path.substring(root.length).replaceAll(r'\', '/'): entity
             .readAsBytesSync(),
   };
+}
+
+/// The real disk, where a volume's folder cannot be renamed to another
+/// volume's place, as between two filesystems.
+final class _TwoFilesystems extends LinuxFileSystemOs {
+  @override
+  Future<void> renameFolder(String fromPath, String toPath) async {
+    if (fromPath.contains('/volumes/') && toPath.contains('/volumes/')) {
+      throw FileSystemException(
+        'cross-device',
+        fromPath,
+        const OSError('Invalid cross-device link', 18),
+      );
+    }
+    return super.renameFolder(fromPath, toPath);
+  }
 }
 
 void registerFileSystemVolumesTests({bool windowsStyle = false}) {
@@ -133,6 +150,73 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
         );
         expect(File('${first.path}/data').existsSync(), isFalse);
       });
+
+      // What the documented limit says of a system that lets a folder with an
+      // open file be renamed. Only the refusal of the rename is modelled for
+      // two filesystems: the folders, the copy and the descriptor are real.
+      for (final (name, otherBucket, crossing) in [
+        ('inside one bucket', false, false),
+        ('into another bucket', true, false),
+        ('to another filesystem', true, true),
+      ]) {
+        test(
+          'an engine that is open during a move $name '
+          '${crossing ? 'writes into a file that is gone' : 'goes on in the '
+                    'moved volume'}, and never into a new volume of the old key',
+          () async {
+            final os = crossing ? _TwoFilesystems() : null;
+            final a = fileSystemBackendWithSeams('${tempDir.path}/a', os: os);
+            final b = fileSystemBackendWithSeams('${tempDir.path}/b', os: os);
+            addTearDown(a.dispose);
+            addTearDown(b.dispose);
+            final from = hostOf(a);
+            final to = otherBucket ? hostOf(b) : from;
+            final old = await from.create('db/a') as VolumeDirectory;
+            await _engineWrites(old, 'data', [1, 2, 3]);
+            final engine = await File('${old.path}/data')
+                .open(mode: FileMode.append);
+
+            await from
+                .moveTo('db/a', to, 'db/b')
+                .boundedStep(_bound, 'the move finishes');
+            await engine.writeFrom([4, 5]);
+            await engine.flush();
+            await engine.close();
+
+            final moved = await to.create('db/b');
+            expect(_filesOf(moved), {
+              '/data': crossing ? [1, 2, 3] : [1, 2, 3, 4, 5],
+            });
+            // An engine makes files by path while it runs, a journal for one:
+            // the old folder is gone, and no later volume has its name.
+            Future<void> expectOldPathGone() async {
+              expect(Directory(old.path).existsSync(), isFalse);
+              await expectLater(
+                File('${old.path}/data-journal').create(),
+                throwsA(isA<FileSystemException>()),
+              );
+            }
+
+            await expectOldPathGone();
+            final fresh = await from.create('db/a') as VolumeDirectory;
+            expect(fresh.path, isNot(old.path));
+            await expectOldPathGone();
+            expect(_filesOf(fresh), isEmpty);
+
+            // An engine that makes its folder again makes no volume of it.
+            await File('${old.path}/data-journal').create(recursive: true);
+            expect(await from.create('db/a'), fresh);
+            expect(_filesOf(fresh), isEmpty);
+            await from.delete('db/a');
+            await File('${old.path}/data-journal').create(recursive: true);
+            expect(await from.keys(''), otherBucket ? isEmpty : ['db/b']);
+          },
+          skip: Platform.isWindows
+              ? 'Windows refuses the move while a file is open'
+              : false,
+          timeout: t(20),
+        );
+      }
     });
 
     group('one incarnation', () {
@@ -188,6 +272,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
     group('objects never see a volume', () {
       test('listings, reads, counts and the lifecycle pass are as without '
           'volumes', () async {
+        final evictionErrors = <String>[];
         Future<Cellar> open(String root) async {
           final cellar = cellarAtPath(
             root,
@@ -201,9 +286,12 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
               ),
             },
             defaultBucket: 'cache',
+            onLifecycleError: (failure) => evictionErrors.add(
+              '${failure.bucket}/${failure.key}: ${failure.error}',
+            ),
           );
           await cellar.open();
-          addTearDown(cellar.dispose);
+          addTearDown(cellar.disposeWithBackends);
           for (var i = 0; i < 5; i++) {
             await cellar.write('k$i', _bytes(10));
             File('$root/cache/k$i')
@@ -233,7 +321,8 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           'read': await cellar.read('k3'),
           'stored': await cellar.storedBytes(),
           'total': await cellar.storedBytes(prefix: ''),
-          'mark': (await other.capabilities.otherWriters!.mark()) - volumes,
+          'mark':
+              (await other.capabilities.otherWriters!.commitToken()) - volumes,
         };
 
         final plain = await open('${tempDir.path}/plain');
@@ -261,12 +350,13 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
 
         await plain.runLifecycle();
         await withVolumes.runLifecycle();
+        expect(evictionErrors, isEmpty);
         expect(await withVolumes.listKeys(''), ['k3', 'k4']);
         expect(
           await snapshot(withVolumes, withOther, volumes: 3),
           await snapshot(plain, plainOther),
         );
-        expect(await withVolumes.volumes.list(), [
+        expect(await withVolumes.volumes.listKeys(''), [
           'db/main',
           'k0',
           'k3',
@@ -289,18 +379,18 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           defaultBucket: 'one',
         );
         await cellar.open();
-        addTearDown(cellar.dispose);
+        addTearDown(cellar.disposeWithBackends);
       });
 
       test('list answers the keys by raw prefix, sorted', () async {
         for (final key in ['b/c', 'a2', 'a/b', 'a']) {
           await cellar.volumes.create(key);
         }
-        expect(await cellar.volumes.list(), ['a', 'a/b', 'a2', 'b/c']);
-        expect(await cellar.volumes.list(prefix: 'a'), ['a', 'a/b', 'a2']);
-        expect(await cellar.volumes.list(prefix: 'a/'), ['a/b']);
-        expect(await cellar.volumes.list(prefix: 'zz'), isEmpty);
-        expect(await cellar.volumes.list(bucket: 'two'), isEmpty);
+        expect(await cellar.volumes.listKeys(''), ['a', 'a/b', 'a2', 'b/c']);
+        expect(await cellar.volumes.listKeys('a'), ['a', 'a/b', 'a2']);
+        expect(await cellar.volumes.listKeys('a/'), ['a/b']);
+        expect(await cellar.volumes.listKeys('zz'), isEmpty);
+        expect(await cellar.volumes.listKeys('', bucket: 'two'), isEmpty);
       });
 
       test('forms answers the directory form on the filesystem', () async {
@@ -328,15 +418,12 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           cellar.volumes.create('form/c', form: VolumeForm.indexedDb),
           throwsA(isA<CapabilityMissingError>()),
         );
-        expect(await cellar.volumes.list(prefix: 'form/'), [
-          'form/a',
-          'form/b',
-        ]);
+        expect(await cellar.volumes.listKeys('form/'), ['form/a', 'form/b']);
       });
 
-      test('size is 0 for a key with none, and counts the files an engine '
+      test('size is null for a key with none, and counts the files an engine '
           'writes, nested ones included', () async {
-        expect(await cellar.volumes.size('none'), 0);
+        expect(await cellar.volumes.size('none'), isNull);
         final volume = await cellar.volumes.create('db/main');
         expect(await cellar.volumes.size('db/main'), 0);
         await _engineWrites(volume, 'data', _bytes(5));
@@ -362,7 +449,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
         await cellar.volumes.delete('nothing/here');
         await cellar.volumes.create('deep/er/key');
         await cellar.volumes.delete('deep/er/key');
-        expect(await cellar.volumes.list(), isEmpty);
+        expect(await cellar.volumes.listKeys(''), isEmpty);
         expect(
           Directory('${tempDir.path}/one/.cellar/volumes').listSync(),
           isEmpty,
@@ -433,7 +520,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
                 toBucket: toBucket,
               );
               expect(
-                await cellar.volumes.list(bucket: bucket),
+                await cellar.volumes.listKeys('', bucket: bucket),
                 toBucket == null ? ['dst'] : isEmpty,
               );
               final moved = await cellar.volumes.create(
@@ -482,7 +569,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
               );
             }
             expect(
-              await cellar.volumes.list(bucket: toBucket),
+              await cellar.volumes.listKeys('', bucket: toBucket),
               isNot(contains('dst')),
             );
           });
@@ -528,15 +615,18 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
             keyPrefix: 'user/u1',
           );
           await scoped.open();
-          addTearDown(scoped.dispose);
+          addTearDown(scoped.disposeWithBackends);
           final volume = await scoped.volumes.create('db/main');
           expect(volume.key, 'db/main');
           expect(
             (volume as VolumeDirectory).path,
-            contains(systemPath('/.cellar/volumes/user/u1/db/main/.v')),
+            allOf(
+              contains(systemPath('/.cellar/volumes/user/u1/db/main/.v')),
+              endsWith(systemPath('/data')),
+            ),
           );
-          expect(await scoped.volumes.list(), ['db/main']);
-          expect(await scoped.volumes.list(prefix: 'db/'), ['db/main']);
+          expect(await scoped.volumes.listKeys(''), ['db/main']);
+          expect(await scoped.volumes.listKeys('db/'), ['db/main']);
           await expectLater(
             scoped.volumes.move('db/main', 'db/main'),
             throwsA(
@@ -568,7 +658,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           defaultBucket: 'c',
         );
         await capped.open();
-        addTearDown(capped.dispose);
+        addTearDown(capped.disposeWithBackends);
         final volume = await capped.volumes.create('big');
         await _engineWrites(volume, 'f', _bytes(1000));
         await capped.runLifecycle();
@@ -618,7 +708,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
             ),
           ),
         );
-        expect(await cellar.volumes.list(bucket: 'thumbs'), isEmpty);
+        expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), isEmpty);
         expect(
           cache
               .listSync(recursive: true)
@@ -642,7 +732,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           Directory((volume as VolumeDirectory).path).existsSync(),
           isTrue,
         );
-        expect(await cellar.volumes.list(bucket: 'thumbs'), ['db/a']);
+        expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), ['db/a']);
       }, timeout: t(10));
 
       test('a copy and a move into a bucket under the cache root throw and '
@@ -659,8 +749,8 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           throwsA(isA<ArgumentError>()),
         );
 
-        expect(await cellar.volumes.list(), ['src']);
-        expect(await cellar.volumes.list(bucket: 'thumbs'), isEmpty);
+        expect(await cellar.volumes.listKeys(''), ['src']);
+        expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), isEmpty);
         expect(Directory(source.path).existsSync(), isTrue);
       }, timeout: t(10));
 
@@ -682,8 +772,8 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
           );
 
           expect(await cellar.listKeys(''), ['o1']);
-          expect(await cellar.volumes.list(), ['src']);
-          expect(await cellar.volumes.list(bucket: 'thumbs'), isEmpty);
+          expect(await cellar.volumes.listKeys(''), ['src']);
+          expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), isEmpty);
         },
         timeout: t(10),
       );
@@ -693,8 +783,8 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
         () async {
           final cellar = await openPlaced(inCache);
 
-          expect(await cellar.volumes.list(bucket: 'thumbs'), isEmpty);
-          expect(await cellar.volumes.size('db/a', bucket: 'thumbs'), 0);
+          expect(await cellar.volumes.listKeys('', bucket: 'thumbs'), isEmpty);
+          expect(await cellar.volumes.size('db/a', bucket: 'thumbs'), isNull);
           await cellar.volumes.delete('db/a', bucket: 'thumbs');
         },
         timeout: t(10),
@@ -712,7 +802,7 @@ void registerFileSystemVolumesTests({bool windowsStyle = false}) {
             defaultBucket: 'main',
           );
           await cellar.open();
-          addTearDown(cellar.dispose);
+          addTearDown(cellar.disposeWithBackends);
 
           final volume = await cellar.volumes.create('db/a', bucket: 'thumbs');
 
@@ -737,7 +827,7 @@ final class _OtherHost implements VolumeHost {
   Future<List<String>> keys(String prefix) async => const [];
 
   @override
-  Future<int> size(String key) async => 0;
+  Future<int?> size(String key) async => null;
 
   @override
   Future<void> delete(String key) async {}

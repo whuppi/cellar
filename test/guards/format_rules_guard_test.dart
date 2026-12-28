@@ -60,8 +60,8 @@ import 'formats_table.dart';
 ///   names every format row with its reason, and every from_N folder under
 ///   lib/ is a row's reader folder; a new one fails until it is added with
 ///   its reason (and the list of truths is four: the body, the record, the
-///   encryption framing, the volume's place; a fifth is the user's
-///   decision).
+///   encryption framing, the volume's place; a fifth is the
+///   maintainer's decision).
 /// - F10 a fixture is taken at every change of a format version: a committed
 ///   store under `test/fixtures/compat/<tag>/<stack>`, written by that tag's
 ///   own code and held by `test/guards/compat_fixtures_guard_test.dart`.
@@ -72,9 +72,6 @@ import 'formats_table.dart';
 ///
 /// Wall 17: one refusal site per owner, read from the format table.
 ///
-/// Reserved metadata names that 1.0.0 wrote and that stay frozen.
-const _legacyReservedNames = {'encrypted', 'originalSize'};
-
 final _fromLayoutFolder = RegExp(r'/from_\d+/');
 
 /// The spec layer declares every format's names and old words on purpose, so
@@ -148,18 +145,15 @@ Iterable<String> _stringLiterals(String line) sync* {
 }
 
 void main() {
-  test('F6: cellar\'s own metadata names begin with "cellar." (or are the '
-      'frozen 1.0.0 pair) and live in reserved_metadata.dart', () {
+  test('F6: cellar\'s own metadata names begin with "cellar." and live in '
+      'reserved_metadata.dart', () {
     expect(reservedMetadataPrefix, 'cellar.');
     expect(reservedFolderName, '.cellar');
-    for (final name in reservedMetadataNames) {
+    for (final name in encryptedMetadataNames) {
       expect(
-        name.startsWith(reservedMetadataPrefix) ||
-            _legacyReservedNames.contains(name),
+        name.startsWith(reservedMetadataPrefix),
         isTrue,
-        reason:
-            'reserved metadata name "$name" is neither cellar.-prefixed '
-            'nor a frozen 1.0.0 name',
+        reason: 'reserved metadata name "$name" does not begin with cellar.',
       );
     }
     expect(metaCrc32.startsWith(reservedMetadataPrefix), isTrue);
@@ -167,17 +161,30 @@ void main() {
 
     // A reserved name written as a string outside reserved_metadata.dart
     // would be a second spelling of a stored name; a frozen old layout under
-    // a from_N/ folder keeps its own copy.
+    // a from_N/ folder keeps its own copy. The test vectors hold stored names
+    // on purpose: a second program wrote them, so they prove the constants.
+    const vectorText = 'lib/src/testing/seal_cipher/seal_vectors.dart';
     final spellings = <String>[];
+    final cellarName = RegExp(
+      '[\'"](${RegExp.escape(reservedMetadataPrefix)}[A-Za-z0-9]+)[\'"]',
+    );
     for (final path in _dartFilesUnder('lib')) {
       if (path == 'lib/src/rules/reserved_metadata.dart') continue;
+      if (path == vectorText) continue;
       if (_isOldLayout(path)) continue;
       final lines = File(path).readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
-        for (final name in reservedMetadataNames) {
+        for (final name in encryptedMetadataNames) {
           if (lines[i].contains("'$name'") || lines[i].contains('"$name"')) {
             spellings.add('$path:${i + 1}: $name');
           }
+        }
+        for (final match in cellarName.allMatches(lines[i])) {
+          final name = match.group(1)!;
+          if (name.endsWith('.dart') || encryptedMetadataNames.contains(name)) {
+            continue;
+          }
+          spellings.add('$path:${i + 1}: $name');
         }
       }
     }
@@ -367,15 +374,19 @@ void main() {
     // S3 of the reserved-space standard: outside the reserved space the only
     // cellar-owned names
     // are the three 1.0.0 already skipped (the sidecar suffix and the two
-    // markers), and that set is closed for ever. The hidden state records
-    // and the two names of a store's own space are the 2.0.0 names the
-    // branch already has; a new one fails here until this table says why.
+    // markers), the family of hidden records whose last segment begins with
+    // `.cellar-`, and the two names of a store's own space. That set is closed
+    // for ever. A new member of the family fails here until this table says
+    // why.
     const allowed = <String, String>{
       '.cellar_write.':
           'frozen 1.0.0 marker a write temp carries inside the objects space',
       '.cellar_tombstone.':
           'frozen 1.0.0 marker a Windows delete tombstone carries',
       '.cellar': 'the reserved folder name (reservedFolderName)',
+      '.cellar-':
+          'what the last segment of every hidden record beside the objects '
+          'begins with (ownRecordPrefix)',
       '.cellar-state':
           'the bucket state record, a hidden object of the objects space '
           '(a hint, dropped on mismatch)',
@@ -385,6 +396,9 @@ void main() {
       '.cellar/format':
           'the part-store format mark key inside the PartStore record space '
           'it owns',
+      '.cellar/kept/':
+          'the part-store record a later build writes to keep a generation '
+          'the sweep would remove, inside the PartStore record space it owns',
       '.cellar-plaintext/':
           'the decrypted handles folder under the cache root, outside any '
           'bucket store',
@@ -458,4 +472,51 @@ void main() {
       reason: 'a listed refusal site that no longer builds the error',
     );
   });
+
+  test('the one refusal shape: a call that names `readable` or `requiredMinor` '
+      'is made by mark_law.dart alone, and error_rekeying.dart copies one', () {
+    // A `writer` or `reader` gate refusal is built by gateRefusal, so every
+    // gate refusal has one shape. The rekeying copy takes an error another
+    // place built and adds none; errors.dart declares the class.
+    const allowed = {
+      'lib/src/format/mark_law.dart',
+      'lib/src/rules/error_rekeying.dart',
+    };
+    final found = <String>{};
+    for (final path in _dartFilesUnder('lib')) {
+      if (allowed.contains(path)) continue;
+      final text = File(path).readAsStringSync();
+      for (final args in _argumentsOf('IncompatibleStoreError(', text)) {
+        if (args.contains('readable:') || args.contains('requiredMinor:')) {
+          found.add(path);
+        }
+      }
+    }
+    expect(
+      found,
+      isEmpty,
+      reason: 'a gate refusal built outside gateRefusal in mark_law.dart',
+    );
+  });
+}
+
+/// The argument text of each call of [call] (its name and open parenthesis)
+/// in [text], from the open parenthesis to the one that closes it.
+List<String> _argumentsOf(String call, String text) {
+  final arguments = <String>[];
+  var at = text.indexOf(call);
+  while (at >= 0) {
+    final open = at + call.length - 1;
+    var depth = 0;
+    var close = open;
+    while (close < text.length) {
+      if (text[close] == '(') depth++;
+      if (text[close] == ')') depth--;
+      if (depth == 0) break;
+      close++;
+    }
+    arguments.add(text.substring(open + 1, close));
+    at = text.indexOf(call, close);
+  }
+  return arguments;
 }

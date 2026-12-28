@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/testing/kit/bytes_by.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/kit/suite.dart';
 import 'package:cellar/src/testing/storage_backend/fixture_bytes.dart';
@@ -37,13 +38,30 @@ void roundTripLaw(Suite s, StorageBackend Function() backend) {
       expect(await drain(backend().readStream('s')), equals(data));
     });
 
+    s.check('writeStream takes a stream of a narrower type, a '
+        'Stream<Uint8List>', () async {
+      final data = sized(200 * 1024);
+      // A Dart stream keeps its own type: a `transform` of it is checked against
+      // that type, not against the parameter's.
+      Stream<Uint8List> narrower() async* {
+        for (var at = 0; at < data.length; at += 64 * 1024) {
+          final end = at + 64 * 1024;
+          yield Uint8List.sublistView(
+            data,
+            at,
+            end < data.length ? end : data.length,
+          );
+        }
+      }
+
+      await backend().writeStream('narrower', narrower());
+      expect(await backend().read('narrower'), equals(data));
+    });
+
     s.check('a stream that fills one buffer again for each chunk stores the '
         'bytes each chunk had', () async {
       // No two chunks are alike, so a buffer that is kept shows.
-      final data = Uint8List.fromList([
-        for (var chunk = 0; chunk < 10; chunk++)
-          for (var i = 0; i < 1024; i++) (chunk * 17 + i) & 0xFF,
-      ]);
+      final data = bytesBy(10 * 1024, (i) => i ~/ 1024 * 17 + i % 1024);
       Stream<List<int>> refilled() async* {
         final buffer = Uint8List(1024);
         for (var at = 0; at < data.length; at += buffer.length) {

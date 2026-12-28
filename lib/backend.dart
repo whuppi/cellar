@@ -14,7 +14,8 @@
 ///
 /// final mainBackend = EncryptedBackend(
 ///   inner: FileSystemBackend('/var/data/main'),
-///   encryptor: myEncryptor,
+///   bucket: 'main', // its name in the map below
+///   encryption: CellarEncryption.withKey(myCipher, wrappingKeyBytes),
 /// );
 ///
 /// final cellar = Cellar.withBackends(
@@ -32,22 +33,34 @@
 /// contract answers `BackendCapabilities.none()` from `capabilities`.
 ///
 /// To wrap a backend, extend `ForwardingBackend` and override what you
-/// change. It offers no capability until you pass one through.
+/// change. It passes on `conditions`, `encryption`, `leftovers` and
+/// `storeAccess`, and offers no other capability until you pass one through. A wrapper that
+/// keeps the keys and the bytes can pass on `clearer`, `ageStamps` and
+/// `keyLocks` too.
 library;
 
 // The contract every backend implements, plus the types its signatures
 // use — a custom backend must be writable against this entrypoint alone.
 export 'src/contract/storage_backend.dart' show StorageBackend;
 export 'src/contract/object_info.dart' show ObjectInfo;
-export 'src/contract/list_page.dart' show ListPage, ObjectEntry, fillInfo;
+export 'src/contract/object_seal.dart' show ObjectSeal;
+export 'src/contract/list_page.dart'
+    show
+        ListPage,
+        ObjectEntry,
+        cursorKey,
+        fillInfo,
+        validatePageLimit,
+        walkOfPages;
 export 'src/contract/materialized_object.dart'
     show MaterializedFile, MaterializedObject, MaterializedUri;
 export 'src/contract/dispose_guard.dart' show DisposeGuard;
 export 'src/contract/durability.dart' show Durability;
 export 'src/contract/store_access.dart' show StoreAccess, StoreAccessReporter;
+export 'src/contract/storage_notice.dart' show StorageNotice;
 
 // What a backend can do beyond the contract, as a value read from
-// `StorageBackend.capabilities`. The volume host is the first.
+// `StorageBackend.capabilities`: fourteen fields. The volume host is the first.
 export 'src/contract/backend_capabilities.dart' show BackendCapabilities;
 export 'src/contract/volume.dart'
     show
@@ -94,32 +107,47 @@ export 'src/cellar/storage_roots.dart';
 // Concrete backends. The platform-specific backends are exported via
 // conditional re-exports — on the wrong platform they resolve to a
 // throwing stub so this barrel is still loadable everywhere (e.g. for
-// VM tests that exercise the chunking algorithm without touching JS).
+// VM tests that use the library without touching JS).
 export 'src/backends/file_system/file_system_backend.dart'
     show FileSystemBackend;
 export 'src/backends/indexed_db/indexed_db_backend.dart' show IndexedDbBackend;
 
 // Bring-your-own-crypto interfaces — implement these to plug encryption into
-// EncryptedBackend (cipher_kit, or any crypto lib, provides implementations).
-export 'src/decorators/encrypted/object_encryptor.dart' show ObjectEncryptor;
+// EncryptedBackend (any crypto library can provide the implementations).
+export 'src/decorators/encrypted/object_encryptor.dart'
+    show EncryptionHeader, ObjectEncryptor;
 export 'src/decorators/encrypted/encryption_key_resolver.dart'
     show EncryptionKeyResolver;
 
 // Decorators — wrap any backend.
+export 'src/decorators/encrypted/cellar_encryption.dart'
+    show CellarEncryption, EncryptorFormat;
 export 'src/decorators/encrypted/encrypted_backend.dart' show EncryptedBackend;
+export 'src/encryption/seal_cipher.dart'
+    show SealCipher, SealAuthenticationError, CipherKey;
+export 'src/encryption/encryption_mode.dart' show EncryptionMode;
+export 'src/encryption/wrapping_keys.dart'
+    show ObjectPlace, WrappingKey, WrappingKeys;
 
 // The part-store kit: a store of records and parts, and the engine that
 // turns it into a whole StorageBackend.
 export 'src/backends/part_store/part_store.dart'
-    show PartStore, PartRecord, PartKeyPage, PartHolds;
+    show
+        PartStore,
+        PartStoreCapabilities,
+        PartRecord,
+        PartKeyPage,
+        PartHold,
+        PartHolds;
 export 'src/backends/part_store/part_store_backend.dart' show PartStoreBackend;
 
 // Upgrades of a format a released version wrote.
 export 'src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show ChunkedBackendUpgrade;
 
-// The base for a decorator of your own: forwards the whole contract and
-// offers no capability until you pass one through.
+// The base for a decorator of your own: forwards the whole contract, with
+// `conditions`, `encryption`, `leftovers` and `storeAccess`, and offers no
+// other capability until you pass one through.
 export 'src/decorators/forwarding/forwarding_backend.dart'
     show ForwardingBackend;
 

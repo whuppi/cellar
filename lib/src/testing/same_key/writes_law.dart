@@ -16,7 +16,7 @@ void writesLaw(Suite s, SameKeyFixture fixture) {
       () async {
         final a = fixture.streamed(sameKeyOlder, 'a');
         await a.feedFirstHalf();
-        if (fixture.serialisesStreams) {
+        if (fixture.serializesStreams) {
           // The buffered write asks for the key while A holds it: it
           // commits after A.
           final b = fixture.writeWhole(sameKeyNewer, 'b');
@@ -37,7 +37,7 @@ void writesLaw(Suite s, SameKeyFixture fixture) {
         final a = fixture.streamed(sameKeyOlder, 'a');
         final b = fixture.streamed(sameKeyNewer, 'b');
         await a.feedFirstHalf();
-        if (fixture.serialisesStreams) {
+        if (fixture.serializesStreams) {
           // B waits for A's stream to end, so B is fed only afterwards.
           expect(await a.finish(), isNull);
           await b.feedFirstHalf();
@@ -56,7 +56,7 @@ void writesLaw(Suite s, SameKeyFixture fixture) {
       final a = fixture.streamed(sameKeyOlder, 'a');
       final b = fixture.streamed(sameKeyNewer, 'b');
       await a.feedFirstHalf();
-      if (fixture.serialisesStreams) {
+      if (fixture.serializesStreams) {
         expect(await a.finish(), isNull);
         expect(await b.finish(), isNull);
       } else {
@@ -72,7 +72,7 @@ void writesLaw(Suite s, SameKeyFixture fixture) {
       final b = fixture.streamed(sameKeyNewer, 'b');
       final c = patternBytes(200, 29);
       await a.feedFirstHalf();
-      if (fixture.serialisesStreams) {
+      if (fixture.serializesStreams) {
         final cDone = fixture.writeWhole(c, 'c');
         expect(await a.finish(), isNull);
         expect(await b.finish(), isNull);

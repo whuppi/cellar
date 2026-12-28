@@ -241,8 +241,9 @@ void registerFileSystemKillTests() {
       expect([for (final info in await backend.list('')) info.key], ['k']);
       // Derived: each commit names two temps, its body's and its sidecar's:
       // 2 × 2 = 4. Both writes start before either has put the format mark in
-      // place, so each writes the mark once, one more name each: 4 + 2 = 6.
-      expect(names, 6);
+      // place. The second waits for the lock the first writes it under and then
+      // finds it there, so the mark takes one name: 4 + 1 = 5.
+      expect(names, 5);
     });
 
     group('copy', () {

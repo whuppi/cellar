@@ -59,15 +59,15 @@ void registerFileSystemEnforceOnWriteTests() {
               maxBytes: 600,
               enforceOnWrite: true,
               runInterval: const Duration(days: 30),
-              onEvicted: (bucket, entry, reason) {
-                evicted.add(entry.key);
-                reasons.add(reason);
+              onEvicted: (eviction) {
+                evicted.add(eviction.entry.key);
+                reasons.add(eviction.reason);
               },
             ),
           ),
         },
         defaultBucket: 'cache',
-        onEvictionError: (bucket, key, error) => errors.add(key),
+        onLifecycleError: (failure) => errors.add(failure.key),
       );
       await cellar.open();
       addTearDown(cellar.dispose);
@@ -81,9 +81,10 @@ void registerFileSystemEnforceOnWriteTests() {
         await cellar.write(_key(i), _bytes(20));
         expect(await cellar.storedBytes(), lessThanOrEqualTo(600));
       }
+      expect(errors, isEmpty);
       final listed = await _listed(cellar);
       final stored = await cellar.storedBytes();
-      await cellar.dispose();
+      await cellar.disposeWithBackends();
       await done.future.boundedStep(
         const Duration(seconds: 10),
         'the changes stream ends',
@@ -94,7 +95,6 @@ void registerFileSystemEnforceOnWriteTests() {
       expect(listed, lessThanOrEqualTo(600));
       expect(evicted, isNotEmpty);
       expect(reasons.every((r) => r == EvictionReason.maxBytes), isTrue);
-      expect(errors, isEmpty);
       for (final key in evicted) {
         expect(announced.where((k) => k == key), hasLength(2), reason: key);
       }

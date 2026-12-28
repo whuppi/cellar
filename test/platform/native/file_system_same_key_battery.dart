@@ -7,7 +7,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart' show EncryptedBackend, WriteOptions;
+import 'package:cellar/backend.dart' show WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
@@ -17,10 +17,9 @@ import 'package:cellar/src/testing/same_key/streamed_write.dart'
 import 'package:test/test.dart';
 
 import '../../batteries/same_key_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/faulty_backend.dart';
 import '../../harness/holding_disk.dart';
-import '../../harness/same_key_stacks.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -47,6 +46,22 @@ final class _OpenTempsStayDisk extends VolatileFileSystem {
       }
     }
     await super.deleteFolder(path, recursive: recursive);
+  }
+
+  /// Refuses to rename a folder that holds an open file, as the documentation
+  /// of `FileSystemOs.renameFolder` says Windows does.
+  @override
+  Future<void> renameFolder(String fromPath, String toPath) async {
+    await for (final entry in listFolder(fromPath, recursive: true)) {
+      if (_isTemp(entry.path)) {
+        throw FileSystemException(
+          'in use',
+          fromPath,
+          const OSError('The file is in use by another process', 32),
+        );
+      }
+    }
+    await super.renameFolder(fromPath, toPath);
   }
 }
 
@@ -85,13 +100,7 @@ void registerFileSystemSameKeyTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('same_key_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     InstrumentedSameKeyStack realFolder({
       bool encrypted = false,
@@ -101,15 +110,7 @@ void registerFileSystemSameKeyTests() {
       final files = FileSystemBackend(base, checksum: checksum);
       addTearDown(files.dispose);
       final faulty = FaultyBackend(files);
-      final encryptedBackend = encrypted
-          ? EncryptedBackend(
-              inner: faulty,
-              encryptor: FakeEncryptor(
-                streamChunkSize: sameKeyEncryptionChunkSize,
-              ),
-              keyResolver: const FixedKeyResolver('same-key'),
-            )
-          : null;
+      final encryptedBackend = encrypted ? encryptedOver(faulty) : null;
       return (
         backend: encryptedBackend ?? files,
         checkResidue: () => _noWriteTempIn(_pathsInFolder(base)),
@@ -149,36 +150,36 @@ void registerFileSystemSameKeyTests() {
     runSameKeyBattery(
       'FileSystemBackend over a folder',
       realFolder,
-      serialisesStreams: false,
+      serializesStreams: false,
     );
     runSameKeyBattery(
       'FileSystemBackend over VolatileFileSystem',
       volatileDisk,
-      serialisesStreams: false,
+      serializesStreams: false,
       holdsPrefixDelete: true,
     );
     runSameKeyBattery(
       'FileSystemBackend over a folder with a checksum',
       () => realFolder(checksum: true),
-      serialisesStreams: false,
+      serializesStreams: false,
     );
     runSameKeyBattery(
       'FileSystemBackend over VolatileFileSystem with a checksum',
       () => volatileDisk(checksum: true),
-      serialisesStreams: false,
+      serializesStreams: false,
       holdsPrefixDelete: true,
     );
     runSameKeyBattery(
       'FileSystemBackend over a disk without file locks',
       () => volatileDisk(locks: false),
-      serialisesStreams: false,
+      serializesStreams: false,
       holdsPrefixDelete: true,
     );
     runSameKeyBattery(
       'EncryptedBackend over FileSystemBackend',
       () => realFolder(encrypted: true),
-      serialisesStreams: true,
-      holdsStreamEnd: true,
+      serializesStreams: false,
+      holdsStreamEnd: false,
       holdsRangeRead: true,
       encrypts: true,
     );
@@ -278,7 +279,7 @@ void registerFileSystemSameKeyTests() {
         const WriteOptions(contentType: 'type/a'),
       );
       final held = disk.holdNextRename((from, to) => from == '/store/a');
-      final move = backend.move('a', 'b');
+      final move = backend.capabilities.mover!.move('a', 'b');
       await held.reached.boundedStep(_bound, 'the held call reaches its hold');
       var written = false;
       final write = backend

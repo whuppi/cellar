@@ -1,8 +1,13 @@
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/src/contract/list_page.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
+import 'package:cellar/src/contract/capabilities/object_mover.dart'
+    show MetadataRewritingMover;
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart'
+    show withoutCellarNames;
 import 'package:cellar/src/rules/write_conditions.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
@@ -18,7 +23,11 @@ import 'package:cellar/src/rules/write_conditions.dart';
 /// does.
 class InMemoryBackend
     with DisposeGuard
-    implements StorageBackend, ObjectMover, AgeStamper {
+    implements
+        StorageBackend,
+        MetadataRewritingMover,
+        AgeStamper,
+        CellarNamesStamper {
   /// A store that answers [conditions] in its capabilities, and offers
   /// [keyLocks] when given. Two instances of one store share the table of
   /// [keyLocks] by sharing this object.
@@ -36,6 +45,7 @@ class InMemoryBackend
   final Map<String, DateTime> _lastModified = {};
   final Map<String, DateTime> _agedFrom = {};
   final Map<String, String> _etags = {};
+  final Set<String> _damaged = {};
   int _etagCounter = 0;
 
   @override
@@ -47,6 +57,7 @@ class InMemoryBackend
     mover: this,
     storedBytes: _reports,
     conditions: conditions,
+    encryption: false,
     otherWriters: null,
     verifier: null,
     materializer: null,
@@ -58,8 +69,19 @@ class InMemoryBackend
     storeAccess: null,
   );
 
+  /// Test hook: damages the object at [key]. Every read of it fails until a
+  /// write, a copy or a move replaces it.
+  void damageObject(String key) => _damaged.add(key);
+
+  void _refuseDamaged(String key) {
+    if (_damaged.contains(key)) {
+      throw CorruptedObjectError(key, cause: 'damaged by the test');
+    }
+  }
+
   /// An etag no record has had before.
   void _stamp(String key) {
+    _damaged.remove(key);
     if (conditions) _etags[key] = 'v${++_etagCounter}';
   }
 
@@ -67,6 +89,7 @@ class InMemoryBackend
   /// condition: no record for [ifAbsent], the etag [ifMatch] for that.
   void _check(String key, {required bool ifAbsent, required String? ifMatch}) {
     if (!ifAbsent && ifMatch == null) return;
+    if (!ifAbsent) _refuseDamaged(key);
     final actual = _etags[key];
     if (ifAbsent ? actual == null : actual == ifMatch) return;
     throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
@@ -155,6 +178,7 @@ class InMemoryBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    refuseEncryptionAsked(key, options, runtimeType.toString());
     if (conditions) {
       checkConditionsExclusive(options);
       _check(key, ifAbsent: options.ifAbsent, ifMatch: options.ifMatch);
@@ -184,6 +208,7 @@ class InMemoryBackend
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    refuseEncryptionAsked(key, options, runtimeType.toString());
     if (conditions) {
       checkConditionsExclusive(options);
     } else {
@@ -201,6 +226,7 @@ class InMemoryBackend
     checkNotDisposed();
     final data = _data[key];
     if (data == null) throw ObjectNotFoundError(key);
+    _refuseDamaged(key);
     return Uint8List.fromList(data);
   }
 
@@ -228,6 +254,7 @@ class InMemoryBackend
     checkNotDisposed();
     final data = _data[key];
     if (data == null) return null;
+    _refuseDamaged(key);
     return ObjectInfo(
       key: key,
       size: data.length,
@@ -269,6 +296,7 @@ class InMemoryBackend
     _lastModified.remove(key);
     _agedFrom.remove(key);
     _etags.remove(key);
+    _damaged.remove(key);
     return before;
   }
 
@@ -333,7 +361,7 @@ class InMemoryBackend
         key: key,
         storedBytes: bytes.length,
         lastModified: _lastModified[key]!,
-        info: withInfo ? await head(key) : null,
+        info: withInfo && !_damaged.contains(key) ? await head(key) : null,
       );
     }
   }
@@ -341,17 +369,30 @@ class InMemoryBackend
   /// Renames the object: its bytes, content type, metadata, age stamp and
   /// last-modified time go to [destKey].
   @override
-  Future<void> move(String sourceKey, String destKey) async {
+  Future<void> move(String sourceKey, String destKey) =>
+      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) async {
     checkNotDisposed();
     if (!_data.containsKey(sourceKey)) throw ObjectNotFoundError(sourceKey);
+    if (sourceKey == destKey) return;
+    _refuseDamaged(sourceKey);
     requireFreeKey(destKey);
+    // Asked first: what it throws leaves both keys as they are.
+    final metadata = Map.of(rewrite(Map.of(_metadata[sourceKey] ?? const {})));
     final before = _data[destKey]?.length ?? 0;
     _reports.changing(sourceKey, before: _data[sourceKey]!.length);
     _reports.changing(destKey, before: before);
     final moved = _data.remove(sourceKey)!;
     _data[destKey] = moved;
     _contentType[destKey] = _contentType.remove(sourceKey);
-    _metadata[destKey] = _metadata.remove(sourceKey) ?? {};
+    _metadata.remove(sourceKey);
+    _metadata[destKey] = metadata;
     _lastModified[destKey] = _lastModified.remove(sourceKey)!;
     final agedFrom = _agedFrom.remove(sourceKey);
     if (agedFrom == null) {
@@ -372,6 +413,7 @@ class InMemoryBackend
     checkNotDisposed();
     final src = _data[sourceKey];
     if (src == null) throw ObjectNotFoundError(sourceKey);
+    _refuseDamaged(sourceKey);
     requireFreeKey(destKey);
     final before = _data[destKey]?.length ?? 0;
     _reports.changing(destKey, before: before);
@@ -400,6 +442,7 @@ class InMemoryBackend
     if (!_data.containsKey(key)) {
       throw ObjectNotFoundError(key);
     }
+    _refuseDamaged(key);
     _contentType[key] = contentType;
     _metadata[key] = Map.of(metadata);
     _stamp(key);
@@ -420,6 +463,32 @@ class InMemoryBackend
       throw PreconditionFailedError(key, expected: ifMatch, actual: actual);
     }
     _agedFrom[key] = agedFrom.toUtc();
+  }
+
+  @override
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) async {
+    checkNotDisposed();
+    if (conditions) {
+      _check(key, ifAbsent: false, ifMatch: ifMatch);
+    } else {
+      refuseMatchCondition(key, ifMatch, runtimeType.toString());
+    }
+    if (!_data.containsKey(key)) throw ObjectNotFoundError(key);
+    _refuseDamaged(key);
+    final held = _metadata[key] ?? const <String, String>{};
+    final metadata = Map.of(rewrite(Map.of(held)));
+    final kept = withoutCellarNames(held);
+    final answered = withoutCellarNames(metadata);
+    if (kept.length != answered.length ||
+        kept.entries.any((entry) => answered[entry.key] != entry.value)) {
+      throw StateError('A stamp of "$key" changed a name of the caller.');
+    }
+    _metadata[key] = metadata;
   }
 
   @override

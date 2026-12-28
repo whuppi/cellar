@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:cellar/src/backends/part_store/part_store.dart';
 import 'package:cellar/src/backends/part_store/spec_checked_part_store.dart';
 import 'package:cellar/src/backends/part_store/store/part_records.dart';
+import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/foundation/generation.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 
@@ -15,14 +17,22 @@ final class KeyState {
   /// The writes that fill a generation of the key.
   int fills = 0;
 
-  /// The generations to remove once no read holds them, with their part counts.
-  final Map<String, int> owedRemovals = {};
+  /// The generations to remove once no read holds them.
+  final Set<String> owedRemovals = {};
 
   /// Whether a removal waits for the reads to end.
   bool cleanupOwed = false;
 
   /// Whether nothing of the key is left to remember.
   bool get isIdle => readers == 0 && fills == 0 && owedRemovals.isEmpty;
+}
+
+/// The hold of a generation in a store that offers none.
+final class _NoHold implements PartHold {
+  const _NoHold();
+
+  @override
+  Future<void> release() async {}
 }
 
 /// Who reads and who fills a generation, and the removal of one nobody holds.
@@ -32,10 +42,12 @@ final class GenerationHolds {
     required this._records,
     required this._store,
     required this._queue,
+    required this._mark,
   });
   final PartRecords _records;
   final SpecCheckedPartStore _store;
   final KeyQueue _queue;
+  final StoreMark _mark;
 
   /// What this instance does with each key now.
   final Map<String, KeyState> states = {};
@@ -53,22 +65,23 @@ final class GenerationHolds {
   bool closing = false;
 
   /// Holds [generation] alone, or answers null when another holds it.
-  Future<Future<void> Function()?> tryExclusive(String generation) async {
-    final holds = _store.holds;
-    if (holds == null) return () async {};
-    return holds.tryExclusive(generation);
+  Future<PartHold?> tryHoldExclusive(String generation) async {
+    final holds = _store.capabilities.holds;
+    if (holds == null) return const _NoHold();
+    return holds.tryHoldExclusive(generation);
   }
 
-  Future<Future<void> Function()> _holdRead(String generation) async {
-    final holds = _store.holds;
-    if (holds == null) return () async {};
-    return holds.holdRead(generation);
+  Future<PartHold> _holdShared(String generation) async {
+    final holds = _store.capabilities.holds;
+    if (holds == null) return const _NoHold();
+    return holds.holdShared(generation);
   }
 
   /// The record of a key with its generation held for a read.
   Future<({StoredPartRecord rec, Future<void> Function() release})> holdRecord(
-    String key,
-  ) async {
+    String key, {
+    bool toWrite = false,
+  }) async {
     final state = states.putIfAbsent(key, KeyState.new);
     for (var attempt = 0; attempt < 32; attempt++) {
       final PartRecord? stored;
@@ -84,9 +97,9 @@ final class GenerationHolds {
       final rec = _records.parse(key, stored);
       state.readers++;
       readers[rec.generation] = (readers[rec.generation] ?? 0) + 1;
-      final Future<void> Function() holdRelease;
+      final PartHold hold;
       try {
-        holdRelease = await _holdRead(rec.generation);
+        hold = await _holdShared(rec.generation);
       } on Object catch (error, stack) {
         state.readers--;
         _leaveRead(rec.generation);
@@ -97,7 +110,7 @@ final class GenerationHolds {
       Future<void> release() async {
         if (released) return;
         released = true;
-        await holdRelease();
+        await hold.release();
         state.readers--;
         _leaveRead(rec.generation);
         if (state.readers == 0 && state.owedRemovals.isNotEmpty) {
@@ -106,15 +119,17 @@ final class GenerationHolds {
         _tidy(key);
       }
 
-      final PartRecord? againStored;
+      final StoredPartRecord? again;
       try {
-        againStored = await _store.readRecord(key);
+        final PartRecord? againStored = await _store.readRecord(key);
+        again = againStored == null ? null : _records.parse(key, againStored);
       } on StorageError catch (error) {
+        await release();
         throw rekeyed(error, key);
+      } on Object catch (error, stack) {
+        await release();
+        Error.throwWithStackTrace(error, stack);
       }
-      final again = againStored == null
-          ? null
-          : _records.parse(key, againStored);
       if (again != null && again.generation == rec.generation) {
         return (rec: again, release: release);
       }
@@ -122,7 +137,10 @@ final class GenerationHolds {
       if (again == null) throw ObjectNotFoundError(key);
     }
     _tidy(key);
-    throw WriteError(key, cause: 'the object kept changing');
+    const cause = 'the object kept changing';
+    throw toWrite
+        ? WriteBusyError(key, cause: cause)
+        : ReadError(key, cause: cause);
   }
 
   void _leaveRead(String generation) {
@@ -155,11 +173,13 @@ final class GenerationHolds {
   Future<void> _cleanupKey(String key) async {
     final state = states[key];
     if (closing || state == null || state.readers > 0) return;
-    final owed = Map<String, int>.of(state.owedRemovals);
+    final leave = await _mark.mayChangeOrNull(create: false);
+    if (leave == null) return;
+    final owed = Set<String>.of(state.owedRemovals);
     state.owedRemovals.clear();
     state.cleanupOwed = false;
-    for (final entry in owed.entries) {
-      await _tryRemoveGeneration(entry.key, entry.value);
+    for (final generation in owed) {
+      await _tryRemoveGeneration(generation, leave);
     }
   }
 
@@ -171,45 +191,52 @@ final class GenerationHolds {
   }
 
   /// Removes the parts of [generation] when no reader and no filler holds it.
-  Future<bool> _tryRemoveGeneration(String generation, int partCount) async {
+  Future<bool> _tryRemoveGeneration(String generation, MayChange leave) async {
     if (filling.contains(generation)) return false;
     if ((readers[generation] ?? 0) > 0) return false;
-    final letGo = await tryExclusive(generation);
-    if (letGo == null) return false;
+    final hold = await tryHoldExclusive(generation);
+    if (hold == null) return false;
     try {
       if ((readers[generation] ?? 0) > 0 || filling.contains(generation)) {
         return false;
       }
-      for (var i = 0; i < partCount; i++) {
-        await _store.deletePart(generation, i);
-      }
+      await _store.deleteParts(leave, generation);
       return true;
     } finally {
-      await letGo();
+      await hold.release();
     }
   }
 
   /// Removes the parts of the generation [old] named after a change of [key]
-  /// has committed. A reader of this instance, or an exclusive hold another
-  /// instance keeps, leaves the parts to that reader's cleanup or the sweep.
-  Future<void> afterSwapRemove(String key, StoredPartRecord? old) async {
-    if (old == null) return;
+  /// has committed. A record that [old] shares with another removes nothing,
+  /// and neither does the generation [keep] that the change names. A reader of
+  /// this instance, or an exclusive hold another instance keeps, leaves the
+  /// parts to that reader's cleanup or the sweep. The parts of a damaged record
+  /// (a null [old]) are left to the sweep, which reads what every record names:
+  /// the damage may have taken the mark that another record shares them.
+  Future<void> afterSwapRemove(
+    MayChange leave,
+    String key,
+    StoredPartRecord? old, {
+    String? keep,
+  }) async {
+    if (old == null || old.shared || old.generation == keep) return;
     final state = states[key];
     if (state != null && state.readers > 0) {
-      state.owedRemovals[old.generation] = old.partCount;
+      state.owedRemovals.add(old.generation);
       state.cleanupOwed = true;
       return;
     }
     try {
-      final removed = await _tryRemoveGeneration(old.generation, old.partCount);
+      final removed = await _tryRemoveGeneration(old.generation, leave);
       if (!removed && state != null) {
-        state.owedRemovals[old.generation] = old.partCount;
+        state.owedRemovals.add(old.generation);
         state.cleanupOwed = true;
         _startCleanup(key);
       }
     } on StorageError {
       final held = states.putIfAbsent(key, KeyState.new);
-      held.owedRemovals[old.generation] = old.partCount;
+      held.owedRemovals.add(old.generation);
       held.cleanupOwed = true;
       _startCleanup(key);
     }
@@ -223,16 +250,16 @@ final class GenerationHolds {
     state.fills++;
     try {
       for (var draw = 0; draw < 8; draw++) {
-        final token = PartRecords.newToken();
+        final token = newGeneration(
+          PartRecords.generationTime(),
+          random: PartRecords.random,
+        );
         if (filling.contains(token)) continue;
         filling.add(token);
-        Future<void> Function()? held;
-        if (_store.holds != null) {
-          held = await _store.holds!.tryExclusive(token);
-          if (held == null) {
-            filling.remove(token);
-            continue;
-          }
+        final hold = await tryHoldExclusive(token);
+        if (hold == null) {
+          filling.remove(token);
+          continue;
         }
         var released = false;
         return (
@@ -241,7 +268,7 @@ final class GenerationHolds {
             if (released) return;
             released = true;
             try {
-              await held?.call();
+              await hold.release();
             } finally {
               filling.remove(token);
               state.fills--;

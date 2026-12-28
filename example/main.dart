@@ -10,24 +10,26 @@
 //   buckets    lifecycle eviction and clearBucket
 //   scope      keyPrefix tenant scoping
 //   watch      the changes stream
-//   encrypt    bring-your-own cipher, transparent to every call
+//   encrypt    sealed objects: a range read, and play while it downloads
 //   materialize  a real path for non-Dart code
 //   volume     a space an engine rewrites in place
 //   backend    a hand-built backend stack
 //   errors     typed errors
 //
-// `test/example/example_battery.dart` runs this exact showcase and pins
-// every line, so each one is proven, not aspirational.
+// `test/example` runs this exact showcase and pins every line, so each one is
+// proven, not aspirational.
 //
-// Run with: dart run example/main.dart
+// To run it, see example/README.md: it needs `cellar_ciphers` beside `cellar`.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/testing.dart' show MemoryPartStore;
+import 'package:cellar_ciphers/cellar_ciphers.dart';
 
 /// Every section of the tour, as `label: value` lines. The example test
 /// asserts on these — keep labels stable.
@@ -179,7 +181,7 @@ Future<List<String>> scopeShowcase(String path) async {
   ];
 }
 
-// ── watch — every write, as it lands ───────────────────────────────────
+// ── watch — every change this cellar makes, as it lands ────────────────
 
 Future<List<String>> watchShowcase(String path) async {
   final backends = {'default': FileSystemBackend('$path/default')};
@@ -210,40 +212,78 @@ Future<List<String>> watchShowcase(String path) async {
   return lines;
 }
 
-// ── encrypt — bring your own cipher ────────────────────────────────────
+// ── encrypt — sealed objects that still stream ─────────────────────────
 
 Future<List<String>> encryptShowcase(String path) async {
-  final encryptor = _XorEncryptor();
-  final inner = FileSystemBackend('$path/default');
-  final plaintext = FileSystemBackend('$path/.cellar-plaintext/default');
-  final backends = {
-    'default': EncryptedBackend(
-      inner: inner,
-      encryptor: encryptor,
-      keyResolver: const _FixedKey('diary-key'),
-      plaintextMaterializer: plaintext,
-    ),
-  };
-  final cellar = Cellar.withBackends(backends, defaultBucket: 'default');
+  // 32 random bytes, made one time. A real app keeps them in the system's
+  // keystore: whoever has them can read the objects, and nobody else can.
+  final random = Random.secure();
+  final wrappingKey = Uint8List.fromList([
+    for (var i = 0; i < 32; i++) random.nextInt(256),
+  ]);
+  Cellar open(Uint8List key) => Cellar(
+    name: 'journal',
+    roots: StorageRoots(persistent: '$path/data', purgeable: '$path/cache'),
+    encryption: CellarEncryption.withKey(aes256Gcm, key),
+  );
+  final cellar = open(wrappingKey);
   await cellar.open();
+
   await cellar.write('diary/today', _bytes('Dear diary'));
-  await cellar.write('plain/note', _bytes('Dear diary'), encrypt: false);
   final back = utf8.decode(await cellar.read('diary/today'));
-  final raw = await cellar.materialize('diary/today', decrypt: false);
-  final stored = File(_fileOf(raw)).lengthSync();
-  await raw.dispose();
+  final diary = (await cellar.head('diary/today'))!;
+
+  // A large object: written from a stream, and any part of it read alone. A
+  // range reads the chunk that holds it, 64 KiB here, not the whole object.
+  final megabyte = Uint8List.fromList([
+    for (var i = 0; i < 1024 * 1024; i++) i % 251,
+  ]);
+  await cellar.writeStream('video/trip', Stream.value(megabyte));
+  final range = await cellar.readRange('video/trip', start: 700000, length: 4);
+
+  // Play while it downloads: each part of the download is an object of its
+  // own, so the player reads a part as soon as it is stored. This download
+  // sends its last part only after the player has read the first one.
+  final firstPartPlayed = Completer<void>();
+  Stream<Uint8List> download() async* {
+    yield _bytes('beginning, ');
+    yield _bytes('middle, ');
+    await firstPartPlayed.future;
+    yield _bytes('end');
+  }
+
+  final played = cellar.changes
+      .where((change) => change is KeyChanged && change.key.startsWith('live/'))
+      .take(3)
+      .asyncMap((change) async {
+        final bytes = await cellar.read((change as KeyChanged).key);
+        if (!firstPartPlayed.isCompleted) firstPartPlayed.complete();
+        return utf8.decode(bytes);
+      })
+      .join();
+  var index = 0;
+  await for (final part in download()) {
+    await cellar.write('live/${index++}', part);
+  }
+
   final lines = [
     'encrypt.read: $back',
-    'encrypt.stored: $stored',
-    'encrypt.overhead: ${stored - 'Dear diary'.length}',
-    'encrypt.plainStored: ${(await cellar.head('plain/note'))?.size}',
+    'encrypt.size: ${diary.size}',
+    'encrypt.stored: ${diary.storedBytes}',
+    'encrypt.range: $range',
+    'encrypt.played: ${await played}',
   ];
   await cellar.dispose();
-  for (final backend in backends.values) {
-    await backend.dispose();
+
+  // Another key opens nothing.
+  final stranger = open(Uint8List(32));
+  await stranger.open();
+  try {
+    await stranger.read('diary/today');
+  } on EncryptionKeyRejectedError catch (error) {
+    lines.add('encrypt.otherKey: ${error.runtimeType}');
   }
-  await inner.dispose();
-  await plaintext.dispose();
+  await stranger.dispose();
   return lines;
 }
 
@@ -284,8 +324,7 @@ Future<List<String>> volumeShowcase(String path) async {
   final volume = await cellar.volumes.create('profiles/ada');
   final folder = switch (volume) {
     VolumeDirectory(:final path) => path,
-    VolumeIndexedDb(:final databaseName) => databaseName,
-    VolumeOpfsDirectory() => throw UnsupportedError(
+    _ => throw UnsupportedError(
       'this example runs on the native file system, where a volume is a folder',
     ),
   };
@@ -295,7 +334,7 @@ Future<List<String>> volumeShowcase(String path) async {
     ..writeAsBytesSync([1, 2, 3, 4]);
   final lines = [
     'volume.form: ${volume.runtimeType}',
-    'volume.listed: ${(await cellar.volumes.list()).join(',')}',
+    'volume.listed: ${(await cellar.volumes.listKeys('')).join(',')}',
     'volume.size: ${await cellar.volumes.size('profiles/ada')}',
     'volume.objects: ${(await cellar.listKeys('')).length}',
   ];
@@ -312,8 +351,9 @@ Future<List<String>> volumeShowcase(String path) async {
 
 Future<List<String>> backendShowcase(String path) async {
   final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+  final backend = PartStoreBackend(store: store, partSize: 1024);
   final cellar = Cellar.withBackends(
-    {'main': PartStoreBackend(store: store, partSize: 1024)},
+    {'main': backend},
     defaultBucket: 'main',
     keyPrefix: 'user/alice',
   );
@@ -324,10 +364,11 @@ Future<List<String>> backendShowcase(String path) async {
     'backend.keys: ${(await cellar.listKeys('')).join(',')}',
   ];
   await cellar.dispose();
+  await backend.dispose();
   return lines;
 }
 
-// ── errors — typed, sealed ─────────────────────────────────────────────
+// ── errors — typed, each one a StorageError ────────────────────────────
 
 Future<List<String>> errorShowcase(String path) async {
   final backends = {'default': FileSystemBackend('$path/default')};
@@ -354,231 +395,6 @@ Future<List<String>> errorShowcase(String path) async {
 
 Future<void> main() async {
   for (final line in await runShowcase()) {
-    print(line);
-  }
-}
-
-// ── A toy cipher, only to show the two seams ───────────────────────────
-//
-// XOR with the key and a checksum per chunk. NOT secure: use libsodium,
-// Web Crypto or a vetted cipher in real code.
-
-class _FixedKey implements EncryptionKeyResolver {
-  const _FixedKey(this.key);
-  final Object key;
-
-  @override
-  Future<Object?> resolveKey(String storageKey) async => key;
-
-  @override
-  void clearCache() {}
-}
-
-class _XorEncryptor implements ObjectEncryptor {
-  static const _magic = [0x58, 0x4F, 0x52, 0x21]; // "XOR!"
-
-  @override
-  int get headerSize => 32;
-
-  @override
-  int get chunkMacSize => 4;
-
-  Uint8List _xor(List<int> bytes, Object key) {
-    final k = utf8.encode(key.toString());
-    return Uint8List.fromList([
-      for (var i = 0; i < bytes.length; i++) bytes[i] ^ k[i % k.length],
-    ]);
-  }
-
-  Uint8List _mac(int chunkIndex, List<int> bytes) {
-    var sum = chunkIndex;
-    for (final b in bytes) {
-      sum = (sum + b) & 0xFFFFFFFF;
-    }
-    return Uint8List(4)..buffer.asByteData().setUint32(0, sum);
-  }
-
-  Uint8List _header(int originalSize, int chunkSize) {
-    final header = Uint8List(headerSize)..setRange(0, 4, _magic);
-    final view = header.buffer.asByteData();
-    view.setUint32(4, originalSize, Endian.little);
-    view.setUint32(12, chunkSize, Endian.little);
-    return header;
-  }
-
-  @override
-  Future<Uint8List> encryptBytes(
-    Uint8List plaintext,
-    Object key, {
-    int chunkSize = ObjectEncryptor.defaultChunkSize,
-  }) async {
-    final out = BytesBuilder()..add(_header(plaintext.length, chunkSize));
-    var index = 0;
-    for (var at = 0; at < plaintext.length || index == 0; at += chunkSize) {
-      final end = at + chunkSize < plaintext.length
-          ? at + chunkSize
-          : plaintext.length;
-      final sealed = _xor(plaintext.sublist(at, end), key);
-      out
-        ..add(sealed)
-        ..add(_mac(index++, sealed));
-    }
-    return out.takeBytes();
-  }
-
-  @override
-  Stream<List<int>> encryptStream(
-    Stream<List<int>> plaintext,
-    Object key, {
-    int chunkSize = ObjectEncryptor.defaultChunkSize,
-  }) async* {
-    // The size is unknown until the stream ends: the header says 0 and the
-    // cellar keeps the real size beside the object.
-    yield _header(0, chunkSize);
-    final pending = BytesBuilder();
-    var index = 0;
-    List<int> seal(List<int> chunk) {
-      final sealed = _xor(chunk, key);
-      return [...sealed, ..._mac(index++, sealed)];
-    }
-
-    await for (final piece in plaintext) {
-      pending.add(piece);
-      while (pending.length >= chunkSize) {
-        final all = pending.takeBytes();
-        yield seal(all.sublist(0, chunkSize));
-        pending.add(all.sublist(chunkSize));
-      }
-    }
-    if (pending.isNotEmpty || index == 0) yield seal(pending.takeBytes());
-  }
-
-  @override
-  ({
-    int chunkSize,
-    int originalSize,
-    Uint8List nonce,
-    int headerSize,
-    int chunkCount,
-  })
-  parseHeader(Uint8List headerBytes) {
-    if (!isEncrypted(headerBytes) || headerBytes.length < headerSize) {
-      throw InvalidHeaderError('(unknown)', cause: 'not an XOR! header');
-    }
-    final view = ByteData.sublistView(headerBytes);
-    final originalSize = view.getUint32(4, Endian.little);
-    final chunkSize = view.getUint32(12, Endian.little);
-    return (
-      chunkSize: chunkSize,
-      originalSize: originalSize,
-      nonce: Uint8List(16),
-      headerSize: headerSize,
-      chunkCount: (originalSize + chunkSize - 1) ~/ chunkSize,
-    );
-  }
-
-  @override
-  Future<Uint8List> decryptChunk(
-    Uint8List chunkWithMac,
-    Object key,
-    Uint8List nonce,
-    int chunkIndex, {
-    required bool isFinalChunk,
-  }) async {
-    final body = Uint8List.sublistView(
-      chunkWithMac,
-      0,
-      chunkWithMac.length - chunkMacSize,
-    );
-    final mac = Uint8List.sublistView(
-      chunkWithMac,
-      chunkWithMac.length - chunkMacSize,
-    );
-    final expected = _mac(chunkIndex, body);
-    for (var i = 0; i < chunkMacSize; i++) {
-      if (mac[i] != expected[i]) {
-        throw ChunkVerificationError('(unknown)', chunkIndex);
-      }
-    }
-    return _xor(body, key);
-  }
-
-  @override
-  Future<Uint8List> decryptBytes(Uint8List ciphertext, Object key) async {
-    final header = parseHeader(
-      Uint8List.sublistView(ciphertext, 0, headerSize),
-    );
-    final out = BytesBuilder();
-    var offset = headerSize;
-    for (var i = 0; i < header.chunkCount; i++) {
-      final remaining = header.originalSize - i * header.chunkSize;
-      final length = remaining < header.chunkSize
-          ? remaining
-          : header.chunkSize;
-      out.add(
-        await decryptChunk(
-          Uint8List.sublistView(
-            ciphertext,
-            offset,
-            offset + length + chunkMacSize,
-          ),
-          key,
-          header.nonce,
-          i,
-          isFinalChunk: i == header.chunkCount - 1,
-        ),
-      );
-      offset += length + chunkMacSize;
-    }
-    return out.takeBytes();
-  }
-
-  @override
-  Stream<List<int>> decryptStream(
-    Stream<List<int>> ciphertext,
-    Object key,
-  ) async* {
-    final pending = BytesBuilder();
-    int? frame;
-    var index = 0;
-    await for (final piece in ciphertext) {
-      pending.add(piece);
-      if (frame == null && pending.length >= headerSize) {
-        final all = pending.takeBytes();
-        frame =
-            parseHeader(Uint8List.sublistView(all, 0, headerSize)).chunkSize +
-            chunkMacSize;
-        pending.add(all.sublist(headerSize));
-      }
-      while (frame != null && pending.length >= frame) {
-        final all = pending.takeBytes();
-        yield await decryptChunk(
-          Uint8List.fromList(all.sublist(0, frame)),
-          key,
-          Uint8List(16),
-          index++,
-          isFinalChunk: false,
-        );
-        pending.add(all.sublist(frame));
-      }
-    }
-    if (pending.isNotEmpty) {
-      yield await decryptChunk(
-        pending.takeBytes(),
-        key,
-        Uint8List(16),
-        index,
-        isFinalChunk: true,
-      );
-    }
-  }
-
-  @override
-  bool isEncrypted(Uint8List bytes) {
-    if (bytes.length < 4) return false;
-    for (var i = 0; i < 4; i++) {
-      if (bytes[i] != _magic[i]) return false;
-    }
-    return true;
+    stdout.writeln(line);
   }
 }

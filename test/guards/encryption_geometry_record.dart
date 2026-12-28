@@ -4,8 +4,6 @@
 /// nothing it describes is written.
 library;
 
-import 'package:cellar/src/rules/reserved_metadata.dart';
-
 /// One stored geometry record as the corpus holds it.
 final class EncryptedGeometryRecord {
   /// Builds a parsed geometry record.
@@ -73,7 +71,7 @@ EncryptedGeometryRecord parseEncryptedGeometryRecord(Map<String, Object?> raw) {
     }
   }
   return EncryptedGeometryRecord(
-    headerOriginalSize: _int(header[metaOriginalSize]),
+    headerOriginalSize: _int(header['originalSize']),
     headerChunkSize: _int(header['chunkSize']),
     headerChunkCount: _int(header['chunkCount']),
     headerSize: _int(raw['headerSize']),
@@ -90,7 +88,7 @@ Map<String, Object?> encodeEncryptedGeometryRecord(
 ) => {
   ...record.extra,
   'header': {
-    metaOriginalSize: record.headerOriginalSize,
+    'originalSize': record.headerOriginalSize,
     'chunkSize': record.headerChunkSize,
     'chunkCount': record.headerChunkCount,
   },

@@ -36,5 +36,15 @@ void readRangeLaw(Suite s, StorageBackend Function() backend) {
         equals(full.sublist(full.length - 5)),
       );
     });
+    s.check('a start at or past the end answers no bytes', () async {
+      expect(
+        await backend().readRange('r', start: full.length, length: 5),
+        isEmpty,
+      );
+      expect(
+        await backend().readRange('r', start: full.length + 1000, length: 5),
+        isEmpty,
+      );
+    });
   });
 }

@@ -180,7 +180,7 @@ void registerFileSystemTieTests() {
       await fs.write('src', moved);
       final before = (await fs.head('k'))!.etag;
       final held = disk.holdNextRenameOnto('/s/k');
-      final moving = fs.move('src', 'k');
+      final moving = fs.capabilities.mover!.move('src', 'k');
       await held.reached;
       expect(
         (await fs.head('k'))!.etag,
@@ -239,7 +239,7 @@ void registerFileSystemTieTests() {
         await fs.write('src', _text('bbbb'));
         final before = (await fs.head('k'))!.etag;
         await expectLater(
-          fs.move('src', 'k'),
+          fs.capabilities.mover!.move('src', 'k'),
           throwsA(
             predicate(
               (Object e) => e.toString().contains(

@@ -1,4 +1,4 @@
-/// The name a Windows delete gives the file it renames away (plan A8, group 3).
+/// The name a Windows delete gives the file it renames away.
 /// The name logic is plain Dart and runs on every system: the Windows rows of
 /// CI run this same file on Windows, and this Mac proves the logic here.
 library;

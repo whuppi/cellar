@@ -12,7 +12,6 @@ import 'package:cellar/backend.dart'
     show
         BackendCapabilities,
         CapabilityMissingError,
-        EncryptedBackend,
         ObjectNotFoundError,
         ForwardingBackend,
         ObjectInfo,
@@ -28,7 +27,7 @@ import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/conditions_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/holding_disk.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
@@ -48,19 +47,13 @@ void registerFileSystemConditionsTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('conditions_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     ConditionsStack onDisk({StorageWrap? wrap}) {
       final root = '${tempRoot.path}/${counter++}';
       final backend = FileSystemBackend(root);
-      return (
-        stack: wrap == null ? backend : wrap(backend),
+      return ConditionsStack(
+        backend: wrap == null ? backend : wrap(backend),
         files: () => _filesUnder(currentFileSystemOs(), root),
         dispose: null,
       );
@@ -70,28 +63,27 @@ void registerFileSystemConditionsTests() {
       final os = VolatileFileSystem();
       final root = '/volatile/${counter++}';
       final backend = fileSystemBackendWithSeams(root, os: os);
-      return (
-        stack: wrap == null ? backend : wrap(backend),
+      return ConditionsStack(
+        backend: wrap == null ? backend : wrap(backend),
         files: () => _filesUnder(os, root),
         dispose: null,
       );
     }
 
-    runConditionsBattery('FileSystemBackend', onDisk, conditions: true);
+    runConditionsBattery(
+      'FileSystemBackend',
+      (_) => onDisk(),
+      conditions: true,
+    );
     runConditionsBattery(
       'FileSystemBackend over VolatileFileSystem',
-      onVolatile,
+      (_) => onVolatile(),
       conditions: true,
     );
     runConditionsBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => onVolatile(
-        wrap: (backend) => EncryptedBackend(
-          inner: backend,
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('conditions-key'),
-        ),
-      ),
+      (bucket) =>
+          onVolatile(wrap: (backend) => encryptedOver(backend, bucket: bucket)),
       conditions: true,
     );
     _twoInstances();
@@ -676,7 +668,7 @@ void _etags() {
         ('with-metadata', _by('moved')),
       ]) {
         await backend.write(source, _bytes(10, 1), options);
-        await backend.move(source, 'k');
+        await backend.capabilities.mover!.move(source, 'k');
         final landed = await etagOf('k');
         expect(had, isNot(contains(landed)), reason: 'after moving $source');
         for (final old in had) {
@@ -861,7 +853,7 @@ Future<void> _runModel(int seed) async {
       case 7:
         final to = keys[random.nextInt(keys.length)];
         if (held == null || to == key) break;
-        await backend.move(key, to);
+        await backend.capabilities.mover!.move(key, to);
         final moved = content.remove(key)!;
         state.remove(key);
         state[to] = (body: held.body, sidecar: ++ids);

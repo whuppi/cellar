@@ -78,7 +78,7 @@ void registerFileSystemWriteTempTests() {
       expect(await disk.fileExists('/store/user'), isTrue);
     });
 
-    test('a legacy write temp is deleted while the key\'s stripe lock is '
+    test('a write temp of an earlier build is deleted while the key\'s stripe lock is '
         'held', () async {
       final disk = _DeleteProbeDisk();
       final backend = fileSystemBackendWithSeams('/store', os: disk);

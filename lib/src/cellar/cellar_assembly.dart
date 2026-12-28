@@ -6,11 +6,16 @@ import 'package:cellar/src/cellar/default_backend/default_backend.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
+import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
+import 'package:cellar/src/encryption/encryption_mode.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 
 /// Checks the buckets an app asks for and builds the backend of each.
 final class CellarAssembly {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by `Cellar`, after the parts it works with.
   CellarAssembly({
     required this._origin,
     required this.name,
@@ -26,7 +31,7 @@ final class CellarAssembly {
   final StorageRoots? _roots;
 
   /// Hears what the app should know and no operation fails for.
-  final void Function(String message)? onNotice;
+  final void Function(StorageNotice notice)? onNotice;
 
   /// How long an open waits for a store another build holds.
   final Duration? heldStoreWait;
@@ -86,7 +91,7 @@ final class CellarAssembly {
           checksum: checksum,
           verifyReads: verifyReads,
           roots: _roots,
-          onNotice: onNotice,
+          onNotice: _noticesOf(bucket),
           heldStoreWait: heldStoreWait,
         );
       case CellarOrigin.withBackends:
@@ -108,7 +113,19 @@ final class CellarAssembly {
       case CellarOrigin.withBackends:
         return Future.value();
     }
-    return initPlaintextBackend(root: root, bucket: bucket, onNotice: onNotice);
+    return initPlaintextBackend(
+      root: root,
+      bucket: bucket,
+      onNotice: _noticesOf(bucket),
+    );
+  }
+
+  /// [onNotice] for the backend of [bucket], which does not know that name.
+  void Function(StorageNotice notice)? _noticesOf(String bucket) {
+    final onNotice = this.onNotice;
+    if (onNotice == null) return null;
+    return (notice) =>
+        tell(() => onNotice(StorageNotice(notice.message, bucket: bucket)));
   }
 
   /// The buckets the app asked for, checked, with the default one among them.
@@ -134,11 +151,14 @@ final class CellarAssembly {
     return buckets;
   }
 
-  /// The given backends, checked: names, and the default bucket among them.
+  /// The given backends, checked: names, the default bucket among them, and an
+  /// encryption layer of the caller's own bound to its bucket's name, and to
+  /// no second layer when the cellar [encrypts] too.
   static Map<String, StorageBackend> validateBackends(
     Map<String, StorageBackend> backends,
-    String defaultBucket,
-  ) {
+    String defaultBucket, {
+    required bool encrypts,
+  }) {
     if (backends.isEmpty) {
       throw ArgumentError('backends map must not be empty');
     }
@@ -150,17 +170,57 @@ final class CellarAssembly {
         'must be one of: ${backends.keys.join(", ")}',
       );
     }
+    for (final MapEntry(key: name, value: backend) in backends.entries) {
+      final layer = encryptionLayerIn(backend);
+      if (layer == null) continue;
+      if (encrypts) {
+        throw ArgumentError.value(
+          name,
+          'encryption',
+          'the backend of this bucket is an EncryptedBackend already, and a '
+              'second layer would seal each object twice',
+        );
+      }
+      if (layer.bucket != name) {
+        throw ArgumentError.value(
+          name,
+          'backends',
+          'its EncryptedBackend was built for the bucket "${layer.bucket}": '
+              'the name is part of every object it seals, so both must agree',
+        );
+      }
+    }
     return backends;
   }
+
+  /// The encryption layer in [backend], seen through [ForwardingBackend]s.
+  static EncryptedBackend? encryptionLayerIn(StorageBackend backend) =>
+      switch (backend) {
+        final EncryptedBackend layer => layer,
+        ForwardingBackend(:final inner) => encryptionLayerIn(inner),
+        _ => null,
+      };
 
   /// The configuration of each given backend's bucket.
   static Map<String, BucketConfig> bucketConfigsFor(
     Map<String, StorageBackend> backends,
     Map<String, Lifecycle>? lifecycles,
+    Map<String, EncryptionMode>? encryptionModes,
   ) {
+    for (final name in encryptionModes?.keys ?? const <String>[]) {
+      if (backends.containsKey(name)) continue;
+      throw ArgumentError.value(
+        name,
+        'encryptionModes',
+        'must be one of: ${backends.keys.join(", ")}',
+      );
+    }
     final out = <String, BucketConfig>{};
     for (final name in backends.keys) {
-      out[name] = BucketConfig(lifecycle: lifecycles?[name]);
+      out[name] = BucketConfig(
+        lifecycle: lifecycles?[name],
+        encryptionMode: encryptionModes?[name] ?? EncryptionMode.required,
+      );
     }
     return out;
   }

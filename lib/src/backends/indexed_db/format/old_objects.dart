@@ -9,6 +9,7 @@ library;
 import 'dart:js_interop';
 import 'dart:typed_data';
 
+import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
 import 'package:web/web.dart' as web;
 
 /// A transaction of the engine's, limited to one reader's spaces.
@@ -52,7 +53,34 @@ final class OldObject {
     required this.etag,
     required this.proof,
     required this.lease,
-  });
+  }) : damage = null;
+
+  /// The object at [key] whose record stands and cannot be read, as [damage]
+  /// says. [size] is 0 and [writtenAt] the start of 1970 where the record does
+  /// not tell them. It has no proof and no lease: it is never read or moved,
+  /// only listed, removed or replaced.
+  const OldObject.damaged({
+    required this.key,
+    required this.size,
+    required this.writtenAt,
+    required CorruptedObjectError this.damage,
+  }) : contentType = null,
+       metadata = const {},
+       etag = '',
+       proof = '',
+       lease = '';
+
+  /// This object with another [size].
+  OldObject sized(int size) => OldObject(
+    key: key,
+    size: size,
+    contentType: contentType,
+    metadata: metadata,
+    writtenAt: writtenAt,
+    etag: etag,
+    proof: proof,
+    lease: lease,
+  );
 
   /// The object's key.
   final String key;
@@ -78,6 +106,9 @@ final class OldObject {
   /// The opaque name of the lock that guards this record while it is read
   /// or moved.
   final String lease;
+
+  /// Why the record cannot be read, or null for one that was read.
+  final CorruptedObjectError? damage;
 }
 
 /// Frozen code that reads one old layout and never writes the current one.
@@ -134,17 +165,45 @@ abstract interface class OldObjectReader {
   });
 
   /// Removes the record in [tx] only when its proof still matches
-  /// [object]'s, and answers whether it was removed.
+  /// [object]'s, and answers whether it was removed. The object is gone at the
+  /// commit; the rows it pointed at stay, named by a removal record, until
+  /// [reapNamedIn] or [reclaim] takes them under the object's exclusive lease.
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then);
 
+  /// Whether the layout holds rows of [object] after the ones its record
+  /// counts, since a caller's metadata replaced the count: a move would delete
+  /// them.
+  Future<bool> holdsUncounted(web.IDBDatabase db, OldObject object);
+
+  /// The size a range of [object] goes by: the one its record states, unless
+  /// a caller's metadata replaced it and the counted rows hold another.
+  Future<int> rangeSizeOf(web.IDBDatabase db, OldObject object);
+
   /// Removes what [object] pointed at, by exact key, in [tx], right after
-  /// [removeIn] reported it removed the record.
+  /// [removeIn] reported it removed the record. The caller holds the object's
+  /// exclusive lease.
   void reclaim(OldTx tx, OldObject object);
 
-  /// Removes records under [key] that no manifest names, in [tx].
+  /// Removes records under [key] that no manifest and no removal record names,
+  /// in [tx]. No reader holds one of them.
   void reapIn(OldTx tx, String key);
 
-  /// Removes every record below [prefix], in [tx].
+  /// Removes in [tx] the rows of the removed object at [key] and its removal
+  /// record; nothing when no removal record stands there. The caller holds the
+  /// exclusive lease that [removedAt] named.
+  void reapNamedIn(OldTx tx, String key);
+
+  /// The removed object whose rows still stand at [key], or null. Its lease
+  /// guards those rows.
+  Future<OldObject?> removedAt(web.IDBDatabase db, String key);
+
+  /// The removed objects below [prefix] whose rows still stand.
+  Future<List<OldObject>> removedUnder(web.IDBDatabase db, String prefix);
+
+  /// Removes every object below [prefix], in [tx], and every record below it
+  /// that belongs to no object. The rows of a removed object stay, named by its
+  /// removal record, as after [removeIn]; a row of an object that is not below
+  /// [prefix] stays with it.
   void removeUnderIn(OldTx tx, String prefix);
 
   /// The raw keys in this reader's spaces that are not an object of this

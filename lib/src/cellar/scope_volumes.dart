@@ -1,3 +1,4 @@
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/cellar/scope_errors.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/capabilities/volume_host.dart';
@@ -11,7 +12,7 @@ extension ScopeVolumes on StorageScope {
   /// Throws the refusal of a volume when this scope's bucket is under the
   /// cache root. Nothing is checked on the substrate first.
   void refuseVolume() {
-    final bucket = cacheRootBucket;
+    final bucket = purgeableBucket;
     if (bucket == null) return;
     throw ArgumentError.value(
       bucket,
@@ -27,7 +28,7 @@ extension ScopeVolumes on StorageScope {
       throw CapabilityMissingError(
         key: key,
         capability: 'volumes',
-        backend: backend.runtimeType.toString(),
+        backend: LockedBackend.nameOf(backend),
         needed: 'a volume needs a substrate an engine can open in place',
       );
     }
@@ -59,6 +60,9 @@ extension ScopeVolumes on StorageScope {
         key: key,
         path: path,
       ),
+      _ => throw StateError(
+        'a ${volume.runtimeType} cannot be given the key of its scope',
+      ),
     };
   }
 
@@ -80,8 +84,8 @@ extension ScopeVolumes on StorageScope {
     ];
   }
 
-  /// The bytes the volume at the scoped key holds; 0 when it has none.
-  Future<int> volumeSize(String key) async {
+  /// The bytes the volume at the scoped key holds; null when it has none.
+  Future<int?> volumeSize(String key) async {
     validateKey(key);
     final host = _volumeHost(key: key);
     return _forCaller(() => host.size(backendKey(key)));
@@ -148,10 +152,14 @@ extension ScopeVolumes on StorageScope {
   /// that refuses does not stop the rest: the others are removed, and then one
   /// [VolumeInUseError] names those that stayed. A backend that hosts no
   /// volumes has none to delete.
-  Future<void> deleteVolumesUnder(String prefix) async {
+  Future<void> deleteVolumesUnder(
+    String prefix, {
+    bool Function()? stopped,
+  }) async {
     if (backend.capabilities.volumes == null) return;
     final refused = <String>[];
     for (final key in await volumeKeys(prefix)) {
+      if (stopped?.call() ?? false) return;
       try {
         await volumeDelete(key);
       } on VolumeInUseError catch (error) {

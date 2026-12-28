@@ -4,9 +4,10 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 
-/// A [PartStoreBackend] over a fresh [MemoryPartStore], with [partSize] bytes
+import './forwarding_part_store.dart';
+
+/// A [PartStoreBackend] over a fresh [ForwardingPartStore], with [partSize] bytes
 /// per part and the store's value limit at [maxValueBytes].
 PartStoreBackend partStoreBackend({
   int partSize = 64,
@@ -14,11 +15,14 @@ PartStoreBackend partStoreBackend({
   bool conditions = true,
   bool checksum = false,
   bool verifyReads = false,
-  MemoryPartStore? store,
+  ForwardingPartStore? store,
 }) {
   final backing =
       store ??
-      MemoryPartStore(maxValueBytes: maxValueBytes, conditions: conditions);
+      ForwardingPartStore.memory(
+        maxValueBytes: maxValueBytes,
+        conditions: conditions,
+      );
   return PartStoreBackend(
     store: backing,
     partSize: partSize,
@@ -28,12 +32,12 @@ PartStoreBackend partStoreBackend({
 }
 
 /// The object key order of a store's records, read straight from [store].
-List<String> partStoreRecordKeys(MemoryPartStore store) => store.recordKeys;
+List<String> partStoreRecordKeys(ForwardingPartStore store) => store.recordKeys;
 
-/// A [MemoryPartStore] that can fail its next record write and can delay its
+/// A [ForwardingPartStore] that can fail its next record write and can delay its
 /// return after a write, as a slow store does.
-final class FaultyPartStore extends MemoryPartStore {
-  FaultyPartStore() : super(maxValueBytes: 64 * 1024);
+final class FaultyPartStore extends ForwardingPartStore {
+  FaultyPartStore() : super.memory(maxValueBytes: 64 * 1024);
 
   bool _failNext = false;
 
@@ -48,7 +52,7 @@ final class FaultyPartStore extends MemoryPartStore {
   Future<String?> writeRecord(
     String key,
     Uint8List value, {
-    String? ifRev,
+    String? ifMatch,
     bool ifAbsent = false,
   }) async {
     if (_failNext) {
@@ -58,7 +62,7 @@ final class FaultyPartStore extends MemoryPartStore {
     final rev = await super.writeRecord(
       key,
       value,
-      ifRev: ifRev,
+      ifMatch: ifMatch,
       ifAbsent: ifAbsent,
     );
     final n = turns?.call() ?? 0;
@@ -72,7 +76,7 @@ final class FaultyPartStore extends MemoryPartStore {
 /// Stores the object at [key] in [store] as written at [when], without
 /// touching its bytes.
 Future<void> restampPartObject(
-  MemoryPartStore store,
+  ForwardingPartStore store,
   String key,
   DateTime when,
 ) async {
@@ -87,21 +91,37 @@ Future<void> restampPartObject(
   );
 }
 
+/// The generations of [store] whose parts no record names.
+Future<List<String>> orphanGenerations(ForwardingPartStore store) async {
+  final named = <Object?>{};
+  for (final key in store.recordKeys) {
+    final record = await store.memory.readRecord(key);
+    if (record == null) continue;
+    named.add((jsonDecode(utf8.decode(record.value)) as Map)['generation']);
+  }
+  return [
+    for (final generation in store.partGenerations)
+      if (!named.contains(generation)) 'parts $generation',
+  ];
+}
+
 /// Writes into [store] the record and the one part of an object at [key],
 /// without the key rule, as a store written by an older version holds it.
 Future<void> plantPartObject(
-  MemoryPartStore store,
+  ForwardingPartStore store,
   String key,
   Uint8List bytes, {
   int partSize = 64,
 }) async {
-  final generation = 'planted-${store.recordCount}-${key.length}';
+  String hex(int value, int width) =>
+      value.toRadixString(16).padLeft(width, '0');
+  final generation = hex(store.recordCount, 16) + hex(key.length, 16);
   if (bytes.isNotEmpty) {
     await store.putPart(generation, 0, bytes);
   }
   final record = <String, Object?>{
     'v': 1,
-    'rev': 'rplanted${key.hashCode}',
+    'rev': 'r${hex(key.hashCode, 24)}',
     'generation': generation,
     'partCount': bytes.isEmpty ? 0 : 1,
     'partSize': partSize,

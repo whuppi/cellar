@@ -3,7 +3,12 @@ import 'dart:js_interop';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/indexed_db/browser/web_locks_coordination.dart'
+    show globalLockManager;
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_names.dart';
+import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
+    show bodyPartSize;
+import 'package:cellar/src/backends/indexed_db/format/standing_old_object.dart';
 import 'package:cellar/src/backends/indexed_db/store/generation_leases.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_connection.dart';
 import 'package:cellar/src/backends/indexed_db/store/idb_transactions.dart';
@@ -12,12 +17,12 @@ import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
-import 'package:cellar/src/contract/errors.dart';
-import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 
@@ -56,7 +61,8 @@ final class ObjectWrites {
   ]) async {
     _connection.checkNotDisposed();
     checkConditionsExclusive(options);
-    await _older.ensure();
+    refuseEncryptionAsked(key, options, 'IndexedDbBackend');
+    await _older.ensure(key);
     await _writeStream(key, byteStream, options);
   }
 
@@ -107,7 +113,7 @@ final class ObjectWrites {
           offset += take;
           if (fill == bodyPartSize) await flushPart();
         }
-        options.onProgress?.call(size, null);
+        tell(() => options.onProgress?.call(size, null));
       }
       if (fill > 0) await flushPart();
       final crc32 = crc == null ? null : Crc32.text(crc.value);
@@ -115,7 +121,7 @@ final class ObjectWrites {
         final found = await _records.find(key);
         final beforeSize = found.current?.size ?? found.old?.size ?? 0;
         _records.reports.changing(key, before: beforeSize);
-        ParsedRecord? replaced;
+        StandingRow? replaced;
         var committedBefore = beforeSize;
         try {
           final committed = await _commitRecord(
@@ -137,8 +143,8 @@ final class ObjectWrites {
           _records.reports.changed(key, before: beforeSize, after: beforeSize);
           Error.throwWithStackTrace(error, stack);
         }
-        if (replaced != null) {
-          await _leases.sweep(key, replaced.generation);
+        if (replaced != null && globalLockManager() != null) {
+          await _leases.sweepReplaced(key, replaced.generation);
         }
       });
     } catch (error, stack) {
@@ -157,7 +163,7 @@ final class ObjectWrites {
 
   /// Commits the record of [key] and answers what it replaced, with the size
   /// the transaction saw there (0 for no object), which the report closes with.
-  Future<({ParsedRecord? replaced, int before})> _commitRecord({
+  Future<({StandingRow? replaced, int before})> _commitRecord({
     required String key,
     required String token,
     required int size,
@@ -169,18 +175,25 @@ final class ObjectWrites {
     required WriteOptions options,
     required int noted,
   }) async {
-    ParsedRecord? replaced;
+    StandingRow? replaced;
     var before = 0;
+    var overOld = false;
     final rung = _older.engine;
+    final bare = globalLockManager() == null;
     await _transactions.write(
-      [indexedDbObjectsStore, if (rung != null) ...rung.spaces],
+      [
+        indexedDbObjectsStore,
+        indexedDbPartsStore,
+        if (bare) indexedDbReservedStore,
+        if (rung != null) ...rung.spaces,
+      ],
       key,
       (tx) => _host.partsKept(tx, key, token, partCount, noted, () {
         final objects = tx.store(indexedDbObjectsStore);
         tx.read(objects.get(key.toJS), (currentRaw) {
           final current = currentRaw == null
               ? null
-              : _rows.parse(key, currentRaw);
+              : _rows.standing(key, currentRaw);
           void place() {
             replaced = current;
             tx.put(
@@ -200,6 +213,9 @@ final class ObjectWrites {
               ),
               key.toJS,
             );
+            if (bare && current != null) {
+              _leases.removeUnnamedIn(tx, key, current.generation);
+            }
           }
 
           if (current != null) {
@@ -214,23 +230,16 @@ final class ObjectWrites {
             if (rung != null) rung.reapIn(tx, key);
             return;
           }
-          void whenOld(ObjectInfo? old) {
+          void whenOld(StandingOldObject? old) {
             if (old != null) {
-              final actual = old.etag;
-              if (options.ifAbsent ||
-                  (options.ifMatch != null && actual != options.ifMatch)) {
-                tx.fail(
-                  PreconditionFailedError(
-                    key,
-                    expected: options.ifMatch,
-                    actual: actual,
-                  ),
-                );
-                return;
-              }
+              old.checkCondition(
+                ifAbsent: options.ifAbsent,
+                ifMatch: options.ifMatch,
+              );
               before = old.size;
               place();
               rung!.removeIn(tx, key);
+              overOld = true;
               return;
             }
             _rows.checkCondition(
@@ -254,6 +263,7 @@ final class ObjectWrites {
       }),
       counts: !isStateKey(key),
     );
+    if (overOld) await _older.reapAfterChange(key);
     return (replaced: replaced, before: before);
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:js_interop';
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
+import 'package:cellar/src/contract/errors.dart' show ReadError;
 import 'package:web/web.dart' as web;
 
 /// An [OldTx] view that returns stores only from its reader's spaces; every
@@ -65,13 +66,25 @@ final class ScopedOldTx implements OldTx {
   void fail(Object error) => _inner.fail(error);
 }
 
+/// The failure of [request], a read for [key], with the browser's name for it.
+ReadError requestFailure(String key, web.IDBRequest request) {
+  final error = request.error;
+  return ReadError(
+    key,
+    cause: error == null
+        ? 'the request failed'
+        : '${error.name}: ${error.message}',
+  );
+}
+
 /// A transaction for reads alone: every write is an error.
 final class ReadOldTx implements OldTx {
-  /// A read view of the given transaction.
-  ReadOldTx(this._tx, this._spaces, this._onError);
+  /// A read view of the given transaction; the key names a failed read.
+  ReadOldTx(this._tx, this._spaces, this._key, this._onError);
 
   final web.IDBTransaction _tx;
   final Set<String> _spaces;
+  final String _key;
   final void Function(Object error, StackTrace stack) _onError;
 
   @override
@@ -113,7 +126,7 @@ final class ReadOldTx implements OldTx {
       }
     }).toJS;
     request.onerror = ((web.Event _) {
-      _onError(StateError('request failed'), StackTrace.current);
+      _onError(requestFailure(_key, request), StackTrace.current);
     }).toJS;
   }
 

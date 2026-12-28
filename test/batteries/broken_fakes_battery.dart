@@ -20,11 +20,11 @@ void runBrokenFakesBattery() {
         'on it, naming it, and every check gets a fresh backend', () async {
       var made = 0;
       final report = await StorageBackendConformance(
-        create: () {
+        create: (_) {
           made++;
           return BrokenBackend(InMemoryBackend(), Fault.hangsForever);
         },
-        checkBound: const Duration(milliseconds: 300),
+        checkTimeout: const Duration(milliseconds: 300),
       ).run();
 
       expect(report.total, greaterThan(0));
@@ -78,28 +78,37 @@ void runBrokenFakesBattery() {
 Set<String> _allChecks() {
   final names = <String>{};
   for (final check in StorageBackendConformance(
-    create: InMemoryBackend.new,
+    create: (_) => InMemoryBackend(),
   ).checks) {
     names.add(check.name);
   }
-  for (final check in IdentityConformance(create: InMemoryBackend.new).checks) {
+  for (final check in IdentityConformance(
+    create: (_) => InMemoryBackend(),
+  ).checks) {
     names.add(check.name);
   }
   for (final check in ConditionsConformance(
-    create: () => (stack: InMemoryBackend(), files: null, dispose: null),
+    create: (_) =>
+        ConditionsStack(backend: InMemoryBackend(), files: null, dispose: null),
   ).checks) {
     names.add(check.name);
   }
   for (final check in SameKeyConformance(
-    create: () => (stack: InMemoryBackend(), checkResidue: null, dispose: null),
-    serialisesStreams: false,
+    create: (_) => SameKeyStack(
+      backend: InMemoryBackend(),
+      checkResidue: null,
+      dispose: null,
+    ),
+    serializesStreams: false,
     reportsProgress: false,
   ).checks) {
     names.add(check.name);
   }
   for (final check in KeyLocksConformance(
-    create: () =>
-        (backend: InMemoryBackend(), openSecond: () async => InMemoryBackend()),
+    create: (_) => KeyLocksStack(
+      backend: InMemoryBackend(),
+      openSecond: () async => InMemoryBackend(),
+    ),
   ).checks) {
     names.add(check.name);
   }
@@ -117,17 +126,19 @@ Future<Set<String>> _failuresOf(Fault fault) async {
 
   await collect(
     StorageBackendConformance(
-      create: () => BrokenBackend(InMemoryBackend(), fault),
+      create: (_) => BrokenBackend(InMemoryBackend(), fault),
+      damageObject: (backend, key) =>
+          (backend as BrokenBackend).damageObject(key),
     ).run(),
   );
   await collect(
-    IdentityConformance(create: () => BrokenBackend(InMemoryBackend(), fault))
+    IdentityConformance(create: (_) => BrokenBackend(InMemoryBackend(), fault))
         .run(),
   );
   await collect(
     ConditionsConformance(
-      create: () => (
-        stack: BrokenBackend(InMemoryBackend(), fault),
+      create: (_) => ConditionsStack(
+        backend: BrokenBackend(InMemoryBackend(), fault),
         files: null,
         dispose: null,
       ),
@@ -135,8 +146,8 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   );
   await collect(
     ConditionsConformance(
-      create: () => (
-        stack: BrokenBackend(InMemoryBackend(conditions: false), fault),
+      create: (_) => ConditionsStack(
+        backend: BrokenBackend(InMemoryBackend(conditions: false), fault),
         files: null,
         dispose: null,
       ),
@@ -144,20 +155,20 @@ Future<Set<String>> _failuresOf(Fault fault) async {
   );
   await collect(
     SameKeyConformance(
-      create: () => (
-        stack: BrokenBackend(InMemoryBackend(), fault),
+      create: (_) => SameKeyStack(
+        backend: BrokenBackend(InMemoryBackend(), fault),
         checkResidue: null,
         dispose: null,
       ),
-      serialisesStreams: false,
+      serializesStreams: false,
       reportsProgress: false,
     ).run(),
   );
   await collect(
     KeyLocksConformance(
-      create: () {
+      create: (_) {
         final memory = InMemoryBackend();
-        return (
+        return KeyLocksStack(
           backend: BrokenBackend(memory, fault),
           openSecond: () async => BrokenBackend(memory, fault),
         );
@@ -230,6 +241,10 @@ final Map<Fault, Set<String>> _table = {
   Fault.rangeReadTears: {
     'reads a read and a range read issued before an overwrite completes give one whole object',
   },
+  Fault.rangePastEndAnswers: {
+    'readRange a start at or past the end answers no bytes',
+  },
+  Fault.capabilitiesRebuilt: {'capabilities is the same object on every read'},
   Fault.missingReadsEmpty: {
     'missing key read throws ObjectNotFoundError',
     'missing key readStream throws ObjectNotFoundError',
@@ -368,6 +383,37 @@ final Map<Fault, Set<String>> _table = {
     'writes eight buffered writes started together leave one writer whole',
     'writes three writers in turn leave the one that commits last',
   },
+  Fault.damagedEndsListing: {
+    'a damaged object keeps its entry in a listing, with no info, beside the others',
+  },
+  Fault.damagedKeptByDelete: {'a damaged object is removed by a delete'},
+  Fault.damagedKeptByPrefixDelete: {
+    'a damaged object is removed by a prefix delete, and by a clear',
+  },
+  Fault.damagedRefusesWrite: {
+    'a damaged object is replaced by a write with no condition',
+    'a damaged object is replaced by a writeStream with no condition',
+  },
+  Fault.damagedReadsAsAbsent: {
+    'a damaged object is left as it is by a call with a condition',
+  },
+  Fault.damagedRefusesTransfer: {
+    'a damaged object is replaced by a copy and by a move onto it',
+  },
+  Fault.damagedCopiedAsEmpty: {
+    'a damaged object is no source of a copy or a move, which fail and change nothing',
+  },
+  Fault.encryptionAskedStoredPlain: {
+    'a write that asks for encryption is never stored plain write',
+    'a write that asks for encryption is never stored plain writeStream',
+  },
+  Fault.overwriteKeepsContentType: {
+    'writes a streamed write that commits last wins whole over a buffered one',
+    'writes a streamed write that commits last wins whole over a streamed one',
+    'writes the streamed write that commits last wins when the later start commits later',
+    'writes three writers in turn leave the one that commits last',
+    'reads a read that has started finishes on the object it started on when the key is overwritten',
+  },
   Fault.fillSplitByDelete: {
     'deletes while a write is filling a delete that completes while a write fills leaves the write whole',
     'deletes while a write is filling a prefix delete that completes while a write fills leaves no object or a whole one',
@@ -375,6 +421,9 @@ final Map<Fault, Set<String>> _table = {
   Fault.moveKeepsSource: {
     'the mover capability leaves no object at the source',
     'move through a scope to another key leaves the destination and no source',
+  },
+  Fault.moveOntoItselfRemoves: {
+    'the mover capability onto its own key leaves the object as it is',
   },
   Fault.moveLosesTime: {
     'the mover capability keeps the time the object was written',
@@ -387,6 +436,7 @@ final Map<Fault, Set<String>> _table = {
     'the mover capability gives a destination with metadata the none of a source with none',
   },
   Fault.moveMissingSilent: {
+    'the mover capability a missing key onto itself throws ObjectNotFoundError naming it, and stores nothing',
     'the mover capability a missing source throws ObjectNotFoundError naming it, and the destination stays as it was',
     'move through a scope a missing source throws ObjectNotFoundError',
   },
@@ -400,8 +450,17 @@ final Map<Fault, Set<String>> _table = {
     'materialize a missing key throws ObjectNotFoundError',
     'materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key',
   },
+  Fault.narrowStreamRefused: {
+    'round-trip writeStream takes a stream of a narrower type, a Stream<Uint8List>',
+  },
+  Fault.narrowHandleRefused: {
+    'materialize materializeStream takes a stream of a narrower type, a Stream<Uint8List>',
+  },
   Fault.disposeTwice: {'dispose is idempotent'},
   Fault.disposeReadsLive: {
+    'dispose every operation throws StateError afterwards',
+  },
+  Fault.disposeWalksLive: {
     'dispose every operation throws StateError afterwards',
   },
   Fault.ignoresIfAbsent: {

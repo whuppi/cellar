@@ -26,6 +26,39 @@ String _hex(Random rng, int bytes) => [
 ].join();
 
 void registerFileSystemStrangerTests() {
+  test('a clear and an empty prefix delete leave at the root the files that '
+      'are not cellar\'s, and nothing it can name', () async {
+    const strangers = ['.DS_Store', '.config/x', 'Notes.txt'];
+    for (final clears in [true, false]) {
+      final temp = await makeTempDir('cellar_left_');
+      addTearDown(() => temp.delete(recursive: true));
+      final backend = FileSystemBackend(temp.path);
+      addTearDown(backend.dispose);
+      for (final key in ['a', 'p/b', '.cellar-later']) {
+        await backend.write(key, _bytes(10, 1));
+      }
+      await backend.capabilities.volumes!.create('v');
+      for (final stranger in strangers) {
+        final file = File('${temp.path}/$stranger');
+        file.parent.createSync(recursive: true);
+        file.writeAsBytesSync(_bytes(10, 2));
+      }
+      if (clears) {
+        await backend.capabilities.clearer!.clear();
+      } else {
+        await backend.deletePrefix('');
+      }
+      expect([
+        for (final entry in temp.listSync())
+          entry.uri.pathSegments.lastWhere((part) => part.isNotEmpty),
+      ], unorderedEquals(['.cellar', '.DS_Store', '.config', 'Notes.txt']));
+      expect(await backend.capabilities.volumes!.keys(''), [if (!clears) 'v']);
+      for (final stranger in strangers) {
+        expect(File('${temp.path}/$stranger').readAsBytesSync(), _bytes(10, 2));
+      }
+    }
+  }, timeout: t(60));
+
   test('strangers in the reserved folder survive every object operation and '
       'clearBucket, which removes the objects and cellar\'s own reserved files', () async {
     final temp = await makeTempDir('cellar_stranger_');

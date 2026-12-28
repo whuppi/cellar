@@ -15,9 +15,11 @@ import 'package:web/web.dart' as web;
 
 import '../harness/hidden_spans.dart';
 import '../platform/web/compat_driver_web.dart';
+import '../platform/web/test_databases.dart';
 import 'web_batteries.dart';
 
 void main() {
+  endDatabasesWithTheirTest();
   final hidden = HiddenSpans();
   StreamSubscription<web.Event>? visibilitySub;
   setUpAll(() {

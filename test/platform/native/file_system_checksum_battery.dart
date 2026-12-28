@@ -9,8 +9,7 @@ import 'dart:convert' show utf8;
 import 'dart:io' show Directory, FileSystemException, Platform;
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart'
-    show CorruptedObjectError, EncryptedBackend, VerifyOutcome;
+import 'package:cellar/backend.dart' show CorruptedObjectError, VerifyOutcome;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/sidecar.dart';
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
@@ -23,7 +22,7 @@ import 'package:test/test.dart';
 
 import '../../batteries/checksum_battery.dart';
 import '../../batteries/checksum_cellar_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/hold.dart';
 import '../../harness/host_win32_calls.dart';
 import '../../harness/kill_points.dart';
@@ -153,6 +152,16 @@ mixin _HoldsBodyReads on FileSystemOs {
     await _park(path);
     yield* super.openRead(path);
   }
+
+  @override
+  Future<Uint8List> readFileRange(
+    String path, {
+    required int start,
+    required int length,
+  }) async {
+    await _park(path);
+    return super.readFileRange(path, start: start, length: length);
+  }
 }
 
 final class _HoldingPosixOs extends LinuxFileSystemOs with _HoldsBodyReads {}
@@ -189,12 +198,10 @@ ChecksumStack _stackOver(
       checksum: checksum,
       verifyReads: verifyReads,
     );
+    // The encryption layer leaves the store under it to the one that opened it.
+    addTearDown(files.dispose);
     if (!encrypted) return files;
-    return EncryptedBackend(
-      inner: files,
-      encryptor: FakeEncryptor(streamChunkSize: 64),
-      keyResolver: const FixedKeyResolver('checksum'),
-    );
+    return encryptedOver(files);
   },
   corrupt: (key) => _flipThroughPort(os, '$base/$key'),
   holdNextBodyRead: hold,
@@ -205,13 +212,7 @@ void registerFileSystemChecksumTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('checksum_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     ChecksumStack realFolder({required bool encrypted}) {
       final base = '${tempRoot.path}/${counter++}';
@@ -255,10 +256,12 @@ void registerFileSystemChecksumTests() {
       final dir = await makeTempDir('checksum_cellar_');
       addTearDown(() => dir.delete(recursive: true));
       final os = currentFileSystemOs();
+      final cellar = cellarAtPath(dir.path, name: 'app', buckets: buckets);
       return (
-        cellar: cellarAtPath(dir.path, name: 'app', buckets: buckets),
+        cellar: cellar,
         corrupt: (String bucket, String key) =>
             _flipThroughPort(os, '${dir.path}/$bucket/$key'),
+        dispose: cellar.disposeWithBackends,
       );
     });
   });
@@ -396,7 +399,7 @@ void registerFileSystemChecksumTests() {
           facts!.modified.add(const Duration(seconds: 5)),
         );
         await expectLater(
-          on.verify('k'),
+          on.capabilities.verifier!.verify('k'),
           throwsA(isA<CorruptedObjectError>()),
           reason:
               'verify reports the rewritten body as corrupted, not noChecksum',
@@ -434,7 +437,10 @@ void registerFileSystemChecksumTests() {
           isTrue,
           reason: '$key holds "${String.fromCharCodes(read)}"',
         );
-        expect(await fresh.verify(key), isIn(VerifyOutcome.values));
+        expect(
+          await fresh.capabilities.verifier!.verify(key),
+          isIn(VerifyOutcome.values),
+        );
       }
 
       test('a first write killed at any mutation', () {
@@ -460,7 +466,7 @@ void registerFileSystemChecksumTests() {
         return forEveryKillPoint(
           checksum: true,
           arrange: (b) => b.write('a', oldBody),
-          act: (b) => b.move('a', 'b'),
+          act: (b) => b.capabilities.mover!.move('a', 'b'),
           check: (fresh, at) async {
             await expectIntact(fresh, 'a', allowed: [oldBody]);
             await expectIntact(fresh, 'b', allowed: [oldBody]);
@@ -494,6 +500,52 @@ void registerFileSystemChecksumTests() {
       });
     });
 
+    for (final checked in [false, true]) {
+      final (was, now) = checked
+          ? ('with a checksum', 'without one')
+          : ('without a checksum', 'with one');
+      test('an overwrite $now that a crash cuts before its body is in place: '
+          'the object before, written $was, is whole', () async {
+        final disk = VolatileFileSystem();
+        Future<void> writing(bool checksum, List<int> bytes) async {
+          final backend = fileSystemBackendWithSeams(
+            '/store',
+            os: disk,
+            checksum: checksum,
+          );
+          await backend.write('k', Uint8List.fromList(bytes));
+          await backend.dispose();
+        }
+
+        await writing(checked, [1, 2, 3]);
+        final body = await disk.readFile('/store/k');
+        final time = (await disk.statFile('/store/k'))!.modified;
+        await writing(!checked, [4, 5, 6]);
+        await disk.writeFile('/store/k', body);
+        await disk.setModified('/store/k', time);
+
+        final reader = fileSystemBackendWithSeams(
+          '/store',
+          os: disk,
+          verifyReads: true,
+        );
+        addTearDown(reader.dispose);
+        final verifier = reader.capabilities.verifier!;
+        expect(await reader.read('k'), [1, 2, 3]);
+        expect(
+          await verifier.verify('k'),
+          checked ? VerifyOutcome.verified : VerifyOutcome.noChecksum,
+        );
+        if (!checked) return;
+        await disk.writeFile('/store/k', Uint8List.fromList([1, 2, 9]));
+        await disk.setModified('/store/k', time);
+        await expectLater(
+          verifier.verify('k'),
+          throwsA(isA<CorruptedObjectError>()),
+        );
+      });
+    }
+
     test('verify starts over at most four times while a writer keeps replacing '
         'the object, then answers under the key lock', () async {
       final disk = _RewritingDisk();
@@ -512,7 +564,10 @@ void registerFileSystemChecksumTests() {
         rewrites++;
         await backend.write('k', Uint8List(40 + rewrites));
       };
-      expect(await backend.verify('k'), VerifyOutcome.verified);
+      expect(
+        await backend.capabilities.verifier!.verify('k'),
+        VerifyOutcome.verified,
+      );
       expect(rewrites, 4);
     });
 

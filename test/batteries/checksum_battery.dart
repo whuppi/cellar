@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
+import '../harness/bytes_by.dart';
 import '../harness/hold.dart';
 import '../harness/step_log.dart';
 import '../harness/timeouts.dart';
@@ -28,7 +29,7 @@ const _bound = Duration(seconds: 10);
 final Timeout _testTimeout = t(15);
 
 Uint8List _pattern(int length, int salt) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// The verifier a stack offers, which it must.
 ObjectVerifier _verifier(StorageBackend backend) {
@@ -93,6 +94,98 @@ void runChecksumBattery(
             .boundedStep(_bound, 'the checksum check finishes');
 
     setUp(() => stack = createStack());
+
+    // What a write leaves of the record before it: a checksum is of one body,
+    // and goes with it.
+    group('a store reopened with the other setting:', () {
+      final others = {
+        'the same size': _pattern(300, 90),
+        'another size': _pattern(170, 90),
+        'the same bytes': data,
+      };
+      const described = WriteOptions(
+        contentType: 'text/plain',
+        metadata: {'k': 'v'},
+      );
+
+      /// Runs [act] on a backend that is disposed after it.
+      Future<void> during(
+        bool checksum,
+        Future<void> Function(StorageBackend backend) act,
+      ) async {
+        final backend = stack.open(checksum: checksum, verifyReads: false);
+        try {
+          await act(backend);
+        } finally {
+          await backend.dispose();
+        }
+      }
+
+      /// The object at `a` is [body], and no check calls it damaged.
+      Future<VerifyOutcome> intact(Uint8List body, String what) async {
+        final backend = stack.open(checksum: true, verifyReads: true);
+        try {
+          expect(await backend.read('a'), body, reason: what);
+          final streamed = <int>[];
+          await _drain(backend.readStream('a'), streamed);
+          expect(streamed, body, reason: what);
+          return await verify(backend, 'a');
+        } finally {
+          await backend.dispose();
+        }
+      }
+
+      for (final MapEntry(key: size, value: next) in others.entries) {
+        final changes =
+            <String, Future<void> Function(StorageBackend, WriteOptions)>{
+              'write': (backend, options) => backend.write('a', next, options),
+              'writeStream': (backend, options) =>
+                  backend.writeStream('a', Stream.value(next), options),
+              'copy': (backend, options) async {
+                await backend.write('b', next, options);
+                await backend.copy('b', 'a');
+              },
+              'move': (backend, options) async {
+                await backend.write('b', next, options);
+                await _move(backend, 'b', 'a');
+              },
+            };
+        for (final MapEntry(key: how, value: change) in changes.entries) {
+          test('a $how of $size with no checksum over an object that has one is '
+              'whole, and a later one with a checksum is checked', () async {
+            for (final options in [const WriteOptions(), described]) {
+              for (final before in [const WriteOptions(), described]) {
+                final what =
+                    'metadata before ${before.metadata}, now '
+                    '${options.metadata}';
+                await during(true, (b) => b.write('a', data, before));
+                await during(false, (b) => change(b, options));
+                expect(
+                  await intact(next, what),
+                  options.metadata.isEmpty ? plainOutcome : isNotNull,
+                  reason: what,
+                );
+                // Once more, over an object that has none, and a change of its
+                // metadata alone.
+                await during(false, (b) => change(b, options));
+                await during(
+                  false,
+                  (b) => b.replaceMetadata('a', metadata: const {'n': '1'}),
+                );
+                await intact(next, what);
+
+                await during(true, (b) => change(b, options));
+                expect(await intact(next, what), VerifyOutcome.verified);
+                await stack.corrupt('a');
+                final backend = open();
+                await expectLater(verify(backend, 'a'), throwsA(damaged));
+                await backend.dispose();
+              }
+            }
+          }, timeout: t(40));
+        }
+      }
+    });
 
     group('with the checksum on', () {
       test('write is verified', () async {

@@ -6,12 +6,10 @@
 /// ## Encryption control
 ///
 /// The [encrypt] field gives callers explicit per-write control:
-/// - `true`: always encrypt. Fails if no encryptor is configured.
-/// - `false`: always plaintext, even when encryption is configured.
-/// - `null` (default): defer to the `EncryptedBackend.encryptByDefault`
-///   decorator's policy, which in turn comes from
-///   `CellarEncryption.encryptByDefault` passed to the `Cellar`
-///   constructor.
+/// - `true`: encrypt. Fails where there is no encryption.
+/// - `false`: store as plain. Fails in a bucket that holds only encrypted
+///   objects.
+/// - `null` (default): what the bucket's `EncryptionMode` says.
 ///
 /// ## Examples
 ///
@@ -19,10 +17,10 @@
 /// // Encrypt explicitly (fails if encryption not configured):
 /// backend.write(key, bytes, WriteOptions(encrypt: true));
 ///
-/// // Plaintext, regardless of default:
+/// // Plain, in a bucket that takes unencrypted objects:
 /// backend.write(key, bytes, const WriteOptions.plaintext());
 ///
-/// // Defer to the configured default:
+/// // What the bucket's mode says:
 /// backend.write(key, bytes);
 /// ```
 //
@@ -32,17 +30,16 @@
 // to encrypt (e.g. keys containing "media/" were encrypted). That
 // coupled the backend to a specific key-naming convention and made it
 // impossible to write a plaintext cache file under a "media/" prefix.
-// Now the caller decides explicitly. `encrypt: null` defers to the
-// EncryptedBackend's `encryptByDefault`, so apps that encrypt
-// everything don't need to pass WriteOptions on every call.
-class WriteOptions {
+// Now the caller decides explicitly. `encrypt: null` defers to the bucket's
+// mode, so apps that encrypt everything don't need to pass WriteOptions on
+// every call.
+final class WriteOptions {
   /// Defaults: defer encryption to the backend policy, no content type,
   /// no metadata, no progress reporting, no condition.
   ///
   /// [ifAbsent] and [ifMatch] cannot both be given.
   const WriteOptions({
     this.encrypt,
-    this.encryptionKey,
     this.contentType,
     this.metadata = const {},
     this.onProgress,
@@ -63,13 +60,12 @@ class WriteOptions {
     this.ifMatch,
     this.agedFrom,
   }) : encrypt = false,
-       encryptionKey = null,
        assert(
          !ifAbsent || ifMatch == null,
          'ifAbsent and ifMatch cannot be given together',
        );
 
-  /// Write encrypted — explicitly request encryption with resolved key.
+  /// Write encrypted, whatever the bucket's mode says.
   const WriteOptions.encrypted({
     this.contentType,
     this.metadata = const {},
@@ -78,7 +74,6 @@ class WriteOptions {
     this.ifMatch,
     this.agedFrom,
   }) : encrypt = true,
-       encryptionKey = null,
        assert(
          !ifAbsent || ifMatch == null,
          'ifAbsent and ifMatch cannot be given together',
@@ -102,20 +97,15 @@ class WriteOptions {
 
   /// Whether to encrypt this object.
   ///
-  /// - `true`: always encrypt. Throws if no encryptor / key resolver is
-  ///   available.
-  /// - `false`: always plaintext.
-  /// - `null`: defer to the `EncryptedBackend`'s default policy. If no
-  ///   `EncryptedBackend` is in the stack at all, this is plaintext.
+  /// - `true`: encrypt. A stack with no encryption layer throws
+  ///   `CapabilityMissingError`, and a place the application gives no wrapping
+  ///   key for throws `EncryptionKeyMissingError`; nothing is stored.
+  /// - `false`: store as plain. A bucket of `EncryptionMode.required` throws an
+  ///   [ArgumentError], and nothing is stored.
+  /// - `null`: encrypt in a bucket of `EncryptionMode.required` or `byDefault`,
+  ///   and store as plain in one of `onRequest`. With no encryption layer in the
+  ///   stack, this is plain.
   final bool? encrypt;
-
-  /// Explicit per-call encryption key.
-  ///
-  /// When null (the default), the `EncryptedBackend` looks the key up
-  /// via its `EncryptionKeyResolver`. Only meaningful when this write
-  /// will be encrypted (either [encrypt] is `true` or the default
-  /// resolves to encrypt).
-  final Object? encryptionKey;
 
   /// Content type (MIME type, e.g. "image/png", "audio/mpeg").
   final String? contentType;
@@ -133,16 +123,41 @@ class WriteOptions {
   /// reports plaintext bytes consumed, not ciphertext bytes landed, so a
   /// progress bar over the source size stays accurate.
   ///
-  /// Only meaningful for `StorageBackend.writeStream`.
-  /// Ignored for `StorageBackend.write` (single buffer, no progress).
+  /// Only meaningful for `StorageBackend.writeStream`. `StorageBackend.write`
+  /// has one buffer and no progress to report: the filesystem and the part
+  /// store do not call it there, and IndexedDB calls it once, with the whole
+  /// size.
+  ///
+  /// It only hears: a throw goes to the zone's uncaught-error handler and does
+  /// not stop the write. To stop a write, end its source stream with an error.
   final void Function(int bytesWritten, int? totalBytes)? onProgress;
 
   /// The time the object ages from, in UTC, stored with the object as its
   /// `ObjectInfo.agedFrom`, or null when it gets no stamp and ages from its
   /// last-modified time.
   ///
-  /// A write through `Cellar` or a bucket's `StorageScope` gets it from the
-  /// bucket's age rule; a caller that writes a backend directly leaves it
-  /// null unless it stamps the object itself.
+  /// A write through `Cellar` gets the time the cellar believes, in every
+  /// bucket, with an age rule or without one; a caller that writes a backend
+  /// or a `StorageScope` of its own leaves it null unless it stamps the object
+  /// itself.
   final DateTime? agedFrom;
+
+  /// Create a copy with some fields replaced.
+  WriteOptions copyWith({
+    bool? encrypt,
+    String? contentType,
+    Map<String, String>? metadata,
+    void Function(int bytesWritten, int? totalBytes)? onProgress,
+    bool? ifAbsent,
+    String? ifMatch,
+    DateTime? agedFrom,
+  }) => WriteOptions(
+    encrypt: encrypt ?? this.encrypt,
+    contentType: contentType ?? this.contentType,
+    metadata: metadata ?? this.metadata,
+    onProgress: onProgress ?? this.onProgress,
+    ifAbsent: ifAbsent ?? this.ifAbsent,
+    ifMatch: ifMatch ?? this.ifMatch,
+    agedFrom: agedFrom ?? this.agedFrom,
+  );
 }

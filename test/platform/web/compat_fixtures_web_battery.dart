@@ -23,11 +23,9 @@ import '../../../tool/compat/core/idb_dump.dart';
 import '../../../tool/compat/core/model.dart';
 import '../../../tool/compat/core/ops.dart';
 import '../../../tool/compat/core/run.dart';
-import '../../../tool/compat/core/test_encryptor.dart';
 import '../../../tool/compat/core/web_encrypted_plan.dart';
 import '../../../tool/compat/known_defects_of.dart';
 import '../../../tool/compat/web/idb_io.dart';
-import '../../harness/fake_encryptor.dart';
 import '../../harness/timeouts.dart';
 
 const String _fixtureRoot = 'test/fixtures/compat';
@@ -43,20 +41,15 @@ Future<dynamic> _ask(
   return replies.current! as Map<Object?, Object?>;
 }
 
-/// Today's cellar over the database [name] of a web stack, as the release's
+/// Today's cellar over [backend], the store of a web stack, as the release's
 /// stack is layered: the encryption over the chunk layer when the stack is
-/// encrypted.
-Cellar _todayCellar(String stack, String name) {
-  final backend = IndexedDbBackend(databaseName: name);
-  final StorageBackend backing = stack == 'webEncrypted'
-      ? EncryptedBackend(
-          inner: backend,
-          encryptor: const TestObjectEncryptorV2(),
-          keyResolver: const FixedKeyResolver(testEncryptionKey),
-        )
-      : backend;
-  return Cellar.withBackends({'default': backing}, defaultBucket: 'default');
-}
+/// encrypted. The caller disposes [backend].
+Cellar _todayCellar(String stack, StorageBackend backend) =>
+    Cellar.withBackends(
+      {'default': backend},
+      defaultBucket: 'default',
+      encryption: stack == 'webEncrypted' ? compatEncryptionV2() : null,
+    );
 
 /// Checks one committed run of [stack] under [seed], written by [tag].
 Future<void> _checkRun(String tag, String stack, int seed) async {
@@ -115,10 +108,18 @@ Future<void> _checkRun(String tag, String stack, int seed) async {
       final encrypted = stack == 'webEncrypted';
       final released = encrypted
           ? webEncryptedPlan(seed)
-          : generateOps(seed, fixtureReleaseOps, mix: opMixOfSeed(seed));
+          : generateOps(
+              seed,
+              fixtureReleaseOps,
+              mix: opMixOf(compatTags[tag]!.api, stack, seed),
+            );
       final ops = encrypted
           ? [...released, ...generateOps(100 + seed, 30, mix: webEncryptedMix)]
-          : generateOps(seed, fixtureTotalOps, mix: opMixOfSeed(seed));
+          : generateOps(
+              seed,
+              fixtureTotalOps,
+              mix: opMixOf(compatTags[tag]!.api, stack, seed),
+            );
       for (final op in released) {
         model.apply(op);
       }
@@ -127,7 +128,8 @@ Future<void> _checkRun(String tag, String stack, int seed) async {
         record['dump'],
         reason: '$stack/$seed: the committed dump differs from its own model',
       );
-      final cellar = _todayCellar(stack, names.single);
+      final backend = IndexedDbBackend(databaseName: names.single);
+      final cellar = _todayCellar(stack, backend);
       await cellar.open();
       final today = CellarCompatStore(cellar);
       try {
@@ -158,6 +160,11 @@ Future<void> _checkRun(String tag, String stack, int seed) async {
         );
       } finally {
         await today.dispose();
+        // The cellar leaves a backend it was given to the caller. One that is
+        // open while its database is deleted looks for the database again, and
+        // Safari on an iPhone (15.4, 26.2) keeps the name of a database such a
+        // look did not find.
+        await backend.dispose();
       }
     } finally {
       await deleteDatabases(names);

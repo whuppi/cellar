@@ -106,42 +106,38 @@ kCFURLIsExcludedFromBackupKey:
   source:
     ios: { page: "https://developer.apple.com/tutorials/data/documentation/corefoundation/kcfurlisexcludedfrombackupkey.json", quote: "introducedAt \"5.1\"  name \"iOS\"" }
     macos: { page: "https://developer.apple.com/tutorials/data/documentation/corefoundation/kcfurlisexcludedfrombackupkey.json", quote: "introducedAt \"10.8\"  name \"macOS\"" }
-CreateHardLinkW:
-  since: { windows: "5.1" }
+NtCreateFile:
+  since: { windows: "5.0" }
   source:
-    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createhardlinkw", quote: "Minimum supported client | Windows XP [desktop apps only]" }
-CreateFileW:
-  since: { windows: "5.1" }
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile", quote: "Minimum supported client | Windows 2000" }
+NtReadFile:
+  since: { windows: "5.0" }
   source:
-    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew", quote: "Minimum supported client | Windows XP [desktop apps only]" }
-ReadFile:
-  since: { windows: "5.1" }
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntreadfile", quote: "Minimum supported client | Windows 2000" }
+NtQueryInformationFile:
+  since: { windows: "5.0" }
   source:
-    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-readfile", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
-SetFilePointerEx:
-  since: { windows: "5.1" }
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationfile", quote: "Minimum supported client | Windows 2000." }
+NtSetInformationFile:
+  since: { windows: "5.0" }
   source:
-    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfilepointerex", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
-GetFileSizeEx:
-  since: { windows: "5.1" }
-  source:
-    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfilesizeex", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
-FlushFileBuffers:
-  since: { windows: "5.1" }
-  source:
-    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntsetinformationfile", quote: "Minimum supported client | Windows 2000." }
 NtFlushBuffersFileEx:
   since: { windows: "6.2" }
   source:
     windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex", quote: "Minimum supported client | Windows 8" }
-SetFileInformationByHandle:
-  since: { windows: "6.0" }
-  source:
-    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle", quote: "Minimum supported client | Windows Vista [desktop apps | UWP apps]" }
-CloseHandle:
+NtClose:
   since: { windows: "5.0" }
   source:
-    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-closehandle", quote: "Minimum supported client | Windows 2000 Professional [desktop apps | UWP apps]" }
+    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntclose", quote: "Minimum supported client | Windows 2000 Professional [desktop apps only]" }
+RtlNtStatusToDosError:
+  since: { windows: "5.1" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-rtlntstatustodoserror", quote: "Minimum supported client | Windows XP [desktop apps only]" }
+GetFullPathNameW:
+  since: { windows: "5.1" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfullpathnamew", quote: "Minimum supported client | Windows XP [desktop apps | UWP apps]" }
 getxattr:
   since: { ios: "15.0", macos: "10.4" }
   source:

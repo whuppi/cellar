@@ -8,7 +8,6 @@
 /// later version).
 library;
 
-import 'dart:async';
 import 'dart:js_interop';
 import 'dart:math' show min;
 import 'dart:typed_data';
@@ -21,9 +20,53 @@ import 'package:cellar/src/contract/errors.dart'
     show CorruptedObjectError, ObjectNotFoundError;
 import 'package:web/web.dart' as web;
 
+import 'indexed_db_from_1_damaged.dart';
 import 'indexed_db_from_1_names.dart';
+import 'indexed_db_from_1_rows.dart';
 
-final RegExp _chunkKey = RegExp(indexedDbFrom1ChunkKeyPattern);
+/// Whether [manifest], the manifest row of [owner], makes the chunk at
+/// [generation] and [index] a live chunk of that object: the same generation,
+/// and more chunks than its index. A live chunk row is no object of its own.
+/// A removal record names its chunks as a manifest does: they stay chunks
+/// until they are reaped.
+bool _namesLiveChunk(String owner, JSAny? manifest, int generation, int index) {
+  if (manifest == null || !isManifestShape(manifest)) return false;
+  final rec = parseOld(owner, manifest);
+  return rec.generation == generation && index < rec.chunkCount;
+}
+
+/// Calls [then] with whether [key] is a live chunk row (see [_namesLiveChunk]).
+void _isLiveChunkIn(OldTx tx, String key, void Function(bool live) then) {
+  final match = chunkRowKey.firstMatch(key);
+  if (match == null) {
+    then(false);
+    return;
+  }
+  final owner = match.group(1)!;
+  final generation = int.parse(match.group(2)!);
+  final index = int.parse(match.group(3)!);
+  rowIn(tx, indexedDbFrom1FilesStore, manifestKey(owner), (manifest) {
+    then(_namesLiveChunk(owner, manifest, generation, index));
+  });
+}
+
+/// Whether [key] is a live chunk row, read in a transaction of its own.
+Future<bool> _isLiveChunkOf(web.IDBDatabase db, String key) async {
+  final match = chunkRowKey.firstMatch(key);
+  if (match == null) return false;
+  final owner = match.group(1)!;
+  final manifest = await rowOf(
+    db,
+    indexedDbFrom1FilesStore,
+    manifestKey(owner),
+  );
+  return _namesLiveChunk(
+    owner,
+    manifest,
+    int.parse(match.group(2)!),
+    int.parse(match.group(3)!),
+  );
+}
 
 /// The frozen reader of the 1.0.0 `files` layout.
 final class IndexedDbFrom1Reader implements OldObjectReader {
@@ -39,7 +82,10 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   @override
   Future<bool> holdsAny(web.IDBDatabase db) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-    final count = await _one(tx.objectStore(indexedDbFrom1FilesStore).count());
+    final count = await replyOf(
+      tx.objectStore(indexedDbFrom1FilesStore).count(),
+      '',
+    );
     final files =
         wholeNumberOf(count?.dartify()) ?? (count! as JSNumber).toDartInt;
     return files > 0;
@@ -47,51 +93,58 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
 
   @override
   void findIn(OldTx tx, String key, void Function(OldObject? object) then) {
-    final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(manifestKey(key).toJS), (raw) {
-      if (raw != null && isManifestShape(raw)) {
-        then(parseOld(key, raw).object());
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+      final manifest = standingManifestAt(key, raw);
+      if (manifest != null) {
+        then(manifest);
         return;
       }
-      tx.read(store.get(key.toJS), (row) {
-        if (row != null && isPlainShape(row)) {
-          then(parsePlain(key, row).object());
+      _isLiveChunkIn(tx, key, (live) {
+        if (live) {
+          then(null);
           return;
         }
-        then(null);
+        rowIn(tx, indexedDbFrom1FilesStore, key, (row) {
+          then(row != null && isPlainShape(row) ? plainAt(key, row) : null);
+        });
       });
     });
   }
 
   @override
   void firstUnderIn(OldTx tx, String prefix, void Function(String? key) then) {
-    final range = keysUnder(prefix);
-    tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
+    final store = tx.store(indexedDbFrom1FilesStore);
+    tx.read(store.openKeyCursor(keysUnder(prefix)), (cursor) {
       if (cursor == null) {
         then(null);
         return;
       }
-      final c = cursor as web.IDBCursorWithValue;
+      final c = cursor as web.IDBCursor;
       final recordKey = (c.key! as JSString).toDart;
-      final value = c.value!;
-      if (!_chunkKey.hasMatch(recordKey)) {
-        if (isManifestShape(value) &&
-            recordKey.endsWith(indexedDbFrom1ManifestSuffix)) {
-          then(
-            recordKey.substring(
-              0,
-              recordKey.length - indexedDbFrom1ManifestSuffix.length,
-            ),
-          );
-          return;
-        }
-        if (isPlainShape(value)) {
-          then(recordKey);
-          return;
-        }
+      if (chunkRowKey.hasMatch(recordKey)) {
+        c.continue_();
+        return;
       }
-      c.continue_();
+      rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
+        final found = value == null ? null : _objectKeyAt(recordKey, value);
+        if (found != null && found.startsWith(prefix)) {
+          then(found);
+          return;
+        }
+        c.continue_();
+      });
     });
+  }
+
+  /// The key of the object that the record [value] at [recordKey] is, or null
+  /// when it is none. A plain record's body is not parsed. A damaged record
+  /// still stands at its key.
+  String? _objectKeyAt(String recordKey, JSAny value) {
+    final owner = _ownerOf(recordKey);
+    if (owner != null && isManifestShape(value)) {
+      return standingManifestAt(owner, value)?.key;
+    }
+    return isPlainShape(value) ? recordKey : null;
   }
 
   @override
@@ -105,25 +158,23 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final range = keysUnder(prefix, after: after);
     final objects = <OldObject>[];
     String? next;
-    await _eachRecord(
-      tx.objectStore(indexedDbFrom1FilesStore).openCursor(range),
-      (recordKey, value) {
-        final OldObject? found;
-        try {
-          found = _chunkKey.hasMatch(recordKey)
-              ? null
-              : _listedAt(recordKey, value);
-        } on CorruptedObjectError {
-          // One damaged record does not end the walk; unknownKeys names it.
-          return true;
-        }
-        if (found == null) return true;
-        objects.add(found);
-        if (objects.length < limit) return true;
-        next = recordKey;
-        return false;
-      },
-    );
+    await eachRecord(tx.objectStore(indexedDbFrom1FilesStore), range, (
+      recordKey,
+      value,
+    ) {
+      final found = _listedAt(recordKey, value);
+      // One damaged record does not end the walk; unknownKeys names it.
+      // A manifest's row can be under a prefix that its object is not.
+      if (found == null ||
+          found.damage != null ||
+          !found.key.startsWith(prefix)) {
+        return true;
+      }
+      objects.add(found);
+      if (objects.length < limit) return true;
+      next = recordKey;
+      return false;
+    });
     return (objects: objects, next: next);
   }
 
@@ -148,13 +199,15 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
       final c = cursor as web.IDBCursor;
       final recordKey = (c.key! as JSString).toDart;
-      if (_chunkKey.hasMatch(recordKey)) {
+      if (chunkRowKey.hasMatch(recordKey)) {
         c.continue_();
         return;
       }
-      tx.read(store.get(recordKey.toJS), (value) {
+      rowIn(tx, indexedDbFrom1FilesStore, recordKey, (value) {
         final found = _listedAt(recordKey, value);
+        // A manifest's row can be under a prefix that its object is not.
         if (found != null &&
+            found.key.startsWith(prefix) &&
             (after == null || found.key.compareTo(after) > 0)) {
           objects.add(found);
           if (objects.length == limit) {
@@ -167,18 +220,15 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     });
   }
 
-  /// The object a listing answers for the record [key] of [value], or null
-  /// when the record is no object of this layout.
+  /// The object a listing answers for the record [key] of [value], damaged or
+  /// not, or null when the record is no object of this layout.
   OldObject? _listedAt(String key, JSAny? value) {
     if (value == null) return null;
-    if (isManifestShape(value) && key.endsWith(indexedDbFrom1ManifestSuffix)) {
-      return parseOld(
-        key.substring(0, key.length - indexedDbFrom1ManifestSuffix.length),
-        value,
-      ).object();
+    final owner = _ownerOf(key);
+    if (owner != null && isManifestShape(value)) {
+      return standingManifestAt(owner, value);
     }
-    if (isPlainShape(value)) return parsePlain(key, value).object();
-    return null;
+    return isPlainShape(value) ? plainAt(key, value) : null;
   }
 
   /// The object a listing's probe finds at [key]: a manifest, or a plain
@@ -187,17 +237,22 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   /// [scanIn]). A read of such a key still answers from [findIn].
   @override
   void probeIn(OldTx tx, String key, void Function(OldObject? object) then) {
-    final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(manifestKey(key).toJS), (raw) {
-      if (raw != null && isManifestShape(raw)) {
-        then(parseOld(key, raw).object());
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+      final manifest = standingManifestAt(key, raw);
+      if (manifest != null) {
+        then(manifest);
         return;
       }
-      if (_chunkKey.hasMatch(key)) {
+      if (chunkRowKey.hasMatch(key)) {
         then(null);
         return;
       }
-      tx.read(store.get(key.toJS), (row) => then(_listedAt(key, row)));
+      rowIn(
+        tx,
+        indexedDbFrom1FilesStore,
+        key,
+        (row) => then(_listedAt(key, row)),
+      );
     });
   }
 
@@ -211,11 +266,10 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     final whole = start == 0 && end == null;
     final stop = min(end ?? object.size, object.size);
     if (object.proof.startsWith('p|')) {
-      final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-      final raw = await _one(
-        tx.objectStore(indexedDbFrom1FilesStore).get(object.key.toJS),
-      );
-      if (raw == null || !isPlainShape(raw)) {
+      final raw = await rowOf(db, indexedDbFrom1FilesStore, object.key);
+      if (raw == null ||
+          !isPlainShape(raw) ||
+          await _isLiveChunkOf(db, object.key)) {
         throw ObjectNotFoundError(object.key);
       }
       final rec = parsePlain(object.key, raw);
@@ -224,7 +278,6 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
       final bytes = rec.body!;
       if (whole) {
-        _checkCrc(object.key, rec.crc32, From1Crc32.of(bytes));
         yield bytes;
         return;
       }
@@ -234,25 +287,21 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     }
 
     final manifest = _manifestProof(object);
-    if (manifest.chunkCount == 0) {
-      if (whole) _checkCrc(object.key, manifest.crc32, 0);
-      return;
-    }
+    // A count of nothing ends a whole read. A range goes by the size, and the
+    // count can be a caller's own: it asks for the chunk when there are bytes.
+    if (manifest.chunkCount == 0 && (whole || stop <= start)) return;
     final chunkZero = await _readChunk(db, object.key, manifest.generation, 0);
     final chunkSize = chunkZero.length;
     if (whole) {
-      final crc = From1Crc32();
       var i = 0;
       while (i < manifest.chunkCount) {
         final bytes = i == 0
             ? chunkZero
             : await _readChunk(db, object.key, manifest.generation, i);
-        crc.add(bytes);
         yield bytes;
         if (chunkSize == 0) break;
         i++;
       }
-      _checkCrc(object.key, manifest.crc32, crc.value);
       return;
     }
     if (chunkSize == 0 || start >= object.size || stop <= start) return;
@@ -274,97 +323,248 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   }
 
   @override
+  Future<bool> holdsUncounted(web.IDBDatabase db, OldObject object) async {
+    if (object.proof.startsWith('p|')) return false;
+    final manifest = _manifestProof(object);
+    final next = chunkKeyOf(
+      object.key,
+      manifest.generation,
+      manifest.chunkCount,
+    );
+    return await rowOf(db, indexedDbFrom1FilesStore, next) != null;
+  }
+
+  @override
+  Future<int> rangeSizeOf(web.IDBDatabase db, OldObject object) async {
+    if (object.proof.startsWith('p|')) return object.size;
+    final manifest = _manifestProof(object);
+    final last = manifest.chunkCount - 1;
+    var held = 0;
+    if (last >= 0) {
+      Future<int> lengthOf(int index) async =>
+          (await _readChunk(db, object.key, manifest.generation, index)).length;
+      try {
+        final tail = await lengthOf(last);
+        held = tail + (last == 0 ? 0 : last * await lengthOf(0));
+      } on CorruptedObjectError {
+        // A chunk is missing: a range of the others is still read, as before.
+        return object.size;
+      }
+    }
+    return held == object.size || await holdsUncounted(db, object)
+        ? object.size
+        : held;
+  }
+
+  @override
   void removeIn(OldTx tx, OldObject object, void Function(bool removed) then) {
-    final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(manifestKey(object.key).toJS), (raw) {
-      if (raw != null && isManifestShape(raw)) {
-        final rec = parseOld(object.key, raw);
-        if (rec.signature != object.proof) {
+    if (object.damage != null) {
+      removeDamagedIn(tx, object.key, then);
+      return;
+    }
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
+      final manifest = manifestAt(object.key, raw);
+      if (manifest != null && !manifest.removed) {
+        if (manifest.signature != object.proof) {
           then(false);
           return;
         }
-        tx.delete(indexedDbFrom1FilesStore, manifestKey(object.key).toJS);
+        _removeManifestIn(tx, manifest);
         then(true);
         return;
       }
-      tx.read(store.get(object.key.toJS), (row) {
-        if (row != null && isPlainShape(row)) {
-          final rec = parsePlain(object.key, row);
-          if (rec.signature != object.proof) {
-            then(false);
-            return;
-          }
-          tx.delete(indexedDbFrom1FilesStore, object.key.toJS);
-          then(true);
+      _isLiveChunkIn(tx, object.key, (live) {
+        if (live) {
+          then(false);
           return;
         }
-        then(false);
+        rowIn(tx, indexedDbFrom1FilesStore, object.key, (row) {
+          if (row != null && isPlainShape(row)) {
+            final rec = parsePlain(object.key, row);
+            if (rec.signature != object.proof) {
+              then(false);
+              return;
+            }
+            tx.delete(indexedDbFrom1FilesStore, object.key.toJS);
+            then(true);
+            return;
+          }
+          then(false);
+        });
       });
     });
   }
 
   @override
   void reclaim(OldTx tx, OldObject object) {
-    _reapChunksIn(tx, object.key, keepNamed: false);
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(object.key), (raw) {
+      final standing = manifestAt(object.key, raw);
+      // The caller holds the lease of the object it moved. A removal record of
+      // another generation (the moved object was the plain record at a key
+      // whose chunked object is gone) still has its own readers.
+      if (standing != null &&
+          standing.removed &&
+          !object.proof.startsWith('p|') &&
+          _manifestProof(object).generation == standing.generation) {
+        _dropRemovedIn(tx, object.key);
+        return;
+      }
+      _dropChunksIn(tx, object.key, keep: standing);
+    });
   }
 
   @override
   void reapIn(OldTx tx, String key) {
-    _reapChunksIn(tx, key, keepNamed: true);
-  }
-
-  void _reapChunksIn(OldTx tx, String key, {required bool keepNamed}) {
-    final store = tx.store(indexedDbFrom1FilesStore);
-    tx.read(store.get(manifestKey(key).toJS), (manifestRaw) {
-      final manifest = manifestRaw != null && isManifestShape(manifestRaw)
-          ? parseOld(key, manifestRaw)
-          : null;
-      final range = keysUnder('${key}__g');
-      tx.read(store.getAllKeys(range), (rawKeys) {
-        if (rawKeys == null) return;
-        for (final entry in (rawKeys as JSArray<JSAny?>).toDart) {
-          final recordKey = (entry! as JSString).toDart;
-          final match = _chunkKey.firstMatch(recordKey);
-          if (match == null || match.group(1) != key) continue;
-          if (keepNamed &&
-              manifest != null &&
-              int.parse(match.group(2)!) == manifest.generation &&
-              int.parse(match.group(3)!) < manifest.chunkCount) {
-            continue;
-          }
-          tx.delete(indexedDbFrom1FilesStore, recordKey.toJS);
-        }
-      });
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+      final owner = _Owner.of(key, raw);
+      // Which chunks a damaged manifest names is not known, so all stay.
+      if (!owner.damaged) _dropChunksIn(tx, key, keep: owner.manifest);
     });
   }
 
   @override
-  void removeUnderIn(OldTx tx, String prefix) {
-    final range = keysUnder(prefix);
-    tx.read(tx.store(indexedDbFrom1FilesStore).openCursor(range), (cursor) {
-      if (cursor == null) return;
-      final c = cursor as web.IDBCursorWithValue;
-      tx.deleteAt(indexedDbFrom1FilesStore, c);
-      c.continue_();
+  void reapNamedIn(OldTx tx, String key) {
+    rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+      if (manifestAt(key, raw)?.removed ?? false) _dropRemovedIn(tx, key);
     });
+  }
+
+  /// Deletes the removal record of [key] and every chunk row under the key.
+  void _dropRemovedIn(OldTx tx, String key) {
+    _dropChunksIn(tx, key, keep: null);
+    tx.delete(indexedDbFrom1FilesStore, manifestKey(key).toJS);
+  }
+
+  /// Deletes the chunk rows under [key] that [keep], its manifest or removal
+  /// record, does not name: 1.0.0 treated every one of them as the chunk space
+  /// of the key.
+  void _dropChunksIn(OldTx tx, String key, {required From1Record? keep}) {
+    final store = tx.store(indexedDbFrom1FilesStore);
+    tx.read(store.getAllKeys(keysUnder('${key}__g')), (rawKeys) {
+      if (rawKeys == null) return;
+      for (final entry in (rawKeys as JSArray<JSAny?>).toDart) {
+        final recordKey = (entry! as JSString).toDart;
+        final match = chunkRowKey.firstMatch(recordKey);
+        if (match == null || match.group(1) != key) continue;
+        if (keep != null &&
+            int.parse(match.group(2)!) == keep.generation &&
+            int.parse(match.group(3)!) < keep.chunkCount) {
+          continue;
+        }
+        tx.delete(indexedDbFrom1FilesStore, recordKey.toJS);
+      }
+    });
+  }
+
+  @override
+  Future<OldObject?> removedAt(web.IDBDatabase db, String key) async {
+    final raw = await rowOf(db, indexedDbFrom1FilesStore, manifestKey(key));
+    final manifest = manifestAt(key, raw);
+    return manifest != null && manifest.removed ? manifest.object() : null;
+  }
+
+  @override
+  Future<List<OldObject>> removedUnder(
+    web.IDBDatabase db,
+    String prefix,
+  ) async {
+    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
+    final removed = <OldObject>[];
+    await eachRecord(
+      tx.objectStore(indexedDbFrom1FilesStore),
+      keysUnder(prefix),
+      wants: (recordKey) => _ownerOf(recordKey)?.startsWith(prefix) ?? false,
+      (recordKey, value) {
+        try {
+          final manifest = manifestAt(_ownerOf(recordKey)!, value);
+          if (manifest != null && manifest.removed) {
+            removed.add(manifest.object());
+          }
+        } on CorruptedObjectError {
+          // A damaged row is no removal record; unknownKeys names it.
+        }
+        return true;
+      },
+    );
+    return removed;
+  }
+
+  @override
+  void removeUnderIn(OldTx tx, String prefix) {
+    // The manifest of the chunk rows the walk is among, read once: the rows of
+    // one owner stand together in key order.
+    _Owner? known;
+    void withOwner(String key, void Function(_Owner owner) then) {
+      final last = known;
+      if (last != null && last.key == key) {
+        then(last);
+        return;
+      }
+      rowIn(tx, indexedDbFrom1FilesStore, manifestKey(key), (raw) {
+        then(known = _Owner.of(key, raw));
+      });
+    }
+
+    final store = tx.store(indexedDbFrom1FilesStore);
+    tx.read(store.openKeyCursor(keysUnder(prefix)), (cursor) {
+      if (cursor == null) return;
+      final c = cursor as web.IDBCursor;
+      final recordKey = (c.key! as JSString).toDart;
+      final row = recordKey.toJS;
+      final chunk = chunkRowKey.firstMatch(recordKey);
+      final owner = chunk?.group(1) ?? _ownerOf(recordKey);
+      if (owner == null) {
+        tx.delete(indexedDbFrom1FilesStore, row);
+        c.continue_();
+        return;
+      }
+      withOwner(owner, (at) {
+        final manifest = at.manifest;
+        final covered = owner.startsWith(prefix);
+        if (chunk != null) {
+          final named =
+              manifest != null &&
+              int.parse(chunk.group(2)!) == manifest.generation &&
+              int.parse(chunk.group(3)!) < manifest.chunkCount;
+          final kept = named || (at.damaged && !covered);
+          if (!kept) tx.delete(indexedDbFrom1FilesStore, row);
+        } else if (manifest == null) {
+          // A plain record, or a damaged manifest of an object under [prefix].
+          if (!at.damaged || covered) {
+            tx.delete(indexedDbFrom1FilesStore, row);
+          }
+        } else if (covered && !manifest.removed) {
+          _removeManifestIn(tx, manifest);
+        }
+        c.continue_();
+      });
+    });
+  }
+
+  /// Takes the object of [manifest] away in [tx]: a removal record over its
+  /// manifest while it has chunks, and no row when it has none.
+  void _removeManifestIn(OldTx tx, From1Record manifest) {
+    final row = manifestKey(manifest.key).toJS;
+    if (manifest.chunkCount == 0) {
+      tx.delete(indexedDbFrom1FilesStore, row);
+    } else {
+      tx.put(indexedDbFrom1FilesStore, removalRecordOf(manifest), row);
+    }
   }
 
   @override
   Future<List<String>> unknownKeys(web.IDBDatabase db) async {
     final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
     final out = <String>[];
-    await _eachRecord(tx.objectStore(indexedDbFrom1FilesStore).openCursor(), (
+    await eachRecord(tx.objectStore(indexedDbFrom1FilesStore), null, (
       recordKey,
       value,
     ) {
-      try {
-        if (!_chunkKey.hasMatch(recordKey) &&
-            _listedAt(recordKey, value) == null) {
-          out.add(recordKey);
-        }
-      } on CorruptedObjectError {
-        out.add(recordKey);
-      }
+      final listed = _listedAt(recordKey, value);
+      final known = listed != null
+          ? listed.damage == null
+          : _isRemovalAt(recordKey, value);
+      if (!known) out.add(recordKey);
       return true;
     });
     return out;
@@ -376,11 +576,10 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     int generation,
     int index,
   ) async {
-    final tx = transactionOn(db, indexedDbFrom1FilesStore.toJS, 'readonly');
-    final raw = await _one(
-      tx
-          .objectStore(indexedDbFrom1FilesStore)
-          .get(chunkKeyOf(key, generation, index).toJS),
+    final raw = await rowOf(
+      db,
+      indexedDbFrom1FilesStore,
+      chunkKeyOf(key, generation, index),
     );
     if (raw == null) {
       throw CorruptedObjectError(
@@ -392,72 +591,44 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
   }
 }
 
-({int generation, int chunkCount, String? crc32}) _manifestProof(
-  OldObject object,
-) {
+/// The key whose manifest the record key [recordKey] is, or null when it ends
+/// otherwise.
+String? _ownerOf(String recordKey) =>
+    recordKey.endsWith(indexedDbFrom1ManifestSuffix)
+    ? recordKey.substring(
+        0,
+        recordKey.length - indexedDbFrom1ManifestSuffix.length,
+      )
+    : null;
+
+/// What stands at the manifest key of [key]: a manifest or removal record, a
+/// damaged one, or neither.
+final class _Owner {
+  const _Owner(this.key, this.manifest, {this.damaged = false});
+
+  factory _Owner.of(String key, JSAny? raw) {
+    try {
+      return _Owner(key, manifestAt(key, raw));
+    } on CorruptedObjectError {
+      return _Owner(key, null, damaged: true);
+    }
+  }
+
+  final String key;
+  final From1Record? manifest;
+  final bool damaged;
+}
+
+/// Whether the record [value] at [recordKey] is a removal record.
+bool _isRemovalAt(String recordKey, JSAny value) {
+  final owner = _ownerOf(recordKey);
+  return owner != null && (manifestAt(owner, value)?.removed ?? false);
+}
+
+({int generation, int chunkCount}) _manifestProof(OldObject object) {
   final parts = object.proof.split('|');
-  if (parts.length < 5) {
+  if (parts.length < 3) {
     throw StateError('manifest proof has no generation and chunk count');
   }
-  final crc = parts[4];
-  return (
-    generation: int.parse(parts[1]),
-    chunkCount: int.parse(parts[2]),
-    crc32: crc.isNotEmpty && from1CrcText.hasMatch(crc) ? crc : null,
-  );
-}
-
-void _checkCrc(String key, String? kept, int actual) {
-  if (kept == null || From1Crc32.text(actual) == kept) return;
-  throw CorruptedObjectError(
-    key,
-    cause:
-        'the stored bytes have CRC-32 ${From1Crc32.text(actual)}, but the checksum '
-        'kept with the object is $kept',
-  );
-}
-
-/// Calls [step] with each record of the cursor [request] opens, until it
-/// answers false. An error of [step] is the error of the walk: a throw inside
-/// a browser event reaches nobody.
-Future<void> _eachRecord(
-  web.IDBRequest request,
-  bool Function(String recordKey, JSAny value) step,
-) {
-  final done = Completer<void>();
-  request.onsuccess = ((web.Event _) {
-    if (done.isCompleted) return;
-    try {
-      final cursor = request.result;
-      if (cursor == null) {
-        done.complete();
-        return;
-      }
-      final c = cursor as web.IDBCursorWithValue;
-      if (step((c.key! as JSString).toDart, c.value!)) {
-        c.continue_();
-      } else {
-        done.complete();
-      }
-    } catch (error, stack) {
-      done.completeError(error, stack);
-    }
-  }).toJS;
-  request.onerror = ((web.Event _) {
-    if (!done.isCompleted) {
-      done.completeError(StateError('the old listing failed'));
-    }
-  }).toJS;
-  return done.future;
-}
-
-Future<JSAny?> _one(web.IDBRequest request) {
-  final done = Completer<JSAny?>();
-  request.onsuccess = ((web.Event _) {
-    if (!done.isCompleted) done.complete(request.result);
-  }).toJS;
-  request.onerror = ((web.Event _) {
-    if (!done.isCompleted) done.completeError(StateError('request failed'));
-  }).toJS;
-  return done.future;
+  return (generation: int.parse(parts[1]), chunkCount: int.parse(parts[2]));
 }

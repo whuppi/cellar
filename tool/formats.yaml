@@ -2,7 +2,8 @@
 # this file, and none keeps its own list.
 #
 # An owner is the code that owns stored bytes and a number: file_system,
-# indexed_db, encryption, part_store, and chunked (the retired chunk layer).
+# indexed_db, encryption, part_store, cellar_state (the record a bucket's
+# lifecycle runner keeps), and chunked (the retired chunk layer).
 # Formats are numbered per owner, apart from the package version.
 #
 # Owner fields:
@@ -111,9 +112,8 @@ formats:
     tags: {}
     mark: "<bucket>/.cellar/format"
     reason: >-
-      The file-system store had no format mark (1.0.0 wrote none) and the
-      backup-exclusion takeover runs once per folder: a mark and a schema
-      rung, neither a data field to add.
+      The file-system store had no format mark (1.0.0 wrote none): the mark
+      is a file in each bucket, neither a data field to add.
     reader: lib/src/backends/file_system/format
     fixtures: []
     allowed_imports:
@@ -188,13 +188,26 @@ formats:
   - owner: encryption
     number: 2
     tags: {}
-    mark: "`.cellar-state-encrypted` in the inner backend"
+    mark: >-
+      `.cellar-state-encrypted` in the inner backend; an object is in the seal
+      format when its record has the name `cellar.enc.seal`, whose text begins
+      with its own layout number
     reason: >-
-      The encryption state mark records the leftovers sweep's completion;
-      1.0.0 wrote no mark, and the sweep of old temp and cache names is not
-      a field to add.
+      1.0.0 stored an encrypted object as the bytes of the application's own
+      encryptor. cellar had no layout there: no mark or version in the bytes
+      that it could read (F1), no field of its own to add to (F2), and a record
+      that names two facts and not the algorithm, the key or the end (F4). So
+      no added field can say what such bytes are. The seal format is cellar's
+      own: a body, and one new metadata name that holds the header with its
+      mark and version, the grant of the data key, and the runs. The state mark
+      is new for the same store: 1.0.0 wrote none, and the sweep of its temp
+      and cache names is not a field to add. Objects of format 1 stay as they
+      are and are read through the application's old encryptor.
     reader: null
-    fixtures: []
+    fixtures:
+      - test/fixtures/compat/v2.0.0-dev.0/sealed
+      - test/fixtures/compat/v2.0.0-dev.0/sealedParts
+      - test/fixtures/compat/v2.0.0-dev.0/webSealed
     allowed_imports: []
 
   - owner: part_store
@@ -243,6 +256,8 @@ formats:
 
 # Refusal sites outside the owners: the error class and its rekey.
 refusals:
+  - file: lib/src/format/mark_law.dart
+    reads: the one shape of a writer or reader gate refusal, for every owner's mark
   - file: lib/src/rules/error_rekeying.dart
     reads: rekeys an IncompatibleStoreError
   - file: lib/src/contract/errors.dart

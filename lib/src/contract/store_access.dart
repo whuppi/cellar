@@ -1,22 +1,33 @@
 import 'dart:async';
 
-/// Whether this build can use its store now.
+/// Whether this build can use its store now. A minor version may add a value;
+/// switch with a default.
 enum StoreAccess {
   /// The store opens and serves calls.
   free,
 
   /// An older build's tab holds the database, so an open waits for that tab
-  /// to let go.
+  /// to let go. An open that must repair the database reports it too, while
+  /// any other tab holds the database.
   heldByOlderBuild,
 
   /// A newer build has upgraded the database, which this build refuses. The
   /// app reloads the page to use the store again.
   supersededByNewerBuild,
+
+  /// A newer build has said that this build must not change the store. Reads
+  /// still work; every change throws an `IncompatibleStoreError` whose
+  /// `readable` is true.
+  readOnlyByNewerBuild,
 }
 
 /// The store access a backend reports: its current value and each change of
-/// it. A backend on a store with no other opener reports [StoreAccess.free]
-/// and never changes.
+/// it. A backend on a store with no other opener offers no reporter
+/// (`capabilities.storeAccess` is null), and a caller reads that as
+/// [StoreAccess.free].
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class StoreAccessReporter {
   /// The access now.
   StoreAccess get access;
@@ -24,9 +35,12 @@ abstract interface class StoreAccessReporter {
   /// Each change of [access], as a broadcast stream of the new values.
   Stream<StoreAccess> get changes;
 
-  /// Completes when the open in progress ends, however it ends. Fails with
-  /// the store's held error when the hold outlasts its bound, and with the
-  /// disposed error when the backend is disposed first.
+  /// Opens the store when it is not open, and completes when that open ends.
+  /// Fails with a `StoreHeldError` when the hold outlasts its bound, with an
+  /// `IncompatibleStoreError` when the store is newer than this build, and with
+  /// the disposed error when the backend is disposed first. An open that fails
+  /// for any other reason completes this future: the first operation reports
+  /// the failure.
   Future<void> ready();
 }
 
@@ -34,11 +48,12 @@ abstract interface class StoreAccessReporter {
 int _rankOf(StoreAccess access) => switch (access) {
   StoreAccess.free => 0,
   StoreAccess.heldByOlderBuild => 1,
-  StoreAccess.supersededByNewerBuild => 2,
+  StoreAccess.readOnlyByNewerBuild => 2,
+  StoreAccess.supersededByNewerBuild => 3,
 };
 
-/// The worse of [a] and [b]: superseded is worse than held, held than free. On
-/// a tie the first one is answered.
+/// The worse of [a] and [b]: superseded is worse than read-only, read-only than
+/// held, held than free. On a tie the first one is answered.
 StoreAccess worseAccess(StoreAccess a, StoreAccess b) =>
     _rankOf(a) >= _rankOf(b) ? a : b;
 

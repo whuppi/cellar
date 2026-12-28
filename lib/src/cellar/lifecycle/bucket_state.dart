@@ -5,6 +5,8 @@ import 'package:cellar/src/cellar/lifecycle/eviction_marks.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/cellar_state/format_1_0.dart'
     show cellarStateRecord1_0;
+import 'package:cellar/src/foundation/instants.dart';
+import 'package:cellar/src/foundation/stored_json.dart';
 
 /// What the runner saves about a bucket in the record under
 /// `stateKey`: the marks, the bytes evicted since the last turn,
@@ -57,14 +59,13 @@ class BucketState {
   /// The objects the runner's last walk met, or null before a walk.
   final int? objects;
 
-  /// The wall time the bucket's last pass saved at its end, or null before a
-  /// pass or in a record that predates it. A pass ages objects against the
-  /// earlier of this and the clock (see `LifecycleRunner`).
+  /// The time the bucket's last observation saved, or null before one or in a
+  /// record that predates it. The first pass of the next run ages objects
+  /// against the earlier of this and the clock (see `EvictionPass.run`).
   final DateTime? lastPassAt;
 
-  /// Whether [lastPassAt] is a trusted answer saved as witnessed (report
-  /// 54-3), rather than the device clock's reading. A record without it reads
-  /// as false.
+  /// Whether [lastPassAt] is a trusted answer saved as witnessed, rather than
+  /// the device clock's reading. A record without it reads as false.
   final bool witnessed;
 
   /// The highest time any pass has used as `deletionNow` without a trusted
@@ -82,7 +83,8 @@ class BucketState {
           'current': base64Encode(current),
           'previous': base64Encode(previous),
           'turnBytes': turnBytes,
-          'estimate': estimate,
+          // A record with a negative count is refused whole by [parse].
+          'estimate': (estimate ?? 0) < 0 ? null : estimate,
           'objects': objects,
           'lastPassAt': lastPassAt?.toUtc().millisecondsSinceEpoch,
           'witnessed': witnessed,
@@ -92,11 +94,24 @@ class BucketState {
     ),
   );
 
+  /// Whether [bytes] is a record of a higher version than [version]: this build
+  /// leaves such a record as it is.
+  static bool isNewer(Uint8List bytes) {
+    try {
+      final json = decodeStoredJson(bytes);
+      if (json is! Map<String, dynamic>) return false;
+      final found = json['v'];
+      return found is int && found > version;
+    } on FormatException {
+      return false;
+    }
+  }
+
   /// The record in [bytes], or null when they do not parse, hold another
   /// version, or give sets that are not [bits] bits long.
   static BucketState? parse(Uint8List bytes) {
     try {
-      final json = jsonDecode(utf8.decode(bytes));
+      final json = decodeStoredJson(bytes);
       if (json is! Map<String, dynamic> || json['v'] != version) return null;
       final bits = json['bits'];
       final turnBytes = json['turnBytes'];
@@ -118,6 +133,16 @@ class BucketState {
           previous is! String) {
         return null;
       }
+      final passed = lastPassAt == null
+          ? null
+          : instantOfMillis(lastPassAt as int);
+      final believes = believed == null
+          ? null
+          : instantOfMicros(believed as int);
+      if ((lastPassAt != null && passed == null) ||
+          (believed != null && believes == null)) {
+        return null;
+      }
       final currentBytes = base64Decode(current);
       final previousBytes = base64Decode(previous);
       if (currentBytes.length != bits >> 3 ||
@@ -131,16 +156,9 @@ class BucketState {
         turnBytes: turnBytes,
         estimate: estimate as int?,
         objects: objects as int?,
-        lastPassAt: lastPassAt == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(
-                lastPassAt as int,
-                isUtc: true,
-              ),
+        lastPassAt: passed,
         witnessed: json['witnessed'] == true,
-        believed: believed == null
-            ? null
-            : DateTime.fromMicrosecondsSinceEpoch(believed as int, isUtc: true),
+        believed: believes,
       );
     } on FormatException {
       return null;

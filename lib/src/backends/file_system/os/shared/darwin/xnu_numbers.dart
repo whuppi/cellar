@@ -7,15 +7,16 @@ const UnixNumbers xnuNumbers = UnixNumbers(
   wouldBlock: 35, // EWOULDBLOCK, the same number as EAGAIN
   unsupported: {
     45, // ENOTSUP
-    77, // ENOLCK
     78, // ENOSYS
     102, // EOPNOTSUPP
   },
+  noLockRecord: 77, // ENOLCK
   closeOnExec: 0x1000000, // O_CLOEXEC
   pathTooLong: xnuPathTooLong,
   noSpace: xnuNoSpace,
   overQuota: xnuOverQuota,
   flushRefusals: xnuFlushRefusals,
+  folderGoing: {xnuInvalidArgument},
   errno: darwinErrno,
 );
 
@@ -25,9 +26,15 @@ const int xnuNoSpace = 28;
 /// `EDQUOT`, "Disc quota exceeded" (`#define EDQUOT 69`).
 const int xnuOverQuota = 69;
 
-/// `EPERM` 1, `EACCES` 13, `EINVAL` 22, `EROFS` 30, `ENOTSUP` 45 and `EOPNOTSUPP`
-/// 102 on Apple platforms.
-const List<int> xnuFlushRefusals = [1, 13, 22, 30, 45, 102];
+/// `EINVAL`, "Invalid argument" (`#define EINVAL 22`). Measured on macOS 27.3 with
+/// APFS, no page says it: a file or a folder made in a folder, linked into it or
+/// renamed into it while another process removes that folder fails with this
+/// number at times, and with `ENOENT` at others; the folder is then gone.
+const int xnuInvalidArgument = 22;
+
+/// `EPERM` 1, `EACCES` 13, `EINVAL` 22, `ENOTTY` 25, `EROFS` 30, `ENOTSUP` 45 and
+/// `EOPNOTSUPP` 102 on Apple platforms.
+const List<int> xnuFlushRefusals = [1, 13, 22, 25, 30, 45, 102];
 
 /// `ENAMETOOLONG`, "File name too long" (`#define ENAMETOOLONG 63`).
 const int xnuPathTooLong = 63;

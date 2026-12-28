@@ -16,6 +16,8 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:test/test.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show mayChangeForTesting;
 
 import '../../harness/host_win32_calls.dart';
 import '../../harness/temp_dir.dart';
@@ -116,7 +118,7 @@ void registerFileSystemVanishTests() {
         // Only the listing the commit makes: the names rung counts the same
         // folder first, and the removal there would change nothing.
         if (path == '/store/k/s' &&
-            StackTrace.current.toString().contains('_removeEmptyFolders')) {
+            StackTrace.current.toString().contains('.removeEmptyFolders')) {
           await disk.deleteFolder(path, recursive: false);
         }
       };
@@ -139,7 +141,9 @@ void registerFileSystemVanishTests() {
         folder: '/store',
         durability: Durability.relaxed,
       );
-      await rung.renameAll();
+      await rung.renameAll(
+        mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: '/store')),
+      );
       expect(rung.vanished, isTrue);
     });
 
@@ -174,7 +178,9 @@ void registerFileSystemVanishTests() {
         folder: '/store',
         durability: Durability.relaxed,
       );
-      await rung.renameAll();
+      await rung.renameAll(
+        mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: '/store')),
+      );
       expect(rung.failures, 0);
     });
 
@@ -211,10 +217,12 @@ void registerFileSystemVanishTests() {
           await a.capabilities.volumes!.create('db/v') as VolumeDirectory;
       await disk.writeFile('${volume.path}/f', _bytes(4));
       // The first listing of the source is the copy's look at it, the second
-      // is the copy's own; the file goes between that and its copy.
+      // is the copy's own; the file goes between that and its copy. A copy
+      // lists the volume's folder, which holds the engine's.
+      final wrapper = volume.path.substring(0, volume.path.lastIndexOf('/'));
       var listings = 0;
       disk.afterList = (path) async {
-        if (path == volume.path && ++listings == 2) {
+        if (path == wrapper && ++listings == 2) {
           await disk.deleteFile('${volume.path}/f');
         }
       };
@@ -256,7 +264,9 @@ void registerFileSystemVanishTests() {
         folder: '/store',
         durability: Durability.relaxed,
       );
-      await rung.renameAll();
+      await rung.renameAll(
+        mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: '/store')),
+      );
       expect(rung.failures, greaterThan(0));
       expect(await disk.folderExists('/store/Photos'), isTrue);
       expect(await disk.fileExists('/store/Photos/IMG_1.JPG'), isTrue);
@@ -275,14 +285,14 @@ void registerFileSystemVanishTests() {
         folder: '/store',
         durability: Durability.relaxed,
       );
-      expect(await first.renameAll(), greaterThan(0));
+      expect(await first.renameAll(mayChangeForTesting(os)), greaterThan(0));
       expect(first.vanished, isFalse);
       final second = FileSystemNamesRung(
         os: os,
         folder: '/store',
         durability: Durability.relaxed,
       );
-      expect(await second.renameAll(), 0);
+      expect(await second.renameAll(mayChangeForTesting(os)), 0);
       expect(second.vanished, isFalse);
     });
 

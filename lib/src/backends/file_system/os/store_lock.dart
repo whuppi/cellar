@@ -10,10 +10,18 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
     show StoreLock;
 import 'package:cellar/src/foundation/clock.dart';
 
+/// Another writer is at work where a change has to be made, so the change was
+/// given up with nothing stored. The backend tells its caller so with a
+/// `WriteBusyError`.
+base class WriterAtWork extends FileSystemException {
+  /// [message] says what the writer holds, at [path].
+  WriterAtWork(super.message, super.path);
+}
+
 /// The store is busy: another hold excluded the lock for the whole wait. Only
 /// [retryLock] throws it, so a caller that waits for nothing can tell a held
 /// lock from any other failure.
-final class LockBusy extends FileSystemException {
+final class LockBusy extends WriterAtWork {
   /// The lock of [path] was held for [wait].
   LockBusy(String path, Duration wait)
     : super(

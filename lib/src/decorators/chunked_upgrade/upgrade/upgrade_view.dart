@@ -51,8 +51,6 @@ final class UpgradeView {
     required this._pins,
     required this._doors,
     required this.checkNotDisposed,
-    required this._old,
-    required this._reader,
     required this._holds,
   });
   final KeyChanges _alone;
@@ -64,15 +62,40 @@ final class UpgradeView {
 
   /// Throws a [StateError] once the backend is disposed.
   final void Function() checkNotDisposed;
-  final StorageBackend _old;
-  final OldChunkReader _reader;
   final ChunkedKeyHolds _holds;
 
   /// The object at [key] in the current store, unless it is a record of the old
   /// layout.
   Future<ObjectInfo?> currentVisible(String key) async {
-    final info = await _current.head(key);
-    return info != null && !await _oldSide.isHiddenRecord(key) ? info : null;
+    try {
+      final info = await _current.head(key);
+      return info != null && !await _oldSide.isHiddenRecord(key) ? info : null;
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+      if (await _oldSide.isHiddenRecord(key)) return null;
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// What a caller sees under [key]: its information, or why the object there
+  /// cannot be read, or neither when there is none. An unreadable object is the
+  /// object of the key all the same: a delete removes it and a write with no
+  /// condition replaces it.
+  Future<({ObjectInfo? info, StorageError? damage})> standing(
+    String key,
+  ) async {
+    try {
+      return (info: await visibleInfo(key), damage: null);
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+      return (info: null, damage: error);
+    }
+  }
+
+  /// Whether an object stands at [key], one that cannot be read included.
+  Future<bool> exists(String key) async {
+    final (:info, :damage) = await standing(key);
+    return info != null || damage != null;
   }
 
   /// The object a caller sees under [key], or null. Absence is read twice: a
@@ -91,12 +114,20 @@ final class UpgradeView {
   /// before it removes the old records, and only moves old to current. A key
   /// that is not in the old pass has therefore moved before that pass, so the
   /// current pass, which starts later, sees it. A key is never missed.
-  Future<List<String>> visibleKeys(String prefix) async {
-    final keys = <String>{...(await _oldSide.oldKeys(prefix)).live};
+  Future<List<String>> visibleKeys(String prefix) async =>
+      (await _visibleEntries(prefix)).keys.toList();
+
+  /// [visibleKeys] in their order, each with the entry the current store listed
+  /// it by, or null for one that only the old layer has.
+  Future<Map<String, ObjectEntry?>> _visibleEntries(String prefix) async {
+    final old = await _oldSide.oldKeys(prefix);
+    final found = <String, ObjectEntry?>{
+      for (final key in [...old.live, ...old.unreadable]) key: null,
+    };
     await for (final entry in _current.walk(prefix)) {
-      if (!await _oldSide.isHiddenRecord(entry.key)) keys.add(entry.key);
+      if (!await _oldSide.isHiddenRecord(entry.key)) found[entry.key] = entry;
     }
-    return keys.toList()..sort();
+    return {for (final key in found.keys.toList()..sort()) key: found[key]};
   }
 
   /// Ends one stream of [key] and gives back its shared pin. When it was the
@@ -140,7 +171,7 @@ final class UpgradeView {
     final segments = key.split('/');
     for (var i = 1; i < segments.length; i++) {
       final ancestor = segments.sublist(0, i).join('/');
-      if (await visibleInfo(ancestor) != null) {
+      if (await exists(ancestor)) {
         throw KeyConflictError(key, conflictsWith: ancestor);
       }
     }
@@ -214,7 +245,7 @@ final class UpgradeView {
         await end();
         return OpenedObject(first, () => _current.readStream(key), null, end);
       }
-      if (await _old.head(_reader.manifestKey(key)) == null) {
+      if (await _oldSide.oldRecord(key) == null) {
         await end();
         final raw = await currentVisible(key);
         if (raw == null) return null;
@@ -236,7 +267,7 @@ final class UpgradeView {
       served = true;
       final opened = OpenedObject(
         _oldSide.oldInfo(key, manifest),
-        () => listChunks(_reader.body(_old, manifest)),
+        () => listChunks(_oldSide.oldBody(manifest)),
         manifest,
         end,
       );
@@ -294,15 +325,29 @@ final class UpgradeView {
     checkNotDisposed();
     validatePageLimit(limit);
     final after = cursorKey(cursor, 'u', prefix);
-    final all = await visibleKeys(prefix);
+    final all = await _visibleEntries(prefix);
     final rest = [
-      for (final key in all)
+      for (final key in all.keys)
         if (after == null || key.compareTo(after) > 0) key,
     ];
     final page = rest.take(limit).toList();
     final entries = <ObjectEntry>[];
     for (final key in page) {
-      final info = await visibleInfo(key);
+      final ObjectInfo? info;
+      try {
+        info = await visibleInfo(key);
+      } on StorageError catch (error, stack) {
+        if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+        final listed = all[key];
+        entries.add(
+          ObjectEntry(
+            key: key,
+            storedBytes: listed?.storedBytes ?? 0,
+            lastModified: listed?.lastModified ?? unknownLastModified,
+          ),
+        );
+        continue;
+      }
       if (info == null) continue;
       entries.add(
         ObjectEntry(

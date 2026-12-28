@@ -7,7 +7,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// Writing only when the key is absent.
 void ifAbsentLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
-  StorageBackend stack() => built().stack;
+  StorageBackend stack() => built().backend;
   s.group('ifAbsent', () {
     s.check('writes to an empty key', () async {
       await stack().write(

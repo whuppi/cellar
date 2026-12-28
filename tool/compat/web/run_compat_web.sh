@@ -88,7 +88,7 @@ done <<< "$runs"
 
 if [ -z "$pending" ]; then
   echo "$tag: every run is there, nothing to write" >&2
-  exit 0
+  exit 0  # passes: each run was looked at above, and one with half its files failed
 fi
 
 sdk_constraint="$(sed -n 's/^[[:space:]]*sdk:[[:space:]]*\(.*\)$/\1/p' "$worktree_path/pubspec.yaml" | sed -n 1p)"

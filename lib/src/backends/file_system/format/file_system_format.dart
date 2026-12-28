@@ -12,14 +12,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show MayChange;
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart'
-    show CorruptedMetadataError, IncompatibleStoreError;
-import 'package:cellar/src/format/mark_law.dart' show buildMinorOf;
+    show CorruptedRecordError, IncompatibleStoreError;
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/format/specs/file_system/format_2_0.dart'
     show fileSystemFormatMark2_0;
+import 'package:cellar/src/foundation/stored_json.dart';
 
 /// The format version this code writes.
 const int fileSystemFormatVersion = 2;
@@ -38,6 +39,8 @@ final RegExp formatMarkTempName = RegExp(
 const String _versionField = 'v';
 const String _bornField = 'born';
 const String _minorField = 'minor';
+const String _writerField = 'writer';
+const String _readerField = 'reader';
 
 /// One filesystem format mark as read from storage.
 final class FileSystemFormatMark {
@@ -46,6 +49,8 @@ final class FileSystemFormatMark {
     required this.version,
     required this.born,
     required this.minor,
+    required this.writer,
+    required this.reader,
     required this.carried,
     required this.present,
   });
@@ -59,6 +64,12 @@ final class FileSystemFormatMark {
   /// The highest minor a build wrote into the mark; 0 when the mark lacks it.
   final int minor;
 
+  /// The lowest minor that may change the store; 0 when the mark lacks it.
+  final int writer;
+
+  /// The lowest minor that may use the store; 0 when the mark lacks it.
+  final int reader;
+
   /// Fields of the mark this build does not know, kept on a rewrite.
   final Carried carried;
 
@@ -70,6 +81,8 @@ const FileSystemFormatMark _absent = FileSystemFormatMark(
   version: 1,
   born: 1,
   minor: 0,
+  writer: 0,
+  reader: 0,
   carried: Carried.none,
   present: false,
 );
@@ -77,7 +90,7 @@ const FileSystemFormatMark _absent = FileSystemFormatMark(
 /// Reads the format mark at [reservedFolder]. An absent mark is format 1 and
 /// born 1. A present mark that is not a JSON map with a whole version of 1 or
 /// more, or whose minor is present and not a whole number of 0 or more, throws
-/// [CorruptedMetadataError]: no build wrote such a mark, so it is damage, never
+/// [CorruptedRecordError]: no build wrote such a mark, so it is damage, never
 /// format 1.
 Future<FileSystemFormatMark> readFileSystemFormatMark(
   FileSystemOs os,
@@ -87,26 +100,40 @@ Future<FileSystemFormatMark> readFileSystemFormatMark(
   if (!await os.fileExists(path)) return _absent;
   final Object? json;
   try {
-    json = jsonDecode(utf8.decode(await os.readFile(path)));
+    json = decodeStoredJson(await os.readFile(path));
   } on FormatException catch (error) {
-    throw CorruptedMetadataError(path, cause: error);
+    throw CorruptedRecordError(path, cause: error);
   }
   if (json is! Map) {
-    throw CorruptedMetadataError(path, cause: 'the mark is not a JSON map');
+    throw CorruptedRecordError(path, cause: 'the mark is not a JSON map');
   }
   final map = json.cast<String, Object?>();
   final v = map[_versionField];
   if (v is! int || v < 1) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       path,
       cause: 'the mark has no whole version of 1 or more',
     );
   }
   final minor = map[_minorField];
   if (minor != null && (minor is! int || minor < 0)) {
-    throw CorruptedMetadataError(
+    throw CorruptedRecordError(
       path,
       cause: 'the mark has a minor that is not a whole number of 0 or more',
+    );
+  }
+  final writer = map[_writerField];
+  final reader = map[_readerField];
+  if (writer != null && (writer is! int || writer < 0)) {
+    throw CorruptedRecordError(
+      path,
+      cause: 'the mark has a writer that is not a whole number of 0 or more',
+    );
+  }
+  if (reader != null && (reader is! int || reader < 0)) {
+    throw CorruptedRecordError(
+      path,
+      cause: 'the mark has a reader that is not a whole number of 0 or more',
     );
   }
   final born = map[_bornField];
@@ -114,6 +141,8 @@ Future<FileSystemFormatMark> readFileSystemFormatMark(
     version: v,
     born: born is int && born >= 1 ? born : 1,
     minor: minor is int ? minor : 0,
+    writer: writer is int ? writer : 0,
+    reader: reader is int ? reader : 0,
     carried: decodeRecord(fileSystemFormatMark2_0, map).carried,
     present: true,
   );
@@ -150,7 +179,7 @@ void refuseNewerFileSystemFormatMark(
 /// the bucket's [durability] as an object commit is. A failed step removes the
 /// temp and rethrows.
 Future<void> writeFileSystemFormatMark(
-  SpecCheckedFileSystemOs os,
+  MayChange change,
   String reservedFolder, {
   required int version,
   required int born,
@@ -168,47 +197,20 @@ Future<void> writeFileSystemFormatMark(
   final temp = '$reservedFolder/$formatMarkName.$tempName.tmp';
   final bytes = Uint8List.fromList(utf8.encode(jsonEncode(map)));
   try {
-    await os.writeFile(temp, bytes);
-    await os.flush(files: [temp], folders: const [], level: durability);
-    await os.renameOver(temp, path);
-    await os.flush(
+    await change.os.writeFile(temp, bytes);
+    await change.os.flush(files: [temp], folders: const [], level: durability);
+    await change.os.renameOver(temp, path);
+    await change.os.flush(
       files: const [],
       folders: [reservedFolder],
       level: durability,
     );
   } on Object catch (error, stack) {
     try {
-      await os.deleteFile(temp);
+      await change.os.deleteFile(temp);
     } on Object {
       // The open sweep removes the temp on the next open.
     }
     Error.throwWithStackTrace(error, stack);
   }
-}
-
-/// Writes the format mark of [version] at the reserved folder the store
-/// already has. An existing mark's `born` and unknown fields are kept, and its
-/// minor is kept when it is higher than this build's; a new mark takes [born],
-/// or [version] when [born] is absent. A crash mid-write leaves the old mark in
-/// force and a temp the open sweep removes.
-Future<void> writeFileSystemFormatVersion(
-  SpecCheckedFileSystemOs os,
-  String reservedFolder,
-  int version, {
-  required String tempName,
-  required Durability durability,
-  int? born,
-}) async {
-  final existing = await readFileSystemFormatMark(os, reservedFolder);
-  final buildMinor = buildMinorOf('file_system');
-  await writeFileSystemFormatMark(
-    os,
-    reservedFolder,
-    version: version,
-    born: existing.present ? existing.born : (born ?? version),
-    tempName: tempName,
-    minor: existing.minor > buildMinor ? existing.minor : buildMinor,
-    durability: durability,
-    carried: existing.present ? existing.carried : Carried.none,
-  );
 }

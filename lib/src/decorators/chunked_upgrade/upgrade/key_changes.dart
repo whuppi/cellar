@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart' show isUnreadableInfo;
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_key_holds.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_old_objects.dart';
@@ -17,8 +19,18 @@ final class KeyChanges {
 
   /// Whether a change of [key] takes its change lock: the key has old records.
   /// Without key locks the key is noted as unsafe, once it has old records.
-  Future<bool> _changeLocked(String key) async {
-    if (await _old.head(_reader.manifestKey(key)) == null) return false;
+  ///
+  /// A record that cannot be read is an old record all the same. With [strict]
+  /// one whose read failed ([ReadError]) is that error: a clean-up that may
+  /// wait leaves it for the sweep.
+  Future<bool> _changeLocked(String key, {required bool strict}) async {
+    try {
+      if (await _old.head(_reader.manifestKey(key)) == null) return false;
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error) || (strict && error is ReadError)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+    }
     if (!_holds.offered) unsafe = true;
     return _holds.offered;
   }
@@ -27,7 +39,7 @@ final class KeyChanges {
   /// change lock, waiting for it. [inner] reads everything again; it never
   /// takes a lock of its own. A caller of this runs in [key]'s door.
   Future<T> aloneWait<T>(String key, Future<T> Function() inner) async {
-    if (!await _changeLocked(key)) return inner();
+    if (!await _changeLocked(key, strict: false)) return inner();
     final hold = await _holds.changeWait(key);
     try {
       if (!hold.holds) unsafe = true;
@@ -40,7 +52,7 @@ final class KeyChanges {
   /// As [aloneWait], but never waits: null when the key's change lock is held
   /// by another, and [inner] does not run.
   Future<T?> aloneNoWait<T>(String key, Future<T> Function() inner) async {
-    if (!await _changeLocked(key)) return inner();
+    if (!await _changeLocked(key, strict: true)) return inner();
     final hold = await _holds.changeNoWait(key);
     if (hold == null) return null;
     try {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
@@ -39,6 +40,18 @@ void materializeLaw(Suite s, StorageBackend Function() backend) {
       );
       await handle.dispose();
       expect(await backend().exists('made'), isFalse);
+    });
+    s.check('materializeStream takes a stream of a narrower type, a '
+        'Stream<Uint8List>', () async {
+      final handles = backend().capabilities.materializer;
+      if (handles == null) {
+        s.notApplicable('this backend hands out no handle');
+      }
+      final handle = await handles.materializeStream(
+        Stream<Uint8List>.value(bytes('made')),
+        key: 'made',
+      );
+      await handle.dispose();
     });
   });
 }

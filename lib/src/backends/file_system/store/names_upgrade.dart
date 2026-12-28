@@ -7,6 +7,8 @@ import 'package:cellar/src/backends/file_system/format/file_system_names_rung.da
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 
 /// Brings the file names an earlier build gave to the names of this one.
 final class NamesUpgrade {
@@ -60,16 +62,16 @@ final class NamesUpgrade {
     var inRung = false;
     var kept = const <String, String>{};
     try {
-      await _gate.underStripes(
+      await _gate.changing(
         [for (var i = 0; i <= CommitGate.stripeCount; i++) i],
-        (_) async {
+        (change) async {
           inRung = true;
           final mark = await readFileSystemFormatMark(
             _context.os,
             _paths.reservedFolder,
           );
           if (!marked && mark.version >= fileSystemFormatVersion) return;
-          renamed = await rung.renameAll() > 0;
+          renamed = await rung.renameAll(change) > 0;
           kept = await rung.keptNames();
         },
         wait: lockWait,
@@ -80,12 +82,16 @@ final class NamesUpgrade {
     }
     _context.kept.keep(kept);
     if (kept.isNotEmpty) {
-      _context.onNotice?.call(
-        'cellar: ${kept.length} names stay under the names an earlier build gave '
-        'them; they are read and deleted under those names, and a later open '
-        'renames them. First error: ${rung.firstError}',
+      tell(
+        () => _context.onNotice?.call(
+          StorageNotice(
+            'cellar: ${kept.length} names stay under the names an earlier build gave '
+            'them; they are read and deleted under those names, and a later open '
+            'renames them. First error: ${rung.firstError}',
+          ),
+        ),
       );
     }
-    return renamed && kept.isEmpty && !rung.vanished;
+    return renamed && kept.isEmpty && !rung.vanished && rung.firstError == null;
   }
 }

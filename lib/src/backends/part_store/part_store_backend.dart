@@ -14,6 +14,7 @@ import 'package:cellar/src/backends/part_store/store/part_writes.dart';
 import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/backend_capabilities.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/leftover_sweeper.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
@@ -33,24 +34,18 @@ export 'format/part_store_format.dart';
 /// The engine that turns a [PartStore] into a whole [StorageBackend].
 ///
 /// Each object is one record in the record space, naming a generation, a part
-/// size and a part count, and its bytes are the parts of that generation in
-/// the part space. A write puts its parts first, then commits with one
-/// conditional write of the record. A replace and a delete change only the
-/// record; the parts of the generation it named are removed afterwards, or by
-/// the sweep. A move writes the destination's record and deletes the source's,
-/// and copies no part.
-class PartStoreBackend
-    with DisposeGuard
-    implements
-        StorageBackend,
-        ObjectVerifier,
-        ObjectMover,
-        AgeStamper,
-        StoreClearer {
+/// size and a part count, and its bytes are the parts of that generation in the
+/// part space. A write puts its parts first, then commits with one write of the
+/// record, conditional when the store checks conditions. A delete removes the
+/// record alone. The parts of the generation that a replaced or deleted record
+/// named are removed afterwards, or by the sweep. A move writes the
+/// destination's record and deletes the source's, and copies no part.
+final class PartStoreBackend with DisposeGuard implements StorageBackend {
   /// A backend over [store].
   ///
-  /// [partSize] is the largest part it writes; absent it is the store's
-  /// [PartStore.maxValueBytes]. It may not exceed that limit.
+  /// [partSize] is the largest part a write makes; absent it is the store's
+  /// [PartStore.maxValueBytes]. It may not exceed that limit. A copy keeps the
+  /// part size of its source.
   ///
   /// With [checksum] every object is stored with the CRC-32 of its bytes in
   /// its record; with [verifyReads] a whole read and a streamed read are
@@ -61,7 +56,7 @@ class PartStoreBackend
     this.checksum = false,
     this.verifyReads = false,
   }) : _store = SpecCheckedPartStore(store),
-       _conditional = store.conditions,
+       _conditional = store.capabilities.conditions,
        partSize = partSize ?? store.maxValueBytes {
     if (store.maxValueBytes < 1) {
       throw ArgumentError.value(
@@ -100,6 +95,7 @@ class PartStoreBackend
     records: _records,
     store: _store,
     queue: _queue,
+    mark: _mark,
   );
   late final PartSweep _sweeper = PartSweep(
     holds: _holds,
@@ -133,6 +129,7 @@ class PartStoreBackend
     mark: _mark,
     reader: _reader,
     records: _records,
+    sweeper: _sweeper,
     writes: _writes,
     checkNotDisposed: checkNotDisposed,
     conditional: _conditional,
@@ -152,7 +149,7 @@ class PartStoreBackend
   /// Whether the store checks conditions in its own writes.
   final bool _conditional;
 
-  /// The largest part this engine writes.
+  /// The largest part a write makes; a copy keeps the part size of its source.
   final int partSize;
 
   /// Whether every record keeps the CRC-32 of its object's bytes.
@@ -164,14 +161,6 @@ class PartStoreBackend
   final KeyQueue _queue = KeyQueue();
   final StoredBytesEmitter _reports = StoredBytesEmitter();
 
-  /// Where generations and revisions come from; a test replaces it to make
-  /// two writers draw the same one.
-  @visibleForTesting
-  static Random get random => PartRecords.random;
-
-  @visibleForTesting
-  static set random(Random value) => PartRecords.random = value;
-
   @override
   String get disposeLabel => 'PartStoreBackend';
 
@@ -180,16 +169,17 @@ class PartStoreBackend
   @override
   late final BackendCapabilities capabilities = BackendCapabilities(
     volumes: null,
-    mover: this,
+    mover: _PartMover(this),
     storedBytes: _reports,
     conditions: _conditional,
+    encryption: false,
     otherWriters: null,
-    verifier: this,
+    verifier: _PartVerifier(this),
     materializer: null,
     persistence: null,
     leftovers: _leftovers,
-    ageStamps: _conditional ? this : null,
-    clearer: this,
+    ageStamps: _conditional ? _PartStamper(this) : null,
+    clearer: _PartClearer(this),
     keyLocks: null,
     storeAccess: null,
   );
@@ -199,38 +189,38 @@ class PartStoreBackend
     String key,
     Uint8List bytes, [
     WriteOptions options = const WriteOptions(),
-  ]) => _writes.write(key, bytes, options);
+  ]) => _keyed([key], () => _writes.write(key, bytes, options));
 
   @override
   Future<void> writeStream(
     String key,
     Stream<List<int>> byteStream, [
     WriteOptions options = const WriteOptions(),
-  ]) => _writes.writeStream(key, byteStream, options);
+  ]) => _keyed([key], () => _writes.writeStream(key, byteStream, options));
 
   @override
-  Future<Uint8List> read(String key) => _reader.read(key);
+  Future<Uint8List> read(String key) => _keyed([key], () => _reader.read(key));
 
   @override
-  Stream<List<int>> readStream(String key) => _reader.readStream(key);
+  Stream<List<int>> readStream(String key) =>
+      _keyedStream(key, () => _reader.readStream(key));
 
   @override
   Future<Uint8List> readRange(
     String key, {
     required int start,
     required int length,
-  }) => _reader.readRange(key, start: start, length: length);
-
-  @override
-  Future<VerifyOutcome> verify(String key) => _reader.verify(key);
+  }) =>
+      _keyed([key], () => _reader.readRange(key, start: start, length: length));
 
   // ── Metadata and presence ───────────────────────────────────────────
 
   @override
-  Future<ObjectInfo?> head(String key) => _reader.head(key);
+  Future<ObjectInfo?> head(String key) =>
+      _keyed([key], () => _reader.head(key));
 
   @override
-  Future<bool> exists(String key) => _reader.exists(key);
+  Future<bool> exists(String key) => _keyed([key], () => _reader.exists(key));
 
   @override
   Future<void> replaceMetadata(
@@ -238,28 +228,24 @@ class PartStoreBackend
     String? contentType,
     Map<String, String> metadata = const {},
     String? ifMatch,
-  }) => _changes.replaceMetadata(
-    key,
-    contentType: contentType,
-    metadata: metadata,
-    ifMatch: ifMatch,
+  }) => _keyed(
+    [key],
+    () => _changes.replaceMetadata(
+      key,
+      contentType: contentType,
+      metadata: metadata,
+      ifMatch: ifMatch,
+    ),
   );
 
   // ── Delete ──────────────────────────────────────────────────────────
 
   @override
   Future<void> delete(String key, {String? ifMatch}) =>
-      _changes.delete(key, ifMatch: ifMatch);
+      _keyed([key], () => _changes.delete(key, ifMatch: ifMatch));
 
   @override
   Future<void> deletePrefix(String prefix) => _changes.deletePrefix(prefix);
-
-  /// Removes every record and part, the format mark included, without reading
-  /// a record's layout; the store starts again at this build's version. A
-  /// store whose mark is newer than this build is refused with
-  /// [IncompatibleStoreError] before anything is removed.
-  @override
-  Future<void> clear() => _changes.clear();
 
   // ── List ────────────────────────────────────────────────────────────
 
@@ -280,24 +266,11 @@ class PartStoreBackend
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
       _listing.walk(prefix, withInfo: withInfo);
 
-  // ── Copy and move ───────────────────────────────────────────────────
+  // ── Copy ───────────────────────────────────────────────────
 
   @override
   Future<void> copy(String sourceKey, String destKey) =>
-      _changes.copy(sourceKey, destKey);
-
-  @override
-  Future<void> move(String sourceKey, String destKey) =>
-      _changes.move(sourceKey, destKey);
-
-  // ── Age stamp ───────────────────────────────────────────────────────
-
-  @override
-  Future<void> stamp(
-    String key, {
-    required DateTime agedFrom,
-    required String ifMatch,
-  }) => _changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
+      _keyed([sourceKey, destKey], () => _changes.copy(sourceKey, destKey));
 
   @override
   Future<void> dispose() async {
@@ -307,11 +280,95 @@ class PartStoreBackend
   }
 }
 
+final RegExp _partShapedKey = RegExp(r'^part-space/[0-9a-f]{32}/');
+
+/// The call on [keys] once none of them is a key the part space owns; such a
+/// key is refused before the store is called.
+Future<T> _keyed<T>(Iterable<String> keys, Future<T> Function() call) {
+  for (final key in keys) {
+    if (_partShapedKey.hasMatch(key)) {
+      return Future<T>.error(_partShapeError(key));
+    }
+  }
+  return call();
+}
+
+/// The stream of [call] once [key] is not a key the part space owns.
+Stream<T> _keyedStream<T>(String key, Stream<T> Function() call) {
+  if (_partShapedKey.hasMatch(key)) {
+    return Stream<T>.error(_partShapeError(key));
+  }
+  return call();
+}
+
+InvalidKeyError _partShapeError(String key) => InvalidKeyError(
+  key,
+  'a key may not begin with part-space/, 32 hex digits and /',
+);
+
 /// Completes when every cleanup [backend] left owed has finished. Only the
 /// VM tests call it, through this library's src path.
 @visibleForTesting
 Future<void> partStoreSettled(PartStoreBackend backend) =>
     backend._holds.settled();
+
+/// Makes every engine draw its generations and revisions from [random], and name
+/// a new generation for the time [generationTime] answers. One that is left out
+/// is the engine's own again, so a call with neither puts both back. Only the
+/// tests call it, through this library's src path.
+@visibleForTesting
+void partStoreDrawFrom({Random? random, DateTime Function()? generationTime}) {
+  PartRecords.random = random ?? Random.secure();
+  PartRecords.generationTime = generationTime ?? PartRecords.systemTime;
+}
+
+/// The mover the engine offers as `capabilities.mover`.
+final class _PartMover implements MetadataRewritingMover {
+  _PartMover(this._backend);
+
+  final PartStoreBackend _backend;
+
+  @override
+  Future<void> move(String sourceKey, String destKey) =>
+      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
+
+  @override
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => _keyed([
+    sourceKey,
+    destKey,
+  ], () => _backend._changes.move(sourceKey, destKey, rewrite));
+}
+
+/// The stamper the engine offers as `capabilities.ageStamps`.
+final class _PartStamper implements AgeStamper, CellarNamesStamper {
+  _PartStamper(this._backend);
+
+  final PartStoreBackend _backend;
+
+  @override
+  Future<void> stamp(
+    String key, {
+    required DateTime agedFrom,
+    required String ifMatch,
+  }) => _keyed([
+    key,
+  ], () => _backend._changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch));
+
+  /// A part store has no durability levels, so [durable] changes nothing here.
+  @override
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) => _keyed([
+    key,
+  ], () => _backend._changes.stampCellarNames(key, rewrite, ifMatch: ifMatch));
+}
 
 /// The sweeper the engine offers as `capabilities.leftovers`.
 final class _PartLeftovers implements LeftoverSweeper {
@@ -320,5 +377,30 @@ final class _PartLeftovers implements LeftoverSweeper {
   final PartStoreBackend _backend;
 
   @override
-  Future<void> sweep({DateTime? deletionNow}) => _backend._sweeper.run();
+  Future<void> sweep({DateTime? deletionNow}) =>
+      _backend._sweeper.run(deletionNow: deletionNow);
+}
+
+/// The verifier the engine offers as `capabilities.verifier`.
+final class _PartVerifier implements ObjectVerifier {
+  _PartVerifier(this._backend);
+
+  final PartStoreBackend _backend;
+
+  @override
+  Future<VerifyOutcome> verify(String key) =>
+      _keyed([key], () => _backend._reader.verify(key));
+}
+
+/// The clearer the engine offers as `capabilities.clearer`.
+final class _PartClearer implements StoreClearer {
+  _PartClearer(this._backend);
+
+  final PartStoreBackend _backend;
+
+  /// Removes every record and part; the format mark stays, unchanged. A store
+  /// whose mark this build may not change is refused with
+  /// [IncompatibleStoreError] before anything is removed.
+  @override
+  Future<void> clear() => _backend._changes.clear();
 }

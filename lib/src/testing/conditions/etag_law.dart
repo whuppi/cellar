@@ -8,7 +8,7 @@ import 'package:cellar/src/testing/kit/suite.dart';
 /// The etag: present, equal for equal states, and changed by every change.
 void etagLaw(Suite s, ConditionsStack Function() built) {
   final expect = s.expect;
-  StorageBackend stack() => built().stack;
+  StorageBackend stack() => built().backend;
   s.group('the etag', () {
     s.check('is there, and equal for two reads with nothing between', () async {
       await stack().write('a', conditionBytes('one'), conditionsMeta);

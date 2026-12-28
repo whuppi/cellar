@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:cellar/src/cellar/lifecycle/eviction_marks.dart';
 import 'package:cellar/src/cellar/lifecycle/lifecycle.dart';
+import 'package:cellar/src/cellar/lifecycle/refusal_run.dart';
 import 'package:cellar/src/cellar/lifecycle/walk_tracker.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/contract/capabilities/other_writers.dart';
@@ -33,8 +35,8 @@ class BucketLedger {
   /// The marks of a bucket with `EvictionOrder.unreadFirst`, else null.
   final EvictionMarks? marks;
 
-  /// Whether the bucket saves a record: it has marks or `enforceOnWrite`, and
-  /// does not clear on open.
+  /// Whether the bucket saves a record: it has marks, `enforceOnWrite` or a
+  /// `maxAge`, and does not clear on open.
   final bool keepsState;
 
   /// Whether the saved record was read (an absent one counts as read) since
@@ -58,12 +60,21 @@ class BucketLedger {
   /// What is left of the wait before the record is saved.
   Duration stateLeft = Duration.zero;
 
-  /// Completes, never with an error, when the running pass ends. Null when
-  /// no pass runs.
-  Future<void>? active;
+  /// The bucket's queue: one entry for each pass, count and save that runs or
+  /// waits, in the order they were asked for. The first is the one that runs.
+  /// An entry is in the queue from the moment it is asked for until its last
+  /// call of the store has ended, and then completes, never with an error.
+  final Queue<Completer<void>> jobs = Queue();
 
-  /// What the running pass is doing now, for the error
-  /// `LifecycleRunner.dispose` throws when the pass does not stop.
+  /// A dispose has stopped waiting for the jobs of the bucket: the last save,
+  /// which waits behind the others, writes nothing when its turn comes.
+  bool abandoned = false;
+
+  /// Whether a job of the bucket runs or waits.
+  bool get busy => jobs.isNotEmpty;
+
+  /// What the running job is doing now, for the error
+  /// `LifecycleRunner.dispose` throws when the job does not stop.
   String step = 'starting';
 
   /// Set while one more pass is wanted after the running one.
@@ -76,13 +87,13 @@ class BucketLedger {
   /// and observes the clock as one.
   bool extraFromTimer = false;
 
-  /// The stored bytes of the bucket when the runner knows them.
-  /// The time the bucket's stamp was saved, from the clock. Null until a pass
-  /// saves one; see `LifecycleRunner._pass`.
+  /// The time the last observation of the bucket saved: the device clock's
+  /// reading, or a trusted answer (see [witnessed]). Null until a pass saves
+  /// one; see `EvictionPass.run`.
   DateTime? lastPassAt;
 
-  /// Whether [lastPassAt] is a trusted answer saved as witnessed (report
-  /// 54-3), rather than the device clock's reading.
+  /// Whether [lastPassAt] is a trusted answer saved as witnessed, rather than
+  /// the device clock's reading.
   bool witnessed = false;
 
   /// The highest time any pass has used as deletionNow without a trusted
@@ -99,17 +110,25 @@ class BucketLedger {
   /// first pass, or a timer pass. Null until the run has observed it.
   Duration? stampedAt;
 
-  /// Whether this run has observed the bucket. A stamp loaded from the record
-  /// is believed only after an observation by a later run (see
-  /// `LifecycleRunner._pass`).
+  /// Whether this run has observed the bucket. The passes of a run believe the
+  /// stamp loaded from the record from this run's first observation on (see
+  /// `EvictionPass.run`).
   bool observedThisRun = false;
 
   /// The clock's monotonic reading at the bucket's last sweep of leftovers
   /// that a use of it started, or at its registration.
   Duration sweptAt = Duration.zero;
 
-  /// Whether a sweep of the bucket's leftovers runs now.
-  bool sweeping = false;
+  /// The sweep of the bucket's leftovers that runs now, or null.
+  Future<void>? sweeping;
+
+  /// The last age stamp a write of this bucket was given in this run, which
+  /// the next stamp is later than. Not saved.
+  DateTime? lastStamp;
+
+  /// The saved record is of a higher version than this build's: the bucket
+  /// runs without saved state, and saves none.
+  bool newerRecord = false;
 
   /// The stored bytes of the bucket when they are known exactly, else null.
   int? known;
@@ -125,12 +144,32 @@ class BucketLedger {
   /// What the scope's backend knows of other instances on the store, or null.
   OtherWriters? writers;
 
-  /// The backend's mark at which [known] was proven. Another instance has
-  /// written since when the backend's mark is different now.
-  int? mark;
+  /// The backend's commit token at which [known] was proven. Another instance has
+  /// written since when the backend's token is different now.
+  int? commitToken;
 
   /// The walk of the running pass, while it reads pages.
   WalkTracker? walk;
+
+  /// The keys the passes before this one failed on, when each of them stopped
+  /// at a run of refusals (see `RefusalRun`); the next pass passes over them.
+  /// Empty after a pass that ran to its end. Not saved.
+  Set<String> _stuck = {};
+
+  /// The keys a pass that evicts does not try from its start. They are kept for
+  /// the pass after it only by [keepStuck], when that one stops too.
+  Set<String> takeStuck() {
+    final stuck = _stuck;
+    _stuck = {};
+    return stuck;
+  }
+
+  /// A pass stopped at a run of refusals, with [failed] not tried or failed on:
+  /// the next one passes over them, unless they are more than a bucket
+  /// remembers.
+  void keepStuck(Set<String> failed) {
+    if (failed.length <= RefusalRun.remembers) _stuck = failed;
+  }
 
   /// The keys with a notice no report has closed yet, and their `before`.
   final Map<String, int> open = {};

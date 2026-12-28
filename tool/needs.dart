@@ -1,25 +1,34 @@
-// Writes the "Which call do I use" table in README.md from tool/needs.yaml.
-// Run from the package root: dart run tool/needs.dart
+// Writes the generated blocks of README.md from tool/needs.yaml: the four
+// choosers and the list of promised rows. Run from the package root:
+// dart run tool/needs.dart
 import 'dart:io';
 
 import '../test/guards/needs_render.dart';
 
 void main() {
   final data = loadNeeds();
-  final table = renderCallTable(data);
-  final readme = File('README.md');
-  final text = readme.readAsStringSync();
-  final begin = text.indexOf(needsBegin);
-  final end = text.indexOf(needsEnd);
-  if (begin < 0 || end < 0 || end < begin) {
-    stderr.writeln(
-      'README.md needs $needsBegin ... $needsEnd around the table',
-    );
+  final problems = needsProblems(data);
+  if (problems.isNotEmpty) {
+    stderr.writeln(problems.join('\n'));
     exit(1);
   }
-  final head = text.substring(0, begin + needsBegin.length);
-  final tail = text.substring(end);
-  final updated = '$head\n$table\n$tail';
-  readme.writeAsStringSync(updated);
-  stdout.writeln('README.md: Which call do I use table written');
+  final readme = File('README.md');
+  var text = readme.readAsStringSync();
+  for (final block in generatedBlocks) {
+    final begin = needsBegin(block);
+    final end = needsEnd(block);
+    final start = text.indexOf(begin);
+    final stop = text.indexOf(end);
+    if (start < 0 || stop < start) {
+      stderr.writeln('README.md needs $begin ... $end around its block');
+      exit(1);
+    }
+    final head = text.substring(0, start + begin.length);
+    final tail = text.substring(stop);
+    text = '$head\n${renderBlock(data, block)}\n$tail';
+  }
+  readme.writeAsStringSync(text);
+  stdout.writeln(
+    'README.md: needs blocks written: ${generatedBlocks.join(', ')}',
+  );
 }

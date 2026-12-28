@@ -5,6 +5,7 @@
 /// is over the size cap of one file; the plain web stack holds it.
 library;
 
+import 'fixture_stacks.dart';
 import 'ops.dart';
 
 /// The largest body any run of the encrypted web stack writes, in bytes.
@@ -55,6 +56,12 @@ List<Op> webEncryptedPlan(int seed) => switch (seed) {
     ListKeysOp('h/'),
   ],
   5 => generateOps(5, 60, mix: webEncryptedMix),
+  // Only under an api 2 tag (`seedsOfApi`): the run the native stack holds too.
+  _ when oneChunkSeeds.contains(seed) => generateOps(
+    seed,
+    fixtureReleaseOps,
+    mix: oneChunkOpMix,
+  ),
   _ => throw ArgumentError.value(seed, 'seed', 'is in no encrypted web run'),
 };
 

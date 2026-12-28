@@ -58,9 +58,6 @@ const int win32SequentialScan = 0x08000000;
 /// `INVALID_HANDLE_VALUE` (`handleapi.h`).
 const int win32InvalidHandle = -1;
 
-/// `FileRenameInfoEx` in `FILE_INFO_BY_HANDLE_CLASS`.
-const int win32FileRenameInfoEx = 22;
-
 /// `FILE_RENAME_FLAG_REPLACE_IF_EXISTS` (`winbase.h`).
 const int win32RenameReplaceIfExists = 0x1;
 
@@ -107,3 +104,186 @@ const int lockViolation = 33;
 /// `ERROR_DIRECTORY` (267), which a path below a FILE gets. Every other system
 /// answers no, so this one does too (winerror.h).
 const Set<int> win32NamesNothing = {123, 161, 267};
+
+/// `ERROR_DELETE_PENDING`: the file is in the middle of being deleted
+/// (winerror.h, code 303, 0x12F).
+const int windowsDeletePending = 303;
+
+/// `ERROR_DIRECTORY_NOT_SUPPORTED`, "An operation is not supported on a
+/// directory" (winerror.h, code 336, 0x150): the path is a folder.
+const int windowsDirectoryNotSupported = 336;
+
+/// `ERROR_BAD_PATHNAME` (winerror.h, code 161): a path that names nothing,
+/// which `GetFullPathNameW` answers when it cannot make the full path.
+const int winErrorBadPathname = 161;
+
+/// `ERROR_INVALID_FUNCTION` (winerror.h, code 1): the call is not one the
+/// system knows.
+const int winErrorInvalidFunction = 1;
+
+/// `ERROR_FILE_NOT_FOUND` (winerror.h, code 2).
+const int winErrorFileNotFound = 2;
+
+/// `ERROR_PATH_NOT_FOUND` (winerror.h, code 3).
+const int winErrorPathNotFound = 3;
+
+/// `ERROR_NOT_SUPPORTED` (winerror.h, code 50).
+const int winErrorNotSupported = 50;
+
+/// `ERROR_INVALID_PARAMETER` (winerror.h, code 87).
+const int winErrorInvalidParameter = 87;
+
+/// `ERROR_ALREADY_EXISTS` (winerror.h, code 183).
+const int winErrorAlreadyExists = 183;
+
+/// `FILE_OPEN` disposition: open the file, and fail when it is missing
+/// (`ntioapi.h`, phnt, value 1).
+const int win32FileOpen = 1;
+
+/// `FILE_WRITE_THROUGH` create option (`wdm.h`, value 0x00000002), which
+/// `CreateFileW` sets for `FILE_FLAG_WRITE_THROUGH`.
+const int win32FileWriteThrough = 0x00000002;
+
+/// `FILE_SEQUENTIAL_ONLY` create option (`ntifs.h`, value 0x00000004).
+const int win32FileSequentialOnly = 0x00000004;
+
+/// `FILE_SYNCHRONOUS_IO_NONALERT` create option (`ntifs.h`, value
+/// 0x00000020).
+const int win32FileSynchronousIoNonalert = 0x00000020;
+
+/// `FILE_NON_DIRECTORY_FILE` create option (`ntifs.h`, value 0x00000040).
+const int win32FileNonDirectoryFile = 0x00000040;
+
+/// `FILE_OPEN_REPARSE_POINT` create option (`ntifs.h`, value 0x00200000).
+const int win32FileOpenReparsePoint = 0x00200000;
+
+/// `OBJ_CASE_INSENSITIVE` attribute of `OBJECT_ATTRIBUTES` (`ntdef.h`, value
+/// 0x00000040).
+const int win32ObjCaseInsensitive = 0x00000040;
+
+/// `FileStandardInformation`, the class of `NtQueryInformationFile` (`wdm.h`,
+/// value 5).
+const int win32FileStandardInformationClass = 5;
+
+/// `FileLinkInformation`, the class of `NtSetInformationFile` (`wdm.h`, value
+/// 11).
+const int win32FileLinkInformationClass = 11;
+
+/// `FileRenameInformationEx`, the class of `NtSetInformationFile`, from
+/// Windows 10 version 1709 (`wdm.h`, value 65).
+const int win32FileRenameInformationExClass = 65;
+
+/// `FileDispositionInformationEx`, the class of `NtSetInformationFile`, from
+/// Windows 10 version 1709 (`wdm.h`, value 64).
+const int win32FileDispositionInformationExClass = 64;
+
+/// `FILE_DISPOSITION_DELETE` (`ntddk.h`): the file is to be deleted.
+const int win32DispositionDelete = 0x00000001;
+
+/// `FILE_DISPOSITION_POSIX_SEMANTICS` (`ntddk.h`): the name goes when the
+/// handle that deletes is closed, whatever other handles are open.
+const int win32DispositionPosixSemantics = 0x00000002;
+
+/// Flags of `NtFlushBuffersFileEx` for a normal flush: the file data and its
+/// metadata are written from the cache, and the storage's cache is synchronized
+/// (Microsoft's NtFlushBuffersFileEx page, value 0).
+const int win32FlushFlagsNormal = 0;
+
+/// The statuses cellar branches on, from Wine's `include/ntstatus.h`.
+/// `RtlNtStatusToDosError` is not asked for these.
+const int ntStatusNotImplemented = 0xC0000002;
+
+/// `STATUS_INVALID_INFO_CLASS`, Wine `ntstatus.h`.
+const int ntStatusInvalidInfoClass = 0xC0000003;
+
+/// `STATUS_INVALID_PARAMETER`, Wine `ntstatus.h`.
+const int ntStatusInvalidParameter = 0xC000000D;
+
+/// `STATUS_INVALID_DEVICE_REQUEST`, Wine `ntstatus.h`.
+const int ntStatusInvalidDeviceRequest = 0xC0000010;
+
+/// `STATUS_END_OF_FILE`, Wine `ntstatus.h`: the end of a read, not a failure.
+const int ntStatusEndOfFile = 0xC0000011;
+
+/// `STATUS_ACCESS_DENIED`, Wine `ntstatus.h`.
+const int ntStatusAccessDenied = 0xC0000022;
+
+/// `STATUS_OBJECT_NAME_NOT_FOUND`, Wine `ntstatus.h`.
+const int ntStatusObjectNameNotFound = 0xC0000034;
+
+/// `STATUS_OBJECT_NAME_COLLISION`, Wine `ntstatus.h`.
+const int ntStatusObjectNameCollision = 0xC0000035;
+
+/// `STATUS_OBJECT_PATH_NOT_FOUND`, Wine `ntstatus.h`.
+const int ntStatusObjectPathNotFound = 0xC000003A;
+
+/// `STATUS_SHARING_VIOLATION`, Wine `ntstatus.h`.
+const int ntStatusSharingViolation = 0xC0000043;
+
+/// `STATUS_FILE_LOCK_CONFLICT`, Wine `ntstatus.h`.
+const int ntStatusFileLockConflict = 0xC0000054;
+
+/// `STATUS_LOCK_NOT_GRANTED`, Wine `ntstatus.h`.
+const int ntStatusLockNotGranted = 0xC0000055;
+
+/// `STATUS_DELETE_PENDING`, Wine `ntstatus.h`.
+const int ntStatusDeletePending = 0xC0000056;
+
+/// `STATUS_FILE_IS_A_DIRECTORY`, Wine `ntstatus.h`.
+const int ntStatusFileIsADirectory = 0xC00000BA;
+
+/// `STATUS_NOT_SUPPORTED`, Wine `ntstatus.h`.
+const int ntStatusNotSupported = 0xC00000BB;
+
+/// The statuses that wait, of [win32OpenRefusals] and [win32ChangeRefusals]:
+/// a sharing violation, a locked range and a file in the middle of being
+/// deleted are what another handle answers while it holds the file.
+const Set<int> win32OpenRefusals = {
+  windowsSharingViolation,
+  lockViolation,
+  windowsDeletePending,
+};
+
+/// What a rename over a file and a delete wait for. Access denied is here: a
+/// holder of the target answers it, and it cannot be told from a permission
+/// failure.
+const Set<int> win32ChangeRefusals = {
+  windowsSharingViolation,
+  windowsAccessDenied,
+  windowsDeletePending,
+};
+
+/// The share mode of every open: read, write and delete. Each
+/// access, share and option value below is the sum of the named constants above.
+const int win32ShareAll = win32ShareRead | win32ShareWrite | win32ShareDelete;
+
+/// The options of a read and of a stream: synchronous, not a folder, and
+/// sequential (0x64).
+const int win32ReadOptions =
+    win32FileSynchronousIoNonalert |
+    win32FileNonDirectoryFile |
+    win32FileSequentialOnly;
+
+/// The options of a flush and of a rename's source (0x60).
+const int win32FlushOptions =
+    win32FileSynchronousIoNonalert | win32FileNonDirectoryFile;
+
+/// The options of a delete in place: synchronous, not a folder, not followed
+/// through a reparse point, and written through.
+const int win32DeleteOptions =
+    win32FileWriteThrough |
+    win32FileSynchronousIoNonalert |
+    win32FileNonDirectoryFile |
+    win32FileOpenReparsePoint;
+
+/// The options of a hard link's source: synchronous, and not followed through
+/// a reparse point (0x00200020).
+const int win32LinkOptions =
+    win32FileSynchronousIoNonalert | win32FileOpenReparsePoint;
+
+/// The buffer of the full path, in characters, before it grows to the answer.
+const int win32FullPathBuffer = 520;
+
+/// The longest NT path, in characters: its `UNICODE_STRING` holds at most
+/// 65,535 bytes, which is this many UTF-16 units.
+const int win32NtPathLimit = 32767;

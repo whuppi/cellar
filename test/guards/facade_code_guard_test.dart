@@ -61,8 +61,14 @@ const _notFunction = [
   'base ',
 ];
 
-/// The event loop's switch: a seam of its own, with one file per platform.
-const _eventLoop = 'lib/src/foundation/event_loop/';
+/// The switches of the foundation, each a seam of its own with one file per
+/// platform: the buffer a chunk is gathered in, the turn of the event loop, and
+/// the elapsed-time reading.
+const _foundationSeams = [
+  'lib/src/foundation/chunk_buffer/',
+  'lib/src/foundation/event_loop/',
+  'lib/src/foundation/monotonic/',
+];
 
 /// The layers every backend and the facade share.
 const _sharedLayers = [
@@ -87,7 +93,7 @@ List<String> facadeHits(Directory root) {
         !_sharedLayers.any(path.startsWith)) {
       continue;
     }
-    if (path.startsWith(_eventLoop)) continue;
+    if (_foundationSeams.any(path.startsWith)) continue;
     final inSwitch = path.startsWith(_backendFolder);
     final lines = entity.readAsLinesSync();
     for (var i = 0; i < lines.length; i++) {
@@ -125,8 +131,7 @@ String _returnType(String line) =>
     _topLevelFunction.firstMatch(line)?.group(1) ?? '';
 
 /// The hits the tree has today, one per rule, in the order of
-/// [facadeHits]. Stage 2 removes each line as its fix lands; a line is never
-/// added here.
+/// [facadeHits]. A fix takes its line out; a line is never added here.
 const _expected = <String>[];
 
 void main() {
@@ -137,8 +142,8 @@ void main() {
       found,
       _expected,
       reason:
-          'the facade hits must be exactly the expected list, which stage 2 '
-          'empties:\n${found.join('\n')}',
+          'the facade hits must be exactly the expected list:\n'
+          '${found.join('\n')}',
     );
   });
 }

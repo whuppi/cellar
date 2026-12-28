@@ -421,6 +421,9 @@ final class KeptNamesOs implements FileSystemOs {
   bool get dropsTrailingDots => _inner.dropsTrailingDots;
 
   @override
+  bool get olderWriteDeletedFirst => _inner.olderWriteDeletedFirst;
+
+  @override
   String baseOf(String given) => _inner.baseOf(given);
 
   /// Deletes the file [path] names. A kept name whose canonical name is also a
@@ -487,23 +490,35 @@ final class KeptNamesOs implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) => _inner.isCrossDevice(error);
 
   @override
+  Future<bool> keepsOrder(String first, {required String? then}) =>
+      _inner.keepsOrder(first, then: then);
+
+  @override
   bool isPathTooLong(FileSystemException error) => _inner.isPathTooLong(error);
+
+  @override
+  bool isAbsent(FileSystemException error) => _inner.isAbsent(error);
+
+  @override
+  bool isFolderGone(FileSystemException error) => _inner.isFolderGone(error);
+
+  @override
+  bool mayBeFolderGoing(FileSystemException error) =>
+      _inner.mayBeFolderGoing(error);
 
   @override
   Future<bool> sameFile(String pathA, String pathB) async =>
       _inner.sameFile(await _found(pathA), await _found(pathB));
 
   @override
-  Future<void> sweepTombstones(String baseDir) =>
-      _inner.sweepTombstones(baseDir);
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) => _inner.sweepTombstones(baseDir, isTombstone: isTombstone);
 
   @override
   Future<bool> excludeFromBackup(String directoryPath) =>
       _inner.excludeFromBackup(directoryPath);
-
-  @override
-  Future<void> takeOverBackupExclusion(String directoryPath) =>
-      _inner.takeOverBackupExclusion(directoryPath);
 
   @override
   Future<void> removeOwnExclusion(String directoryPath) =>
@@ -569,6 +584,10 @@ final class KeptNamesOs implements FileSystemOs {
       _entries.isEmpty
       ? _inner.listFolder(path, recursive: recursive)
       : _listKept(path, recursive: recursive);
+
+  /// Asked of a volume's folder, whose names are never kept ones.
+  @override
+  Stream<String> linksUnder(String path) => _inner.linksUnder(path);
 
   Stream<FolderEntry> _listKept(String path, {required bool recursive}) async* {
     for (final entry in await _list(path, recursive: recursive)) {
@@ -639,6 +658,12 @@ final class KeptNamesOs implements FileSystemOs {
     path,
     (canonical) => _inner.lockFile(canonical, wait: wait, shared: shared),
   );
+
+  @override
+  Future<bool?> isLockFree(String path) => _inner.isLockFree(path);
+
+  @override
+  Future<bool> deleteFreeLock(String path) => _inner.deleteFreeLock(path);
 
   @override
   bool get lockSupported => _inner.lockSupported;

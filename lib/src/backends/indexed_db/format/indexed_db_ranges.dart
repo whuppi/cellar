@@ -24,3 +24,14 @@ web.IDBKeyRange keysFrom(
   }
   return web.IDBKeyRange.bound(lower.toJS, end.toJS, open, true);
 }
+
+/// The part rows of the objects whose key begins with [prefix], or null, every
+/// row, for the empty prefix. A part row's key is an array that begins with the
+/// object's key.
+web.IDBKeyRange? partsUnder(String prefix) {
+  if (prefix.isEmpty) return null;
+  final lower = <JSAny>[prefix.toJS].toJS;
+  final end = prefixEnd(prefix);
+  if (end == null) return web.IDBKeyRange.lowerBound(lower);
+  return web.IDBKeyRange.bound(lower, <JSAny>[end.toJS].toJS, false, true);
+}

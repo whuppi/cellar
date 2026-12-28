@@ -5,22 +5,19 @@ import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey, partStoreSettled;
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart'
     show encryptedBackendQueued;
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../batteries/same_key_battery.dart';
-import 'fake_encryptor.dart';
 import 'faulty_backend.dart';
 import 'in_memory_backend.dart';
+import 'test_encryption.dart';
+import './forwarding_part_store.dart';
 
 Future<void> _nothing() async {}
 
 /// The part size the stacks use, so an object of a few hundred bytes is
 /// several parts long.
 const int sameKeyChunkSize = 64;
-
-/// The encryption chunk size the encrypted stacks use, for the same reason.
-const int sameKeyEncryptionChunkSize = 64;
 
 /// A plain [InMemoryBackend].
 InstrumentedSameKeyStack memorySameKeyStack() => (
@@ -37,7 +34,7 @@ InstrumentedSameKeyStack memorySameKeyStack() => (
 /// them.
 Future<void> Function() partResidueCheck(
   PartStoreBackend backend,
-  MemoryPartStore store,
+  ForwardingPartStore store,
 ) => () async {
   await partStoreSettled(backend);
   final named = <String, int>{};
@@ -60,9 +57,9 @@ Future<void> Function() partResidueCheck(
   }
 };
 
-/// A [PartStoreBackend] over a [MemoryPartStore].
+/// A [PartStoreBackend] over a [ForwardingPartStore].
 InstrumentedSameKeyStack chunkedSameKeyStack({bool checksum = false}) {
-  final store = MemoryPartStore(maxValueBytes: 64 * 1024);
+  final store = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
   final backend = PartStoreBackend(
     store: store,
     partSize: sameKeyChunkSize,
@@ -86,11 +83,7 @@ const bool chunkStackHoldsPrefixDelete = false;
 /// the encrypted layer's calls to its inner backend can be held.
 InstrumentedSameKeyStack encryptedSameKeyStack(InstrumentedSameKeyStack inner) {
   final faulty = FaultyBackend(inner.backend);
-  final backend = EncryptedBackend(
-    inner: faulty,
-    encryptor: FakeEncryptor(streamChunkSize: sameKeyEncryptionChunkSize),
-    keyResolver: const FixedKeyResolver('same-key'),
-  );
+  final backend = encryptedOver(faulty);
   return (
     backend: backend,
     checkResidue: inner.checkResidue,
@@ -107,19 +100,19 @@ void runPureSameKeyBatteries() {
   runSameKeyBattery(
     'InMemoryBackend',
     memorySameKeyStack,
-    serialisesStreams: false,
+    serializesStreams: false,
     reportsProgress: false,
   );
   runSameKeyBattery(
     'PartStoreBackend over MemoryPartStore',
     chunkedSameKeyStack,
-    serialisesStreams: false,
+    serializesStreams: false,
     holdsPrefixDelete: chunkStackHoldsPrefixDelete,
   );
   runSameKeyBattery(
     'PartStoreBackend over MemoryPartStore with a checksum',
     () => chunkedSameKeyStack(checksum: true),
-    serialisesStreams: false,
+    serializesStreams: false,
     holdsPrefixDelete: chunkStackHoldsPrefixDelete,
   );
   for (final (name, inner, holdsPrefixDelete)
@@ -134,8 +127,8 @@ void runPureSameKeyBatteries() {
     runSameKeyBattery(
       'EncryptedBackend over $name',
       () => encryptedSameKeyStack(inner()),
-      serialisesStreams: true,
-      holdsStreamEnd: true,
+      serializesStreams: false,
+      holdsStreamEnd: false,
       holdsRangeRead: true,
       holdsPrefixDelete: holdsPrefixDelete,
       encrypts: true,

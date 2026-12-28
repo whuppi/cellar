@@ -1,4 +1,4 @@
-// Laws of plan A8, group 2: liveness is a held lock, never an age. An instance
+// Liveness is a held lock, never an age. An instance
 // holds a lock on its own file for its life; a sweep removes what an owner
 // left only when the owner's lock is free, whatever the clock says.
 
@@ -8,13 +8,14 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
+import '../../harness/handle_path.dart';
 import '../../harness/step_log.dart';
 import '../../harness/volatile_file_system.dart';
 
 Uint8List _text(String s) => Uint8List.fromList(s.codeUnits);
 
 void registerFileSystemLivenessTests() {
-  group('A8 group 2: liveness is a held lock, never an age', () {
+  group('liveness is a held lock, never an age', () {
     test('a stream paused while another instance sweeps a year ahead keeps its '
         'temp, and its write commits', () async {
       var clock = DateTime.utc(2026, 12, 16);
@@ -58,7 +59,7 @@ void registerFileSystemLivenessTests() {
       final d = VolatileFileSystem(now: () => clock);
       final holder = fileSystemBackendWithSeams('/s', os: d);
       await holder.write('k', _text('held'));
-      final handle = await holder.materialize('k');
+      final handle = await holder.capabilities.materializer!.materialize('k');
 
       clock = DateTime.utc(2027, 12, 16);
       await fileSystemBackendWithSeams(
@@ -106,16 +107,17 @@ void registerFileSystemLivenessTests() {
         'during a run, and the next open removes its folder', () async {
       var clock = DateTime.utc(2026, 12, 16);
       final d = VolatileFileSystem(now: () => clock)..lockSupported = false;
+      // The sweeping backend opens first: the opening removes other instances'
+      // folders where locks are unsupported, so the folder is planted after it.
+      final sweeper = fileSystemBackendWithSeams('/s', os: d);
+      await sweeper.exists('nothing');
       final holder = fileSystemBackendWithSeams('/s', os: d);
       await holder.write('k', _text('held'));
-      final handle = await holder.materialize('k');
+      final handle = await holder.capabilities.materializer!.materialize('k');
       final folder = handle.path.substring(0, handle.path.lastIndexOf('/0/'));
 
       clock = DateTime.utc(2027, 12, 16);
-      await fileSystemBackendWithSeams(
-        '/s',
-        os: d,
-      ).capabilities.leftovers!.sweep();
+      await sweeper.capabilities.leftovers!.sweep();
       expect(
         await d.folderExists(folder),
         isTrue,

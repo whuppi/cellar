@@ -6,21 +6,8 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
 
 import '../core/compat_store.dart';
-import '../core/test_encryptor.dart';
 import 'adapter.dart';
 import 'encryptor.dart';
-
-/// The key resolver an app gives the encryption layer: one key for every storage
-/// key.
-final class _FixedKeyV2 implements EncryptionKeyResolver {
-  const _FixedKeyV2();
-
-  @override
-  Future<Object?> resolveKey(String storageKey) async => testEncryptionKey;
-
-  @override
-  void clearCache() {}
-}
 
 /// The lifecycle that makes a bucket save its state record, as the native
 /// `plain` stack does. The limit is far above any fixture, so nothing evicts.
@@ -46,10 +33,7 @@ openWebStore(String stack, String name) async {
       final cellar = Cellar.withBackends(
         {'default': backend},
         defaultBucket: 'default',
-        encryption: const CellarEncryption(
-          encryptor: TestObjectEncryptorV2(),
-          keyResolver: _FixedKeyV2(),
-        ),
+        encryption: compatEncryptionV2(),
       );
       await cellar.open();
       return _opened(cellar, backend, name);

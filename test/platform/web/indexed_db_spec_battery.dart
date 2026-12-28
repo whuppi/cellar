@@ -178,7 +178,7 @@ Future<void> _scenario(String name) async {
   await backend.capabilities.volumes!.create('db/gone');
   await backend.capabilities.volumes!.delete('db/gone');
   await backend.capabilities.volumes!.create('db/kept');
-  final handle = await backend.materialize('a');
+  final handle = await backend.capabilities.materializer!.materialize('a');
   await handle.dispose();
 }
 

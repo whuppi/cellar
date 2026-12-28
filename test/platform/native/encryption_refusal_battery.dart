@@ -13,7 +13,7 @@ import 'package:cellar/src/format/specs.dart' show formatSpecs;
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 import 'package:test/test.dart';
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/volatile_file_system.dart';
 
 const _inner = '/data';
@@ -29,12 +29,7 @@ int _newerMajor() {
 }
 
 EncryptedBackend _layer(FileSystemBackend inner, FileSystemBackend plain) =>
-    EncryptedBackend(
-      inner: inner,
-      encryptor: FakeEncryptor(),
-      keyResolver: const FixedKeyResolver('key'),
-      plaintextMaterializer: plain,
-    );
+    encryptedOver(inner, plaintextStore: plain);
 
 /// A disk holding one encrypted object, its state mark rewritten to a newer
 /// major. The mark is the one the layer wrote, with only `v` changed.

@@ -108,7 +108,7 @@ void registerKeyLengthFileSystemTests() {
         cellar.volumes.copy('src/v', 'z' * 321),
         throwsA(isA<KeyTooLongError>()),
       );
-      expect(await cellar.volumes.list(prefix: 'src/'), ['src/v']);
+      expect(await cellar.volumes.listKeys('src/'), ['src/v']);
     });
 
     test('a move of a volume onto a key over the limit is refused, and the '
@@ -124,7 +124,7 @@ void registerKeyLengthFileSystemTests() {
         cellar.volumes.move('src/v', 'z' * 321),
         throwsA(isA<KeyTooLongError>()),
       );
-      expect(await cellar.volumes.list(prefix: 'src/'), ['src/v']);
+      expect(await cellar.volumes.listKeys('src/'), ['src/v']);
     });
 
     test('an object of 500 characters stored by an older build, straight into '

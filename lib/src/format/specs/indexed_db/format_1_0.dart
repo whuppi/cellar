@@ -20,7 +20,14 @@ const indexedDbFilesRow1_0 = RecordSpec(
 );
 
 /// The IndexedDB backend at 1.0.0. The store has no key path: the key is passed
-/// on every write, and names are the strings `files/<key>`.
+/// on every write, and names are the strings `files/<key>`. A row at a bare key
+/// that no manifest names is an object: 1.0.0's backing store wrote such rows.
+/// One whose key ends in `__g<number>__c<number>` cannot be told from a chunk
+/// that an interrupted write left. It is read, replaced and deleted by its key,
+/// and a prefix delete takes it, but it is in no listing, no count and no size
+/// total, and the drain leaves it. It goes too when the key before its
+/// `__g<number>__c<number>` is written or deleted, since 1.0.0 treated every
+/// such row as the chunk space of that key.
 const indexedDbFormat1_0 = StoreSpec(
   owner: 'indexed_db',
   major: 1,

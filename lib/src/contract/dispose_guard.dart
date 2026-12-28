@@ -26,6 +26,7 @@
 library;
 
 import 'package:cellar/src/contract/storage_backend.dart';
+import 'package:meta/meta.dart';
 
 /// Mixin providing the disposed flag, the idempotent marker, and the
 /// post-dispose [StateError] check shared by every [StorageBackend].
@@ -39,17 +40,21 @@ mixin DisposeGuard {
   /// True once [markDisposed] has run.
   bool get isDisposed => _disposed;
 
-  /// Record disposal. Idempotent.
+  /// Record disposal. Idempotent. A backend calls it in its own `dispose`: it
+  /// releases nothing.
+  @protected
   void markDisposed() {
     _disposed = true;
   }
 
   /// Throws [StateError] when this object has been disposed. Call as the
   /// first statement of every public method.
+  @protected
   void checkNotDisposed() {
     if (_disposed) throw disposedError();
   }
 
   /// The error every call on this object throws once it is disposed.
+  @protected
   StateError disposedError() => StateError('$disposeLabel has been disposed');
 }

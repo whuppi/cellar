@@ -24,7 +24,8 @@ enum UnixSync {
   fsync,
 
   /// `fcntl(fd, F_BARRIERFSYNC)`: Apple's "fsync + issue barrier to drive",
-  /// then `fsync(fd)` when that call fails (see [syncDescriptor]).
+  /// then `fsync(fd)` when that call says it is not supported (see
+  /// [syncDescriptor]).
   barrierFsync,
 
   /// `fcntl(fd, F_FULLFSYNC)`: Apple's "fsync + ask the drive to flush to
@@ -92,30 +93,52 @@ void fsyncPath(String path, int Function() errno) {
   }
 }
 
+/// The errno values with which the barrier call says that the filesystem does
+/// not support it: `ENOTSUP` 45, `EINVAL` 22 and `ENOTTY` 25 on Apple
+/// platforms, the only ones that have the call.
+const List<int> barrierUnsupportedErrnos = [45, 22, 25];
+
 /// Flushes one descriptor with [how], calling [barrier], [full] or [plain]
-/// (each returns 0 on success); true when the flush succeeded.
+/// (each returns 0 on success). Returns null when the flush succeeded, else the
+/// message of the failure. [errno] is read right after a failed barrier call.
 ///
-/// A level is never weakened silently, with one exception that does not
-/// depend on `errno`: when the barrier call fails for any reason (a filesystem
-/// without the command, such as FAT or a network share), `relaxed` falls
-/// back to [plain] on the same descriptor, and fails only if that fails
-/// too. [UnixSync.fullFsync] has no fallback.
-bool syncDescriptor(
+/// A level is never weakened silently, with one exception: when the barrier
+/// call says the filesystem does not support it (a filesystem without the
+/// command, such as FAT or a network share; see [barrierUnsupportedErrnos]),
+/// `relaxed` falls back to [plain] on the same descriptor, and fails only if
+/// that fails too. Any other barrier error is a failed flush, with no second
+/// call, since the kernel may have dropped the data. [UnixSync.fullFsync] has
+/// no fallback.
+String? syncDescriptor(
   UnixSync how, {
   required int Function() barrier,
   required int Function() full,
   required int Function() plain,
+  required int Function() errno,
 }) => switch (how) {
-  UnixSync.fsync => plain() == 0,
-  UnixSync.barrierFsync => barrier() == 0 || plain() == 0,
-  UnixSync.fullFsync => full() == 0,
+  UnixSync.fsync => plain() == 0 ? null : flushFailureMessage(how),
+  UnixSync.barrierFsync =>
+    barrier() == 0
+        ? null
+        : barrierUnsupportedErrnos.contains(errno())
+        ? (plain() == 0 ? null : barrierUnsupportedFsyncFailedMessage)
+        : flushFailureMessage(how),
+  UnixSync.fullFsync => full() == 0 ? null : flushFailureMessage(how),
 };
+
+/// The message of the barrier call's own failure, when the filesystem does not
+/// say it is unsupported: no fsync was made after it.
+const String barrierFailedMessage =
+    'fcntl(F_BARRIERFSYNC) failed; no fsync was tried after it';
+
+/// The message of an unsupported barrier whose fallback fsync failed too.
+const String barrierUnsupportedFsyncFailedMessage =
+    'fcntl(F_BARRIERFSYNC) is not supported here, and the fsync after it failed';
 
 /// The message of a flush that [syncDescriptor] reported as failed.
 String flushFailureMessage(UnixSync how) => switch (how) {
   UnixSync.fsync => 'fsync failed',
-  UnixSync.barrierFsync =>
-    'fcntl(F_BARRIERFSYNC) and the fsync after it failed',
+  UnixSync.barrierFsync => barrierFailedMessage,
   UnixSync.fullFsync =>
     'fcntl(F_FULLFSYNC) failed: the disk could not make the write '
         'durable to the strict level',
@@ -129,6 +152,22 @@ List<UnixSync> planFlushes(UnixSync how, List<int> devices) => [
   for (var i = 0; i < devices.length; i++)
     devices.skip(i + 1).contains(devices[i]) ? UnixSync.fsync : how,
 ];
+
+/// Whether the folders [pathA] and [pathB] are on one device, asked on the
+/// helper isolate. A folder that cannot be asked is on no device known to be
+/// the other's. Darwin only.
+Future<bool> onOneDevicePosix(
+  String pathA,
+  String pathB,
+  int Function() errno, {
+  io.HelperIsolate? helperIsolate,
+}) => (helperIsolate ?? io.helperIsolate).run(() {
+  try {
+    return posixDeviceOf(pathA, errno) == posixDeviceOf(pathB, errno);
+  } on FileSystemException {
+    return false;
+  }
+});
 
 /// The device [path] is on: the `st_dev` of `fstat`, read as the first four
 /// bytes of the struct. Darwin only.

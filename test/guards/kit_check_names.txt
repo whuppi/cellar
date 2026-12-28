@@ -2,6 +2,7 @@ StorageBackendConformance	round-trip write then read returns the same bytes
 StorageBackendConformance	round-trip empty object round-trips
 StorageBackendConformance	round-trip multi-chunk object round-trips (200 KiB)
 StorageBackendConformance	round-trip writeStream then readStream returns the same bytes
+StorageBackendConformance	round-trip writeStream takes a stream of a narrower type, a Stream<Uint8List>
 StorageBackendConformance	round-trip a stream that fills one buffer again for each chunk stores the bytes each chunk had
 StorageBackendConformance	round-trip overwrite replaces the prior content
 StorageBackendConformance	concurrent and cancelled operations parallel writes to distinct keys all land intact
@@ -53,6 +54,8 @@ StorageBackendConformance	move through a scope a missing source throws ObjectNot
 StorageBackendConformance	move through a scope a missing key onto itself throws ObjectNotFoundError
 StorageBackendConformance	the mover capability moves the bytes, the content type and the metadata
 StorageBackendConformance	the mover capability keeps the time the object was written
+StorageBackendConformance	the mover capability onto its own key leaves the object as it is
+StorageBackendConformance	the mover capability a missing key onto itself throws ObjectNotFoundError naming it, and stores nothing
 StorageBackendConformance	the mover capability leaves no object at the source
 StorageBackendConformance	the mover capability replaces a destination, and its content type and metadata with it
 StorageBackendConformance	the mover capability gives a destination with metadata the none of a source with none
@@ -65,8 +68,10 @@ StorageBackendConformance	readRange reads from the start
 StorageBackendConformance	readRange reads a mid-object slice crossing a chunk boundary
 StorageBackendConformance	readRange reads the tail
 StorageBackendConformance	readRange an over-length read clamps to the available bytes
+StorageBackendConformance	readRange a start at or past the end answers no bytes
 StorageBackendConformance	materialize a missing key throws ObjectNotFoundError
 StorageBackendConformance	materialize materializeStream hands out a handle that no object operation sees, and stores nothing under its key
+StorageBackendConformance	materialize materializeStream takes a stream of a narrower type, a Stream<Uint8List>
 StorageBackendConformance	a key is never both an object and a folder of objects write refuses a key below an object, naming both
 StorageBackendConformance	a key is never both an object and a folder of objects write refuses the key of a folder of objects, naming both
 StorageBackendConformance	a key is never both an object and a folder of objects write names an object far below the key
@@ -115,6 +120,17 @@ StorageBackendConformance	names a file system treats specially: device and reser
 StorageBackendConformance	names a file system treats specially: a segment of 300 characters each key keeps its own bytes, content type, metadata and size, a segment of 300 characters
 StorageBackendConformance	names a file system treats specially: a segment of 300 characters a prefix lists its keys once, and no other, a segment of 300 characters
 StorageBackendConformance	names a file system treats specially: a segment of 300 characters a delete of one key leaves the rest whole, a segment of 300 characters
+StorageBackendConformance	capabilities is the same object on every read
+StorageBackendConformance	a write that asks for encryption is never stored plain write
+StorageBackendConformance	a write that asks for encryption is never stored plain writeStream
+StorageBackendConformance	a damaged object keeps its entry in a listing, with no info, beside the others
+StorageBackendConformance	a damaged object is removed by a delete
+StorageBackendConformance	a damaged object is removed by a prefix delete, and by a clear
+StorageBackendConformance	a damaged object is replaced by a write with no condition
+StorageBackendConformance	a damaged object is replaced by a writeStream with no condition
+StorageBackendConformance	a damaged object is left as it is by a call with a condition
+StorageBackendConformance	a damaged object is replaced by a copy and by a move onto it
+StorageBackendConformance	a damaged object is no source of a copy or a move, which fail and change nothing
 ConditionsConformance	ifAbsent writes to an empty key
 ConditionsConformance	ifAbsent fails on a held key and changes nothing
 ConditionsConformance	ifMatch on write writes over the etag it names
@@ -154,3 +170,24 @@ SameKeyConformance	deletes while a write is filling a prefix delete that complet
 IdentityConformance	no etag repeats for two states of a key over a generated run of writes, metadata changes, moves and deletes
 IdentityConformance	a move gives the destination an etag no state of its key had
 IdentityConformance	an etag is compared for equality: its own copy meets its condition, and the text with one character changed does not
+SealCipherConformance	id and nonceLength are ones that cellar takes
+SealCipherConformance	seal answers exactly 16 bytes more than the plaintext, and open gives the plaintext back
+SealCipherConformance	an empty plaintext with no associated data is a tag, which another nonce or a changed bit refuses
+SealCipherConformance	the same call gives the same bytes
+SealCipherConformance	open refuses a ciphertext with a bit of any byte changed
+SealCipherConformance	open refuses a tag with a bit of any byte changed
+SealCipherConformance	open refuses a nonce with a bit of any byte changed
+SealCipherConformance	open refuses associated data that was changed, cut, made longer or left out
+SealCipherConformance	open refuses a key with a bit of any byte changed
+SealCipherConformance	open refuses a ciphertext that was cut or made longer
+SealCipherConformance	importKey copies the bytes it is given
+SealCipherConformance	seal and open neither change nor keep a list they are given, and answer a list that shares no memory with an input or with another answer
+SealCipherConformance	an input that is a view into a larger buffer gives what a copy of it gives
+SealCipherConformance	a key that is not 32 bytes and a nonce of another length are an ArgumentError
+SealCipherConformance	two streams of chunks under two keys, in turn and all at once, are what each is alone
+SealCipherConformance	dispose of a key takes a second call, and another key of the same bytes goes on working
+SealCipherConformance	a cipher that cellar numbers gives the published answers
+SealCipherConformance	a cipher that cellar numbers seals the bodies of the test vectors to the published bytes, and opens them
+SealCipherConformance	a cipher that cellar numbers seals an end mark after more than 2^32 chunks to the published bytes, and opens it
+SealCipherConformance	a cipher that cellar numbers seals the data keys of the test vectors to the published bytes, and opens them
+SealCipherConformance	the cipher passes the test that cellar runs when it opens

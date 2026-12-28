@@ -3,17 +3,18 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/cellar/lifecycle/bucket_ledger.dart';
 import 'package:cellar/src/cellar/lifecycle/bucket_state.dart';
-import 'package:cellar/src/cellar/lifecycle/eviction_callback.dart';
+import 'package:cellar/src/cellar/lifecycle/lifecycle_failure.dart';
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 
 /// The saved record of each bucket: loaded once, saved a while after a change.
 final class BucketRecords {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by the runner, after the parts it works with.
   BucketRecords({
     required this._stopped,
     required this.stateInterval,
     required this.timerStep,
-    required this.onEvictionError,
+    required this.onLifecycleError,
     required this._exclusive,
   });
   final Completer<void> _stopped;
@@ -25,7 +26,7 @@ final class BucketRecords {
   final Duration timerStep;
 
   /// Hears what a pass or a save could not do.
-  final EvictionErrorCallback? onEvictionError;
+  final void Function(LifecycleFailure failure)? onLifecycleError;
   final Future<T> Function<T>(BucketLedger bucket, Future<T> Function() job)
   _exclusive;
 
@@ -53,7 +54,7 @@ final class BucketRecords {
         _armState(bucket);
         return;
       }
-      unawaited(save(bucket));
+      save(bucket);
     });
   }
 
@@ -65,6 +66,11 @@ final class BucketRecords {
   Future<void> load(BucketLedger bucket) async {
     try {
       final bytes = await bucket.scope.readState();
+      if (bytes != null && BucketState.isNewer(bytes)) {
+        bucket.newerRecord = true;
+        bucket.recordLoaded = true;
+        return;
+      }
       final state = bytes == null ? null : BucketState.parse(bytes);
       if (state != null) {
         final marks = bucket.marks;
@@ -83,18 +89,48 @@ final class BucketRecords {
       // A held store is the open's to end, not a failed read to report.
       if (error is StoreHeldError) Error.throwWithStackTrace(error, stack);
       bucket.recordLoaded = error is CorruptedObjectError;
-      onEvictionError?.call(bucket.name, null, error);
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
     }
   }
 
+  /// Asks for a save of the bucket's record when it changed. Nobody waits for
+  /// it. A runner that is disposing takes no new job: its [saveLast], which is
+  /// behind every job of the bucket, saves the change.
+  void save(BucketLedger bucket) {
+    if (!bucket.dirty || _stopped.isCompleted) return;
+    unawaited(_save(bucket));
+  }
+
+  /// The last job of the bucket's queue, for a runner that is disposing. It
+  /// is always queued, whatever [BucketLedger.dirty] says now: a save that is
+  /// writing has cleared that already, and one that fails sets it again. The
+  /// job looks when its turn comes, with every earlier job ended.
+  Future<void> saveLast(BucketLedger bucket) => _save(bucket);
+
   /// Saves the bucket's record as the bucket's own exclusive job, when it
-  /// changed. A failure goes to [onEvictionError] and leaves the record
-  /// changed: the next change asks again.
-  Future<void> save(BucketLedger bucket) async {
-    if (!bucket.dirty) return;
+  /// changed. A failure goes to [onLifecycleError] and leaves the record
+  /// changed: the next change asks again. A record of a higher version is
+  /// never written.
+  Future<void> _save(BucketLedger bucket) async {
     try {
       await _exclusive(bucket, () async {
+        if (!bucket.dirty || bucket.abandoned) return;
+        bucket.step = 'saving the record';
         if (!bucket.recordLoaded) await load(bucket);
+        if (bucket.newerRecord) {
+          bucket.dirty = false;
+          return;
+        }
+        // The load may have ended after the dispose gave the bucket up.
+        if (bucket.abandoned) return;
         if (!bucket.recordLoaded || !bucket.dirty) return;
         bucket.saving = true;
         bucket.dirty = false;
@@ -107,8 +143,16 @@ final class BucketRecords {
           bucket.saving = false;
         }
       });
-    } catch (error) {
-      onEvictionError?.call(bucket.name, null, error);
+    } catch (error, stack) {
+      tell(
+        () => onLifecycleError?.call(
+          LifecycleFailure(
+            bucket: bucket.name,
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
       return;
     }
     if (bucket.dirty) changed(bucket);

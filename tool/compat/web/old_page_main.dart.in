@@ -5,7 +5,8 @@
 //   request: `<id>\n<op>\n<arguments>`
 //   reply:   `<id>\nok\n<result>` or `<id>\nerror\n<message>`
 //
-// Ops: open (a Cellar named by the arguments, opened), write (JSON: `key`,
+// Ops: open (a Cellar named by the arguments, opened; a second line is its
+// `keyPrefix`), write (JSON: `key`,
 // `text`, `contentType`, `metadata`), read (`<key>`), list (every object as
 // JSON), startBigWrite (`<key>`, a 9 MiB object, replied when it ends), close
 // (the Cellar disposed).
@@ -50,7 +51,8 @@ Cellar _open() {
 Future<String> _run(String op, String arguments) async {
   switch (op) {
     case 'open':
-      final cellar = Cellar(name: arguments);
+      final [name, ...prefix] = arguments.split('\n');
+      final cellar = Cellar(name: name, keyPrefix: prefix.firstOrNull);
       _cellar = cellar;
       await cellar.open();
       return '';

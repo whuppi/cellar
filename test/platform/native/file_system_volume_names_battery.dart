@@ -113,12 +113,16 @@ void registerFileSystemVolumeNamesTests() {
     test('clear deletes aA and keeps aa, which is in use', () async {
       await host.create('aA');
       final b = await host.create('aa') as VolumeDirectory;
+      final wrapper = b.path.substring(0, b.path.lastIndexOf('/'));
       disk.refuseRename(
-        b.path,
-        FileSystemException('in use', b.path, const OSError('in use', 32)),
+        wrapper,
+        FileSystemException('in use', wrapper, const OSError('in use', 32)),
       );
 
-      await expectLater(backend.clear(), throwsA(isA<VolumeInUseError>()));
+      await expectLater(
+        backend.capabilities.clearer!.clear(),
+        throwsA(isA<VolumeInUseError>()),
+      );
 
       expect(await host.keys(''), ['aa']);
     });

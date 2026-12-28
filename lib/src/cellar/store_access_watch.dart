@@ -5,7 +5,7 @@ import 'package:cellar/src/contract/store_access.dart';
 
 /// What other builds of the application do with the stores of the buckets.
 final class StoreAccessWatch {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by `Cellar`, after the parts it works with.
   StoreAccessWatch({required this._disposeSignal});
   final Completer<void> _disposeSignal;
 

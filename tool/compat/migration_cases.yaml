@@ -1,0 +1,46 @@
+# The guide's samples that open a store, run by `make migration-cases`. The
+# Before of a case runs on the 1.0.0 release over a folder it seeds; the After
+# runs on HEAD over the same folder. Both print every key of every bucket (or
+# partition) with its length, a hash of its bytes and its metadata; the two
+# outputs must be equal. `replace` pairs rewrite a literal of the guide's sample
+# into the case folder; `bind` is a line placed before the sample; `open_as` is
+# the store the sample does not open. A case the tool cannot run says why.
+cases:
+  atPath:
+    mode: cellar
+    before:
+      replace:
+        - ["'/var/lib/my_service/data'", "folder"]
+    after:
+      replace:
+        - ["'/var/lib/my_service/data/default'", "'$folder/default'"]
+  partitions:
+    mode: cellar
+    before:
+      bind: "final roots = StorageRoots(support: '$folder/support', cache: '$folder/cache');"
+    after:
+      bind: "final roots = StorageRoots(persistent: '$folder/support', purgeable: '$folder/cache');"
+  chunkedBackend:
+    mode: backend
+    before:
+      replace:
+        - ["'/var/data/main'", "'$folder/main'"]
+    after:
+      replace:
+        - ["'/var/data/main'", "'$folder/main'"]
+  storageRoots:
+    mode: cellar
+    open_as: "Cellar(name: 'my_app', roots: roots)"
+    before:
+      roots_from_statement: true
+      replace:
+        - ["'/var/lib/my_app'", "'$folder/support'"]
+        - ["'/var/cache/my_app'", "'$folder/cache'"]
+    after:
+      roots_from_statement: true
+      replace:
+        - ["'/var/lib/my_app'", "'$folder/support'"]
+        - ["'/var/cache/my_app'", "'$folder/cache'"]
+  dbName:
+    status: not-run
+    reason: "a web case: IndexedDbBackend exists only in the browser, and the old 1.0.0 page is built by tool/compat/web/build_old_page.sh, which this target does not run"

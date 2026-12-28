@@ -20,6 +20,7 @@ final Uint8List _data = Uint8List.fromList([
 typedef ChecksumCellar = ({
   Cellar cellar,
   Future<void> Function(String bucket, String key) corrupt,
+  Future<void> Function() dispose,
 });
 
 /// What the facade offers over backends the caller built.
@@ -101,7 +102,7 @@ void runChecksumCellarEndToEnd(
         'plain': const BucketConfig(),
       });
       await open.cellar.open();
-      addTearDown(open.cellar.dispose);
+      addTearDown(open.dispose);
     });
 
     test('an object is verified, read and streamed back intact', () async {

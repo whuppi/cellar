@@ -2,16 +2,19 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 import 'package:cellar/cellar.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/faulty_backend.dart';
 import '../harness/in_memory_backend.dart';
+import '../harness/no_etags_backend.dart';
 import '../harness/part_stacks.dart';
+import '../harness/forwarding_part_store.dart';
 
 /// StorageScope key-prefixing — pure, runs on every platform.
 void runScopeBattery() {
   _errorKeys();
+  _moveWithoutMover();
+  _forwardingBackend();
   group('StorageScope', () {
     late InMemoryBackend backend;
 
@@ -92,6 +95,13 @@ void runScopeBattery() {
           out.addAll(chunk);
         }
         expect(out, [5, 6, 7]);
+      });
+
+      test('readRange refuses a start below 0', () async {
+        await expectLater(
+          Future.sync(() => scope.readRange('data', start: -1, length: 4)),
+          throwsRangeError,
+        );
       });
 
       test('readRange returns the requested slice', () async {
@@ -222,7 +232,7 @@ void runScopeBattery() {
     // A move gives one result whether the stack renames or copies: each
     // case runs over a stack of each kind and checks what the move stores
     // and what a read finds, not only what it returns.
-    late MemoryPartStore partStore;
+    late ForwardingPartStore partStore;
     Future<void> restampInMemory(
       StorageBackend stack,
       String key,
@@ -232,7 +242,7 @@ void runScopeBattery() {
     }
 
     StorageBackend createPart() {
-      partStore = MemoryPartStore(maxValueBytes: 64 * 1024);
+      partStore = ForwardingPartStore.memory(maxValueBytes: 64 * 1024);
       return partStoreBackend(partSize: 4, store: partStore);
     }
 
@@ -442,11 +452,7 @@ void runScopeBattery() {
 
       test('refuses a name cellar keeps, and changes nothing', () async {
         await expectLater(
-          scope.patchMetadata('a', set: {'encrypted': '1'}, remove: ['drop']),
-          throwsA(isA<ArgumentError>()),
-        );
-        await expectLater(
-          scope.patchMetadata('a', set: {'cellar.x': '1'}),
+          scope.patchMetadata('a', set: {'cellar.x': '1'}, remove: ['drop']),
           throwsA(isA<ArgumentError>()),
         );
         expect((await scope.head('a'))!.metadata, {
@@ -455,6 +461,22 @@ void runScopeBattery() {
           'change': '3',
         });
       });
+
+      test(
+        'takes the bare encrypted name as the caller\'s, and keeps it',
+        () async {
+          await scope.patchMetadata(
+            'a',
+            set: {'encrypted': '1'},
+            remove: ['drop'],
+          );
+          expect((await scope.head('a'))!.metadata, {
+            'keep': '1',
+            'change': '3',
+            'encrypted': '1',
+          });
+        },
+      );
     });
 
     group('utilities', () {
@@ -552,6 +574,173 @@ class _ForeignKeyBackend extends ForwardingBackend {
 
   @override
   Future<Uint8List> read(String key) => Future.error(error);
+}
+
+/// A forwarding backend that keeps every key under one prefix of its inner
+/// store, as a decorator that namespaces its keys does. It lists nothing: the
+/// tests that use it never list.
+final class _PrefixedBackend extends ForwardingBackend {
+  _PrefixedBackend(super.inner, this._prefix);
+
+  final String _prefix;
+
+  String _key(String key) => '$_prefix/$key';
+
+  @override
+  Future<void> write(
+    String key,
+    Uint8List bytes, [
+    WriteOptions options = const WriteOptions(),
+  ]) => super.write(_key(key), bytes, options);
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> byteStream, [
+    WriteOptions options = const WriteOptions(),
+  ]) => super.writeStream(_key(key), byteStream, options);
+
+  @override
+  Stream<List<int>> readStream(String key) => super.readStream(_key(key));
+
+  @override
+  Future<Uint8List> read(String key) => super.read(_key(key));
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) => super.readRange(_key(key), start: start, length: length);
+
+  @override
+  Future<ObjectInfo?> head(String key) => super.head(_key(key));
+
+  @override
+  Future<bool> exists(String key) => super.exists(_key(key));
+
+  @override
+  Future<void> delete(String key, {String? ifMatch}) =>
+      super.delete(_key(key), ifMatch: ifMatch);
+
+  @override
+  Future<void> deletePrefix(String prefix) => super.deletePrefix(_key(prefix));
+
+  @override
+  Future<void> copy(String sourceKey, String destKey) =>
+      super.copy(_key(sourceKey), _key(destKey));
+
+  @override
+  Future<void> replaceMetadata(
+    String key, {
+    String? contentType,
+    Map<String, String> metadata = const {},
+    String? ifMatch,
+  }) => super.replaceMetadata(
+    _key(key),
+    contentType: contentType,
+    metadata: metadata,
+    ifMatch: ifMatch,
+  );
+
+  @override
+  Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) =>
+      throw UnsupportedError('a prefixing test backend does not list');
+
+  @override
+  Future<ListPage> listPage(
+    String prefix, {
+    String? cursor,
+    required int limit,
+    bool withInfo = false,
+  }) => throw UnsupportedError('a prefixing test backend does not list');
+}
+
+/// A move with no mover copies, then deletes the source on the etag it copied.
+/// A write of the source that lands inside that delete must survive it.
+void _moveWithoutMover() {
+  group('move without a mover', () {
+    for (final (what, change) in <(String, Future<void> Function(StorageScope))>[
+      // Another length: a write of the same one in the same millisecond is not
+      // told apart without etags.
+      ('write', (scope) => scope.write('a', Uint8List.fromList([2, 2]))),
+      (
+        'change of the metadata',
+        (scope) => scope.replaceMetadata('a', metadata: {'n': '2'}),
+      ),
+    ]) {
+      test('over a store with no etags, a $what of the source after the copy '
+          'survives, and the move ends with PreconditionFailedError', () async {
+        final store = InMemoryBackend();
+        final backend = NoEtagsBackend(store, moves: false);
+        final scope = StorageScope(backend, keyPrefix: 'test');
+        final other = StorageScope(store, keyPrefix: 'test');
+        await scope.write('a', Uint8List.fromList([1]));
+        backend.afterWrite = () => change(other);
+        await expectLater(
+          scope.move('a', 'b'),
+          throwsA(
+            isA<PreconditionFailedError>().having((e) => e.key, 'key', 'a'),
+          ),
+        );
+        expect(await scope.exists('a'), isTrue);
+        expect(await scope.read('b'), Uint8List.fromList([1]));
+
+        final now = (await scope.head('a'))!;
+        final bytes = await scope.read('a');
+        await scope.move('a', 'b');
+        expect(await scope.exists('a'), isFalse);
+        expect(await scope.read('b'), bytes);
+        expect((await scope.head('b'))!.metadata, now.metadata);
+      });
+    }
+
+    test('a write that lands on the source during the delete survives it, and '
+        'the move ends with PreconditionFailedError', () async {
+      final backend = FaultyBackend(InMemoryBackend());
+      final scope = StorageScope(backend, keyPrefix: 'test');
+      await scope.write('a', Uint8List.fromList([1]));
+
+      final hold = backend.holdNextDelete((key) => key == 'test/a');
+      final moving = scope.move('a', 'b');
+      await hold.reached;
+      await scope.write('a', Uint8List.fromList([2]));
+      hold.release();
+
+      await expectLater(moving, throwsA(isA<PreconditionFailedError>()));
+      expect(await scope.read('a'), Uint8List.fromList([2]));
+      expect(await scope.read('b'), Uint8List.fromList([1]));
+    });
+  });
+}
+
+/// A forwarding backend offers no clearer and no age stamper of its own:
+/// the store under it may hold strangers and its clear would take them.
+void _forwardingBackend() {
+  group('ForwardingBackend capabilities', () {
+    test('offers no clearer and no age stamper of its inner backend', () {
+      final wrapper = ForwardingBackend(InMemoryBackend());
+      expect(wrapper.capabilities.clearer, isNull);
+      expect(wrapper.capabilities.ageStamps, isNull);
+    });
+
+    test('clearBucket through a prefixing wrapper leaves a stranger of the '
+        'shared store', () async {
+      final inner = partStoreBackend();
+      final cellar = Cellar.withBackends({
+        'main': _PrefixedBackend(inner, 'wrapped'),
+      }, defaultBucket: 'main');
+      await cellar.open();
+      addTearDown(cellar.dispose);
+      await cellar.write('k', Uint8List.fromList([1]));
+      await inner.write('stranger', Uint8List.fromList([2]));
+
+      await cellar.clearBucket('main');
+
+      expect(await inner.exists('stranger'), isTrue);
+      expect(await inner.exists('wrapped/k'), isFalse);
+    });
+  });
 }
 
 /// An error that leaves a scope names the key the caller used: the tenant

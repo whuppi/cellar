@@ -12,10 +12,13 @@ import 'package:cellar/src/backends/indexed_db/store/object_records.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_transfers.dart';
 import 'package:cellar/src/backends/indexed_db/store/object_writes.dart';
+import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:web/web.dart' as web;
 import 'package:cellar/src/backends/indexed_db/store/old_objects_host.dart';
 import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/backends/indexed_db/store/volume_registry.dart';
 import 'package:cellar/src/contract/capabilities/age_stamper.dart';
+import 'package:cellar/src/contract/capabilities/cellar_names_stamper.dart';
 import 'package:cellar/src/contract/capabilities/object_mover.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/capabilities/other_writers.dart';
@@ -39,11 +42,12 @@ import 'package:cellar/src/foundation/clock.dart';
 class IndexedDbStore
     with DisposeGuard
     implements
-        ObjectMover,
+        MetadataRewritingMover,
         StoredBytesReporter,
         OtherWriters,
         ObjectVerifier,
-        AgeStamper {
+        AgeStamper,
+        CellarNamesStamper {
   /// The store of one bucket's database. Nothing is opened yet.
   IndexedDbStore({
     required String databaseName,
@@ -52,7 +56,7 @@ class IndexedDbStore
     required bool checksum,
     required bool verifyReads,
     required Duration? heldStoreWait,
-    void Function(String message)? onNotice,
+    void Function(StorageNotice notice)? onNotice,
   }) {
     final connection = _connection = IdbConnection(
       databaseName: databaseName,
@@ -144,6 +148,18 @@ class IndexedDbStore
   late final ObjectWrites _writes;
   late final VolumeRegistry _registry;
 
+  /// The yes to change this bucket's store for a call on [key], or its mark's
+  /// refusal.
+  Future<MayChange> mayChange(String key) => _connection.mayChange(key);
+
+  /// [mayChange] for background work: null, in silence, when the mark forbids.
+  Future<MayChange?> mayChangeOrNull(String key) =>
+      _connection.mayChangeOrNull(key);
+
+  /// The yes to change one volume database of this bucket.
+  Future<MayChange> mayChangeOfVolume(web.IDBDatabase volume, String key) =>
+      _connection.mayChangeOfVolume(volume, key);
+
   /// The bucket's database name — the stem every volume this bucket owns is
   /// named from.
   String get databaseName => _connection.databaseName;
@@ -177,14 +193,14 @@ class IndexedDbStore
 
   /// Asks once whether the store holds objects an older layout still holds,
   /// and starts serving and draining them when it does.
-  Future<void> ensureOlder() => _older.ensure();
+  Future<void> ensureOlder() => _older.ensure('');
 
   /// Whether an older layout still holds objects, for the tests of the rung.
   bool get holdsOlderObjects => _older.engine != null;
 
   @override
-  /// See [IdbTransactions.mark].
-  Future<int> mark() => _transactions.mark();
+  /// See [IdbTransactions.commitToken].
+  Future<int> commitToken() => _transactions.commitToken();
 
   @override
   /// See [IdbTransactions.settle].
@@ -211,7 +227,9 @@ class IndexedDbStore
 
   /// Removes the parts of every generation no record names, each under its
   /// exclusive lock taken with `ifAvailable`. With no Web Locks it does
-  /// nothing: no instance can prove another is gone.
+  /// nothing: no instance can prove another is gone. What a change of this page
+  /// un-names there goes with that change
+  /// ([GenerationLeases.removeUnnamedIn]).
   Future<void> sweepGenerations() => _leases.sweepGenerations();
 
   /// See [ObjectReads.pin].
@@ -281,6 +299,19 @@ class IndexedDbStore
     required String ifMatch,
   }) => _changes.stamp(key, agedFrom: agedFrom, ifMatch: ifMatch);
 
+  @override
+  Future<void> stampCellarNames(
+    String key,
+    Map<String, String> Function(Map<String, String> metadata) rewrite, {
+    String? ifMatch,
+    bool durable = true,
+  }) => _changes.stampCellarNames(
+    key,
+    rewrite,
+    ifMatch: ifMatch,
+    durable: durable,
+  );
+
   /// One page of the listing, in key order, from the cursor after [cursor]. The
   /// current store and every old space are read in one read-only transaction,
   /// so an object moved between the two stores while the page is read is met
@@ -311,9 +342,16 @@ class IndexedDbStore
       _transfers.copy(sourceKey, destKey);
 
   @override
-  /// See [ObjectTransfers.move].
   Future<void> move(String sourceKey, String destKey) =>
-      _transfers.move(sourceKey, destKey);
+      moveRewritingMetadata(sourceKey, destKey, (metadata) => metadata);
+
+  @override
+  /// See [ObjectTransfers.move].
+  Future<void> moveRewritingMetadata(
+    String sourceKey,
+    String destKey,
+    Map<String, String> Function(Map<String, String> sourceMetadata) rewrite,
+  ) => _transfers.move(sourceKey, destKey, rewrite);
 
   /// See [VolumeRegistry.volumeCreate].
   Future<VolumeRecord> volumeCreate(

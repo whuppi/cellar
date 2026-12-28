@@ -18,14 +18,17 @@ const int pathTooLongLinux = 36;
 UnixNumbers linuxKernelNumbersWith(int Function() errno) => UnixNumbers(
   wouldBlock: 11, // EWOULDBLOCK, the same number as EAGAIN
   unsupported: const {
-    37, // ENOLCK
     38, // ENOSYS
     95, // EOPNOTSUPP
   },
+  noLockRecord: 37, // ENOLCK
   closeOnExec: 0x80000, // O_CLOEXEC
   pathTooLong: pathTooLongLinux,
   noSpace: linuxNoSpace,
   overQuota: linuxOverQuota,
   flushRefusals: linuxFlushRefusals,
+  // open(2), mkdir(2) and rename(2) give ENOENT to a missing folder, and the
+  // first two give EINVAL to a name the filesystem refuses.
+  folderGoing: const {},
   errno: errno,
 );

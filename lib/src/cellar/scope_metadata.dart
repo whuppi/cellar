@@ -1,3 +1,4 @@
+import 'package:cellar/src/cellar/locked_backend.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
@@ -8,7 +9,7 @@ import 'package:cellar/src/rules/write_conditions.dart';
 
 /// Changes the metadata of an object without losing a name cellar keeps.
 final class ScopeMetadata {
-  /// Made once by the backend, after the parts it works with.
+  /// Made once by `StorageScope`, after the parts it works with.
   ScopeMetadata({
     required this._forCaller,
     required this.backendKey,
@@ -43,8 +44,8 @@ final class ScopeMetadata {
   /// names cellar keeps in its stored record, which the caller never sees and
   /// a change of the caller's must not lose. The record is read first. With
   /// conditions the write is conditional on the etag read, and a change
-  /// between the two reads again, at most [_patchAttempts] times, and then
-  /// writes without a condition.
+  /// between the two starts over, in at most [_patchAttempts] attempts, and
+  /// then it writes without a condition.
   Future<void> _replaceKeepingCellarNames(
     String full, {
     String? contentType,
@@ -91,8 +92,8 @@ final class ScopeMetadata {
     );
   }
 
-  /// How many times [patchMetadata] reads and writes again when another
-  /// change of the object lands between its read and its write.
+  /// How many attempts [patchMetadata] makes when another change of the object
+  /// lands between its read and its write.
   static const int _patchAttempts = 16;
 
   /// What `StorageScope.patchMetadata` does.
@@ -107,7 +108,7 @@ final class ScopeMetadata {
     validateMetadata(set);
     final conditions = _backend.capabilities.conditions;
     if (ifMatch != null && !conditions) {
-      throw conditionsMissing(key, _backend.runtimeType.toString());
+      throw conditionsMissing(key, LockedBackend.nameOf(_backend));
     }
     final full = backendKey(key);
     // The stored record, names cellar keeps included: they are not removable
@@ -152,7 +153,7 @@ final class ScopeMetadata {
         // Another change landed after the read: read the object again.
       }
     }
-    throw WriteError(
+    throw WriteBusyError(
       key,
       cause: 'the object kept changing while its metadata was patched',
     );

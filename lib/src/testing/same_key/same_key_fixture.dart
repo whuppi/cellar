@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
 
+import 'package:cellar/src/testing/kit/bytes_by.dart';
 import 'package:cellar/src/testing/kit/expect.dart';
 import 'package:cellar/src/testing/same_key/streamed_write.dart';
 
@@ -16,7 +17,7 @@ final Uint8List sameKeyNewer = patternBytes(500, 11);
 
 /// [length] bytes of a pattern that [salt] shifts, so two objects differ.
 Uint8List patternBytes(int length, int salt) =>
-    Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) % 251]);
+    bytesBy(length, (i) => (i * 7 + salt) % 251);
 
 /// Expects [key] on [backend] to hold [bytes] with [type] and [metadata], in
 /// one piece: the size `head` names and the bytes a read returns agree.
@@ -40,7 +41,7 @@ final class SameKeyFixture {
   /// The fixture of the checks of one stack.
   const SameKeyFixture({
     required this.backend,
-    required this.serialisesStreams,
+    required this.serializesStreams,
     required this.reportsProgress,
   });
 
@@ -49,7 +50,7 @@ final class SameKeyFixture {
 
   /// Whether the stack holds a key from the start of a streamed write to its
   /// end.
-  final bool serialisesStreams;
+  final bool serializesStreams;
 
   /// Whether the stack reports the progress of a streamed write.
   final bool reportsProgress;
@@ -59,7 +60,7 @@ final class SameKeyFixture {
     backend(),
     sameKeyKey,
     bytes,
-    type: 'type/\$tag',
+    type: 'type/$tag',
     metadata: {'writer': tag},
     reportsProgress: reportsProgress,
   );
@@ -68,7 +69,7 @@ final class SameKeyFixture {
   Future<void> writeWhole(Uint8List bytes, String tag) => backend().write(
     sameKeyKey,
     bytes,
-    WriteOptions(contentType: 'type/\$tag', metadata: {'writer': tag}),
+    WriteOptions(contentType: 'type/$tag', metadata: {'writer': tag}),
   );
 
   /// Expects [sameKeyKey] to hold what the write tagged [tag] wrote.
@@ -76,7 +77,7 @@ final class SameKeyFixture {
     backend(),
     sameKeyKey,
     bytes,
-    type: 'type/\$tag',
+    type: 'type/$tag',
     metadata: {'writer': tag},
   );
 }

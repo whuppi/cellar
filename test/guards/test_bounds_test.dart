@@ -17,20 +17,16 @@ library;
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
 const _harness = 'test/harness/timeouts.dart';
 
 /// This file names the patterns it looks for, so it is not scanned.
 const _self = 'test/guards/test_bounds_test.dart';
 
-/// The checks of tool/support.yaml that run tests, each with an inner limit.
-const _testChecks = [
-  'test-unit',
-  'test-web',
-  'test-example',
-  'verify-example',
-  'test-device',
-];
+/// The checks of tool/support.yaml whose tests take their bound from
+/// [_harness], each with an inner limit.
+const _testChecks = ['test-unit', 'test-web', 'test-device'];
 
 final _timeoutCall = RegExp(r'\bTimeout(\.factor|\.none)?\(|\bTimeout\.none\b');
 
@@ -150,17 +146,18 @@ void main() {
     final support = File('tool/support.yaml').readAsLinesSync();
 
     final limits = <int>[];
-    for (final line in _block(support, 'checks:')) {
-      final name = RegExp(r'^  ([a-z][a-z0-9-]*):').firstMatch(line)?.group(1);
-      if (name == null || !_testChecks.contains(name)) continue;
-      final limit = RegExp(r'inner_limit_seconds: (\d+)').firstMatch(line);
+    final checks =
+        (loadYaml(support.join('\n')) as YamlMap)['checks'] as YamlMap;
+    for (final name in _testChecks) {
+      final check = checks[name];
+      expect(check, isA<YamlMap>(), reason: 'tool/support.yaml has no $name');
+      final value = (check as YamlMap)['inner_limit_seconds'];
       expect(
-        limit,
-        isNotNull,
+        value,
+        isA<int>(),
         reason:
             'tool/support.yaml: $name runs tests and states no inner_limit_seconds',
       );
-      final value = int.parse(limit!.group(1)!);
       expect(
         value,
         greaterThanOrEqualTo(longestSeconds),
@@ -168,9 +165,8 @@ void main() {
             '$name: inner_limit_seconds $value is under longestSeconds '
             '$longestSeconds',
       );
-      limits.add(value);
+      limits.add(value as int);
     }
-    expect(limits, isNotEmpty, reason: 'no test check in tool/support.yaml');
 
     final slows = <int>[];
     for (final line in _block(support, 'runners:')) {

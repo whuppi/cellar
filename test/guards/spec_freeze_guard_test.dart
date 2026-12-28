@@ -105,6 +105,41 @@ List<String> tagProblems(
       'tag v$version is not visible: run `git fetch --tags origin`',
 ];
 
+/// The spellings each spec file keeps at HEAD: the stored names, the lock names
+/// and the words a later build reads from a store (the `locks` section, the
+/// mark's `writer`, the clock's `epoch`, a part record's `shared` and
+/// `partSize`, the encryption layer's two names). Each is a literal the file
+/// spells as written, so a rename changes the stored bytes a build reads.
+const _frozenSpellings = <String, List<String>>{
+  'lib/src/format/specs/file_system/format_2_0.dart': [
+    "'locksFolder'",
+    r"r'^\.cellar/locks$'",
+    r"r'^\.cellar/locks/10$'",
+    "BinaryField('epoch'",
+  ],
+  _markLaw: ["'writer'"],
+  'lib/src/format/specs/part_store/format_1_0.dart': [
+    "FieldSpec('partSize'",
+    "'shared',",
+  ],
+  'lib/src/format/specs/encryption/format_2_0.dart': [
+    "const encryptedName = 'cellar.encrypted';",
+    "const originalSizeName = 'cellar.originalSize';",
+  ],
+};
+
+/// The problems of [spellings] that [specs] does not hold: a file a key names
+/// that is missing, or a spelling its text no longer contains.
+List<String> missingSpellings(
+  Map<String, String> specs,
+  Map<String, List<String>> spellings,
+) => [
+  for (final entry in spellings.entries)
+    for (final spelling in entry.value)
+      if (!(specs[entry.key] ?? '').contains(spelling))
+        '${entry.key} no longer spells $spelling: a stored name or a word a later build reads is frozen',
+];
+
 bool _resolves(String tag) =>
     Process.runSync('git', [
       'rev-parse',
@@ -155,8 +190,45 @@ void main() {
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
 
+  test('the frozen spellings of the specs are present at HEAD', () {
+    final texts = {
+      for (final path in _frozenSpellings.keys)
+        path: File(path).readAsStringSync(),
+    };
+    final problems = missingSpellings(texts, _frozenSpellings);
+    print(
+      'spec spellings: ${_frozenSpellings.values.fold<int>(0, (n, s) => n + s.length)} '
+      'frozen spellings in ${_frozenSpellings.length} files',
+    );
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  });
+
   group('red samples', () {
     const spec = '$_specsFolder/file_system/format_2_0.dart';
+
+    test(
+      'a spec that drops a frozen spelling fails naming the file and it',
+      () {
+        final problems = missingSpellings(
+          {'lib/x.dart': "const a = 'b';"},
+          {
+            'lib/x.dart': ["'epoch'"],
+          },
+        );
+        expect(problems, hasLength(1));
+        expect(
+          problems.single,
+          contains("lib/x.dart no longer spells 'epoch'"),
+        );
+      },
+    );
+
+    test('a spec file that is missing altogether fails for each spelling', () {
+      final problems = missingSpellings(const {}, {
+        'lib/y.dart': ["'a'", "'b'"],
+      });
+      expect(problems, hasLength(2));
+    });
 
     test('a made-up tag holding one byte more of a spec fails naming it', () {
       final head = File(spec).readAsBytesSync();

@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
@@ -54,9 +55,10 @@ final class PartWrites {
     checkNotDisposed();
     _records.checkWriteConditions(key, options);
     _records.checkProjectedRecord(key, options.contentType, options.metadata);
-    await _mark.check(create: true);
+    final leave = await _mark.mayChange(create: true);
     final crc = checksum ? Crc32.of(bytes) : null;
     await writeChunkedStream(
+      leave,
       key,
       contentType: options.contentType,
       metadata: options.metadata,
@@ -86,8 +88,9 @@ final class PartWrites {
     checkNotDisposed();
     _records.checkWriteConditions(key, options);
     _records.checkProjectedRecord(key, options.contentType, options.metadata);
-    await _mark.check(create: true);
+    final leave = await _mark.mayChange(create: true);
     await writeChunkedStream(
+      leave,
       key,
       contentType: options.contentType,
       metadata: options.metadata,
@@ -119,7 +122,7 @@ final class PartWrites {
             totalSize += take;
             if (buffer.length == partSize) await flush();
           }
-          options.onProgress?.call(totalSize, null);
+          tell(() => options.onProgress?.call(totalSize, null));
         }
         await flush();
         return (partCount: index, size: totalSize, crc32: crc?.value);
@@ -128,7 +131,15 @@ final class PartWrites {
   }
 
   /// Writes a body part by part under a new generation, then the record.
+  ///
+  /// A store can fail a record write that took effect: the answer was lost, or
+  /// the store's own retry met what its first attempt wrote. So the record is
+  /// read again after every failure. A generation belongs to one fill, so a
+  /// record that names this one is this write's commit. The parts are deleted
+  /// only when the write did not land; when that cannot be told they are left
+  /// to the sweep, which never removes a generation that a record names.
   Future<void> writeChunkedStream(
+    MayChange leave,
     String key, {
     required Future<({int partCount, int size, int? crc32})> Function(
       String token,
@@ -145,7 +156,7 @@ final class PartWrites {
     if (ifAbsent || ifMatch != null) {
       _records.checkCaller(
         key,
-        await _records.read(key),
+        await _records.standing(key),
         ifAbsent: ifAbsent,
         ifMatch: ifMatch,
       );
@@ -155,20 +166,18 @@ final class PartWrites {
       key,
       () => _holds.holdFill(key),
     );
-    final putIndexes = <int>[];
-    var landed = false;
+    var keepParts = false;
     try {
       final written = await fill(token, (index, bytes) async {
-        putIndexes.add(index);
         try {
-          await _store.putPart(token, index, bytes);
+          await _store.putPart(leave, token, index, bytes);
         } on StorageError catch (error) {
           throw rekeyed(error, key);
         }
       });
       await _queue.run(key, () async {
+        var replaced = await _records.standing(key);
         for (var round = 0; round < 32; round++) {
-          final replaced = await _records.read(key);
           _records.checkCaller(
             key,
             replaced,
@@ -187,48 +196,95 @@ final class PartWrites {
             agedFrom: agedFrom,
             crc32: written.crc32,
           );
+          await _requireParts(key, token, written.partCount);
           final before = replaced?.size ?? 0;
           _reports.changing(key, before: before);
           try {
             if (_conditional) {
               await _store.writeRecord(
+                leave,
                 key,
                 bytes,
-                ifRev: replaced?.storeRev,
+                ifMatch: replaced?.storeRev,
                 ifAbsent: replaced == null,
               );
             } else {
-              await _store.writeRecord(key, bytes);
+              await _store.writeRecord(leave, key, bytes);
             }
-          } on PreconditionFailedError catch (error, stack) {
-            _reports.changed(key, before: before, after: before);
-            if (error.key != key) Error.throwWithStackTrace(error, stack);
-            continue;
-          } on StorageError catch (error) {
-            _reports.changed(key, before: before, after: before);
-            throw rekeyed(error, key);
           } on Object catch (error, stack) {
-            _reports.changed(key, before: before, after: before);
-            Error.throwWithStackTrace(error, stack);
+            final StandingPartRecord? now;
+            try {
+              now = await _records.standing(key);
+            } on Object {
+              keepParts = true;
+              _reports.unknown(key);
+              Error.throwWithStackTrace(_named(error, key), stack);
+            }
+            if (now?.generation != token) {
+              final lostRace =
+                  error is PreconditionFailedError && error.key == key;
+              if (lostRace || now?.rev == replaced?.rev) {
+                _reports.changed(key, before: before, after: before);
+              } else {
+                // Another writer has changed the key since, perhaps after this
+                // write landed: a move of it would name these parts elsewhere.
+                keepParts = true;
+                _reports.unknown(key);
+              }
+              if (!lostRace) {
+                Error.throwWithStackTrace(_named(error, key), stack);
+              }
+              replaced = now;
+              continue;
+            }
           }
-          landed = true;
+          keepParts = true;
           _reports.changed(key, before: before, after: written.size);
-          await _holds.afterSwapRemove(key, replaced);
+          await _holds.afterSwapRemove(
+            leave,
+            key,
+            replaced?.readable,
+            keep: token,
+          );
           return;
         }
-        throw WriteError(key, cause: 'the object kept changing');
+        throw WriteBusyError(key, cause: 'the object kept changing');
       });
     } finally {
-      if (!landed) {
-        for (final index in putIndexes) {
-          try {
-            await _store.deletePart(token, index);
-          } on Object {
-            // Garbage, removed by the sweep.
-          }
+      if (!keepParts) {
+        try {
+          await _store.deleteParts(leave, token);
+        } on Object {
+          // Garbage, removed by the sweep.
         }
       }
       await release();
     }
   }
+
+  /// Refuses to commit [generation] once its parts were removed. Over a store
+  /// without holds, another instance's clear, or its sweep by another clock, can
+  /// remove them. A removal takes every part, so one byte of the first answers for
+  /// all that were there. An object of one part puts it just before the commit, so a
+  /// read of it would prove nothing more.
+  Future<void> _requireParts(
+    String key,
+    String generation,
+    int partCount,
+  ) async {
+    if (partCount < 2 || _store.capabilities.holds != null) return;
+    try {
+      if (await _store.readPart(generation, 0, length: 1) != null) return;
+    } on StorageError catch (error) {
+      throw rekeyed(error, key);
+    }
+    throw WriteError(
+      key,
+      cause: 'the parts of the object were removed before it was committed',
+    );
+  }
+
+  /// [error] under [key] when it is a store's error, else [error] itself.
+  static Object _named(Object error, String key) =>
+      error is StorageError ? rekeyed(error, key) : error;
 }

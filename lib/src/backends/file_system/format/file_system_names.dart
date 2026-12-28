@@ -145,6 +145,19 @@ String fileNameOf(String segment) {
       : encoded;
 }
 
+/// The name of a file of its own, in a folder of its own, for the object at
+/// [key]: the key's last segment as the caller wrote it, when the rule changes
+/// that segment for letter case only. No other file is in that folder, so no
+/// case of the name can meet another. A segment that the rule changes for any
+/// other reason (a device name, a dot at its end, a character a system refuses)
+/// or whose name is cut into pieces keeps the last name [pathOf] gives it.
+String handleNameOf(String key) {
+  final segment = key.substring(key.lastIndexOf(_keySeparator) + 1);
+  return segment.length <= _maxWholeName && _isKeptAsIs(segment.toLowerCase())
+      ? segment
+      : pathOf(key).last;
+}
+
 /// The folder and file names of [key], in order. The last name is the object's
 /// own file; every name before it is a folder. A record is its own one name.
 ///
@@ -153,7 +166,7 @@ List<String> pathOf(String key) {
   if (!_wellFormed(key)) {
     throw InvalidKeyError(key, 'not valid UTF-16: a lone surrogate');
   }
-  if (_isRecord(key)) return [key];
+  if (isRecordName(key)) return [key];
   final names = <String>[];
   for (final segment in key.split(_keySeparator)) {
     names.addAll(_split(fileNameOf(segment)));
@@ -205,7 +218,7 @@ String? segmentOf(List<String> pieces) {
 /// [segmentOf], and the key is returned only when [pathOf] gives [names] back
 /// exactly. A lone record name is its own key.
 String? keyOf(List<String> names) {
-  if (names.length == 1 && _isRecord(names.first)) return names.first;
+  if (names.length == 1 && isRecordName(names.first)) return names.first;
   if (names.isEmpty) return null;
   final segments = <String>[];
   var start = 0;
@@ -224,10 +237,17 @@ String? keyOf(List<String> names) {
   return _sameNames(pathOf(key), names) ? key : null;
 }
 
-/// Whether [name] is one of the bucket's own records, kept beside the objects
-/// and named by the same predicate the backend uses.
-bool _isRecord(String name) =>
-    !name.contains(_keySeparator) && isStateKey(name);
+/// The names of the bucket's own records that are safe on every volume as they
+/// are: no capital, no dot after the first, no other character.
+final RegExp _recordName = RegExp(r'^\.cellar-[a-z0-9]+(?:-[a-z0-9]+)*$');
+
+/// Whether the file [name] at the root of a bucket is one of its own records,
+/// kept beside the objects under its key. A record whose key is not safe as a
+/// file name is escaped as any key is.
+bool isRecordName(String name) =>
+    isStateKey(name) &&
+    name.length <= _maxWholeName &&
+    _recordName.hasMatch(name);
 
 /// Cuts an encoded name over [_maxWholeName] into pieces. The name is encoded
 /// before the cut, so a device prefix stays on the first piece.

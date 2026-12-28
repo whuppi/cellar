@@ -30,7 +30,7 @@ const _sites = <({String file, String member, String reason})>[
   ),
   (
     file: 'lib/src/backends/indexed_db/store/idb_transactions.dart',
-    member: 'mark',
+    member: 'commitToken',
     reason: 'a read of the counter: a count that moved on a read would hide another instance\'s commit',
   ),
   (
@@ -82,6 +82,11 @@ const _sites = <({String file, String member, String reason})>[
     reason: 'an age stamp is not a truth: the body, the content type and the metadata keep their rev',
   ),
   (
+    file: 'lib/src/backends/indexed_db/store/object_changes.dart',
+    member: 'stampCellarNames',
+    reason: 'a stamp of cellar\'s own names keeps the rev, and changes neither the body nor the stored bytes',
+  ),
+  (
     file: 'lib/src/backends/indexed_db/store/old_objects_host.dart',
     member: 'rungWrite',
     reason: 'a write of an older layout\'s rung: the caller says whether it counts, and the drain does not',
@@ -97,7 +102,7 @@ const _sites = <({String file, String member, String reason})>[
     reason: 'the removal of a tombstone a copy or a sweep has already accounted for',
   ),
   (
-    file: 'lib/src/backends/indexed_db/format/old_objects_engine.dart',
+    file: 'lib/src/backends/indexed_db/format/old_objects_engine_host.dart',
     member: 'rungWrite',
     reason: 'the drain of an older layout: the object\'s bytes and metadata are unchanged by the move',
   ),

@@ -13,19 +13,25 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/format/file_system_format.dart'
-    show fileSystemFormatVersion, formatMarkName, writeFileSystemFormatMark;
+    show
+        fileSystemFormatVersion,
+        formatMarkName,
+        formatMarkTempName,
+        writeFileSystemFormatMark;
 import 'package:cellar/src/backends/file_system/format/file_system_names_rung.dart';
 import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart'
     show SpecCheckedFileSystemOs;
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart' show ObjectNotFoundError;
-import 'package:cellar/src/contract/errors.dart' show WriteError;
+import 'package:cellar/src/contract/errors.dart' show StoreOpenError;
 import 'package:cellar/src/contract/materialized_object.dart'
     show MaterializedFile;
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
+import 'package:cellar/src/backends/file_system/store/commit_gate.dart'
+    show mayChangeForTesting;
 
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
@@ -306,11 +312,13 @@ Future<void> _rungAct(VolatileFileSystem disk) async {
     folder: _root,
     durability: Durability.relaxed,
   );
-  await rung.renameAll();
+  await rung.renameAll(
+    mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
+  );
 
   await disk.createFolder('$_root/.cellar');
   await writeFileSystemFormatMark(
-    SpecCheckedFileSystemOs(disk, base: _root),
+    mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
     '$_root/.cellar',
     version: fileSystemFormatVersion,
     born: 1,
@@ -678,7 +686,7 @@ void _registerNotice() {
         final backend = fileSystemBackendWithSeams(
           _rootArg,
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(backend.dispose);
         await listAll(backend, '');
@@ -735,6 +743,132 @@ void _registerListingProof() {
         expect(await _filesUnder(disk, '$_root/!photos'), isEmpty);
       },
     );
+  }
+}
+
+/// A store whose folder `Photos` lies in two folders: `Photos/kept` in the
+/// canonical `!photos`, and `Photos/IMG_1.JPG` in the old `Photos`, whose
+/// rename is refused, so it keeps its plain name.
+Future<List<_Old>> _writeTwoFolders(VolatileFileSystem disk) async {
+  final kept = '$_root/!photos/kept';
+  final plain = '$_root/Photos/IMG_1.JPG';
+  await disk.createFolder('$_root/!photos');
+  await disk.createFolder('$_root/Photos');
+  await _put(disk, kept, 'kept', {'k': '1'});
+  await _put(disk, plain, 'plain', {'n': '1'});
+  disk
+    ..settle()
+    ..refuseRename(plain, _refusalOf(plain));
+  return [
+    (key: 'Photos/kept', path: kept, body: 'kept', metadata: {'k': '1'}),
+    (key: 'Photos/IMG_1.JPG', path: plain, body: 'plain', metadata: {'n': '1'}),
+  ];
+}
+
+/// A prefix delete of a folder that lies in two folders on the disk takes the
+/// objects of both: one left behind would be listed again at the next open,
+/// which renames it.
+void _registerDeleteOverTwoFolders() {
+  for (final folds in [true, false]) {
+    final volume = folds ? 'folding' : 'case-exact';
+    for (final prefix in ['Photos/', '']) {
+      test('deletePrefix("$prefix") of a folder in two folders on a $volume '
+          'disk leaves no file, and no key at the next open', () async {
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
+        final old = await _writeTwoFolders(disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+        expect(
+          [for (final info in await listAll(backend, '')) info.key]..sort(),
+          [for (final object in old) object.key]..sort(),
+        );
+        await backend.deletePrefix(prefix);
+        await backend.dispose();
+        expect(await _filesUnder(disk, '$_root/Photos'), isEmpty);
+        expect(await _filesUnder(disk, '$_root/!photos'), isEmpty);
+        disk.allowRename('$_root/Photos/IMG_1.JPG');
+        final next = fileSystemBackendWithSeams(_rootArg, os: disk);
+        addTearDown(next.dispose);
+        expect(await listAll(next, ''), isEmpty);
+      });
+    }
+
+    test('a deletePrefix that returned stays done after a power cut, for a '
+        'folder in two folders on a $volume disk', () async {
+      final disk = VolatileFileSystem(foldsCase: folds, windowsStyle: _windows);
+      await _writeTwoFolders(disk);
+      final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+      await listAll(backend, '');
+      disk.settle();
+      await backend.deletePrefix('Photos/');
+      for (final state in disk.crashStates()) {
+        final fresh = fileSystemBackendWithSeams(_rootArg, os: state);
+        expect(await listAll(fresh, ''), isEmpty);
+        await fresh.dispose();
+      }
+    });
+
+    test('a power cut during deletePrefix of a folder in two folders on a '
+        '$volume disk leaves each object whole or gone', () async {
+      Future<(VolatileFileSystem, FileSystemBackend, List<_Old>)> open() async {
+        final disk = VolatileFileSystem(
+          foldsCase: folds,
+          windowsStyle: _windows,
+        );
+        final old = await _writeTwoFolders(disk);
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+        await listAll(backend, '');
+        disk.settle();
+        return (disk, backend, old);
+      }
+
+      Future<void> check(
+        VolatileFileSystem state,
+        List<_Old> old,
+        String at, {
+        required bool returned,
+      }) async {
+        final fresh = fileSystemBackendWithSeams(_rootArg, os: state);
+        final listed = {
+          for (final info in await listAll(fresh, '')) info.key: info,
+        };
+        for (final object in old) {
+          final info = listed.remove(object.key);
+          if (info == null) continue;
+          expect(returned, isFalse, reason: '${object.key} is back, $at');
+          expect(
+            info.metadata,
+            object.metadata,
+            reason: '${object.key} lost its metadata, $at',
+          );
+          expect(await fresh.read(object.key), _bytes(object.body));
+        }
+        expect(listed, isEmpty, reason: 'keys nobody wrote, $at');
+        await fresh.dispose();
+      }
+
+      final (probe, probed, old) = await open();
+      final before = probe.mutations;
+      await probed.deletePrefix('Photos/');
+      final points = probe.mutations - before;
+      expect(points, greaterThan(0));
+      for (final state in probe.crashStates()) {
+        await check(state, old, 'after the call', returned: true);
+      }
+      for (var kill = 1; kill <= points; kill++) {
+        final (disk, backend, _) = await open();
+        disk.failAt(kill);
+        await expectLater(
+          backend.deletePrefix('Photos/'),
+          throwsA(isA<SimulatedCrash>()),
+        );
+        for (final state in disk.crashStates()) {
+          await check(state, old, 'at mutation $kill', returned: false);
+        }
+      }
+    });
   }
 }
 
@@ -1257,12 +1391,15 @@ class _SweepFailsOnce extends VolatileFileSystem {
   bool _failed = false;
 
   @override
-  Future<void> sweepTombstones(String baseDir) async {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) async {
     if (!_failed) {
       _failed = true;
       throw FileSystemException('injected', baseDir);
     }
-    return super.sweepTombstones(baseDir);
+    return super.sweepTombstones(baseDir, isTombstone: isTombstone);
   }
 }
 
@@ -1441,6 +1578,7 @@ void _namesRungTests() {
   _registerDroppedDots();
   _registerListingProof();
   _registerNotice();
+  _registerDeleteOverTwoFolders();
   _registerFullFrom();
   _registerGuardThroughBackend();
   _registerTwoBackends();
@@ -1539,25 +1677,42 @@ void _namesRungTests() {
         expect(await disk.readFile('$_root/.DS_Store'), _bytes('stranger'));
       });
 
+      test('a folder named like a record is a stranger: a record is a '
+          'file', () async {
+        await _writeOldStore(disk);
+        final inside = '$_root/.cellar-old/Photo.JPG';
+        await disk.createFolder('$_root/.cellar-old');
+        await disk.writeFile(inside, _bytes('stranger'));
+        final backend = fileSystemBackendWithSeams(_rootArg, os: disk);
+        addTearDown(backend.dispose);
+        expect(await backend.exists('a'), isFalse);
+        expect(await disk.readFile(inside), _bytes('stranger'));
+        await backend.capabilities.clearer!.clear();
+        expect(await disk.readFile(inside), _bytes('stranger'));
+      });
+
       test(
-        'a takeover that fails leaves the names renamed and no mark, and the '
-        'next open takes over and marks',
+        'a rung whose mark write fails leaves the names renamed and no mark, '
+        'and the next open finishes and marks',
         () async {
-          final old = await _writeOldStore(disk);
+          final refusing = _RefusesMarkDisk(
+            foldsCase: folds,
+            windowsStyle: _windows,
+          );
+          final old = await _writeOldStore(refusing);
           final mark = '$_root/.cellar/$formatMarkName';
-          disk.backupTakeOverFailure = FileSystemException('injected', _root);
-          final first = fileSystemBackendWithSeams(_rootArg, os: disk);
+          final first = fileSystemBackendWithSeams(_rootArg, os: refusing);
           for (final object in old) {
             expect(await first.read(object.key), _bytes(object.body));
           }
           await first.dispose();
-          expect(await _plainNames(disk), 0);
-          expect(await disk.fileExists(mark), isFalse);
-          disk.backupTakeOverFailure = null;
-          final second = fileSystemBackendWithSeams(_rootArg, os: disk);
+          expect(await _plainNames(refusing), 0);
+          expect(await refusing.fileExists(mark), isFalse);
+          refusing.refuseMarks = false;
+          final second = fileSystemBackendWithSeams(_rootArg, os: refusing);
           addTearDown(second.dispose);
           await second.write('new', _bytes('new'));
-          expect(await disk.fileExists(mark), isTrue);
+          expect(await refusing.fileExists(mark), isTrue);
           for (final object in old) {
             expect(await second.read(object.key), _bytes(object.body));
           }
@@ -1609,7 +1764,10 @@ void _namesRungTests() {
         );
         final backend = fileSystemBackendWithSeams(_rootArg, os: failing);
         addTearDown(backend.dispose);
-        await expectLater(backend.exists('aA'), throwsA(isA<WriteError>()));
+        await expectLater(
+          backend.exists('aA'),
+          throwsA(isA<StoreOpenError>().having((e) => e.key, 'key', 'aA')),
+        );
         failing.allowRename('$_root/aA');
         for (final object in old) {
           expect(await backend.read(object.key), _bytes(object.body));
@@ -1630,7 +1788,7 @@ void _namesRungTests() {
             fileSystemBackendWithSeams(
               _rootArg,
               os: disk,
-              onNotice: notices.add,
+              onNotice: (notice) => notices.add(notice.message),
             ),
         ];
         for (final backend in both) {
@@ -1664,18 +1822,55 @@ void _namesRungTests() {
           os: SpecCheckedFileSystemOs(disk, base: _root),
           folder: _root,
           durability: Durability.relaxed,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
           noticeEvery: 3,
         );
-        expect(await rung.renameAll(), 7);
+        expect(
+          await rung.renameAll(
+            mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
+          ),
+          7,
+        );
         expect(notices, [
-          'cellar: renaming 7 names an earlier build wrote plain',
-          'cellar: renamed 3 of 7 names',
-          'cellar: renamed 6 of 7 names',
+          'cellar: renaming the names an earlier build wrote plain: 7 objects and folders',
+          'cellar: renamed 3 names so far',
+          'cellar: renamed 6 names so far',
           'cellar: renamed 7 names',
         ]);
-        expect(await rung.renameAll(), 0);
+        expect(
+          await rung.renameAll(
+            mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
+          ),
+          0,
+        );
         expect(notices, hasLength(4));
+      });
+
+      test('the notices of objects with metadata: the running number counts '
+          'every rename and names no total, and the end comes once', () async {
+        await disk.createFolder(_root);
+        for (var i = 0; i < 3; i++) {
+          await disk.writeFile('$_root/A$i', _bytes('x'));
+          await disk.writeFile('$_root/A$i.meta.json', _sidecar({'n': '$i'}));
+        }
+        final notices = <String>[];
+        await FileSystemNamesRung(
+          os: SpecCheckedFileSystemOs(disk, base: _root),
+          folder: _root,
+          durability: Durability.relaxed,
+          onNotice: (notice) => notices.add(notice.message),
+          noticeEvery: 2,
+        ).renameAll(
+          mayChangeForTesting(SpecCheckedFileSystemOs(disk, base: _root)),
+        );
+        expect(notices.where((n) => n.contains(' of ')), isEmpty);
+        expect(notices, [
+          'cellar: renaming the names an earlier build wrote plain: 3 objects and folders',
+          'cellar: renamed 2 names so far',
+          'cellar: renamed 4 names so far',
+          'cellar: renamed 6 names so far',
+          'cellar: renamed 6 names',
+        ]);
       });
 
       test('a merged folder that holds a stranger stays, with nothing else in '
@@ -1685,7 +1880,7 @@ void _namesRungTests() {
         final first = fileSystemBackendWithSeams(
           _rootArg,
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await listAll(first, '');
         await first.dispose();
@@ -1698,7 +1893,7 @@ void _namesRungTests() {
         final second = fileSystemBackendWithSeams(
           _rootArg,
           os: disk,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         addTearDown(second.dispose);
         await listAll(second, '');
@@ -1809,6 +2004,24 @@ Future<void> _expectKeys(
     [for (final object in live) object.key, ...written]..sort(),
     reason: 'the list, $at',
   );
+}
+
+/// A disk that refuses the write of the format mark, as a full disk does, while
+/// [refuseMarks] is set.
+final class _RefusesMarkDisk extends VolatileFileSystem {
+  _RefusesMarkDisk({required super.foldsCase, required super.windowsStyle});
+
+  bool refuseMarks = true;
+
+  @override
+  Future<void> writeFile(String path, Uint8List bytes) async {
+    final name = path.split('/').last;
+    if (refuseMarks &&
+        (name == formatMarkName || formatMarkTempName.hasMatch(name))) {
+      throw FileSystemException('no room for the mark', path);
+    }
+    return super.writeFile(path, bytes);
+  }
 }
 
 /// The names a store is refused one at a time: each plain name, alone, must

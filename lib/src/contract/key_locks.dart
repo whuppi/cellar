@@ -1,5 +1,7 @@
 /// The two spaces a key has its own lock in. Each key has one lock in each
 /// space, and the two never meet.
+///
+/// A minor version may add a value; switch with a default.
 enum KeyLockSpace {
   /// Held by who changes the key.
   change,
@@ -29,16 +31,21 @@ enum KeyLockSpace {
 /// holds a file lock in a container it shares, so a hold lasts only as long as
 /// the work it guards.
 ///
-/// Where the system has no locks the answer's `holds` is false and the backend
-/// gives its one notice. A wrapper that changes the keys maps them, or offers
-/// null; null is always a correct answer, and a caller then falls back to the
+/// Where the system has no locks, the filesystem backend answers a hold whose
+/// `holds` is false and gives its one notice, and IndexedDB offers null instead
+/// of the locks. A wrapper that changes the keys maps them, or offers null;
+/// null is always a correct answer, and a caller then falls back to the
 /// contract alone.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class KeyLocks {
   /// The hold of [key] in [space], shared when [exclusive] is false.
   ///
   /// Null when [wait] is false and another hold is in the way. With [wait]
   /// true the take waits at most the backend's own lock wait, then throws a
-  /// `WriteError` for [key]. Any other failure of a take is a `WriteError` too.
+  /// `WriteBusyError` for [key]. Any other failure of the lock is a plain
+  /// `WriteError`.
   Future<KeyLock?> take(
     String key,
     KeyLockSpace space, {
@@ -48,6 +55,9 @@ abstract interface class KeyLocks {
 }
 
 /// A hold taken by [KeyLocks.take], held until [release].
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class KeyLock {
   /// False where the system has no locks: the hold excludes nobody.
   bool get holds;

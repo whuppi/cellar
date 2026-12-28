@@ -273,7 +273,12 @@ void registerFileSystemNamesTests() {
 
   group('the records', () {
     test('each record is its own name both ways', () {
-      for (final record in [stateKey, encryptedStateKey]) {
+      for (final record in [
+        stateKey,
+        encryptedStateKey,
+        '.cellar-later',
+        '.cellar-journal-2',
+      ]) {
         expect(pathOf(record), [record]);
         expect(keyOf([record]), record);
       }
@@ -281,6 +286,22 @@ void registerFileSystemNamesTests() {
 
     test('a record inside a key is an ordinary dot segment', () {
       expect(pathOf('x/$stateKey'), ['x', '!_2ecellar-state']);
+      expect(pathOf('x/.cellar-later'), ['x', '!_2ecellar-later']);
+    });
+
+    test('a record whose key is no safe file name is escaped, both ways', () {
+      final long = '.cellar-${'a' * 240}';
+      for (final (record, names) in [
+        ('.cellar-Later', ['!_2ecellar-!later']),
+        ('.cellar-later.', ['!_2ecellar-later.!']),
+        ('.cellar-later.meta.json', ['!_2ecellar-later.meta.json']),
+        ('.cellar-', ['!_2ecellar-']),
+        (long, pathOf(long)),
+      ]) {
+        expect(pathOf(record), names, reason: record);
+        expect(names.first, startsWith('!_2e'), reason: record);
+        expect(keyOf(names), record);
+      }
     });
   });
 

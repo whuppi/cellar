@@ -19,10 +19,11 @@ import 'package:cellar/src/contract/store_access.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
-import '../../harness/fake_encryptor.dart';
+import '../../harness/heard_by_zone.dart';
 import '../../harness/real_time.dart';
 import '../../harness/sha256.dart';
 import '../../harness/step_log.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_fixture_loader.dart';
 import 'indexed_db_helpers.dart' show blobOfPart;
@@ -35,8 +36,8 @@ var _databases = 0;
 /// The notice of a held store, passed on to [onHeld]. The store also sends
 /// other notices, such as the one of an upgrade from the 1.0.0 layout, which a
 /// test of holds must not count.
-void Function(String) heldNotice(void Function() onHeld) => (String message) {
-  if (message.contains('older build')) onHeld();
+void Function(StorageNotice) heldNotice(void Function() onHeld) => (notice) {
+  if (notice.message.contains('older build')) onHeld();
 };
 
 /// Counts the `open` requests the page sends for [databaseName] until the
@@ -81,7 +82,7 @@ Future<void> _plantForeignDatabase(String name) async {
   await done.future;
 }
 
-// ── A newer build closes the connection inside a call (B2) ──────────────
+// ── A newer build closes the connection inside a call ───────────────────
 
 var _midDatabases = 0;
 
@@ -373,7 +374,7 @@ void _registerMidCallTests() {
       'clear',
       small,
       (b) async {
-        await b.clear();
+        await b.capabilities.clearer!.clear();
         return null;
       },
     ),
@@ -840,6 +841,40 @@ void runIndexedDbOldTabBattery() {
         expect(notices, 1);
       },
     );
+
+    test('a notice of a held store that throws goes to the zone once, and the '
+        'open ends when the tab lets go', () async {
+      final name = 'cellar_old_tab_held_throws_${_databases++}';
+      final tab = await OldTabStandIn.open(name);
+      addTearDown(tab.terminate);
+      final heard = await heardByZone(() async {
+        final backend = IndexedDbBackend(
+          databaseName: name,
+          onNotice: heldNotice(() => throw StateError('held')),
+        );
+        addTearDown(backend.dispose);
+        final read = backend.exists('missing');
+        await givenTime(
+          const Duration(milliseconds: 1500),
+          stays: 'the open of the held store is still pending',
+        );
+        expect(
+          backend.capabilities.storeAccess!.access,
+          StoreAccess.heldByOlderBuild,
+        );
+        await tab.close();
+        expect(
+          await read.boundedStep(
+            const Duration(seconds: 20),
+            'the read finishes once the 1.0.0 tab lets go',
+          ),
+          isFalse,
+        );
+      });
+      expect(heard, [
+        isA<StateError>().having((error) => error.message, 'message', 'held'),
+      ]);
+    });
 
     test('a store nobody holds is never reported held', () async {
       final name = 'cellar_old_tab_fast_${_databases++}';
@@ -1752,10 +1787,7 @@ void _registerCellarTests() {
     addTearDown(tab.terminate);
     final cellar = Cellar(
       name: name,
-      encryption: CellarEncryption(
-        encryptor: FakeEncryptor(),
-        keyResolver: const FixedKeyResolver('k'),
-      ),
+      encryption: testEncryption(),
       heldStoreWait: const Duration(seconds: 2),
     );
     addTearDown(cellar.dispose);

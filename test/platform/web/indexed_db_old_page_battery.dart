@@ -36,8 +36,8 @@ Future<String> _builtPage() async {
 }
 
 /// Counts the notices of a held store, which say `older build`.
-void Function(String) _heldNotices(void Function() onHeld) => (String message) {
-  if (message.contains('older build')) onHeld();
+void Function(StorageNotice) _heldNotices(void Function() onHeld) => (notice) {
+  if (notice.message.contains('older build')) onHeld();
 };
 
 /// A database name no other test uses.
@@ -47,7 +47,7 @@ String _nameFor(String label) => 'cellar_old_page_${label}_${_databases++}';
 Cellar _today(
   String name, {
   required Duration? heldStoreWait,
-  void Function(String)? onNotice,
+  void Function(StorageNotice notice)? onNotice,
 }) => Cellar(name: name, heldStoreWait: heldStoreWait, onNotice: onNotice);
 
 /// The 1.0.0 page, started on [name] with one object written by 1.0.0.
@@ -92,6 +92,33 @@ Future<int> _databaseVersion(String name) {
   return done.future.boundedStep(
     const Duration(seconds: 20),
     'read the version of $name',
+  );
+}
+
+/// The keys of the rows the old layout of [name] holds.
+Future<List<String>> _oldRowKeys(String name) {
+  final done = Completer<List<String>>();
+  final request = web.window.indexedDB.open(name);
+  request.onsuccess = ((web.Event event) {
+    final db = request.result as web.IDBDatabase;
+    final keys = db
+        .transaction('files'.toJS, 'readonly')
+        .objectStore('files')
+        .getAllKeys();
+    keys.onsuccess = ((web.Event event) {
+      done.complete([
+        for (final key in (keys.result! as JSArray<JSString>).toDart)
+          key.toDart,
+      ]);
+      db.close();
+    }).toJS;
+  }).toJS;
+  request.onerror = ((web.Event event) {
+    done.completeError(StateError('$name could not be opened'));
+  }).toJS;
+  return done.future.boundedStep(
+    const Duration(seconds: 20),
+    'read the old rows of $name',
   );
 }
 
@@ -311,4 +338,210 @@ void registerOldPageTests() {
       timeout: t(60),
     );
   });
+
+  test('objects the 1.0.0 page stored under the names of cellar\'s own '
+      'filesystem files are listed, read, moved and deleted by today, and none '
+      'is created', () async {
+    final page = await _builtPage();
+    if (page.isEmpty) {
+      markTestSkipped(_notBuilt);
+      return;
+    }
+    final name = _nameFor('reserved');
+    final old = OldPageWorker.start(page);
+    addTearDown(old.terminate);
+    await old.open(name);
+    const keys = [
+      'd.meta.json/x',
+      'm/a.meta.json',
+      'm/b.meta.json',
+      'w/x.cellar_write.0123456789abc',
+      'w/z.cellar_tombstone.1',
+    ];
+    await old.write('m/b', 'text of m/b');
+    for (final key in keys) {
+      await old.write(key, 'text of $key', metadata: {'k': 'v'});
+    }
+    await old.close();
+    old.terminate();
+
+    final cellar = _today(name, heldStoreWait: null);
+    addTearDown(cellar.dispose);
+    await cellar.open();
+    expect(await cellar.listKeys(''), unorderedEquals(['m/b', ...keys]));
+    for (final key in keys) {
+      expect(utf8.decode(await cellar.read(key)), 'text of $key');
+      expect((await cellar.head(key))!.metadata, {'k': 'v'}, reason: key);
+      await cellar.copy(key, 'copy');
+      expect(utf8.decode(await cellar.read('copy')), 'text of $key');
+      await expectLater(
+        () => cellar.write(key, Uint8List(1)),
+        throwsA(isA<InvalidKeyError>()),
+        reason: key,
+      );
+      await expectLater(
+        cellar.move('copy', key),
+        throwsA(isA<InvalidKeyError>()),
+        reason: key,
+      );
+      await cellar.move(key, 'moved');
+      expect(utf8.decode(await cellar.read('moved')), 'text of $key');
+      expect(await cellar.exists(key), isFalse, reason: key);
+    }
+    await cellar.write('m/a', Uint8List(1));
+
+    // A delete, over the rows of the older layout moved at the open.
+    final second = OldPageWorker.start(page);
+    addTearDown(second.terminate);
+    final other = _nameFor('reserved');
+    await second.open(other);
+    for (final key in keys) {
+      await second.write(key, 'text of $key');
+    }
+    await second.close();
+    second.terminate();
+    final deleting = _today(other, heldStoreWait: null);
+    addTearDown(deleting.dispose);
+    await deleting.open();
+    for (final key in keys) {
+      await deleting.delete(key);
+      expect(await deleting.exists(key), isFalse, reason: key);
+    }
+    expect(await deleting.listKeys(''), isEmpty);
+  }, timeout: t(60));
+
+  test('an object whose own metadata uses a name of the 1.0.0 chunk layer has '
+      'the bytes the 1.0.0 page answered', () async {
+    final page = await _builtPage();
+    if (page.isEmpty) {
+      markTestSkipped(_notBuilt);
+      return;
+    }
+    final name = _nameFor('chunk_names');
+    final old = OldPageWorker.start(page);
+    addTearDown(old.terminate);
+    await old.open(name);
+    const metadata = <String, Map<String, String>>{
+      'sizeText': {'totalSize': '12 MB', 'owner': 'ada'},
+      'sizeNumber': {'totalSize': '5'},
+      'sizeLarger': {'totalSize': '999'},
+      'generationText': {'generation': 'v2'},
+      'generationNumber': {'generation': '3'},
+      'countText': {'chunkCount': 'x'},
+    };
+    final answers = <String, String?>{};
+    for (final MapEntry(:key, value: own) in metadata.entries) {
+      await old.write(key, 'text of $key', metadata: own);
+      try {
+        answers[key] = await old.read(key);
+      } on StateError catch (error) {
+        expect('$error', contains('CorruptedFileError'), reason: key);
+        answers[key] = null;
+      }
+    }
+    expect(answers, {
+      'sizeText': 'text of sizeText',
+      'sizeNumber': 'text of sizeNumber',
+      'sizeLarger': 'text of sizeLarger',
+      'generationText': 'text of generationText',
+      'generationNumber': null,
+      'countText': '',
+    });
+    await old.close();
+    old.terminate();
+
+    // The first open can meet the old rows, the second the moved ones.
+    for (var opened = 0; opened < 2; opened++) {
+      final cellar = _today(name, heldStoreWait: null);
+      addTearDown(cellar.dispose);
+      await cellar.open();
+      for (final MapEntry(:key, value: text) in answers.entries) {
+        if (text == null) {
+          await expectLater(
+            cellar.read(key),
+            throwsA(isA<CorruptedObjectError>()),
+            reason: key,
+          );
+          continue;
+        }
+        expect(utf8.decode(await cellar.read(key)), text, reason: key);
+        expect(
+          utf8.decode([
+            await for (final piece in cellar.readStream(key)) ...piece,
+          ]),
+          text,
+          reason: key,
+        );
+        // A range goes by the bytes the chunks hold; where the count is the
+        // caller's, by the size, as 1.0.0's did, so it reaches them all.
+        expect(
+          utf8.decode(await cellar.readRange(key, start: 1, length: 500)),
+          'text of $key'.substring(1),
+          reason: key,
+        );
+        await cellar.copy(key, 'copy');
+        expect(utf8.decode(await cellar.read('copy')), text, reason: key);
+        expect((await cellar.head('copy'))!.size, text.length, reason: key);
+        expect((await cellar.head(key))!.metadata, {
+          if (key == 'sizeText') 'owner': 'ada',
+        }, reason: key);
+        // Once the object is moved, its record states its true size.
+        while (opened == 1 &&
+            key != 'countText' &&
+            (await cellar.head(key))!.size != text.length) {
+          await clockMovesOn(
+            const Duration(milliseconds: 50),
+            so: 'the drain moves the object',
+          );
+        }
+      }
+      await cellar.dispose();
+    }
+
+    // The chunk its own metadata does not count is never moved nor deleted,
+    // until the object is written anew.
+    final database = '${name}__$defaultBucketName';
+    const chunk = 'countText__g0__c0';
+    expect(await _oldRowKeys(database), contains(chunk));
+    final cellar = _today(name, heldStoreWait: null);
+    addTearDown(cellar.dispose);
+    await cellar.open();
+    await expectLater(
+      cellar.replaceMetadata('countText', metadata: {'m': '1'}),
+      throwsA(isA<CorruptedObjectError>()),
+    );
+    expect(await _oldRowKeys(database), contains(chunk));
+    final size = (await cellar.head('countText'))!.size;
+    final all = await cellar.readRange('countText', start: 0, length: size);
+    await cellar.write('countText', all);
+    expect(utf8.decode(await cellar.read('countText')), 'text of countText');
+    expect(await _oldRowKeys(database), isNot(contains(chunk)));
+  }, timeout: t(60));
+
+  test('a keyPrefix that the 1.0.0 page took as it was given finds its objects '
+      'in today', () async {
+    final page = await _builtPage();
+    if (page.isEmpty) {
+      markTestSkipped(_notBuilt);
+      return;
+    }
+    for (final prefix in ['slash/', '.dot', 'two//parts']) {
+      final name = _nameFor('prefix');
+      final old = OldPageWorker.start(page);
+      addTearDown(old.terminate);
+      await old.open(name, keyPrefix: prefix);
+      await old.write('doc', 'under $prefix');
+      await old.close();
+      old.terminate();
+
+      final cellar = Cellar(name: name, keyPrefix: prefix, heldStoreWait: null);
+      addTearDown(cellar.dispose);
+      await cellar.open();
+      expect(await cellar.listKeys(''), ['doc'], reason: prefix);
+      expect(utf8.decode(await cellar.read('doc')), 'under $prefix');
+      await cellar.write('new', Uint8List(1));
+      await cellar.delete('doc');
+      expect(await cellar.listKeys(''), ['new'], reason: prefix);
+    }
+  }, timeout: t(60));
 }

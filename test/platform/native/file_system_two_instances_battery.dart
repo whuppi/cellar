@@ -6,7 +6,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart' show WriteError, WriteOptions;
+import 'package:cellar/backend.dart'
+    show WriteBusyError, WriteError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/foundation/key_hash.dart';
@@ -99,11 +100,43 @@ void registerFileSystemTwoInstancesTests() {
         expect(await disk.fileExists('/store/k.meta.json'), isFalse);
       });
 
+      for (final (prefix, lands) in [('p/', false), ('p/k', true)]) {
+        test('a buffered write whose body fills while the other instance '
+            'deletes the prefix $prefix, which '
+            '${lands ? 'does not cover its folder, commits after it' : 'covers its folder, fails with a WriteError and stores nothing'}, '
+            'and the next write is whole', () async {
+          await a.write('p/other', _bytes(10, 3), _by('a'));
+          final held = disk.holdNextWrite(
+            (path) => path.contains(FileSystemBackend.writeTempSuffix),
+          );
+          final write = a.write('p/k', _bytes(40, 1), _by('a'));
+          final ended = write.then<Object?>(
+            (_) => null,
+            onError: (Object error) => error,
+          );
+          await held.reached.boundedStep(
+            _bound,
+            'the held call reaches its hold',
+          );
+          await b
+              .deletePrefix(prefix)
+              .boundedStep(_bound, 'the prefix delete finishes');
+          held.release();
+          final error = await ended.boundedStep(_bound, 'the write ends');
+          expect(error, lands ? isNull : isA<WriteError>());
+          expect(await a.exists('p/k'), lands);
+          expect(await disk.fileExists('/store/p/k.meta.json'), lands);
+
+          await a.write('p/k', _bytes(40, 1), _by('a'));
+          await _expectObject(b, 'p/k', _bytes(40, 1), 'a');
+        });
+      }
+
       test('a write of the source asked for by the other instance while a move '
           'waits to rename commits after the move', () async {
         await a.write('a', _bytes(40, 1), _by('a'));
         final held = disk.holdNextRename((from, to) => from == '/store/a');
-        final move = a.move('a', 'b');
+        final move = a.capabilities.mover!.move('a', 'b');
         await held.reached.boundedStep(
           _bound,
           'the held call reaches its hold',
@@ -218,7 +251,7 @@ void registerFileSystemTwoInstancesTests() {
       });
 
       test('a stripe held for longer than the wait fails the commit with a '
-          'WriteError and leaves the key as it was', () async {
+          'WriteBusyError and leaves the key as it was', () async {
         final impatient = fileSystemBackendWithSeams(
           '/store',
           os: disk,
@@ -235,7 +268,7 @@ void registerFileSystemTwoInstancesTests() {
           impatient
               .write('k', _bytes(70, 2), _by('b'))
               .boundedStep(_bound, 'the impatient write finishes'),
-          throwsA(isA<WriteError>()),
+          throwsA(isA<WriteBusyError>().having((e) => e.key, 'key', 'k')),
         );
         held.release();
         await writeA.boundedStep(_bound, 'the write finishes');
@@ -248,6 +281,45 @@ void registerFileSystemTwoInstancesTests() {
         ];
         expect(leftovers, isEmpty, reason: 'the failed write removed its temp');
       });
+
+      for (final (what, lock, busy) in [
+        ('the volume lock', 'locks/10', true),
+        ('the counter\'s lock, which no writer at work keeps', 'clock', false),
+      ]) {
+        test(
+          '$what held for longer than the wait fails a change of a volume '
+          'with ${busy ? 'a WriteBusyError' : 'a plain WriteError'}',
+          () async {
+            await a.write('k', _bytes(4, 1));
+            final impatient = fileSystemBackendWithSeams(
+              '/store',
+              os: disk,
+              lockWait: const Duration(milliseconds: 200),
+            );
+            final held = await disk.lockFile('/store/.cellar/$lock');
+            await expectLater(
+              impatient.capabilities.volumes!
+                  .create('v')
+                  .boundedStep(_bound, 'the impatient create finishes'),
+              throwsA(
+                isA<WriteError>().having(
+                  (e) => e is WriteBusyError,
+                  'is a WriteBusyError',
+                  busy,
+                ),
+              ),
+            );
+            if (!busy) {
+              await expectLater(
+                impatient.write('k', _bytes(5, 2)),
+                throwsA(isNot(isA<WriteBusyError>())),
+              );
+            }
+            await held.release();
+            expect(await a.read('k'), _bytes(4, 1));
+          },
+        );
+      }
 
       test(
         'a wait that ends in time delays a commit and does not fail it',
@@ -283,7 +355,7 @@ void registerFileSystemTwoInstancesTests() {
         final backend = fileSystemBackendWithSeams(
           '/store',
           os: bare,
-          onNotice: notices.add,
+          onNotice: (notice) => notices.add(notice.message),
         );
         await backend.write('k', _bytes(10, 1), _by('a'));
         await backend.write('k', _bytes(20, 2), _by('b'));

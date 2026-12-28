@@ -80,6 +80,18 @@ const List<Probe> supportProbes = <Probe>[
     excepted: false,
   ),
   (
+    call: 'web member DOMException.message',
+    owner: 'DOMException.prototype',
+    property: 'message',
+    excepted: false,
+  ),
+  (
+    call: 'web member DOMException.name',
+    owner: 'DOMException.prototype',
+    property: 'name',
+    excepted: false,
+  ),
+  (
     call: 'web member DOMStringList.contains',
     owner: 'DOMStringList.prototype',
     property: 'contains',

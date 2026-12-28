@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 
 import '../batteries/checksum_battery.dart';
-import 'fake_encryptor.dart';
 import 'hold.dart';
+import 'test_encryption.dart';
+import './forwarding_part_store.dart';
 
 /// The part size the stacks use, so an object of a few hundred bytes is
 /// several parts long.
@@ -14,7 +14,7 @@ const int checksumChunkSize = 64;
 
 /// Changes one byte of the last part of [key], the store under the engine,
 /// and nothing else: a damaged sector under one part.
-Future<void> flipPartOf(MemoryPartStore store, String key) async {
+Future<void> flipPartOf(ForwardingPartStore store, String key) async {
   final record = await store.readRecord(key);
   if (record == null) throw StateError('$key has no record to damage');
   final raw = (jsonDecode(utf8.decode(record.value)) as Map)
@@ -25,20 +25,25 @@ Future<void> flipPartOf(MemoryPartStore store, String key) async {
   store.flipPartByte(generation, partCount - 1);
 }
 
-/// A [MemoryPartStore] whose next part read can be held open.
-final class _ChecksumPartStore extends MemoryPartStore {
-  _ChecksumPartStore() : super(maxValueBytes: 64 * 1024);
+/// A [ForwardingPartStore] whose next part read can be held open.
+final class _ChecksumPartStore extends ForwardingPartStore {
+  _ChecksumPartStore() : super.memory(maxValueBytes: 64 * 1024);
 
   Hold? nextHold;
 
   @override
-  Future<Uint8List?> readPart(String generation, int index) async {
+  Future<Uint8List?> readPart(
+    String generation,
+    int index, {
+    int start = 0,
+    int? length,
+  }) async {
     final hold = nextHold;
     if (hold != null) {
       nextHold = null;
       await hold.arrive();
     }
-    return super.readPart(generation, index);
+    return super.readPart(generation, index, start: start, length: length);
   }
 }
 
@@ -49,14 +54,7 @@ typedef PureChecksumStack = ({
   bool encrypts,
 });
 
-/// [inner] under the encryption layer, with chunks of the stacks' size.
-EncryptedBackend encryptedForChecksum(StorageBackend inner) => EncryptedBackend(
-  inner: inner,
-  encryptor: FakeEncryptor(streamChunkSize: checksumChunkSize),
-  keyResolver: const FixedKeyResolver('checksum'),
-);
-
-/// A [PartStoreBackend] over one shared [MemoryPartStore], under the
+/// A [PartStoreBackend] over one shared [ForwardingPartStore], under the
 /// encryption layer when [encrypted] is set.
 ChecksumStack chunkedChecksumStack({required bool encrypted}) {
   final store = _ChecksumPartStore();
@@ -68,7 +66,7 @@ ChecksumStack chunkedChecksumStack({required bool encrypted}) {
         checksum: checksum,
         verifyReads: verifyReads,
       );
-      return encrypted ? encryptedForChecksum(chunked) : chunked;
+      return encrypted ? encryptedOver(chunked) : chunked;
     },
     corrupt: (key) => flipPartOf(store, key),
     holdNextBodyRead: () {

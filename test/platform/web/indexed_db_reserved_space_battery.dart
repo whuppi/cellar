@@ -17,6 +17,7 @@ import 'package:cellar/src/backends/indexed_db/whole_number.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 
+import '../../harness/bytes_by.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -25,7 +26,7 @@ var _databases = 0;
 String _name(String label) => 'cellar_reserved_${label}_${_databases++}';
 
 Uint8List _bytes(int n, [int salt = 0]) =>
-    Uint8List.fromList([for (var i = 0; i < n; i++) (i * 3 + salt) % 251]);
+    bytesBy(n, (i) => (i * 3 + salt) % 251);
 
 Future<T> _withDb<T>(
   String name,
@@ -140,7 +141,7 @@ void runIndexedDbReservedSpaceBattery() {
       });
 
       final volume = await _reservedMap(name, 'volumes/db/a');
-      expect(volume['databaseName'], isA<String>());
+      expect(volume['name'], isA<String>());
     }, timeout: t(30));
 
     test(
@@ -257,7 +258,7 @@ void runIndexedDbReservedSpaceBattery() {
         final other = IndexedDbBackend(databaseName: name);
         addTearDown(live.dispose);
         addTearDown(other.dispose);
-        final marks = live.capabilities.otherWriters!;
+        final writers = live.capabilities.otherWriters!;
         final volumes = other.capabilities.volumes!;
         await other.write('r', _bytes(8));
 
@@ -266,9 +267,9 @@ void runIndexedDbReservedSpaceBattery() {
           int expected,
           Future<void> Function() act,
         ) async {
-          final before = await marks.mark();
+          final before = await writers.commitToken();
           await act();
-          expect(await marks.mark() - before, expected, reason: what);
+          expect(await writers.commitToken() - before, expected, reason: what);
         }
 
         await expectDelta('a volume created', 1, () async {
@@ -296,23 +297,23 @@ void runIndexedDbReservedSpaceBattery() {
 
     test(
       'a clear by another instance raises the commit counter and keeps it: '
-      'the mark of a live instance never goes back to an older value',
+      'the commit token of a live instance never goes back to an older value',
       () async {
         final name = _name('clear_counts');
         final live = IndexedDbBackend(databaseName: name);
         final other = IndexedDbBackend(databaseName: name);
         addTearDown(live.dispose);
         addTearDown(other.dispose);
-        final marks = live.capabilities.otherWriters!;
+        final writers = live.capabilities.otherWriters!;
 
         await live.write('a', _bytes(8));
         await live.write('b', _bytes(8, 1));
         await live.write('c', _bytes(8, 2));
-        final before = await marks.mark();
+        final before = await writers.commitToken();
 
         await other.capabilities.clearer!.clear();
         expect(
-          await marks.mark(),
+          await writers.commitToken(),
           greaterThanOrEqualTo(before),
           reason: 'the clear took the count back',
         );
@@ -321,7 +322,7 @@ void runIndexedDbReservedSpaceBattery() {
           await other.write('n$i', _bytes(4));
         }
         expect(
-          await marks.mark(),
+          await writers.commitToken(),
           greaterThan(before),
           reason: 'the commits after the clear did not pass the older count',
         );
@@ -338,13 +339,14 @@ void runIndexedDbReservedSpaceBattery() {
         addTearDown(backend.dispose);
         await backend.write('k', _bytes(8));
         await _putReserved(name, 'volumes/odd', {
-          'databaseName': '${name}__volume__0000000000000000',
+          'name': '${name}__volume__0000000000000000',
           'form': 'zzz',
         });
         await _putReserved(name, 'volumes/.tombstone/odd', {
-          'databaseName': '${name}__volume__0000000000000001',
+          'name': '${name}__volume__0000000000000001',
           'kind': 'delete',
-          'putAt': 1,
+          // No DateTime holds it: the removal is due, as one of long ago.
+          'putAt': 8640000000000001,
           'form': 'zzz',
         });
 
@@ -356,11 +358,17 @@ void runIndexedDbReservedSpaceBattery() {
         );
         await expectLater(
           backend.capabilities.volumes!.delete('odd'),
-          throwsA(isA<CorruptedMetadataError>()),
+          throwsA(isA<CorruptedRecordError>()),
         );
 
         await backend.capabilities.clearer!.clear();
-        expect(await rawStringKeys(name, 'reserved'), ['commits', 'format']);
+        // The tombstone of a removal the browser has not finished is kept by
+        // a clear with the counter and the mark: a removal is still due.
+        expect(await rawStringKeys(name, 'reserved'), [
+          'commits',
+          'format',
+          'volumes/.tombstone/odd',
+        ]);
       },
       timeout: t(30),
     );
@@ -368,7 +376,7 @@ void runIndexedDbReservedSpaceBattery() {
 
   group('a volume moved to another database', () {
     test('is one change of each database: a live instance of the source sees '
-        'its mark move', () async {
+        'its commit token change', () async {
       final sourceName = _name('move_src');
       final source = IndexedDbBackend(databaseName: sourceName);
       final target = IndexedDbBackend(databaseName: _name('move_dst'));
@@ -377,7 +385,7 @@ void runIndexedDbReservedSpaceBattery() {
       addTearDown(target.dispose);
       addTearDown(live.dispose);
       await source.capabilities.volumes!.create('db/a');
-      final before = await live.capabilities.otherWriters!.mark();
+      final before = await live.capabilities.otherWriters!.commitToken();
 
       await source.capabilities.volumes!.moveTo(
         'db/a',
@@ -386,7 +394,7 @@ void runIndexedDbReservedSpaceBattery() {
       );
 
       expect(
-        await live.capabilities.otherWriters!.mark() - before,
+        await live.capabilities.otherWriters!.commitToken() - before,
         1,
         reason: 'the source lost a volume and its count did not move',
       );
@@ -394,18 +402,25 @@ void runIndexedDbReservedSpaceBattery() {
   });
 
   group('a commit counter that is not a whole number', () {
-    test('counts as zero: a write, the mark and a clear all go on', () async {
-      final name = _name('damaged_commits');
-      final backend = IndexedDbBackend(databaseName: name);
-      addTearDown(backend.dispose);
-      await backend.write('k', _bytes(8));
-      await _putReserved(name, 'commits', 'x');
+    test(
+      'counts as zero: a write, the commit token and a clear all go on',
+      () async {
+        final name = _name('damaged_commits');
+        final backend = IndexedDbBackend(databaseName: name);
+        addTearDown(backend.dispose);
+        await backend.write('k', _bytes(8));
+        await _putReserved(name, 'commits', 'x');
 
-      await backend.write('k2', _bytes(8, 1));
-      expect(await backend.capabilities.otherWriters!.mark(), isA<int>());
-      await backend.capabilities.clearer!.clear();
-      expect(await backend.exists('k2'), isFalse);
-    }, timeout: t(30));
+        await backend.write('k2', _bytes(8, 1));
+        expect(
+          await backend.capabilities.otherWriters!.commitToken(),
+          isA<int>(),
+        );
+        await backend.capabilities.clearer!.clear();
+        expect(await backend.exists('k2'), isFalse);
+      },
+      timeout: t(30),
+    );
   });
 
   group('a first write that read no mark', () {
@@ -488,7 +503,7 @@ void runIndexedDbReservedSpaceBattery() {
     }, timeout: t(30));
 
     test('a format row that is a map with no v, or is not a map, throws '
-        'CorruptedMetadataError when the store opens', () async {
+        'CorruptedRecordError when the store opens', () async {
       for (final row in <Object>[
         {'born': 2},
         'not a map',
@@ -506,7 +521,7 @@ void runIndexedDbReservedSpaceBattery() {
         try {
           await expectLater(
             backend.exists('k'),
-            throwsA(isA<CorruptedMetadataError>()),
+            throwsA(isA<CorruptedRecordError>()),
           );
         } finally {
           await backend.dispose();

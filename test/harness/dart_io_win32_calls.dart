@@ -28,14 +28,30 @@ class DartIoWin32Calls implements Win32Calls {
   Stream<List<int>> openRead(String path) => File(path).openRead();
 
   @override
-  Future<bool> replaceWithPosixSemantics(
+  Future<void> replaceWithPosixSemantics(
     String fromPath,
     String toPath,
-  ) async => false;
+  ) async => throw FileSystemException(
+    'rename failed',
+    fromPath,
+    const OSError('not on this host', 50),
+  );
 
   @override
-  Future<bool> createHardLink(String existingPath, String linkPath) =>
-      Future.error(UnsupportedError('CreateHardLinkW is not on this host'));
+  Future<void> deleteWithPosixSemantics(String path) async =>
+      throw FileSystemException(
+        'delete failed',
+        path,
+        const OSError('not on this host', 50),
+      );
+
+  @override
+  Future<void> createHardLink(String existingPath, String linkPath) async =>
+      throw FileSystemException(
+        'link failed',
+        linkPath,
+        const OSError('not on this host', 50),
+      );
 }
 
 /// The old `dart:io` flush, for a host that cannot call `ntdll.dll` (tests
@@ -43,7 +59,11 @@ class DartIoWin32Calls implements Win32Calls {
 Future<void> _flushWithIo(String path) async {
   // Opening for append creates a missing file; a flush must not.
   if (!await File(path).exists()) {
-    throw FileSystemException('flush failed: no such file', path);
+    throw FileSystemException(
+      'flush failed: no such file',
+      path,
+      const OSError('no such file', 2),
+    );
   }
   final handle = await File(path).open(mode: FileMode.append);
   try {

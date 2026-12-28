@@ -10,7 +10,7 @@ import 'package:web/web.dart' as web;
 /// Every tab and worker of the origin shares the lock manager, so a hold here
 /// excludes the holds of every other instance of the database. A take that
 /// waits is ended after [wait] by an `AbortController`: its request fails and
-/// grants nothing, and the take throws a `WriteError` for its key. The timer
+/// grants nothing, and the take throws a `WriteBusyError` for its key. The timer
 /// is cancelled on every way out of a take, so none outlives it.
 ///
 /// A dispose of the backend does not end a take that waits: the take ends at
@@ -47,9 +47,13 @@ final class IndexedDbKeyLocks implements KeyLocks {
     checkNotDisposed();
     final name = keyLockName(databaseName, space, key);
     final controller = wait ? web.AbortController() : null;
+    var waitedOut = false;
     final timer = controller == null
         ? null
-        : Timer(this.wait, () => controller.abort());
+        : Timer(this.wait, () {
+            waitedOut = true;
+            controller.abort();
+          });
     try {
       final release = await holdLock(
         locks,
@@ -61,7 +65,12 @@ final class IndexedDbKeyLocks implements KeyLocks {
       if (release == null) return null;
       return _WebKeyHold(release);
     } catch (error) {
-      throw WriteError(key, cause: error);
+      if (!waitedOut) throw WriteError(key, cause: error);
+      throw WriteBusyError(
+        key,
+        cause:
+            'another instance held the lock for ${this.wait.inMilliseconds} ms',
+      );
     } finally {
       timer?.cancel();
     }

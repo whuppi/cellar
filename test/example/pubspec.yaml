@@ -1,0 +1,24 @@
+name: cellar_example_run
+description: >-
+  Runs the tour of example/main.dart, tests every line it prints and builds it
+  as a program. A package of its own, since the tour uses cellar_ciphers and
+  cellar does not.
+publish_to: none
+
+environment:
+  # What cellar_ciphers needs. cellar itself runs on an older Dart.
+  sdk: ">=3.13.3 <4.0.0"
+
+dependencies:
+  cellar:
+    path: ../..
+
+  # The cipher of the tour. Until it is on pub.dev it comes from a checkout,
+  # through pubspec_overrides.yaml (tool/resolve_cipher_package.sh)
+  cellar_ciphers: any
+
+dev_dependencies:
+  # The rules of ../../analysis_options.yaml
+  lints: ^6.0.0
+
+  test: ^1.33.0

@@ -1,0 +1,12 @@
+{
+  "tag": "v2.0.0-dev.0",
+  "commit": "29df120f6b4db39ad1103e30d54a72264a0bfcdc",
+  "libTree": "018d1f5fe56654afadce2fc677b361e4797aa3c4",
+  "dartSdk": "3.14.0",
+  "host": "macos-arm64",
+  "packs": {
+    "sealed/seed_0.cellarpack.gz": "6d57667b4866a4ce324e137934438e153968efb583739f1afef5fbfdab6162a6",
+    "sealedParts/seed_0.cellarpack.gz": "66c1eabd6be4080ef2994e9e5eda0dbe5f8a7903356cca2545f540462ca4cd2e",
+    "webSealed/seed_0.idb.json.gz": "4b7f3bc9047d30264afb365ab96cd1fb3b0572a6f5920bf4ad347ddf4c12aeb4"
+  }
+}

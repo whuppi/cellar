@@ -56,7 +56,7 @@ Future<void> runSoakWriter({
         } else {
           var other = soakKeys[random.nextInt(soakKeys.length)];
           if (other == key) other = soakKeys[(soakKeys.indexOf(key) + 1) % 8];
-          await backend.move(key, other);
+          await backend.capabilities.mover!.move(key, other);
         }
       } on ObjectNotFoundError {
         // The key was deleted or moved by another writer first.

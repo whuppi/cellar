@@ -69,22 +69,26 @@
       "floor": "10",
       "newest": "11"
     },
-    "debian": {
-      "phrase": "10 to 13",
-      "arch": "x64, Arm64",
-      "floor": "10",
-      "newest": "13"
-    },
     "ubuntu": {
       "phrase": "20.04 LTS to 24.04 LTS",
       "arch": "x64, Arm64",
       "floor": "20.04",
       "newest": "24.04"
     },
-    "glibc": {
-      "phrase": "2.28 and newer",
-      "arch": "x64, Arm64",
+    "linux-x64": {
+      "phrase": "glibc 2.28 and newer",
+      "arch": "x64",
       "floor": "2.28"
+    },
+    "linux-arm64-dart-3.13": {
+      "phrase": "glibc 2.28 and newer",
+      "arch": "Arm64",
+      "floor": "2.28"
+    },
+    "linux-arm64": {
+      "phrase": "glibc 2.34 and newer",
+      "arch": "Arm64",
+      "floor": "2.34"
     },
     "chrome": {
       "phrase": "",
@@ -187,7 +191,16 @@
       ]
     },
     {
-      "call": "native symbol CloseHandle",
+      "call": "native symbol GetFullPathNameW",
+      "since": {
+        "windows": "5.1"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
+      "call": "native symbol NtClose",
       "since": {
         "windows": "5.0"
       },
@@ -196,36 +209,9 @@
       ]
     },
     {
-      "call": "native symbol CreateFileW",
+      "call": "native symbol NtCreateFile",
       "since": {
-        "windows": "5.1"
-      },
-      "on": [
-        "windows"
-      ]
-    },
-    {
-      "call": "native symbol CreateHardLinkW",
-      "since": {
-        "windows": "5.1"
-      },
-      "on": [
-        "windows"
-      ]
-    },
-    {
-      "call": "native symbol FlushFileBuffers",
-      "since": {
-        "windows": "5.1"
-      },
-      "on": [
-        "windows"
-      ]
-    },
-    {
-      "call": "native symbol GetFileSizeEx",
-      "since": {
-        "windows": "5.1"
+        "windows": "5.0"
       },
       "on": [
         "windows"
@@ -241,25 +227,34 @@
       ]
     },
     {
-      "call": "native symbol ReadFile",
+      "call": "native symbol NtQueryInformationFile",
       "since": {
-        "windows": "5.1"
+        "windows": "5.0"
       },
       "on": [
         "windows"
       ]
     },
     {
-      "call": "native symbol SetFileInformationByHandle",
+      "call": "native symbol NtReadFile",
       "since": {
-        "windows": "6.0"
+        "windows": "5.0"
       },
       "on": [
         "windows"
       ]
     },
     {
-      "call": "native symbol SetFilePointerEx",
+      "call": "native symbol NtSetInformationFile",
+      "since": {
+        "windows": "5.0"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
+      "call": "native symbol RtlNtStatusToDosError",
       "since": {
         "windows": "5.1"
       },
@@ -276,7 +271,8 @@
         "android",
         "ios",
         "linux",
-        "macos"
+        "macos",
+        "windows"
       ]
     },
     {
@@ -288,7 +284,8 @@
         "android",
         "ios",
         "linux",
-        "macos"
+        "macos",
+        "windows"
       ]
     },
     {
@@ -298,9 +295,7 @@
         "macos": "12.0"
       },
       "on": [
-        "android",
         "ios",
-        "linux",
         "macos"
       ]
     },
@@ -328,9 +323,7 @@
         "linux": "2.17"
       },
       "on": [
-        "android",
         "ios",
-        "linux",
         "macos"
       ]
     },
@@ -887,6 +880,38 @@
         "samsunginternet_android": "12.0",
         "webview_android": "76",
         "firefox_android": "79"
+      }
+    },
+    {
+      "call": "web member DOMException.message",
+      "key": "api.DOMException.message",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1",
+        "edge": "12",
+        "opera": "12.1",
+        "samsunginternet_android": "1.0",
+        "webview_android": "4.4",
+        "firefox_android": "4"
+      }
+    },
+    {
+      "call": "web member DOMException.name",
+      "key": "api.DOMException.name",
+      "since": {
+        "chrome": "1",
+        "chrome_android": "18",
+        "firefox": "1",
+        "safari": "1",
+        "safari_ios": "1",
+        "edge": "12",
+        "opera": "12.1",
+        "samsunginternet_android": "1.0",
+        "webview_android": "4.4",
+        "firefox_android": "4"
       }
     },
     {

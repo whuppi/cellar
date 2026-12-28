@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart';
+import 'package:cellar/src/contract/list_page.dart' show isUnreadableInfo;
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
@@ -11,14 +12,49 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_view.dart';
+import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/rules/encryption_asked.dart';
+import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:cellar/src/rules/write_conditions.dart';
+import 'package:meta/meta.dart';
 
 /// The chunks of an old object's body as the list-typed stream that a store's
 /// writeStream reads: its element type is what the store casts to.
 Stream<List<int>> listChunks(Stream<Uint8List> chunks) async* {
   yield* chunks;
 }
+
+/// Test hook: awaited by a conditional delete after it has its `ifMatch` and
+/// before it takes the key's change lock. Null outside tests.
+@visibleForTesting
+Future<void> Function(String key)? debugBeforeConditionLock;
+
+/// The etag a condition names in the store, given the object [current] the
+/// store holds under the key. An etag a drain carried names the object it was
+/// carried with. Asked under the key's change lock, so no drain moves the
+/// object between the answer and the store's check.
+String? conditionIn(ObjectInfo? current, String? ifMatch) {
+  if (ifMatch == null || current == null) return ifMatch;
+  if (current.metadata[metaCarriedEtag] != ifMatch) return ifMatch;
+  return current.etag ?? ifMatch;
+}
+
+/// The etag in the store of the copy [copy] that a move made of the old object
+/// whose etag is [ifMatch]. Refuses when the key holds something else: a
+/// streamed write that landed after the move, or nothing.
+String? _etagOfMoved(String key, ObjectInfo? copy, String ifMatch) {
+  if (copy != null && copy.metadata[metaCarriedEtag] == ifMatch) {
+    return copy.etag;
+  }
+  throw PreconditionFailedError(key, expected: ifMatch, actual: copy?.etag);
+}
+
+/// The refusal of a key shaped like a record of the old chunk layout.
+InvalidKeyError _oldShapeError(String key) => InvalidKeyError(
+  key,
+  'This key shape belongs to the old chunk layout in this store',
+);
 
 /// Writes, copies and changes objects while old ones remain.
 final class UpgradeWrites {
@@ -48,13 +84,15 @@ final class UpgradeWrites {
 
   Future<void> _checkReservedWrite(String key) async {
     if (!_oldSide.isReservedKey(key)) return;
-    if (await _oldSide.oldManifest(key) != null) return;
-    if (await _oldSide.isHiddenRecord(key)) {
-      throw InvalidKeyError(
-        key,
-        'This key shape belongs to the old chunk layout in this store',
-      );
-    }
+    if (await _oldSide.holds(key)) return;
+    if (await _oldSide.isHiddenRecord(key)) throw _oldShapeError(key);
+  }
+
+  /// Refuses a write that asks for encryption when the current store has none,
+  /// before this layer moves an old object: a refused call changes no layout.
+  void _refuseEncryptionAsked(String key, WriteOptions options) {
+    if (_current.capabilities.encryption) return;
+    refuseEncryptionAsked(key, options, 'ChunkedBackendUpgrade');
   }
 
   void _checkWriteConditions(String key, WriteOptions options) {
@@ -63,6 +101,21 @@ final class UpgradeWrites {
     } else {
       refuseWriteConditions(key, options, runtimeType.toString());
     }
+  }
+
+  /// Refuses a write with [options] over the object of [key] that cannot be
+  /// read, for [damage], when it carries a condition: something is there, and
+  /// its etag cannot be compared.
+  Future<void> _checkReplacesDamaged(
+    String key,
+    StorageError damage,
+    WriteOptions options,
+  ) async {
+    // A key of the old layout's own shape cannot go to the store both share.
+    final cannotGo = _oldSide.sameStore && _oldSide.isReservedKey(key);
+    if (options.ifMatch != null || cannotGo) throw damage;
+    if (options.ifAbsent) throw PreconditionFailedError(key);
+    await _view.requireFreeKey(key);
   }
 
   void _checkCaller(
@@ -84,6 +137,7 @@ final class UpgradeWrites {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseEncryptionAsked(key, options);
     await _doors.run(
       key,
       () => _alone.aloneWait(key, () => _writeNow(key, bytes, options)),
@@ -101,7 +155,13 @@ final class UpgradeWrites {
   ) async {
     await _checkReservedWrite(key);
     _checkWriteConditions(key, options);
-    final info = await _view.visibleInfo(key);
+    final (:info, :damage) = await _view.standing(key);
+    if (damage != null) {
+      await _checkReplacesDamaged(key, damage, options);
+      await _current.write(key, bytes, options);
+      await _drain.finishAfterCommit(key);
+      return;
+    }
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       _checkCaller(
         key,
@@ -109,12 +169,9 @@ final class UpgradeWrites {
         ifAbsent: options.ifAbsent,
         ifMatch: options.ifMatch,
       );
-      await _oldSide.writeOldObject(
-        key,
-        bytes,
-        options,
-        await _oldSide.oldManifest(key),
-      );
+      final previous = await _oldSide.oldManifest(key);
+      if (previous == null) throw _oldShapeError(key);
+      await _oldSide.writeOldObject(key, bytes, options, previous);
       return;
     }
     final oldOnly = info != null && await _view.currentVisible(key) == null;
@@ -127,17 +184,20 @@ final class UpgradeWrites {
       );
     }
     await _view.requireFreeKey(key);
+    final condition = conditionIn(
+      await _view.currentVisible(key),
+      options.ifMatch,
+    );
     await _current.write(
       key,
       bytes,
       WriteOptions(
         encrypt: options.encrypt,
-        encryptionKey: options.encryptionKey,
         contentType: options.contentType,
         metadata: options.metadata,
         agedFrom: options.agedFrom,
         ifAbsent: oldOnly ? options.ifMatch != null : options.ifAbsent,
-        ifMatch: oldOnly ? null : options.ifMatch,
+        ifMatch: oldOnly ? null : condition,
       ),
     );
     await _drain.finishAfterCommit(key);
@@ -150,6 +210,7 @@ final class UpgradeWrites {
     WriteOptions options = const WriteOptions(),
   ]) async {
     checkNotDisposed();
+    _refuseEncryptionAsked(key, options);
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       final bytes = await _collect(byteStream, options);
       await _doors.run(
@@ -160,9 +221,17 @@ final class UpgradeWrites {
     }
     final store = await _doors.run(
       key,
-      () => _alone.aloneWait(key, () => _openStream(key, options)),
+      () => _alone.aloneWait(key, () async {
+        final store = await _openStream(key, options);
+        _drain.openFill(key);
+        return store;
+      }),
     );
-    await _commitStream(key, byteStream, options, store);
+    try {
+      await _commitStream(key, byteStream, options, store);
+    } finally {
+      _drain.closeFill(key);
+    }
     // The write stands already: its old side is removed when the change lock
     // is free, and otherwise by the drain's next run.
     try {
@@ -202,7 +271,7 @@ final class UpgradeWrites {
     final builder = BytesBuilder();
     await for (final chunk in byteStream) {
       builder.add(chunk);
-      options.onProgress?.call(builder.length, null);
+      tell(() => options.onProgress?.call(builder.length, null));
     }
     return builder.takeBytes();
   }
@@ -216,7 +285,11 @@ final class UpgradeWrites {
   Future<WriteOptions> _openStream(String key, WriteOptions options) async {
     await _checkReservedWrite(key);
     _checkWriteConditions(key, options);
-    final info = await _view.visibleInfo(key);
+    final (:info, :damage) = await _view.standing(key);
+    if (damage != null) {
+      await _checkReplacesDamaged(key, damage, options);
+      return options;
+    }
     final oldOnly = info != null && await _view.currentVisible(key) == null;
     if (oldOnly) {
       _checkCaller(
@@ -227,7 +300,7 @@ final class UpgradeWrites {
       );
     }
     await _view.requireFreeKey(key);
-    var ifMatch = options.ifMatch;
+    var ifMatch = conditionIn(await _view.currentVisible(key), options.ifMatch);
     var ifAbsent = options.ifAbsent;
     if (oldOnly) {
       var moved = false;
@@ -244,11 +317,7 @@ final class UpgradeWrites {
       }
       if (moved) {
         if (ifMatch != null) {
-          final copy = await _current.head(key);
-          if (copy == null) {
-            throw PreconditionFailedError(key, expected: ifMatch);
-          }
-          ifMatch = copy.etag;
+          ifMatch = _etagOfMoved(key, await _current.head(key), ifMatch);
         }
       } else if (ifMatch != null) {
         ifMatch = null;
@@ -257,7 +326,6 @@ final class UpgradeWrites {
     }
     return WriteOptions(
       encrypt: options.encrypt,
-      encryptionKey: options.encryptionKey,
       contentType: options.contentType,
       metadata: options.metadata,
       onProgress: options.onProgress,
@@ -286,6 +354,7 @@ final class UpgradeWrites {
   /// What `ChunkedBackendUpgrade.delete` does.
   Future<void> delete(String key, {String? ifMatch}) async {
     checkNotDisposed();
+    if (ifMatch != null) await debugBeforeConditionLock?.call(key);
     await _doors.run(
       key,
       () => _alone.aloneWait(key, () => _deleteNow(key, ifMatch)),
@@ -311,9 +380,34 @@ final class UpgradeWrites {
   }
 
   Future<void> _deleteOnce(String key, String? ifMatch) async {
-    var current = await _view.currentVisible(key);
+    ObjectInfo? current;
+    ObjectInfo? seen;
+    StorageError? damage;
+    StorageError? oldDamage;
+    try {
+      current = await _view.currentVisible(key);
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+      damage = error;
+    }
+    try {
+      seen = await _oldSide.oldRecord(key);
+    } on StorageError catch (error, stack) {
+      if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
+      oldDamage = error;
+    }
+    if (current == null) damage ??= oldDamage;
+    if (damage != null) {
+      // The object cannot be read: no etag can be compared, and nothing of it
+      // is needed to remove it.
+      if (ifMatch != null) throw damage;
+      // The old side first, so it never shows again when the call ends here.
+      await _markOld(key);
+      if (!await _oldSide.isHiddenRecord(key)) await _current.delete(key);
+      await _drain.finishAfterCommit(key);
+      return;
+    }
     final manifestKey = _reader.manifestKey(key);
-    final seen = await _old.head(manifestKey);
     final manifest = seen == null
         ? null
         : _reader.manifestOfEntry(manifestKey, seen);
@@ -324,17 +418,18 @@ final class UpgradeWrites {
     }
     final visible =
         current ?? (manifest == null ? null : _oldSide.oldInfo(key, manifest));
+    final condition = conditionIn(current, ifMatch);
     if (visible == null) {
-      if (ifMatch != null) {
-        throw PreconditionFailedError(key, expected: ifMatch);
+      if (condition != null) {
+        throw PreconditionFailedError(key, expected: condition);
       }
       await _drain.finishAfterCommit(key);
       return;
     }
-    if (ifMatch != null && visible.etag != ifMatch) {
+    if (condition != null && visible.etag != condition) {
       throw PreconditionFailedError(
         key,
-        expected: ifMatch,
+        expected: condition,
         actual: visible.etag,
       );
     }
@@ -347,15 +442,26 @@ final class UpgradeWrites {
         throw const ManifestMoved();
       }
     }
+    if (oldDamage != null) await _markOld(key);
     if (current != null) {
       await _current.delete(
         key,
-        ifMatch: ifMatch != null && _current.capabilities.conditions
-            ? ifMatch
+        ifMatch: condition != null && _current.capabilities.conditions
+            ? condition
             : null,
       );
     }
     await _drain.finishAfterCommit(key);
+  }
+
+  /// Step 1 of a removal; a manifest that changed since it was read starts the
+  /// delete again.
+  Future<void> _markOld(String key) async {
+    try {
+      await _oldSide.markOld(key, evenUnread: true);
+    } on PreconditionFailedError {
+      throw const ManifestMoved();
+    }
   }
 
   /// What `ChunkedBackendUpgrade.deletePrefix` does.
@@ -408,6 +514,7 @@ final class UpgradeWrites {
     String? ifMatch,
   }) async {
     checkNotDisposed();
+    if (ifMatch != null) await debugBeforeConditionLock?.call(key);
     await _doors.run(
       key,
       () => _alone.aloneWait(
@@ -433,8 +540,13 @@ final class UpgradeWrites {
     }
     final info = await _view.visibleInfo(key);
     if (info == null) throw ObjectNotFoundError(key);
-    if (ifMatch != null && info.etag != ifMatch) {
-      throw PreconditionFailedError(key, expected: ifMatch, actual: info.etag);
+    final condition = conditionIn(await _view.currentVisible(key), ifMatch);
+    if (condition != null && info.etag != condition) {
+      throw PreconditionFailedError(
+        key,
+        expected: condition,
+        actual: info.etag,
+      );
     }
     if (_oldSide.sameStore && _oldSide.isReservedKey(key)) {
       final manifest = await _oldSide.oldManifest(key);
@@ -451,15 +563,37 @@ final class UpgradeWrites {
     }
     var movedOld = false;
     final currentInfo = await _current.head(key);
-    if (currentInfo == null || await _oldSide.isHiddenRecord(key)) {
+    // A copy that carries an old object's etag may be one that a crash left
+    // unchecked. The change would take that mark away, so the move ends first.
+    final unchecked =
+        currentInfo != null &&
+        currentInfo.metadata.containsKey(metaCarriedEtag) &&
+        await _oldSide.oldManifest(key) != null;
+    if (currentInfo == null ||
+        unchecked ||
+        await _oldSide.isHiddenRecord(key)) {
       var answer = await _drain.moveNow(key);
       for (var attempt = 2; answer == Move.stale && attempt <= 3; attempt++) {
         answer = await _drain.moveNow(key);
       }
       if (answer == Move.stale) {
-        throw WriteError(key, cause: 'the object changed on every try');
+        throw WriteBusyError(key, cause: 'the object changed on every try');
       }
-      if (answer == Move.cannotMove) {
+      // Beside a copy the old object is hidden, so the change goes to the copy,
+      // which the open write replaces when it commits. The change takes the mark
+      // of a copy away, and the open write may fail, so the copy is checked here.
+      // The mark cannot stay instead: the open write may commit just before the
+      // change, and the mark would then make its object look like a move's copy.
+      final toCopy = unchecked && answer == Move.writing;
+      if (toCopy && !await _drain.copyMatches(key)) {
+        throw WriteBusyError(
+          key,
+          cause:
+              'the object is being written, and what is stored now is not a '
+              'whole copy of the older object: try again after that write',
+        );
+      }
+      if (!toCopy && (answer == Move.cannotMove || answer == Move.writing)) {
         // The object stays in the old layout, where it takes the new metadata
         // and stays readable.
         final manifest = await _oldSide.oldManifest(key);
@@ -477,11 +611,9 @@ final class UpgradeWrites {
     }
     // The caller's etag named the old object, so the copy's etag is read here,
     // inside the lock, after our own move.
-    String? storeIfMatch = ifMatch;
+    String? storeIfMatch = condition;
     if (movedOld && ifMatch != null) {
-      final copy = await _current.head(key);
-      if (copy == null) throw PreconditionFailedError(key, expected: ifMatch);
-      storeIfMatch = copy.etag;
+      storeIfMatch = _etagOfMoved(key, await _current.head(key), ifMatch);
     }
     await _current.replaceMetadata(
       key,

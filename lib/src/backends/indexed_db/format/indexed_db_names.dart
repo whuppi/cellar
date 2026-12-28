@@ -21,3 +21,7 @@ const String indexedDbFormatKey = 'format';
 
 /// The prefix of a volume tombstone's key inside the volumes kind.
 const String indexedDbTombstonePrefix = '.tombstone/';
+
+/// The reserved-store key prefix of a generation that a row keeps: the parts of
+/// a generation whose row `kept/<generation>` exists are never swept.
+const String indexedDbKeptPrefix = 'kept/';

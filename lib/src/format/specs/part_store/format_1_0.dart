@@ -57,10 +57,25 @@ const _objectRecord = RecordSpec(
       absentMeans: 'the store keeps no checksum',
       pattern: r'^[0-9a-f]{8}$',
     ),
+    FieldSpec(
+      'shared',
+      types: {JsonType.boolean},
+      presence: Presence.optional,
+      absentMeans: 'the record alone names its generation',
+    ),
   ],
 );
 
 // The format mark `.cellar/format`.
+//
+// Read and obeyed by this build, never written by it, and kept as an unknown
+// field through every rewrite of the mark:
+//   writer  a whole number: the lowest minor of this owner that may change the
+//           store. Absent means 0.
+//   reader  a whole number: the lowest minor of this owner that may use the
+//           store. Absent means 0.
+// They are no fields of the spec below, since a build cannot carry a field that
+// its spec lists.
 const _formatMark = RecordSpec(
   'format mark',
   fields: [
@@ -91,5 +106,10 @@ const partStoreFormat1_0 = StoreSpec(
       record: _objectRecord,
     ),
     NameRule('part', pattern: _partSpaceName, nameClass: NameClass.owned),
+    NameRule(
+      'kept',
+      pattern: r'^\.cellar/kept/[0-9a-f]{32}$',
+      nameClass: NameClass.reserved,
+    ),
   ],
 );

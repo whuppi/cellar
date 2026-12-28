@@ -19,7 +19,7 @@ Future<web.IDBDatabase?> _openExistingDatabase(String name, String key) async {
   try {
     request = indexedDb.open(name);
   } catch (error) {
-    return Future<web.IDBDatabase?>.error(IdbConnection.openFailure(error));
+    return Future<web.IDBDatabase?>.error(mapOpenFailure(key, error));
   }
   var missing = false;
   request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
@@ -27,22 +27,20 @@ Future<web.IDBDatabase?> _openExistingDatabase(String name, String key) async {
     missing = true;
     request.transaction?.abort();
   }).toJS;
-  request.onsuccess = guarded(
-    completer,
-    (f) => StoreOpenError(causeMessage: '$f'),
-    (web.Event event) {
-      final db = request.result as web.IDBDatabase;
-      connectionOpened(name, db, onVersionChange: () {});
-      completer.complete(db);
-    },
-  ).toJS;
+  request.onsuccess = guarded(completer, (f) => mapOpenFailure(key, f), (
+    web.Event event,
+  ) {
+    final db = request.result as web.IDBDatabase;
+    connectionOpened(name, db, onVersionChange: () {});
+    completer.complete(db);
+  }).toJS;
   request.onerror = ((web.Event event) {
     if (missing) {
       if (!completer.isCompleted) completer.complete(null);
       return;
     }
     if (!completer.isCompleted) {
-      completer.completeError(IdbConnection.openFailure(request.error));
+      completer.completeError(mapOpenFailure(key, request.error));
     }
   }).toJS;
   return completer.future;
@@ -115,8 +113,10 @@ Future<void> copyVolumeDb(
   String sourceKey,
   String dest,
   String destKey,
-  Durability durability,
-) async {
+  Durability durability, {
+  required MayChange leave,
+  required Future<MayChange> Function(web.IDBDatabase volume) volumeYes,
+}) async {
   final from = await _openExistingDatabase(source, sourceKey);
   if (from == null) return;
   final _DatabaseSchema schema;
@@ -124,11 +124,11 @@ Future<void> copyVolumeDb(
   try {
     schema = await readTyped(sourceKey, () async {
       final read = _readSchema(from);
-      for (final store in read.stores) {
-        records[store.name] = await _readAllRecords(
-          from,
-          store.name,
-          sourceKey,
+      if (read.stores.isNotEmpty) {
+        records.addAll(
+          await _readAllStores(from, [
+            for (final s in read.stores) s.name,
+          ], sourceKey),
         );
       }
       return read;
@@ -137,11 +137,12 @@ Future<void> copyVolumeDb(
     connectionClosed(from);
   }
 
-  final to = await _createDatabase(dest, schema, destKey);
+  final to = await _createDatabase(leave, dest, schema, destKey);
   try {
+    final write = await volumeYes(to);
     for (final store in schema.stores) {
       await _writeAllRecords(
-        to,
+        write,
         store,
         records[store.name]!,
         destKey,
@@ -192,6 +193,7 @@ _DatabaseSchema _readSchema(web.IDBDatabase db) {
 }
 
 Future<web.IDBDatabase> _createDatabase(
+  MayChange leave,
   String name,
   _DatabaseSchema schema,
   String key,
@@ -201,7 +203,7 @@ Future<web.IDBDatabase> _createDatabase(
   StorageError failed(Object? failure) => mapWriteFailure(key, failure);
   final web.IDBOpenDBRequest request;
   try {
-    request = indexedDb.open(name, schema.version);
+    request = openAtVersion(leave, name, schema.version);
   } catch (error) {
     return Future<web.IDBDatabase>.error(failed(error));
   }
@@ -263,35 +265,56 @@ Future<web.IDBDatabase> _createDatabase(
   return completer.future;
 }
 
-Future<List<_StoredRecord>> _readAllRecords(
+/// Reads every record of every store in [storeNames] of [db] in one read-only
+/// transaction, so the copy is one snapshot of the volume.
+Future<Map<String, List<_StoredRecord>>> _readAllStores(
   web.IDBDatabase db,
-  String storeName,
+  List<String> storeNames,
   String key,
 ) {
-  final tx = transactionOn(db, storeName.toJS, 'readonly');
-  final request = tx.objectStore(storeName).openCursor();
-
-  final records = <_StoredRecord>[];
-  final completer = Completer<List<_StoredRecord>>();
+  final tx = transactionOn(
+    db,
+    [for (final s in storeNames) s.toJS].toJS,
+    'readonly',
+  );
+  final out = <String, List<_StoredRecord>>{};
+  final completer = Completer<Map<String, List<_StoredRecord>>>();
   StorageError failed(Object? failure) => mapReadFailure(key, failure);
-  request.onsuccess = guarded(completer, failed, (web.Event event) {
-    final cursor = request.result;
-    if (cursor == null) {
-      completer.complete(records);
+  var next = 0;
+
+  void openNext() {
+    if (next == storeNames.length) {
+      completer.complete(out);
       return;
     }
-    final valueCursor = cursor as web.IDBCursorWithValue;
-    records.add(_StoredRecord(key: valueCursor.key, value: valueCursor.value));
-    valueCursor.continue_();
-  }).toJS;
-  request.onerror = guarded(completer, failed, (web.Event event) {
-    completer.completeError(failed(request.error ?? 'the cursor failed'));
-  }).toJS;
+    final storeName = storeNames[next];
+    final records = <_StoredRecord>[];
+    out[storeName] = records;
+    final request = tx.objectStore(storeName).openCursor();
+    request.onsuccess = guarded(completer, failed, (web.Event event) {
+      final cursor = request.result;
+      if (cursor == null) {
+        next++;
+        openNext();
+        return;
+      }
+      final valueCursor = cursor as web.IDBCursorWithValue;
+      records.add(
+        _StoredRecord(key: valueCursor.key, value: valueCursor.value),
+      );
+      valueCursor.continue_();
+    }).toJS;
+    request.onerror = guarded(completer, failed, (web.Event event) {
+      completer.completeError(failed(request.error ?? 'the cursor failed'));
+    }).toJS;
+  }
+
+  openNext();
   return completer.future;
 }
 
 Future<void> _writeAllRecords(
-  web.IDBDatabase db,
+  MayChange leave,
   _StoreSchema store,
   List<_StoredRecord> records,
   String key,
@@ -300,7 +323,7 @@ Future<void> _writeAllRecords(
   if (records.isEmpty) return Future<void>.value();
 
   return commit(
-    db,
+    leave,
     [store.name],
     key,
     (tx) {

@@ -30,6 +30,7 @@ import '../../../tool/compat/core/ops.dart';
 import '../../../tool/compat/core/run.dart';
 import '../../../tool/compat/core/text.dart';
 import '../../../tool/compat/native/cross_version.dart';
+import '../../../tool/compat/native/old_states.dart';
 import '../../harness/timeouts.dart';
 import 'compat_today_cellar.dart';
 
@@ -86,7 +87,7 @@ Future<void> _runStack(int seed, String stack) async {
   try {
     final folder = '${root.path}/store';
     // The seed's own mix, the one the committed fixtures and the plan use.
-    final ops = generateOps(seed, _total, mix: opMixOfSeed(seed));
+    final ops = generateOps(seed, _total, mix: opMixOf(1, stack, seed));
     final model = ModelStore(defects: api1KnownDefectsFor(stack));
 
     // (a) the release writes its half; its answers agree with the model.
@@ -98,7 +99,7 @@ Future<void> _runStack(int seed, String stack) async {
       count: _split,
       first: 0,
       stack: stack,
-      environment: {'CELLAR_COMPAT_MIX': mixNameOfSeed(seed)},
+      environment: {'CELLAR_COMPAT_MIX': mixNameOf(1, stack, seed)},
     );
     for (var i = 0; i < _split; i++) {
       final expected = model.apply(ops[i]);
@@ -359,7 +360,7 @@ Future<List<String>> _tableDiffs({
       ));
   final root = Directory(scratch).absolute.createTempSync('table_cond_');
   try {
-    final ops = generateOps(seed, 200, mix: opMixOfSeed(seed));
+    final ops = generateOps(seed, 200, mix: opMixOf(1, stack, seed));
     final sequence = [for (final token in tokens) _opOfToken(token, ops)];
     final run = await runTagStore(
       tag: _tag,
@@ -370,7 +371,7 @@ Future<List<String>> _tableDiffs({
       first: 0,
       stack: stack,
       environment: {
-        'CELLAR_COMPAT_MIX': mixNameOfSeed(seed),
+        'CELLAR_COMPAT_MIX': mixNameOf(1, stack, seed),
         'CELLAR_COMPAT_SELECT': tokens.join(','),
       },
     );
@@ -537,7 +538,33 @@ void _registerConditionTests() {
   });
 }
 
+/// The committed states of `old_states_battery.dart` are what the release's
+/// real code leaves.
+void _registerOldStatesTest() {
+  test(
+    'the committed old states are what $_tag makes',
+    () async {
+      final root = Directory(
+        Platform.environment['CELLAR_COMPAT_SCRATCH'] ??
+            (throw StateError(
+              'set CELLAR_COMPAT_SCRATCH to a folder for the temp packages',
+            )),
+      ).absolute.createTempSync('old_states_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      addTearDown(() => killRunningTagProcesses(under: root.path));
+      expect(
+        withoutClock(encodeOldStates(await makeOldStates(_tag, root.path))),
+        withoutClock(File(oldStatesPath).readAsStringSync()),
+        reason: 'tool/compat/make_old_states.dart writes the file again',
+      );
+    },
+    tags: 'cross-version',
+    timeout: t(60),
+  );
+}
+
 void registerCompatCrossVersionTests() {
+  _registerOldStatesTest();
   _registerConditionTests();
   _registerAdapterTests();
   _registerKillTests();

@@ -8,7 +8,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart'
     show
-        EncryptedBackend,
         ObjectNotFoundError,
         KeyConflictError,
         StorageBackend,
@@ -20,7 +19,8 @@ import 'package:test/test.dart';
 
 import '../../batteries/key_namespace_battery.dart';
 import '../../batteries/move_bucket_battery.dart';
-import '../../harness/fake_encryptor.dart';
+import '../../batteries/move_prefix_battery.dart';
+import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
 
@@ -39,13 +39,7 @@ void registerFileSystemKeyNamespaceTests() {
     late Directory tempRoot;
     var counter = 0;
     setUpAll(() async => tempRoot = await makeTempDir('key_namespace_fs_'));
-    tearDownAll(() async {
-      try {
-        await tempRoot.delete(recursive: true);
-      } on FileSystemException {
-        // A failed delete is ignored: the folder is left in the temp area.
-      }
-    });
+    tearDownAll(() => deleteTempDir(tempRoot));
 
     group('FileSystemBackend over VolatileFileSystem', () {
       late VolatileFileSystem disk;
@@ -64,16 +58,22 @@ void registerFileSystemKeyNamespaceTests() {
         disk.resetCounts();
         await backend.write('d1/d2/d3/k', one);
 
-        // The reads: the bucket's clock (readFile 1), and the file lookups of
-        // the write (statFile 2, fileExists 1). No listing: the commit needs no
-        // walk. The folder looks (folderExists 4): the reserved folder and the
-        // bucket, before the pass that flushes their names, and the reserved
-        // and the owners folder, before the owner file is made. The chain of
-        // the key is flushed with no look at it.
+        // The reads, one comment line per number:
+        //   readFile 4: the clock, three times: the fill's permission, the
+        //     commit's permission, and the commit's tick, and
+        //     the format mark's content, read under the volume lock before the
+        //     first write
+        //   fileExists 2: the format mark's existence, before its read
+        //     (readFileSystemFormatMark), and the sidecar's existence, before the
+        //     clock is taken (commitLocked's hadSidecar)
+        //   statFile 2, folderExists 4: as before; no listing: the commit needs
+        //     no walk. The folders look: the reserved folder and the bucket,
+        //     before the pass that flushes their names, and the reserved and the
+        //     owners folder, before the owner file is made.
         expect(disk.calls, {
           'statFile': 2,
-          'fileExists': 1,
-          'readFile': 1,
+          'fileExists': 2,
+          'readFile': 4,
           'folderExists': 4,
         });
         // Derived from the commit's mutations, one per call the fake counts (a
@@ -85,15 +85,17 @@ void registerFileSystemKeyNamespaceTests() {
         //      bucket are flushed
         //   5  the format mark's temp is written (2), flushed, renamed over the
         //      mark, and the reserved folder is flushed
+        //   2  before the mark's temp, the locks folder and the volume's lock
+        //      file are created: the mark is written under that lock
         //   1  the key's folder is created
         //   2  the body's temp is written
-        //   2  the locks folder and the stripe's lock file are created
+        //   1  the stripe's lock file is created
         //   2  the clock is created and written
         //   6  the sidecar's temp is written (2), the two temps are flushed (2),
         //      the sidecar's is renamed over it, and its folder is flushed
         //   1  the body is renamed over the key
         //   4  the chain is flushed: d3, d2, d1 and the bucket
-        expect(disk.mutations, 34);
+        expect(disk.mutations, 35);
         expect(disk.listings, isEmpty);
       });
 
@@ -159,7 +161,7 @@ void registerFileSystemKeyNamespaceTests() {
         final options = const WriteOptions(contentType: 'c/t');
         await backend.write('a', one, options);
         await expectLater(
-          backend.move('a', 'a/x'),
+          backend.capabilities.mover!.move('a', 'a/x'),
           throwsA(isA<KeyConflictError>()),
         );
         expect(await filesOf(disk), ['/s/a', '/s/a.meta.json']);
@@ -167,7 +169,7 @@ void registerFileSystemKeyNamespaceTests() {
         await backend.delete('a');
         await backend.write('b/x', one, options);
         await expectLater(
-          backend.move('b/x', 'b'),
+          backend.capabilities.mover!.move('b/x', 'b'),
           throwsA(isA<KeyConflictError>()),
         );
         expect(await filesOf(disk), ['/s/b/x', '/s/b/x.meta.json']);
@@ -207,11 +209,11 @@ void registerFileSystemKeyNamespaceTests() {
 
     runKeyNamespaceBattery(
       'FileSystemBackend',
-      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+      (_) => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runKeyNamespaceBattery(
       'FileSystemBackend over VolatileFileSystem',
-      () => tracked(
+      (_) => tracked(
         fileSystemBackendWithSeams(
           '/volatile/${counter++}',
           os: VolatileFileSystem(),
@@ -220,31 +222,42 @@ void registerFileSystemKeyNamespaceTests() {
     );
     runKeyNamespaceBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => tracked(
-        EncryptedBackend(
-          inner: tracked(
+      (bucket) => tracked(
+        encryptedOver(
+          bucket: bucket,
+          tracked(
             fileSystemBackendWithSeams(
               '/volatile/${counter++}',
               os: VolatileFileSystem(),
             ),
           ),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('namespace-key'),
         ),
       ),
     );
 
+    runBulkOverlapBattery(
+      'FileSystemBackend',
+      (_) => FileSystemBackend('${tempRoot.path}/${counter++}'),
+    );
+    runBulkOverlapBattery(
+      'EncryptedBackend over FileSystemBackend',
+      (bucket) => tracked(
+        encryptedOver(
+          bucket: bucket,
+          tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+        ),
+      ),
+    );
     runMoveBucketBattery(
       'FileSystemBackend',
-      () => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
+      (_) => tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
     );
     runMoveBucketBattery(
       'EncryptedBackend over FileSystemBackend',
-      () => tracked(
-        EncryptedBackend(
-          inner: tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
-          encryptor: FakeEncryptor(),
-          keyResolver: const FixedKeyResolver('namespace-key'),
+      (bucket) => tracked(
+        encryptedOver(
+          bucket: bucket,
+          tracked(FileSystemBackend('${tempRoot.path}/${counter++}')),
         ),
       ),
     );

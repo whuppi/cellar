@@ -12,7 +12,7 @@ import 'package:cellar/src/contract/key_locks.dart';
 /// lock as well, by polling; no queue of this instance serialises them.
 ///
 /// A take that finds the lock held answers null when it does not wait, and
-/// waits [lockWait] when it does, then throws the `WriteError` of [typed]. Any
+/// waits [lockWait] when it does, then throws the `WriteBusyError` of [typed]. Any
 /// other failure of a take is a `WriteError` too.
 final class FileSystemKeyLocks implements KeyLocks {
   /// The locks of the bucket whose port is [os].
@@ -40,7 +40,7 @@ final class FileSystemKeyLocks implements KeyLocks {
   final Future<T> Function<T>(String key, Future<T> Function() body) typed;
 
   /// Runs the backend's opening, as a write does before it changes anything.
-  final Future<void> Function() opening;
+  final Future<void> Function(String key) opening;
 
   /// Tells the backend's one notice that the system has no file locks.
   final void Function() noticeMissingLocks;
@@ -57,7 +57,7 @@ final class FileSystemKeyLocks implements KeyLocks {
   }) async {
     checkNotDisposed();
     return typed<KeyLock?>(key, () async {
-      await opening();
+      await opening(key);
       final StoreLock lock;
       try {
         lock = await os.lockFile(
@@ -70,15 +70,15 @@ final class FileSystemKeyLocks implements KeyLocks {
         Error.throwWithStackTrace(busy, stack);
       }
       noticeMissingLocks();
-      return _KeyHold(lock, holds: os.lockSupported);
+      return _KeyHold(() => typed(key, lock.release), holds: os.lockSupported);
     });
   }
 }
 
 final class _KeyHold implements KeyLock {
-  _KeyHold(this._lock, {required this.holds});
+  _KeyHold(this._giveUp, {required this.holds});
 
-  final StoreLock _lock;
+  final Future<void> Function() _giveUp;
   bool _released = false;
 
   @override
@@ -88,6 +88,6 @@ final class _KeyHold implements KeyLock {
   Future<void> release() async {
     if (_released) return;
     _released = true;
-    await _lock.release();
+    await _giveUp();
   }
 }

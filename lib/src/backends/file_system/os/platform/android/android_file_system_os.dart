@@ -26,6 +26,10 @@ class AndroidFileSystemOs extends UnixFileSystemOs with NoBackupExclusion {
   Future<HeldFile?> holdOpen(String path) async =>
       holdOpenProcFd(path, numbers);
 
+  /// `fsync` returns once the change is on the disk.
+  @override
+  Future<bool> keepsOrder(String first, {required String? then}) async => true;
+
   /// The system clears the app's cache folder file by file when short of
   /// space.
   @override

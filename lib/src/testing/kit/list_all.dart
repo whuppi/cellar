@@ -2,9 +2,9 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 
 /// Every object of [backend] under [prefix] with its metadata: the walk of
-/// `listPage` with information. For tests that read a whole backend. A
-/// corrupt encrypted object, whose information is null, is listed with its
-/// stored size and `encrypted` true.
+/// `listPage` with information. For tests that read a whole backend. An object
+/// whose information is null is taken for a corrupt encrypted one: it is
+/// listed with its stored size and `encrypted` true.
 Future<List<ObjectInfo>> listAll(StorageBackend backend, String prefix) async {
   final infos = <ObjectInfo>[];
   String? cursor;

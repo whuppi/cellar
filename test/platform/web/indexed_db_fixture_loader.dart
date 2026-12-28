@@ -166,7 +166,7 @@ Future<void> plantCurrentObject(
             'metadata': metadata,
             'writtenAt': when,
             'generation': generation,
-            'lease': 'lease-$key',
+            'lease': generation,
             'partCount': 1,
             'crc32': null,
           }.jsify()!,

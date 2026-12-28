@@ -13,6 +13,7 @@ import 'package:cellar/src/cellar/lifecycle/lifecycle_runner.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
 
+import '../../harness/bytes_by.dart';
 import '../../harness/step_log.dart';
 import 'indexed_db_helpers.dart';
 
@@ -20,8 +21,7 @@ var _databases = 0;
 
 const Duration _bound = Duration(seconds: 20);
 
-Uint8List _bytes(int length, [int value = 1]) =>
-    Uint8List.fromList(List.filled(length, value));
+Uint8List _bytes(int length, [int value = 1]) => bytesBy(length, (_) => value);
 
 /// The stored bytes of every object the scope lists, by a fresh walk.
 Future<int> _walk(StorageScope scope) async {
@@ -109,14 +109,14 @@ void runIndexedDbOtherWritersBattery() {
 
   group('the count of commits in IndexedDB', () {
     test(
-      'own commits move no mark, however many are in flight or fail',
+      'own commits change no token, however many are in flight or fail',
       () async {
         final tabs = _twoTabs();
         final a = tabs.a;
         final b = tabs.b;
         final writers = _writers(a);
         await a.write('seed', _bytes(10));
-        final before = await writers.mark();
+        final before = await writers.commitToken();
         final random = Random(7);
         var failed = 0;
         final answers = <int>[];
@@ -136,18 +136,18 @@ void runIndexedDbOtherWritersBattery() {
                 _ => a.write('k${random.nextInt(5)}', _bytes(10 + i * 40)),
               },
             // Marks taken while commits are in flight, or have failed.
-            writers.mark().then<void>(answers.add),
-            writers.mark().then<void>(answers.add),
+            writers.commitToken().then<void>(answers.add),
+            writers.commitToken().then<void>(answers.add),
           ]).boundedStep(_bound, 'every concurrent call finishes');
         }
         expect(failed, greaterThan(0), reason: 'some commits failed');
         expect(answers, hasLength(50));
-        expect(answers.toSet(), {before}, reason: 'no mark moved');
-        expect(await writers.mark(), before);
+        expect(answers.toSet(), {before}, reason: 'no token changed');
+        expect(await writers.commitToken(), before);
 
-        // The control: a commit of the other instance moves the mark.
+        // The control: a commit of the other instance changes the token.
         await b.write('other', _bytes(5));
-        expect(await writers.mark(), isNot(before));
+        expect(await writers.commitToken(), isNot(before));
       },
     );
 
@@ -156,12 +156,12 @@ void runIndexedDbOtherWritersBattery() {
       final a = tabs.a;
       final b = tabs.b;
       await a.write('k', _bytes(5));
-      final mark = await _writers(a).mark();
+      final token = await _writers(a).commitToken();
       await StorageScope(b).writeState(_bytes(12));
       await StorageScope(b, keyPrefix: 'p').writeState(_bytes(12));
-      expect(await _writers(a).mark(), mark);
+      expect(await _writers(a).commitToken(), token);
       await b.write('o', _bytes(1));
-      expect(await _writers(a).mark(), isNot(mark));
+      expect(await _writers(a).commitToken(), isNot(token));
     });
 
     test('the record that holds the count is in no listing and hides no other '
@@ -237,34 +237,34 @@ void runIndexedDbOtherWritersBattery() {
       expect(await hasOrphan(), isFalse);
       await expectListings();
 
-      final before = await _writers(b).mark();
+      final before = await _writers(b).commitToken();
       await a.deletePrefix('');
       expect(await a.list(''), isEmpty);
       expect(await rawObjectKeys(name), isEmpty);
       expect(await rawPartRows(name), isEmpty);
       expect(
-        await _writers(b).mark(),
+        await _writers(b).commitToken(),
         before + 1,
         reason: 'a clear counts as one commit and never resets the count',
       );
       await a.write('after', _bytes(3));
-      expect(await _writers(b).mark(), before + 2);
+      expect(await _writers(b).commitToken(), before + 2);
     });
 
     test('a store written before the count existed opens and counts from '
         'zero', () async {
       final name = 'cellar_other_writers_old_${_databases++}';
-      await ensureStoreSchema(name);
+      await makeOldStore(name);
       await plantOldChunkedObject(name, 'old', _bytes(30));
 
       final backend = IndexedDbBackend(databaseName: name);
       addTearDown(backend.dispose);
       expect(await backend.exists('absent'), isFalse);
       await waitForOldStoreDrained(name, backend);
-      expect(await _writers(backend).mark(), 0);
+      expect(await _writers(backend).commitToken(), 0);
       expect([for (final info in await backend.list('')) info.key], ['old']);
       await backend.write('new', _bytes(5));
-      expect(await _writers(backend).mark(), 0);
+      expect(await _writers(backend).commitToken(), 0);
     });
   });
 }

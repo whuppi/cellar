@@ -15,7 +15,8 @@ import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/format/name_check.dart';
 import 'package:cellar/src/format/record_check.dart' show FormatSpecViolation;
 import 'package:cellar/src/format/specs.dart' show formatSpecs;
-import 'package:cellar/src/rules/key_validation.dart' show reservedFolderName;
+import 'package:cellar/src/rules/key_validation.dart'
+    show reservedFolderName, tombstoneSuffix;
 
 /// A [FileSystemOs] for one bucket whose files live under the base folder.
 final class SpecCheckedFileSystemOs implements FileSystemOs {
@@ -70,6 +71,54 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     _check(path, call);
   }
 
+  /// Whether the format lists the name of [path], which lies in the reserved
+  /// folder. Everything in that folder with another name was put there by
+  /// someone else, a file manager or an application, and is not cellar's to
+  /// delete or rename: every sweep that lists a folder of cellar's asks this
+  /// first and leaves the name alone.
+  bool isOwnName(String path) {
+    final relative = path.substring(_base.length + 1);
+    return _ownNames.any((name) => name.hasMatch(relative));
+  }
+
+  /// The rules of the format for the names in the reserved folder. A sweep asks
+  /// at every open, so the rules of the objects are not tried.
+  static final List<RegExp> _ownNames = [
+    for (final rule in _spec.names)
+      if (rule.pattern.startsWith('^${RegExp.escape(reservedFolderName)}/'))
+        RegExp(rule.pattern),
+  ];
+
+  /// Whether the file at [path] is a tombstone of this format, or outside the
+  /// reserved folder one of the first format's. A file in the folder of an
+  /// engine is the engine's, whatever its name.
+  bool isTombstone(String path) {
+    final relative = path.substring(_base.length + 1);
+    if (_engineFile.hasMatch(relative)) return false;
+    if (_tombstoneName.hasMatch(relative)) return true;
+    return !relative.startsWith('$reservedFolderName/') &&
+        ruleFor(_oldest, relative)?.id == _tombstone;
+  }
+
+  static const String _tombstone = 'tombstone';
+
+  /// Whether the file at [path], outside the reserved folder, is a write temp
+  /// of the first format's.
+  bool isOlderWriteTemp(String path) {
+    final relative = path.substring(_base.length + 1);
+    return !relative.startsWith('$reservedFolderName/') &&
+        ruleFor(_oldest, relative)?.id == 'writeTemp';
+  }
+
+  /// The name of a tombstone of this format, in any folder.
+  static final RegExp _tombstoneName = RegExp(
+    '(?:^|/)${RegExp.escape(tombstoneSuffix)}[0-9a-f]{16}\$',
+  );
+
+  static final RegExp _engineFile = RegExp(
+    '^${RegExp.escape(reservedFolderName)}/volumes/.*/\\.v[0-9a-f]{16}/data/',
+  );
+
   /// Checks that [path] names something the file-system spec lists, relative
   /// to the base folder. [baseAllowed] lets the base folder itself through,
   /// for the calls that act on it (creating it, the backup exclusion).
@@ -113,6 +162,9 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   bool get dropsTrailingDots => _inner.dropsTrailingDots;
 
   @override
+  bool get olderWriteDeletedFirst => _inner.olderWriteDeletedFirst;
+
+  @override
   String baseOf(String given) => _inner.baseOf(given);
 
   @override
@@ -151,28 +203,39 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   bool isCrossDevice(FileSystemException error) => _inner.isCrossDevice(error);
 
   @override
+  Future<bool> keepsOrder(String first, {required String? then}) =>
+      _inner.keepsOrder(first, then: then);
+
+  @override
   bool isPathTooLong(FileSystemException error) => _inner.isPathTooLong(error);
+
+  @override
+  bool isAbsent(FileSystemException error) => _inner.isAbsent(error);
+
+  @override
+  bool isFolderGone(FileSystemException error) => _inner.isFolderGone(error);
+
+  @override
+  bool mayBeFolderGoing(FileSystemException error) =>
+      _inner.mayBeFolderGoing(error);
 
   @override
   Future<bool> sameFile(String pathA, String pathB) =>
       _inner.sameFile(pathA, pathB);
 
   @override
-  Future<void> sweepTombstones(String baseDir) {
+  Future<void> sweepTombstones(
+    String baseDir, {
+    required bool Function(String path) isTombstone,
+  }) {
     _check(baseDir, 'sweepTombstones', baseAllowed: true);
-    return _inner.sweepTombstones(baseDir);
+    return _inner.sweepTombstones(baseDir, isTombstone: isTombstone);
   }
 
   @override
   Future<bool> excludeFromBackup(String directoryPath) {
     _check(directoryPath, 'excludeFromBackup', baseAllowed: true);
     return _inner.excludeFromBackup(directoryPath);
-  }
-
-  @override
-  Future<void> takeOverBackupExclusion(String directoryPath) {
-    _check(directoryPath, 'takeOverBackupExclusion', baseAllowed: true);
-    return _inner.takeOverBackupExclusion(directoryPath);
   }
 
   @override
@@ -242,6 +305,14 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
     await for (final entry in _inner.listFolder(path, recursive: recursive)) {
       _checkListed(path, entry.path);
       yield entry;
+    }
+  }
+
+  @override
+  Stream<String> linksUnder(String path) async* {
+    await for (final link in _inner.linksUnder(path)) {
+      _checkListed(path, link);
+      yield link;
     }
   }
 
@@ -316,6 +387,18 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   }) {
     _check(path, 'lockFile');
     return _inner.lockFile(path, wait: wait, shared: shared);
+  }
+
+  @override
+  Future<bool?> isLockFree(String path) {
+    _check(path, 'isLockFree');
+    return _inner.isLockFree(path);
+  }
+
+  @override
+  Future<bool> deleteFreeLock(String path) {
+    _check(path, 'deleteFreeLock');
+    return _inner.deleteFreeLock(path);
   }
 
   @override

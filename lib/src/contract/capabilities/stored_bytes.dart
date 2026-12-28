@@ -6,8 +6,10 @@ import 'dart:async';
 /// `ObjectEntry.storedBytes` for a key, on the same backend at the same
 /// moment. A key that a listing does not return (a sidecar, a write temp, a
 /// part of a body) has none and is never reported.
+///
+/// Closed: no minor adds a subtype.
 sealed class StoredBytesReport {
-  /// Base of the two reports.
+  /// Base of the three reports.
   const StoredBytesReport();
 }
 
@@ -108,14 +110,17 @@ final class StoredBytesChanging extends StoredBytesReport {
 ///   backend cannot say what happened. A failure after the commit point still
 ///   closes the notice with what is true.
 /// - A mutation that changes nothing a listing answers and never starts a
-///   commit (a delete of a key that does not exist, a refused key, a failure
-///   before `before` is read) makes neither.
+///   commit (a refused key, a failure before `before` is read) makes neither.
+///   A delete of a key that does not exist makes neither on the filesystem
+///   and the part store; on IndexedDB it makes a notice and closes it with 0
+///   before and after.
 /// - The closing [StoredBytesChanged] is made before the mutation's future
 ///   completes, synchronously. A caller that awaits a write and then asks a
 ///   listener's total sees the write in it.
-/// - Reports for one key arrive in the order the mutations committed, and
-///   each one's `before` is the previous one's `after`: the size is read
-///   inside the key's commit queue, never before it.
+/// - Reports for one key arrive in the order the mutations committed. The size
+///   is read inside the key's commit queue, never before it, so each one's
+///   `before` is the previous one's `after`, unless another instance or a
+///   delete of a prefix changed the key between the two.
 /// - A change of many keys by an amount the backend does not measure is
 ///   reported as [StoredBytesUnknown] before the work starts and again after
 ///   it ends, so a count that began in between is spoiled by the second.
@@ -124,6 +129,9 @@ final class StoredBytesChanging extends StoredBytesReport {
 ///
 /// A listener never relies on when a listing changes relative to a report:
 /// the notice names the key before any listing can show the change.
+///
+/// No 2.x release adds a member or a parameter here. A new ability is a new
+/// capability, or a second interface that extends this one.
 abstract interface class StoredBytesReporter {
   /// Calls [onReport] for every report from now on; the function it answers
   /// stops that.

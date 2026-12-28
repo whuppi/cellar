@@ -72,6 +72,24 @@ void registerFileSystemLockTests() {
       expect(os.lockSupported, isTrue);
     });
 
+    test('says whether a lock is free without making a file, and deletes a '
+        'lock file only while nobody holds it', () async {
+      expect(await os.isLockFree(lock), isFalse);
+      expect(await os.deleteFreeLock(lock), isFalse);
+      expect(File(lock).existsSync(), isFalse);
+
+      final held = await os.lockFile(lock);
+      final other = currentFileSystemOs();
+      expect(await other.isLockFree(lock), isFalse);
+      expect(await other.deleteFreeLock(lock), isFalse);
+      expect(File(lock).existsSync(), isTrue);
+
+      await held.release();
+      expect(await other.isLockFree(lock), isTrue);
+      expect(await other.deleteFreeLock(lock), isTrue);
+      expect(File(lock).existsSync(), isFalse);
+    });
+
     test('leaves the file readable and writable while it is held', () async {
       final held = await os.lockFile(lock);
       await File(lock).writeAsBytes([1, 2, 3]);

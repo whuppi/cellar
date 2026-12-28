@@ -9,9 +9,10 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:cellar/backend.dart'
-    show BackendCapabilities, KeyLockSpace, WriteError;
+    show BackendCapabilities, KeyLockSpace, WriteBusyError;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
-import 'package:cellar/testing.dart' show CheckOutcome, KeyLocksConformance;
+import 'package:cellar/testing.dart'
+    show CheckOutcome, KeyLocksConformance, KeyLocksStack;
 import 'package:test/test.dart';
 
 import '../../harness/in_memory_backend.dart';
@@ -54,7 +55,7 @@ void registerKeyLocksTests() {
 
     runKeyLocksBattery('FileSystemBackend', () {
       final dir = freshStore();
-      return (
+      return KeyLocksStack(
         backend: FileSystemBackend(dir),
         openSecond: () async => FileSystemBackend(dir),
       );
@@ -70,7 +71,7 @@ void registerKeyLocksTests() {
     test('the suite passes every check as not applicable over a backend that '
         'offers none', () async {
       final suite = KeyLocksConformance(
-        create: () => (
+        create: (_) => KeyLocksStack(
           backend: InMemoryBackend(),
           openSecond: () async => InMemoryBackend(),
         ),
@@ -108,7 +109,7 @@ void registerKeyLocksTests() {
           exclusive: true,
           wait: true,
         ),
-        throwsA(isA<WriteError>()),
+        throwsA(isA<WriteBusyError>()),
       );
       await held!.release();
     }, timeout: t(10));
@@ -155,7 +156,7 @@ void registerKeyLocksTests() {
       final backend = fileSystemBackendWithSeams(
         '/store',
         os: disk,
-        onNotice: notes.add,
+        onNotice: (notice) => notes.add(notice.message),
       );
       final first = await backend.capabilities.keyLocks!.take(
         'k',

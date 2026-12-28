@@ -39,8 +39,10 @@ final class OldPageWorker {
     return OldPageWorker._(web.Worker(url.toJS), url);
   }
 
-  /// Opens a Cellar named [name] at version 1 and keeps it open.
-  Future<void> open(String name) async => _call('open', name);
+  /// Opens a Cellar named [name] at version 1, with [keyPrefix], and keeps it
+  /// open.
+  Future<void> open(String name, {String? keyPrefix}) async =>
+      _call('open', keyPrefix == null ? name : '$name\n$keyPrefix');
 
   /// Writes [text] under [key] as UTF-8, with the content type and metadata.
   Future<void> write(

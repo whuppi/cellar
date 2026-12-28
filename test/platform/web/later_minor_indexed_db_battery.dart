@@ -11,6 +11,7 @@ import 'package:cellar/backend.dart';
 import 'package:test/test.dart';
 
 import '../../batteries/later_minor_shared.dart';
+import '../../harness/test_scoped_store.dart';
 import '../../harness/timeouts.dart';
 import 'indexed_db_helpers.dart';
 
@@ -29,8 +30,9 @@ final class IndexedDbLaterMinor implements LaterMinorOwner {
   String get label => 'indexed_db';
 
   @override
-  StorageBackend engine(Durability? durability) =>
-      IndexedDbBackend(databaseName: _name, durability: durability!);
+  StorageBackend engine(Durability? durability) => endsWithTest(
+    IndexedDbBackend(databaseName: _name, durability: durability!),
+  );
 
   @override
   Future<List<String>> objectKeys() async => [

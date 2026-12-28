@@ -48,15 +48,18 @@ Future<List<ObjectInfo>> _objectsOf(StorageBackend backend) async => [
 /// namespace through the `Cellar` facade over the backend [create] builds.
 ///
 /// Platform-blind, so every runner calls it with the stacks it can build.
-void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
+void runKeyNamespaceBattery(
+  String name,
+  StorageBackend Function(String bucket) create,
+) {
   group('Key namespace over $name', () {
     late StorageBackend backend;
     late StorageBackend other;
     late Cellar cellar;
 
     setUp(() async {
-      backend = create();
-      other = create();
+      backend = create('main');
+      other = create('other');
       cellar = Cellar.withBackends({
         'main': backend,
         'other': other,
@@ -80,10 +83,7 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
                 cellar.writeStream(key, Stream.value(_bytes)),
                 throwsA(refused),
               );
-              await expectLater(
-                () async => cellar.exists(key),
-                throwsA(refused),
-              );
+              expect(await cellar.exists(key), isFalse);
               // The bucket's state record is no object of the caller's.
               expect(
                 (await backend.list('')).where((o) => !isStateKey(o.key)),
@@ -96,20 +96,18 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
               await expectLater(cellar.copy('src', key), throwsA(refused));
               await expectLater(cellar.move('src', key), throwsA(refused));
               expect(await cellar.read('src'), _bytes);
-              await expectLater(
-                () async => cellar.exists(key),
-                throwsA(refused),
-              );
+              expect(await cellar.exists(key), isFalse);
             });
 
-            test('is refused by replaceMetadata and patchMetadata', () async {
+            test('is a key with no object for replaceMetadata and '
+                'patchMetadata', () async {
               await expectLater(
                 cellar.replaceMetadata(key, metadata: {'k': 'v'}),
-                throwsA(refused),
+                throwsA(isA<ObjectNotFoundError>()),
               );
               await expectLater(
                 cellar.patchMetadata(key, set: {'k': 'v'}),
-                throwsA(refused),
+                throwsA(isA<ObjectNotFoundError>()),
               );
             });
 
@@ -167,7 +165,7 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
         expect(await _objectsOf(other), isEmpty);
       });
 
-      group('every operation over one reserved key', () {
+      group('over one reserved key', () {
         const key = 'p/x.meta.json';
         final refused = isA<InvalidKeyError>().having(
           (e) => e.message,
@@ -178,32 +176,45 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
         // Each closure is async, so a refusal made before the call returns is a
         // failed future, as it is for the calls that refuse later.
         final ops = <String, Future<Object?> Function()>{
-          'read': () async => cellar.read(key),
-          'readStream': () async => cellar.readStream(key).drain<void>(),
-          'readRange': () async => cellar.readRange(key, start: 0, length: 1),
-          'head': () async => cellar.head(key),
-          'exists': () async => cellar.exists(key),
-          'delete': () async => cellar.delete(key),
-          'materialize': () async => cellar.materialize(key),
-          'copy from': () async => cellar.copy(key, 'dst/ok'),
+          'write': () async => cellar.write(key, _bytes),
           'copy to': () async => cellar.copy('src', key),
-          'move from': () async => cellar.move(key, 'dst/moved'),
           'move to': () async => cellar.move('src', key),
-          'replaceMetadata': () async =>
-              cellar.replaceMetadata(key, metadata: {'k': 'v'}),
-          'patchMetadata': () async =>
-              cellar.patchMetadata(key, set: {'k': 'v'}),
           'volumes.create': () async => cellar.volumes.create(key),
-          'list (prefix)': () async => cellar.list('p/x.meta.json/'),
-          'listKeys (prefix)': () async => cellar.listKeys('p/x.meta.json/'),
-          'deletePrefix (prefix)': () async =>
-              cellar.deletePrefix('p/x.meta.json/'),
         };
         for (final op in ops.entries) {
           test('${op.key} refuses the key', () async {
             await expectLater(op.value(), throwsA(refused));
           });
         }
+
+        // An object an earlier build stored under the key must be reachable, so
+        // these calls answer for it as for any key: here, that there is none.
+        final absent = <String, Future<Object?> Function()>{
+          'read': () async => cellar.read(key),
+          'readStream': () async => cellar.readStream(key).drain<void>(),
+          'readRange': () async => cellar.readRange(key, start: 0, length: 1),
+          'copy from': () async => cellar.copy(key, 'dst/ok'),
+          'move from': () async => cellar.move(key, 'dst/moved'),
+          'replaceMetadata': () async =>
+              cellar.replaceMetadata(key, metadata: {'k': 'v'}),
+          'patchMetadata': () async =>
+              cellar.patchMetadata(key, set: {'k': 'v'}),
+        };
+        for (final op in absent.entries) {
+          test('${op.key} finds no object', () async {
+            await expectLater(op.value(), throwsA(isA<ObjectNotFoundError>()));
+          });
+        }
+
+        test('head, exists, delete, a listing and a prefix delete take the '
+            'key', () async {
+          expect(await cellar.head(key), isNull);
+          expect(await cellar.exists(key), isFalse);
+          await cellar.delete(key);
+          expect(await cellar.listKeys(key), isEmpty);
+          expect(await cellar.list('p/x.meta.json/'), isEmpty);
+          await cellar.deletePrefix('p/x.meta.json/');
+        });
       });
     });
 
@@ -222,7 +233,7 @@ void runKeyNamespaceBattery(String name, StorageBackend Function() create) {
 
       setUp(() async {
         tenant = Cellar.withBackends(
-          {'main': create(), 'other': create()},
+          {'main': create('main'), 'other': create('other')},
           defaultBucket: 'main',
           keyPrefix: 'user/alice',
         );

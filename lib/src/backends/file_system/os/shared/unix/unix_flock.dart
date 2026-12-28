@@ -21,10 +21,24 @@ import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:ffi/ffi.dart';
 
-/// Thrown by [tryFlock] when the filesystem of the file has no file locks.
+/// Thrown by [tryFlock] when the system answered that the filesystem of the
+/// file has no file locks.
 final class LockUnsupported implements Exception {
-  /// The filesystem has no file locks.
-  const LockUnsupported();
+  /// The lock failed with [error].
+  const LockUnsupported(this.error);
+
+  /// What the failed lock reported.
+  final FileSystemException error;
+}
+
+/// Thrown by [tryFlock] when the system had no lock record to give
+/// ([UnixNumbers.noLockRecord]).
+final class NoLockRecord implements Exception {
+  /// The lock failed with [error].
+  const NoLockRecord(this.error);
+
+  /// What the failed lock reported.
+  final FileSystemException error;
 }
 
 /// Thrown by [tryFlock] when the file could not be opened, whatever the
@@ -43,8 +57,8 @@ const int _interruptedTries = 16;
 /// Takes a lock on the file at [path] without waiting: shared when [shared],
 /// else exclusive. Answers null when another holds it in the way. Throws
 /// [LockOpenFailed] when the file cannot be opened, [LockUnsupported] when the
-/// filesystem has no file locks, and a [FileSystemException] for any other
-/// failure.
+/// filesystem has no file locks, [NoLockRecord] when the system had no record
+/// for the lock, and a [FileSystemException] for any other failure.
 StoreLock? tryFlock(String path, UnixNumbers numbers, {bool shared = false}) {
   final native = path.toNativeUtf8();
   try {
@@ -66,8 +80,10 @@ StoreLock? tryFlock(String path, UnixNumbers numbers, {bool shared = false}) {
     }
     _close(fd);
     if (code == numbers.wouldBlock) return null;
-    if (numbers.unsupported.contains(code)) throw const LockUnsupported();
-    throw posixFailure('flock failed', path, code);
+    final failure = posixFailure('flock failed', path, code);
+    if (numbers.unsupported.contains(code)) throw LockUnsupported(failure);
+    if (code == numbers.noLockRecord) throw NoLockRecord(failure);
+    throw failure;
   } finally {
     calloc.free(native);
   }

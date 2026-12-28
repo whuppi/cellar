@@ -29,8 +29,8 @@ const fileSystemFormat1_0 = StoreSpec(
     NameRule(
       'body',
       pattern:
-          r'^(?!.*\.meta\.json$)(?!.*\.cellar_write\.[0-9a-f]+$)'
-          r'(?!.*\.cellar_tombstone\.[0-9a-f]+$).+$',
+          r'^(?!.*\.meta\.json$)(?!.*\.cellar_write\.[0-9a-f]{13}$)'
+          r'(?!.*\.cellar_tombstone\.[0-9a-f]{13}$).+$',
       nameClass: NameClass.owned,
     ),
     NameRule(
@@ -39,17 +39,20 @@ const fileSystemFormat1_0 = StoreSpec(
       nameClass: NameClass.owned,
       record: fileSystemSidecar1_0,
     ),
-    // A streamed write's temp. Not pinned at v1.0.0: the width of the stamp.
+    // A streamed write's temp. The stamp is the clock in microseconds, in hex:
+    // 13 digits from 1978 to 2112. A name with the marker and another ending is
+    // a caller's object, since 1.0.0 refused no key.
     NameRule(
       'writeTemp',
-      pattern: r'^.+\.cellar_write\.[0-9a-f]+$',
+      pattern: r'^.+\.cellar_write\.[0-9a-f]{13}$',
       nameClass: NameClass.transient,
     ),
-    // Windows only: a file renamed aside before its delete. Not pinned at
-    // v1.0.0: whether 1.0.0 swept these at open, and the width of the stamp.
+    // Windows only: a file renamed aside before its delete, with the same
+    // stamp. 1.0.0 swept every name with the marker at its opening, on Windows
+    // alone.
     NameRule(
       'tombstone',
-      pattern: r'^.+\.cellar_tombstone\.[0-9a-f]+$',
+      pattern: r'^.+\.cellar_tombstone\.[0-9a-f]{13}$',
       nameClass: NameClass.transient,
     ),
   ],

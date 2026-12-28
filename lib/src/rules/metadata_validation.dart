@@ -2,12 +2,10 @@ import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// Validate the metadata an application gives to a write.
 ///
-/// Throws an [ArgumentError] naming the first key that is one of the names
-/// cellar keeps in a stored record (`encrypted`, `originalSize`) or that
-/// begins with `cellar.`, which is reserved for names cellar adds
-/// (`cellar.encryptionChunkSize` is the first).
-/// Rename the key: the check is the
-/// same on every platform, so an app that passes it on one passes on all.
+/// Throws an [ArgumentError] naming the first key that begins with `cellar.`,
+/// which cellar reserves for names it adds (`cellar.encrypted` is one).
+/// Rename the key: the check is the same on every platform, so an app that
+/// passes it on one passes on all.
 ///
 /// Called by `Cellar` and `StorageScope`, where the caller is the
 /// application. A layer between them does not call it: what it receives
@@ -15,13 +13,6 @@ import 'package:cellar/src/rules/reserved_metadata.dart';
 /// [refuseOwnMetadataNames]).
 void validateMetadata(Map<String, String> metadata) {
   for (final name in metadata.keys) {
-    if (reservedMetadataNames.contains(name)) {
-      throw ArgumentError.value(
-        name,
-        'metadata',
-        'is a name cellar keeps in a stored record; use another name',
-      );
-    }
     if (name.startsWith(reservedMetadataPrefix)) {
       throw ArgumentError.value(
         name,

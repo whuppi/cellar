@@ -66,17 +66,20 @@ Future<List<String>> _pagesOf(
 /// The walk of one stack, named [label]: once per object, pages that are cuts
 /// of the walk, and nothing held between entries. [create] builds the stack, a
 /// new one for each law.
-void runWalkBattery(String label, StorageBackend Function() create) {
+void runWalkBattery(
+  String label,
+  StorageBackend Function(String bucket) create,
+) {
   group('walk over $label', () {
     test('two full walks of an unchanged store yield the same keys', () async {
-      final backend = create();
+      final backend = create('b');
       await _writeAll(backend, _hardCases);
       expect(await _keysOf(backend), unorderedEquals(await _keysOf(backend)));
     });
 
     test('each object of the hard cases is yielded once, and a prefix '
         'selects its keys', () async {
-      final backend = create();
+      final backend = create('b');
       await _writeAll(backend, _hardCases);
       final all = await _keysOf(backend);
       expect(all.toSet(), _hardCases.toSet());
@@ -91,7 +94,7 @@ void runWalkBattery(String label, StorageBackend Function() create) {
     test(
       'pages of 1, 2, 3 and 1,000 joined cover the walk once each',
       () async {
-        final backend = create();
+        final backend = create('b');
         await _writeAll(backend, _hardCases);
         final walked = await _keysOf(backend);
         for (final limit in [1, 2, 3, 1000]) {
@@ -106,7 +109,7 @@ void runWalkBattery(String label, StorageBackend Function() create) {
 
     test('pausing a walk holds nothing: writes and deletes complete, the '
         'resume lists nothing that is gone', () async {
-      final backend = create();
+      final backend = create('b');
       await _writeAll(backend, _hardCases);
       final entries = <String>[];
       final done = Completer<void>();
@@ -141,7 +144,7 @@ void runWalkBattery(String label, StorageBackend Function() create) {
 
     test('an entry and its info describe one version when a head reads a '
         'replacement, in a page and in a walk', () async {
-      final backend = create();
+      final backend = create('b');
       await _writeAll(backend, _hardCases);
       final paged = await HeadReplacingBackend(
         backend,
@@ -161,7 +164,7 @@ void runWalkBattery(String label, StorageBackend Function() create) {
 
     group('Cellar.list and listKeys sort by UTF-16 code unit', () {
       test('with a key outside the basic plane', () async {
-        final backend = create();
+        final backend = create('b');
         final cellar = Cellar.withBackends({'b': backend}, defaultBucket: 'b');
         await cellar.open();
         await _writeAll(backend, _hardCases);
@@ -174,7 +177,7 @@ void runWalkBattery(String label, StorageBackend Function() create) {
 
       test('with an emoji against U+FF71, which UTF-8 would order the other '
           'way', () async {
-        final backend = create();
+        final backend = create('b');
         final cellar = Cellar.withBackends({'b': backend}, defaultBucket: 'b');
         await cellar.open();
         // U+1F600 is the surrogate pair D83D DE00, which sorts before U+FF71

@@ -1,0 +1,20 @@
+name: cellar_doc_samples
+description: >-
+  The code that the README shows, compiled so it cannot rot. A package of its
+  own, since the samples for a database engine use drift and sqlite3 and cellar
+  does not. Not published; cellar is the path dependency below.
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  cellar:
+    path: ../..
+  drift: ^2.36.0
+  sqlite3: ^3.9.3
+  web: ^1.1.0
+
+dev_dependencies:
+  # The rules of ../../analysis_options.yaml
+  lints: ^6.0.0

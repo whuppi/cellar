@@ -18,7 +18,7 @@ void runKeyLocksBattery(
 ) {
   group('key locks — $label', () {
     final suite = KeyLocksConformance(
-      create: create,
+      create: (_) => create(),
       timeFactor: kitTimeFactor,
     );
     for (final check in suite.checks) {

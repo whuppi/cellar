@@ -10,6 +10,8 @@
 #   stack encrypt-check: prints the release encryptor's bytes for the check
 #     plaintexts instead of running ops (the folder, seed, count and first are
 #     then ignored).
+#   stack states: makes the states of runner/bin/states.dart.in, each in a folder
+#     of its own under the store folder (seed, count and first are ignored).
 #
 # The driver is TODAY's: tool/compat/core and the api folder are copied from this
 # tree into a temp package, and the tag's worktree supplies only the cellar library
@@ -38,7 +40,7 @@ repo="$(cd "$here/../.." && pwd)"
 case "$api" in
   1)
     case "$stack" in
-      plain|chunked|chunked64|chunkedEncrypted|encrypted|encrypt-check) ;;
+      plain|chunked|chunked64|chunkedEncrypted|encrypted|encrypt-check|states) ;;
       *) echo "run_tag.sh: stack $stack is not defined" >&2; exit 2 ;;
     esac
     adapter_src=adapter.dart.in
@@ -94,6 +96,7 @@ for extra in part_folder compat_part_store; do
 done
 cp "$here/runner/open_api_$api.dart.in" "$pkg/lib/api/open.dart"
 cp "$here/runner/bin/run.dart.in" "$pkg/bin/run.dart"
+cp "$here/runner/bin/states.dart.in" "$pkg/bin/states.dart"
 sed -e "s|@SDK_CONSTRAINT@|$sdk_constraint|" \
     -e "s|@CELLAR_PATH@|$worktree_path|" \
     "$here/runner/pubspec.yaml.in" > "$pkg/pubspec.yaml"
@@ -107,4 +110,8 @@ else
   echo "pub get: online" >&2
 fi
 
-"$sdk_dart" run bin/run.dart "$folder" "$seed" "$count" "$first" "$stack"
+if [ "$stack" = "states" ]; then
+  "$sdk_dart" run bin/states.dart "$folder"
+else
+  "$sdk_dart" run bin/run.dart "$folder" "$seed" "$count" "$first" "$stack"
+fi

@@ -4,8 +4,8 @@ import 'package:cellar/src/contract/list_page.dart';
 import 'package:meta/meta.dart';
 
 /// The oldest objects a walk has seen that may be evicted, ordered by
-/// `(age date, key)`: the entry's `ObjectInfo.agedFrom` where it has one,
-/// else its `lastModified`; never more than [capacity], and, when [need] is
+/// `(age date, lastModified, key)`: the entry's `ObjectInfo.agedFrom` where it
+/// has one, else its `lastModified`; never more than [capacity], and, when [need] is
 /// set, no entry that the older ones already cover: the entries older than
 /// the newest one held sum to less than [need] bytes.
 ///
@@ -30,8 +30,8 @@ class EvictionCandidates {
   final int? need;
 
   /// The pass's clock: an entry dated after it ranks as dated at it, so an
-  /// object written by a clock that was ahead goes after every entry dated now
-  /// or earlier, as an entry written recently would.
+  /// object written by a clock that was ahead goes after every entry dated
+  /// earlier, as an entry written recently would.
   final DateTime? ceiling;
 
   /// The pass's believed time: an entry's age stamp is ranked against this
@@ -64,20 +64,22 @@ class EvictionCandidates {
 
   DateTime _rankOf(ObjectEntry entry) {
     final stamp = entry.info?.agedFrom;
-    if (stamp != null) {
-      final cap = stampCeiling ?? ceiling;
-      return cap != null && stamp.isAfter(cap) ? cap : stamp;
-    }
-    final top = ceiling;
-    return top != null && entry.lastModified.isAfter(top)
-        ? top
-        : entry.lastModified;
+    if (stamp != null) return _capped(stamp, stampCeiling ?? ceiling);
+    return _capped(entry.lastModified, ceiling);
   }
+
+  DateTime _capped(DateTime time, DateTime? cap) =>
+      cap != null && time.isAfter(cap) ? cap : time;
 
   int _compare(ObjectEntry a, ObjectEntry b) {
     _comparisons++;
-    final byTime = _rankOf(a).compareTo(_rankOf(b));
-    return byTime != 0 ? byTime : a.key.compareTo(b.key);
+    final byStamp = _rankOf(a).compareTo(_rankOf(b));
+    if (byStamp != 0) return byStamp;
+    final byModified = _capped(
+      a.lastModified,
+      ceiling,
+    ).compareTo(_capped(b.lastModified, ceiling));
+    return byModified != 0 ? byModified : a.key.compareTo(b.key);
   }
 
   /// Whether [entry] belongs among the oldest the pass needs: it is older

@@ -19,11 +19,11 @@ bool callsDatabases(String line) {
   return _databasesCall.hasMatch(code);
 }
 
-/// Every line under lib that calls `databases()`, as `path:line: text`,
+/// Every line under [root] that calls `databases()`, as `path:line: text`,
 /// sorted by path then line.
-List<String> databasesSites() {
+List<String> databasesSites([String root = 'lib']) {
   final found = <(String, int, String)>[];
-  final directory = Directory('lib');
+  final directory = Directory(root);
   if (directory.existsSync()) {
     for (final entity in directory.listSync(recursive: true)) {
       if (entity is! File) continue;
@@ -69,6 +69,28 @@ void main() {
       reason:
           'read cellar records or open one database name instead:\n'
           '${found.join('\n')}',
+    );
+  });
+
+  // Firefox before 126 has no `databases()`, and the suite runs on 111.
+  test('a web test lists the databases only where it looked for the call', () {
+    const looksFirst = {'test/platform/web/indexed_db_helpers.dart'};
+    final users = <String>[];
+    for (final entity in Directory('test/platform/web').listSync()) {
+      if (entity is! File) continue;
+      final path = entity.path.replaceAll(r'\', '/');
+      if (!entity.readAsStringSync().contains('databasesNamed(')) continue;
+      users.add(path);
+    }
+    expect(users, looksFirst);
+    expect(
+      File(looksFirst.single).readAsStringSync(),
+      contains('if (listsDatabases) return databasesNamed(name);'),
+    );
+    expect(
+      databasesSites('test/platform/web'),
+      isEmpty,
+      reason: 'call databasesOf or databaseExists',
     );
   });
 }

@@ -2,14 +2,16 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
+
+import '../harness/bytes_by.dart';
+import '../harness/forwarding_part_store.dart';
 
 /// A stack built for [runMoveTimeBattery], with what the battery cannot reach
 /// through the contract.
 typedef MoveTimeStack = ({
   StorageBackend stack,
-  MemoryPartStore store,
+  ForwardingPartStore store,
 
   /// Stores [key]'s object as written at [when], without touching its bytes.
   Future<void> Function(String key, DateTime when) restamp,
@@ -23,9 +25,7 @@ void runMoveTimeBattery(String label, MoveTimeStack Function() create) {
     late MoveTimeStack built;
     late StorageScope scope;
     // Several parts long.
-    final data = Uint8List.fromList(
-      List.generate(64 * 1024 * 2 + 100, (i) => i % 251),
-    );
+    final data = bytesBy(64 * 1024 * 2 + 100, (i) => i % 251);
     final old = DateTime.utc(2020, 1, 1);
 
     setUp(() {

@@ -1,5 +1,5 @@
 /// The later-minor battery over the part-store owner: the injection is written
-/// straight into a [MemoryPartStore]'s records, as a later minor would write
+/// straight into a [ForwardingPartStore]'s records, as a later minor would write
 /// them, and the shared part (later_minor_shared.dart) runs the seeds. Runs in
 /// the native suite and in the web suite, since the store is platform-free.
 library;
@@ -10,11 +10,11 @@ import 'dart:typed_data';
 import 'package:cellar/backend.dart';
 import 'package:cellar/src/backends/part_store/part_store_backend.dart'
     show partStoreFormatMarkKey;
-import 'package:cellar/testing.dart' show MemoryPartStore;
 import 'package:test/test.dart';
 
 import '../harness/timeouts.dart';
 import 'later_minor_shared.dart';
+import '../harness/forwarding_part_store.dart';
 
 /// The reserved record of the later minor's stranger, beside the mark's own
 /// name in the record space.
@@ -22,7 +22,9 @@ const String _strangerKey = '.cellar/later';
 
 /// The part-store medium of one seed: a memory store the engine reopens over.
 final class PartStoreLaterMinor implements LaterMinorOwner {
-  final MemoryPartStore _store = MemoryPartStore(maxValueBytes: 64 * 1024);
+  final ForwardingPartStore _store = ForwardingPartStore.memory(
+    maxValueBytes: 64 * 1024,
+  );
 
   @override
   String get label => 'part_store';
