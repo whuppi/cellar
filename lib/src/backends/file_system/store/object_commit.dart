@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show FileSystemException;
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:cellar/src/foundation/callbacks.dart';
@@ -566,6 +567,57 @@ final class ObjectCommit {
     }
   }
 
+  /// How many bytes are copied and summed before they are handed to the disk:
+  /// a third of a millisecond of work on a desktop machine.
+  static const int _sliceLength = 256 * 1024;
+
+  /// The slice of [bytes] that begins at [at], as a copy that is added to
+  /// [crc]: the caller may change its own list while the disk writes, and the
+  /// sum has to be of what the file holds.
+  static Uint8List _sliceOf(List<int> bytes, int at, Crc32 crc) {
+    final slice = Uint8List(min(_sliceLength, bytes.length - at))
+      ..setRange(0, min(_sliceLength, bytes.length - at), bytes, at);
+    crc.add(slice);
+    return slice;
+  }
+
+  /// Writes [bytes] to [sink] and, unless [crc] is null, adds what it writes to
+  /// [crc]. While the disk writes one slice the next is made ready, so at most
+  /// two are held.
+  Future<void> _addTo(FileWriter sink, List<int> bytes, Crc32? crc) async {
+    if (crc == null) return sink.add(bytes);
+    Future<void>? before;
+    for (var at = 0; at < bytes.length; at += _sliceLength) {
+      final slice = _sliceOf(bytes, at, crc);
+      if (before != null) await before;
+      _context.checkNotStopped();
+      before = sink.add(slice);
+    }
+    if (before != null) await before;
+  }
+
+  /// Runs [write] on a sink of the file at [temp] and closes it, also when
+  /// [write] fails.
+  static Future<void> _throughSink(
+    MayChange fill,
+    String temp,
+    Future<void> Function(FileWriter sink) write,
+  ) async {
+    final sink = await fill.os.openWrite(temp);
+    try {
+      await write(sink);
+      await sink.close();
+    } catch (error, stack) {
+      try {
+        await sink.close();
+      } on FileSystemException {
+        // The sink may already be broken; removing the temp is what
+        // matters.
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
   /// What `FileSystemBackend.writeStream` does.
   Future<void> writeStream(
     String key,
@@ -596,27 +648,16 @@ final class ObjectCommit {
       // upload would otherwise be served as complete.
       late final FilledBody streamed;
       streamed = FilledBody((fill, temp, {required wantCrc}) async {
-        final sink = await fill.os.openWrite(temp);
-        streamed.begun = true;
         final crc = wantCrc ? Crc32() : null;
-        var bytesWritten = 0;
-        try {
+        await _throughSink(fill, temp, (sink) async {
+          streamed.begun = true;
+          var bytesWritten = 0;
           await for (final chunk in source) {
-            await sink.add(chunk);
-            crc?.add(chunk);
+            await _addTo(sink, chunk, crc);
             bytesWritten += chunk.length;
             tell(() => options.onProgress?.call(bytesWritten, null));
           }
-          await sink.close();
-        } catch (error, stack) {
-          try {
-            await sink.close();
-          } on FileSystemException {
-            // The sink may already be broken; removing the temp is what
-            // matters.
-          }
-          Error.throwWithStackTrace(error, stack);
-        }
+        });
         return crc?.value;
       });
       await replace(
@@ -655,8 +696,17 @@ final class ObjectCommit {
       await replace(
         file,
         FilledBody((fill, temp, {required wantCrc}) async {
-          await fill.os.writeFile(temp, bytes);
-          return wantCrc ? Crc32.of(bytes) : null;
+          if (!wantCrc) {
+            await fill.os.writeFile(temp, bytes);
+            return null;
+          }
+          final crc = Crc32();
+          if (bytes.length <= _sliceLength) {
+            await fill.os.writeFile(temp, _sliceOf(bytes, 0, crc));
+          } else {
+            await _throughSink(fill, temp, (sink) => _addTo(sink, bytes, crc));
+          }
+          return crc.value;
         }),
         contentType: options.contentType,
         metadata: options.metadata,

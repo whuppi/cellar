@@ -14,6 +14,7 @@ import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/large_bytes.dart';
 
 /// Reads an object: its bytes, its information, its checksum.
 final class ObjectReads {
@@ -89,10 +90,13 @@ final class ObjectReads {
     final kept = _context.verifyReads
         ? await _opening.reading(key, () => _keptCrc(path))
         : null;
+    final crc = Crc32();
     final bytes = await _opening.reading(key, () async {
       if (OwnFiles.mayBe(key)) await _ownFiles.refuse(key);
       try {
-        return await _context.os.readFile(path);
+        final bytes = await _context.os.readFile(path);
+        if (kept != null) await addInTurns(crc, bytes);
+        return bytes;
       } on FileSystemException catch (error, stack) {
         // Subtype varies by substrate (PathNotFoundException on the real
         // filesystem, base FileSystemException on dart:io-compatible
@@ -104,7 +108,7 @@ final class ObjectReads {
         Error.throwWithStackTrace(error, stack);
       }
     });
-    if (kept != null) await _checkRead(key, path, kept, Crc32.of(bytes));
+    if (kept != null) await _checkRead(key, path, kept, crc.value);
     return bytes;
   }
 
