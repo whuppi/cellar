@@ -27,6 +27,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/store_access.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/foundation/sort_in_turns.dart';
 import 'package:cellar/src/rules/write_conditions.dart';
 import 'package:meta/meta.dart';
 
@@ -712,8 +713,7 @@ final class Cellar {
   /// Not for: a large bucket; use walk.
   Future<List<ObjectInfo>> list(String prefix, {String? bucket}) async {
     final infos = await _stores.scopeFor(bucket).list(prefix);
-    infos.sort((a, b) => a.key.compareTo(b.key));
-    return infos;
+    return sortInTurns(infos, (a, b) => a.key.compareTo(b.key));
   }
 
   /// One page of at most [limit] objects whose key starts with [prefix], and
@@ -759,8 +759,7 @@ final class Cellar {
   /// Not for: a large bucket; use walk.
   Future<List<String>> listKeys(String prefix, {String? bucket}) async {
     final keys = await _stores.scopeFor(bucket).listKeys(prefix);
-    keys.sort((a, b) => a.compareTo(b));
-    return keys;
+    return sortInTurns(keys, (a, b) => a.compareTo(b));
   }
 
   // ══════════════════════════════════════════════════════════════════════
