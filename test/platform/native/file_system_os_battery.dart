@@ -22,6 +22,7 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/win32_number
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../harness/dart_io_win32_calls.dart';
@@ -1229,7 +1230,7 @@ void registerFileSystemOsTests() {
       final dir = await makeTempDir('os_seam_slices_');
       addTearDown(() => dir.delete(recursive: true));
       final path = '${dir.path}${Platform.pathSeparator}object';
-      const slice = 256 * 1024;
+      const slice = 1024 * 1024;
       final os = currentFileSystemOs();
       for (final length in [0, 1, slice - 1, slice, slice + 1, 3 * slice + 5]) {
         final written = Uint8List.fromList(
@@ -1252,6 +1253,35 @@ void registerFileSystemOsTests() {
         }
       }
     }, timeout: t(15));
+
+    test('a file that another program shortens while it is read ends with the '
+        'bytes that were there, and no error', () async {
+      final dir = await makeTempDir('os_seam_shortened_');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}${Platform.pathSeparator}object';
+      final written = Uint8List.fromList(
+        List<int>.generate(12 * 1024 * 1024, (i) => (i * 7 + 3) & 0xFF),
+      );
+      const kept = 1024 * 1024 + 5;
+      final os = currentFileSystemOs();
+      var shortened = 0;
+      for (var turns = 0; turns < 16; turns++) {
+        await File(path).writeAsBytes(written);
+        final reading = os.readFile(path);
+        for (var i = 0; i < turns; i++) {
+          await eventLoopTurn();
+        }
+        final file = File(path).openSync(mode: FileMode.append);
+        file
+          ..truncateSync(kept)
+          ..closeSync();
+        final read = await reading;
+        expect(read.length, inInclusiveRange(kept, written.length));
+        expect(read, Uint8List.sublistView(written, 0, read.length));
+        if (read.length < written.length) shortened++;
+      }
+      expect(shortened, isPositive, reason: 'no read met the shorter file');
+    }, timeout: t(30));
 
     test(
       'iOS exclusion round-trips through the CFURL resource layer',

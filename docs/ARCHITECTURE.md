@@ -564,7 +564,7 @@ a checksum is written in slices of 256 KiB, each a copy that is summed and then
 written, so the checksum is of the bytes in the file also when the caller
 changes its buffer meanwhile; the part store and IndexedDB copy and sum a part
 the same way. One call of a `SealCipher` is one piece, and cellar cannot pause
-inside it. A file is read in slices of 256 KiB into one list, since one read of
+inside it. A file is read in slices of 1 MiB into one list, since one read of
 all of it arrives in one step. What still grows with the data is what a platform
 hands over in one piece: the value of a record of 1.0.0 in a browser, and in
 WebAssembly a new list of Dart's as long as the whole body. Held by

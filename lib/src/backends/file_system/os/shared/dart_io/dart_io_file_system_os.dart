@@ -15,8 +15,9 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
 
-/// The bytes one read asks the system for.
-const int _readChunk = 256 * 1024;
+/// The bytes one read asks the system for. A read of 16 MiB in slices of this
+/// length takes as long as in one call, and in slices of 256 KiB a third longer.
+const int _readChunk = 1024 * 1024;
 
 /// The behavior every file system class shares: the file operations that use
 /// `dart:io` alone. A system's class extends it and supplies the ones that need
