@@ -13,8 +13,15 @@ import 'forwarding_part_store.dart';
 /// sorts all of them for every page, which would be this fake's own block in a
 /// measurement of the engine.
 final class TurningPartStore extends ForwardingPartStore {
-  /// A store that takes values up to [maxValueBytes] bytes.
-  TurningPartStore({super.maxValueBytes}) : super.memory();
+  /// A store that takes values up to [maxValueBytes] bytes. With [handsOver] the
+  /// read of a whole part answers the list that was put, where the store in
+  /// memory copies it in one step.
+  TurningPartStore({super.maxValueBytes, this.handsOver = false})
+    : super.memory();
+
+  /// Whether a whole part is answered with no copy.
+  final bool handsOver;
+  final Map<(String, int), Uint8List> _put = {};
 
   List<String>? _ordered;
 
@@ -93,6 +100,7 @@ final class TurningPartStore extends ForwardingPartStore {
   @override
   Future<void> putPart(String generation, int index, Uint8List bytes) async {
     await super.putPart(generation, index, bytes);
+    if (handsOver) _put[(generation, index)] = bytes;
     await eventLoopTurn();
   }
 
@@ -103,12 +111,10 @@ final class TurningPartStore extends ForwardingPartStore {
     int start = 0,
     int? length,
   }) async {
-    final bytes = await super.readPart(
-      generation,
-      index,
-      start: start,
-      length: length,
-    );
+    final put = start == 0 && length == null ? _put[(generation, index)] : null;
+    final bytes =
+        put ??
+        await super.readPart(generation, index, start: start, length: length);
     await eventLoopTurn();
     return bytes;
   }
@@ -116,6 +122,7 @@ final class TurningPartStore extends ForwardingPartStore {
   @override
   Future<void> deleteParts(String generation) async {
     await super.deleteParts(generation);
+    _put.removeWhere((part, _) => part.$1 == generation);
     await eventLoopTurn();
   }
 }

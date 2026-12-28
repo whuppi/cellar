@@ -65,12 +65,10 @@ void runChunkDrainInMemoryBattery() {
       );
     }, timeout: t(60));
   });
-  // A part store in memory hands over a part as the one list it holds. A store
-  // that copies a large chunk in one step would be measured as the drain.
   runLargeChunkDrainBattery(
     'PartStoreBackend',
     () async => _parts(1024 * 1024),
-    createOld: () async => _parts(_largeChunk),
+    createOld: () async => _parts(_largeChunk, handsOver: true),
   );
 }
 
@@ -109,9 +107,11 @@ Future<void> _drained(StorageBackend old, StorageBackend current) async {
 
 int _byte(int i) => i * 7 + 3;
 
-StorageBackend _parts(int partSize) => endsWithTest(
+/// With [handsOver], a copy that the store makes of a large chunk is not measured
+/// as the drain's.
+StorageBackend _parts(int partSize, {bool handsOver = false}) => endsWithTest(
   PartStoreBackend(
-    store: TurningPartStore(maxValueBytes: partSize),
+    store: TurningPartStore(maxValueBytes: partSize, handsOver: handsOver),
     partSize: partSize,
   ),
 );
