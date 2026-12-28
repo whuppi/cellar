@@ -337,9 +337,7 @@ final class ObjectListing {
         run = [];
       }
       // The disk is faster than this loop, and its batches would queue up.
-      if (siblings.length % 128 == 0) {
-        if (LoopShare.due() case final turn?) await turn;
-      }
+      if (LoopShare.dueAt(siblings.length) case final turn?) await turn;
     }
     if (run.isNotEmpty) runs.add(run..sort(_bySortKey));
     return (
@@ -389,9 +387,7 @@ final class ObjectListing {
     }
     for (final (i, (:name, :sortKey, :entry)) in sorted.indexed) {
       // A cursor near the end skips every name before it.
-      if (i % 256 == 255) {
-        if (LoopShare.due() case final turn?) await turn;
-      }
+      if (LoopShare.dueAt(i) case final turn?) await turn;
       if (level == 0 && name == keys.reservedFolderName) continue;
       List<String>? below;
       if (cursorKey != null) {

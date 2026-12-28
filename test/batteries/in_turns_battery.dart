@@ -33,12 +33,25 @@ Uint8List _data(int length) => bytesBy(length, (i) => i * 7 + 3);
 /// Holds each piece to what it answers and to the pauses it makes.
 void runInTurnsBattery() {
   group('LoopShare', () {
+    // The clock starts at the first ask of an isolate.
+    setUp(() async => LoopShare.due());
+
     test('a turn is due once the share is used up, and not before', () async {
       _useUpTheShare();
       final turn = LoopShare.due();
       expect(turn, isNotNull);
       await turn;
       expect(LoopShare.due(), isNull);
+    }, timeout: t(10));
+
+    test('of many small pieces every 256th asks', () async {
+      _useUpTheShare();
+      final asked = [
+        for (var i = 0; i < 1024; i++)
+          if (LoopShare.dueAt(i) case final turn?) (i, turn),
+      ];
+      expect([for (final (i, _) in asked) i], [255, 511, 767, 1023]);
+      await Future.wait([for (final (_, turn) in asked) turn]);
     }, timeout: t(10));
 
     test('the turn lets an event that waits come first', () async {

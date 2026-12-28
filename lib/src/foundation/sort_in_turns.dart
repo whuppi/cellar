@@ -51,9 +51,7 @@ Future<List<T>> _merged<T>(
   var j = 0;
   while (i < a.length && j < b.length) {
     out.add(compare(a[i], b[j]) <= 0 ? a[i++] : b[j++]);
-    if (out.length % 256 == 0) {
-      if (LoopShare.due() case final turn?) await turn;
-    }
+    if (LoopShare.dueAt(out.length) case final turn?) await turn;
   }
   return out
     ..addAll(a.skip(i))

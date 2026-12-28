@@ -403,8 +403,8 @@ final class LeftoverSweep {
       (files, _) = await _sweepWalk();
     }
     final onlyCopies = <String>[];
-    for (final path in files) {
-      if (LoopShare.due() case final turn?) await turn;
+    for (final (i, path) in files.indexed) {
+      if (LoopShare.dueAt(i) case final turn?) await turn;
       if (_context.isDisposed) return;
       final isOlder = _context.os.isOlderWriteTemp(path);
       final isTemp = isOlder || _paths.isWriteTemp(path);

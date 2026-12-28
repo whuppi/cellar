@@ -31,6 +31,11 @@ abstract final class LoopShare {
   static Future<void>? due() =>
       systemClock.monotonic() - _lastTurn < share ? null : _turn();
 
+  /// [due], for the piece at [index] of many small ones, such as the names of a
+  /// folder: it asks at every 256th. An ask reads the clock, about 30 ns in a
+  /// compiled program, which is as much as the work on one name in some loops.
+  static Future<void>? dueAt(int index) => index % 256 == 255 ? due() : null;
+
   static Future<void> _turn() async {
     await eventLoopTurn();
     _lastTurn = systemClock.monotonic();
