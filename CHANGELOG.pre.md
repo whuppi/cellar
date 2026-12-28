@@ -15,6 +15,7 @@ No API and no stored byte changes: large objects and large stores no longer free
 - Fixed a freeze when a bucket on the filesystem with thousands of objects opens or is listed, also with `listPage` — the open and the listing now pause
 - Fixed a page that drops frames in the first open after the upgrade from 1.0.0, while cellar moves the objects that 1.0.0 stored — the move now pauses, between two objects and inside a large one
 - Fixed slow checksums: a bucket with `checksum: true` or `verifyReads: true` writes and reads large objects several times faster, most of all in a browser and in files on Android, iOS, macOS and Linux, where the system's own zlib sums the bytes
+- Fixed an upgrade from 1.0.0 that stops until the next open when a storage backend of your own throws an error that is not a `StorageError` — the error is now reported once, `dispose` does not throw it a second time, and the next lifecycle run goes on with the move
 - Fixed an object that `verify` calls damaged when you change the buffer you gave to `write` or `writeStream` before the call completes — the checksum is now of the bytes that cellar stored
 
 ## 2.0.0-dev.0
