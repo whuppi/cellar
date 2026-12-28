@@ -376,17 +376,22 @@ final class UpgradeDrain {
   }
 
   /// Runs `work` unawaited. `dispose` waits for it. A store error ends it
-  /// quietly, and the owed removal stays for the next open.
+  /// quietly, and the owed removal stays for the next open. Any other error is
+  /// heard once, as [running] says.
   void track(Future<Object?> work) {
     late final Future<void> done;
-    done = work.then<void>(
-      (_) {},
-      onError: (Object error) {
-        if (error is! StorageError) throw error;
-      },
-    );
+    Future<void> finish() async {
+      try {
+        await work;
+      } on StorageError {
+        // The next open finishes the removal.
+      } finally {
+        _finishing.remove(done);
+      }
+    }
+
+    done = finish();
     _finishing.add(done);
-    unawaited(done.whenComplete(() => _finishing.remove(done)));
   }
 
   /// Streams the copy of an old object into the current backend, only when no
@@ -510,6 +515,10 @@ final class UpgradeDrain {
       }
     } on StorageError {
       // The next open drains what is left.
+    } on Object {
+      running = Future<void>.value();
+      drainSkipped = true;
+      rethrow;
     } finally {
       _draining = false;
       final unsafe = _alone.unsafe && !_unsafeNoticed;
