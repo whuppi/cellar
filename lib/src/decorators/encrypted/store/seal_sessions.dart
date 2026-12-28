@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cellar/src/decorators/encrypted/sealed/overwrite.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
@@ -94,33 +95,32 @@ final class OpenSeal {
     final proves = !_lengthProven && last == frame.chunkCount - 1;
     final step = max(1, _mostAtOnce ~/ (frame.chunkSize + sealTagLength));
     final parts = <Uint8List>[];
-    for (var at = first; at <= last; at += step) {
-      final to = min(at + step - 1, last);
-      final chunks = await _open(at, to, withEnd: proves && to == last);
-      final partStart = max(start, at * frame.chunkSize);
-      final part = Uint8List(min(end, (to + 1) * frame.chunkSize) - partStart);
-      for (final (i, chunk) in chunks.indexed) {
-        final chunkStart = (at + i) * frame.chunkSize;
-        final from = max(0, start - chunkStart);
-        part.setRange(
-          chunkStart + from - partStart,
-          min(end, chunkStart + chunk.length) - partStart,
-          chunk,
-          from,
+    try {
+      for (var at = first; at <= last; at += step) {
+        final to = min(at + step - 1, last);
+        final chunks = await _open(at, to, withEnd: proves && to == last);
+        final partStart = max(start, at * frame.chunkSize);
+        final part = Uint8List(
+          min(end, (to + 1) * frame.chunkSize) - partStart,
         );
-        overwrite(chunk);
+        for (final (i, chunk) in chunks.indexed) {
+          final chunkStart = (at + i) * frame.chunkSize;
+          final from = max(0, start - chunkStart);
+          part.setRange(
+            chunkStart + from - partStart,
+            min(end, chunkStart + chunk.length) - partStart,
+            chunk,
+            from,
+          );
+          overwrite(chunk);
+        }
+        parts.add(part);
       }
-      parts.add(part);
+      if (parts.length == 1) return parts.removeLast();
+      return await joinInTurns(parts);
+    } finally {
+      parts.forEach(overwrite);
     }
-    if (parts.length == 1) return parts.single;
-    final out = Uint8List(end - start);
-    var filled = 0;
-    for (final part in parts) {
-      out.setAll(filled, part);
-      filled += part.length;
-      overwrite(part);
-    }
-    return out;
   }
 
   /// The most stored bytes that one read of a range asks for, unless a single

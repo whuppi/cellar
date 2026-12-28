@@ -57,15 +57,3 @@ Future<Uint8List> joinInTurns(List<Uint8List> pieces) async {
   }
   return joined;
 }
-
-final Uint8List _zeros = Uint8List(_slice);
-
-/// Writes zeros over [bytes].
-///
-/// A copy from a block of zeros is a move of memory, where `fillRange` is a
-/// loop over the bytes: over a hundred times slower in a compiled program.
-void overwrite(Uint8List bytes) {
-  for (var at = 0; at < bytes.length; at += _slice) {
-    bytes.setRange(at, min(at + _slice, bytes.length), _zeros);
-  }
-}

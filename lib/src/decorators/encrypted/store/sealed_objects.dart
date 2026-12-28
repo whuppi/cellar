@@ -7,6 +7,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/object_seal.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/overwrite.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';

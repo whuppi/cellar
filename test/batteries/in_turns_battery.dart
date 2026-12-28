@@ -6,7 +6,9 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cellar/src/decorators/encrypted/sealed/overwrite.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
+import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/foundation/event_loop/loop_share.dart';
@@ -94,8 +96,13 @@ void runInTurnsBattery() {
     }, timeout: t(10));
 
     test('zeros are written over every byte, and over no byte beside', () {
-      for (final length in [0, 1, 65536, 65537, 200000]) {
-        final around = Uint8List(length + 2)..fillRange(0, length + 2, 9);
+      for (final (length, make) in [
+        for (final length in [0, 1, 32, 65536, 65537, 200000]) ...[
+          (length, Uint8List.new),
+          (length, newChunkBuffer),
+        ],
+      ]) {
+        final around = make(length + 2)..fillRange(0, length + 2, 9);
         overwrite(Uint8List.sublistView(around, 1, length + 1));
         expect(around.first, 9);
         expect(around.last, 9);
