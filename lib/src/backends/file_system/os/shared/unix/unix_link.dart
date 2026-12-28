@@ -1,7 +1,7 @@
 /// The POSIX `link` call, through `dart:ffi`: a second name for a file.
 ///
-/// The call is quick, but it still goes to the disk, so [linkPosix] runs it in
-/// one short-lived isolate and the caller's isolate never waits on it.
+/// The call is quick, but it still goes to the disk, so [linkPosix] runs it on
+/// the helper isolate and the caller's isolate never waits on it.
 library;
 
 import 'dart:ffi';

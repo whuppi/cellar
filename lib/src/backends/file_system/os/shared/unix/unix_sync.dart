@@ -34,8 +34,8 @@ enum UnixSync {
 }
 
 /// Make the data of [files], then the entries of [folders], reach the disk
-/// with [how], in one isolate. [syncPath] makes the call for one path; [errno]
-/// is read on the isolate that made the call.
+/// with [how], on the helper isolate. [syncPath] makes the call for one path;
+/// [errno] is read on the isolate that made the call.
 ///
 /// Throws [FileSystemException] naming the path and the call at the first
 /// failure and flushes nothing after it. A failed flush is never retried:
