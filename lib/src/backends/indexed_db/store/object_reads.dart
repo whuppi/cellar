@@ -26,6 +26,7 @@ import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/materialized_object.dart';
 import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/large_bytes.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
 
@@ -297,15 +298,16 @@ final class ObjectReads {
         }
         final v = await pin(key);
         try {
-          final builder = BytesBuilder(copy: false);
+          final kept = _verifyReads ? v.record.crc32 : null;
+          final crc = Crc32();
+          final parts = <Uint8List>[];
           for (var i = 0; i < v.parts.length; i++) {
-            builder.add(await v.part(i));
+            final part = await v.part(i);
+            if (kept != null) await addInTurns(crc, part);
+            parts.add(part);
           }
-          final bytes = builder.takeBytes();
-          if (_verifyReads && v.record.crc32 != null) {
-            _expectChecksum(key, v.record.crc32!, Crc32.of(bytes));
-          }
-          return bytes;
+          if (kept != null) _expectChecksum(key, kept, crc.value);
+          return await joinInTurns(parts);
         } finally {
           await v.release();
         }
@@ -352,7 +354,7 @@ final class ObjectReads {
           final blob = v.parts[i].blob;
           if (blob == null || !v.blobsAreKept) {
             final bytes = await _transactions.read(key, () => v.part(i));
-            crc?.add(bytes);
+            if (crc != null) await addInTurns(crc, bytes);
             yield bytes;
             continue;
           }
@@ -367,7 +369,7 @@ final class ObjectReads {
             final bytes =
                 (result.getProperty<JSAny?>('value'.toJS)! as JSUint8Array)
                     .toDart;
-            crc?.add(bytes);
+            if (crc != null) await addInTurns(crc, bytes);
             yield bytes;
           }
         }
@@ -479,7 +481,7 @@ final class ObjectReads {
         if (kept == null) return VerifyOutcome.noChecksum;
         final crc = Crc32();
         for (var i = 0; i < v.parts.length; i++) {
-          crc.add(await v.part(i));
+          await addInTurns(crc, await v.part(i));
         }
         _expectChecksum(key, kept, crc.value);
         return VerifyOutcome.verified;

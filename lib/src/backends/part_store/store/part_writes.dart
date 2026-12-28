@@ -12,6 +12,7 @@ import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/foundation/large_bytes.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 
 /// Writes an object: its parts, then the record that names them.
@@ -56,7 +57,7 @@ final class PartWrites {
     _records.checkWriteConditions(key, options);
     _records.checkProjectedRecord(key, options.contentType, options.metadata);
     final leave = await _mark.mayChange(create: true);
-    final crc = checksum ? Crc32.of(bytes) : null;
+    final crc = checksum ? Crc32() : null;
     await writeChunkedStream(
       leave,
       key,
@@ -71,10 +72,17 @@ final class PartWrites {
           final end = offset + partSize > bytes.length
               ? bytes.length
               : offset + partSize;
-          await put(count, Uint8List.sublistView(bytes, offset, end));
+          // The sum has to be of what the store is given, and the caller may
+          // change its own list meanwhile: a part that is summed is a copy.
+          await put(
+            count,
+            crc == null
+                ? Uint8List.sublistView(bytes, offset, end)
+                : await copyInTurns(bytes, offset, end, crc),
+          );
           count++;
         }
-        return (partCount: count, size: bytes.length, crc32: crc);
+        return (partCount: count, size: bytes.length, crc32: crc?.value);
       },
     );
   }
@@ -110,14 +118,13 @@ final class PartWrites {
         }
 
         await for (final chunk in byteStream) {
-          crc?.add(chunk);
           var offset = 0;
           while (offset < chunk.length) {
             final remaining = partSize - buffer.length;
             final take = (chunk.length - offset) < remaining
                 ? chunk.length - offset
                 : remaining;
-            buffer.add(chunk.sublist(offset, offset + take));
+            buffer.add(await copyInTurns(chunk, offset, offset + take, crc));
             offset += take;
             totalSize += take;
             if (buffer.length == partSize) await flush();

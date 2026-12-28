@@ -21,6 +21,7 @@ import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
+import 'package:cellar/src/foundation/large_bytes.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart';
@@ -105,9 +106,7 @@ final class ObjectWrites {
         while (offset < chunk.length) {
           final take = min(bodyPartSize - fill, chunk.length - offset);
           // A copy: the source may fill its buffer again for the next chunk.
-          final piece = Uint8List(take)..setRange(0, take, chunk, offset);
-          pieces.add(piece);
-          crc?.add(piece);
+          pieces.add(await copyInTurns(chunk, offset, offset + take, crc));
           fill += take;
           size += take;
           offset += take;
