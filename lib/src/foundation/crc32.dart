@@ -6,13 +6,20 @@ String crcMismatchCause(int actual, String kept) =>
     'the stored bytes have CRC-32 ${Crc32.text(actual)}, but the checksum '
     'kept with the object is $kept';
 
+/// A system's own CRC-32. [crc] is the checksum of the bytes before, 0 for
+/// none; the answer is the checksum with [bytes] added.
+typedef SystemCrc32 = int Function(int crc, Uint8List bytes);
+
 /// A running CRC-32 (the IEEE polynomial, as zip, gzip and PNG use it).
 ///
 /// Feed the bytes in any number of pieces with [add]; [value] is the
 /// checksum of everything added so far and can be read at any time.
 final class Crc32 {
-  /// A checksum of no bytes yet.
-  Crc32();
+  /// A checksum of no bytes yet. With [_system], that function sums a list of
+  /// bytes in place of the tables. The value is the same either way.
+  Crc32([this._system]);
+
+  final SystemCrc32? _system;
 
   /// The checksum of [bytes] alone.
   static int of(List<int> bytes) => (Crc32()..add(bytes)).value;
@@ -48,7 +55,13 @@ final class Crc32 {
   void add(List<int> bytes) {
     // Two loops: one that takes any list is over ten times slower for bytes in
     // a browser, once it has met a second kind of list.
-    if (bytes is Uint8List) return _addBytes(bytes);
+    if (bytes is Uint8List) {
+      final system = _system;
+      if (system == null) return _addBytes(bytes);
+      // The state is the checksum so far with every bit turned.
+      _state = system(_state ^ 0xFFFFFFFF, bytes) ^ 0xFFFFFFFF;
+      return;
+    }
     final table = _tables[0];
     var c = _state;
     for (final byte in bytes) {

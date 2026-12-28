@@ -10,9 +10,10 @@ import 'package:test/test.dart';
 
 import '../harness/timeouts.dart';
 
-/// The CRC-32 of [bytes] by the polynomial alone, with no table.
-int _byBits(List<int> bytes) {
-  var c = 0xFFFFFFFF;
+/// The CRC-32 of [bytes] by the polynomial alone, with no table, after bytes
+/// whose checksum is [crc].
+int _byBits(List<int> bytes, [int crc = 0]) {
+  var c = crc ^ 0xFFFFFFFF;
   for (final byte in bytes) {
     c ^= byte;
     for (var k = 0; k < 8; k++) {
@@ -63,6 +64,35 @@ void runCrc32FormsBattery() {
         ..add(Uint8List.sublistView(all, 333, 500))
         ..add(plain.sublist(500));
       expect(mixed.value, _byBits(all));
+    });
+
+    test('with a system\'s function in place of the tables, for lists of both '
+        'kinds', () {
+      var asked = 0;
+      int system(int crc, Uint8List bytes) {
+        asked += bytes.length;
+        return _byBits(bytes, crc);
+      }
+
+      for (var round = 0; round < 50; round++) {
+        final all = bytes(random.nextInt(3000));
+        final crc = Crc32(system);
+        var given = 0;
+        asked = 0;
+        for (var at = 0; at < all.length;) {
+          final end = min(all.length, at + 1 + random.nextInt(700));
+          final piece = Uint8List.sublistView(all, at, end);
+          if (random.nextBool()) {
+            crc.add(piece);
+            given += piece.length;
+          } else {
+            crc.add([...piece]);
+          }
+          at = end;
+        }
+        expect(crc.value, Crc32.of(all), reason: 'round $round');
+        expect(asked, given, reason: 'the function sums the byte lists');
+      }
     });
 
     test('for bytes that are all zero and all 255', () {
