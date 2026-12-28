@@ -4,6 +4,18 @@ The standard for this file: https://github.com/whuppi/ci/blob/v12.0.1/docs/CHANG
 
 <!-- Add new versions below, newest first. -->
 
+## 2.0.1-dev.0
+
+<!-- release: hold: the freeze work waits for its runs on every platform -->
+
+No API and no stored byte changes: large objects and large stores no longer freeze the app while cellar works.
+
+- Fixed an app that drops frames while a large object with a checksum is written or read — cellar now pauses between slices of the bytes, on native and on web
+- Fixed an app that drops frames while a large encrypted object is written or read — cellar now pauses between chunks and overwrites the plaintext it held much faster
+- Fixed a freeze when a bucket on the filesystem with thousands of objects opens or is listed, also with `listPage` — the open and the listing now pause
+- Fixed slow checksums: a bucket with `checksum: true` or `verifyReads: true` writes and reads large objects several times faster, most of all in a browser
+- Fixed an object that `verify` calls damaged when you change the buffer you gave to `write` or `writeStream` before the call completes — the checksum is now of the bytes that cellar stored
+
 ## 2.0.0-dev.0
 
 Data written by any 1.0.0 build opens in 2.0.0. A 1.0.0 IndexedDB store (`files` records) and 1.0.0 chunk records (`<key>__manifest`, `<key>__g<G>__c<i>`) drain into the 2.0.0 layout in the background, and the first open removes the encryption layer's 1.0.0 leftovers. On the filesystem, the first open renames each file and folder whose name holds a capital letter or is special to the system. On web, it upgrades each IndexedDB database in place, and a 1.0.0 build cannot open it afterwards. Migrating from 1.0.0: the [migration guide](https://github.com/whuppi/cellar/blob/dev/docs/MIGRATION.md#from-100-to-200) has the before and after code for every breaking change below.

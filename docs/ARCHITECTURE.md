@@ -550,6 +550,24 @@ posts a message to a `RawReceivePort` and the web posts one through a
 are throttled does not stretch the turn, and a long loop that yields through
 it lets the page draw and take input between slices.
 
+**No call holds the isolate longer for more data.** An `await` of something
+that is already there is no turn: it goes on before the event loop takes its
+next event. So a loop over the bytes or the names of a large store asks
+`LoopShare.due()` (`event_loop/loop_share.dart`) between two pieces of its
+work, and awaits the turn it answers once the isolate has worked for half a
+millisecond. `large_bytes.dart` and `sort_in_turns.dart` in
+`lib/src/foundation/` hold the loops that several layers need: the checksum, a
+copy, a join, a sort. On the filesystem a body with a checksum is written in
+slices of 256 KiB, each a copy that is summed and then written, so the checksum
+is of the bytes in the file also when the caller changes its buffer meanwhile;
+the part store and IndexedDB copy and sum a part the same way. One call of a
+`SealCipher` is one piece, and cellar cannot pause inside it. What still grows
+with the data is what the platform hands over in one piece: the bytes of a
+whole `read`, about 1 ms for 64 MiB on a desktop machine. Held by
+`test/batteries/blocking_battery.dart`, which measures each call at two sizes,
+and `test/batteries/pause_battery.dart`, which changes, writes, deletes,
+cancels and disposes while a call pauses.
+
 ---
 
 ## The platform law
