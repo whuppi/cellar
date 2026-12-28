@@ -6,6 +6,7 @@ import 'package:cellar/src/decorators/encrypted/cellar_encryption.dart';
 import 'package:cellar/src/decorators/encrypted/object_encryptor.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart'
     show checkChunkSize, cutToHeader;
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 
 /// Decrypts, as streams, the bodies of the encryptor format.
 final class StreamCipher {
@@ -105,6 +106,7 @@ final class StreamCipher {
         );
         if (plain.isNotEmpty) yield plain;
         if (isFinal) return;
+        if (LoopShare.due() case final turn?) await turn;
       }
     } finally {
       await iterator.cancel();

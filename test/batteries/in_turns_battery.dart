@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/decorators/encrypted/sealed/overwrite.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
+import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
 import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:cellar/src/foundation/crc32.dart';
@@ -16,6 +17,8 @@ import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 import 'package:cellar/src/foundation/sort_in_turns.dart';
 import 'package:test/test.dart';
 
+import '../../tool/compat/api_2/encryptor.dart';
+import '../../tool/compat/core/test_encryptor.dart';
 import '../harness/bytes_by.dart';
 import '../harness/longest_block.dart';
 import '../harness/test_seal_ciphers.dart';
@@ -225,4 +228,27 @@ void runInTurnsBattery() {
       expect(many, lessThan(few * 4));
     }, timeout: t(20));
   });
+
+  test(
+    'what 1.0.0 encrypted is read with a pause between two chunks',
+    () async {
+      final cipher = StreamCipher(compatEncryptionV2().encryptorFormat!);
+      Future<Duration> held(int chunks) async {
+        final body = testEncryptBytes(
+          _data(chunks * testChunkSize),
+          testEncryptionKey,
+        );
+        final spread = await blockSpread(
+          () => cipher.decrypting('a', Stream.value(body)).drain<void>(),
+          runs: 9,
+        );
+        return spread.min;
+      }
+
+      final few = await held(256);
+      final many = await held(16384);
+      expect(many, lessThan(few * 8));
+    },
+    timeout: t(20),
+  );
 }
