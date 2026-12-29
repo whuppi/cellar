@@ -270,13 +270,25 @@ void registerFileSystemLockTests() {
       // The kill lands between any two calls of the lock. A lock whose
       // finalizer came after it, or went before it, is left in about one kill
       // of ten.
+      //
+      // A kill in the middle of the open leaves the open file, whose lock nobody
+      // has. Windows deletes no such file while this process runs, so the files
+      // are in a folder of their own, which may stay.
+      final left = await makeTempDir('cellar_lock_left_');
+      addTearDown(() async {
+        try {
+          await left.delete(recursive: true);
+        } on FileSystemException {
+          if (!Platform.isWindows) rethrow;
+        }
+      });
       final moments = Random(1);
       for (var i = 0; i < 200; i++) {
         final started = ReceivePort();
         final exit = ReceivePort();
         final isolate = await Isolate.spawn(_takeAndRelease, (
           started.sendPort,
-          '$lock$i',
+          '${left.path}/$i',
         ), onExit: exit.sendPort);
         await started.first;
         final moment = moments.nextInt(300);
@@ -284,7 +296,10 @@ void registerFileSystemLockTests() {
         while (spent.elapsedMicroseconds < moment) {}
         isolate.kill(priority: Isolate.immediate);
         await exit.first.boundedStep(_bound, 'the isolate is gone');
-        await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
+        await (await os.lockFile(
+          '${left.path}/$i',
+          wait: _afterHolder,
+        )).release();
       }
     }, timeout: t(20));
 

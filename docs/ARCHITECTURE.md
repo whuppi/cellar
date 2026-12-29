@@ -1289,6 +1289,10 @@ finalizer is attached before the lock is asked for, and
 detached after the lock is given up: a kill can land between any two calls, and
 in the other order about one kill in ten, aimed at those calls, left a lock that
 nothing closes.
+A kill in the middle of the open can still leave the open file until the process
+ends, with a lock that nobody holds. No write waits for it. On Windows such a
+file cannot be deleted for that long: a sweep leaves the file of a dead owner to
+a later sweep, and an app cannot delete the store's folder.
 
 A finalizer can also run too early, when the program can no longer reach the
 lock, so each holder keeps the lock where the program reads it again. The object
