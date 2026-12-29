@@ -21,6 +21,7 @@ import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
+import '../../harness/resting_isolate.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -237,20 +238,17 @@ void registerLockFileTests() {
       timeout: t(20),
     );
 
-    test('is left by no isolate that is killed while it takes and releases '
-        'its lock', () async {
+    // The kills between any two calls of the lock are in
+    // held_locks_battery.dart.
+    test('ends with its holder: the lock of an isolate that is killed is '
+        'granted to another', () async {
       for (var i = 0; i < 200; i++) {
-        final started = ReceivePort();
-        final exit = ReceivePort();
-        final isolate = await Isolate.spawn(_lockForever, (
-          started.sendPort,
+        final holder = await RestingIsolate.after(
+          _takeOpen,
           '$root/$i',
-        ), onExit: exit.sendPort);
-        await started.first;
-        final spent = Stopwatch()..start();
-        while (spent.elapsedMicroseconds < i * 3) {}
-        isolate.kill(priority: Isolate.immediate);
-        await exit.first.boundedStep(_bound, 'the isolate is gone');
+        ).boundedStep(_bound, 'the holder has the lock');
+        expect(await _isFree(os, '$root/$i'), isFalse);
+        await holder.killAtRest().boundedStep(_bound, 'the holder is gone');
         await (await os.lockFile('$root/$i', wait: _bound)).release();
       }
     }, timeout: t(20));
@@ -373,15 +371,11 @@ void registerLockFileTests() {
   });
 }
 
-Future<void> _lockForever((SendPort, String) job) async {
-  final file = currentFileSystemOs().openLockFile(job.$2);
-  var first = true;
-  while (true) {
-    final lock = await file.lock();
-    if (first) job.$1.send(null);
-    first = false;
-    await lock.release();
-  }
+/// Takes the lock of a file that stays open, a second time, and keeps it.
+Future<StoreLock> _takeOpen(String path) async {
+  final file = currentFileSystemOs().openLockFile(path);
+  await (await file.lock()).release();
+  return file.lock();
 }
 
 /// A disk that counts the locks asked for by their file's path.

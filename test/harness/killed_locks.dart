@@ -1,7 +1,8 @@
 // vm-only: a program a test compiles and starts as a process of its own.
 //
-// It kills isolates at random moments while they take and release a lock, and
-// prints how many locks stayed held. It runs compiled and never under JIT:
+// It kills isolates at random moments while they take and release a lock, each
+// time on a file opened anew or on a lock file that stays open, and prints how
+// many locks stayed held. It runs compiled and never under JIT:
 // before Dart 3.15 a kill inside `NativeFinalizer.attach` crashes a JIT process
 // (https://github.com/dart-lang/sdk/issues/64897), and every lock attaches one.
 import 'dart:io';
@@ -15,18 +16,19 @@ import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 const _afterHolder = Duration(seconds: 5);
 
 /// Takes and releases the lock of a path again and again, and says so once.
-Future<void> _takeAndRelease((SendPort, String) job) async {
-  final (started, path) = job;
+Future<void> _takeAndRelease((SendPort, String, bool) job) async {
+  final (started, path, staysOpen) = job;
   final os = currentFileSystemOs();
+  final file = os.openLockFile(path);
   for (var i = 0; ; i++) {
-    await (await os.lockFile(path)).release();
+    await (await (staysOpen ? file.lock() : os.lockFile(path))).release();
     if (i == 0) started.send(true);
   }
 }
 
-/// `killed_locks <folder> <kills>`
+/// `killed_locks <folder> <kills> <each or open>`
 Future<void> main(List<String> args) async {
-  final [folder, kills] = args;
+  final [folder, kills, how] = args;
   final count = int.parse(kills);
   final os = currentFileSystemOs();
   final moments = Random(1);
@@ -40,6 +42,7 @@ Future<void> main(List<String> args) async {
     final isolate = await Isolate.spawn(_takeAndRelease, (
       started.sendPort,
       path,
+      how == 'open',
     ), onExit: exit.sendPort);
     await started.first;
     final moment = moments.nextInt(300);

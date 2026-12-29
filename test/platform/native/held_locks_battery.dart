@@ -39,27 +39,36 @@ Future<Process> _compiled(
 }
 
 void registerHeldLocksTests() {
-  test('in a compiled program that kills isolates at random moments while they '
-      'take and release a lock, no lock is left', () async {
-    // A lock whose finalizer came after it, or went before it, is left in about
-    // one kill of ten.
-    //
-    // A kill in the middle of the open leaves the open file, whose lock nobody
-    // has. Windows deletes no such file while its process runs, and this one
-    // has ended.
-    final root = await makeTempDir('killed_locks_');
-    addTearDown(() => deleteTempDir(root));
-    final locks = Directory('${root.path}/locks')..createSync();
-    final process = await _compiled('killed_locks', root, [locks.path, '2000']);
-    final said = process.stdout.transform(utf8.decoder).join();
-    final failed = process.stderr.transform(utf8.decoder).join();
-    final code = await process.exitCode.boundedStep(
-      const Duration(seconds: 40),
-      'the program ends by itself',
-    );
-    expect(code, 0, reason: await failed);
-    expect((await said).trim(), '2000 kills, 0 locks left');
-  }, timeout: t(60));
+  for (final (how, file) in [
+    ('each', 'a lock'),
+    ('open', 'the lock of a file that stays open'),
+  ]) {
+    test('in a compiled program that kills isolates at random moments while '
+        'they take and release $file, no lock is left', () async {
+      // A lock whose finalizer came after it, or went before it, is left in about
+      // one kill of ten.
+      //
+      // A kill in the middle of the open leaves the open file, whose lock nobody
+      // has. Windows deletes no such file while its process runs, and this one
+      // has ended.
+      final root = await makeTempDir('killed_locks_');
+      addTearDown(() => deleteTempDir(root));
+      final locks = Directory('${root.path}/locks')..createSync();
+      final process = await _compiled('killed_locks', root, [
+        locks.path,
+        '2000',
+        how,
+      ]);
+      final said = process.stdout.transform(utf8.decoder).join();
+      final failed = process.stderr.transform(utf8.decoder).join();
+      final code = await process.exitCode.boundedStep(
+        const Duration(seconds: 40),
+        'the program ends by itself',
+      );
+      expect(code, 0, reason: await failed);
+      expect((await said).trim(), '2000 kills, 0 locks left');
+    }, timeout: t(60));
+  }
 
   test('in a compiled program that collects garbage, a commit, an open store, '
       'a live handle and a dropped key hold keep their locks', () async {
