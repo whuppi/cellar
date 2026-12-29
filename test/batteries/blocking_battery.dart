@@ -80,6 +80,10 @@ const (int, int) _stores = (512, 8192);
 /// How often each side of the law is measured, and the least of them taken.
 const int _runs = 9;
 
+/// The runs where nothing is judged: enough to see a change, and an old browser on a
+/// shared machine needs minutes for each.
+const int _printedRuns = 3;
+
 /// How often a call is measured before it is said to break the law.
 const int _attempts = 3;
 
@@ -194,6 +198,8 @@ void runBlockingBattery(
           '$label, list',
           '$count objects',
           () => cellar.list(''),
+          _printedRuns,
+          null,
         );
       }
     }, timeout: t(60));
@@ -317,19 +323,20 @@ Future<void> _law(
   Future<void> Function()? to(int size) =>
       before == null ? null : () => before(size);
 
-  await _printFreeze(scenario, named(small), smallCall, before: to(small));
-  await _printFreeze(scenario, named(large), largeCall, before: to(large));
+  final held = judged && isCompiledAhead && await _isJudged;
+  final runs = held ? _runs : _printedRuns;
+  await _printFreeze(scenario, named(small), smallCall, runs, to(small));
+  await _printFreeze(scenario, named(large), largeCall, runs, to(large));
   if (!isCompiledAhead) return;
 
-  final held = judged && await _isJudged;
   final step = platformStep == null
       ? Duration.zero
-      : (await blockSpread(platformStep, runs: _runs)).min;
+      : (await blockSpread(platformStep, runs: runs)).min;
   for (var attempt = 1; ; attempt++) {
     final (few, many) = await _everyAskTurning(() async {
       Duration? few;
       Duration? many;
-      for (var run = 0; run < _runs; run++) {
+      for (var run = 0; run < runs; run++) {
         few = _least(
           few,
           await longestBlockOf(smallCall, times: times, before: to(small)),
@@ -388,10 +395,11 @@ Duration _least(Duration? a, Duration b) => a == null || b < a ? b : a;
 Future<void> _printFreeze(
   String scenario,
   String size,
-  Future<void> Function() call, {
+  Future<void> Function() call,
+  int runs,
   Future<void> Function()? before,
-}) async {
-  final spread = await blockSpread(call, runs: _runs, before: before);
+) async {
+  final spread = await blockSpread(call, runs: runs, before: before);
   print(
     'freeze: $scenario $size min ${_ms(spread.min)} '
     'median ${_ms(spread.median)} max ${_ms(spread.max)}',
