@@ -8,9 +8,9 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_system_os.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
@@ -19,7 +19,6 @@ import '../../batteries/blocking_battery.dart';
 import '../../batteries/chunk_drain_blocking_battery.dart';
 import '../../batteries/pause_battery.dart';
 import '../../batteries/stream_ownership_battery.dart';
-import '../../harness/host_win32_calls.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 
@@ -59,7 +58,7 @@ void registerFileSystemBlockingTests() {
           final root = Directory('${folder.path}/$count')..createSync();
           final backend = fileSystemBackendWithSeams(
             root.path,
-            os: _ManyNamesOs(count),
+            os: _listingMany(count),
           );
           addTearDown(backend.dispose);
           await backend.write('many/a', Uint8List(1));
@@ -87,50 +86,23 @@ void registerFileSystemBlockingTests() {
 
 /// The port of this system, but for the folder `many`: that one lists so many files
 /// that no disk holds, in no order, a batch at a time as the system answers them.
-abstract interface class _ManyNamesOs implements FileSystemOs {
-  factory _ManyNamesOs(int count) => Platform.isWindows
-      ? _WindowsManyNamesOs(count)
-      : _PosixManyNamesOs(count);
-}
+FileSystemOs _listingMany(int count) =>
+    (currentFileSystemOs() as DartIoFileSystemOs)
+      ..listSourceForTesting = (path, {required recursive}) {
+        final folder = path
+            .replaceAll(r'\', '/')
+            .replaceFirst(RegExp(r'/$'), '');
+        return folder.endsWith('/many')
+            ? _files(folder, count)
+            : Directory(path).list(recursive: recursive, followLinks: false);
+      };
 
-mixin _ListsMany on FileSystemOs {
-  int get count;
-
-  @override
-  Stream<FolderEntry> listFolder(String path, {required bool recursive}) {
-    final folder = path.replaceAll(r'\', '/');
-    if (!folder.endsWith('/many') && !folder.endsWith('/many/')) {
-      return super.listFolder(path, recursive: recursive);
-    }
-    return _files(folder.endsWith('/') ? folder : '$folder/');
+Stream<File> _files(String folder, int count) async* {
+  for (var i = 0; i < count; i++) {
+    // 7,919 is a prime that divides no count here, so each name comes once.
+    yield File('$folder/n${'${i * 7919 % count}'.padLeft(6, '0')}');
+    if (i % 64 == 63) await eventLoopTurn();
   }
-
-  Stream<FolderEntry> _files(String folder) async* {
-    for (var i = 0; i < count; i++) {
-      // 7,919 is a prime that divides no count here, so each name comes once.
-      final name = 'n${'${i * 7919 % count}'.padLeft(6, '0')}';
-      yield FolderEntry(path: '$folder$name', isFile: true);
-      if (i % 64 == 63) await eventLoopTurn();
-    }
-  }
-}
-
-final class _PosixManyNamesOs extends LinuxFileSystemOs
-    with _ListsMany
-    implements _ManyNamesOs {
-  _PosixManyNamesOs(this.count);
-
-  @override
-  final int count;
-}
-
-final class _WindowsManyNamesOs extends WindowsFileSystemOs
-    with _ListsMany
-    implements _ManyNamesOs {
-  _WindowsManyNamesOs(this.count) : super(calls: hostWin32Calls());
-
-  @override
-  final int count;
 }
 
 Future<BlockingStore> _folderStore() async {
