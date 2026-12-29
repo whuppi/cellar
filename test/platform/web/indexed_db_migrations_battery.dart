@@ -55,6 +55,7 @@ import 'package:cellar/src/backends/indexed_db/store/object_changes.dart'
     show debugAfterDeleteLookup;
 import 'package:cellar/src/backends/indexed_db/store/object_transfers.dart'
     show debugBeforeCopyLease;
+import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
 import 'package:test/test.dart';
@@ -397,6 +398,13 @@ final class _RawOldTx implements OldTx {
   @override
   void fail(Object error) => tx.abort();
 }
+
+/// The length of the browser's buffer that [bytes] keep alive. The browser is
+/// asked: compiled to WebAssembly, Dart answers the length of the view.
+int _heldBy(Uint8List bytes) => bytes.toJS
+    .getProperty<JSArrayBuffer>('buffer'.toJS)
+    .getProperty<JSNumber>('byteLength'.toJS)
+    .toDartInt;
 
 /// Runs [IndexedDbFrom1Reader.reapIn] for [key] in one read-write transaction
 /// on `files`, and returns once the transaction has committed.
@@ -1609,25 +1617,65 @@ void runIndexedDbMigrationsBattery() {
 
   group('a value is a copy, and the 512-chunk object is read whole', () {
     test(
-      'e bodyOf returns bytes that do not share the browser buffer',
+      'e the reader gives bytes that do not share the browser buffer',
       () async {
         final name = _name('p27_bodyof');
         await makeOldStore(name);
+        // Views, so the browser's buffer of each chunk is longer than the chunk. The
+        // browser makes the list: one of Dart's is copied on its way there when the
+        // test is compiled to WebAssembly.
+        final bytes = newChunkBuffer(2500);
+        for (var i = 0; i < bytes.length; i++) {
+          bytes[i] = i % 251;
+        }
         await plantOldChunkedObject(
           name,
           'big',
-          Uint8List.fromList([1, 2, 3, 4]),
+          bytes,
+          chunkSize: 1000,
+          asViews: true,
         );
+        await plantPlainOldRecord(name, 'plain', bytes);
         final db = await _openDb(name);
         try {
-          final tx = db.transaction('files'.toJS, 'readonly');
+          const reader = IndexedDbFrom1Reader();
           final raw = await _replyOf(
-            tx.objectStore('files').get('big__g0__c0'.toJS),
+            db
+                .transaction('files'.toJS, 'readonly')
+                .objectStore('files')
+                .get('big__g0__c0'.toJS),
           );
-          final first = bodyOf('big', raw!);
-          first[0] = 99;
-          final again = bodyOf('big', raw);
-          expect(again, [1, 2, 3, 4]);
+          expect(
+            _heldBy(bodyOf('big', raw!)),
+            greaterThan(1000),
+            reason: 'the record holds a view of the whole list',
+          );
+          for (final key in ['big', 'plain']) {
+            final found = Completer<OldObject?>();
+            reader.findIn(
+              _RawOldTx(db.transaction('files'.toJS, 'readonly')),
+              key,
+              found.complete,
+            );
+            final object = (await found.future)!;
+            for (final (start, end) in [(0, null), (990, 2010)]) {
+              final out = BytesBuilder();
+              await for (final piece in reader.body(
+                db,
+                object,
+                start: start,
+                end: end,
+              )) {
+                expect(
+                  _heldBy(piece),
+                  piece.length,
+                  reason: '$key from $start',
+                );
+                out.add(piece);
+              }
+              expect(out.takeBytes(), bytes.sublist(start, end));
+            }
+          }
         } finally {
           db.close();
         }

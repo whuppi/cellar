@@ -41,6 +41,7 @@ test/platform/native/file_system_os_battery.dart	stopwatch	1	the form of a liste
 test/batteries/in_turns_battery.dart	stopwatch	1	a test uses up the share of the event loop before it asks for a turn
 test/batteries/longest_block_battery.dart	stopwatch	1	the proof of the instrument holds the isolate for a known time
 test/harness/longest_block.dart	stopwatch	1	the instrument measures the time between two turns of the event loop
+test/harness/machine_pace.dart	stopwatch	1	the least difference the clock can show is part of the limit of a block
 tool/ask_mutation.dart	timeout	1	the bound on a child test process, which is killed when it expires
 tool/bench/age_pass.dart	stopwatch	2	a benchmark measures real time
 tool/bench/eviction_candidates.dart	stopwatch	1	a benchmark measures real time

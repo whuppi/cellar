@@ -32,6 +32,10 @@ void _useUpTheShare() {
   while (clock.elapsed < LoopShare.share * 2) {}
 }
 
+/// A length that no body has: 1 TiB. Written out, since a shift by 40 is 0 in
+/// JavaScript.
+const int _mostClaimed = 1099511627776;
+
 Uint8List _data(int length) => bytesBy(length, (i) => i * 7 + 3);
 
 /// Holds each piece to what it answers and to the pauses it makes.
@@ -168,7 +172,7 @@ void runInTurnsBattery() {
 
   group('a body that grows', () {
     test('is the bytes of its pieces, whatever length was expected', () async {
-      for (final expected in [0, 1, 1000, 200000, 1 << 40]) {
+      for (final expected in [0, 1, 1000, 200000, _mostClaimed]) {
         final random = Random(expected);
         final body = GrowingBytes(expected);
         final whole = BytesBuilder();
@@ -188,7 +192,7 @@ void runInTurnsBattery() {
       final made = <Uint8List>[];
       debugGrowingPart = made.add;
       addTearDown(() => debugGrowingPart = null);
-      final claimed = GrowingBytes(1 << 40);
+      final claimed = GrowingBytes(_mostClaimed);
       expect(made, isEmpty, reason: 'nothing before the first piece');
       await claimed.add(_data(10));
       expect(made.single, hasLength(16 * 1024 * 1024));
