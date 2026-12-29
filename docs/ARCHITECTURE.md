@@ -1269,9 +1269,29 @@ steps, so a sweep can still delete the file between them: once an owner holds
 the lock it looks for the file's name, and makes the file again when the name is
 gone. Android may delete the files of a cache folder one at a time, the oldest
 first, and a bucket there has its lock files among them: two instances on such a
-bucket are then not coordinated, and nothing reports it. A descriptor whose isolate
-was killed in the middle of a commit stays open, and its lock with it, until
-the process ends.
+bucket are then not coordinated, and nothing reports it.
+
+**A lock ends with its holder, and never before it.** An isolate can be killed
+in the middle of a commit (a hot restart does it), and nothing in Dart runs in
+it after that. On POSIX the lock's descriptor therefore belongs to a C stream
+(`fdopen`), and a `NativeFinalizer` calls `fclose` on that stream when the
+isolate ends. The finalizer is attached before the lock is asked for, and
+detached after the lock is given up: a kill can land between any two calls, and
+in the other order about one kill in ten, aimed at those calls, left a lock that
+nothing closes.
+
+A finalizer can also run too early, when the program can no longer reach the
+lock, so each holder keeps the lock where the program reads it again. The object
+with the finalizer is the lock itself, never a token beside it. `StoreLock` is
+`Finalizable`, so a local variable keeps its lock to the end of its block. A
+commit reads its list of locks to release them, and the owner's lock is a field
+that `Owners` reads. A key hold is the special case: an app may take one and
+drop the `KeyLock`, to keep the key for as long as it runs, so the lock stays in
+a top-level set until its release. The set holds the lock and not the hold
+around it, because the compiler removes the hold's own field from a program that
+releases no key lock. Guard S5 checks the shape, and a compiled program that
+collects garbage checks the result
+(`test/platform/native/held_locks_battery.dart`).
 
 **Where locks are not supported** (a network filesystem answers `EOPNOTSUPP` or
 `ENOSYS`, or `ENOLCK` to every call), `lockFile` answers a handle that holds
@@ -1302,7 +1322,8 @@ without them coordinates one instance only.
 
 Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
-`file_system_lock_battery.dart` (the port, across isolates and a killed process)
+`file_system_lock_battery.dart` (the port, across isolates, a killed isolate and
+a killed process), `held_locks_battery.dart` (no lock is let go early)
 and `stress/file_system_soak_battery.dart` (two isolates, then two processes, on a real
 folder).
 
