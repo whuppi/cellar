@@ -361,6 +361,46 @@ RuleRun _p9(List<String> libFiles) {
 
 final _bareCrc32 = RegExp(r'\bCrc32\(\)');
 
+final _ask = RegExp(r'LoopShare\s*\.\s*due');
+final _askedAndAwaited = RegExp(
+  r'if \(LoopShare\.due(At)?\((?:[^()]|\([^()]*\))*\) case final turn\?\) '
+  r'await turn;',
+);
+
+/// Whether every ask of the event loop's share in [source] awaits the turn it is
+/// given.
+bool asksAwaitTheirTurn(String source) =>
+    _ask.allMatches(source).length ==
+    _askedAndAwaited.allMatches(source).length;
+
+/// An ask whose turn is not awaited is counted by the law of asks and lets
+/// nothing else run.
+RuleRun _s4(List<String> files) {
+  final out = <Breach>[];
+  var checked = 0;
+  for (final path in files) {
+    final source = _read(path);
+    if (!_ask.hasMatch(source)) continue;
+    checked++;
+    if (!asksAwaitTheirTurn(source)) {
+      out.add(
+        Breach(
+          'S4',
+          path,
+          'asks in another form than '
+              '`if (LoopShare.due() case final turn?) await turn;`',
+        ),
+      );
+    }
+  }
+  return RuleRun(
+    'S4',
+    'an ask for a turn of the event loop awaits it, in one form',
+    checked,
+    out,
+  );
+}
+
 /// The filesystem store has a sum of the system's own. One that is made without
 /// it takes the tables and gives the same value, so nothing else tells.
 RuleRun _s3(List<String> files) {
@@ -1022,6 +1062,7 @@ List<RuleRun> runLayoutRules() {
     _s1(files),
     _s2(files),
     _s3(files),
+    _s4(files),
     _i1(files),
     _c1(files),
     _size(files),

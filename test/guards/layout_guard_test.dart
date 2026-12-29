@@ -54,6 +54,26 @@ void main() {
     });
   });
 
+  test('an ask for a turn is refused when the turn is not awaited', () {
+    for (final good in [
+      'if (LoopShare.due() case final turn?) await turn;',
+      'if (LoopShare.dueAt(out.length) case final turn?) await turn;',
+      'if (LoopShare.dueAt(at(i)) case final turn?) await turn;',
+    ]) {
+      expect(asksAwaitTheirTurn(good), isTrue, reason: good);
+    }
+    for (final bad in [
+      'LoopShare.due();',
+      'await LoopShare.due();',
+      'unawaited(LoopShare.dueAt(i));',
+      'if (LoopShare.due() case final turn?) unawaited(turn);',
+      'final ask = LoopShare.due;',
+      'LoopShare\n    .due();',
+    ]) {
+      expect(asksAwaitTheirTurn(bad), isFalse, reason: bad);
+    }
+  });
+
   for (final run in runLayoutRules()) {
     test('${run.rule}: ${run.description} (checked ${run.checked} files)', () {
       expect(run.checked, isPositive, reason: 'the rule looks at no file');
