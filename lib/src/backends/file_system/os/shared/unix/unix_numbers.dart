@@ -91,5 +91,11 @@ const int readOnlyFileSystem = 30;
 /// (`#define EXDEV 18`).
 const int crossDevice = 18;
 
-/// Bytes a Darwin `struct stat` needs; its `st_dev` is the first field.
+/// Bytes enough for a Darwin `struct stat`, which has 144. `st_dev` is its first
+/// field, four bytes wide.
 const int unixStatBytes = 256;
+
+/// Where `st_nlink` is in a Darwin `struct stat`, in units of its own two bytes:
+/// at byte 6, after `st_dev` and the two bytes of `st_mode`. The same for macOS
+/// and iOS, on arm64 and x86_64.
+const int unixStatLinksAt = 3;

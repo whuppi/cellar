@@ -194,6 +194,18 @@ int posixDeviceOf(String path, int Function() errno) {
   }
 }
 
+/// How many names the file open as [descriptor] has: the `st_nlink` of `fstat`,
+/// zero once it is deleted; null when the call fails. Darwin only.
+int? posixLinksOf(int descriptor) {
+  final stat = calloc<Uint8>(unixStatBytes);
+  try {
+    if (_fstat(descriptor, stat) != 0) return null;
+    return stat.cast<Uint16>()[unixStatLinksAt];
+  } finally {
+    calloc.free(stat);
+  }
+}
+
 /// The `fstat` with the 64-bit inode layout. On x86_64 Darwin the plain name is
 /// the 32-bit one, so the 64-bit symbol is looked up first.
 final DynamicLibrary _process = DynamicLibrary.process();

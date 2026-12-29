@@ -12,6 +12,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/lock_file.dart';
 import 'package:cellar/src/backends/file_system/os/shared/dart_io/call_limit.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
@@ -358,6 +359,10 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   @override
   Future<String> createTempFolder(String prefix) async =>
       (await Directory.systemTemp.createTemp(prefix)).path;
+
+  /// Opened for each lock, unless a system's class keeps it open.
+  @override
+  LockFile openLockFile(String path) => ReopenedLockFile(this, path);
 
   /// Creates the lock file at [path] with the folders above it; the lock
   /// classes call it only when opening the file failed.

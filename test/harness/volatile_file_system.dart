@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/lock_file.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart'
     show listedFormsOf, listingPath;
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_separators.dart';
@@ -1720,17 +1721,27 @@ class VolatileFileSystem implements FileSystemOs {
   /// is not cellar takes none of its locks.
   bool ignoreLocks = false;
 
-  /// The paths whose lock is held now, by any backend built on this disk, and
-  /// how each is held: [_exclusiveHold], or the number of shared holds. A
-  /// state that [afterKill] or [crashStates] builds holds none, since every
-  /// lock dies with its process.
-  final Map<String, int> _lockedPaths = {};
+  /// The files whose lock is held now, by any backend built on this disk: the
+  /// path each was locked at, and how it is held, [_exclusiveHold] or the number
+  /// of shared holds. A lock belongs to the file: one that was deleted and made
+  /// again is another. A state that [afterKill] or [crashStates] builds holds
+  /// none, since every lock dies with its process.
+  final Map<_Inode, ({String path, int holds})> _locked = {};
 
   /// How many locks are held now.
-  int get locksHeld => _lockedPaths.length;
+  int get locksHeld => _locked.length;
 
   /// The paths of the locks held now.
-  Set<String> get heldLockPaths => _lockedPaths.keys.toSet();
+  Set<String> get heldLockPaths => {
+    for (final (:path, holds: _) in _locked.values) path,
+  };
+
+  /// How many lock files were opened, by [lockFile] and by the lock files that
+  /// stay open, and how many were closed.
+  int lockFilesOpened = 0;
+
+  /// See [lockFilesOpened].
+  int lockFilesClosed = 0;
 
   /// Creates the file when it is missing, as two mutations at most: the
   /// folders above it, then the file. A new file is created like any other: its
@@ -1745,41 +1756,75 @@ class VolatileFileSystem implements FileSystemOs {
   }) async {
     await eventLoopTurn();
     _alive();
+    var file = await _lockFileAt(path);
+    if (!lockSupported || ignoreLocks) return NoStoreLock();
+    lockFilesOpened++;
+    try {
+      return await retryLock(path, wait, () async {
+        _alive();
+        // Each try opens the file at the path.
+        if (_lookup(path) case final _Inode now) file = now;
+        return _tryLock(file, path, shared: shared);
+      });
+    } finally {
+      // Its close goes with the lock's release, or with the refusal.
+      lockFilesClosed++;
+    }
+  }
+
+  /// The file at [path], made first when it is missing.
+  Future<_Inode> _lockFileAt(String path) async {
     final existing = _lookup(path);
     if (existing is _Folder) throw _notAFile(path);
-    if (existing is! _Inode) {
-      if (refusesNewFiles) {
-        throw FileSystemException(
-          'No space left on device',
-          path,
-          const OSError('No space left on device', 28),
-        );
-      }
-      final folder = _in(path).substring(0, _in(path).lastIndexOf('/'));
-      if (_lookup(folder) is! _Folder) {
-        await createFolder(folder);
-      }
-      _mutate();
-      _parentOf(path)!.pending
-          .add(_Link(_nameOf(path), _Inode()..durable = Uint8List(0)));
+    if (existing is _Inode) return existing;
+    if (refusesNewFiles) {
+      throw FileSystemException(
+        'No space left on device',
+        path,
+        const OSError('No space left on device', 28),
+      );
     }
-    if (!lockSupported || ignoreLocks) return NoStoreLock();
-    // A lock belongs to the file, not to the spelling of its path: two spellings
-    // of one file hold one lock, as an OS lock does.
-    final key = '/${_segments(path).join('/')}';
-    return retryLock(path, wait, () async {
-      _alive();
-      final held = _lockedPaths[key];
-      if (held == null) {
-        _lockedPaths[key] = shared ? 1 : _exclusiveHold;
-      } else if (shared && held > 0) {
-        _lockedPaths[key] = held + 1;
-      } else {
-        return null;
-      }
-      return _HeldLock(_lockedPaths, key, shared: shared);
-    });
+    final folder = _in(path).substring(0, _in(path).lastIndexOf('/'));
+    if (_lookup(folder) is! _Folder) {
+      await createFolder(folder);
+      // Another instance may have made it meanwhile: a create opens that one.
+      if (_lookup(path) case final _Inode there) return there;
+    }
+    _mutate();
+    final made = _Inode()..durable = Uint8List(0);
+    _parentOf(path)!.pending.add(_Link(_nameOf(path), made));
+    return made;
   }
+
+  StoreLock? _tryLock(_Inode file, String path, {required bool shared}) {
+    final held = _locked[file]?.holds;
+    if (held != null && !(shared && held > 0)) return null;
+    // Two spellings of one path are one path.
+    final spelled = '/${_segments(path).join('/')}';
+    _locked[file] = (
+      path: spelled,
+      holds: shared ? (held ?? 0) + 1 : _exclusiveHold,
+    );
+    return _HeldLock(_locked, file, shared: shared);
+  }
+
+  /// Stays open as on a POSIX system, by the same code; in Windows style it is
+  /// opened for each lock.
+  @override
+  LockFile openLockFile(String path) => _windowsStyle
+      ? ReopenedLockFile(this, path)
+      : StandingLockFile(
+          path,
+          open: () async {
+            await eventLoopTurn();
+            _alive();
+            final file = await _lockFileAt(path);
+            lockFilesOpened++;
+            return _VolatileLockFile(this, path, file);
+          },
+          lockAnew: ({required wait, required shared}) =>
+              lockFile(path, wait: wait, shared: shared),
+        );
 
   @override
   Future<bool?> isLockFree(String path) async {
@@ -2212,10 +2257,10 @@ final class _Rename extends _EntryOp {
 const int _exclusiveHold = -1;
 
 final class _HeldLock implements StoreLock {
-  _HeldLock(this._held, this._path, {required this.shared});
+  _HeldLock(this._locked, this._file, {required this.shared});
 
-  final Map<String, int> _held;
-  final String _path;
+  final Map<_Inode, ({String path, int holds})> _locked;
+  final _Inode _file;
   final bool shared;
   bool _released = false;
 
@@ -2224,13 +2269,39 @@ final class _HeldLock implements StoreLock {
     await eventLoopTurn();
     if (_released) return;
     _released = true;
-    final count = _held[_path]! - 1;
-    if (shared && count > 0) {
-      _held[_path] = count;
+    final held = _locked[_file];
+    if (held == null) return;
+    if (shared && held.holds > 1) {
+      _locked[_file] = (path: held.path, holds: held.holds - 1);
     } else {
-      _held.remove(_path);
+      _locked.remove(_file);
     }
   }
+}
+
+final class _VolatileLockFile implements OpenLockFile {
+  _VolatileLockFile(this._disk, this._path, this._file);
+
+  final VolatileFileSystem _disk;
+  final String _path;
+  final _Inode _file;
+
+  @override
+  Future<StoreLock?> tryLock({required bool shared}) async {
+    _disk._alive();
+    if (!_disk.lockSupported || _disk.ignoreLocks) return NoStoreLock();
+    return _disk._tryLock(_file, _path, shared: shared);
+  }
+
+  @override
+  Future<bool?> isAtItsPath() async {
+    await eventLoopTurn();
+    _disk._alive();
+    return identical(_disk._lookup(_path), _file);
+  }
+
+  @override
+  void close() => _disk.lockFilesClosed++;
 }
 
 final class _Writer implements FileWriter {

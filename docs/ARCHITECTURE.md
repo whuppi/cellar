@@ -398,7 +398,8 @@ lib/
           current_file_system_os.dart  ← the one runtime choice, currentFileSystemOs()
           helper_isolate.dart ← the helper isolate of the synchronous native
           calls; a lock's calls stay on the caller's
-          store_lock.dart, unsupported_system.dart, kept_names_os.dart, spec_checked_os.dart
+          store_lock.dart, lock_file.dart, unsupported_system.dart, kept_names_os.dart,
+          spec_checked_os.dart
           platform/linux/, platform/android/, platform/macos/, platform/ios/
                                        ← what one system alone does
           platform/windows/            ← Windows' rules (windows_file_system_os.dart), its
@@ -1316,7 +1317,8 @@ the process ends.
 
 A finalizer can also run too early, when the program can no longer reach the
 lock, so each holder keeps the lock where the program reads it again. The object
-with the finalizer is the lock itself, never a token beside it. `StoreLock` is
+with the finalizer is the lock itself, or the open file that a lock of the commit
+counter holds, never a token beside it. `StoreLock` is
 `Finalizable`, so a local variable keeps its lock to the end of its block. A
 commit reads its list of locks to release them. Two locks promise more than the
 objects that lead to them, and stay in a top-level set until somebody releases
@@ -1396,6 +1398,36 @@ lock, without a flush. A counter file that is missing or short counts zero.
 Another instance asks through `commitToken()`, which answers the count less the
 commits that instance made itself (see [Other writers](#other-writers)); an
 answer that differs from its last one means another instance has written.
+
+**Its lock file stays open, and no other does.** The counter is locked through a
+`LockFile` (`FileSystemOs.openLockFile`), which a store opens at its first count
+and closes in `dispose`; between two counts it holds no lock. A lock's calls run
+on the caller's isolate, and they wait for nothing as long as nobody writes the
+file. The counter is the one lock file whose content is written, at every
+commit. Beside many large writes, macOS let the `open` and the `close` of it wait
+for the disk, for up to 0.4 s, and an app drops frames meanwhile; the lock and
+the unlock of an open file took 0.02 ms at the longest, and so did every call on
+the stripes, whose content nobody writes, within a millisecond.
+
+An open file is not its name. Another instance can find the counter gone and make
+it again, and a lock on the old file then excludes nobody. So the order is lock,
+look, trust (`StandingLockFile`, `os/lock_file.dart`): once the lock is granted
+the store asks whether the open file is the one at the path. If it is another,
+the lock is given up and the file is opened anew, at most sixteen times; the
+counter is read only after a look has passed. Per system:
+
+- Linux and Android: the text of the link `/proc/<pid>/fd/<n>`, which the kernel
+  writes: the file's path now, with ` (deleted)` behind it once it has no name.
+- macOS and iOS: the link count of `fstat`, zero for a deleted file, and the path
+  of `fcntl(F_GETPATH)`. The path alone would not do: of a deleted file it is
+  still the old one, which the new file has by now.
+- Then `dart:io` compares that path with the counter's
+  (`FileSystemEntity.identical`), on a thread of its own, since a look at a file
+  can wait for the disk.
+- Where a step has no answer, the store opens the file for each lock, as every
+  other lock does. So does Windows, where the measurement showed nothing to win.
+
+`test/platform/native/lock_file_battery.dart` holds it.
 
 The clock file is read once for each permission and once for each tick. A
 permission is asked by a commit under its stripes, by a fill before it makes

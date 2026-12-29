@@ -393,6 +393,12 @@ final class SpecCheckedFileSystemOs implements FileSystemOs {
   }
 
   @override
+  LockFile openLockFile(String path) {
+    _check(path, 'openLockFile');
+    return _inner.openLockFile(path);
+  }
+
+  @override
   Future<bool?> isLockFree(String path) {
     _check(path, 'isLockFree');
     return _inner.isLockFree(path);

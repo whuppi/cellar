@@ -431,6 +431,7 @@ const _notOsNumbers = {
   '_lockedByte',
   '_makeRounds',
   '_readChunk',
+  '_openRounds',
   '_streamPiece',
   'directLength',
   'longCallsAtOnce',
@@ -817,7 +818,7 @@ const _mayLock = {
   'owners.dart',
   'volume_folders.dart',
 };
-final _lockFile = RegExp(r'\blockFile\(');
+final _lockFile = RegExp(r'\b(?:lockFile|openLockFile)\(');
 
 RuleRun _s2(List<String> files) {
   final out = <Breach>[];
@@ -845,7 +846,13 @@ final class _LockHolders extends RecursiveAstVisitor<void> {
       final implemented = declaration.implementsClause?.interfaces ?? [];
       final names = {for (final type in implemented) type.name.lexeme};
       final name = declaration.namePart.typeName.lexeme;
-      if (names.contains('StoreLock')) _locks.add(name);
+      if (names.contains('StoreLock')) {
+        _locks.add(name);
+        for (final field
+            in declaration.body.members.whereType<FieldDeclaration>()) {
+          _behindLocks.add(field.fields.type?.toSource() ?? '');
+        }
+      }
       if (names.contains('StoreLock') || names.contains('Finalizable')) {
         _finalizable.add(name);
       }
@@ -853,6 +860,9 @@ final class _LockHolders extends RecursiveAstVisitor<void> {
   }
 
   final Set<String> _locks = {};
+
+  /// The types of what a lock holds: a lock leads to it, so it lives as long.
+  final Set<String> _behindLocks = {};
   final Set<String> _finalizable = {};
   final List<String> breaches = [];
 
@@ -869,7 +879,9 @@ final class _LockHolders extends RecursiveAstVisitor<void> {
 
   @override
   void visitFieldDeclaration(FieldDeclaration node) {
-    final type = node.fields.type?.toSource() ?? '';
+    // A field that holds a function which answers a lock holds no lock.
+    final held = node.fields.type;
+    final type = held is GenericFunctionType ? '' : held?.toSource() ?? '';
     if (RegExp(r'\bStoreLock\b').hasMatch(type)) {
       final file = node.root.toSource();
       for (final field in node.fields.variables) {
@@ -901,15 +913,22 @@ final class _LockHolders extends RecursiveAstVisitor<void> {
     }
     final value = node.argumentList.arguments.first.toSource();
     final body = node.thisOrAncestorOfType<FunctionBody>()?.toSource() ?? '';
-    final made = RegExp('\\b$value = (\\w+)\\(').firstMatch(body)?.group(1);
-    if (!_locks.contains(made) || !RegExp('\\breturn $value;').hasMatch(body)) {
+    final made = RegExp('\\b$value = (\\w+)(?:\\.\\w+)?\\(')
+        .firstMatch(body)
+        ?.group(1);
+    // An open file that is locked many times is what its locks hold.
+    final leads =
+        _locks.contains(made) ||
+        (_finalizable.contains(made) && _behindLocks.contains(made));
+    if (!leads || !RegExp('\\breturn $value;').hasMatch(body)) {
       breaches.add('attaches $value, which is not the lock it returns');
     }
   }
 }
 
 /// How [source], a file of the filesystem backend, may lose a lock that is
-/// held: a finalizer on an object other than the lock its caller gets, a field
+/// held: a finalizer on an object other than the lock its caller gets or the
+/// open file that its locks hold, a field
 /// that holds a lock nothing in the file releases (the compiler drops a field
 /// nobody reads, and the collector then closes the lock), or a constant
 /// constructor of a `Finalizable` class, which an incremental build refuses.

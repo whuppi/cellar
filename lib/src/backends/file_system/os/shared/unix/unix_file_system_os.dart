@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart' as io;
+import 'package:cellar/src/backends/file_system/os/lock_file.dart';
 import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_flock.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_link.dart';
@@ -47,15 +48,19 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
   StoreLock? askLock(String path, {required bool shared}) =>
       tryFlock(path, numbers, shared: shared);
 
-  /// Asks for the lock at [path] until the system answers whether it is granted
-  /// or held (null). Throws [LockUnsupported] when the filesystem has no file
-  /// locks, [LockOpenFailed] when the file cannot be opened, and the system's
-  /// error for a failure that says nothing of the kind.
-  Future<StoreLock?> _answeredLock(String path, {bool shared = false}) async {
+  /// Asks for the lock at [path], see [_answered].
+  Future<StoreLock?> _answeredLock(String path, {bool shared = false}) =>
+      _answered(() => askLock(path, shared: shared));
+
+  /// Makes the lock call [ask] until the system answers whether the lock is
+  /// granted or held (null). Throws [LockUnsupported] when the filesystem has no
+  /// file locks, [LockOpenFailed] when the file cannot be opened, and the
+  /// system's error for a failure that says nothing of the kind.
+  Future<StoreLock?> _answered(StoreLock? Function() ask) async {
     final started = systemClock.monotonic();
     while (true) {
       try {
-        final lock = askLock(path, shared: shared);
+        final lock = ask();
         _lockAnswered = true;
         return lock;
       } on LockUnsupported catch (failed, stack) {
@@ -145,6 +150,36 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
     }
   }
 
+  /// A path that names the file open as [descriptor] in this process, whatever
+  /// became of the name it was opened by; empty when the file has no name any
+  /// more, and null when the system does not say. It may throw a
+  /// [FileSystemException], which says as little as null.
+  Future<String?> pathOfDescriptor(int descriptor);
+
+  /// Opens a lock file that stays open, see [openLockFile]. A test's port opens
+  /// its own.
+  @visibleForOverriding
+  FlockFile openFlockFile(String path) => FlockFile.open(path, numbers);
+
+  @override
+  LockFile openLockFile(String path) => StandingLockFile(
+    path,
+    open: () async {
+      try {
+        return _UnixLockFile(this, path, openFlockFile(path));
+      } on LockOpenFailed {
+        await createLockFile(path);
+      }
+      try {
+        return _UnixLockFile(this, path, openFlockFile(path));
+      } on LockOpenFailed catch (failed) {
+        throw failed.error;
+      }
+    },
+    lockAnew: ({required wait, required shared}) =>
+        lockFile(path, wait: wait, shared: shared),
+  );
+
   /// The lock of the file at [path], asked once and with no file made; null
   /// when it is held or the file cannot be opened, and a [NoStoreLock] where
   /// the system has no file locks.
@@ -215,4 +250,50 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
       helperIsolate: _helperIsolate,
     );
   }
+}
+
+final class _UnixLockFile implements OpenLockFile {
+  _UnixLockFile(this._os, this._path, this._file);
+
+  final UnixFileSystemOs _os;
+  final String _path;
+  final FlockFile _file;
+
+  @override
+  Future<StoreLock?> tryLock({required bool shared}) async {
+    if (!_os._locksSupported) return NoStoreLock();
+    try {
+      return await _os._answered(() => _file.ask(shared: shared));
+    } on LockUnsupported {
+      _os._locksSupported = false;
+      return NoStoreLock();
+    }
+  }
+
+  /// Asked twice when the first look has no answer: a file that is made or
+  /// deleted between its steps leaves it without one.
+  @override
+  Future<bool?> isAtItsPath() async => await _look() ?? await _look();
+
+  /// The question is `dart:io`'s, on a thread of its own: a look at a file that
+  /// is being written can wait for the disk.
+  Future<bool?> _look() async {
+    try {
+      final named = await _os.pathOfDescriptor(_file.descriptor);
+      if (named == null) return null;
+      if (named.isEmpty) return false;
+      return await FileSystemEntity.identical(named, _path);
+    } on FileSystemException {
+      try {
+        // One of the two paths leads nowhere. Without a file at the lock's own,
+        // the open one is not there.
+        return await _os.fileExists(_path) ? null : false;
+      } on FileSystemException {
+        return null;
+      }
+    }
+  }
+
+  @override
+  void close() => _file.close();
 }

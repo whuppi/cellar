@@ -562,8 +562,8 @@ void registerFileSystemFolderConflictTests() {
     expect(await disk.fileExists(temp), isTrue);
   });
 
-  test('a write that meets no other call takes one lock file and the '
-      'counter\'s', () async {
+  test('a write that meets no other call opens one lock file, beside the '
+      'counter\'s, which is open', () async {
     final disk = _Locks();
     final store = fileSystemBackendWithSeams('/s', os: disk);
     await store.write('a/c', _under);
@@ -571,7 +571,7 @@ void registerFileSystemFolderConflictTests() {
     disk.asked.clear();
     // The empty folder is in the way, and nobody is at work under it.
     await store.write('a', _name);
-    expect(disk.asked, hasLength(2));
+    expect(disk.asked, hasLength(1));
   });
 }
 

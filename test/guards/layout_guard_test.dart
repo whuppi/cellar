@@ -102,6 +102,25 @@ StoreLock take() { final lock = L(s); closer.attach(lock, s); return L(s); }
       }
     });
 
+    test('a finalizer on an open file that its locks do not hold', () {
+      const file =
+          'final class F implements Finalizable { F(this.s); }'
+          ' final closer = NativeFinalizer(x);'
+          ' F open() { final file = F(s); closer.attach(file, s); return file; }';
+      expect(
+        lockBreaches(
+          '$file final class L implements StoreLock { L(this.f); final F f; }',
+        ),
+        isEmpty,
+      );
+      expect(
+        lockBreaches(
+          '$file final class L implements StoreLock { int fd = 0; }',
+        ),
+        hasLength(1),
+      );
+    });
+
     test('a field that holds a lock nothing releases', () {
       for (final good in [
         'class A { StoreLock? _l; void end() { _l?.release(); } }',

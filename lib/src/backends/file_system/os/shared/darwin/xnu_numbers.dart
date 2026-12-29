@@ -43,6 +43,12 @@ const int xnuPathTooLong = 63;
 /// attribute on iOS and macOS.
 const int xnuEnoattr = 93;
 
+/// `F_GETPATH`, `#define F_GETPATH 50` in XNU's `bsd/sys/fcntl.h`.
+const int xnuFcntlGetPath = 50;
+
+/// `MAXPATHLEN`, the bytes `F_GETPATH` may write (`bsd/sys/param.h`, 1024).
+const int xnuMaxPathBytes = 1024;
+
 /// `F_FULLFSYNC`, `#define F_FULLFSYNC 51` in XNU's `bsd/sys/fcntl.h`.
 const int xnuFcntlFullFsync = 51;
 

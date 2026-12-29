@@ -21,6 +21,10 @@ class LinuxFileSystemOs extends UnixFileSystemOs with NoBackupExclusion {
   Future<HeldFile?> holdOpen(String path) async =>
       holdOpenProcFd(path, numbers);
 
+  @override
+  Future<String?> pathOfDescriptor(int descriptor) =>
+      procPathOfDescriptor(descriptor);
+
   /// `fsync` returns once the change is on the disk.
   @override
   Future<bool> keepsOrder(String first, {required String? then}) async => true;

@@ -18,6 +18,7 @@ library;
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_descriptor_path.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_fcntl_sync.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
@@ -74,6 +75,10 @@ class IosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
 
   @override
   bool get cacheRootIsCleanedFileByFile => true;
+
+  @override
+  Future<String?> pathOfDescriptor(int descriptor) async =>
+      xnuPathOfDescriptor(descriptor);
 
   /// `F_BARRIERFSYNC` orders the writes of one device and puts none on the
   /// media.

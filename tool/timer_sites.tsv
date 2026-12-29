@@ -56,3 +56,4 @@ test/harness/memory_key_locks.dart	timer	1	the bound of a waiting take in the te
 test/platform/native/win32_ffi/windows_hold.dart	timer	1	a hold released after a set time: another program's handle sends no event
 lib/src/backends/indexed_db/store/volume_host.dart	timer	1	the bound of a removal the browser has not answered: a request queued behind a blocked one sends no event while its holder keeps the database, so cellar stops waiting for it after removalWait and the removal still happens
 test/platform/native/call_limit_battery.dart	timeout	1	the bound of a look that waits for a thread of dart:io: a call that finds none free sends no event
+test/platform/native/lock_file_battery.dart	stopwatch	1	the moment of a kill between two calls of a lock, some microseconds after the isolate began

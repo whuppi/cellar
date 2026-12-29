@@ -660,6 +660,10 @@ final class KeptNamesOs implements FileSystemOs {
     (canonical) => _inner.lockFile(canonical, wait: wait, shared: shared),
   );
 
+  /// The file is one of cellar's own, whose names are never kept.
+  @override
+  LockFile openLockFile(String path) => _inner.openLockFile(path);
+
   @override
   Future<bool?> isLockFree(String path) => _inner.isLockFree(path);
 

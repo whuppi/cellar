@@ -224,8 +224,8 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fdopen` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
-| `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
-| `symbol fstat$INODE64` |  |  | 15.0 | 12.0 |  |  | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
+| `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf and posixLinksOf (unix_sync.dart), which run only on Apple systems, for the levels of a flush and for the lock file that stays open; Linux and Android flush with fsync alone, ask the kernel's /proc for an open file, and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
+| `symbol fstat$INODE64` |  |  | 15.0 | 12.0 |  |  | ignored: read only by posixDeviceOf and posixLinksOf (unix_sync.dart), which run only on Apple systems, for the levels of a flush and for the lock file that stays open; Linux and Android flush with fsync alone, ask the kernel's /proc for an open file, and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
 | `symbol fsync` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol getxattr` |  | 9 | 15.0 | 10.4 |  | 2.17 |  |
 | `symbol kCFBooleanTrue` |  |  | 15.0 | 12.0 |  |  |  |

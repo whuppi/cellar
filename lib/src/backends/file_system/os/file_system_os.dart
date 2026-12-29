@@ -91,6 +91,24 @@ abstract interface class StoreLock implements Finalizable {
   Future<void> release();
 }
 
+/// A lock file that is locked many times: opened once where the system can keep
+/// it open, and for each lock where that wins nothing.
+///
+/// Two of them on one path exclude each other, in one isolate as in two. Of one
+/// of them, one lock is out at a time: a second [lock] waits for the first's
+/// release, also when both are shared.
+abstract interface class LockFile {
+  /// Takes the lock as [FileSystemOs.lockFile] does, with the same errors, on
+  /// the file that is at the path now: also when it was deleted and made again
+  /// since the last lock. Release it: a lock that is only dropped keeps this
+  /// lock file locked until [close].
+  Future<StoreLock> lock({Duration wait = storeLockWait, bool shared = false});
+
+  /// Closes the file. A file that is still open is closed too by the collection
+  /// that finds this object unreachable, and by the end of its isolate.
+  Future<void> close();
+}
+
 /// Every file operation of `FileSystemBackend`, by path.
 abstract interface class FileSystemOs {
   /// The path as this system writes it. Cellar joins with `/` inside; every
@@ -346,6 +364,11 @@ abstract interface class FileSystemOs {
     Duration wait = storeLockWait,
     bool shared = false,
   });
+
+  /// The lock file at [path], for a file that is locked at every commit and
+  /// whose content is written under that lock. Nothing is opened before its
+  /// first lock.
+  LockFile openLockFile(String path);
 
   /// Whether nobody holds the lock of the file at [path], asked without
   /// waiting. It makes no file: a missing one, and one that cannot be asked,

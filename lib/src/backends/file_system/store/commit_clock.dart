@@ -3,7 +3,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
-    show StoreLock;
+    show LockFile, StoreLock;
 import 'package:cellar/src/backends/file_system/os/store_lock.dart'
     show LockBusy;
 import 'package:cellar/src/backends/file_system/store/commit_gate.dart';
@@ -31,6 +31,13 @@ final class CommitClock {
 
   /// Serialises this instance's own reads and writes of the commit counter.
   final KeyQueue _clockQueue = KeyQueue();
+
+  /// The lock file of the counter, which is the counter's own file, for as long
+  /// as the store is open.
+  late final LockFile _lockFile = _context.os.openLockFile(_paths.clockPath);
+
+  /// Closes the counter's lock file, once the last call has ended.
+  Future<void> close() => _clockQueue.run(_paths.clockPath, _lockFile.close);
 
   /// The commit counter's file is sixteen bytes: the first eight hold the
   /// epoch, and the second eight hold the number of commits, least
@@ -75,10 +82,7 @@ final class CommitClock {
   /// so it could not say that nothing was stored.
   Future<StoreLock> _counterLock() async {
     try {
-      return await _context.os.lockFile(
-        _paths.clockPath,
-        wait: _context.lockWait,
-      );
+      return await _lockFile.lock(wait: _context.lockWait);
     } on LockBusy catch (busy, stack) {
       Error.throwWithStackTrace(
         FileSystemException(busy.message, busy.path),
@@ -96,10 +100,7 @@ final class CommitClock {
     return _opening.reading('', () async {
       if (!await _context.os.folderExists(_context.baseDir)) return 0;
       return _clockQueue.run(_paths.clockPath, () async {
-        final lock = await _context.os.lockFile(
-          _paths.clockPath,
-          wait: _context.lockWait,
-        );
+        final lock = await _lockFile.lock(wait: _context.lockWait);
         try {
           final clock = await _readClockFile();
           return clock.commits - _own;
@@ -151,10 +152,7 @@ final class CommitClock {
     return _opening.reading('', () async {
       if (!await _context.os.folderExists(_context.baseDir)) return 0;
       return _clockQueue.run(_paths.clockPath, () async {
-        final lock = await _context.os.lockFile(
-          _paths.clockPath,
-          wait: _context.lockWait,
-        );
+        final lock = await _lockFile.lock(wait: _context.lockWait);
         try {
           return (await _readClockFile()).commits;
         } finally {
