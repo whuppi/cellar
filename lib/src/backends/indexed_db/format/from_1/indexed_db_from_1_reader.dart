@@ -18,6 +18,7 @@ import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/contract/errors.dart'
     show CorruptedObjectError, ObjectNotFoundError;
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:web/web.dart' as web;
 
 import 'indexed_db_from_1_damaged.dart';
@@ -278,11 +279,11 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
       }
       final bytes = rec.body!;
       if (whole) {
-        yield bytes;
+        yield await _copyOf(bytes, 0, bytes.length);
         return;
       }
       if (start >= bytes.length || stop <= start) return;
-      yield Uint8List.sublistView(bytes, start, min(stop, bytes.length));
+      yield await _copyOf(bytes, start, min(stop, bytes.length));
       return;
     }
 
@@ -298,7 +299,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
         final bytes = i == 0
             ? chunkZero
             : await _readChunk(db, object.key, manifest.generation, i);
-        yield bytes;
+        yield await _copyOf(bytes, 0, bytes.length);
         if (chunkSize == 0) break;
         i++;
       }
@@ -318,7 +319,7 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
               ? stop
               : chunkStart + bytes.length) -
           chunkStart;
-      if (hi > lo) yield Uint8List.sublistView(bytes, lo, hi);
+      if (hi > lo) yield await _copyOf(bytes, lo, hi);
     }
   }
 
@@ -590,6 +591,12 @@ final class IndexedDbFrom1Reader implements OldObjectReader {
     return bodyOf(key, raw);
   }
 }
+
+/// The bytes from [from] to [to] of a record's body. A copy: a view would keep the
+/// browser's own buffer, and a stream of parts must hold one part of the browser's
+/// values at a time.
+Future<Uint8List> _copyOf(Uint8List body, int from, int to) =>
+    copyInTurns(body, from, to, null);
 
 /// The key whose manifest the record key [recordKey] is, or null when it ends
 /// otherwise.

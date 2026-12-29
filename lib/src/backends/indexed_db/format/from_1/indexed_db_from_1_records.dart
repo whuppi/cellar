@@ -7,7 +7,6 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/format/old_objects.dart';
 import 'package:cellar/src/contract/errors.dart' show CorruptedObjectError;
-import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:cellar/src/foundation/instants.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaRemoved;
 
@@ -101,22 +100,16 @@ extension type _V1Record._(JSObject _) implements JSObject {
   external JSAny? get writtenAt;
 }
 
-/// The bytes of the record [record].
+/// The bytes of the record [record], in the browser's own buffer. Every look at a
+/// record comes here for the length, so nothing is copied: what is given on is
+/// copied by the reader, with a pause.
 Uint8List bodyOf(String key, JSAny record) {
   final body = (record as _V1Record).body;
-  // A copy: a view would keep the browser's own buffer, and a stream of
-  // parts must hold one part of the browser's values at a time.
-  final Uint8List bytes;
-  if (body.isA<JSUint8Array>()) {
-    bytes = (body! as JSUint8Array).toDart;
-  } else if (body.isA<JSArrayBuffer>()) {
-    bytes = (body! as JSArrayBuffer).toDart.asUint8List();
-  } else {
-    throw CorruptedObjectError(key, cause: 'Unexpected record body format');
+  if (body.isA<JSUint8Array>()) return (body! as JSUint8Array).toDart;
+  if (body.isA<JSArrayBuffer>()) {
+    return (body! as JSArrayBuffer).toDart.asUint8List();
   }
-  final copy = newChunkBuffer(bytes.length);
-  fillChunkBuffer(copy, 0, bytes, 0, bytes.length);
-  return copy;
+  throw CorruptedObjectError(key, cause: 'Unexpected record body format');
 }
 
 /// The value [metaRemoved] holds in a removal record.
