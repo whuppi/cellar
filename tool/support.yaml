@@ -378,7 +378,7 @@ worlds:
       phone:
         title_base: true
         values:
-          android: { title: Android emulator, keys: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-reconcile: false } }
+          android: { title: Android emulator, keys: { android-emulator: true, hw-accel: true, api-level: "37.0", report-json: test-results/device.json } }
           iphone:  { title: iPhone simulator, keys: { ios-simulator: true } }
       cpu:
         values: [x64, arm64, arm32]

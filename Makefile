@@ -604,6 +604,9 @@ test-byob:
 # The suite uses nothing of cellar_ciphers, but pub resolves the whole app, so
 # where that package cannot be had it gets an empty one of that name. The tour, which
 # uses it, then does not run, and one line says so.
+# Both are one command with one report, test-results/device.json: on CI the Android
+# row is judged by it, since Flutter's tool can hang after the last test and is
+# then killed (flutter/flutter#187984), which makes its exit code a failure.
 DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR > 1 && $$2 == "device" { print $$1; exit }'))
 
 test-device:
@@ -617,13 +620,14 @@ test-device:
 	  printf 'name: cellar_ciphers\nenvironment:\n  sdk: ^3.14.0\n' > example_flutter/.dart_tool/no_ciphers/pubspec.yaml; \
 	  printf 'dependency_overrides:\n  cellar_ciphers:\n    path: .dart_tool/no_ciphers\n' > example_flutter/pubspec_overrides.yaml ;; \
 	*) exit 1 ;; esac; \
-	rc=0; cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json || rc=$$?; \
+	files=integration_test/suite_test.dart; \
 	if [ $$had -eq 0 ]; then \
-	  echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="; \
-	  $(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json || rc=$$?; \
+	  files="$$files integration_test/tour_test.dart"; \
+	  echo "=== Device: and the example tour ==="; \
 	else \
-	  echo "=== Device: the example tour did not run. This run says something of cellar's suite only, and nothing of the example ==="; \
+	  echo "=== Device: the example tour does not run. This run says something of cellar's suite only, and nothing of the example ==="; \
 	fi; \
+	rc=0; cd example_flutter && $(FLUTTER) test $(TIMEOUT) $$files -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json || rc=$$?; \
 	rm -rf build/test; exit $$rc
 
 # The phone app's copy of the tour: a Flutter app cannot import example/main.dart

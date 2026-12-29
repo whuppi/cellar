@@ -679,7 +679,7 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 
 | Row | Run it locally |
 |---|---|
-| pkg: Phone Android emulator (ubuntu-x64) | `make test-device SLOWDOWN=6` with api-level: 37.0, android-emulator-reconcile: false |
+| pkg: Phone Android emulator (ubuntu-x64) | `make test-device SLOWDOWN=6` with api-level: 37.0, report-json: test-results/device.json |
 | pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise] | `make test-device SLOWDOWN=6` |
 
 ### Rules for what does not run
