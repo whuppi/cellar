@@ -19,13 +19,32 @@
 /// more alive for more data makes it longer.
 ///
 /// Only a program compiled ahead of time is held to the law: the VM's own compiler
-/// holds up the loop it compiles, which no released application has. `BLOCK_LAW` in
-/// the Makefile says whether a compiled run is judged or only prints its ratio.
+/// holds up the loop it compiles, which no released application has. A call over
+/// the limit is measured again, and is red after three times in a row. `BLOCK_LAW`
+/// in the Makefile says whether a compiled run is judged or only prints its ratio,
+/// which the shared machines of CI do. A scenario is fit to be judged on a platform
+/// when, of 30 runs of a healthy tree there, at most one is over the limit and the
+/// middle one is at most 0.85 of it.
 ///
-/// What it does not see: a loop with no ask that is quicker, for these sizes, than
-/// about one piece of the others. asks_battery.dart counts the asks that exist,
-/// with no clock. The time of `list` is printed and not judged, since its answer
-/// grows with the data and the collector copies it.
+/// What it holds alone: a step that nobody made pause, such as a new loop over the
+/// whole body. asks_battery.dart counts the asks that exist, with no clock, and
+/// sees no such loop.
+///
+/// What it does not hold:
+///
+/// - A step shorter than the share and twice the small calls' block, about 1 ms on
+///   an M4 Pro. The same step takes about 10 ms on a machine ten times slower. A
+///   body of 16 MiB copied in one step is one: 0.9 ms there, compiled or as
+///   JavaScript. WebAssembly shows it, at 3 times the limit, and so does a desktop
+///   of 2017, at 1.6 times.
+/// - 65,536 names gone through in one step with a string made for each, in a
+///   browser. A compiled program shows it, at twice the limit.
+/// - What a call keeps alive. A file read in one call instead of slices, and an
+///   encrypted read that keeps every opened chunk, cost memory. No test holds
+///   either today.
+/// - The time of `list`, whose answer grows with the data and is copied by the
+///   collector, and two scenarios more, each with its reason beside it. They are
+///   printed and not judged.
 ///
 /// Every scenario also prints how long it holds the isolate when a loop takes a
 /// turn by the share of the event loop, as in an application:

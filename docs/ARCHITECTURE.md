@@ -576,7 +576,8 @@ beside it, and a listing holds names and no paths. Held by
 turn, by numbers written out beside the loops they count;
 `test/batteries/blocking_battery.dart`, which in a compiled program compares one
 large call with many small ones that do the same work, and allows the large one
-twice their longest block; and `test/batteries/pause_battery.dart`, which changes,
+twice their longest block and the half millisecond that every block may have; and
+`test/batteries/pause_battery.dart`, which changes,
 writes, deletes, cancels and disposes while a call pauses. `S4` of the layout
 guard refuses an ask whose turn is not awaited.
 
