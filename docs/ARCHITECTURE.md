@@ -584,8 +584,10 @@ first served, and the other threads answer the short calls. Two numbers decide
 it, and only that file reads them (`P10` of the layout guard):
 `longCallsAtOnce`, 8, is how many run at a time, and `directLength`, 256 KiB, is
 the size over which a read or a write of a whole file or a range is a long call.
-Each piece of a stream, a copy, a recursive delete and a listing are long calls
-of any size. A place is held for one piece and never for a stream: `openRead` is
+Each piece of a stream, the close of a file that was written in pieces, a copy, a
+recursive delete and a listing are long calls of any size. The close is one
+because it waits for the disk: beside 40 streams, 22 closes at once held most of
+the threads for up to 0.2 s. A place is held for one piece and never for a stream: `openRead` is
 a loop of reads of 64 KiB, each with its own place, and a listing gives its
 place back while its listener pauses, when at most one batch of names is still
 under way. What holds a place runs calls of `dart:io` alone and asks for no

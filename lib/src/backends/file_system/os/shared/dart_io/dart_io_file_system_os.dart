@@ -386,8 +386,13 @@ class _IoFileWriter implements FileWriter {
     return _longCalls.run(() => file.writeFrom(bytes));
   }
 
+  /// The close of a file just written is a long call of any size: beside many
+  /// large writes it waits for the disk, for up to 0.2 s.
   @override
-  Future<void> close() => _file.close();
+  Future<void> close() {
+    final file = _file;
+    return _longCalls.run(() => file.close());
+  }
 }
 
 /// The content of one file as a stream: a loop of reads, each with a place of

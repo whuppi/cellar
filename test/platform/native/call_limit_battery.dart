@@ -244,6 +244,24 @@ void registerCallLimitTests() {
       await Future.wait([calls[0], calls[2], calls[3], calls[4]]);
     });
 
+    test('the close of a written file waits for a place', () async {
+      final limit = CallLimit(1);
+      final writer = await _portWith(limit).openWrite('$root/w');
+      await writer.add(Uint8List(3));
+      final held = Completer<void>();
+      final holder = limit.run(() => held.future);
+      var closed = false;
+      final close = writer.close().then((_) => closed = true);
+      // Ten looks at the file take a thread of dart:io each, as the close would.
+      for (var i = 0; i < 10; i++) {
+        await File('$root/w').length();
+      }
+      expect(closed, isFalse);
+      held.complete();
+      await Future.wait([holder, close]);
+      expect(File('$root/w').lengthSync(), 3);
+    });
+
     test('a call takes a place when it moves more than a slice', () async {
       final limit = CallLimit(1);
       final held = Completer<void>();
