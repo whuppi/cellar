@@ -13,7 +13,7 @@ import '../harness/in_memory_backend.dart';
 import '../harness/test_scoped_store.dart' show endsWithTest;
 import '../harness/timeouts.dart';
 import '../harness/turning_part_store.dart';
-import 'blocking_battery.dart' show holdBytesLaw, holdObjectsLaw;
+import 'blocking_battery.dart' show blockingTag, holdBytesLaw, holdObjectsLaw;
 
 const int _largeChunk = 16 * 1024 * 1024;
 
@@ -27,43 +27,53 @@ void runChunkDrainInMemoryBattery() {
   group('$_law, over InMemoryBackend', () {
     late StorageBackend store;
 
-    test('many small objects', () async {
-      await holdObjectsLaw(
-        'InMemoryBackend, drain of',
-        5,
-        (count) async =>
-            () => _drained(store, store),
-        stores: (8, 2048),
-        before: (count) async {
-          store = endsWithTest(InMemoryBackend());
-          await _plantMany(store, count);
-        },
-      );
-      expect((await store.head('k000000'))!.size, 8);
-      expect(await store.exists('k000000__manifest'), isFalse);
-    }, timeout: t(60));
+    test(
+      'many small objects',
+      () async {
+        await holdObjectsLaw(
+          'InMemoryBackend, drain of',
+          5,
+          (count) async =>
+              () => _drained(store, store),
+          stores: (8, 2048),
+          before: (count) async {
+            store = endsWithTest(InMemoryBackend());
+            await _plantMany(store, count);
+          },
+        );
+        expect((await store.head('k000000'))!.size, 8);
+        expect(await store.exists('k000000__manifest'), isFalse);
+      },
+      tags: blockingTag,
+      timeout: t(60),
+    );
 
-    test('a page of a listing over many small objects', () async {
-      await holdObjectsLaw(
-        'InMemoryBackend over 1.0.0 chunks, listPage of',
-        5,
-        (count) async {
-          store = endsWithTest(InMemoryBackend());
-          await _plantMany(store, count);
-          final upgrade = ChunkedBackendUpgrade(
-            oldStore: store,
-            current: store,
-          );
-          addTearDown(upgrade.dispose);
-          await chunkedBackendUpgradeDrained(upgrade);
-          return () async {
-            final page = await upgrade.listPage('', limit: 4);
-            expect(page.entries, hasLength(4));
-          };
-        },
-        stores: (8, 6144),
-      );
-    }, timeout: t(60));
+    test(
+      'a page of a listing over many small objects',
+      () async {
+        await holdObjectsLaw(
+          'InMemoryBackend over 1.0.0 chunks, listPage of',
+          5,
+          (count) async {
+            store = endsWithTest(InMemoryBackend());
+            await _plantMany(store, count);
+            final upgrade = ChunkedBackendUpgrade(
+              oldStore: store,
+              current: store,
+            );
+            addTearDown(upgrade.dispose);
+            await chunkedBackendUpgradeDrained(upgrade);
+            return () async {
+              final page = await upgrade.listPage('', limit: 4);
+              expect(page.entries, hasLength(4));
+            };
+          },
+          stores: (8, 6144),
+        );
+      },
+      tags: blockingTag,
+      timeout: t(60),
+    );
   });
   runLargeChunkDrainBattery(
     'PartStoreBackend',
@@ -80,23 +90,28 @@ void runLargeChunkDrainBattery(
   Future<StorageBackend> Function() create, {
   Future<StorageBackend> Function()? createOld,
 }) {
-  test('$_law, over $label: one object in one large chunk', () async {
-    late StorageBackend store;
-    late StorageBackend old;
-    await holdBytesLaw(
-      '$label, drain of a chunk of',
-      5,
-      (size) async =>
-          () => _drained(old, store),
-      before: (size) async {
-        store = await create();
-        old = await createOld?.call() ?? store;
-        await _plant(old, 'a', bytesBy(size, _byte));
-      },
-    );
-    expect((await store.head('a'))!.size, _largeChunk);
-    expect(await old.exists('a__manifest'), isFalse);
-  }, timeout: t(60));
+  test(
+    '$_law, over $label: one object in one large chunk',
+    () async {
+      late StorageBackend store;
+      late StorageBackend old;
+      await holdBytesLaw(
+        '$label, drain of a chunk of',
+        5,
+        (size) async =>
+            () => _drained(old, store),
+        before: (size) async {
+          store = await create();
+          old = await createOld?.call() ?? store;
+          await _plant(old, 'a', bytesBy(size, _byte));
+        },
+      );
+      expect((await store.head('a'))!.size, _largeChunk);
+      expect(await old.exists('a__manifest'), isFalse);
+    },
+    tags: blockingTag,
+    timeout: t(60),
+  );
 }
 
 Future<void> _drained(StorageBackend old, StorageBackend current) async {

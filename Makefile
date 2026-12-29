@@ -556,6 +556,8 @@ test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
 	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress,cross-version,committed-stores --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	@echo "=== Unit: how long a call holds the isolate, compiled (nothing beside it) ==="
+	$(DART) test $(TIMEOUT) test/runners/native_runner_test.dart test/runners/native_file_system_runner_test.dart -p vm -c exe --tags=blocking --concurrency=1 -r expanded --file-reporter json:$(TEST_RESULTS_DIR)/blocking.json
 	@echo "=== Unit: the committed stores of the releases (nothing beside them) ==="
 	$(DART) test $(TIMEOUT) test/runners/native_committed_stores_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/committed-stores.json
 	@echo "=== Unit: stress (one real folder, two writers) ==="

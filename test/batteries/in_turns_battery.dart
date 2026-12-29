@@ -14,6 +14,7 @@ import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:cellar/src/foundation/event_loop/loop_share.dart';
+import 'package:cellar/src/foundation/growing_bytes.dart';
 import 'package:cellar/src/foundation/sort_in_turns.dart';
 import 'package:test/test.dart';
 
@@ -22,7 +23,7 @@ import '../../tool/compat/core/test_encryptor.dart';
 import '../harness/bytes_by.dart';
 import '../harness/test_seal_ciphers.dart';
 import '../harness/timeouts.dart';
-import 'blocking_battery.dart' show holdBytesLaw;
+import 'blocking_battery.dart' show blockingTag, holdBytesLaw, holdObjectsLaw;
 
 const int _large = 4 * 1024 * 1024;
 
@@ -149,6 +150,58 @@ void runInTurnsBattery() {
     }, timeout: t(10));
   });
 
+  test(
+    'a sort holds the isolate no longer for more names',
+    () async {
+      await holdObjectsLaw('a sort of', 9, (count) async {
+        final random = Random(7);
+        final names = [
+          for (var i = 0; i < count; i++)
+            'folder/${random.nextInt(1 << 30)}'.padRight(24, 'x'),
+        ];
+        return () => sortInTurns(names, (a, b) => a.compareTo(b));
+      }, stores: (1024, 65536));
+    },
+    tags: blockingTag,
+    timeout: t(20),
+  );
+
+  group('a body that grows', () {
+    test('is the bytes of its pieces, whatever length was expected', () async {
+      for (final expected in [0, 1, 1000, 200000, 1 << 40]) {
+        final random = Random(expected);
+        final body = GrowingBytes(expected);
+        final whole = BytesBuilder();
+        for (var i = 0; i < 12; i++) {
+          final piece = _data(random.nextInt(40000));
+          await body.add(piece);
+          whole.add(piece);
+          overwrite(piece);
+        }
+        expect(await body.take(), whole.takeBytes(), reason: '$expected');
+      }
+      expect(await GrowingBytes(5).take(), isEmpty);
+    }, timeout: t(20));
+
+    test('makes no more than 16 MiB ahead of its pieces, and hands over the '
+        'list it made', () async {
+      final made = <Uint8List>[];
+      debugGrowingPart = made.add;
+      addTearDown(() => debugGrowingPart = null);
+      final claimed = GrowingBytes(1 << 40);
+      expect(made, isEmpty, reason: 'nothing before the first piece');
+      await claimed.add(_data(10));
+      expect(made.single, hasLength(16 * 1024 * 1024));
+      made.clear();
+      final exact = GrowingBytes(20);
+      await exact.add(_data(10));
+      await exact.add(_data(10));
+      expect(exact.held.single, same(made.single));
+      expect(await exact.take(), same(made.single));
+      expect(exact.held, isEmpty);
+    }, timeout: t(20));
+  });
+
   group('the seal stream', () {
     test('a listener that cancels between two chunks ends the work: the '
         'source is cancelled and no chunk is sealed after it', () async {
@@ -206,19 +259,24 @@ void runInTurnsBattery() {
       expect(chunks, 9, reason: 'eight chunks and the end mark');
     }, timeout: t(20));
 
-    test('a cipher that answers at once holds the isolate no longer for more '
-        'chunks', () async {
-      final key = await quickCipher.importKey(Uint8List(32));
-      await holdBytesLaw('the seal stream', 9, (size) async {
-        final bytes = _data(size);
-        return () => sealStream(
-          Stream.value(bytes),
-          cipher: quickCipher,
-          chunkKey: key,
-          chunkExponent: 16,
-        ).drain<void>();
-      });
-    }, timeout: t(20));
+    test(
+      'a cipher that answers at once holds the isolate no longer for more '
+      'chunks',
+      () async {
+        final key = await quickCipher.importKey(Uint8List(32));
+        await holdBytesLaw('the seal stream', 9, (size) async {
+          final bytes = _data(size);
+          return () => sealStream(
+            Stream.value(bytes),
+            cipher: quickCipher,
+            chunkKey: key,
+            chunkExponent: 16,
+          ).drain<void>();
+        });
+      },
+      tags: blockingTag,
+      timeout: t(20),
+    );
   });
 
   test(
@@ -231,6 +289,7 @@ void runInTurnsBattery() {
         return () => cipher.decrypting('a', Stream.value(body)).drain<void>();
       }, large: 4 * 1024 * 1024);
     },
+    tags: blockingTag,
     timeout: t(20),
   );
 }
