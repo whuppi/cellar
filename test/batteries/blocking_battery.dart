@@ -252,8 +252,10 @@ Future<void> _law(
   }
 
   final (small, large) = sizes;
+  final few = await measured(small);
   for (var attempt = 1; ; attempt++) {
-    final few = await measured(small);
+    // The store grew for this size and does not shrink, so the smaller one is
+    // measured once.
     final many = await measured(large);
     final (:piece, :clockStep) = machinePace();
     final step = platformStep == null
