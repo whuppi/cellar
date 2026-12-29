@@ -570,6 +570,14 @@ isolate's, so the buckets and stores of one isolate share it.
   full flush has flushed nothing and dropped nothing. The `strict` requests fail
   with that answer, as they do alone, and the `relaxed` ones get their barrier.
 
+Measured on a Mac: 200 `strict` writes at once take 0.5 s and took 2.6 s, and 200
+`relaxed` ones take 0.11 s and took 0.14 to 0.16 s. Writes one after another
+share nothing and cost what they did. Right after such a burst they can look
+slower (50 `relaxed` writes in 105 ms, before in 68 ms): many flushes in quick
+succession, also ones that no store makes, leave the Mac faster for a while, and
+a burst now makes fewer of them; whether macOS or the disk does this is not
+known.
+
 Linux and Android flush each path with its own `fsync`, so they have no one call
 to share. On Windows a group was measured and won nothing, since each rename
 there flushes the device by itself.
