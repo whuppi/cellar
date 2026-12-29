@@ -605,8 +605,7 @@ test-byob:
 # where that package cannot be had it gets an empty one of that name. The tour, which
 # uses it, then does not run, and one line says so.
 # Both are one command with one report, test-results/device.json: on CI the Android
-# row is judged by it, since Flutter's tool can hang after the last test and is
-# then killed (flutter/flutter#187984), which makes its exit code a failure.
+# row is judged by it.
 DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR > 1 && $$2 == "device" { print $$1; exit }'))
 
 test-device:
