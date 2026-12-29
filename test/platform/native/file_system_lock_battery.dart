@@ -22,6 +22,8 @@ import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 10);
 
+final bool _onPhone = Platform.isAndroid || Platform.isIOS;
+
 /// How long the lock of an isolate that is gone may stay held: a hang guard,
 /// far above the milliseconds it takes.
 const _afterHolder = Duration(seconds: 5);
@@ -204,7 +206,7 @@ void registerFileSystemLockTests() {
       process.kill(ProcessSignal.sigkill);
       await process.exitCode;
       await (await os.lockFile(lock, wait: _bound)).release();
-    });
+    }, skip: _onPhone ? 'a phone starts no program of the test' : false);
 
     test('ends with its holder: the lock of an isolate that is killed is '
         'granted to another', () async {

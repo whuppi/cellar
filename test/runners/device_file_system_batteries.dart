@@ -24,12 +24,14 @@ import '../platform/native/file_system_enforce_on_write_battery.dart';
 import '../platform/native/file_system_epoch_battery.dart';
 import '../platform/native/file_system_later_build_battery.dart';
 import '../platform/native/file_system_lifecycle_battery.dart';
+import '../platform/native/file_system_lock_battery.dart';
 import '../platform/native/file_system_mark_battery.dart';
 import '../platform/native/file_system_partial_state_battery.dart';
 import '../platform/native/file_system_persistence_battery.dart';
 import '../platform/native/file_system_spec_battery.dart';
 import '../platform/native/file_system_state_battery.dart';
 import '../platform/native/file_system_stranger_battery.dart';
+import '../platform/native/key_locks_battery.dart';
 import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
 import '../platform/native/unix_ffi/zlib_crc32_battery.dart';
@@ -78,6 +80,11 @@ void registerDeviceFileSystemBatteries(String folder) {
   registerFileSystemEpochTests();
   registerFileSystemLaterBuildTests();
   registerFileSystemLifecycleTests();
+  // A phone has no compiler and starts no program of ours, so the compiled
+  // program of held_locks_battery.dart, which proves that no lock is let go
+  // early, runs on the computers alone.
+  registerFileSystemLockTests();
+  registerKeyLocksTests();
   registerFileSystemMarkTests();
   registerFileSystemPartialStateTests();
   registerFileSystemPersistenceTests();
