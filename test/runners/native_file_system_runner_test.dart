@@ -120,6 +120,7 @@ import '../platform/native/folder_chain_battery.dart';
 import '../platform/native/folder_chain_repair_battery.dart';
 import '../platform/native/folding_disk_battery.dart';
 import '../platform/native/frozen_strings_battery.dart';
+import '../platform/native/held_locks_battery.dart';
 import '../platform/native/kept_names_os_battery.dart';
 import '../platform/native/key_length_file_system_battery.dart';
 import '../platform/native/key_locks_battery.dart';
@@ -237,6 +238,7 @@ void main() {
   registerFileSystemListPageTests(windowsStyle: true);
   registerFileSystemLockTests();
   registerKeyLocksTests();
+  registerHeldLocksTests();
   registerFileSystemMarkTests();
   registerFileSystemMigrationsTests();
   registerFileSystemSpecTests();

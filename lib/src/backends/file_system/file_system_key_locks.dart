@@ -70,10 +70,31 @@ final class FileSystemKeyLocks implements KeyLocks {
         Error.throwWithStackTrace(busy, stack);
       }
       noticeMissingLocks();
-      return _KeyHold(() => typed(key, lock.release), holds: os.lockSupported);
+      _held.add(lock);
+      return _KeyHold(
+        () => typed(key, () async {
+          try {
+            await lock.release();
+          } finally {
+            _held.remove(lock);
+          }
+        }),
+        holds: os.lockSupported,
+      );
     });
   }
 }
+
+/// The locks of the key holds of this isolate that nobody has released.
+///
+/// An application may take a key lock and drop the [KeyLock], to keep the key
+/// for as long as it runs. The system's lock is closed once nothing can reach
+/// it ([StoreLock]), so it is kept here, where its release takes it out: it
+/// ends with its release or with the isolate, never with a collection.
+///
+/// The locks themselves and not the holds: in a program that releases no key
+/// lock the compiler drops the field of [_KeyHold] that leads to one.
+final Set<StoreLock> _held = {};
 
 final class _KeyHold implements KeyLock {
   _KeyHold(this._giveUp, {required this.holds});
