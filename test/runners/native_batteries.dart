@@ -50,6 +50,7 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/encryption_types_battery.dart';
+import '../batteries/plaintext_left_battery.dart';
 import '../batteries/seal_cipher_battery.dart';
 import '../batteries/seal_format_battery.dart';
 import '../batteries/sealed_move_time_battery.dart';
@@ -230,6 +231,7 @@ void registerNativeBatteries() {
   runWholeNumberBattery();
   runChunkRungBattery();
   runChunkDrainInMemoryBattery();
+  runPlaintextLeftBattery();
   runChunkUncheckedCopyBattery();
   registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();

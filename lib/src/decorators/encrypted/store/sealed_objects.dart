@@ -19,8 +19,8 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_wrap.dart';
 import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/encryption/wrapping_keys.dart';
-import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/growing_bytes.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// The record of a sealed object, with its seal entry parsed: what one read
@@ -188,13 +188,29 @@ final class SealedObjects {
     key,
     known,
     (record) => _withSeal(key, record, (seal) async {
-      final chunks = <Uint8List>[];
+      final body = seal.openWhole(_bodyOf(key, seal));
+      final answer = GrowingBytes(seal.frame.plaintextLength);
+      // The chunk of a small object is the answer itself, once the end is proven.
+      Uint8List? only;
       try {
-        await seal.openWhole(_bodyOf(key, seal)).forEach(chunks.add);
-        if (chunks.length == 1) return chunks.removeLast();
-        return await joinInTurns(chunks);
+        await for (final chunk in body) {
+          if (seal.frame.chunkCount == 1) {
+            only = chunk;
+            continue;
+          }
+          try {
+            await answer.add(chunk);
+          } finally {
+            overwrite(chunk);
+          }
+        }
+        if (only case final chunk?) {
+          only = null;
+          return chunk;
+        }
+        return await answer.take();
       } finally {
-        await overwriteInTurns(chunks);
+        await overwriteInTurns([?only, ...answer.held]);
       }
     }),
   );

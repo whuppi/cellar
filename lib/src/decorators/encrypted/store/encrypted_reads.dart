@@ -10,7 +10,7 @@ import 'package:cellar/src/decorators/encrypted/store/encrypted_opening.dart';
 import 'package:cellar/src/decorators/encrypted/store/sealed_objects.dart';
 import 'package:cellar/src/decorators/encrypted/store/seen_info.dart';
 import 'package:cellar/src/decorators/encrypted/store/stream_cipher.dart';
-import 'package:cellar/src/foundation/bytes_in_turns.dart';
+import 'package:cellar/src/foundation/growing_bytes.dart';
 import 'package:cellar/src/rules/key_validation.dart' show isStateKey;
 import 'package:cellar/src/rules/object_version.dart';
 
@@ -132,11 +132,11 @@ final class EncryptedReads {
     if (encryptor.parseHeader(raw).originalSize > 0) {
       plaintext = await encryptor.decryptBytes(raw, encKey);
     } else {
-      final chunks = <Uint8List>[];
+      final body = GrowingBytes(size);
       await for (final chunk in _oldStream(key, info, Stream.value(raw))) {
-        chunks.add(chunk is Uint8List ? chunk : Uint8List.fromList(chunk));
+        await body.add(chunk is Uint8List ? chunk : Uint8List.fromList(chunk));
       }
-      plaintext = await joinInTurns(chunks);
+      plaintext = await body.take();
     }
     if (plaintext.length != size) {
       throw _otherLength(key, size, plaintext.length);
@@ -376,15 +376,15 @@ final class EncryptedReads {
     }
     final firstChunk = start ~/ g.chunkSize;
     final lastChunk = (start + length - 1) ~/ g.chunkSize;
-    final chunks = <Uint8List>[];
+    final body = GrowingBytes((lastChunk - firstChunk + 1) * g.chunkSize);
     for (var i = firstChunk; i <= lastChunk && i < g.chunkCount; i++) {
-      chunks.add(await chunk(i));
+      await body.add(await chunk(i));
     }
 
     // The end is clamped, so a request past the end returns the available
     // bytes, as every other backend does.
     final from = start - firstChunk * g.chunkSize;
-    final plaintext = await joinInTurns(chunks);
+    final plaintext = await body.take();
     final end = (from + length).clamp(0, plaintext.length);
     final slice = Uint8List.sublistView(plaintext, from, end);
     if (slice.length < _rangeLength(g.originalSize, start, length)) {

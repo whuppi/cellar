@@ -60,7 +60,7 @@ Future<Uint8List> copyInTurns(
   Crc32? crc, {
   Uint8List? into,
 }) async {
-  final copy = into ?? _newLike(bytes, end - start);
+  final copy = into ?? listLike(bytes, end - start);
   await fillInTurns(copy, 0, bytes, start, end - start, crc);
   return copy;
 }
@@ -70,7 +70,7 @@ Future<Uint8List> copyInTurns(
 Future<Uint8List> joinInTurns(List<Uint8List> pieces) async {
   if (pieces.isEmpty) return Uint8List(0);
   if (pieces.length == 1) return pieces.single;
-  final joined = _newLike(
+  final joined = listLike(
     pieces.first,
     pieces.fold(0, (length, piece) => length + piece.length),
   );
@@ -84,7 +84,7 @@ Future<Uint8List> joinInTurns(List<Uint8List> pieces) async {
 }
 
 /// A new list, [length] bytes long, of the maker of [bytes].
-Uint8List _newLike(List<int> bytes, int length) =>
+Uint8List listLike(List<int> bytes, int length) =>
     bytes is Uint8List && isPlatformMade(bytes)
     ? newChunkBuffer(length)
     : Uint8List(length);

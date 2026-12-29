@@ -10,8 +10,8 @@ import 'package:cellar/src/decorators/encrypted/sealed/seal_keys.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_problem.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_stream.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
-import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/event_loop/loop_share.dart';
+import 'package:cellar/src/foundation/growing_bytes.dart';
 
 /// Stored bytes of one version of one object.
 typedef StoredBytes = Future<Uint8List> Function(int offset, int length);
@@ -76,11 +76,14 @@ final class OpenSeal {
   /// The plaintext from [start], at most [length] bytes and never past the end.
   ///
   /// It reads the chunks that cover the range, at most [_mostAtOnce] stored
-  /// bytes in one read, and the answer grows as they open: the length is the
-  /// store's claim, and a false one ends the read at the first chunk that is not
-  /// there. A range that touches the last chunk or reaches the end proves the
-  /// length too, unless that is done. Throws what the codec throws; a store that
-  /// answers fewer bytes than asked is a [SealEndFailure].
+  /// bytes in one read, opens one after the other, and copies each to its place
+  /// in the answer before it opens the next. The length is the store's claim, so
+  /// nothing is made for the answer before a first chunk has opened, and then no
+  /// more than one step ahead of the chunks: a false length ends the read at the
+  /// first chunk that is not there. A range that touches the last chunk or
+  /// reaches the end proves the length too, unless that is done. Throws what the
+  /// codec throws; a store that answers fewer bytes than asked is a
+  /// [SealEndFailure]. No plaintext is left behind when it throws.
   Future<Uint8List> readRange({required int start, required int length}) async {
     if (length <= 0) return Uint8List(0);
     final total = frame.plaintextLength;
@@ -94,34 +97,24 @@ final class OpenSeal {
     final last = frame.chunkOf(end - 1);
     final proves = !_lengthProven && last == frame.chunkCount - 1;
     final step = max(1, _mostAtOnce ~/ (frame.chunkSize + sealTagLength));
-    final parts = <Uint8List>[];
+    final answer = GrowingBytes(end - start);
     try {
       for (var at = first; at <= last; at += step) {
         final to = min(at + step - 1, last);
-        final chunks = await _open(at, to, withEnd: proves && to == last);
-        try {
-          final wanted = await joinInTurns([
-            for (final (i, chunk) in chunks.indexed)
-              Uint8List.sublistView(
-                chunk,
-                max(0, start - (at + i) * frame.chunkSize),
-                min(end - (at + i) * frame.chunkSize, chunk.length),
-              ),
-          ]);
-          // A join of one chunk is a view of it, which is overwritten below.
-          parts.add(
-            chunks.length == 1
-                ? await copyInTurns(wanted, 0, wanted.length, null)
-                : wanted,
+        await _openEach(at, to, withEnd: proves && to == last, (index, chunk) {
+          final chunkStart = index * frame.chunkSize;
+          return answer.add(
+            Uint8List.sublistView(
+              chunk,
+              max(0, start - chunkStart),
+              min(end - chunkStart, chunk.length),
+            ),
           );
-        } finally {
-          await overwriteInTurns(chunks);
-        }
+        });
       }
-      if (parts.length == 1) return parts.removeLast();
-      return await joinInTurns(parts);
+      return await answer.take();
     } finally {
-      await overwriteInTurns(parts);
+      await overwriteInTurns(answer.held);
     }
   }
 
@@ -133,16 +126,16 @@ final class OpenSeal {
   Future<void> proveLength() async {
     if (_lengthProven) return;
     final last = frame.chunkCount - 1;
-    for (final chunk in await _open(last < 0 ? 0 : last, last, withEnd: true)) {
-      overwrite(chunk);
-    }
+    await _openEach(last < 0 ? 0 : last, last, withEnd: true, (_, _) async {});
   }
 
-  /// The plaintext of the chunks [first] to [last], and [withEnd] the end mark
-  /// checked, all from one read.
-  Future<List<Uint8List>> _open(
+  /// Opens the chunks [first] to [last], and [withEnd] the end mark, all from one
+  /// read. [use] is given each chunk once it has opened, and the chunk is
+  /// overwritten when [use] is done with it, before the next one opens.
+  Future<void> _openEach(
     int first,
-    int last, {
+    int last,
+    Future<void> Function(int index, Uint8List chunk) use, {
     required bool withEnd,
   }) async {
     final offset = first <= last
@@ -157,21 +150,23 @@ final class OpenSeal {
     }
     final bytes = await _stored(offset, end - offset);
     if (bytes.length != end - offset) throw const SealEndFailure();
-    final chunks = <Uint8List>[];
     for (var i = first; i <= last; i++) {
       final span = frame.chunkSpan(i);
-      chunks.add(
-        await openChunk(
-          cipher: _cipher,
-          chunkKey: keyOf(i),
-          index: i,
-          sealed: Uint8List.sublistView(
-            bytes,
-            span.offset - offset,
-            span.offset - offset + span.length,
-          ),
+      final chunk = await openChunk(
+        cipher: _cipher,
+        chunkKey: keyOf(i),
+        index: i,
+        sealed: Uint8List.sublistView(
+          bytes,
+          span.offset - offset,
+          span.offset - offset + span.length,
         ),
       );
+      try {
+        await use(i, chunk);
+      } finally {
+        overwrite(chunk);
+      }
       if (LoopShare.due() case final turn?) await turn;
     }
     if (withEnd) {
@@ -183,7 +178,6 @@ final class OpenSeal {
       );
       _lengthProven = true;
     }
-    return chunks;
   }
 
   /// Disposes the chunk keys.

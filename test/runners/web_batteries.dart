@@ -52,6 +52,7 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/encryption_types_battery.dart';
+import '../batteries/plaintext_left_battery.dart';
 import '../batteries/seal_cipher_battery.dart';
 import '../batteries/seal_format_battery.dart';
 import '../batteries/sealed_move_time_battery.dart';
@@ -274,6 +275,7 @@ void runWebBatteries() {
   runWholeNumberBattery();
   runChunkRungBattery();
   runChunkDrainInMemoryBattery();
+  runPlaintextLeftBattery();
   runChunkUncheckedCopyBattery();
   registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();
@@ -427,7 +429,10 @@ void runWebBatteries() {
     };
   }
 
-  runBlockingBattery('IndexedDbBackend', blockingStore);
+  // Chrome holds a page for 5 ms and more several times a second while a database
+  // works, with no cellar in it, so a listing here is a short one. The part store
+  // holds the long one to the law: it has the same loops, and no such gaps.
+  runBlockingBattery('IndexedDbBackend', blockingStore, listed: (64, 512));
   runPauseBattery('IndexedDbBackend', blockingStore);
   runLargeChunkDrainBattery(
     'IndexedDbBackend',
