@@ -1,4 +1,3 @@
-import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
@@ -10,6 +9,8 @@ import 'package:cellar/src/rules/key_validation.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart'
     show withoutCellarNames;
 import 'package:cellar/src/rules/write_conditions.dart';
+
+import 'ordered_map.dart';
 
 /// In-memory [StorageBackend] for tests. No disk, no IndexedDB.
 ///
@@ -40,9 +41,7 @@ class InMemoryBackend
   /// The key locks this store offers, or null.
   final KeyLocks? keyLocks;
 
-  /// In the order of the keys, so that a walk is no sort of all of them: that would
-  /// be this fake's own block where a layer above it is measured.
-  final SplayTreeMap<String, Uint8List> _data = SplayTreeMap();
+  final OrderedMap<Uint8List> _data = OrderedMap();
   final Map<String, Map<String, String>> _metadata = {};
   final Map<String, String?> _contentType = {};
   final Map<String, DateTime> _lastModified = {};
@@ -167,8 +166,7 @@ class InMemoryBackend
         throw KeyConflictError(key, conflictsWith: ancestor);
       }
     }
-    final inside = _data.keys.where((k) => k.startsWith('$key/')).toList()
-      ..sort();
+    final inside = _data.keysUnder('$key/');
     if (inside.isNotEmpty) {
       throw KeyConflictError(key, conflictsWith: inside.first);
     }
@@ -307,7 +305,7 @@ class InMemoryBackend
   Future<void> deletePrefix(String prefix) async {
     checkNotDisposed();
     _reports.unknown(prefix);
-    final victims = _data.keys.where((k) => k.startsWith(prefix)).toList();
+    final victims = _data.keysUnder(prefix);
     for (final k in victims) {
       _remove(k);
     }
@@ -325,13 +323,11 @@ class InMemoryBackend
     checkNotDisposed();
     validatePageLimit(limit);
     final after = cursorKey(cursor, 'm', prefix);
-    final keys = [
-      for (final key in _data.keys)
-        if (key.startsWith(prefix) &&
-            (after == null || key.compareTo(after) > 0))
-          key,
-    ]..sort();
-    final page = keys.take(limit).toList();
+    final keys = _data.keysUnder(prefix);
+    final from = after == null
+        ? 0
+        : keys.takeWhile((key) => key.compareTo(after) <= 0).length;
+    final page = keys.skip(from).take(limit).toList();
     final listed = ListPage(
       entries: [
         for (final key in page)
@@ -341,7 +337,7 @@ class InMemoryBackend
             lastModified: _lastModified[key]!,
           ),
       ],
-      cursor: keys.length > page.length ? 'm${page.last}' : null,
+      cursor: keys.length > from + page.length ? 'm${page.last}' : null,
     );
     return withInfo ? fillInfo(listed, head) : listed;
   }
@@ -349,18 +345,13 @@ class InMemoryBackend
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     checkNotDisposed();
-    return _entriesUnder(prefix, withInfo);
+    return _entriesOf(_data.keysUnder(prefix), withInfo);
   }
 
-  Stream<ObjectEntry> _entriesUnder(String prefix, bool withInfo) async* {
-    for (
-      var key = _data.containsKey(prefix)
-          ? prefix
-          : _data.firstKeyAfter(prefix);
-      key != null && key.startsWith(prefix);
-      key = _data.firstKeyAfter(key)
-    ) {
-      final bytes = _data[key]!;
+  Stream<ObjectEntry> _entriesOf(List<String> keys, bool withInfo) async* {
+    for (final key in keys) {
+      final bytes = _data[key];
+      if (bytes == null) continue;
       yield ObjectEntry(
         key: key,
         storedBytes: bytes.length,

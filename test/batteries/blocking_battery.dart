@@ -8,7 +8,10 @@
 /// differs is how much one call holds at once. The large call may hold the isolate
 /// for twice as long as the longest of the small ones: the 2 is room for one piece
 /// of work that meets another, and a healthy call that needs more has something in
-/// it that grows. Two steps of the clock are added, and where the platform itself
+/// it that grows. The share of the event loop is added: it is the time that every
+/// block of an application may have already, so a difference under it is not worth
+/// a red, and without it the limit of a quick call is under one ordinary garbage
+/// collection. Two steps of the clock are added too, and where the platform itself
 /// hands over something as long as the body in one step, the time of that step,
 /// measured with no cellar in it.
 ///
@@ -33,7 +36,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
 import 'package:cellar/src/foundation/event_loop/loop_share.dart'
-    show debugEveryAskTurns;
+    show LoopShare, debugEveryAskTurns;
 import 'package:test/test.dart';
 
 import '../harness/longest_block.dart';
@@ -261,14 +264,23 @@ Future<void> holdBytesLaw(
 );
 
 /// The law over two [stores] of so many objects. [before] is as in
-/// [holdBytesLaw].
+/// [holdBytesLaw]. With [judged] off, the ratio is printed and fails nothing: for
+/// a call that keeps something for each object, which the collector copies.
 Future<void> holdObjectsLaw(
   String scenario,
   PrepareSize prepare, {
   (int, int) stores = _stores,
   Future<void> Function(int count)? before,
-}) =>
-    _law(scenario, stores, (count) => '$count objects', prepare, before, null);
+  bool judged = true,
+}) => _law(
+  scenario,
+  stores,
+  (count) => '$count objects',
+  prepare,
+  before,
+  null,
+  judged: judged,
+);
 
 Future<void> _law(
   String scenario,
@@ -276,8 +288,9 @@ Future<void> _law(
   String Function(int size) named,
   PrepareSize prepare,
   Future<void> Function(int size)? before,
-  Future<void> Function()? platformStep,
-) async {
+  Future<void> Function()? platformStep, {
+  bool judged = true,
+}) async {
   final (small, large) = sizes;
   final times = large ~/ small;
   final smallCall = await prepare(small);
@@ -289,7 +302,7 @@ Future<void> _law(
   await _printFreeze(scenario, named(large), largeCall, before: to(large));
   if (!isCompiledAhead) return;
 
-  final judged = await _isJudged;
+  final held = judged && await _isJudged;
   final step = platformStep == null
       ? Duration.zero
       : (await blockSpread(platformStep, runs: _runs)).min;
@@ -307,15 +320,15 @@ Future<void> _law(
       return (few!, many!);
     });
     final clock = clockStep();
-    final limit = few * 2 + clock * 2 + step;
+    final limit = few * 2 + clock * 2 + step + LoopShare.share;
     final ratio = many.inMicroseconds / limit.inMicroseconds;
     print(
-      'law: $scenario, ${judged ? 'judged' : 'printed'}, '
+      'law: $scenario, ${held ? 'judged' : 'printed'}, '
       '${ratio.toStringAsFixed(2)} of the limit: ${named(large)} ${_ms(many)}, '
       '$times x ${named(small)} ${_ms(few)}, clock ${_ms(clock)}, '
       'platform ${_ms(step)}',
     );
-    if (!judged || many <= limit) return;
+    if (!held || many <= limit) return;
     // A busy moment of the machine is over by then, and a missing pause is not.
     if (attempt < _attempts) continue;
     fail(

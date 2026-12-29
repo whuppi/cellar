@@ -29,8 +29,8 @@ typedef WalkKey = ({String key, bool sidecar});
 /// kind and the place in the order.
 ///
 /// All of it lives until the folder is walked, and two names stand for each
-/// object, so it is nothing but these strings. A set beside them would hash every
-/// name again in one step each time it doubles.
+/// object, so it is nothing but these strings: a garbage collection holds the
+/// isolate for as long as it copies them.
 typedef _Names = List<String>;
 
 /// Whether [entry], a name of a file or a name and `/`, is among [names].

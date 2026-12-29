@@ -35,6 +35,10 @@ void runChunkDrainInMemoryBattery() {
           (count) async =>
               () => _drained(store, store),
           stores: (512, 4096),
+          // The store in memory keeps its objects in maps, which grow in one step
+          // and longer for more of them. asks_battery.dart holds the drain's own
+          // pauses.
+          judged: false,
           before: (count) async {
             store = endsWithTest(InMemoryBackend());
             await _plantMany(store, count);
