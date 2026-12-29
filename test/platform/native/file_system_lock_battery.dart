@@ -23,6 +23,7 @@ import '../../harness/volatile_file_system.dart';
 const _bound = Duration(seconds: 10);
 
 final bool _onPhone = Platform.isAndroid || Platform.isIOS;
+const _noProgram = 'a phone starts no program of the test';
 
 /// How long the lock of an isolate that is gone may stay held: a hang guard,
 /// far above the milliseconds it takes.
@@ -206,7 +207,7 @@ void registerFileSystemLockTests() {
       process.kill(ProcessSignal.sigkill);
       await process.exitCode;
       await (await os.lockFile(lock, wait: _bound)).release();
-    }, skip: _onPhone ? 'a phone starts no program of the test' : false);
+    }, skip: _onPhone ? _noProgram : false);
 
     test('ends with its holder: the lock of an isolate that is killed is '
         'granted to another', () async {
@@ -230,6 +231,39 @@ void registerFileSystemLockTests() {
         await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
       }
     }, timeout: t(20));
+
+    for (final how in ['killed', 'ended']) {
+      test(
+        'ends with its holder in a process that does nothing more: the '
+        'holder was $how',
+        () async {
+          // Another process asks. To ask from the holder's own makes garbage
+          // there, and its collection hides a lock that nothing else closes.
+          final config = await Isolate.packageConfig;
+          final process = await Process.start(Platform.resolvedExecutable, [
+            '--packages=${config!.toFilePath()}',
+            '${Directory.current.path}/test/harness/soak_worker.dart',
+            'gone',
+            lock,
+            how,
+          ]);
+          addTearDown(() async {
+            process.kill(ProcessSignal.sigkill);
+            await process.exitCode;
+          });
+          final lines = process.stdout
+              .transform(const SystemEncoding().decoder)
+              .transform(const LineSplitter());
+          expect(
+            await lines.first.boundedStep(_bound, 'the holder is gone'),
+            'gone',
+          );
+          await (await os.lockFile(lock, wait: _afterHolder)).release();
+        },
+        timeout: t(20),
+        skip: _onPhone ? _noProgram : false,
+      );
+    }
 
     test('is left by no isolate that is killed while it takes and releases '
         'it', () async {
