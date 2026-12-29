@@ -141,8 +141,8 @@ FileSystemException asDartIoFailure(
   FileSystemException failure,
 ) {
   final path = failure.path!;
-  final error = failure.osError!;
-  return switch (error.errorCode) {
+  final OSError(message: status, errorCode: code) = failure.osError!;
+  return switch (code) {
     5 ||
     16 ||
     19 ||
@@ -150,8 +150,8 @@ FileSystemException asDartIoFailure(
     32 ||
     33 ||
     65 ||
-    108 => PathAccessException(path, error, message),
-    80 || 183 => PathExistsException(path, error, message),
+    108 => PathAccessException(path, OSError(status, code), message),
+    80 || 183 => PathExistsException(path, OSError(status, code), message),
     2 ||
     3 ||
     15 ||
@@ -160,8 +160,8 @@ FileSystemException asDartIoFailure(
     67 ||
     123 ||
     161 ||
-    206 => PathNotFoundException(path, error, message),
-    _ => FileSystemException(message, path, error),
+    206 => PathNotFoundException(path, OSError(status, code), message),
+    _ => FileSystemException(message, path, OSError(status, code)),
   };
 }
 

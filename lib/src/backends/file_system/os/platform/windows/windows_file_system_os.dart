@@ -249,8 +249,8 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
       return await retryLock(path, wait, () async {
         try {
           return await _calls.tryLock(path, byte: _lockedByte, shared: shared);
-        } on LockOpenFailed {
-          if (created) rethrow;
+        } on LockOpenFailed catch (failed, stack) {
+          if (created) Error.throwWithStackTrace(failed, stack);
           created = true;
           await createLockFile(path);
           return _calls.tryLock(path, byte: _lockedByte, shared: shared);

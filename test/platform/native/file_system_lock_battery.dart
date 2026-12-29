@@ -278,8 +278,8 @@ void registerFileSystemLockTests() {
       addTearDown(() async {
         try {
           await left.delete(recursive: true);
-        } on FileSystemException {
-          if (!Platform.isWindows) rethrow;
+        } on FileSystemException catch (error, stack) {
+          if (!Platform.isWindows) Error.throwWithStackTrace(error, stack);
         }
       });
       final moments = Random(1);

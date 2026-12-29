@@ -50,9 +50,9 @@ StoreLock? tryNtLock(String path, {required int byte, required bool shared}) {
     if (ntLockGranted(path, _lockByte(handle, byte, shared: shared))) {
       return lock;
     }
-  } on FileSystemException {
+  } on FileSystemException catch (failure, stack) {
     lock._close();
-    rethrow;
+    Error.throwWithStackTrace(failure, stack);
   }
   lock._close();
   return null;

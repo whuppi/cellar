@@ -17,7 +17,7 @@ No API and no stored byte changes: large objects and large stores no longer free
 - Fixed a freeze when a bucket on the filesystem with thousands of objects opens or is listed, also with `listPage` — the open and the listing now pause
 - Fixed a page that drops frames in the first open after the upgrade from 1.0.0, while cellar moves the objects that 1.0.0 stored — the move now pauses, between two objects and inside a large one
 - Fixed a page that drops frames when it asks for a large object that 1.0.0 stored and that has not moved yet — cellar no longer copies the whole body to learn its size, and a read of it pauses
-- Fixed writes that fail with `WriteBusyError` after a hot restart in the middle of a write — one key in sixteen could fail for as long as the app ran, because the lock of the stopped write stayed held; it now ends with the isolate that held it. On Windows the lock stayed held only until the app next collected its garbage
+- Fixed writes that fail with `WriteBusyError` after a hot restart in the middle of a write — one key in sixteen could fail for as long as the app ran, on Windows until its next garbage collection; the lock of the stopped write now ends with its isolate
 - Fixed a key lock on Windows that ended by itself when an app took it and dropped the `KeyLock` — it now stays held until its release or the end of the isolate, as on every other system
 - Fixed the file of a `materialize` handle on Windows that another instance could delete while it was in use, when the app had dropped its `Cellar` without a `dispose` — the store now keeps its files until its isolate ends
 - Fixed a write that fails with a `StateError` when the isolate that flushes for it ends — it now fails with a `WriteError`, like any other failure of the disk
