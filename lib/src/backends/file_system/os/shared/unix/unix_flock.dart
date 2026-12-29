@@ -204,8 +204,7 @@ final class _Flock implements StoreLock, Finalizable {
 }
 
 /// Closes the stream of each [_Flock] and [FlockFile] that nobody can reach any
-/// more. A
-/// top-level variable, so it lives as long as its isolate.
+/// more. A top-level variable, so it lives as long as its isolate.
 final NativeFinalizer _streams = NativeFinalizer(
   _process.lookup<NativeFinalizerFunction>('fclose'),
 );
