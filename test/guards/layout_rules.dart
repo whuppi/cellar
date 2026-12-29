@@ -291,7 +291,7 @@ RuleRun _p4(List<String> files) {
 /// have no such list, so they are not checked here.
 final _symbolHomes = [
   (
-    RegExp(r'''['"](flock|open|close|fsync|link|strerror)['"]'''),
+    RegExp(r'''['"](flock|open|close|fdopen|fclose|fsync|link|strerror)['"]'''),
     'shared/unix/',
   ),
   (
@@ -833,6 +833,105 @@ RuleRun _s2(List<String> files) {
   );
 }
 
+/// What a file does with a lock that may let it go early, or make it fail to
+/// compile.
+final class _LockHolders extends RecursiveAstVisitor<void> {
+  _LockHolders(CompilationUnit unit) {
+    for (final declaration in unit.declarations.whereType<ClassDeclaration>()) {
+      final implemented = declaration.implementsClause?.interfaces ?? [];
+      final names = {for (final type in implemented) type.name.lexeme};
+      final name = declaration.namePart.typeName.lexeme;
+      if (names.contains('StoreLock')) _locks.add(name);
+      if (names.contains('StoreLock') || names.contains('Finalizable')) {
+        _finalizable.add(name);
+      }
+    }
+  }
+
+  final Set<String> _locks = {};
+  final Set<String> _finalizable = {};
+  final List<String> breaches = [];
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) {
+    final name = node.namePart.typeName.lexeme;
+    final source = node.toSource();
+    if (_finalizable.contains(name) &&
+        RegExp('\\bconst $name(\\.\\w+)?\\(').hasMatch(source)) {
+      breaches.add('$name is Finalizable and has a constant constructor');
+    }
+    super.visitClassDeclaration(node);
+  }
+
+  @override
+  void visitFieldDeclaration(FieldDeclaration node) {
+    final type = node.fields.type?.toSource() ?? '';
+    if (RegExp(r'\bStoreLock\b').hasMatch(type)) {
+      final file = node.root.toSource();
+      for (final field in node.fields.variables) {
+        final name = field.name.lexeme;
+        // The release may go through a local variable that took the field.
+        final names = {
+          name,
+          for (final m in RegExp(
+            '\\b(\\w+) = (?:this\\.)?$name;',
+          ).allMatches(file))
+            m.group(1)!,
+        };
+        if (!names.any(
+          (n) => RegExp('\\b$n[?!]?\\.release\\(\\)').hasMatch(file),
+        )) {
+          breaches.add('$name holds a lock and nothing here releases it');
+        }
+      }
+    }
+    super.visitFieldDeclaration(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    super.visitMethodInvocation(node);
+    if (node.methodName.name != 'attach' ||
+        !node.root.toSource().contains('NativeFinalizer')) {
+      return;
+    }
+    final value = node.argumentList.arguments.first.toSource();
+    final body = node.thisOrAncestorOfType<FunctionBody>()?.toSource() ?? '';
+    final made = RegExp('\\b$value = (\\w+)\\(').firstMatch(body)?.group(1);
+    if (!_locks.contains(made) || !RegExp('\\breturn $value;').hasMatch(body)) {
+      breaches.add('attaches $value, which is not the lock it returns');
+    }
+  }
+}
+
+/// How [source], a file of the filesystem backend, may lose a lock that is
+/// held: a finalizer on an object other than the lock its caller gets, a field
+/// that holds a lock nothing in the file releases (the compiler drops a field
+/// nobody reads, and the collector then closes the lock), or a constant
+/// constructor of a `Finalizable` class, which an incremental build refuses.
+List<String> lockBreaches(String source) {
+  final unit = _parse(source);
+  final holders = _LockHolders(unit);
+  unit.accept(holders);
+  return holders.breaches;
+}
+
+RuleRun _s5(List<String> files) {
+  final backend = [
+    for (final path in files)
+      if (path.startsWith('lib/src/backends/file_system/')) path,
+  ];
+  return RuleRun(
+    'S5',
+    'a lock is finalized as itself, and a field that holds one is released',
+    backend.length,
+    [
+      for (final path in backend)
+        for (final what in lockBreaches(_read(path))) Breach('S5', path, what),
+    ],
+  );
+}
+
 /// Every function declared in a file, with its name, parameters and return.
 final class _TransactionFns extends RecursiveAstVisitor<void> {
   _TransactionFns(this.report);
@@ -1063,6 +1162,7 @@ List<RuleRun> runLayoutRules() {
     _s2(files),
     _s3(files),
     _s4(files),
+    _s5(files),
     _i1(files),
     _c1(files),
     _size(files),

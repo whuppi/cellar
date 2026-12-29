@@ -17,6 +17,7 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 
 import 'host_win32_calls.dart';
 
@@ -82,7 +83,7 @@ Future<List<String>> _freeWhileCollecting(List<String> paths) async {
       kept.add([i]);
     }
     if (kept.length > 400000) kept = <Object>[];
-    await Future<void>.delayed(Duration.zero);
+    await eventLoopTurn();
   }
   return free;
 }

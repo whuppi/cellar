@@ -217,7 +217,9 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol close` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol crc32` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after the system's zlib has opened and providesSymbol says the name is there (unix_zlib.dart), and taken only when it gives the standard's check value; anywhere else the tables of crc32.dart sum, so no floor is set by it |
+| `symbol fclose` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol fdopen` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
 | `symbol fstat$INODE64` |  |  | 15.0 | 12.0 |  |  | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |

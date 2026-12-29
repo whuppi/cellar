@@ -25,6 +25,16 @@ close:
   source:
     ios: { page: "iPhoneOS27.2.sdk: usr/include/unistd.h", quote: "int\t close(int) __DARWIN_ALIAS_C(close);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
     macos: { page: "MacOSX27.2.sdk: usr/include/unistd.h", quote: "int\t close(int) __DARWIN_ALIAS_C(close);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
+fdopen:
+  since: { ios: "15.0", macos: "12.0" }
+  source:
+    ios: { page: "iPhoneOS27.3.sdk: usr/include/_stdio.h", quote: "FILE\t*fdopen(int, const char *) __DARWIN_ALIAS_STARTING(__MAC_10_6, __IPHONE_2_0, __DARWIN_ALIAS(fdopen));", note: "the mark names the first version of the UNIX 2003 variant of the call (sys/cdefs.h) and none of the call itself, so usable from the SDK's MinimumDeploymentTarget" }
+    macos: { page: "MacOSX27.3.sdk: usr/include/_stdio.h", quote: "FILE\t*fdopen(int, const char *) __DARWIN_ALIAS_STARTING(__MAC_10_6, __IPHONE_2_0, __DARWIN_ALIAS(fdopen));", note: "the mark names the first version of the UNIX 2003 variant of the call (sys/cdefs.h) and none of the call itself, so usable from the SDK's MinimumDeploymentTarget" }
+fclose:
+  since: { ios: "15.0", macos: "12.0" }
+  source:
+    ios: { page: "iPhoneOS27.3.sdk: usr/include/_stdio.h", quote: "int\t fclose(FILE *);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
+    macos: { page: "MacOSX27.3.sdk: usr/include/_stdio.h", quote: "int\t fclose(FILE *);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
 fcntl:
   since: { ios: "15.0", macos: "12.0" }
   source:

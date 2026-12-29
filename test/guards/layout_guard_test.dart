@@ -74,6 +74,60 @@ void main() {
     }
   });
 
+  group('a lock that may be let go early is refused:', () {
+    const lock =
+        'final class L implements StoreLock, Finalizable { L(this.s); }'
+        ' final closer = NativeFinalizer(x);';
+
+    test('a finalizer on anything but the lock that is returned', () {
+      expect(
+        lockBreaches(
+          '$lock StoreLock take() { final lock = L(s); '
+          'closer.attach(lock, s, detach: lock); return lock; }',
+        ),
+        isEmpty,
+      );
+      for (final bad in [
+        // A token beside the lock.
+        '''
+final class T implements Finalizable {}
+StoreLock take() { final token = T(); closer.attach(token, s); return L(s); }
+''',
+        // The lock is another object than the one attached.
+        '''
+StoreLock take() { final lock = L(s); closer.attach(lock, s); return L(s); }
+''',
+      ]) {
+        expect(lockBreaches('$lock $bad'), hasLength(1), reason: bad);
+      }
+    });
+
+    test('a field that holds a lock nothing releases', () {
+      for (final good in [
+        'class A { StoreLock? _l; void end() { _l?.release(); } }',
+        '''
+class A { StoreLock? _l; void end() { final lock = _l; lock.release(); } }
+''',
+      ]) {
+        expect(lockBreaches(good), isEmpty, reason: good);
+      }
+      for (final bad in [
+        'class A { StoreLock? _l; void end() { _l = null; } }',
+        'class A { final List<StoreLock> all = []; }',
+      ]) {
+        expect(lockBreaches(bad), hasLength(1), reason: bad);
+      }
+    });
+
+    test('a constant constructor of a finalizable class', () {
+      expect(lockBreaches('class N implements StoreLock { N(); }'), isEmpty);
+      expect(
+        lockBreaches('class N implements StoreLock { const N(); }'),
+        hasLength(1),
+      );
+    });
+  });
+
   for (final run in runLayoutRules()) {
     test('${run.rule}: ${run.description} (checked ${run.checked} files)', () {
       expect(run.checked, isPositive, reason: 'the rule looks at no file');

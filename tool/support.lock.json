@@ -132,7 +132,7 @@
     }
   },
   "sources": {
-    "bcd": "8.1.13"
+    "bcd": "8.1.14"
   },
   "calls": [
     {
@@ -328,6 +328,21 @@
       ]
     },
     {
+      "call": "native symbol fclose",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
+        "macos"
+      ]
+    },
+    {
       "call": "native symbol fcntl",
       "since": {
         "android": "9",
@@ -337,6 +352,21 @@
       },
       "on": [
         "ios",
+        "macos"
+      ]
+    },
+    {
+      "call": "native symbol fdopen",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
         "macos"
       ]
     },
@@ -4243,6 +4273,10 @@
         "engine": "Blink",
         "engine_version": "161"
       },
+      "162": {
+        "engine": "Blink",
+        "engine_version": "162"
+      },
       "17": {
         "engine": "EdgeHTML",
         "engine_version": "17"
@@ -5145,7 +5179,11 @@
       },
       "27.3": {
         "engine": "WebKit",
-        "engine_version": "626.1.29"
+        "engine_version": "626.1.17"
+      },
+      "27.4": {
+        "engine": "WebKit",
+        "engine_version": "626.2.3"
       },
       "3": {
         "engine": "WebKit",
@@ -5391,7 +5429,11 @@
       },
       "27.3": {
         "engine": "WebKit",
-        "engine_version": "626.1.29"
+        "engine_version": "626.1.17"
+      },
+      "27.4": {
+        "engine": "WebKit",
+        "engine_version": "626.2.3"
       },
       "3": {
         "engine": "WebKit",
