@@ -9,7 +9,6 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/grouped_flush.dart';
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart';
-import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/apple_flush.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_fcntl_sync.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_sync.dart';
@@ -23,8 +22,8 @@ import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
 /// A helper in the test's own isolate, so that its calls can be counted: one
-/// call at a time, in order, each some milliseconds after it was asked for, as a
-/// disk answers.
+/// call at a time, in order, each many turns after it was asked for, as a disk
+/// answers.
 final class _Here implements HelperIsolate {
   Future<void> _last = Future.value();
 
@@ -95,16 +94,21 @@ final class _Calls implements AppleFlushCalls {
   void close(int descriptor) => _open.remove(descriptor);
 }
 
-final class _CountingOs extends LinuxFileSystemOs {
-  final _Calls calls = _Calls();
-  late final AppleFlush _flush = AppleFlush(_Here(), calls: calls);
+/// A fake disk whose flushes go through the group, with every call counted.
+final class _CountingDisk extends VolatileFileSystem {
+  final _Calls device = _Calls();
+  late final AppleFlush _flush = AppleFlush(_Here(), calls: device);
+  int flushes = 0;
 
   @override
   Future<void> flush({
     required List<String> files,
     required List<String> folders,
     required Durability level,
-  }) => _flush.flush(files: files, folders: folders, level: level);
+  }) {
+    flushes++;
+    return _flush.flush(files: files, folders: folders, level: level);
+  }
 }
 
 FlushJob _job(List<String> paths, [UnixSync level = UnixSync.fullFsync]) =>
@@ -114,42 +118,41 @@ const _relaxed = UnixSync.barrierFsync;
 
 void registerGroupedFlushTests() {
   group('flushes that wait together', () {
-    test(
-      '32 strict writes at once make a handful of calls to the device',
-      () async {
-        final root = await makeTempDir('grouped_flush_');
-        addTearDown(() => deleteTempDir(root));
-        final os = _CountingOs();
-        final store = fileSystemBackendWithSeams(
-          root.path,
-          os: os,
-          durability: Durability.strict,
-        );
+    test('32 strict writes at once make a handful of calls to the device', () async {
+      // Nothing here waits for a real disk or a timer, so every run groups the
+      // same: a fake disk, and two stores with one key on each of their sixteen
+      // stripes, since a write polls for a stripe that another holds.
+      final disk = _CountingDisk();
+      final stores = [
+        for (final root in ['/a', '/b'])
+          fileSystemBackendWithSeams(
+            root,
+            os: disk,
+            durability: Durability.strict,
+          ),
+      ];
+      final keys = <int, String>{};
+      for (var i = 0; keys.length < 16; i++) {
+        keys.putIfAbsent(keyHash('k$i') & 15, () => 'k$i');
+      }
+      for (final store in stores) {
         await store.write('first', Uint8List(1));
-        // Two keys on each of the sixteen stripes: writes on one stripe run one
-        // after the other, whatever the flush does.
-        final stripes = <int, List<String>>{};
-        for (
-          var i = 0;
-          stripes.values.where((k) => k.length == 2).length < 16;
-          i++
-        ) {
-          final keys = stripes[keyHash('k$i') & 15] ??= [];
-          if (keys.length < 2) keys.add('k$i');
-        }
-        final before = os.calls.count('full');
-        await Future.wait([
-          for (final keys in stripes.values)
-            for (final key in keys) store.write(key, Uint8List(10)),
-        ]);
-        final made = os.calls.count('full') - before;
+      }
+      final before = disk.device.count('full');
+      final flushes = disk.flushes;
+      await Future.wait([
+        for (final store in stores)
+          for (final key in keys.values) store.write(key, Uint8List(10)),
+      ]);
+      final made = disk.device.count('full') - before;
+      for (final store in stores) {
         await store.dispose();
-        expect(made, inInclusiveRange(1, 12), reason: '96 one for each flush');
-        expect(os.calls.count('barrier'), 0);
-        expect(os.calls.openNow, 0);
-      },
-      skip: Platform.isWindows ? 'the port of a POSIX system' : null,
-    );
+      }
+      expect(disk.flushes - flushes, 96, reason: 'three for each write');
+      expect(made, inInclusiveRange(1, 8), reason: '96 without the group');
+      expect(disk.device.count('barrier'), 0);
+      expect(disk.device.openNow, 0);
+    });
 
     test('a write whose folder is gone fails alone', () async {
       final calls = _Calls()..missing.add('/s/gone/a');
