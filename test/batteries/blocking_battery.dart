@@ -1,27 +1,39 @@
 /// How long one call of a cellar holds the isolate that makes it, and the law
 /// that this time does not grow with the data.
 ///
-/// Work that pauses holds the isolate as long for a store many times larger, and
-/// work that does not holds it that many times longer. The smaller body is less
-/// than one part of a store, so the work on a whole part is seen too.
+/// The law compares a call with itself. The same bytes, or the same number of
+/// objects, go through once as one large call and once as many small ones, the two
+/// in turn, and every ask for a turn of the event loop is given one. So both sides
+/// do the same work, make the same garbage and meet the same machine, and what
+/// differs is how much one call holds at once. The large call may hold the isolate
+/// for twice as long as the longest of the small ones: the 2 is room for one piece
+/// of work that meets another, and a healthy call that needs more has something in
+/// it that grows. Two steps of the clock are added, and where the platform itself
+/// hands over something as long as the body in one step, the time of that step,
+/// measured with no cellar in it.
 ///
-/// The law has no number for a machine. The larger size may hold the isolate for
-/// twice as long as the smaller, or for the share of the event loop and
-/// [_pieces] of cellar's largest piece of work and two steps of the clock, all
-/// measured beside it. Where the platform itself hands over something as long as
-/// the body in one step, that step is measured too, with no cellar in it, and
-/// added.
+/// A garbage collection counts: it holds the isolate too, and a call that keeps
+/// more alive for more data makes it longer.
 ///
-/// Only a program compiled ahead of time is judged: the VM's own compiler holds
-/// up the loop it compiles, which no released application has. Any other program
-/// prints its times. Every measurement prints one line,
-/// `freeze: <scenario> <size> min <ms> max <ms>`, and every law its limit.
+/// Only a program compiled ahead of time is held to the law: the VM's own compiler
+/// holds up the loop it compiles, which no released application has. `BLOCK_LAW` in
+/// the Makefile says whether a compiled run is judged or only prints its ratio.
+///
+/// What it does not see: a loop with no ask that is quicker, for these sizes, than
+/// about one piece of the others. asks_battery.dart counts the asks that exist,
+/// with no clock. The time of `list` is printed and not judged, since its answer
+/// grows with the data and the collector copies it.
+///
+/// Every scenario also prints how long it holds the isolate when a loop takes a
+/// turn by the share of the event loop, as in an application:
+/// `freeze: <scenario> <size> min <ms> median <ms> max <ms>`.
 library;
 
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
-import 'package:cellar/src/foundation/event_loop/loop_share.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart'
+    show debugEveryAskTurns;
 import 'package:test/test.dart';
 
 import '../harness/longest_block.dart';
@@ -34,17 +46,17 @@ import '../harness/turning_part_store.dart';
 
 const int _mebibyte = 1024 * 1024;
 
-/// The two bodies of the scenarios that count bytes.
-const int _smallBody = 64 * 1024;
+/// The two bodies of the scenarios that count bytes. The smaller is one whole piece
+/// of the largest loop, a slice of a file, and less than one part of a store, so
+/// that a part taken in one step shows.
+const int _smallBody = 256 * 1024;
 const int _largeBody = 16 * _mebibyte;
 
 /// The two stores of the scenarios that count objects.
 const (int, int) _stores = (512, 8192);
 
-/// How many of cellar's largest pieces of work one block may hold. A part of
-/// 4 MiB taken in one step is 16 of them to sum, and in WebAssembly 8 to copy
-/// between the browser and Dart.
-const int _pieces = 6;
+/// How often each side of the law is measured, and the least of them taken.
+const int _runs = 9;
 
 /// How often a call is measured before it is said to break the law.
 const int _attempts = 3;
@@ -66,11 +78,14 @@ typedef BlockingStore = Cellar Function({CellarEncryption? encryption});
 /// Registers every scenario over the stores that [create] makes, one for each
 /// test.
 ///
-/// [listed] are the two numbers of objects a listing is measured over.
+/// [listed] are the two numbers of objects a listing is measured over, and
+/// [readSlice] the smaller body of a read, for a store whose largest slice is
+/// longer than that of the other loops.
 void runBlockingBattery(
   String label,
   Future<BlockingStore> Function() create, {
   (int, int) listed = _stores,
+  int readSlice = _smallBody,
 }) {
   Future<Cellar> opened({required bool encrypted}) async {
     final store = await create();
@@ -83,64 +98,99 @@ void runBlockingBattery(
     return cellar;
   }
 
+  Future<Cellar> filled(int count) async {
+    final store = await create();
+    await fillStore(store, count);
+    final cellar = store();
+    await cellar.open();
+    return cellar;
+  }
+
   group('a call holds the isolate no longer for more data, over $label', () {
     for (final encrypted in [false, true]) {
       final kind = encrypted ? 'encrypted ' : '';
-      final runs = encrypted ? 5 : 9;
 
       test('${kind}write of a buffer', () async {
         final cellar = await opened(encrypted: encrypted);
-        await holdBytesLaw('$label, ${kind}write', runs, (size) async {
+        await holdBytesLaw('$label, ${kind}write', (size) async {
           final bytes = _bytes(size);
-          return () => cellar.write('a', bytes);
+          return () => cellar.write('$size', bytes);
         });
       }, timeout: t(60));
 
       test('${kind}read of a buffer', () async {
         final cellar = await opened(encrypted: encrypted);
-        await holdBytesLaw('$label, ${kind}read', runs, (size) async {
-          await cellar.write('a', _bytes(size));
-          return () => cellar.read('a');
-        }, platformStep: _newList);
+        await holdBytesLaw(
+          '$label, ${kind}read',
+          (size) async {
+            await cellar.write('$size', _bytes(size));
+            return () => cellar.read('$size');
+          },
+          small: readSlice,
+          platformStep: _newList,
+        );
       }, timeout: t(60));
 
       test('${kind}writeStream of one chunk', () async {
         final cellar = await opened(encrypted: encrypted);
-        await holdBytesLaw('$label, ${kind}writeStream', runs, (size) async {
+        await holdBytesLaw('$label, ${kind}writeStream', (size) async {
           final bytes = _bytes(size);
-          return () => cellar.writeStream('a', Stream.value(bytes));
+          return () => cellar.writeStream('$size', Stream.value(bytes));
         });
       }, timeout: t(60));
     }
 
     test('open of a store with many objects', () async {
-      final store = await create();
-      await holdObjectsLaw('$label, open', 9, (count) async {
+      Cellar? last;
+      await holdObjectsLaw('$label, open', (count) async {
+        final store = await create();
         await fillStore(store, count);
-        return () => store().open();
-      });
+        return () => (last = store()).open();
+      }, before: (_) async => last?.dispose());
     }, timeout: t(60));
 
-    test('list of many keys', () async {
-      final store = await create();
-      await holdObjectsLaw('$label, list', 9, (count) async {
-        await fillStore(store, count);
-        final cellar = store();
-        await cellar.open();
-        expect(await cellar.list(''), hasLength(count));
-        return () => cellar.list('');
+    test('walk of many keys', () async {
+      await holdObjectsLaw('$label, walk', (count) async {
+        final cellar = await filled(count);
+        expect(await cellar.walk('').length, count);
+        return () => cellar.walk('').drain<void>();
       }, stores: listed);
+    }, timeout: t(60));
+
+    test('a page of many keys', () async {
+      await holdObjectsLaw('$label, listPage', (count) async {
+        final cellar = await filled(count);
+        return () => cellar.listPage('', limit: 4);
+      }, stores: listed);
+    }, timeout: t(60));
+
+    test('list of many keys, printed', () async {
+      final (small, large) = listed;
+      for (final count in [small, large]) {
+        final cellar = await filled(count);
+        await _printFreeze(
+          '$label, list',
+          '$count objects',
+          () => cellar.list(''),
+        );
+      }
     }, timeout: t(60));
   }, tags: blockingTag);
 }
 
 /// The scenarios over the part store engine.
-void runPartStoreBlockingBattery() =>
-    runBlockingBattery('PartStoreBackend', partStoreOfTurns);
+void runPartStoreBlockingBattery() => runBlockingBattery(
+  'PartStoreBackend',
+  () => partStoreOfTurns(handsOver: true),
+);
 
-/// A part store with parts of 1 MiB, whose every answer takes a turn.
-Future<BlockingStore> partStoreOfTurns() async {
-  final parts = TurningPartStore(maxValueBytes: _mebibyte);
+/// A part store with parts of 1 MiB, whose every answer takes a turn. With
+/// [handsOver], a copy that the store makes of a part is not measured as cellar's.
+Future<BlockingStore> partStoreOfTurns({bool handsOver = false}) async {
+  final parts = TurningPartStore(
+    maxValueBytes: _mebibyte,
+    handsOver: handsOver,
+  );
   return ({CellarEncryption? encryption}) {
     final backend = partStoreBackend(
       store: parts,
@@ -191,20 +241,19 @@ Future<void> fillStore(BlockingStore store, int count) async {
 /// Brings the store to one size and answers the call to measure.
 typedef PrepareSize = Future<Future<void> Function()> Function(int size);
 
-/// The law over a body of 64 KiB and one of [large] bytes. [before] brings the
-/// store back to the size before each call, for a call that can be made only
-/// once. [platformStep] is what the platform does in one step for [large] bytes.
+/// The law over bodies of [small] bytes and one of [large]. [before] brings the
+/// store back to the size before each call, for a call that can be made only once.
+/// [platformStep] is what the platform does in one step for [large] bytes.
 Future<void> holdBytesLaw(
   String scenario,
-  int runs,
   PrepareSize prepare, {
+  int small = _smallBody,
   int large = _largeBody,
   Future<void> Function(int size)? before,
   Future<void> Function()? platformStep,
 }) => _law(
   scenario,
-  runs,
-  (_smallBody, large),
+  (small, large),
   (size) => '${size ~/ 1024} KiB',
   prepare,
   before,
@@ -215,68 +264,106 @@ Future<void> holdBytesLaw(
 /// [holdBytesLaw].
 Future<void> holdObjectsLaw(
   String scenario,
-  int runs,
   PrepareSize prepare, {
   (int, int) stores = _stores,
   Future<void> Function(int count)? before,
-}) => _law(
-  scenario,
-  runs,
-  stores,
-  (count) => '$count objects',
-  prepare,
-  before,
-  null,
-);
+}) =>
+    _law(scenario, stores, (count) => '$count objects', prepare, before, null);
 
 Future<void> _law(
   String scenario,
-  int runs,
   (int, int) sizes,
   String Function(int size) named,
   PrepareSize prepare,
   Future<void> Function(int size)? before,
   Future<void> Function()? platformStep,
 ) async {
-  Future<Duration> measured(int size) async {
-    final spread = await blockSpread(
-      await prepare(size),
-      runs: runs,
-      before: before == null ? null : () => before(size),
-    );
-    print(
-      'freeze: $scenario ${named(size)} '
-      'min ${_ms(spread.min)} max ${_ms(spread.max)}',
-    );
-    return spread.min;
-  }
-
   final (small, large) = sizes;
-  final few = await measured(small);
+  final times = large ~/ small;
+  final smallCall = await prepare(small);
+  final largeCall = await prepare(large);
+  Future<void> Function()? to(int size) =>
+      before == null ? null : () => before(size);
+
+  await _printFreeze(scenario, named(small), smallCall, before: to(small));
+  await _printFreeze(scenario, named(large), largeCall, before: to(large));
+  if (!isCompiledAhead) return;
+
+  final judged = await _isJudged;
+  final step = platformStep == null
+      ? Duration.zero
+      : (await blockSpread(platformStep, runs: _runs)).min;
   for (var attempt = 1; ; attempt++) {
-    // The store grew for this size and does not shrink, so the smaller one is
-    // measured once.
-    final many = await measured(large);
-    final (:piece, :clockStep) = machinePace();
-    final step = platformStep == null
-        ? Duration.zero
-        : (await blockSpread(platformStep, runs: runs)).min;
-    final share = LoopShare.share + piece * _pieces + clockStep * 2;
-    final limit = (few * 2 > share ? few * 2 : share) + step;
+    final (few, many) = await _everyAskTurning(() async {
+      Duration? few;
+      Duration? many;
+      for (var run = 0; run < _runs; run++) {
+        few = _least(
+          few,
+          await longestBlockOf(smallCall, times: times, before: to(small)),
+        );
+        many = _least(many, await longestBlockOf(largeCall, before: to(large)));
+      }
+      return (few!, many!);
+    });
+    final clock = clockStep();
+    final limit = few * 2 + clock * 2 + step;
+    final ratio = many.inMicroseconds / limit.inMicroseconds;
     print(
-      'law: $scenario ${isCompiledAhead ? 'compiled' : 'not judged'}, '
-      '${_ms(many)} of ${_ms(limit)}: piece ${_ms(piece)}, '
-      'clock ${_ms(clockStep)}, platform ${_ms(step)}',
+      'law: $scenario, ${judged ? 'judged' : 'printed'}, '
+      '${ratio.toStringAsFixed(2)} of the limit: ${named(large)} ${_ms(many)}, '
+      '$times x ${named(small)} ${_ms(few)}, clock ${_ms(clock)}, '
+      'platform ${_ms(step)}',
     );
-    if (!isCompiledAhead || many <= limit) return;
+    if (!judged || many <= limit) return;
     // A busy moment of the machine is over by then, and a missing pause is not.
     if (attempt < _attempts) continue;
     fail(
-      '${named(large)} held the isolate for ${_ms(many)} ms, over the limit of '
-      '${_ms(limit)} ms, $_attempts times in a row, and ${named(small)} for '
-      '${_ms(few)} ms, so work of this call does not pause',
+      'one call of ${named(large)} held the isolate for ${_ms(many)} ms, over '
+      'the limit of ${_ms(limit)} ms, $_attempts times in a row, and none of '
+      '$times calls of ${named(small)} for more than ${_ms(few)} ms, so work of '
+      'this call does not pause',
     );
   }
 }
 
-String _ms(Duration time) => (time.inMicroseconds / 1000).toStringAsFixed(2);
+/// Whether a compiled run is held to the law, or only prints how near it came.
+final Future<bool> _isJudged = () async {
+  final asked = await spawnHybridUri('../harness/block_law_hybrid.dart')
+      .stream
+      .first;
+  return switch (asked) {
+    '' || 'judged' => true,
+    'printed' => false,
+    _ => throw StateError('BLOCK_LAW is judged or printed, and not $asked'),
+  };
+}();
+
+/// Runs [work] while every ask for a turn of the event loop is given one.
+Future<T> _everyAskTurning<T>(Future<T> Function() work) async {
+  final before = debugEveryAskTurns;
+  debugEveryAskTurns = () {};
+  try {
+    return await work();
+  } finally {
+    debugEveryAskTurns = before;
+  }
+}
+
+Duration _least(Duration? a, Duration b) => a == null || b < a ? b : a;
+
+/// Prints how long [call] holds the isolate as an application meets it.
+Future<void> _printFreeze(
+  String scenario,
+  String size,
+  Future<void> Function() call, {
+  Future<void> Function()? before,
+}) async {
+  final spread = await blockSpread(call, runs: _runs, before: before);
+  print(
+    'freeze: $scenario $size min ${_ms(spread.min)} '
+    'median ${_ms(spread.median)} max ${_ms(spread.max)}',
+  );
+}
+
+String _ms(Duration time) => (time.inMicroseconds / 1000).toStringAsFixed(3);

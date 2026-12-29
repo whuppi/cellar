@@ -153,7 +153,7 @@ void runInTurnsBattery() {
   test(
     'a sort holds the isolate no longer for more names',
     () async {
-      await holdObjectsLaw('a sort of', 9, (count) async {
+      await holdObjectsLaw('a sort of', (count) async {
         final random = Random(7);
         final names = [
           for (var i = 0; i < count; i++)
@@ -264,7 +264,7 @@ void runInTurnsBattery() {
       'chunks',
       () async {
         final key = await quickCipher.importKey(Uint8List(32));
-        await holdBytesLaw('the seal stream', 9, (size) async {
+        await holdBytesLaw('the seal stream', (size) async {
           final bytes = _data(size);
           return () => sealStream(
             Stream.value(bytes),
@@ -283,11 +283,11 @@ void runInTurnsBattery() {
     'what 1.0.0 encrypted is read with a pause between two chunks',
     () async {
       final cipher = StreamCipher(compatEncryptionV2().encryptorFormat!);
-      // The chunks hold 64 bytes, so there are 65,536 of them in 4 MiB.
-      await holdBytesLaw('the read of what 1.0.0 encrypted', 9, (size) async {
+      // The chunks hold 64 bytes, so there are 16,384 of them in 1 MiB.
+      await holdBytesLaw('the read of what 1.0.0 encrypted', (size) async {
         final body = testEncryptBytes(_data(size), testEncryptionKey);
         return () => cipher.decrypting('a', Stream.value(body)).drain<void>();
-      }, large: 4 * 1024 * 1024);
+      }, large: 1024 * 1024);
     },
     tags: blockingTag,
     timeout: t(20),

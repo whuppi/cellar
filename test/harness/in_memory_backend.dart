@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
@@ -39,7 +40,9 @@ class InMemoryBackend
   /// The key locks this store offers, or null.
   final KeyLocks? keyLocks;
 
-  final Map<String, Uint8List> _data = {};
+  /// In the order of the keys, so that a walk is no sort of all of them: that would
+  /// be this fake's own block where a layer above it is measured.
+  final SplayTreeMap<String, Uint8List> _data = SplayTreeMap();
   final Map<String, Map<String, String>> _metadata = {};
   final Map<String, String?> _contentType = {};
   final Map<String, DateTime> _lastModified = {};
@@ -346,17 +349,18 @@ class InMemoryBackend
   @override
   Stream<ObjectEntry> walk(String prefix, {bool withInfo = false}) {
     checkNotDisposed();
-    final keys = [
-      for (final key in _data.keys)
-        if (key.startsWith(prefix)) key,
-    ]..sort();
-    return _entriesOf(keys, withInfo);
+    return _entriesUnder(prefix, withInfo);
   }
 
-  Stream<ObjectEntry> _entriesOf(List<String> keys, bool withInfo) async* {
-    for (final key in keys) {
-      final bytes = _data[key];
-      if (bytes == null) continue;
+  Stream<ObjectEntry> _entriesUnder(String prefix, bool withInfo) async* {
+    for (
+      var key = _data.containsKey(prefix)
+          ? prefix
+          : _data.firstKeyAfter(prefix);
+      key != null && key.startsWith(prefix);
+      key = _data.firstKeyAfter(key)
+    ) {
+      final bytes = _data[key]!;
       yield ObjectEntry(
         key: key,
         storedBytes: bytes.length,

@@ -32,10 +32,9 @@ void runChunkDrainInMemoryBattery() {
       () async {
         await holdObjectsLaw(
           'InMemoryBackend, drain of',
-          5,
           (count) async =>
               () => _drained(store, store),
-          stores: (8, 2048),
+          stores: (512, 4096),
           before: (count) async {
             store = endsWithTest(InMemoryBackend());
             await _plantMany(store, count);
@@ -51,25 +50,22 @@ void runChunkDrainInMemoryBattery() {
     test(
       'a page of a listing over many small objects',
       () async {
-        await holdObjectsLaw(
-          'InMemoryBackend over 1.0.0 chunks, listPage of',
-          5,
-          (count) async {
-            store = endsWithTest(InMemoryBackend());
-            await _plantMany(store, count);
-            final upgrade = ChunkedBackendUpgrade(
-              oldStore: store,
-              current: store,
-            );
-            addTearDown(upgrade.dispose);
-            await chunkedBackendUpgradeDrained(upgrade);
-            return () async {
-              final page = await upgrade.listPage('', limit: 4);
-              expect(page.entries, hasLength(4));
-            };
-          },
-          stores: (8, 6144),
-        );
+        await holdObjectsLaw('InMemoryBackend over 1.0.0 chunks, listPage of', (
+          count,
+        ) async {
+          final store = endsWithTest(InMemoryBackend());
+          await _plantMany(store, count);
+          final upgrade = ChunkedBackendUpgrade(
+            oldStore: store,
+            current: store,
+          );
+          addTearDown(upgrade.dispose);
+          await chunkedBackendUpgradeDrained(upgrade);
+          return () async {
+            final page = await upgrade.listPage('', limit: 4);
+            expect(page.entries, hasLength(4));
+          };
+        }, stores: (512, 6144));
       },
       tags: blockingTag,
       timeout: t(60),
@@ -97,7 +93,6 @@ void runLargeChunkDrainBattery(
       late StorageBackend old;
       await holdBytesLaw(
         '$label, drain of a chunk of',
-        5,
         (size) async =>
             () => _drained(old, store),
         before: (size) async {

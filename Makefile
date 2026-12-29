@@ -22,6 +22,15 @@ TEST_RESULTS_DIR ?= test-results
 SLOWDOWN ?= 1
 export SLOWDOWN
 TIMEOUT := --timeout=$(SLOWDOWN)x
+# What a compiled run does with the law of test/batteries/blocking_battery.dart, how
+# long one call may hold the isolate: judged, or printed, which writes how near each
+# call came to the limit and fails nothing. The rows of CI set printed: a shared
+# machine stops at times of its own.
+BLOCK_LAW ?= judged
+ifeq ($(filter judged printed,$(BLOCK_LAW)),)
+$(error BLOCK_LAW must be judged or printed, not $(BLOCK_LAW))
+endif
+export BLOCK_LAW
 VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock doc-samples doc-samples-write doc-samples-web \
@@ -396,7 +405,8 @@ test-guards: words-guard doc-samples doc-samples-web
 # make test-unit   Every battery + conformance + the native-only
 #                  suites (real filesystem, OS seam) on the VM. How long a
 #                  call holds the isolate runs once more in a compiled
-#                  program, which alone is judged (the tag `blocking`).
+#                  program, which alone is held to the law (the tag
+#                  `blocking`; BLOCK_LAW=printed judges nothing).
 # make test-web    The SAME batteries in real Chrome, plus the browser-
 #                  only suites (IndexedDB, Blob URLs) — `dart test`, NOT
 #                  `flutter test --platform chrome` (CanvasKit hang; see

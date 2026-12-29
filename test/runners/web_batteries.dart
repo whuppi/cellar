@@ -125,6 +125,7 @@ import '../batteries/state_scope_battery.dart';
 import '../batteries/store_access_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
+import '../batteries/stream_ownership_battery.dart';
 import '../batteries/testing_library_battery.dart';
 import '../batteries/callbacks_battery.dart';
 import '../batteries/cellar_names_stamp_battery.dart';
@@ -272,6 +273,7 @@ void runWebBatteries() {
   runPartStoreBlockingBattery();
   runPartStoreAsksBattery();
   runLoopAsksBattery();
+  runStreamOwnershipBattery('PartStoreBackend', partStoreOfTurns);
   runOldStoreAsksBattery();
   runInTurnsBattery();
   runPartStorePauseBattery();
@@ -438,6 +440,7 @@ void runWebBatteries() {
   // holds the long one to the law: it has the same loops, and no such gaps.
   runBlockingBattery('IndexedDbBackend', blockingStore, listed: (64, 512));
   runPauseBattery('IndexedDbBackend', blockingStore);
+  runStreamOwnershipBattery('IndexedDbBackend', blockingStore);
   runAsksBattery(
     'IndexedDbBackend',
     blockingStore,

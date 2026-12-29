@@ -48,7 +48,6 @@ void runIndexedDbOldMoveBattery() {
           final name = 'cellar_old_move_${kind.replaceAll(' ', '_')}';
           await holdBytesLaw(
             'IndexedDbBackend, move of a 1.0.0 object, $kind',
-            5,
             (size) async => () async {
               final backend = IndexedDbBackend(databaseName: name);
               await backend.exists('b');

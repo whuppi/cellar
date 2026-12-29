@@ -168,8 +168,9 @@ void runOldStoreAsksBattery() {
       });
       addTearDown(upgrade.dispose);
       // After each object: 512. The listing of 1,024 old records by 256, and of
-      // the 512 objects that stand after the first pass: 4 + 2. One run sorted.
-      expect(drain, 519);
+      // the 512 objects that stand after the first pass: 4 + 2. One run sorted,
+      // and what is left of it to move, by 256: 1 + 2.
+      expect(drain, 521);
       // The old store's listing and the current one's, each of 512 by 256, and one
       // run sorted.
       expect(await asksOf(() => upgrade.listPage('', limit: 4)), 5);

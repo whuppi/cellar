@@ -103,6 +103,7 @@ import '../batteries/state_scope_battery.dart';
 import '../batteries/store_access_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
+import '../batteries/stream_ownership_battery.dart';
 import '../batteries/testing_library_battery.dart';
 import '../batteries/gate_refusal_battery.dart';
 import '../batteries/move_rewriting_battery.dart';
@@ -228,6 +229,7 @@ void registerNativeBatteries() {
   runPartStoreBlockingBattery();
   runPartStoreAsksBattery();
   runLoopAsksBattery();
+  runStreamOwnershipBattery('PartStoreBackend', partStoreOfTurns);
   runOldStoreAsksBattery();
   runInTurnsBattery();
   runPartStorePauseBattery();

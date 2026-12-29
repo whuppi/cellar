@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/part_store/part_store.dart';
@@ -13,13 +14,14 @@ import 'forwarding_part_store.dart';
 /// sorts all of them for every page, which would be this fake's own block in a
 /// measurement of the engine.
 final class TurningPartStore extends ForwardingPartStore {
-  /// A store that takes values up to [maxValueBytes] bytes. With [handsOver] the
-  /// read of a whole part answers the list that was put, where the store in
-  /// memory copies it in one step.
+  /// A store that takes values up to [maxValueBytes] bytes. With [handsOver] it
+  /// keeps the list that is put and answers a whole part with it, where the store
+  /// in memory copies both ways, each time in one step. A reader must not write
+  /// over such a part.
   TurningPartStore({super.maxValueBytes, this.handsOver = false})
     : super.memory();
 
-  /// Whether a whole part is answered with no copy.
+  /// Whether a whole part is kept and answered with no copy.
   final bool handsOver;
   final Map<(String, int), Uint8List> _put = {};
 
@@ -99,8 +101,13 @@ final class TurningPartStore extends ForwardingPartStore {
 
   @override
   Future<void> putPart(String generation, int index, Uint8List bytes) async {
-    await super.putPart(generation, index, bytes);
-    if (handsOver) _put[(generation, index)] = bytes;
+    if (handsOver) {
+      _put[(generation, index)] = bytes;
+      // The store in memory still lists the generation.
+      await super.putPart(generation, index, Uint8List(0));
+    } else {
+      await super.putPart(generation, index, bytes);
+    }
     await eventLoopTurn();
   }
 
@@ -111,10 +118,22 @@ final class TurningPartStore extends ForwardingPartStore {
     int start = 0,
     int? length,
   }) async {
-    final put = start == 0 && length == null ? _put[(generation, index)] : null;
-    final bytes =
-        put ??
-        await super.readPart(generation, index, start: start, length: length);
+    final put = _put[(generation, index)];
+    final Uint8List? bytes;
+    if (put == null) {
+      bytes = await super.readPart(
+        generation,
+        index,
+        start: start,
+        length: length,
+      );
+    } else if (start == 0 && length == null) {
+      bytes = put;
+    } else {
+      final from = min(start, put.length);
+      final to = length == null ? put.length : min(from + length, put.length);
+      bytes = put.sublist(from, to);
+    }
     await eventLoopTurn();
     return bytes;
   }

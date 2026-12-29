@@ -33,12 +33,29 @@ Future<Duration> longestBlock(Future<void> Function() work) async {
   return longest;
 }
 
-/// The smallest and the largest [longestBlock] of several runs of one work.
+/// The longest [longestBlock] among [times] calls of [work], one after another.
+/// [before] runs before each of them and is not measured.
+Future<Duration> longestBlockOf(
+  Future<void> Function() work, {
+  int times = 1,
+  Future<void> Function()? before,
+}) async {
+  var longest = Duration.zero;
+  for (var i = 0; i < times; i++) {
+    await before?.call();
+    final block = await longestBlock(work);
+    if (block > longest) longest = block;
+  }
+  return longest;
+}
+
+/// The smallest, the middle and the largest [longestBlock] of several runs of one
+/// work.
 ///
 /// A garbage collection or a busy machine only makes a gap longer, and the work
 /// is the same on every run. So the smallest is the work's own block, and the
-/// largest shows the spread.
-typedef BlockSpread = ({Duration min, Duration max});
+/// other two show the spread.
+typedef BlockSpread = ({Duration min, Duration median, Duration max});
 
 /// Measures [work] [runs] times. [before] runs before each of them and is not
 /// measured.
@@ -49,9 +66,8 @@ Future<BlockSpread> blockSpread(
 }) async {
   final blocks = <Duration>[];
   for (var i = 0; i < runs; i++) {
-    await before?.call();
-    blocks.add(await longestBlock(work));
+    blocks.add(await longestBlockOf(work, before: before));
   }
   blocks.sort();
-  return (min: blocks.first, max: blocks.last);
+  return (min: blocks.first, median: blocks[runs ~/ 2], max: blocks.last);
 }

@@ -572,10 +572,13 @@ holds the isolate too, and every other isolate of its group, for as long as it
 copies what is live. So a loop keeps no more alive than its answer needs: a body
 that comes in chunks is put together by `GrowingBytes`, with one chunk alive
 beside it, and a listing holds names and no paths. Held by
-`test/batteries/blocking_battery.dart`, which measures each call at two sizes in
-a compiled program against the pace of the machine it runs on, and
-`test/batteries/pause_battery.dart`, which changes, writes, deletes, cancels and
-disposes while a call pauses.
+`test/batteries/asks_battery.dart`, which counts how often each loop asks for a
+turn, by numbers written out beside the loops they count;
+`test/batteries/blocking_battery.dart`, which in a compiled program compares one
+large call with many small ones that do the same work, and allows the large one
+twice their longest block; and `test/batteries/pause_battery.dart`, which changes,
+writes, deletes, cancels and disposes while a call pauses. `S4` of the layout
+guard refuses an ask whose turn is not awaited.
 
 **The filesystem sums by the system's zlib.** `FileSystemOs.systemCrc32` is
 `crc32` of the zlib that Android, iOS, macOS and Linux ship
