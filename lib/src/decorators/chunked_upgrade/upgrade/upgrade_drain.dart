@@ -452,18 +452,20 @@ final class UpgradeDrain {
           drainSkipped = true;
           left++;
         }
-        final keys = await sortInTurns(
-          {...found.live, ...found.removed}.toList(),
-          (a, b) => a.compareTo(b),
-        );
-        final pending = [
-          for (final key in keys)
-            if (!skipped.contains(key) &&
-                !(_oldSide.sameStore &&
-                    _oldSide.isReservedKey(key) &&
-                    found.live.contains(key)))
-              key,
-        ];
+        final keys = await sortInTurns([
+          ...found.live,
+          ...found.removed,
+        ], (a, b) => a.compareTo(b));
+        final pending = <String>[];
+        for (final (i, key) in keys.indexed) {
+          if (!skipped.contains(key) &&
+              !(_oldSide.sameStore &&
+                  _oldSide.isReservedKey(key) &&
+                  found.live.contains(key))) {
+            pending.add(key);
+          }
+          if (LoopShare.dueAt(i) case final turn?) await turn;
+        }
         if (pending.isEmpty) break;
         if (!_loggedRun) {
           _loggedRun = true;
