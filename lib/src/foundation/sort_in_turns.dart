@@ -49,11 +49,12 @@ Future<List<T>> _merged<T>(
   final out = <T>[];
   var i = 0;
   var j = 0;
-  while (i < a.length && j < b.length) {
-    out.add(compare(a[i], b[j]) <= 0 ? a[i++] : b[j++]);
+  // The rest of a run whose fellow has ended goes the same way: of names that came
+  // in order it is half of all of them.
+  while (i < a.length || j < b.length) {
+    final fromA = j == b.length || i < a.length && compare(a[i], b[j]) <= 0;
+    out.add(fromA ? a[i++] : b[j++]);
     if (LoopShare.dueAt(out.length) case final turn?) await turn;
   }
-  return out
-    ..addAll(a.skip(i))
-    ..addAll(b.skip(j));
+  return out;
 }

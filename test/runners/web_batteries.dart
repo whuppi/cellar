@@ -20,6 +20,7 @@ import 'package:test/test.dart' show addTearDown;
 import '../../tool/compat/web/idb_io.dart' show deleteDatabases;
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
+import '../batteries/asks_battery.dart';
 import '../batteries/blocking_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
 import '../batteries/crc32_forms_battery.dart';
@@ -269,6 +270,9 @@ void runWebBatteries() {
   runCrc32FormsBattery();
   runLongestBlockBattery();
   runPartStoreBlockingBattery();
+  runPartStoreAsksBattery();
+  runLoopAsksBattery();
+  runOldStoreAsksBattery();
   runInTurnsBattery();
   runPartStorePauseBattery();
   runRethrowBattery();
@@ -434,6 +438,14 @@ void runWebBatteries() {
   // holds the long one to the law: it has the same loops, and no such gaps.
   runBlockingBattery('IndexedDbBackend', blockingStore, listed: (64, 512));
   runPauseBattery('IndexedDbBackend', blockingStore);
+  runAsksBattery(
+    'IndexedDbBackend',
+    blockingStore,
+    // The copy and the sum of each of the 4 parts of 4 MiB: 4 x 63.
+    write: (0, 252),
+    // The sum of each part, 4 x 63, and the join of the parts, 4 x (63 + 1).
+    read: (0, 508),
+  );
   runLargeChunkDrainBattery(
     'IndexedDbBackend',
     () async => endsWithTest(

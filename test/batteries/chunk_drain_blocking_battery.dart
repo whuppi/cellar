@@ -103,7 +103,7 @@ void runLargeChunkDrainBattery(
         before: (size) async {
           store = await create();
           old = await createOld?.call() ?? store;
-          await _plant(old, 'a', bytesBy(size, _byte));
+          await plantOldChunk(old, 'a', bytesBy(size, _byte));
         },
       );
       expect((await store.head('a'))!.size, _largeChunk);
@@ -133,12 +133,16 @@ StorageBackend _parts(int partSize, {bool handsOver = false}) => endsWithTest(
 
 Future<void> _plantMany(StorageBackend store, int count) async {
   for (var i = 0; i < count; i++) {
-    await _plant(store, 'k${'$i'.padLeft(6, '0')}', bytesBy(8, _byte));
+    await plantOldChunk(store, 'k${'$i'.padLeft(6, '0')}', bytesBy(8, _byte));
   }
 }
 
 /// Writes [body] as 1.0.0 stored it under [key], in one chunk.
-Future<void> _plant(StorageBackend store, String key, Uint8List body) async {
+Future<void> plantOldChunk(
+  StorageBackend store,
+  String key,
+  Uint8List body,
+) async {
   const type = 'application/octet-stream';
   await store.write(
     '${key}__g0__c0',

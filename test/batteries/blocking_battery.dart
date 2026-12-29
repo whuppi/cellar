@@ -116,7 +116,7 @@ void runBlockingBattery(
     test('open of a store with many objects', () async {
       final store = await create();
       await holdObjectsLaw('$label, open', 9, (count) async {
-        await _fill(store, count);
+        await fillStore(store, count);
         return () => store().open();
       });
     }, timeout: t(60));
@@ -124,7 +124,7 @@ void runBlockingBattery(
     test('list of many keys', () async {
       final store = await create();
       await holdObjectsLaw('$label, list', 9, (count) async {
-        await _fill(store, count);
+        await fillStore(store, count);
         final cellar = store();
         await cellar.open();
         expect(await cellar.list(''), hasLength(count));
@@ -174,7 +174,7 @@ Uint8List _bytes(int size) {
 }
 
 /// Writes objects until [store] holds [count].
-Future<void> _fill(BlockingStore store, int count) async {
+Future<void> fillStore(BlockingStore store, int count) async {
   final cellar = store();
   await cellar.open();
   final held = (await cellar.listKeys('')).length;
