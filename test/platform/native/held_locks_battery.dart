@@ -12,27 +12,62 @@ import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 
+/// Compiles the program [name] of test/harness into [folder] and starts it with
+/// [arguments].
+Future<Process> _compiled(
+  String name,
+  Directory folder,
+  List<String> arguments,
+) async {
+  final config = await Isolate.packageConfig;
+  final program = '${folder.path}${Platform.pathSeparator}$name.exe';
+  final compiled = await Process.run(Platform.resolvedExecutable, [
+    'compile',
+    'exe',
+    '--packages=${config!.toFilePath()}',
+    '--output=$program',
+    '${Directory.current.path}/test/harness/$name.dart',
+  ]);
+  expect(
+    compiled.exitCode,
+    0,
+    reason: '${compiled.stdout}\n${compiled.stderr}',
+  );
+  final process = await Process.start(program, arguments);
+  addTearDown(() => process.kill(ProcessSignal.sigkill));
+  return process;
+}
+
 void registerHeldLocksTests() {
+  test('in a compiled program that kills isolates at random moments while they '
+      'take and release a lock, no lock is left', () async {
+    // A lock whose finalizer came after it, or went before it, is left in about
+    // one kill of ten.
+    //
+    // A kill in the middle of the open leaves the open file, whose lock nobody
+    // has. Windows deletes no such file while its process runs, and this one
+    // has ended.
+    final root = await makeTempDir('killed_locks_');
+    addTearDown(() => deleteTempDir(root));
+    final locks = Directory('${root.path}/locks')..createSync();
+    final process = await _compiled('killed_locks', root, [locks.path, '2000']);
+    final said = process.stdout.transform(utf8.decoder).join();
+    final failed = process.stderr.transform(utf8.decoder).join();
+    final code = await process.exitCode.boundedStep(
+      const Duration(seconds: 40),
+      'the program ends by itself',
+    );
+    expect(code, 0, reason: await failed);
+    expect((await said).trim(), '2000 kills, 0 locks left');
+  }, timeout: t(60));
+
   test('in a compiled program that collects garbage, a commit, an open store, '
       'a live handle and a dropped key hold keep their locks', () async {
     final root = await makeTempDir('held_locks_');
     addTearDown(() => deleteTempDir(root));
-    final config = await Isolate.packageConfig;
-    final program = '${root.path}${Platform.pathSeparator}held_locks.exe';
-    final compiled = await Process.run(Platform.resolvedExecutable, [
-      'compile',
-      'exe',
-      '--packages=${config!.toFilePath()}',
-      '--output=$program',
-      '${Directory.current.path}/test/harness/held_locks.dart',
+    final process = await _compiled('held_locks', root, [
+      '${root.path}/stores',
     ]);
-    expect(
-      compiled.exitCode,
-      0,
-      reason: '${compiled.stdout}\n${compiled.stderr}',
-    );
-    final process = await Process.start(program, ['${root.path}/stores']);
-    addTearDown(() => process.kill(ProcessSignal.sigkill));
     final said = process.stdout.transform(utf8.decoder).join();
     final failed = process.stderr.transform(utf8.decoder).join();
     final code = await process.exitCode.boundedStep(

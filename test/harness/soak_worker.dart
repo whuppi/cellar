@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/contract/durability.dart';
 
 import 'host_win32_calls.dart';
+import 'resting_isolate.dart';
 import 'soak.dart';
 
 /// The system's port with the flush left out: the clock test counts the revs
@@ -42,26 +43,18 @@ FileSystemBackend _noFlushBackend(String root) => fileSystemBackendWithSeams(
       : _NoFlushPosixOs(),
 );
 
-Future<void> _hold((SendPort, String, bool) job) async {
-  final (held, path, stays) = job;
-  final lock = await currentFileSystemOs().lockFile(path);
-  held.send(true);
-  if (!stays) return;
-  await ReceivePort().first;
-  await lock.release();
-}
+Future<StoreLock> _take(String path) => currentFileSystemOs().lockFile(path);
+
+Future<void> _takeAndEnd(String path) async => _take(path);
 
 /// Takes the lock of [path] in an isolate, and completes when it is gone.
 Future<void> _loseHolder(String path, {required bool killed}) async {
-  final held = ReceivePort();
+  if (killed) {
+    final holder = await RestingIsolate.after(_take, path);
+    return holder.killAtRest();
+  }
   final gone = ReceivePort();
-  final holder = await Isolate.spawn(_hold, (
-    held.sendPort,
-    path,
-    killed,
-  ), onExit: gone.sendPort);
-  await held.first;
-  if (killed) holder.kill(priority: Isolate.immediate);
+  await Isolate.spawn(_takeAndEnd, path, onExit: gone.sendPort);
   await gone.first;
 }
 

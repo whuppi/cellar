@@ -37,7 +37,7 @@ test/harness/fake_time.dart	timer	4	the fake-time driver records due times and d
 test/batteries/fake_time_battery.dart	timer	2	a fake timer proves the driver runs root work before it at the same fake moment
 test/batteries/fake_time_battery.dart	stopwatch	1	a law times the 30-day driver elapse to prove it stays well under a second
 test/batteries/chunk_rung_battery.dart	stopwatch	1	the turns a drain takes are held to one in each share of the time it took
-test/platform/native/file_system_lock_battery.dart	stopwatch	1	a kill lands at a random microsecond of the calls that take and release a lock
+test/harness/killed_locks.dart	stopwatch	1	a kill lands at a random microsecond of the calls that take and release a lock
 test/harness/held_locks.dart	stopwatch	1	a lock is asked for again and again for one second of collections
 test/platform/native/file_system_os_battery.dart	stopwatch	1	the form of a listed name is held to less than the resolve of its folder's path
 test/batteries/in_turns_battery.dart	stopwatch	1	a test uses up the share of the event loop before it asks for a turn

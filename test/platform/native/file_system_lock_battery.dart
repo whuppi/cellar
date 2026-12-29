@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
@@ -20,6 +19,7 @@ import 'package:test/test.dart';
 import '../../harness/dart_io_win32_calls.dart';
 import '../../harness/host_win32_calls.dart';
 import '../../harness/real_time.dart';
+import '../../harness/resting_isolate.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -47,44 +47,14 @@ Future<bool> _refusedElsewhere(String path, Duration wait) =>
       }
     });
 
-/// Takes the lock of a path, says so, and keeps it: until this isolate is
-/// killed, or, when the job says so, until it ends by itself.
-Future<void> _holdLock(
-  ({SendPort held, String path, bool endsByItself}) job,
-) async {
-  final lock = await currentFileSystemOs().lockFile(job.path);
-  job.held.send(true);
-  if (job.endsByItself) return;
-  await ReceivePort().first;
-  await lock.release();
-}
+/// Takes the lock of a path and keeps it.
+Future<StoreLock> _take(String path) => currentFileSystemOs().lockFile(path);
 
-/// Takes and releases the lock of a path again and again, and says so once.
-Future<void> _takeAndRelease((SendPort, String) job) async {
-  final (started, path) = job;
-  final os = currentFileSystemOs();
-  for (var i = 0; ; i++) {
-    await (await os.lockFile(path)).release();
-    if (i == 0) started.send(true);
-  }
-}
-
-/// Starts [_holdLock] on [path], and completes with the isolate once it holds
-/// the lock and a future of its end.
-Future<({Isolate isolate, Future<void> ended})> _holderOf(
-  String path, {
-  required bool endsByItself,
-}) async {
-  final held = ReceivePort();
-  final exit = ReceivePort();
-  final isolate = await Isolate.spawn(
-    _holdLock,
-    (held: held.sendPort, path: path, endsByItself: endsByItself),
-    onExit: exit.sendPort,
-    errorsAreFatal: true,
-  );
-  await held.first.boundedStep(_bound, 'the holder has the lock');
-  return (isolate: isolate, ended: exit.first);
+/// Takes the lock of a path, says so, and ends by itself with the lock held.
+Future<void> _takeAndEnd((SendPort, String) job) async {
+  final (held, path) = job;
+  await currentFileSystemOs().lockFile(path);
+  held.send(true);
 }
 
 List<int> _sixteen(int value) => List.filled(16, value);
@@ -256,16 +226,21 @@ void registerFileSystemLockTests() {
       await (await os.lockFile(lock, wait: _bound)).release();
     }, skip: _onPhone ? _noProgram : false);
 
+    // Under JIT a kill lands on a holder at rest alone, see RestingIsolate. The
+    // kills between any two calls of the lock are in held_locks_battery.dart.
     test('ends with its holder: the lock of an isolate that is killed is '
         'granted to another', () async {
-      for (var i = 0; i < 20; i++) {
-        final holder = await _holderOf('$lock$i', endsByItself: false);
+      for (var i = 0; i < 220; i++) {
+        final holder = await RestingIsolate.after(
+          _take,
+          '$lock$i',
+        ).boundedStep(_bound, 'the holder has the lock');
         await expectLater(
           os.lockFile('$lock$i', wait: Duration.zero),
           throwsA(isA<FileSystemException>()),
           reason: 'the holder is alive',
         );
-        holder.isolate.kill(priority: Isolate.immediate);
+        await holder.killAtRest().boundedStep(_bound, 'the holder is gone');
         await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
       }
     }, timeout: t(20));
@@ -273,8 +248,16 @@ void registerFileSystemLockTests() {
     test('ends with its holder: the lock of an isolate that ends by itself is '
         'granted to another', () async {
       for (var i = 0; i < 20; i++) {
-        final holder = await _holderOf('$lock$i', endsByItself: true);
-        await holder.ended.boundedStep(_bound, 'the holder ends');
+        final held = ReceivePort();
+        final exit = ReceivePort();
+        await Isolate.spawn(
+          _takeAndEnd,
+          (held.sendPort, '$lock$i'),
+          onExit: exit.sendPort,
+          errorsAreFatal: true,
+        );
+        await held.first.boundedStep(_bound, 'the holder has the lock');
+        await exit.first.boundedStep(_bound, 'the holder ends');
         await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
       }
     }, timeout: t(20));
@@ -311,44 +294,6 @@ void registerFileSystemLockTests() {
         skip: _onPhone ? _noProgram : false,
       );
     }
-
-    test('is left by no isolate that is killed while it takes and releases '
-        'it', () async {
-      // The kill lands between any two calls of the lock. A lock whose
-      // finalizer came after it, or went before it, is left in about one kill
-      // of ten.
-      //
-      // A kill in the middle of the open leaves the open file, whose lock nobody
-      // has. Windows deletes no such file while this process runs, so the files
-      // are in a folder of their own, which may stay.
-      final left = await makeTempDir('cellar_lock_left_');
-      addTearDown(() async {
-        try {
-          await left.delete(recursive: true);
-        } on FileSystemException catch (error, stack) {
-          if (!Platform.isWindows) Error.throwWithStackTrace(error, stack);
-        }
-      });
-      final moments = Random(1);
-      for (var i = 0; i < 200; i++) {
-        final started = ReceivePort();
-        final exit = ReceivePort();
-        final isolate = await Isolate.spawn(_takeAndRelease, (
-          started.sendPort,
-          '${left.path}/$i',
-        ), onExit: exit.sendPort);
-        await started.first;
-        final moment = moments.nextInt(300);
-        final spent = Stopwatch()..start();
-        while (spent.elapsedMicroseconds < moment) {}
-        isolate.kill(priority: Isolate.immediate);
-        await exit.first.boundedStep(_bound, 'the isolate is gone');
-        await (await os.lockFile(
-          '${left.path}/$i',
-          wait: _afterHolder,
-        )).release();
-      }
-    }, timeout: t(20));
 
     test('does not block the isolate while it waits', () async {
       final held = await os.lockFile(lock);
