@@ -431,6 +431,9 @@ const _notOsNumbers = {
   '_lockedByte',
   '_makeRounds',
   '_readChunk',
+  '_streamPiece',
+  'directLength',
+  'longCallsAtOnce',
   '_stopId',
   '_sumBlock',
 };
@@ -1095,6 +1098,33 @@ RuleRun _t1(List<String> files) {
   );
 }
 
+const _limitHome = '${_os}shared/dart_io/call_limit.dart';
+final _limitNumber = RegExp(r'\b(directLength|longCallsAtOnce)\b');
+
+/// The numbers of the call limit that the code of [source] names. A comment may
+/// name them.
+List<String> limitNumbersIn(String source) => [
+  if (_limitNumber.hasMatch(source))
+    for (final m in _limitNumber.allMatches(_parse(source).toSource()))
+      m.group(1)!,
+];
+
+RuleRun _p10(List<String> files) {
+  final out = <Breach>[];
+  for (final path in files) {
+    if (path == _limitHome) continue;
+    for (final name in limitNumbersIn(_read(path))) {
+      out.add(Breach('P10', path, 'reads $name'));
+    }
+  }
+  return RuleRun(
+    'P10',
+    'the numbers of the call limit are read in call_limit.dart alone',
+    files.length,
+    out,
+  );
+}
+
 RuleRun _t2(List<String> files) {
   const kit = 'lib/src/testing/kit/';
   final out = <Breach>[];
@@ -1159,6 +1189,7 @@ List<RuleRun> runLayoutRules() {
     _p7b(files),
     _p8(files),
     _p9(files),
+    _p10(files),
     _s1(files),
     _s2(files),
     _s3(files),

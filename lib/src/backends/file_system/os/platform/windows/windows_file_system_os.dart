@@ -126,6 +126,7 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   WindowsFileSystemOs({
     required this._calls,
     this.refusalWait = const Duration(seconds: 1),
+    super.longCalls,
   });
 
   final Win32Calls _calls;

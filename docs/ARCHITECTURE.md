@@ -405,7 +405,8 @@ lib/
                                        Win32Calls (win32_calls.dart), the real calls through
                                        dart:ffi (win32_ffi_calls.dart: NT calls that return
                                        their status), its numbers and retry
-          shared/dart_io/              ← the behaviour dart:io shares: DartIoFileSystemOs, and
+          shared/dart_io/              ← the behaviour dart:io shares: DartIoFileSystemOs, the
+                                       places for long calls (call_limit.dart), and
                                        no_backup_exclusion.dart for a system with no backup exclusion
           shared/unix/                 ← the POSIX calls, zlib's crc32, and UnixFileSystemOs
                                        (abstract)
@@ -543,6 +544,23 @@ before their renames, for the key's folder between the sidecar's rename and the
 body's, and for the folder chain at the end. Without the first, a rename can
 reach the disk before its data and leave a short or empty object under the key.
 `writeFile` does not flush; the caller does.
+
+**Long file calls take one of eight places.** `dart:io` makes its asynchronous
+file calls on at most 32 threads, which every store of the process shares with
+the application. Forty streams could hold all of them, and a `head` then waited
+for a stream's piece to end. So a long call first takes a place in the
+`CallLimit` of its isolate (`os/shared/dart_io/call_limit.dart`), first come,
+first served, and the other threads answer the short calls. Two numbers decide
+it, and only that file reads them (`P10` of the layout guard):
+`longCallsAtOnce`, 8, is how many run at a time, and `directLength`, 256 KiB, is
+the size over which a read or a write of a whole file or a range is a long call.
+Each piece of a stream, a copy, a recursive delete and a listing are long calls
+of any size. A place is held for one piece and never for a stream: `openRead` is
+a loop of reads of 64 KiB, each with its own place, and a listing gives its
+place back while its listener pauses, when at most one batch of names is still
+under way. What holds a place runs calls of `dart:io` alone and asks for no
+second place, so no two calls can wait for each other, also with a single place.
+On Windows the reads run on the helper isolate, so they take none.
 
 **The event loop seam** is the one place a turn of the event loop is asked
 for: `eventLoopTurn()` (`event_loop.dart`) completes on a later turn, after

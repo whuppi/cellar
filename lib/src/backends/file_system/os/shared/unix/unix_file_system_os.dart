@@ -19,7 +19,7 @@ import 'package:meta/meta.dart';
 /// does not claim gets no file system at all (`currentFileSystemOs`).
 abstract class UnixFileSystemOs extends DartIoFileSystemOs {
   /// Creates a POSIX port using [helperIsolate] for synchronous native calls.
-  UnixFileSystemOs({io.HelperIsolate? helperIsolate})
+  UnixFileSystemOs({io.HelperIsolate? helperIsolate, super.longCalls})
     : _helperIsolate = helperIsolate ?? io.helperIsolate;
 
   final io.HelperIsolate _helperIsolate;

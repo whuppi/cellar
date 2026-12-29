@@ -19,7 +19,7 @@ import 'package:cellar/src/foundation/crc32.dart';
 class AndroidFileSystemOs extends UnixFileSystemOs with NoBackupExclusion {
   /// Creates an Android port using [helperIsolate] for synchronous native
   /// calls.
-  AndroidFileSystemOs({super.helperIsolate});
+  AndroidFileSystemOs({super.helperIsolate, super.longCalls});
 
   @override
   final UnixNumbers numbers = linuxKernelNumbersWith(androidErrno);

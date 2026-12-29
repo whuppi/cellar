@@ -12,7 +12,7 @@ import 'package:cellar/src/foundation/crc32.dart';
 /// held file named by `/proc/<pid>/fd`.
 class LinuxFileSystemOs extends UnixFileSystemOs with NoBackupExclusion {
   /// Creates a Linux port using [helperIsolate] for synchronous native calls.
-  LinuxFileSystemOs({super.helperIsolate});
+  LinuxFileSystemOs({super.helperIsolate, super.longCalls});
 
   @override
   final UnixNumbers numbers = linuxKernelNumbersWith(linuxErrno);

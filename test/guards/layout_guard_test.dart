@@ -128,6 +128,14 @@ class A { StoreLock? _l; void end() { final lock = _l; lock.release(); } }
     });
   });
 
+  test('a number of the call limit is found in code, not in a comment', () {
+    expect(limitNumbersIn('/// See [directLength].\nconst a = 1;'), isEmpty);
+    expect(
+      limitNumbersIn('final long = n > directLength; var a = longCallsAtOnce;'),
+      ['directLength', 'longCallsAtOnce'],
+    );
+  });
+
   for (final run in runLayoutRules()) {
     test('${run.rule}: ${run.description} (checked ${run.checked} files)', () {
       expect(run.checked, isPositive, reason: 'the rule looks at no file');

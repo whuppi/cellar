@@ -12,6 +12,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/dart_io/call_limit.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:meta/meta.dart';
 
@@ -19,10 +20,20 @@ import 'package:meta/meta.dart';
 /// length takes as long as in one call, and in slices of 256 KiB a third longer.
 const int _readChunk = 1024 * 1024;
 
+/// The bytes of one piece of a stream, the size `File.openRead` reads by.
+const int _streamPiece = 64 * 1024;
+
 /// The behavior every file system class shares: the file operations that use
 /// `dart:io` alone. A system's class extends it and supplies the ones that need
 /// its own calls (locks, links, the flush); there is no default for those.
 abstract class DartIoFileSystemOs implements FileSystemOs {
+  /// Creates the shared behaviour with its long calls under [longCalls]: the
+  /// limit of this isolate, unless a test gives its own.
+  DartIoFileSystemOs({CallLimit? longCalls})
+    : _longCalls = longCalls ?? sharedCallLimit;
+
+  final CallLimit _longCalls;
+
   /// Runs before the listing of each folder that a recursive listing enters.
   /// A test sets it to make another instance's change land between two levels.
   @visibleForTesting
@@ -188,7 +199,8 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   Future<Uint8List> readFile(String path) async {
     final raf = await File(path).open();
     try {
-      return await _readUpTo(raf, await raf.length());
+      final length = await raf.length();
+      return await _longCalls.runMoving(length, () => _readUpTo(raf, length));
     } finally {
       await raf.close();
     }
@@ -221,7 +233,8 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   }
 
   @override
-  Stream<List<int>> openRead(String path) => File(path).openRead();
+  Stream<List<int>> openRead(String path) =>
+      _PieceReads(path, _longCalls).pieces;
 
   @override
   Future<Uint8List> readFileRange(
@@ -232,9 +245,11 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
     final raf = await File(path).open(mode: FileMode.read);
     try {
       await raf.setPosition(start);
-      if (length <= _readChunk) return await raf.read(length);
-      final left = max(0, await raf.length() - start);
-      return await _readUpTo(raf, min(length, left));
+      return await _longCalls.runMoving(length, () async {
+        if (length <= _readChunk) return raf.read(length);
+        final left = max(0, await raf.length() - start);
+        return _readUpTo(raf, min(length, left));
+      });
     } finally {
       await raf.close();
     }
@@ -242,16 +257,19 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 
   @override
   Future<void> writeFile(String path, Uint8List bytes) async {
-    await File(path).writeAsBytes(bytes);
+    await _longCalls.runMoving(
+      bytes.length,
+      () => File(path).writeAsBytes(bytes),
+    );
   }
 
   @override
   Future<FileWriter> openWrite(String path) async =>
-      _IoFileWriter(await File(path).open(mode: FileMode.write));
+      _IoFileWriter(await File(path).open(mode: FileMode.write), _longCalls);
 
   @override
   Future<void> copyFile(String fromPath, String toPath) async {
-    await File(fromPath).copy(toPath);
+    await _longCalls.run(() => File(fromPath).copy(toPath));
   }
 
   /// One recursive `Directory.list`, with each error taken where it arrives.
@@ -269,39 +287,40 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
     StreamSubscription<FileSystemEntity>? sub;
     var settled = Future<void>.value();
     out.onListen = () {
-      sub =
-          (listSourceForTesting?.call(path, recursive: recursive) ??
-                  Directory(path)
-                      .list(recursive: recursive, followLinks: false))
-              .listen(
-                (entity) {
-                  if (entity is File) {
-                    out.add(FolderEntry(path: entity.path, isFile: true));
-                  } else if (entity is Directory) {
-                    out.add(FolderEntry(path: entity.path, isFile: false));
-                    final before = beforeChildListing;
-                    // The listing waits for the hook, so a folder it removes is
-                    // never listed.
-                    if (recursive && before != null) {
-                      sub!.pause(before(entity.path));
-                    }
-                  }
-                },
-                onError: (Object error, StackTrace stack) {
-                  settled = settled.then((_) async {
-                    final failed = error is FileSystemException
-                        ? folderOfListingError(error.path ?? path)
-                        : path;
-                    try {
-                      if (await isGoneNow(this, failed)) return;
-                      out.addError(error, stack);
-                    } catch (other, otherStack) {
-                      out.addError(other, otherStack);
-                    }
-                  });
-                },
-                onDone: () => settled.then((_) => out.close()),
-              );
+      sub = _longCalls
+          .listing(
+            listSourceForTesting?.call(path, recursive: recursive) ??
+                Directory(path).list(recursive: recursive, followLinks: false),
+          )
+          .listen(
+            (entity) {
+              if (entity is File) {
+                out.add(FolderEntry(path: entity.path, isFile: true));
+              } else if (entity is Directory) {
+                out.add(FolderEntry(path: entity.path, isFile: false));
+                final before = beforeChildListing;
+                // The listing waits for the hook, so a folder it removes is
+                // never listed.
+                if (recursive && before != null) {
+                  sub!.pause(before(entity.path));
+                }
+              }
+            },
+            onError: (Object error, StackTrace stack) {
+              settled = settled.then((_) async {
+                final failed = error is FileSystemException
+                    ? folderOfListingError(error.path ?? path)
+                    : path;
+                try {
+                  if (await isGoneNow(this, failed)) return;
+                  out.addError(error, stack);
+                } catch (other, otherStack) {
+                  out.addError(other, otherStack);
+                }
+              });
+            },
+            onDone: () => settled.then((_) => out.close()),
+          );
     };
     out.onPause = () => sub?.pause();
     out.onResume = () => sub?.resume();
@@ -312,8 +331,9 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
   @override
   Stream<String> linksUnder(String path) async* {
     try {
-      final entities = Directory(path)
-          .list(recursive: true, followLinks: false);
+      final entities = _longCalls.listing(
+        Directory(path).list(recursive: true, followLinks: false),
+      );
       await for (final entity in entities) {
         if (entity is Link) yield entity.path;
       }
@@ -327,7 +347,12 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 
   @override
   Future<void> deleteFolder(String path, {required bool recursive}) async {
-    await Directory(path).delete(recursive: recursive);
+    final folder = Directory(path);
+    if (!recursive) {
+      await folder.delete();
+    } else {
+      await _longCalls.run(() => folder.delete(recursive: true));
+    }
   }
 
   @override
@@ -345,13 +370,106 @@ abstract class DartIoFileSystemOs implements FileSystemOs {
 }
 
 class _IoFileWriter implements FileWriter {
-  _IoFileWriter(this._file);
+  _IoFileWriter(this._file, this._longCalls);
 
   final RandomAccessFile _file;
+  final CallLimit _longCalls;
 
   @override
-  Future<void> add(List<int> bytes) => _file.writeFrom(bytes);
+  Future<void> add(List<int> bytes) {
+    final file = _file;
+    return _longCalls.run(() => file.writeFrom(bytes));
+  }
 
   @override
   Future<void> close() => _file.close();
+}
+
+/// The content of one file as a stream: a loop of reads, each with a place of
+/// its own under the limit, so a stream that nobody reads from holds none.
+///
+/// It keeps the ways of `File.openRead`: the next piece is asked for while the
+/// listener has the last one, no read begins while the listener pauses, a
+/// cancel closes the file as soon as no read is under way, and a failure is the
+/// stream's last event, as the open or the read gave it.
+final class _PieceReads {
+  _PieceReads(this._path, this._longCalls);
+
+  final String _path;
+  final CallLimit _longCalls;
+  late final StreamController<List<int>> _out = StreamController<List<int>>(
+    sync: true,
+    onListen: _open,
+    onResume: _next,
+    onCancel: () {
+      _over = true;
+      return _close();
+    },
+  );
+
+  /// The open or the read under way, which a close has to wait for.
+  Future<void> _underWay = Future<void>.value();
+  RandomAccessFile? _file;
+  bool _asked = false;
+  bool _over = false;
+  Future<void>? _closed;
+
+  Stream<List<int>> get pieces => _out.stream;
+
+  void _open() {
+    final opened = File(_path).open().then((file) => _file = file);
+    _underWay = opened;
+    unawaited(opened.then((_) => _next(), onError: _fail));
+  }
+
+  void _next() {
+    if (_file == null || _asked || _over || _out.isPaused) return;
+    _asked = true;
+    unawaited(_longCalls.run(_read).then(_take, onError: _fail));
+  }
+
+  /// The next piece, empty at the end of the file; null when the listener
+  /// paused or left while the read waited for its place.
+  Future<Uint8List?> _read() async {
+    if (_over || _out.isPaused) return null;
+    final read = _file!.read(_streamPiece);
+    _underWay = read;
+    return read;
+  }
+
+  void _take(Uint8List? piece) {
+    _asked = false;
+    if (_over) return;
+    if (piece != null && piece.isEmpty) {
+      unawaited(_end());
+      return;
+    }
+    _next();
+    if (piece != null) _out.add(piece);
+  }
+
+  void _fail(Object error, StackTrace stack) {
+    if (_over) return;
+    _out.addError(error, stack);
+    unawaited(_end());
+  }
+
+  Future<void> _end() async {
+    _over = true;
+    await _close();
+    await _out.close();
+  }
+
+  Future<void> _close() => _closed ??= () async {
+    try {
+      await _underWay;
+    } catch (_) {
+      // The stream has told of it, or its listener has left.
+    }
+    try {
+      await _file?.close();
+    } catch (error, stack) {
+      _out.addError(error, stack);
+    }
+  }();
 }

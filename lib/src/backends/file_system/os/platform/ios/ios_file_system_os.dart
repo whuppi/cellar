@@ -57,6 +57,9 @@ const List<int> iosExclusionValue = [
 
 /// iOS: XNU's numbers and flush calls, and the exclusion's value on iOS.
 class IosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
+  /// Creates an iOS port using [helperIsolate] for synchronous native calls.
+  IosFileSystemOs({super.helperIsolate, super.longCalls});
+
   @override
   UnixNumbers get numbers => xnuNumbers;
 
@@ -76,7 +79,13 @@ class IosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
   /// media.
   @override
   Future<bool> keepsOrder(String first, {required String? then}) async =>
-      then != null && await onOneDevicePosix(first, then, numbers.errno);
+      then != null &&
+      await onOneDevicePosix(
+        first,
+        then,
+        numbers.errno,
+        helperIsolate: helperIsolatePort,
+      );
 
   @override
   Future<void> flush({
@@ -93,6 +102,7 @@ class IosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
           : UnixSync.barrierFsync,
       errno: errno,
       syncPath: (path, how) => xnuSyncPath(path, how, errno),
+      helperIsolate: helperIsolatePort,
     );
   }
 }

@@ -92,7 +92,7 @@ const List<int> macosExclusionValue = [
 /// macOS: XNU's numbers and flush calls, and the exclusion's value on macOS.
 class MacosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
   /// Creates a macOS port using [helperIsolate] for synchronous native calls.
-  MacosFileSystemOs({super.helperIsolate});
+  MacosFileSystemOs({super.helperIsolate, super.longCalls});
 
   @override
   UnixNumbers get numbers => xnuNumbers;

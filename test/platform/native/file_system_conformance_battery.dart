@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show PreconditionFailedError, WriteOptions;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/shared/dart_io/call_limit.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:test/test.dart';
 
@@ -17,6 +18,7 @@ import '../../batteries/capability_law_battery.dart';
 import '../../batteries/conformance_battery.dart';
 import '../../batteries/jump_battery.dart';
 import '../../harness/damageable_store.dart';
+import '../../harness/host_port.dart';
 import '../../harness/test_encryption.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/volatile_file_system.dart';
@@ -150,6 +152,30 @@ void registerFileSystemConformanceTests({bool windowsStyle = false}) {
             return tracked(
               damageable(
                 FileSystemBackend(root, durability: level),
+                (key) => _takeFromReaders('$root/$key.meta.json'),
+              ),
+            );
+          },
+          supportsMaterialize: true,
+        );
+      }
+    }
+
+    // Both ends of the limit on long file calls: one place, where a call that
+    // held it and waited for another would never end, and more places than
+    // `dart:io` has threads.
+    if (!windowsStyle) {
+      for (final places in [1, 64]) {
+        runStorageBackendConformance(
+          'FileSystemBackend with $places long calls at a time',
+          create: (_) {
+            final root = '${tempRoot.path}/${counter++}';
+            return tracked(
+              damageable(
+                fileSystemBackendWithSeams(
+                  root,
+                  os: hostPortWith(CallLimit(places)),
+                ),
                 (key) => _takeFromReaders('$root/$key.meta.json'),
               ),
             );
