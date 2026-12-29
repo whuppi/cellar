@@ -80,7 +80,7 @@ final class _Child {
 
   /// Ends the helper with SIGKILL, which on Windows is the same call. Answers
   /// the exit code.
-  Future<int> kill() async {
+  Future<int> killProcess() async {
     Process.killPid(process.pid, ProcessSignal.sigkill);
     return exited();
   }
@@ -88,7 +88,7 @@ final class _Child {
   /// Ends the helper that is still running, after a test.
   Future<void> stop() async {
     if (_ended) return;
-    await kill();
+    await killProcess();
   }
 }
 
@@ -267,7 +267,7 @@ void registerChunkProcessTests() {
           isNotEmpty,
           reason: 'the live stream keeps the chunks of its object',
         );
-        await holder.kill();
+        await holder.killProcess();
         final mine = await _open(root.path);
         await chunkedBackendUpgradeDrained(mine.up)
             .boundedStep(_bound, 'the open drains once the holder is dead');
@@ -297,7 +297,7 @@ void registerChunkProcessTests() {
             await store.dispose();
             final helper = await _Child.start(['move', root.path, point]);
             await helper.expectSays('at $point');
-            await helper.kill();
+            await helper.killProcess();
 
             final mine = await _open(root.path);
             await chunkedBackendUpgradeDrained(mine.up)
