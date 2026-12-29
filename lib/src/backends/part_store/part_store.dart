@@ -192,7 +192,8 @@ abstract interface class PartStore {
   Future<void> putPart(String generation, int index, Uint8List bytes);
 
   /// The bytes of part [index] of [generation] from [start], [length] of them or
-  /// all that follow when it is null, or null when the part is absent.
+  /// all that follow when it is null, or null when the part is absent. The list
+  /// belongs to the caller: the store keeps no hold of it.
   ///
   /// A range is answered as far as the part goes: a part that ends inside it gives
   /// the bytes there are, and one that ends before it gives none, which is an

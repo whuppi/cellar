@@ -521,6 +521,9 @@ final class Cellar {
 
   /// Stream the body at [key]. Constant memory; throws on missing key.
   ///
+  /// Each list it gives is yours to keep or to write over: cellar neither reads
+  /// nor changes it afterwards.
+  ///
   /// It can wait while another instance changes or moves the object. It can fail
   /// with `ReadError` when that instance holds the object longer than the
   /// store's lock wait.
