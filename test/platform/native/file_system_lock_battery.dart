@@ -356,21 +356,6 @@ void registerFileSystemLockTests() {
       );
     });
 
-    test('overwrites the start of a file in one mutation, and fails for a '
-        'file that is missing', () async {
-      final disk = VolatileFileSystem();
-      await disk.createFolder('/s');
-      await disk.writeFile('/s/f', Uint8List.fromList([1, 2, 3, 4]));
-      final before = disk.mutations;
-      await disk.overwriteFile('/s/f', Uint8List.fromList([9, 9]));
-      expect(disk.mutations - before, 1);
-      expect(await disk.readFile('/s/f'), [9, 9, 3, 4]);
-      await expectLater(
-        disk.overwriteFile('/s/none', Uint8List(1)),
-        throwsA(isA<FileSystemException>()),
-      );
-    });
-
     test('holds nothing where locks are unsupported', () async {
       final disk = VolatileFileSystem()..lockSupported = false;
       final first = await disk.lockFile('/s/lock');

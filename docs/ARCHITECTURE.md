@@ -1284,12 +1284,14 @@ A finalizer can also run too early, when the program can no longer reach the
 lock, so each holder keeps the lock where the program reads it again. The object
 with the finalizer is the lock itself, never a token beside it. `StoreLock` is
 `Finalizable`, so a local variable keeps its lock to the end of its block. A
-commit reads its list of locks to release them, and the owner's lock is a field
-that `Owners` reads. A key hold is the special case: an app may take one and
-drop the `KeyLock`, to keep the key for as long as it runs, so the lock stays in
-a top-level set until its release. The set holds the lock and not the hold
-around it, because the compiler removes the hold's own field from a program that
-releases no key lock. Guard S5 checks the shape, and a compiled program that
+commit reads its list of locks to release them. Two locks promise more than the
+objects that lead to them, and stay in a top-level set until somebody releases
+them (`keptUntilReleased`). An app may take a key lock and drop the `KeyLock`,
+to keep the key for as long as it runs. It may also drop a store and use the
+path of a handle, and a sweep removes that file once the owner's lock is free. A
+store that is dropped without a `dispose` therefore keeps its owner's lock until
+its isolate ends. The set holds the system's lock and not an object that leads
+to it, because the compiler removes a field that the program never reads. Guard S5 checks the shape, and a compiled program that
 collects garbage checks the result
 (`test/platform/native/held_locks_battery.dart`).
 

@@ -10,7 +10,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:cellar/backend.dart' show KeyLockSpace;
+import 'package:cellar/backend.dart' show KeyLockSpace, MaterializedObject;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
@@ -124,6 +124,14 @@ Future<void> _takeKeyAndForget(String root) async {
   );
 }
 
+/// Makes a handle and forgets its store.
+@pragma('vm:never-inline')
+Future<MaterializedObject> _handleOf(String root) async {
+  final backend = FileSystemBackend(root);
+  await backend.write('k', Uint8List(4));
+  return backend.capabilities.materializer!.materialize('k');
+}
+
 Future<void> main(List<String> args) async {
   final root = args.single;
 
@@ -169,5 +177,13 @@ Future<void> main(List<String> args) async {
   print(
     'after the dispose: ${_filesOf('$root/idle/.cellar/owners').length} owners',
   );
+
+  // A handle whose program keeps only its path in mind, and disposes no handle
+  // anywhere. Once the owner's lock is free, another instance may sweep the
+  // handle's file away.
+  final handle = await _handleOf('$root/handle');
+  held = await _heldIn('$root/handle/.cellar/owners');
+  _say('a live handle', held, await _freeWhileCollecting(held));
+  print('its file is there: ${File.fromUri(handle.uri).existsSync()}');
   exit(0);
 }

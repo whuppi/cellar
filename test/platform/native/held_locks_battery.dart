@@ -13,8 +13,8 @@ import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
 
 void registerHeldLocksTests() {
-  test('in a compiled program that collects garbage, a commit, an open store '
-      'and a dropped key hold keep their locks', () async {
+  test('in a compiled program that collects garbage, a commit, an open store, '
+      'a live handle and a dropped key hold keep their locks', () async {
     final root = await makeTempDir('held_locks_');
     addTearDown(() => deleteTempDir(root));
     final config = await Isolate.packageConfig;
@@ -48,6 +48,8 @@ void registerHeldLocksTests() {
       'after the commit: 0 held',
       'an open store: 1 held, kept',
       'after the dispose: 0 owners',
+      'a live handle: 1 held, kept',
+      'its file is there: true',
     ]);
   }, timeout: t(60));
 }

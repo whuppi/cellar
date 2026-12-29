@@ -44,6 +44,37 @@ final class NoStoreLock implements StoreLock {
   Future<void> release() async {}
 }
 
+/// [lock], held until its release or the end of its isolate, also when the
+/// program drops it: for a lock whose promise reaches further than the objects
+/// that lead to it. An app may take a key lock and drop the hold, to keep the
+/// key for as long as it runs. It may drop a store and keep the path of a
+/// handle, whose file another instance sweeps away once the owner's lock is
+/// free.
+StoreLock keptUntilReleased(StoreLock lock) {
+  _kept.add(lock);
+  return _KeptLock(lock);
+}
+
+/// The locks of [keptUntilReleased] that nobody has released. The system's
+/// locks themselves, and not an object that leads to one: the compiler drops a
+/// field that the program never reads.
+final Set<StoreLock> _kept = {};
+
+final class _KeptLock implements StoreLock {
+  _KeptLock(this._lock);
+
+  final StoreLock _lock;
+
+  @override
+  Future<void> release() async {
+    try {
+      await _lock.release();
+    } finally {
+      _kept.remove(_lock);
+    }
+  }
+}
+
 /// Asks [attempt] for the lock until it answers one or [wait] has passed. An
 /// attempt that answers null found the lock held; the next one follows after
 /// a pause that grows from 50 microseconds to 5 milliseconds, so the isolate
