@@ -1061,6 +1061,7 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 - cellar cannot pause inside one step of the system or of a cipher. `read` holds the whole object in memory, so use `readStream` for a very large one.
 - On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
+- With a Dart version before 3.15, a debug run can crash, in rare cases, when the program ends while another isolate writes to a store on the filesystem. From the source of Flutter's tool, a hot restart can do the same. The cause is [a defect in the Dart VM](https://github.com/dart-lang/sdk/issues/64897), and the beta of Dart 3.15 has the fix. Our tests of compiled programs never crashed, but the author of that issue reports the crash from a released app that quits.
 
 From one version of cellar to the next:
 

@@ -1311,6 +1311,24 @@ to it, because the compiler removes a field that the program never reads. Guard 
 collects garbage checks the result
 (`test/platform/native/held_locks_battery.dart`).
 
+**Known limit: a defect of the Dart VM before 3.15.** `NativeFinalizer.attach`
+counts a new entry before it stores it. When a kill lands between the two, the
+VM reads the empty entry while the isolate shuts down, and the process crashes
+([dart-lang/sdk#64897](https://github.com/dart-lang/sdk/issues/64897), fixed in
+the 3.15 beta, not in 3.14.5). A program that ends kills its other isolates in
+the same way, and so does a hot restart by the source of Flutter's tool; we ran
+the first and not the second. Under JIT, a loop that does nothing but attach and
+detach crashed about once in 2,000 kills on Windows, 4,500 on macOS and 20,000 on
+Linux. A store that writes all the time did not crash in 190,000 kills on macOS.
+Compiled programs did not crash in two million kills of the loop, but the author
+of the issue reports the crash from production, when an app quits. cellar keeps the
+finalizer: without it, 4,939 of 6,000 kills of that store left a lock behind.
+
+So a test under JIT kills an isolate at rest alone, through
+`test/harness/resting_isolate.dart`, and the kills at random moments are in a
+compiled program, `test/harness/killed_locks.dart`.
+`test/guards/isolate_kill_guard_test.dart` refuses a kill anywhere else.
+
 **Where locks are not supported** (a network filesystem answers `EOPNOTSUPP` or
 `ENOSYS`, or `ENOLCK` to every call), `lockFile` answers a handle that holds
 nothing, `FileSystemOs.lockSupported` turns false, and the backend works as a
