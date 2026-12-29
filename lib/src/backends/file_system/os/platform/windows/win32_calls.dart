@@ -55,9 +55,11 @@ abstract interface class Win32Calls {
   Future<void> createHardLink(String existingPath, String linkPath);
 
   /// Asks once, without waiting, for the lock on the byte [byte] of the file at
-  /// [path], which is created when it is not there: shared when [shared], else
-  /// exclusive. Answers null when another holds it in the way. Throws a
-  /// `LockOpenFailed` when the file cannot be opened, and a
+  /// [path]: shared when [shared], else exclusive. Answers null when another
+  /// holds it in the way. Throws a `LockOpenFailed` when the file cannot be
+  /// opened, one that is not there included: the port makes the file and asks
+  /// again. This call runs on the caller's isolate, and to make a file takes
+  /// the system some milliseconds now and then. It throws a
   /// `FileSystemException` for any other failure, each with the type and the
   /// code that `dart:io` gives it.
   ///

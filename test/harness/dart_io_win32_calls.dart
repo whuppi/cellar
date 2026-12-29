@@ -64,6 +64,14 @@ class DartIoWin32Calls implements Win32Calls {
     required bool shared,
   }) async {
     final RandomAccessFile handle;
+    // The open to append would make the file, and the real call makes none.
+    if (!await File(path).exists()) {
+      final folder = await File(path).parent.exists();
+      final error = OSError('not there', folder ? 2 : 3);
+      throw LockOpenFailed(
+        PathNotFoundException(path, error, 'Cannot open file'),
+      );
+    }
     try {
       handle = await File(path).open(mode: FileMode.append);
     } on FileSystemException catch (error, stack) {

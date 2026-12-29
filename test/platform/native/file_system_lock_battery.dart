@@ -12,8 +12,13 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_calls.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:test/test.dart';
 
+import '../../harness/dart_io_win32_calls.dart';
+import '../../harness/host_win32_calls.dart';
 import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
@@ -83,6 +88,48 @@ Future<({Isolate isolate, Future<void> ended})> _holderOf(
 }
 
 List<int> _sixteen(int value) => List.filled(16, value);
+
+/// The Windows calls of this host, with a file that another instance deletes
+/// before each of the first [deletes] tries that find one.
+final class _DeletedBeforeOpen implements Win32Calls {
+  _DeletedBeforeOpen(this.deletes);
+
+  final Win32Calls _real = hostWin32Calls();
+  int deletes;
+  int tries = 0;
+
+  @override
+  Future<StoreLock?> tryLock(
+    String path, {
+    required int byte,
+    required bool shared,
+  }) async {
+    tries++;
+    if (deletes > 0 && File(path).existsSync()) {
+      deletes--;
+      File(path).deleteSync();
+    }
+    return _real.tryLock(path, byte: byte, shared: shared);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('${invocation.memberName} is not forwarded');
+}
+
+/// Says it is ready with a port, waits for a word on it, then takes the lock of
+/// each path, and answers how many it was granted.
+Future<void> _takeAll((SendPort, List<String>) job) async {
+  final (main, paths) = job;
+  final word = ReceivePort();
+  main.send(word.sendPort);
+  await word.first;
+  final os = currentFileSystemOs();
+  for (final path in paths) {
+    await (await os.lockFile(path, wait: _bound)).release();
+  }
+  main.send(paths.length);
+}
 
 /// The operating system's port, counting the files its lock creates.
 final class _CountingOs extends LinuxFileSystemOs {
@@ -334,6 +381,70 @@ void registerFileSystemLockTests() {
       expect(counting.created, [lock], reason: 'a file that is there is not');
       // The order of open and create is the POSIX lock's; Windows has its own.
     }, skip: Platform.isWindows ? 'the POSIX lock' : false);
+
+    test('makes one file for instances that ask for a missing one at '
+        'once', () async {
+      final paths = [for (var i = 0; i < 100; i++) '$lock-new$i'];
+      final from = ReceivePort();
+      addTearDown(from.close);
+      final said = StreamIterator<Object?>(from);
+      const instances = 4;
+      for (var i = 0; i < instances; i++) {
+        await Isolate.spawn(_takeAll, (from.sendPort, paths));
+      }
+      Future<List<Object?>> next(String step) async => [
+        for (var i = 0; i < instances; i++)
+          if (await said.moveNext().boundedStep(_bound, step)) said.current,
+      ];
+      for (final word in await next('an instance is ready')) {
+        (word! as SendPort).send(true);
+      }
+      expect(await next('an instance has them all'), [100, 100, 100, 100]);
+      expect(paths.every((path) => File(path).existsSync()), isTrue);
+    }, timeout: t(30));
+
+    test('of the Windows port is granted when another instance deletes the '
+        'file between its making and the open', () async {
+      for (final deletes in [1, 3]) {
+        final path = '$lock-deleted$deletes';
+        final calls = _DeletedBeforeOpen(deletes);
+        final held = await WindowsFileSystemOs(calls: calls)
+            .lockFile(path, wait: Duration.zero);
+        expect(calls.deletes, 0, reason: 'each delete met the file');
+        expect(File(path).existsSync(), isTrue);
+        await held.release();
+      }
+      // One that is deleted every time is an error in the end, and no hang.
+      final always = _DeletedBeforeOpen(1 << 30);
+      await expectLater(
+        WindowsFileSystemOs(calls: always).lockFile('$lock-always'),
+        throwsA(isA<PathNotFoundException>()),
+      );
+      expect(always.tries, lessThan(40));
+    });
+
+    test('is asked of a missing file with the same answer by the Windows calls '
+        'and their imitation, and neither makes the file', () async {
+      await os.createFolder(folder.path);
+      for (final calls in [hostWin32Calls(), const DartIoWin32Calls()]) {
+        for (final (path, code) in [
+          ('${folder.path}/none', 2),
+          ('${folder.path}/no/folder', 3),
+        ]) {
+          await expectLater(
+            calls.tryLock(path, byte: 1 << 40, shared: false),
+            throwsA(
+              isA<LockOpenFailed>().having(
+                (e) => (e.error.runtimeType, e.error.osError?.errorCode),
+                'the failure of $path',
+                (PathNotFoundException, code),
+              ),
+            ),
+          );
+          expect(File(path).existsSync(), isFalse);
+        }
+      }
+    });
 
     test('overwrites the start of a file in place, never at its end and never '
         'after a truncate', () async {

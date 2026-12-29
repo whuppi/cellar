@@ -144,10 +144,6 @@ const int winErrorAlreadyExists = 183;
 /// (`ntioapi.h`, phnt, value 1).
 const int win32FileOpen = 1;
 
-/// `FILE_OPEN_IF` disposition: open the file, and create it when it is missing
-/// (`ntioapi.h`, phnt, value 3), which `CreateFileW` asks for `OPEN_ALWAYS`.
-const int win32FileOpenIf = 3;
-
 /// `FILE_WRITE_THROUGH` create option (`wdm.h`, value 0x00000002), which
 /// `CreateFileW` sets for `FILE_FLAG_WRITE_THROUGH`.
 const int win32FileWriteThrough = 0x00000002;

@@ -245,21 +245,31 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     bool shared = false,
   }) async {
     var created = false;
-    try {
-      return await retryLock(path, wait, () async {
+    Future<StoreLock?> attempt() async {
+      for (var round = 1; ; round++) {
         try {
           return await _calls.tryLock(path, byte: _lockedByte, shared: shared);
         } on LockOpenFailed catch (failed, stack) {
-          if (created) Error.throwWithStackTrace(failed, stack);
+          // Another instance can delete the file between its making and the
+          // open, as a sweep does with an owner's. It is made again then: the
+          // caller asked for a lock, and has it as soon as one file stays.
+          final gone = failed.error.osError?.errorCode == winErrorFileNotFound;
+          if (gone ? round > _makeRounds : created) {
+            Error.throwWithStackTrace(failed.error, stack);
+          }
           created = true;
           await createLockFile(path);
-          return _calls.tryLock(path, byte: _lockedByte, shared: shared);
         }
-      });
-    } on LockOpenFailed catch (failed, stack) {
-      Error.throwWithStackTrace(failed.error, stack);
+      }
     }
+
+    return retryLock(path, wait, attempt);
   }
+
+  /// How often one attempt makes a lock file that is gone before its open. Each
+  /// time takes a delete in the moment between the two, so it is a bound for a
+  /// file that something else always deletes.
+  static const int _makeRounds = 16;
 
   @override
   Future<bool?> isLockFree(String path) async {

@@ -423,12 +423,13 @@ RuleRun _s3(List<String> files) {
 
 final _constInt = RegExp(r'\bconst int (\w+)');
 
-/// The `const int`s that are not OS numbers, each with its reason: a retry
-/// count, the byte a lock is taken on, a read's buffer size, the message id of
+/// The `const int`s that are not OS numbers, each with its reason: two retry
+/// counts, the byte a lock is taken on, a read's buffer size, the message id of
 /// the helper's stop request, and how many bytes one sum is handed.
 const _notOsNumbers = {
   '_interruptedTries',
   '_lockedByte',
+  '_makeRounds',
   '_readChunk',
   '_stopId',
   '_sumBlock',

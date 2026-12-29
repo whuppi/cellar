@@ -76,7 +76,6 @@ int openNtFile(
   int access,
   int options, {
   int share = win32ShareAll,
-  int disposition = win32FileOpen,
   bool systemCode = false,
 }) {
   final ntPath = ntPathFor(path, operation);
@@ -115,7 +114,7 @@ int openNtFile(
       nullptr,
       win32AttributeNormal,
       share,
-      disposition,
+      win32FileOpen,
       options,
       nullptr,
       0,

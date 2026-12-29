@@ -17,9 +17,9 @@ import 'package:ffi/ffi.dart';
 
 /// See `Win32Calls.tryLock`. The file is opened as `dart:io` opens one to
 /// append (`_wopen` with `O_RDWR | O_CREAT | O_BINARY | O_NOINHERIT` in the
-/// SDK's `runtime/bin/file_win.cc`): read and write access, shared for both and
-/// not for a delete, so a file whose lock is held cannot be deleted. The handle
-/// is synchronous and no child process inherits it.
+/// SDK's `runtime/bin/file_win.cc`), but for `O_CREAT`: read and write access,
+/// shared for both and not for a delete, so a file whose lock is held cannot be
+/// deleted. The handle is synchronous and no child process inherits it.
 StoreLock? tryNtLock(String path, {required int byte, required bool shared}) {
   final int handle;
   try {
@@ -32,7 +32,6 @@ StoreLock? tryNtLock(String path, {required int byte, required bool shared}) {
           win32FileReadAttributes,
       win32FlushOptions,
       share: win32ShareRead | win32ShareWrite,
-      disposition: win32FileOpenIf,
       systemCode: true,
     );
   } on FileSystemException catch (failure, stack) {
