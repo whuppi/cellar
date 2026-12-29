@@ -398,8 +398,8 @@ lib/
           current_file_system_os.dart  ← the one runtime choice, currentFileSystemOs()
           helper_isolate.dart ← the helper isolate of the synchronous native
           calls; a lock's calls stay on the caller's
-          store_lock.dart, lock_file.dart, unsupported_system.dart, kept_names_os.dart,
-          spec_checked_os.dart
+          store_lock.dart, lock_file.dart, grouped_flush.dart, unsupported_system.dart,
+          kept_names_os.dart, spec_checked_os.dart
           platform/linux/, platform/android/, platform/macos/, platform/ios/
                                        ← what one system alone does
           platform/windows/            ← Windows' rules (windows_file_system_os.dart), its
@@ -533,7 +533,9 @@ on each file and folder, at both levels. macOS and iOS call `fsync` on each, and
 on the last path of each device `fcntl(F_BARRIERFSYNC)` at `relaxed` and
 `fcntl(F_FULLFSYNC)` at `strict` instead: one such call also covers what the
 same device was given by `fsync` before it (`man 2 fcntl`), so a list costs one
-device flush. Windows flushes each file with `NtFlushBuffersFileEx`, the last with
+device flush. A flush that is asked for while another is with the helper waits
+for it, and then all that waited go as one group with one device flush
+([below](#one-device-flush-for-all-that-wait)). Windows flushes each file with `NtFlushBuffersFileEx`, the last with
 a sync of the device for the whole call, and does nothing for a folder, because
 each rename is put on the disk by itself (see
 [Limits of the durability promise](#limits-of-the-durability-promise)). The POSIX calls go through `dart:ffi`
@@ -545,6 +547,33 @@ before their renames, for the key's folder between the sidecar's rename and the
 body's, and for the folder chain at the end. Without the first, a rename can
 reach the disk before its data and leave a short or empty object under the key.
 `writeFile` does not flush; the caller does.
+
+#### One device flush for all that wait
+
+A full flush of the device takes some milliseconds, whoever asks, and covers all
+that the device was given before it. So on macOS and iOS the flushes that wait
+for the disk together share one (`GroupedFlush` in `os/grouped_flush.dart`,
+`AppleFlush` in `os/shared/darwin/apple_flush.dart`). The group is the helper
+isolate's, so the buckets and stores of one isolate share it.
+
+- **Nobody waits for company.** A flush that is asked for while none runs goes at
+  once, alone, with the calls it always made. Those that come meanwhile are the
+  next group.
+- **The promise is the same.** Each write returns after the `fsync` of its own
+  paths and after a device flush that came later.
+- **A device gets the strongest level its group asks of it.** A `relaxed` request
+  waits for `F_FULLFSYNC` only beside a `strict` one in its own group.
+- **A failure stays with its owner where it can.** A path that is gone fails its
+  own request. A device flush that fails fails every request of the group on that
+  device, since the kernel may have dropped the data of any of them, and is not
+  made again. One answer is no such failure: a filesystem that says it has no
+  full flush has flushed nothing and dropped nothing. The `strict` requests fail
+  with that answer, as they do alone, and the `relaxed` ones get their barrier.
+
+Linux and Android flush each path with its own `fsync`, so they have no one call
+to share. On Windows a group was measured and won nothing, since each rename
+there flushes the device by itself.
+`test/platform/native/grouped_flush_battery.dart` holds this.
 
 **Long file calls take one of eight places.** `dart:io` makes its asynchronous
 file calls on at most 32 threads, which every store of the process shares with

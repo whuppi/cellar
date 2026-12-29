@@ -3,10 +3,10 @@
 ///
 /// Dart has no call that flushes a folder, and its own `File.flush` is plain
 /// `fsync` on Apple platforms, which is neither of the two Apple levels, so the
-/// calls go through `dart:ffi` directly. The Apple calls are in
-/// `shared/darwin/xnu_fcntl_sync.dart`; the calls block, so [flushPosix] runs
-/// the whole list on the helper isolate and the caller's isolate never waits on
-/// the disk.
+/// calls go through `dart:ffi` directly. Linux and Android have one flush,
+/// `fsync` of each path, and make it here ([flushPosix]); the flush of macOS and
+/// iOS is `shared/darwin/apple_flush.dart`. The calls block, so they run on the
+/// helper isolate and the caller's isolate never waits on the disk.
 library;
 
 import 'dart:ffi';
@@ -18,11 +18,8 @@ import 'package:cellar/src/backends/file_system/os/shared/unix/unix_fd.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
 import 'package:ffi/ffi.dart';
 
-/// Which call makes a descriptor's data and entries reach the disk.
+/// Which Apple call makes what a device was given reach the disk.
 enum UnixSync {
-  /// `fsync(fd)`.
-  fsync,
-
   /// `fcntl(fd, F_BARRIERFSYNC)`: Apple's "fsync + issue barrier to drive",
   /// then `fsync(fd)` when that call says it is not supported (see
   /// [syncDescriptor]).
@@ -34,8 +31,7 @@ enum UnixSync {
 }
 
 /// Make the data of [files], then the entries of [folders], reach the disk
-/// with [how], on the helper isolate. [syncPath] makes the call for one path;
-/// [errno] is read on the isolate that made the call.
+/// with one `fsync` each, on the helper isolate, where [errno] is read too.
 ///
 /// Throws [FileSystemException] naming the path and the call at the first
 /// failure and flushes nothing after it. A failed flush is never retried:
@@ -45,38 +41,23 @@ enum UnixSync {
 Future<void> flushPosix({
   required List<String> files,
   required List<String> folders,
-  required UnixSync how,
   required int Function() errno,
-  required void Function(String path, UnixSync how) syncPath,
   io.HelperIsolate? helperIsolate,
 }) {
   if (files.isEmpty && folders.isEmpty) return Future<void>.value();
   return (helperIsolate ?? io.helperIsolate).run(
-    () => _flushNow(files, folders, how, errno, syncPath),
+    () => _flushNow([...files, ...folders], errno),
   );
 }
 
-void _flushNow(
-  List<String> files,
-  List<String> folders,
-  UnixSync how,
-  int Function() errno,
-  void Function(String path, UnixSync how) syncPath,
-) {
-  final paths = [...files, ...folders];
-  // Linux and Android flush every path with fsync, so no device is asked for.
-  final calls = how == UnixSync.fsync
-      ? [for (final _ in paths) UnixSync.fsync]
-      : planFlushes(how, [
-          for (final path in paths) posixDeviceOf(path, errno),
-        ]);
-  for (var i = 0; i < paths.length; i++) {
-    syncPath(paths[i], calls[i]);
+void _flushNow(List<String> paths, int Function() errno) {
+  for (final path in paths) {
+    fsyncPath(path, errno);
   }
 }
 
 /// Flushes the file or folder at [path] with `fsync`, on a descriptor opened
-/// read-only: the call of every system that has no stronger one.
+/// read-only.
 void fsyncPath(String path, int Function() errno) {
   final native = path.toNativeUtf8();
   try {
@@ -98,6 +79,11 @@ void fsyncPath(String path, int Function() errno) {
 /// platforms, the only ones that have the call.
 const List<int> barrierUnsupportedErrnos = [45, 22, 25];
 
+/// The errno values with which `F_FULLFSYNC` says that the filesystem has no
+/// full flush: those of the barrier and `EOPNOTSUPP` 102. The call has flushed
+/// nothing then.
+const List<int> fullUnsupportedErrnos = [...barrierUnsupportedErrnos, 102];
+
 /// Flushes one descriptor with [how], calling [barrier], [full] or [plain]
 /// (each returns 0 on success). Returns null when the flush succeeded, else the
 /// message of the failure. [errno] is read right after a failed barrier call.
@@ -116,7 +102,6 @@ String? syncDescriptor(
   required int Function() plain,
   required int Function() errno,
 }) => switch (how) {
-  UnixSync.fsync => plain() == 0 ? null : flushFailureMessage(how),
   UnixSync.barrierFsync =>
     barrier() == 0
         ? null
@@ -137,21 +122,11 @@ const String barrierUnsupportedFsyncFailedMessage =
 
 /// The message of a flush that [syncDescriptor] reported as failed.
 String flushFailureMessage(UnixSync how) => switch (how) {
-  UnixSync.fsync => 'fsync failed',
   UnixSync.barrierFsync => barrierFailedMessage,
   UnixSync.fullFsync =>
     'fcntl(F_FULLFSYNC) failed: the disk could not make the write '
         'durable to the strict level',
 };
-
-/// The call each path gets, in order, given the device each path is on. The
-/// last path of each device gets [how] and the others `fsync`: a level call
-/// also persists what the same device's descriptors fsynced before it, so one
-/// level call per device is enough.
-List<UnixSync> planFlushes(UnixSync how, List<int> devices) => [
-  for (var i = 0; i < devices.length; i++)
-    devices.skip(i + 1).contains(devices[i]) ? UnixSync.fsync : how,
-];
 
 /// Whether the folders [pathA] and [pathB] are on one device, asked on the
 /// helper isolate. A folder that cannot be asked is on no device known to be
@@ -169,28 +144,33 @@ Future<bool> onOneDevicePosix(
   }
 });
 
-/// The device [path] is on: the `st_dev` of `fstat`, read as the first four
-/// bytes of the struct. Darwin only.
+/// The device [path] is on. Darwin only.
 int posixDeviceOf(String path, int Function() errno) {
   final native = path.toNativeUtf8();
   try {
     final fd = openFd(native.cast<Char>(), openReadOnly);
     if (fd < 0) throw posixFailure('open failed', path, errno());
     try {
-      final stat = calloc<Uint8>(unixStatBytes);
-      try {
-        if (_fstat(fd, stat) != 0) {
-          throw posixFailure('fstat failed', path, errno());
-        }
-        return stat.cast<Int32>().value;
-      } finally {
-        calloc.free(stat);
-      }
+      return posixDeviceOfDescriptor(fd, path, errno);
     } finally {
       closeFd(fd);
     }
   } finally {
     calloc.free(native);
+  }
+}
+
+/// The device of the file at [path], open as [descriptor]: the `st_dev` of
+/// `fstat`, read as the first four bytes of the struct. Darwin only.
+int posixDeviceOfDescriptor(int descriptor, String path, int Function() errno) {
+  final stat = calloc<Uint8>(unixStatBytes);
+  try {
+    if (_fstat(descriptor, stat) != 0) {
+      throw posixFailure('fstat failed', path, errno());
+    }
+    return stat.cast<Int32>().value;
+  } finally {
+    calloc.free(stat);
   }
 }
 

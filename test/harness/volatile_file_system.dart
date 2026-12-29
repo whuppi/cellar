@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show baseForm;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/grouped_flush.dart';
 import 'package:cellar/src/backends/file_system/os/lock_file.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart'
     show listedFormsOf, listingPath;
@@ -1210,6 +1211,48 @@ class VolatileFileSystem implements FileSystemOs {
     return made;
   }
 
+  /// Whether the flushes that wait together share the call to a device, as on
+  /// macOS and iOS. Off by default: each call then flushes for itself.
+  bool groupsFlushes = false;
+
+  /// The groups made so far, each as the number of requests in it.
+  final List<int> flushGroups = [];
+
+  late final GroupedFlush<
+    ({List<String> files, List<String> folders, bool full})
+  >
+  _group = GroupedFlush((jobs) async {
+    flushGroups.add(jobs.length);
+    final failures = List<FileSystemException?>.filled(jobs.length, null);
+    final full = <int, bool>{};
+    for (final (i, job) in jobs.indexed) {
+      final devices = <int>{};
+      try {
+        for (final path in job.files) {
+          flushLog.add(path);
+          // Ordered only: the device's call at the end makes it durable.
+          await _syncFile(path, full: false);
+          devices.add(_lookup(path)?.device ?? 0);
+        }
+        for (final path in job.folders) {
+          await _syncFolder(path);
+          devices.add(_lookup(path)?.device ?? 0);
+        }
+      } on FileSystemException catch (error) {
+        failures[i] = error;
+        continue;
+      }
+      for (final device in devices) {
+        full[device] = (full[device] ?? false) || job.full;
+      }
+    }
+    for (final MapEntry(key: device, value: full) in full.entries) {
+      _mutate();
+      _endFlush({device}, full: full);
+    }
+    return failures;
+  });
+
   /// Flushes each file, then each folder, as one call with one barrier on each
   /// device it names.
   /// At [Durability.strict] a flush makes its work durable under both models,
@@ -1223,6 +1266,9 @@ class VolatileFileSystem implements FileSystemOs {
     await eventLoopTurn();
     final full = level == Durability.strict;
     if (full) await beforeFullFlush?.call(folders);
+    if (groupsFlushes) {
+      return _group.add((files: files, folders: folders, full: full));
+    }
     for (final path in files) {
       flushLog.add(path);
       await _syncFile(path, full: full);

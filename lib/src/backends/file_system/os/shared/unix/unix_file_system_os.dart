@@ -240,13 +240,10 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
     required Durability level,
   }) {
     // Linux and Android have one flush, `fsync`, for both levels.
-    final errno = numbers.errno;
     return flushPosix(
       files: files,
       folders: folders,
-      how: UnixSync.fsync,
-      errno: errno,
-      syncPath: (path, _) => fsyncPath(path, errno),
+      errno: numbers.errno,
       helperIsolate: _helperIsolate,
     );
   }

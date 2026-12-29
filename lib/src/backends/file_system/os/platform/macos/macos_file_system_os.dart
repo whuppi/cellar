@@ -12,9 +12,9 @@
 library;
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/apple_flush.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_descriptor_path.dart';
-import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_fcntl_sync.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
@@ -131,17 +131,7 @@ class MacosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
     required List<String> files,
     required List<String> folders,
     required Durability level,
-  }) {
-    final errno = numbers.errno;
-    return flushPosix(
-      files: files,
-      folders: folders,
-      how: level == Durability.strict
-          ? UnixSync.fullFsync
-          : UnixSync.barrierFsync,
-      errno: errno,
-      syncPath: (path, how) => xnuSyncPath(path, how, errno),
-      helperIsolate: helperIsolatePort,
-    );
-  }
+  }) =>
+      AppleFlush.of(helperIsolatePort)
+          .flush(files: files, folders: folders, level: level);
 }

@@ -31,7 +31,9 @@ import '../platform/native/file_system_persistence_battery.dart';
 import '../platform/native/file_system_spec_battery.dart';
 import '../platform/native/file_system_state_battery.dart';
 import '../platform/native/file_system_stranger_battery.dart';
+import '../platform/native/grouped_flush_battery.dart';
 import '../platform/native/key_locks_battery.dart';
+import '../platform/native/lock_file_battery.dart';
 import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
 import '../platform/native/unix_ffi/zlib_crc32_battery.dart';
@@ -85,6 +87,7 @@ void registerDeviceFileSystemBatteries(String folder) {
   // early, runs on the computers alone.
   registerFileSystemLockTests();
   registerKeyLocksTests();
+  registerLockFileTests();
   registerFileSystemMarkTests();
   registerFileSystemPartialStateTests();
   registerFileSystemPersistenceTests();
@@ -92,5 +95,6 @@ void registerDeviceFileSystemBatteries(String folder) {
   registerFileSystemStateTests();
   registerFileSystemStrangerTests();
   registerPosixFlushTests();
+  registerGroupedFlushTests();
   registerSidecarTests();
 }
