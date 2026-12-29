@@ -25,6 +25,7 @@
 library;
 
 import 'dart:async';
+import 'dart:ffi' show Finalizable;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -75,7 +76,17 @@ const Duration storeLockWait = Duration(seconds: 30);
 
 /// An exclusive lock on a file, held until [release]. Every instance on the
 /// machine that locks the same file sees it.
-abstract interface class StoreLock {
+///
+/// A lock that nobody can release any more is closed: by the collection that
+/// finds it unreachable, or by the end of its isolate. So whoever needs a lock
+/// held keeps it, or its [release], where the program reads it again.
+///
+/// It is [Finalizable] so that a local variable is such a place: a variable
+/// whose static type includes [Finalizable] keeps its value alive to the end
+/// of its block, also after its last use, where the compiler would drop any
+/// other. A variable typed `Object`, `dynamic` or a type of the caller's own
+/// has no such promise.
+abstract interface class StoreLock implements Finalizable {
   /// Gives the lock up. Calling it again does nothing.
   Future<void> release();
 }

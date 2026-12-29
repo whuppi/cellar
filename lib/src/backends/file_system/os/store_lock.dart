@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:ffi' show Finalizable;
 import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
@@ -34,8 +35,10 @@ final class LockBusy extends WriterAtWork {
 /// What a lock request answers where the system has no file locks: it holds
 /// nothing.
 final class NoStoreLock implements StoreLock {
-  /// A lock that holds nothing.
-  const NoStoreLock();
+  /// A lock that holds nothing. Not a constant: the compiler gives the
+  /// constructor of a [Finalizable] class a body, and an incremental build (a
+  /// second `dart test`, a hot reload) refuses a constant one that has a body.
+  NoStoreLock();
 
   @override
   Future<void> release() async {}

@@ -69,7 +69,7 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
       }
       await Future<void>.delayed(const Duration(milliseconds: 5));
       // Another call of this instance may have settled it meanwhile.
-      if (!_locksSupported) return const NoStoreLock();
+      if (!_locksSupported) return NoStoreLock();
     }
   }
 
@@ -123,7 +123,7 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
     // call opens the existing file with two arguments.
     if (!_locksSupported) {
       await createLockFile(path);
-      return const NoStoreLock();
+      return NoStoreLock();
     }
     var created = false;
     try {
@@ -141,7 +141,7 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
       throw failed.error;
     } on LockUnsupported {
       _locksSupported = false;
-      return const NoStoreLock();
+      return NoStoreLock();
     }
   }
 
@@ -149,14 +149,14 @@ abstract class UnixFileSystemOs extends DartIoFileSystemOs {
   /// when it is held or the file cannot be opened, and a [NoStoreLock] where
   /// the system has no file locks.
   Future<StoreLock?> _lockIfFree(String path) async {
-    if (!_locksSupported) return const NoStoreLock();
+    if (!_locksSupported) return NoStoreLock();
     try {
       return await _answeredLock(path);
     } on LockOpenFailed {
       return null;
     } on LockUnsupported {
       _locksSupported = false;
-      return const NoStoreLock();
+      return NoStoreLock();
     }
   }
 

@@ -1763,7 +1763,7 @@ class VolatileFileSystem implements FileSystemOs {
       _parentOf(path)!.pending
           .add(_Link(_nameOf(path), _Inode()..durable = Uint8List(0)));
     }
-    if (!lockSupported || ignoreLocks) return const NoStoreLock();
+    if (!lockSupported || ignoreLocks) return NoStoreLock();
     // A lock belongs to the file, not to the spelling of its path: two spellings
     // of one file hold one lock, as an OS lock does.
     final key = '/${_segments(path).join('/')}';
