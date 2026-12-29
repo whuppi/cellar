@@ -191,6 +191,15 @@
       ]
     },
     {
+      "call": "native symbol CloseHandle",
+      "since": {
+        "windows": "5.0"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
       "call": "native symbol GetFullPathNameW",
       "since": {
         "windows": "5.1"
@@ -227,6 +236,15 @@
       ]
     },
     {
+      "call": "native symbol NtLockFile",
+      "since": {
+        "windows": "6.1"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
       "call": "native symbol NtQueryInformationFile",
       "since": {
         "windows": "5.0"
@@ -248,6 +266,15 @@
       "call": "native symbol NtSetInformationFile",
       "since": {
         "windows": "5.0"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
+      "call": "native symbol NtUnlockFile",
+      "since": {
+        "windows": "6.1"
       },
       "on": [
         "windows"

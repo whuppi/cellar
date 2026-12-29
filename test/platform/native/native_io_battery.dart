@@ -212,9 +212,8 @@ void registerHelperIsolateTests() {
       try {
         await root.delete(recursive: true);
       } on FileSystemException {
-        // The isolate gave its lock file up without closing it: the system
-        // closes it when the memory of the isolate is collected, and Windows
-        // deletes no open file before that.
+        // The lock file of the isolate's store closes a moment after the end of
+        // the isolate is told, and Windows deletes no open file before that.
       }
     });
     final ended = ReceivePort();

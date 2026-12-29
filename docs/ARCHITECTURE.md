@@ -1136,10 +1136,19 @@ own, opened with `O_CLOEXEC` so a process cellar's host starts never keeps a
 lock alive. The file is opened with two arguments, and a file that is not
 there (the open failed) is created through `dart:io` and opened once more:
 `open` is variadic in C, and a variadic call through a fixed `dart:ffi`
-signature passes its third argument wrongly on Apple arm64. On
-Windows the lock is `RandomAccessFile.lock(FileLock.exclusive)` on one byte
-far past the content, so the file stays readable and writable through other
-handles.
+signature passes its third argument wrongly on Apple arm64.
+
+On Windows the lock is one byte far past the content, so the file stays readable
+and writable through other handles. Up to 2.0.0-dev.0 it was taken by
+`RandomAccessFile.lock`. It is now taken by `NtLockFile`
+(`lib/src/backends/file_system/os/platform/windows/win32_nt_lock.dart`), on the
+same byte of a file opened the same way, so each excludes the other. `dart:io`
+gives such a file up only when the memory of its object is collected: the lock
+of an isolate that was gone stayed held for as long as its process had nothing
+to do. The NT call and not `LockFileEx`, because it answers its status itself.
+The code of a refused `LockFileEx` comes from `GetLastError`, a second call, and
+beside isolates that collect garbage about one answer in ten thousand was 0: a
+lock that is busy would then be a failed write.
 
 **The lock never blocks the isolate.** `FileSystemOs.lockFile` asks without
 waiting (`LOCK_NB`) and, while the lock is held, asks again after a pause that
@@ -1275,7 +1284,8 @@ bucket are then not coordinated, and nothing reports it.
 in the middle of a commit (a hot restart does it), and nothing in Dart runs in
 it after that. On POSIX the lock's descriptor therefore belongs to a C stream
 (`fdopen`), and a `NativeFinalizer` calls `fclose` on that stream when the
-isolate ends. The finalizer is attached before the lock is asked for, and
+isolate ends. On Windows it calls `CloseHandle` on the lock's handle. The
+finalizer is attached before the lock is asked for, and
 detached after the lock is given up: a kill can land between any two calls, and
 in the other order about one kill in ten, aimed at those calls, left a lock that
 nothing closes.
@@ -1325,7 +1335,8 @@ without them coordinates one instance only.
 Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
 `file_system_lock_battery.dart` (the port, across isolates, a killed isolate and
-a killed process), `held_locks_battery.dart` (no lock is let go early)
+a killed process), `held_locks_battery.dart` (no lock is let go early),
+`windows_lock_battery.dart` (the lock of Windows against `dart:io`'s)
 and `stress/file_system_soak_battery.dart` (two isolates, then two processes, on a real
 folder).
 

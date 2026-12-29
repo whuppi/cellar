@@ -246,6 +246,13 @@ class _CountedDeletes implements Win32Calls {
   @override
   Future<void> createHardLink(String existingPath, String linkPath) =>
       _real.createHardLink(existingPath, linkPath);
+
+  @override
+  Future<StoreLock?> tryLock(
+    String path, {
+    required int byte,
+    required bool shared,
+  }) => _real.tryLock(path, byte: byte, shared: shared);
 }
 
 void registerAppleBackupEncodingTest() {

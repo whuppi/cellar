@@ -136,6 +136,18 @@ NtFlushBuffersFileEx:
   since: { windows: "6.2" }
   source:
     windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex", quote: "Minimum supported client | Windows 8" }
+NtLockFile:
+  since: { windows: "6.1" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntlockfile", quote: "Minimum supported client | Windows 7" }
+NtUnlockFile:
+  since: { windows: "6.1" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntunlockfile", quote: "Minimum supported client | Windows 7" }
+CloseHandle:
+  since: { windows: "5.0" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-closehandle", quote: "Minimum supported client | Windows 2000 Professional [desktop apps | UWP apps]" }
 NtClose:
   since: { windows: "5.0" }
   source:

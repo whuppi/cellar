@@ -67,7 +67,7 @@ seams:
   web:    [lib/src/backends/indexed_db, lib/src/foundation/chunk_buffer, lib/src/foundation/event_loop, lib/src/foundation/monotonic]
   native: [lib/src/backends/file_system/os]
   runs_on:
-    - { files: [lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart, lib/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart], systems: [windows] }
+    - { files: [lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart, lib/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart, lib/src/backends/file_system/os/platform/windows/win32_nt_calls.dart, lib/src/backends/file_system/os/platform/windows/win32_nt_lock.dart], systems: [windows] }
     - { files: [lib/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart], systems: [ios, macos] }
     - { files: [lib/src/backends/file_system/os/shared/darwin/core_foundation_calls.dart, lib/src/backends/file_system/os/shared/darwin/xattr_calls.dart], systems: [ios, macos] }
     - { files: [lib/src/backends/file_system/os/platform/android/android_file_system_os.dart], systems: [android] }

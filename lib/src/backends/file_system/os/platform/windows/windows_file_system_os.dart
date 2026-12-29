@@ -245,31 +245,20 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     bool shared = false,
   }) async {
     var created = false;
-    Future<StoreLock?> tryOpenAndLock() async {
-      final RandomAccessFile handle;
-      try {
-        handle = await File(path).open(mode: FileMode.append);
-      } on FileSystemException catch (error, stack) {
-        if (created) Error.throwWithStackTrace(error, stack);
-        created = true;
-        await createLockFile(path);
-        return tryOpenAndLock();
-      }
-      try {
-        await handle.lock(
-          shared ? FileLock.shared : FileLock.exclusive,
-          _lockedByte,
-          _lockedByte + 1,
-        );
-      } on FileSystemException catch (error, stack) {
-        await handle.close();
-        if (error.osError?.errorCode == lockViolation) return null;
-        Error.throwWithStackTrace(error, stack);
-      }
-      return _WindowsLock(handle);
+    try {
+      return await retryLock(path, wait, () async {
+        try {
+          return await _calls.tryLock(path, byte: _lockedByte, shared: shared);
+        } on LockOpenFailed {
+          if (created) rethrow;
+          created = true;
+          await createLockFile(path);
+          return _calls.tryLock(path, byte: _lockedByte, shared: shared);
+        }
+      });
+    } on LockOpenFailed catch (failed, stack) {
+      Error.throwWithStackTrace(failed.error, stack);
     }
-
-    return retryLock(path, wait, tryOpenAndLock);
   }
 
   @override
@@ -547,27 +536,6 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
           wait: refusalWait,
         );
       }
-    }
-  }
-}
-
-final class _WindowsLock implements StoreLock {
-  _WindowsLock(this._handle);
-
-  final RandomAccessFile _handle;
-  bool _released = false;
-
-  @override
-  Future<void> release() async {
-    if (_released) return;
-    _released = true;
-    try {
-      await _handle.unlock(
-        WindowsFileSystemOs._lockedByte,
-        WindowsFileSystemOs._lockedByte + 1,
-      );
-    } finally {
-      await _handle.close();
     }
   }
 }

@@ -31,6 +31,10 @@ const int win32DeleteAccess = 0x00010000;
 /// `SYNCHRONIZE` access right (`winnt.h`).
 const int win32Synchronize = 0x00100000;
 
+/// `FILE_READ_ATTRIBUTES` access right (`winnt.h`), which `CreateFileW` adds to
+/// what its caller asks for.
+const int win32FileReadAttributes = 0x00000080;
+
 /// `GENERIC_WRITE` (`winnt.h`).
 const int win32GenericWrite = 0x40000000;
 
@@ -140,6 +144,10 @@ const int winErrorAlreadyExists = 183;
 /// (`ntioapi.h`, phnt, value 1).
 const int win32FileOpen = 1;
 
+/// `FILE_OPEN_IF` disposition: open the file, and create it when it is missing
+/// (`ntioapi.h`, phnt, value 3), which `CreateFileW` asks for `OPEN_ALWAYS`.
+const int win32FileOpenIf = 3;
+
 /// `FILE_WRITE_THROUGH` create option (`wdm.h`, value 0x00000002), which
 /// `CreateFileW` sets for `FILE_FLAG_WRITE_THROUGH`.
 const int win32FileWriteThrough = 0x00000002;
@@ -188,6 +196,9 @@ const int win32DispositionPosixSemantics = 0x00000002;
 /// metadata are written from the cache, and the storage's cache is synchronized
 /// (Microsoft's NtFlushBuffersFileEx page, value 0).
 const int win32FlushFlagsNormal = 0;
+
+/// `STATUS_SUCCESS` (Microsoft's NTSTATUS values).
+const int ntStatusSuccess = 0;
 
 /// The statuses cellar branches on, from Wine's `include/ntstatus.h`.
 /// `RtlNtStatusToDosError` is not asked for these.
@@ -264,7 +275,7 @@ const int win32ReadOptions =
     win32FileNonDirectoryFile |
     win32FileSequentialOnly;
 
-/// The options of a flush and of a rename's source (0x60).
+/// The options of a flush, of a rename's source and of a lock file (0x60).
 const int win32FlushOptions =
     win32FileSynchronousIoNonalert | win32FileNonDirectoryFile;
 

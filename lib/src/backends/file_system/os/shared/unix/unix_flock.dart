@@ -48,16 +48,6 @@ final class NoLockRecord implements Exception {
   final FileSystemException error;
 }
 
-/// Thrown by [tryFlock] when the file could not be opened, whatever the
-/// reason: the caller creates the file and tries once more.
-final class LockOpenFailed implements Exception {
-  /// The open of the file failed with [error].
-  const LockOpenFailed(this.error);
-
-  /// What the failed open reported.
-  final FileSystemException error;
-}
-
 /// The most times a call interrupted by a signal is made again.
 const int _interruptedTries = 16;
 

@@ -28,6 +28,9 @@ enum NtOperation {
 
   /// Deleting a file.
   delete,
+
+  /// Locking a byte of a file, or giving the lock up.
+  lock,
 }
 
 /// The status as an unsigned number, for comparison with the statuses
@@ -91,21 +94,75 @@ final int Function(int) _rtlNtStatusToDosError = _ntdll
 /// carries the status as `NTSTATUS 0x<8 hex digits>`. The code is cellar's own
 /// for a status in the table; any other status takes the code that [toDos]
 /// answers, which gets the status as an unsigned number, and by default is the
-/// system's `RtlNtStatusToDosError`.
+/// system's `RtlNtStatusToDosError`. With [systemCode], no status takes a code
+/// of cellar's own.
 FileSystemException ntFailure(
   NtOperation operation,
   String path,
   int status, {
   int Function(int)? toDos,
+  bool systemCode = false,
 }) {
   final unsigned = unsignedNtStatus(status);
-  final code = _statusCodes[unsigned] ?? (toDos ?? _systemDosCode)(unsigned);
+  final own = systemCode ? null : _statusCodes[unsigned];
+  final code = own ?? (toDos ?? _systemDosCode)(unsigned);
   final hex = unsigned.toRadixString(16).toUpperCase().padLeft(8, '0');
   return FileSystemException(
     '${operation.name} failed',
     path,
     OSError('NTSTATUS 0x$hex', code),
   );
+}
+
+/// Whether the answer [status] of `NtLockFile` for the file [path] is a lock:
+/// true when it is granted, false when another holds it in the way. Any other
+/// status throws the failure `dart:io` gives a lock. `STATUS_PENDING` is one of
+/// them: the handle is synchronous, so a lock that is still to come is not one
+/// to work under. [toDos] is as [ntFailure] takes it.
+bool ntLockGranted(String path, int status, {int Function(int)? toDos}) {
+  if (status == ntStatusSuccess) return true;
+  final failure = ntFailure(
+    NtOperation.lock,
+    path,
+    status,
+    toDos: toDos,
+    systemCode: true,
+  );
+  if (failure.osError!.errorCode == lockViolation) return false;
+  throw asDartIoFailure('lock failed', failure);
+}
+
+/// [failure] with the message [message] and of the type `dart:io` gives its
+/// code on Windows (`FileSystemException._fromOSError` in the SDK's
+/// `sdk/lib/io/file.dart`), for a call that took the place of one of
+/// `dart:io`'s.
+FileSystemException asDartIoFailure(
+  String message,
+  FileSystemException failure,
+) {
+  final path = failure.path!;
+  final error = failure.osError!;
+  return switch (error.errorCode) {
+    5 ||
+    16 ||
+    19 ||
+    24 ||
+    32 ||
+    33 ||
+    65 ||
+    108 => PathAccessException(path, error, message),
+    80 || 183 => PathExistsException(path, error, message),
+    2 ||
+    3 ||
+    15 ||
+    18 ||
+    53 ||
+    67 ||
+    123 ||
+    161 ||
+    206 => PathNotFoundException(path, error, message),
+    _ => FileSystemException(message, path, error),
+  };
 }
 
 int _systemDosCode(int unsigned) => _rtlNtStatusToDosError(

@@ -32,6 +32,16 @@ final class LockBusy extends WriterAtWork {
       );
 }
 
+/// Thrown by one try of a lock when its file could not be opened, whatever the
+/// reason: the caller creates the file and tries once more.
+final class LockOpenFailed implements Exception {
+  /// The open of the file failed with [error].
+  const LockOpenFailed(this.error);
+
+  /// What the failed open reported.
+  final FileSystemException error;
+}
+
 /// What a lock request answers where the system has no file locks: it holds
 /// nothing.
 final class NoStoreLock implements StoreLock {

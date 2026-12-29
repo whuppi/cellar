@@ -145,6 +145,7 @@ import '../platform/native/win32_ffi/win32_structs_battery.dart';
 import '../platform/native/windows_pending_folder_battery.dart';
 import '../platform/native/windows_refusals_battery.dart';
 import '../platform/native/windows_api_path_battery.dart';
+import '../platform/native/windows_lock_battery.dart';
 import '../platform/native/windows_names_battery.dart';
 import '../platform/native/windows_separators_battery.dart';
 
@@ -239,6 +240,7 @@ void main() {
   registerFileSystemLockTests();
   registerKeyLocksTests();
   registerHeldLocksTests();
+  registerWindowsLockTests();
   registerFileSystemMarkTests();
   registerFileSystemMigrationsTests();
   registerFileSystemSpecTests();

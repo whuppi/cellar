@@ -1,10 +1,8 @@
-/// The Windows calls beyond `dart:io`, through `dart:ffi`. The file calls are
-/// NT calls from `ntdll.dll`, which answer a status: it tells a permission
-/// failure, a file being deleted and a folder apart, where Win32 merges them
-/// into one code. `kernel32.dll` gives the full path of a name. The structs
-/// are in win32_nt_structs.dart and the statuses and failures in
-/// win32_nt_status.dart. Nothing is looked up when a [Win32FfiCalls] is built:
-/// each library and symbol is resolved on its first call.
+/// The Windows calls beyond `dart:io`, through `dart:ffi`: what each does with
+/// the native calls of win32_nt_calls.dart. The structs are in
+/// win32_nt_structs.dart, the statuses and failures in win32_nt_status.dart, and
+/// the lock is in win32_nt_lock.dart. Nothing is looked up when a
+/// [Win32FfiCalls] is built.
 library;
 
 import 'dart:ffi';
@@ -12,18 +10,20 @@ import 'dart:io';
 import 'dart:math' show max, min;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
+    show StoreLock;
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart' as io;
 import 'package:cellar/src/backends/file_system/os/platform/windows/retry_while_shared.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_calls.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_calls.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_lock.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_status.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_structs.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
-import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart'
-    show winApiPath;
 import 'package:ffi/ffi.dart';
 
-/// The real Windows calls: every one runs on the helper isolate, as the port
-/// did before its calls were passed in.
+/// The real Windows calls: every one but the lock runs on the helper isolate,
+/// as the port did before its calls were passed in.
 final class Win32FfiCalls implements Win32Calls {
   /// Creates the real calls, running them on [helperIsolate].
   Win32FfiCalls({io.HelperIsolate? helperIsolate})
@@ -78,6 +78,15 @@ final class Win32FfiCalls implements Win32Calls {
   @override
   Future<void> createHardLink(String existingPath, String linkPath) =>
       _helperIsolate.run(() => _createHardLinkNative(existingPath, linkPath));
+
+  /// Made on the caller's isolate, unlike every other call: it never waits, and
+  /// the lock is to end with that isolate.
+  @override
+  Future<StoreLock?> tryLock(
+    String path, {
+    required int byte,
+    required bool shared,
+  }) async => tryNtLock(path, byte: byte, shared: shared);
 }
 
 /// The bytes one `NtReadFile` call asks for, the size `dart:io` reads by.
@@ -86,7 +95,7 @@ const int _readChunk = 65536;
 /// Reads the whole file at [path] or the part of it from [start] of [length]
 /// bytes, by its NT handle. A read stops at the end of the file.
 Uint8List _readBytesNative(String path, {required int start, int? length}) {
-  final handle = _openNative(
+  final handle = openNtFile(
     NtOperation.open,
     path,
     win32GenericRead | win32Synchronize,
@@ -97,7 +106,7 @@ Uint8List _readBytesNative(String path, {required int start, int? length}) {
   final offset = calloc<Int64>();
   final buffer = calloc<Uint8>(_readChunk);
   try {
-    final status = _ntQueryInformationFile(
+    final status = ntQueryInformationFile(
       handle,
       block,
       info.cast(),
@@ -111,7 +120,7 @@ Uint8List _readBytesNative(String path, {required int start, int? length}) {
     var got = 0;
     while (got < wanted) {
       offset.value = start + got;
-      final read = _ntReadFile(
+      final read = ntReadFile(
         handle,
         0,
         nullptr,
@@ -136,14 +145,14 @@ Uint8List _readBytesNative(String path, {required int start, int? length}) {
       ..free(block)
       ..free(offset)
       ..free(buffer);
-    _closeNative(handle);
+    closeNtHandle(handle);
   }
 }
 
 /// Flushes the file at [path] with [flags]: a normal flush is 0 and
 /// `FLUSH_FLAGS_NO_SYNC` is 2.
 void _flushNative(String path, int flags) {
-  final handle = _openNative(
+  final handle = openNtFile(
     NtOperation.flush,
     path,
     win32GenericWrite | win32Synchronize,
@@ -151,7 +160,7 @@ void _flushNative(String path, int flags) {
   );
   final block = calloc<IoStatusBlock>();
   try {
-    final status = _ntFlushBuffersFileEx(
+    final status = ntFlushBuffersFileEx(
       handle,
       flags,
       nullptr,
@@ -161,7 +170,7 @@ void _flushNative(String path, int flags) {
     if (status < 0) throw ntFailure(NtOperation.flush, path, status);
   } finally {
     calloc.free(block);
-    _closeNative(handle);
+    closeNtHandle(handle);
   }
 }
 
@@ -170,7 +179,7 @@ void _flushNative(String path, int flags) {
 /// and a failed flush a [RenameNotFlushed]: nothing else puts the new name on
 /// the disk.
 void _replaceWithPosixSemanticsNative(String fromPath, String toPath) {
-  final handle = _openNative(
+  final handle = openNtFile(
     NtOperation.open,
     fromPath,
     win32DeleteAccess | win32Synchronize | win32GenericWrite,
@@ -187,7 +196,7 @@ void _replaceWithPosixSemanticsNative(String fromPath, String toPath) {
       replaceFlags: win32RenameReplaceIfExists | win32RenamePosixSemantics,
       operation: NtOperation.rename,
     );
-    final status = _ntFlushBuffersFileEx(
+    final status = ntFlushBuffersFileEx(
       handle,
       win32FlushFlagsNormal,
       nullptr,
@@ -199,7 +208,7 @@ void _replaceWithPosixSemanticsNative(String fromPath, String toPath) {
     }
   } finally {
     calloc.free(block);
-    _closeNative(handle);
+    closeNtHandle(handle);
   }
 }
 
@@ -210,7 +219,7 @@ void _replaceWithPosixSemanticsNative(String fromPath, String toPath) {
 /// as a time stamp update or a rename operation, that result from processing
 /// the request" (the CreateFileW page).
 void _deleteWithPosixSemanticsNative(String path) {
-  final handle = _openNative(
+  final handle = openNtFile(
     NtOperation.delete,
     path,
     win32DeleteAccess | win32Synchronize,
@@ -220,7 +229,7 @@ void _deleteWithPosixSemanticsNative(String path) {
   final flags = calloc<Uint32>();
   try {
     flags.value = win32DispositionDelete | win32DispositionPosixSemantics;
-    final status = _ntSetInformationFile(
+    final status = ntSetInformationFile(
       handle,
       block,
       flags.cast(),
@@ -232,7 +241,7 @@ void _deleteWithPosixSemanticsNative(String path) {
     calloc
       ..free(block)
       ..free(flags);
-    _closeNative(handle);
+    closeNtHandle(handle);
   }
 }
 
@@ -254,7 +263,7 @@ void _createHardLinkNative(String existingPath, String linkPath) {
     );
   } finally {
     calloc.free(block);
-    _closeNative(handle);
+    closeNtHandle(handle);
   }
 }
 
@@ -262,7 +271,7 @@ void _createHardLinkNative(String existingPath, String linkPath) {
 /// failure a caller treats differently, so it keeps the [PathNotFoundException].
 int _openLinkSource(String existingPath, String linkPath) {
   try {
-    return _openNative(
+    return openNtFile(
       NtOperation.open,
       existingPath,
       win32Synchronize,
@@ -301,7 +310,7 @@ void _setNameInformation(
   required int replaceFlags,
   required NtOperation operation,
 }) {
-  final name = _ntPathFor(target, operation).codeUnits;
+  final name = ntPathFor(target, operation).codeUnits;
   final bytes = win32RenameNameOffset + name.length * 2;
   final info = calloc<Uint8>(bytes);
   try {
@@ -315,7 +324,7 @@ void _setNameInformation(
     for (var i = 0; i < name.length; i++) {
       data.setUint16(win32RenameNameOffset + i * 2, name[i], Endian.little);
     }
-    final status = _ntSetInformationFile(
+    final status = ntSetInformationFile(
       handle,
       block,
       info.cast(),
@@ -327,111 +336,6 @@ void _setNameInformation(
     calloc.free(info);
   }
 }
-
-/// The NT path of [path] as the native calls take it: the full path that
-/// `GetFullPathNameW` gives, unless the path is in the `\\?\` form already.
-String _ntPathFor(String path, NtOperation operation) {
-  final native = winApiPath(path);
-  final full = native.startsWith(r'\\?\')
-      ? native
-      : _fullPathOf(native, operation);
-  return ntPathOf(full);
-}
-
-/// The full path of [path] by `GetFullPathNameW`, which normalizes it the way
-/// Windows does for any path it is given. Its buffer
-/// starts at [win32FullPathBuffer] characters and grows to the answer.
-String _fullPathOf(String path, NtOperation operation) {
-  final name = path.toNativeUtf16();
-  try {
-    var size = win32FullPathBuffer;
-    while (true) {
-      final buffer = calloc<Uint16>(size);
-      try {
-        final needed = _getFullPathNameW(
-          name,
-          size,
-          buffer.cast<Utf16>(),
-          nullptr,
-        );
-        if (needed == 0) {
-          throw FileSystemException(
-            '${operation.name} failed',
-            path,
-            const OSError('GetFullPathNameW failed', winErrorBadPathname),
-          );
-        }
-        if (needed <= size) {
-          return buffer.cast<Utf16>().toDartString(length: needed);
-        }
-        size = needed;
-      } finally {
-        calloc.free(buffer);
-      }
-    }
-  } finally {
-    calloc.free(name);
-  }
-}
-
-/// Opens [path] by its NT path with [access] and [options], and returns its
-/// handle. A failure throws [ntFailure] of [operation] with the file's path.
-int _openNative(NtOperation operation, String path, int access, int options) {
-  final ntPath = _ntPathFor(path, operation);
-  if (ntPath.length > win32NtPathLimit) {
-    throw FileSystemException(
-      '${operation.name} failed',
-      path,
-      const OSError('the path is too long', filenameExceedsRange),
-    );
-  }
-  final units = calloc<Uint16>(ntPath.length);
-  final text = calloc<UnicodeString>();
-  final attributes = calloc<ObjectAttributes>();
-  final block = calloc<IoStatusBlock>();
-  final handle = calloc<IntPtr>();
-  try {
-    for (var i = 0; i < ntPath.length; i++) {
-      units[i] = ntPath.codeUnitAt(i);
-    }
-    text.ref
-      ..length = ntPath.length * 2
-      ..maximumLength = ntPath.length * 2
-      ..buffer = units.cast<Utf16>();
-    attributes.ref
-      ..length = sizeOf<ObjectAttributes>()
-      ..rootDirectory = 0
-      ..objectName = text
-      ..attributes = win32ObjCaseInsensitive
-      ..securityDescriptor = nullptr
-      ..securityQualityOfService = nullptr;
-    final status = _ntCreateFile(
-      handle,
-      access,
-      attributes,
-      block,
-      nullptr,
-      win32AttributeNormal,
-      win32ShareAll,
-      win32FileOpen,
-      options,
-      nullptr,
-      0,
-    );
-    if (status < 0) throw ntFailure(operation, path, status);
-    return handle.value;
-  } finally {
-    calloc
-      ..free(units)
-      ..free(text)
-      ..free(attributes)
-      ..free(block)
-      ..free(handle);
-  }
-}
-
-/// Closes an NT handle. Its status is not read: a close has nothing to report.
-void _closeNative(int handle) => _ntClose(handle);
 
 /// The bytes of the file at [path], read through a handle that shares delete
 /// access, so a rename over the file or a delete of it goes through while the
@@ -489,7 +393,7 @@ int _nextReadHandle = 1;
 
 /// Opens [path] for a stream and returns the stream's id.
 int _openReadHandleNative(String path) {
-  final handle = _openNative(
+  final handle = openNtFile(
     NtOperation.open,
     path,
     win32GenericRead | win32Synchronize,
@@ -510,7 +414,7 @@ Uint8List? _readHandleChunkNative(int id, String path) {
   final block = calloc<IoStatusBlock>();
   final buffer = calloc<Uint8>(_readChunk);
   try {
-    final status = _ntReadFile(
+    final status = ntReadFile(
       handle,
       0,
       nullptr,
@@ -536,113 +440,5 @@ Uint8List? _readHandleChunkNative(int id, String path) {
 /// Closes the stream [id]'s handle.
 void _closeReadHandleNative(int id) {
   final handle = _readHandles.remove(id);
-  if (handle != null) _closeNative(handle);
+  if (handle != null) closeNtHandle(handle);
 }
-
-final DynamicLibrary _ntdll = DynamicLibrary.open('ntdll.dll');
-
-/// The NT calls and their signatures (phnt `ntioapi.h`, `ntrtl.h`).
-typedef _NtCreateFileNative = Int32 Function(
-  Pointer<IntPtr>,
-  Uint32,
-  Pointer<ObjectAttributes>,
-  Pointer<IoStatusBlock>,
-  Pointer<Int64>,
-  Uint32,
-  Uint32,
-  Uint32,
-  Uint32,
-  Pointer<Void>,
-  Uint32,
-);
-typedef _NtCreateFileDart = int Function(
-  Pointer<IntPtr>,
-  int,
-  Pointer<ObjectAttributes>,
-  Pointer<IoStatusBlock>,
-  Pointer<Int64>,
-  int,
-  int,
-  int,
-  int,
-  Pointer<Void>,
-  int,
-);
-
-final _NtCreateFileDart _ntCreateFile = _ntdll
-    .lookupFunction<_NtCreateFileNative, _NtCreateFileDart>('NtCreateFile');
-
-typedef _NtReadFileNative = Int32 Function(
-  IntPtr,
-  IntPtr,
-  Pointer<Void>,
-  Pointer<Void>,
-  Pointer<IoStatusBlock>,
-  Pointer<Uint8>,
-  Uint32,
-  Pointer<Int64>,
-  Pointer<Uint32>,
-);
-typedef _NtReadFileDart = int Function(
-  int,
-  int,
-  Pointer<Void>,
-  Pointer<Void>,
-  Pointer<IoStatusBlock>,
-  Pointer<Uint8>,
-  int,
-  Pointer<Int64>,
-  Pointer<Uint32>,
-);
-
-final _NtReadFileDart _ntReadFile = _ntdll
-    .lookupFunction<_NtReadFileNative, _NtReadFileDart>('NtReadFile');
-
-typedef _NtInformationNative = Int32 Function(
-  IntPtr,
-  Pointer<IoStatusBlock>,
-  Pointer<Void>,
-  Uint32,
-  Int32,
-);
-typedef _NtInformationDart = int Function(
-  int,
-  Pointer<IoStatusBlock>,
-  Pointer<Void>,
-  int,
-  int,
-);
-
-final _NtInformationDart _ntQueryInformationFile = _ntdll
-    .lookupFunction<_NtInformationNative, _NtInformationDart>(
-      'NtQueryInformationFile',
-    );
-
-final _NtInformationDart _ntSetInformationFile = _ntdll
-    .lookupFunction<_NtInformationNative, _NtInformationDart>(
-      'NtSetInformationFile',
-    );
-
-final int Function(int) _ntClose = _ntdll
-    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('NtClose');
-
-final int Function(int, int, Pointer<Void>, int, Pointer<Void>)
-_ntFlushBuffersFileEx = _ntdll
-    .lookupFunction<
-      Int32 Function(IntPtr, Uint32, Pointer<Void>, Uint32, Pointer<Void>),
-      int Function(int, int, Pointer<Void>, int, Pointer<Void>)
-    >('NtFlushBuffersFileEx');
-
-final DynamicLibrary _kernel32 = DynamicLibrary.open('kernel32.dll');
-
-final int Function(Pointer<Utf16>, int, Pointer<Utf16>, Pointer<Pointer<Utf16>>)
-_getFullPathNameW = _kernel32
-    .lookupFunction<
-      Uint32 Function(
-        Pointer<Utf16>,
-        Uint32,
-        Pointer<Utf16>,
-        Pointer<Pointer<Utf16>>,
-      ),
-      int Function(Pointer<Utf16>, int, Pointer<Utf16>, Pointer<Pointer<Utf16>>)
-    >('GetFullPathNameW');

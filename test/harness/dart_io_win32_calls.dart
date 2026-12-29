@@ -3,7 +3,11 @@ import 'dart:io';
 import 'dart:math' show max;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
+    show StoreLock;
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_calls.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_numbers.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 
 /// The Windows calls through `dart:io` alone, for a host that cannot load
 /// `kernel32.dll`: what the port did on every system before its calls were
@@ -52,6 +56,51 @@ class DartIoWin32Calls implements Win32Calls {
         linkPath,
         const OSError('not on this host', 50),
       );
+
+  @override
+  Future<StoreLock?> tryLock(
+    String path, {
+    required int byte,
+    required bool shared,
+  }) async {
+    final RandomAccessFile handle;
+    try {
+      handle = await File(path).open(mode: FileMode.append);
+    } on FileSystemException catch (error, stack) {
+      Error.throwWithStackTrace(LockOpenFailed(error), stack);
+    }
+    try {
+      await handle.lock(
+        shared ? FileLock.shared : FileLock.exclusive,
+        byte,
+        byte + 1,
+      );
+    } on FileSystemException catch (error, stack) {
+      await handle.close();
+      if (error.osError?.errorCode == lockViolation) return null;
+      Error.throwWithStackTrace(error, stack);
+    }
+    return _IoLock(handle, byte);
+  }
+}
+
+final class _IoLock implements StoreLock {
+  _IoLock(this._handle, this._byte);
+
+  final RandomAccessFile _handle;
+  final int _byte;
+  bool _released = false;
+
+  @override
+  Future<void> release() async {
+    if (_released) return;
+    _released = true;
+    try {
+      await _handle.unlock(_byte, _byte + 1);
+    } finally {
+      await _handle.close();
+    }
+  }
 }
 
 /// The old `dart:io` flush, for a host that cannot call `ntdll.dll` (tests
