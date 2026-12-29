@@ -84,11 +84,13 @@ void runChunkDrainInMemoryBattery() {
 
 /// The drain of one object in one large chunk, whose size the application chose,
 /// over the empty stores that [create] makes. The old store is the same one
-/// unless [createOld] makes another.
+/// unless [createOld] makes another. [platformStep] is what the platform of the
+/// store does in one step.
 void runLargeChunkDrainBattery(
   String label,
   Future<StorageBackend> Function() create, {
   Future<StorageBackend> Function()? createOld,
+  Future<void> Function()? platformStep,
 }) {
   test(
     '$_law, over $label: one object in one large chunk',
@@ -99,6 +101,7 @@ void runLargeChunkDrainBattery(
         '$label, drain of a chunk of',
         (size) async =>
             () => _drained(old, store),
+        platformStep: platformStep,
         before: (size) async {
           store = await create();
           old = await createOld?.call() ?? store;

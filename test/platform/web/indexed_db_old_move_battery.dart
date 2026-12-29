@@ -4,10 +4,12 @@ library;
 
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:typed_data';
 
 import 'package:cellar/src/backends/indexed_db/indexed_db_backend_web.dart'
     show IndexedDbBackend, indexedDbBackendSettled;
 import 'package:test/test.dart';
+import 'package:web/web.dart' as web;
 
 import '../../../tool/compat/web/idb_io.dart' show deleteDatabases;
 import '../../batteries/blocking_battery.dart';
@@ -30,6 +32,19 @@ Future<void> _recordOf(int size) async {
 }
 
 bool _planted = false;
+
+/// Makes one part of a store, 4 MiB in 64 pieces, a Blob and reads it back, which
+/// the browser does in steps of its own.
+Future<void> blobOfOnePart() async {
+  final piece = Uint8List(64 * 1024).toJS;
+  final blob = web.Blob(
+    <web.BlobPart>[for (var i = 0; i < 64; i++) piece].toJS,
+  );
+  final bytes = await blob.arrayBuffer().toDart;
+  if (bytes.toDart.lengthInBytes != 4 * 1024 * 1024) {
+    throw StateError('another part');
+  }
+}
 
 /// Registers the move under the law of the blocking battery, for both ways in
 /// which 1.0.0 stored an object.
@@ -55,7 +70,12 @@ void runIndexedDbOldMoveBattery() {
               await backend.dispose();
             },
             large: large,
-            platformStep: kind == 'one record' ? () => _recordOf(large) : null,
+            platformStep: kind == 'one record'
+                ? () async {
+                    await _recordOf(large);
+                    await blobOfOnePart();
+                  }
+                : blobOfOnePart,
             before: (size) async {
               await deleteDatabases([name]);
               await makeOldStore(name);

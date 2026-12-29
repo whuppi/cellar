@@ -454,6 +454,7 @@ void runWebBatteries() {
     () async => endsWithTest(
       IndexedDbBackend(databaseName: 'cellar_drain_blocking_${dbCounter++}'),
     ),
+    platformStep: blobOfOnePart,
   );
   runMoveRewritingBattery(
     'IndexedDbBackend',
