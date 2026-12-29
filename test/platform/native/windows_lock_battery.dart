@@ -4,7 +4,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_nt_status.dart';
@@ -13,6 +12,7 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:test/test.dart';
 
+import '../../harness/dart_program.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -26,16 +26,7 @@ const _byte = 1 << 40;
 /// Starts `soak_worker.dart` with [args], and completes with it and its first
 /// line.
 Future<(Process, String)> _worker(List<String> args) async {
-  final config = await Isolate.packageConfig;
-  final process = await Process.start(Platform.resolvedExecutable, [
-    '--packages=${config!.toFilePath()}',
-    '${Directory.current.path}/test/harness/soak_worker.dart',
-    ...args,
-  ]);
-  addTearDown(() async {
-    process.kill(ProcessSignal.sigkill);
-    await process.exitCode;
-  });
+  final process = await startDartProgram('soak_worker', args);
   final line = await process.stdout
       .transform(utf8.decoder)
       .transform(const LineSplitter())

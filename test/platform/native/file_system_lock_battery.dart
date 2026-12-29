@@ -17,6 +17,7 @@ import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:test/test.dart';
 
 import '../../harness/dart_io_win32_calls.dart';
+import '../../harness/dart_program.dart';
 import '../../harness/host_win32_calls.dart';
 import '../../harness/real_time.dart';
 import '../../harness/resting_isolate.dart';
@@ -200,15 +201,7 @@ void registerFileSystemLockTests() {
 
     test('is refused to another process, and dropped when its holder is '
         'killed', () async {
-      final config = await Isolate.packageConfig;
-      Process? child;
-      addTearDown(() => child?.kill(ProcessSignal.sigkill));
-      final process = child = await Process.start(Platform.resolvedExecutable, [
-        '--packages=${config!.toFilePath()}',
-        '${Directory.current.path}/test/harness/soak_worker.dart',
-        'lock',
-        lock,
-      ]);
+      final process = await startDartProgram('soak_worker', ['lock', lock]);
       final lines = process.stdout
           .transform(const SystemEncoding().decoder)
           .transform(const LineSplitter());
@@ -269,18 +262,11 @@ void registerFileSystemLockTests() {
         () async {
           // Another process asks. To ask from the holder's own makes garbage
           // there, and its collection hides a lock that nothing else closes.
-          final config = await Isolate.packageConfig;
-          final process = await Process.start(Platform.resolvedExecutable, [
-            '--packages=${config!.toFilePath()}',
-            '${Directory.current.path}/test/harness/soak_worker.dart',
+          final process = await startDartProgram('soak_worker', [
             'gone',
             lock,
             how,
           ]);
-          addTearDown(() async {
-            process.kill(ProcessSignal.sigkill);
-            await process.exitCode;
-          });
           final lines = process.stdout
               .transform(const SystemEncoding().decoder)
               .transform(const LineSplitter());

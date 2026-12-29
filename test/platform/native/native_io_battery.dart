@@ -15,6 +15,7 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/win32_ffi_ca
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
+import '../../harness/dart_program.dart';
 import '../../harness/host_win32_calls.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
@@ -189,13 +190,7 @@ void registerHelperIsolateTests() {
   test('a program that never disposes its Cellar ends', () async {
     final root = await makeTempDir('never_disposed_');
     addTearDown(() => root.delete(recursive: true));
-    final config = await Isolate.packageConfig;
-    final process = await Process.start(Platform.resolvedExecutable, [
-      '--packages=${config!.toFilePath()}',
-      '${Directory.current.path}/test/harness/never_disposed.dart',
-      root.path,
-    ]);
-    addTearDown(() => process.kill(ProcessSignal.sigkill));
+    final process = await startDartProgram('never_disposed', [root.path]);
     final said = process.stdout.transform(utf8.decoder).join();
     final failed = process.stderr.transform(utf8.decoder).join();
     final code = await process.exitCode.boundedStep(
