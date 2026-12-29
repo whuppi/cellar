@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
@@ -16,9 +17,14 @@ import 'package:test/test.dart';
 import '../../harness/real_time.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 10);
+
+/// How long the lock of an isolate that is gone may stay held: a hang guard,
+/// far above the milliseconds it takes.
+const _afterHolder = Duration(seconds: 5);
 
 /// Whether a lock on [path] is refused within [wait]: run in an isolate of its
 /// own, which Dart's own file lock could not tell apart from this one.
@@ -32,6 +38,46 @@ Future<bool> _refusedElsewhere(String path, Duration wait) =>
         return true;
       }
     });
+
+/// Takes the lock of a path, says so, and keeps it: until this isolate is
+/// killed, or, when the job says so, until it ends by itself.
+Future<void> _holdLock(
+  ({SendPort held, String path, bool endsByItself}) job,
+) async {
+  final lock = await currentFileSystemOs().lockFile(job.path);
+  job.held.send(true);
+  if (job.endsByItself) return;
+  await ReceivePort().first;
+  await lock.release();
+}
+
+/// Takes and releases the lock of a path again and again, and says so once.
+Future<void> _takeAndRelease((SendPort, String) job) async {
+  final (started, path) = job;
+  final os = currentFileSystemOs();
+  for (var i = 0; ; i++) {
+    await (await os.lockFile(path)).release();
+    if (i == 0) started.send(true);
+  }
+}
+
+/// Starts [_holdLock] on [path], and completes with the isolate once it holds
+/// the lock and a future of its end.
+Future<({Isolate isolate, Future<void> ended})> _holderOf(
+  String path, {
+  required bool endsByItself,
+}) async {
+  final held = ReceivePort();
+  final exit = ReceivePort();
+  final isolate = await Isolate.spawn(
+    _holdLock,
+    (held: held.sendPort, path: path, endsByItself: endsByItself),
+    onExit: exit.sendPort,
+    errorsAreFatal: true,
+  );
+  await held.first.boundedStep(_bound, 'the holder has the lock');
+  return (isolate: isolate, ended: exit.first);
+}
 
 List<int> _sixteen(int value) => List.filled(16, value);
 
@@ -159,6 +205,52 @@ void registerFileSystemLockTests() {
       await process.exitCode;
       await (await os.lockFile(lock, wait: _bound)).release();
     });
+
+    test('ends with its holder: the lock of an isolate that is killed is '
+        'granted to another', () async {
+      for (var i = 0; i < 20; i++) {
+        final holder = await _holderOf('$lock$i', endsByItself: false);
+        await expectLater(
+          os.lockFile('$lock$i', wait: Duration.zero),
+          throwsA(isA<FileSystemException>()),
+          reason: 'the holder is alive',
+        );
+        holder.isolate.kill(priority: Isolate.immediate);
+        await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
+      }
+    }, timeout: t(20));
+
+    test('ends with its holder: the lock of an isolate that ends by itself is '
+        'granted to another', () async {
+      for (var i = 0; i < 20; i++) {
+        final holder = await _holderOf('$lock$i', endsByItself: true);
+        await holder.ended.boundedStep(_bound, 'the holder ends');
+        await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
+      }
+    }, timeout: t(20));
+
+    test('is left by no isolate that is killed while it takes and releases '
+        'it', () async {
+      // The kill lands between any two calls of the lock. A lock whose
+      // finalizer came after it, or went before it, is left in about one kill
+      // of ten.
+      final moments = Random(1);
+      for (var i = 0; i < 200; i++) {
+        final started = ReceivePort();
+        final exit = ReceivePort();
+        final isolate = await Isolate.spawn(_takeAndRelease, (
+          started.sendPort,
+          '$lock$i',
+        ), onExit: exit.sendPort);
+        await started.first;
+        final moment = moments.nextInt(300);
+        final spent = Stopwatch()..start();
+        while (spent.elapsedMicroseconds < moment) {}
+        isolate.kill(priority: Isolate.immediate);
+        await exit.first.boundedStep(_bound, 'the isolate is gone');
+        await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
+      }
+    }, timeout: t(20));
 
     test('does not block the isolate while it waits', () async {
       final held = await os.lockFile(lock);

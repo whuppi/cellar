@@ -1,4 +1,5 @@
-/// The POSIX file lock, through `dart:ffi`: `open`, `flock`, `close`.
+/// The POSIX file lock, through `dart:ffi`: `open`, `fdopen`, `flock`,
+/// `fclose`.
 ///
 /// Dart's own `RandomAccessFile.lock` is an `fcntl` record lock on Linux,
 /// Android, macOS and iOS. Such a lock belongs to the process, so a second
@@ -6,6 +7,12 @@
 /// to the open file description: every open of the file excludes every other,
 /// in one process or in two, and the kernel drops the lock when its holder
 /// dies.
+///
+/// A descriptor is a number, and nothing closes it when the isolate that holds
+/// it is killed: a hot restart in the middle of a commit would leave the lock
+/// held for as long as the process runs. So the descriptor is given to a
+/// stream, whose address a [NativeFinalizer] can close with `fclose`: the lock
+/// ends with its isolate, and the kernel ends it with the process.
 ///
 /// Every call here asks without waiting (`LOCK_NB`), so none blocks the
 /// isolate; the wait is the caller's ([retryLock]).
@@ -69,16 +76,27 @@ StoreLock? tryFlock(String path, UnixNumbers numbers, {bool shared = false}) {
     if (fd < 0) {
       throw LockOpenFailed(posixFailure('open failed', path, numbers.errno()));
     }
+    final stream = _fdopen(fd, _readWrite);
+    if (stream == nullptr) {
+      final failure = posixFailure('open failed', path, numbers.errno());
+      _close(fd);
+      throw LockOpenFailed(failure);
+    }
+    // The finalizer has the stream before the lock is asked for: an isolate
+    // can be killed between any two calls, and none of them may leave a lock
+    // that nothing closes.
+    final lock = _Flock(fd, stream);
+    _streams.attach(lock, stream, detach: lock);
     var code = 0;
     for (var attempt = 0; attempt < _interruptedTries; attempt++) {
       final mode = shared ? lockShared : lockExclusive;
       if (_flock(fd, mode | lockNonBlocking) == 0) {
-        return _Flock(fd);
+        return lock;
       }
       code = numbers.errno();
       if (code != interrupted) break;
     }
-    _close(fd);
+    lock._close();
     if (code == numbers.wouldBlock) return null;
     final failure = posixFailure('flock failed', path, code);
     if (numbers.unsupported.contains(code)) throw LockUnsupported(failure);
@@ -89,10 +107,14 @@ StoreLock? tryFlock(String path, UnixNumbers numbers, {bool shared = false}) {
   }
 }
 
-final class _Flock implements StoreLock {
-  _Flock(this._fd);
+final class _Flock implements StoreLock, Finalizable {
+  _Flock(this._fd, this._stream);
 
   final int _fd;
+
+  /// The stream that owns [_fd]: closing it closes the descriptor, so nothing
+  /// else may.
+  final Pointer<Void> _stream;
   bool _released = false;
 
   @override
@@ -100,11 +122,27 @@ final class _Flock implements StoreLock {
     if (_released) return;
     _released = true;
     // Unlocked before it is closed: a child that inherited the descriptor
-    // through a plain `fork` must not keep the lock alive.
+    // through a plain `fork` must not keep the lock alive. And before it is
+    // detached: an isolate killed in between leaves a descriptor, not a lock.
     _flock(_fd, lockUnlock);
-    _close(_fd);
+    _close();
+  }
+
+  void _close() {
+    _streams.detach(this);
+    _fclose(_stream);
   }
 }
+
+/// Closes the stream of each [_Flock] that nobody can release any more. A
+/// top-level variable, so it lives as long as its isolate.
+final NativeFinalizer _streams = NativeFinalizer(
+  _process.lookup<NativeFinalizerFunction>('fclose'),
+);
+
+/// The mode of the streams, as `fdopen` reads it: that of the descriptor's
+/// [openReadWrite]. Made once per isolate and never freed.
+final Pointer<Char> _readWrite = 'r+'.toNativeUtf8(allocator: malloc).cast();
 
 typedef _OpenC = Int Function(Pointer<Char> path, Int flags, VarArgs<()> rest);
 typedef _OpenDart = int Function(Pointer<Char> path, int flags);
@@ -122,3 +160,14 @@ final int Function(int fd, int operation) _flock = _process
 
 final int Function(int fd) _close = _process
     .lookupFunction<Int Function(Int), int Function(int)>('close');
+
+final Pointer<Void> Function(int fd, Pointer<Char> mode) _fdopen = _process
+    .lookupFunction<
+      Pointer<Void> Function(Int, Pointer<Char>),
+      Pointer<Void> Function(int, Pointer<Char>)
+    >('fdopen');
+
+final int Function(Pointer<Void> stream) _fclose = _process
+    .lookupFunction<Int Function(Pointer<Void>), int Function(Pointer<Void>)>(
+      'fclose',
+    );
