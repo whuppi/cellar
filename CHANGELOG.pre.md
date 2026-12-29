@@ -12,6 +12,8 @@ No API and no stored byte changes: large objects and large stores no longer free
 
 - Fixed an app that drops frames while a large object with a checksum is written or read — cellar now pauses between slices of the bytes, on native and on web
 - Fixed an app that drops frames while a large encrypted object is written or read — cellar now pauses between chunks and overwrites the plaintext it held much faster
+- Fixed a read of a large encrypted object that takes several times the object's size in memory — cellar now keeps one opened chunk beside the answer, where it kept all of them, so a garbage collection no longer holds the app for them either
+- Fixed a page compiled to WebAssembly that drops frames while a large object is written, read or decrypted — cellar copied each part between Dart and the browser in one slow step, and now does so in small slices
 - Fixed a freeze when a bucket on the filesystem with thousands of objects opens or is listed, also with `listPage` — the open and the listing now pause
 - Fixed a page that drops frames in the first open after the upgrade from 1.0.0, while cellar moves the objects that 1.0.0 stored — the move now pauses, between two objects and inside a large one
 - Fixed slow checksums: a bucket with `checksum: true` or `verifyReads: true` writes and reads large objects several times faster, most of all in a browser and in files on Android, iOS, macOS and Linux, where the system's own zlib sums the bytes

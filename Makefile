@@ -394,7 +394,9 @@ test-guards: words-guard doc-samples doc-samples-web
 #
 # make test        Unit (VM) + the same batteries in Chrome.
 # make test-unit   Every battery + conformance + the native-only
-#                  suites (real filesystem, OS seam) on the VM.
+#                  suites (real filesystem, OS seam) on the VM. How long a
+#                  call holds the isolate runs once more in a compiled
+#                  program, which alone is judged (the tag `blocking`).
 # make test-web    The SAME batteries in real Chrome, plus the browser-
 #                  only suites (IndexedDB, Blob URLs) — `dart test`, NOT
 #                  `flutter test --platform chrome` (CanvasKit hang; see

@@ -567,10 +567,15 @@ the same way. One call of a `SealCipher` is one piece, and cellar cannot pause
 inside it. A file is read in slices of 1 MiB into one list, since one read of
 all of it arrives in one step. What still grows with the data is what a platform
 hands over in one piece: the value of a record of 1.0.0 in a browser, and in
-WebAssembly a new list of Dart's as long as the whole body. Held by
-`test/batteries/blocking_battery.dart`, which measures each call at two sizes,
-and `test/batteries/pause_battery.dart`, which changes, writes, deletes, cancels
-and disposes while a call pauses.
+WebAssembly a new list of Dart's as long as the whole body. A garbage collection
+holds the isolate too, and every other isolate of its group, for as long as it
+copies what is live. So a loop keeps no more alive than its answer needs: a body
+that comes in chunks is put together by `GrowingBytes`, with one chunk alive
+beside it, and a listing holds names and no paths. Held by
+`test/batteries/blocking_battery.dart`, which measures each call at two sizes in
+a compiled program against the pace of the machine it runs on, and
+`test/batteries/pause_battery.dart`, which changes, writes, deletes, cancels and
+disposes while a call pauses.
 
 **The filesystem sums by the system's zlib.** `FileSystemOs.systemCrc32` is
 `crc32` of the zlib that Android, iOS, macOS and Linux ship
