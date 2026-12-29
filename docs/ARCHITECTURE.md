@@ -1319,7 +1319,8 @@ the 3.15 beta, not in 3.14.5). A program that ends kills its other isolates in
 the same way, and so does a hot restart by the source of Flutter's tool; we ran
 the first and not the second. Under JIT, a loop that does nothing but attach and
 detach crashed about once in 2,000 kills on Windows, 4,500 on macOS and 20,000 on
-Linux. A store that writes all the time did not crash in 190,000 kills on macOS.
+Linux, and once in 470,000 on an Android emulator. A store that writes all the
+time did not crash in 190,000 kills on macOS.
 Compiled programs did not crash in two million kills of the loop, but the author
 of the issue reports the crash from production, when an app quits. cellar keeps the
 finalizer: without it, 4,939 of 6,000 kills of that store left a lock behind.
