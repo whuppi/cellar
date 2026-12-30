@@ -73,6 +73,13 @@ Future<void> _replaceAndHold(({SendPort answer, String path}) job) async {
   Isolate.exit(job.answer, 'gone');
 }
 
+/// The regular files this process has open. Each number is asked for alone: a
+/// listing of `/dev/fd` fails when another isolate closes one meanwhile.
+int _openFiles() => [
+  for (var n = 0; n < 4096; n++)
+    if (FileSystemEntity.typeSync('/dev/fd/$n') == FileSystemEntityType.file) n,
+].length;
+
 void registerLockFileTests() {
   group('a lock file that is locked many times', () {
     late String root;
@@ -221,9 +228,8 @@ void registerLockFileTests() {
       'is closed by its close: 1,000 of them leave no descriptor, locked or '
       'not',
       () async {
-        int open() => Directory('/dev/fd').listSync().length;
         await (await os.lockFile(path)).release();
-        final before = open();
+        final before = _openFiles();
         for (var i = 0; i < 1000; i++) {
           final one = os.openLockFile(path);
           final lock = await one.lock();
@@ -232,7 +238,7 @@ void registerLockFileTests() {
           await lock.release();
         }
         expect(await _isFree(os, path), isTrue);
-        expect(open(), lessThan(before + 20), reason: 'before: $before');
+        expect(_openFiles(), lessThan(before + 20), reason: 'before: $before');
       },
       skip: Platform.isWindows ? 'no list of descriptors' : null,
       timeout: t(20),
@@ -351,7 +357,6 @@ void registerLockFileTests() {
       () async {
         final folder = await makeTempDir('many_stores_');
         addTearDown(() => deleteTempDir(folder));
-        int open() => Directory('/dev/fd').listSync().length;
         Future<void> one() async {
           final store = FileSystemBackend('${folder.path}/s');
           await store.write('k', Uint8List(1));
@@ -359,11 +364,11 @@ void registerLockFileTests() {
         }
 
         await one();
-        final before = open();
+        final before = _openFiles();
         for (var i = 0; i < 1000; i++) {
           await one();
         }
-        expect(open(), lessThan(before + 20), reason: 'before: $before');
+        expect(_openFiles(), lessThan(before + 20), reason: 'before: $before');
       },
       skip: Platform.isWindows ? 'no list of descriptors' : null,
       timeout: t(60),
