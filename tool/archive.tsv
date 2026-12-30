@@ -1,0 +1,4 @@
+# What the published archive of cellar holds beside the files every package has.
+# Read by tool/check_archive.sh of whuppi/ci, whose head says what a row means.
+must	assets/cellar-banner-light-web-min.webp	the banner of the packaged README, for a person who opens it in an editor; pub.dev takes its copy from GitHub
+size	942953	725348 bytes measured, times 1.3

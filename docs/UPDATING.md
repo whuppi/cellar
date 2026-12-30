@@ -535,11 +535,14 @@ the heading's version into the tagged commit only.
 2. Pull request: wait for `Checks` to pass, then
    squash-merge into `dev`.
 3. Automatic: the push touches `CHANGELOG.pre.md`, so `Release` starts.
-   The gate fires when the push added a heading. `discover` stamps the
-   version over the `0.0.0` placeholder in a tag commit and creates the
-   GitHub release, then `git-install-note` adds the git install snippet.
-4. Manual: approve the `dev` environment. The publish job runs
-   `dart pub publish` and adds the pub.dev install snippet.
+   The gate fires when the push added a heading. The archive is built from
+   the stamped tree and checked by `make archive`: when that fails, no tag
+   is made. `discover` stamps the version over the `0.0.0` placeholder in
+   a tag commit and creates the GitHub release, then `git-install-note`
+   adds the git install snippet.
+4. Manual: approve the `dev` environment. The publish job uploads the
+   archive that was checked and adds the pub.dev install snippet.
+
 ### Stable
 
 1. Pull request: add `## X.Y.Z` at the top of `CHANGELOG.md`,

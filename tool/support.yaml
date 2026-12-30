@@ -221,8 +221,18 @@ checks:
     not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator"
     proves:
       - { name: suite-on-a-phone, kind: test, subject: product }
-  # No row: the release workflow runs it before it publishes.
-  test-archive:   { group: release, title: Archive, kind: lint, subject: artifact, data: [.pubignore, test/guards/archive_guard_test.dart], timeout_minutes: 10, not_in_check: "test-guards runs the same file" }
+  # The archive holds the README and the changelog, so its row keeps them. The
+  # release runs the same target on its stamped tree and uploads that file.
+  archive:
+    group: pkg
+    title: Archive
+    world: native
+    at: { system: linux, cpu: x64, sdk: pinned }
+    keys: { unread: keep }
+    timeout_minutes: 10
+    proves:
+      - { name: archive-list, kind: lint, subject: artifact, data: [.pubignore, tool/archive.tsv] }
+      - { name: archive-size, kind: budget, subject: artifact, data: [tool/archive.tsv], write: archive-write }
 
 worlds:
   native:
@@ -413,6 +423,7 @@ rows:
   - { cell: native/platforms/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-guards/linux/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: native/support/linux/x64/pinned,       runner: ubuntu-24.04 }
+  - { cell: native/archive/linux/x64/pinned,       runner: ubuntu-24.04 }
   - { cell: native/test-unit/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-downgrade/linux/x64/pinned, runner: ubuntu-24.04 }
   # Tests of 28 minutes, times 1.3, and a setup of 2: 82% and 86% of the default.

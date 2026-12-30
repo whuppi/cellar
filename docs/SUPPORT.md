@@ -272,11 +272,12 @@ The model states the name, kind and subject of each proof. What `make check` che
 | `stores-of-releases-web` | outside | product | `test/fixtures/compat` |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
 | `seal-vectors-web` | outside | product | `test/vectors/seal_1.dart` `lib/src/testing/seal_cipher/seal_vectors.dart` `lib/src/testing/seal_cipher/seal_cipher_known_answers.dart` |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
 | `suite-on-a-phone` | test | product |  |  | `test-device` | pkg: Phone Android emulator (ubuntu-x64); pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise] |  |
-| `test-archive` | lint | artifact | `.pubignore` `test/guards/archive_guard_test.dart` |  | `test-archive` | no row and not in make check: what runs it is claimed, not checked | `.github/workflows/release.yml` |
+| `archive-list` | lint | artifact | `.pubignore` `tool/archive.tsv` |  | `archive` | pkg: Archive (ubuntu-x64) | `.github/workflows/release.yml` |
+| `archive-size` | budget | artifact | `tool/archive.tsv` | `archive-write` | `archive` | pkg: Archive (ubuntu-x64) | `.github/workflows/release.yml` |
 
 ## World: native
 
-240 combinations, 19 exist: tested 18, covered 1.
+270 combinations, 20 exist: tested 19, covered 1.
 
 ### `make analyze`: each place, normal and with one thing changed
 
@@ -331,6 +332,12 @@ The model states the name, kind and subject of each proof. What `make check` che
 |---|---|---|
 | linux / x64 | 🟩 tested |  |
 
+### `make archive`: each place, normal and with one thing changed
+
+| system / cpu | normal | Dart floor |
+|---|---|---|
+| linux / x64 | 🟩 tested |  |
+
 ### Rows that run
 
 | Row | Run it locally |
@@ -341,6 +348,7 @@ The model states the name, kind and subject of each proof. What `make check` che
 | pkg: Platforms (ubuntu-x64) | `make platforms` |
 | pkg: Guards (ubuntu-x64) | `make test-guards` with unread: keep |
 | pkg: Support file (ubuntu-x64) | `make support` with unread: keep |
+| pkg: Archive (ubuntu-x64) | `make archive` with unread: keep |
 | pkg: Unit (ubuntu-x64) | `make test-unit SLOWDOWN=6` |
 | pkg: Downgrade law (ubuntu-x64) | `make test-downgrade` |
 | pkg: Unit (macos-arm64) [portability] | `make test-unit SLOWDOWN=6` |
@@ -374,7 +382,7 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a t
 | `check=test-unit, system=android\|ios` | a phone has no Dart VM command line; its cells are test-device's |
 
 <details>
-<summary>All 19 cells of native</summary>
+<summary>All 20 cells of native</summary>
 
 | Cell | Verdict | From |
 |---|---|---|
@@ -397,6 +405,7 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a t
 | `native/test-unit/windows/arm64/floor` | 🟩 tested | argued, sampled by pkg: Unit Dart floor (windows-arm64) [sample] |
 | `native/test-downgrade/linux/x64/pinned` | 🟩 tested | pkg: Downgrade law (ubuntu-x64) |
 | `native/test-byob/linux/x64/pinned` | 🟩 tested | pkg: Bring your own backend (ubuntu-x64) |
+| `native/archive/linux/x64/pinned` | 🟩 tested | pkg: Archive (ubuntu-x64) |
 
 </details>
 

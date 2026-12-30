@@ -2,8 +2,8 @@
   Banner stays <picture> for GitHub's dark/light rendering. pub.dev strips
   <picture> when sanitizing the README and falls back to the inner <img>
   (the light variant) — which renders fine there. The heavy *-3x.png
-  sources stay tracked in git; only the optimized *-web-min.webp files
-  ship in the pub archive (see .pubignore). Drop the <picture> wrapper
+  sources stay tracked in git; only the light *-web-min.webp ships in the
+  pub archive (see .pubignore). Drop the <picture> wrapper
   once pub.dev renders it. Tracking: dart-lang/pub-dev#5923.
 -->
 <p align="center">

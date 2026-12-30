@@ -15,11 +15,12 @@ CHANGELOG.pre.md
 CONTRIBUTING.md
 SECURITY.md
 
-# Banner: ship only the optimized *-web-min.webp the README embeds. The
-# heavy *-3x.png sources stay tracked in git (org-quality preservation)
-# but out of the published download — nothing references them on pub.dev.
+# Banner: the published README names the light *-web-min.webp alone, since the
+# release takes the <picture> with the dark one out of it. The heavy *-3x.png
+# sources stay tracked in git for the quality.
 assets/cellar-banner-dark-3x.png
 assets/cellar-banner-light-3x.png
+assets/cellar-banner-dark-web-min.webp
 
 # The example Flutter app and the phone suite run from the repo only. The
 # secrets files hold names and settings a consumer never needs, and the phone

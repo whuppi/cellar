@@ -4589,7 +4589,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in a real browser, or both. The browser is Chrome unless `BROWSER` names another (see **Browsers**). |
 | `support`, `support-write` | Check `tool/support.yaml` against the lists written from it (the jobs of `checks.yml`, the `check:` line, `docs/SUPPORT.md`); write them again. |
 | `analyze-example` | Analyze the example's two packages, which use `cellar_ciphers`. It fails, and says why, where that package cannot be had. |
-| `test-archive` | Hold what the published archive contains to a list. The release workflow runs it before it publishes. |
+| `archive`, `archive-write` | Hold the files and the size of the archive pub would upload to `tool/archive.tsv`; write the size again. The release uploads the file that `archive` checked. |
 | `needs-write`, `seal-vectors` | Write the README's blocks from `tool/needs.yaml`, and the seal format's test vectors with their Dart copies. |
 | `test-example` | Run the tests of `test/example`, which hold the output of `example/main.dart` to `test/example/expected_output.txt`. |
 | `verify-example` | Build `example/main.dart` as a release program with its native library, run it, and hold what it prints to the same file. |
@@ -4605,7 +4605,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `pull-request.yml` | Pull request to `dev` or `prod` opened, pushed, reopened or edited | Thin caller: the title, the commits' authors, the promotion chain and the rules of the base branch. Its gate, `gate: Pull request into <base>`, is the other required check |
 | `debug-ssh.yml` | Manual dispatch | Local: opens an SSH session to a runner through a `whuppi/ci` action |
 | `upgrade-check.yml` | Daily at 08:00 UTC; manual dispatch | Thin caller; its `pins` input keeps the Flutter pins (see `docs/UPDATING.md`, **Flutter version pinning**) |
-| `release.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; manual dispatch | A local `archive` job runs `make test-archive`; the release job, a thin caller, waits for it |
+| `release.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; manual dispatch | Thin caller: the shared workflow runs `make archive` on the stamped tree before the tag and uploads that file |
 | `triage.yml` | An issue opened; a pull request opened or pushed (`pull_request_target`) | Thin caller |
 | `retry.yml` | A `Checks` run completes (`workflow_run`) | Thin caller |
 | `unattended-failures.yml` | Daily at 09:00 UTC; manual dispatch | Thin caller: one issue labelled `ci-unattended-failure` while the newest scheduled `Checks` or `Cross-version` run is red |

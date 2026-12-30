@@ -192,6 +192,7 @@ jobs:
         include:
           - { name: "pkg: Guards (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: test-guards, unread: "keep", timeout_minutes: 15, job_timeout_minutes: 19, class: base }
           - { name: "pkg: Support file (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: support, unread: "keep", timeout_minutes: 10, job_timeout_minutes: 14, class: base }
+          - { name: "pkg: Archive (ubuntu-x64)", runner: "${{ fromJSON(needs.plan.outputs.runners)['ubuntu-24.04'] }}", make: archive, unread: "keep", timeout_minutes: 10, job_timeout_minutes: 14, class: base }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.job_timeout_minutes }}
     steps:

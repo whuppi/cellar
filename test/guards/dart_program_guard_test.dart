@@ -12,7 +12,6 @@ import 'package:test/test.dart';
 import 'import_scan.dart';
 
 const _mayStartDart = {
-  'test/guards/archive_guard_test.dart',
   'test/guards/migration_samples_guard_test.dart',
   'test/harness/dart_program.dart',
   'test/platform/native/held_locks_battery.dart',

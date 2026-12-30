@@ -36,7 +36,7 @@ VERBOSE := $(if $(CI),--verbose,)
 .PHONY: check hooks support support-write support-lock doc-samples doc-samples-write doc-samples-web \
         analyze analyze-example analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-web-fixtures compat-sealed-fixtures compat-manifest test-device test-tools test-downgrade test-example test-byob verify-example \
-        test-archive test-headroom ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
+        archive archive-write test-headroom ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -47,9 +47,8 @@ VERBOSE := $(if $(CI),--verbose,)
 #               Idempotent.
 # ═══════════════════════════════════════════════════════════════════
 
-# support:begin make-check
-check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-downgrade analyze-example test-example test-byob test-web
-# support:end make-check
+# Written by hand: a new check of tool/support.yaml is added here too.
+check: lint-shell analyze analyze-floor platforms test-guards support archive test-unit test-tools test-downgrade analyze-example test-example test-byob test-web
 	@if [ -s $(NOT_RUN_LOG) ]; then echo "=== make check: not green, these did not run ==="; cat $(NOT_RUN_LOG); exit 1; fi
 
 # A target that uses cellar_ciphers cannot run where that package cannot be
@@ -724,12 +723,15 @@ PYTHON ?= python3
 seal-vectors:
 	@$(PYTHON) tool/seal_vectors.py
 
-# make test-archive   What the published archive holds. test-guards runs the
-#                     same file; the release workflow runs it before it
-#                     publishes.
-test-archive:
-	@$(DART) pub get >/dev/null
-	@$(DART) test $(TIMEOUT) test/guards/archive_guard_test.dart
+# make archive        The archive that pub would upload, held to a list of its
+#                     files with a reason for each and to a size, in
+#                     tool/archive.tsv. The release uploads the file this
+#                     target checked.
+# make archive-write  Writes the size of that list again.
+archive:
+	@DART="$(DART)" bash tool/ci_tool.sh tool/check_archive.sh
+archive-write:
+	@DART="$(DART)" bash tool/ci_tool.sh tool/check_archive.sh --write-size
 
 # make test-headroom  Runs each runner file alone and names every test that uses
 #                     more than half of its bound. FILES picks the files. The
