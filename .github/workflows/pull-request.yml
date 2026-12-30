@@ -16,7 +16,7 @@ jobs:
     name: "static: Pull request"
     permissions:
       contents: read  # grant the union of the callee jobs' permissions
-    uses: whuppi/ci/.github/workflows/pull-request.yml@v16.0.1
+    uses: whuppi/ci/.github/workflows/pull-request.yml@v17.0.0-try.1
   gate:
     name: "gate: Pull request${{ github.base_ref && format(' into {0}', github.base_ref) || '' }}"
     needs: [pull-request]
@@ -25,6 +25,6 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: whuppi/ci/actions/gate@v16.0.1
+      - uses: whuppi/ci/actions/gate@v17.0.0-try.1
         with:
           needs: ${{ toJSON(needs) }}

@@ -1077,24 +1077,26 @@ From one version of cellar to the next:
 cellar runs on Android, iOS, macOS, Windows and Linux, and in the browsers below.
 
 <!-- support:begin readme -->
-| Target | Architectures | Supported versions |
-|---|---|---|
-| Android | x64, Arm32, Arm64 | 24 to 37 |
-| iOS | Arm64 | 15 to 27 |
-| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) |
-| Windows | x64, Arm64 | 10, 11 |
-| Linux | x64 | glibc 2.28 and newer |
-| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer |
-| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer |
-| Chrome | JavaScript | 92 and newer |
-| Chrome on Android | JavaScript | 109 and newer |
-| Firefox | JavaScript | 111 and newer |
-| Safari | JavaScript | 15.4 and newer |
-| Safari on iPhone and iPad | JavaScript | 15.4 and newer |
-| Edge | JavaScript | 92 and newer |
-| Opera | JavaScript | 78 and newer |
-| Samsung Internet | JavaScript | 21.0 and newer |
-| Android WebView | JavaScript | 109 and newer |
+| Target | Architectures | Oldest | Newest |
+|---|---|---|---|
+| Android | x64, Arm32, Arm64 | 7.0, API 24 (2016) | 17, API 37 (2026) |
+| iOS | Arm64 | 15 (2021) | 27 (2026) |
+| macOS | Arm64 | Monterey 12 (2021) | Golden Gate 27 (2026) |
+| macOS | x64 | Monterey 12 (2021) | Tahoe 26 (2025) |
+| Windows | x64, Arm64 | 10 (2015) | 11 (2021) |
+| Linux | x64 | glibc 2.28 (2018): Debian 10, RHEL 8, Ubuntu 20.04 | newest |
+| Linux, with Dart 3.13 | Arm64 | glibc 2.28 (2018): Debian 10, RHEL 8, Ubuntu 20.04 | newest |
+| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 (2021): Debian 12, RHEL 9, Ubuntu 22.04 | newest |
+| Chrome | JavaScript | 92 (2021) | newest |
+| Chrome on Android | JavaScript | 109 (2023) | newest |
+| Firefox | JavaScript | 111 (2023) | newest |
+| Safari | JavaScript | 15.4 (2022) | newest |
+| Safari on iPhone and iPad | JavaScript | 15.4 (2022) | newest |
+| Edge | JavaScript | 92 (2021) | newest |
+| Opera | JavaScript | 78 (2021) | newest |
+| Samsung Internet | JavaScript | 21.0 (2023) | newest |
+| Android WebView | JavaScript | 109 (2023) | newest |
+
 Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
 <!-- support:end readme -->
 

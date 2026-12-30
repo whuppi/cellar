@@ -8,24 +8,25 @@ None.
 
 ## Supported versions
 
-| Target | Architectures | Supported | Floor | Newest | Source |
-|---|---|---|---|---|---|
-| Android | x64, Arm32, Arm64 | 24 to 37 | 24 | 37 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| iOS | Arm64 | 15 to 27 | 15 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) | 12 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Windows | x64, Arm64 | 10, 11 | 10 | 11 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Linux | x64 | glibc 2.28 and newer | 2.28 |  | [Linux](UPDATING.md#the-linux-versions) |
-| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer | 2.28 |  | [Linux, with Dart 3.13](UPDATING.md#the-linux-versions) |
-| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer | 2.34 |  | [Linux, with Dart 3.14 and newer](UPDATING.md#the-linux-versions) |
-| Chrome | JavaScript | 92 and newer | 92 |  | the package's own calls |
-| Chrome on Android | JavaScript | 109 and newer | 109 |  | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Firefox | JavaScript | 111 and newer | 111 |  | the package's own calls |
-| Safari | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls |
-| Safari on iPhone and iPad | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls; WebKit 613.1.17 at its floor, the engine of Safari, whose rows run from WebKit 613.1.17 |
-| Edge | JavaScript | 92 and newer | 92 |  | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Opera | JavaScript | 78 and newer | 78 |  | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Samsung Internet | JavaScript | 21.0 and newer | 21.0 |  | the package's own calls; Blink 110 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Android WebView | JavaScript | 109 and newer | 109 |  | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Target | Architectures | Oldest | Newest | Source |
+|---|---|---|---|---|
+| Android | x64, Arm32, Arm64 | 7.0, API 24 (2016) | 17, API 37 (2026) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [7.0, API 24](https://github.com/aosp-mirror/platform_frameworks_base/blob/de64764728a40109cfbf995dba843af11091ddb6/core/java/android/os/Build.java); [17, API 37](https://android-developers.googleblog.com/2026/06/Android-17.html) |
+| iOS | Arm64 | 15 (2021) | 27 (2026) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [15](https://support.apple.com/en-us/120989); [27](https://support.apple.com/en-us/100100) |
+| macOS | Arm64 | Monterey 12 (2021) | Golden Gate 27 (2026) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [Monterey 12](https://support.apple.com/en-us/120989); [Golden Gate 27](https://support.apple.com/en-us/100100) |
+| macOS | x64 | Monterey 12 (2021) | Tahoe 26 (2025) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [Monterey 12](https://support.apple.com/en-us/120989); [Tahoe 26](https://support.apple.com/en-us/100100) |
+| Windows | x64, Arm64 | 10 (2015) | 11 (2021) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [10](https://learn.microsoft.com/en-us/windows/release-health/release-information); [11](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information) |
+| Linux | x64 | glibc 2.28 (2018): Debian 10, RHEL 8, Ubuntu 20.04 | newest | [Linux](UPDATING.md#the-linux-versions); [glibc 2.28](https://lists.gnu.org/archive/html/info-gnu/2018-08/msg00000.html) |
+| Linux, with Dart 3.13 | Arm64 | glibc 2.28 (2018): Debian 10, RHEL 8, Ubuntu 20.04 | newest | [Linux, with Dart 3.13](UPDATING.md#the-linux-versions); [glibc 2.28](https://lists.gnu.org/archive/html/info-gnu/2018-08/msg00000.html) |
+| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 (2021): Debian 12, RHEL 9, Ubuntu 22.04 | newest | [Linux, with Dart 3.14 and newer](UPDATING.md#the-linux-versions); [glibc 2.34](https://lists.gnu.org/archive/html/info-gnu/2021-08/msg00001.html) |
+| Chrome | JavaScript | 92 (2021) | newest | the package's own calls |
+| Chrome on Android | JavaScript | 109 (2023) | newest | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Firefox | JavaScript | 111 (2023) | newest | the package's own calls |
+| Safari | JavaScript | 15.4 (2022) | newest | the package's own calls |
+| Safari on iPhone and iPad | JavaScript | 15.4 (2022) | newest | the package's own calls; WebKit 613.1.17 at its floor, the engine of Safari, whose rows run from WebKit 613.1.17 |
+| Edge | JavaScript | 92 (2021) | newest | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Opera | JavaScript | 78 (2021) | newest | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Samsung Internet | JavaScript | 21.0 (2023) | newest | the package's own calls; Blink 110 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Android WebView | JavaScript | 109 (2023) | newest | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
 
 ## Browser calls
 

@@ -92,43 +92,73 @@
     },
     "chrome": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "92": "2021-07-20"
+      }
     },
     "chrome-android": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "109": "2023-01-10"
+      }
     },
     "firefox": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "111": "2023-03-14"
+      }
     },
     "safari": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "15.4": "2022-03-14"
+      }
     },
     "safari-ios": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "15.4": "2022-03-14"
+      }
     },
     "edge": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "92": "2021-07-22"
+      }
     },
     "opera": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "78": "2021-08-03"
+      }
     },
     "samsung-internet": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "21.0": "2023-05-19"
+      }
     },
     "webview-android": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "109": "2023-01-10"
+      }
     },
     "firefox-android": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "111": "2023-03-14"
+      }
     }
   },
   "sources": {

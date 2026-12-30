@@ -93,7 +93,8 @@ still break is code, which the steps below find.
 4. Run `make check`. A failure of `analyze-floor` after a fix means the
    fix uses an API newer than a lower bound in `pubspec.yaml`; raise the
    bound (S1, step 3).
-5. Add the `test-all` label and read every row of the Checks run.
+5. Add the `test-all` label, press "Re-run all jobs" on the Checks run, since
+   a label counts from the next run on, and read every row.
 6. Merge the pull request whole, or keep it open.
 
 `example/` holds one Dart file and a README, with no platform folders.
@@ -506,7 +507,7 @@ listed in that script's header. This section holds what is cellar's own.
 
 | Branch | Changelog file | Releases | Approval environment |
 |---|---|---|---|
-| `dev` | `CHANGELOG.pre.md` | Prereleases, `X.Y.Z-dev.N` | `dev` |
+| `dev` | `CHANGELOG.pre.md` | Prereleases, `X.Y.Z-dev.0` | `dev` |
 | `prod` | `CHANGELOG.md` | Stable releases, `X.Y.Z` | `prod` |
 
 Pull requests target `dev`. A stable release reaches `prod` through a
@@ -528,7 +529,7 @@ the heading's version into the tagged commit only.
 
 ### Prerelease
 
-1. Pull request: add `## X.Y.Z-dev.N` at the top of `CHANGELOG.pre.md`
+1. Pull request: add `## X.Y.Z-dev.0` at the top of `CHANGELOG.pre.md`
    with the summary, in the pull request that carries the change or in
    its own.
 2. Pull request: wait for `Checks` to pass, then
