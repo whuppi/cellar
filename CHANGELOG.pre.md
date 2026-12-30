@@ -6,8 +6,6 @@ The standard for this file: https://github.com/whuppi/ci/blob/v17.0.0-try.1/docs
 
 ## 2.0.1-dev.0
 
-<!-- release: hold: the freeze work waits for its runs on every platform -->
-
 No API and no stored byte changes: large objects and large stores no longer freeze the app while cellar works.
 
 - Fixed an app that drops frames while a large object with a checksum is written or read — cellar now pauses between slices of the bytes, on native and on web
