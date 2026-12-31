@@ -25,10 +25,12 @@
 library;
 
 import 'dart:async';
+import 'dart:ffi' show Finalizable;
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 
 /// Size and modification time of a file.
 final class FileFacts {
@@ -74,9 +76,37 @@ const Duration storeLockWait = Duration(seconds: 30);
 
 /// An exclusive lock on a file, held until [release]. Every instance on the
 /// machine that locks the same file sees it.
-abstract interface class StoreLock {
+///
+/// A lock that nobody can release any more is closed: by the collection that
+/// finds it unreachable, or by the end of its isolate. So whoever needs a lock
+/// held keeps it, or its [release], where the program reads it again.
+///
+/// It is [Finalizable] so that a local variable is such a place: a variable
+/// whose static type includes [Finalizable] keeps its value alive to the end
+/// of its block, also after its last use, where the compiler would drop any
+/// other. A variable typed `Object`, `dynamic` or a type of the caller's own
+/// has no such promise.
+abstract interface class StoreLock implements Finalizable {
   /// Gives the lock up. Calling it again does nothing.
   Future<void> release();
+}
+
+/// A lock file that is locked many times: opened once where the system can keep
+/// it open, and for each lock where that wins nothing.
+///
+/// Two of them on one path exclude each other, in one isolate as in two. Of one
+/// of them, one lock is out at a time: a second [lock] waits for the first's
+/// release, also when both are shared.
+abstract interface class LockFile {
+  /// Takes the lock as [FileSystemOs.lockFile] does, with the same errors, on
+  /// the file that is at the path now: also when it was deleted and made again
+  /// since the last lock. Release it: a lock that is only dropped keeps this
+  /// lock file locked until [close].
+  Future<StoreLock> lock({Duration wait = storeLockWait, bool shared = false});
+
+  /// Closes the file. A file that is still open is closed too by the collection
+  /// that finds this object unreachable, and by the end of its isolate.
+  Future<void> close();
 }
 
 /// Every file operation of `FileSystemBackend`, by path.
@@ -335,6 +365,11 @@ abstract interface class FileSystemOs {
     bool shared = false,
   });
 
+  /// The lock file at [path], for a file that is locked at every commit and
+  /// whose content is written under that lock. Nothing is opened before its
+  /// first lock.
+  LockFile openLockFile(String path);
+
   /// Whether nobody holds the lock of the file at [path], asked without
   /// waiting. It makes no file: a missing one, and one that cannot be asked,
   /// is not known to be free, which answers false. Null where the system has
@@ -355,6 +390,10 @@ abstract interface class FileSystemOs {
   /// space runs low. A volume cannot survive a partial delete; a storage
   /// deleted whole is not such a place.
   bool get cacheRootIsCleanedFileByFile;
+
+  /// This system's own CRC-32, or null where it has none that cellar may call.
+  /// It gives the value the tables of `Crc32` give, and only the time differs.
+  SystemCrc32? get systemCrc32;
 
   /// Sets the modification time of the file at [path] to [time].
   Future<void> setModified(String path, DateTime time);

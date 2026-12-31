@@ -195,8 +195,8 @@ void registerFileSystemNeighbourTests() {
     for (var i = 0; i < 100; i++) {
       await a.write('k', _bytes('one'));
     }
-    // One stripe and the commit counter for each write.
-    expect(disk.asked, hasLength(200));
+    // One stripe for each write; the commit counter's file stays open.
+    expect(disk.asked, hasLength(100));
     expect(disk.asked, isNot(contains('$_root/.cellar/locks/10')));
   });
 

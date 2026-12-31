@@ -54,7 +54,8 @@ your fork / feature branch ──PR──► dev
                                     ↓ PR title: Conventional Commits (feat: / fix: / etc.)
                                     ↓ squash-merge when green
                                     ↓ rarer row classes via the test-pairwise, test-ahead
-                                      or test-all label (batteries × OS matrix, real Chrome, real Windows)
+                                      or test-all label (batteries × OS matrix, real Chrome, real Windows);
+                                      a label counts from the next run on: press "Re-run all jobs"
 ```
 
 CI calls Makefile targets — same commands locally and in CI.

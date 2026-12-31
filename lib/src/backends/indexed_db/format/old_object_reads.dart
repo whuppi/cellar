@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/indexed_db/format/indexed_db_sizes.dart'
     show bodyPartSize;
 import 'package:cellar/src/backends/indexed_db/format/old_objects_engine.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 
 /// The reads of an old object that are one call.
 extension OldObjectReads on OldObjectsEngine {
@@ -10,11 +11,13 @@ extension OldObjectReads on OldObjectsEngine {
   Future<Uint8List> readWhole(String key) async {
     final read = await openRead(key);
     try {
-      final builder = BytesBuilder(copy: false);
+      final parts = <Uint8List>[];
+      var length = 0;
       while (true) {
-        final part = await read.part(builder.length, bodyPartSize);
-        if (part.isEmpty) return builder.takeBytes();
-        builder.add(part);
+        final part = await read.part(length, bodyPartSize);
+        if (part.isEmpty) return await joinInTurns(parts);
+        parts.add(part);
+        length += part.length;
       }
     } finally {
       await read.close();

@@ -27,6 +27,11 @@ const Map<String, CompatTag> compatTags = {
     stacks: ['plain', 'chunked', 'encrypted', 'chunked64', 'chunkedEncrypted'],
     webStacks: ['webPlain', 'webChunk64', 'webEncrypted', 'webRaw'],
   ),
+  'v2.0.0-dev.0': CompatTag(
+    api: 2,
+    stacks: ['plain', 'encrypted', 'partStore'],
+    webStacks: ['webPlain', 'webEncrypted'],
+  ),
 };
 
 /// The stacks each release tag's fixtures cover, by tag name. A tag listed here

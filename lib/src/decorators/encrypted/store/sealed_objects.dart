@@ -7,6 +7,7 @@ import 'package:cellar/src/contract/object_info.dart';
 import 'package:cellar/src/contract/object_seal.dart';
 import 'package:cellar/src/contract/storage_backend.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/decorators/encrypted/sealed/overwrite.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_constants.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_frame.dart';
 import 'package:cellar/src/decorators/encrypted/sealed/seal_grant.dart';
@@ -19,6 +20,7 @@ import 'package:cellar/src/decorators/encrypted/store/seal_sessions.dart';
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/encryption/wrapping_keys.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/growing_bytes.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart';
 
 /// The record of a sealed object, with its seal entry parsed: what one read
@@ -128,10 +130,10 @@ final class SealedObjects {
         random: random,
       );
       // Not first in `finally`: the body may take hours to come.
-      _overwrite(dataKey);
-      _overwrite(prk);
+      overwrite(dataKey);
+      overwrite(prk);
       final chunkKey = await _cipher.importKey(chunkKeyBytes);
-      _overwrite(chunkKeyBytes);
+      overwrite(chunkKeyBytes);
       try {
         await _inner.writeStream(
           key,
@@ -156,9 +158,9 @@ final class SealedObjects {
         chunkKey.dispose();
       }
     } finally {
-      _overwrite(dataKey);
-      _overwrite(prk);
-      _overwrite(chunkKeyBytes);
+      overwrite(dataKey);
+      overwrite(prk);
+      overwrite(chunkKeyBytes);
     }
   }
 
@@ -186,21 +188,29 @@ final class SealedObjects {
     key,
     known,
     (record) => _withSeal(key, record, (seal) async {
-      final chunks = <Uint8List>[];
+      final body = seal.openWhole(_bodyOf(key, seal));
+      final answer = GrowingBytes(seal.frame.plaintextLength);
+      // The chunk of a small object is the answer itself, once the end is proven.
+      Uint8List? only;
       try {
-        await seal.openWhole(_bodyOf(key, seal)).forEach(chunks.add);
-        if (chunks.length == 1) return chunks.removeLast();
-        final out = Uint8List(
-          chunks.fold(0, (length, chunk) => length + chunk.length),
-        );
-        var filled = 0;
-        for (final chunk in chunks) {
-          out.setAll(filled, chunk);
-          filled += chunk.length;
+        await for (final chunk in body) {
+          if (seal.frame.chunkCount == 1) {
+            only = chunk;
+            continue;
+          }
+          try {
+            await answer.add(chunk);
+          } finally {
+            overwrite(chunk);
+          }
         }
-        return out;
+        if (only case final chunk?) {
+          only = null;
+          return chunk;
+        }
+        return await answer.take();
       } finally {
-        chunks.forEach(_overwrite);
+        await overwriteInTurns([?only, ...answer.held]);
       }
     }),
   );
@@ -282,7 +292,7 @@ final class SealedObjects {
     final frame = _frameOf(inner, entry);
     final dataKey = await _dataKeyOf(key, entry);
     final prk = sealPrk(dataKey, entry.header.salt);
-    _overwrite(dataKey);
+    overwrite(dataKey);
     final cipher = _ciphers[entry.header.cipherId]!;
     final head8 = entry.header.head8;
     final keys = <CipherKey>[];
@@ -299,7 +309,7 @@ final class SealedObjects {
         try {
           keys.add(await cipher.importKey(bytes));
         } finally {
-          _overwrite(bytes);
+          overwrite(bytes);
         }
       }
       final seal = OpenSeal(
@@ -325,7 +335,7 @@ final class SealedObjects {
       }
       Error.throwWithStackTrace(error, stack);
     } finally {
-      _overwrite(prk);
+      overwrite(prk);
     }
   }
 
@@ -364,7 +374,7 @@ final class SealedObjects {
         runs: entry.runs,
       ).encode();
     } finally {
-      _overwrite(dataKey);
+      overwrite(dataKey);
     }
   }
 
@@ -595,5 +605,3 @@ Uint8List _randomBytes(Random random, int length) {
   }
   return bytes;
 }
-
-void _overwrite(Uint8List bytes) => bytes.fillRange(0, bytes.length, 0);

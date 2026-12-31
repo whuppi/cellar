@@ -12,13 +12,16 @@
 library;
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/apple_flush.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
-import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_fcntl_sync.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_descriptor_path.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_sync.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_zlib.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 
 /// The 61-byte binary plist that macOS's property layer writes to
 /// the exclusion attribute, read back with `getxattr` after
@@ -90,7 +93,7 @@ const List<int> macosExclusionValue = [
 /// macOS: XNU's numbers and flush calls, and the exclusion's value on macOS.
 class MacosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
   /// Creates a macOS port using [helperIsolate] for synchronous native calls.
-  MacosFileSystemOs({super.helperIsolate});
+  MacosFileSystemOs({super.helperIsolate, super.longCalls});
 
   @override
   UnixNumbers get numbers => xnuNumbers;
@@ -102,7 +105,14 @@ class MacosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
   Future<HeldFile?> holdOpen(String path) async => null;
 
   @override
+  late final SystemCrc32? systemCrc32 = zlibCrc32('/usr/lib/libz.1.dylib');
+
+  @override
   bool get cacheRootIsCleanedFileByFile => false;
+
+  @override
+  Future<String?> pathOfDescriptor(int descriptor) async =>
+      xnuPathOfDescriptor(descriptor);
 
   /// `F_BARRIERFSYNC` orders the writes of one device and puts none on the
   /// media.
@@ -121,17 +131,7 @@ class MacosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
     required List<String> files,
     required List<String> folders,
     required Durability level,
-  }) {
-    final errno = numbers.errno;
-    return flushPosix(
-      files: files,
-      folders: folders,
-      how: level == Durability.strict
-          ? UnixSync.fullFsync
-          : UnixSync.barrierFsync,
-      errno: errno,
-      syncPath: (path, how) => xnuSyncPath(path, how, errno),
-      helperIsolate: helperIsolatePort,
-    );
-  }
+  }) =>
+      AppleFlush.of(helperIsolatePort)
+          .flush(files: files, folders: folders, level: level);
 }

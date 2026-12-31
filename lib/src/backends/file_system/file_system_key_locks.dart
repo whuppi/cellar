@@ -60,10 +60,12 @@ final class FileSystemKeyLocks implements KeyLocks {
       await opening(key);
       final StoreLock lock;
       try {
-        lock = await os.lockFile(
-          pathOf(space, key),
-          wait: wait ? lockWait : Duration.zero,
-          shared: !exclusive,
+        lock = keptUntilReleased(
+          await os.lockFile(
+            pathOf(space, key),
+            wait: wait ? lockWait : Duration.zero,
+            shared: !exclusive,
+          ),
         );
       } on LockBusy catch (busy, stack) {
         if (!wait) return null;

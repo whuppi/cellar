@@ -291,7 +291,7 @@ RuleRun _p4(List<String> files) {
 /// have no such list, so they are not checked here.
 final _symbolHomes = [
   (
-    RegExp(r'''['"](flock|open|close|fsync|link|strerror)['"]'''),
+    RegExp(r'''['"](flock|open|close|fdopen|fclose|fsync|link|strerror)['"]'''),
     'shared/unix/',
   ),
   (
@@ -300,6 +300,13 @@ final _symbolHomes = [
   ),
   (RegExp(r'''['"](__errno_location)['"]'''), 'platform/linux/'),
   (RegExp(r'''['"](__errno)['"]'''), 'platform/android/'),
+  // The lookup and not the bare name, which is also a field of stored records.
+  (
+    RegExp(
+      r'''(?:providesSymbol|lookup\w*(?:<[^;]*?>)?)\(\s*['"](crc32)['"]''',
+    ),
+    'shared/unix/',
+  ),
 ];
 
 RuleRun _p5(List<String> files) {
@@ -321,16 +328,115 @@ RuleRun _p5(List<String> files) {
   );
 }
 
+/// Where native calls may be imported. In lib/ it is behind the switch of the
+/// filesystem backend, since the web build must never see `dart:ffi`. In test/
+/// it is the folders that test a binding itself: every other test drives the
+/// port.
+const _nativeCallHomes = [
+  _os,
+  'test/platform/native/unix_ffi/',
+  'test/platform/native/win32_ffi/',
+];
+
+RuleRun _p9(List<String> libFiles) {
+  final files = [...libFiles, ...dartFilesUnder('test')];
+  final out = <Breach>[];
+  for (final path in files) {
+    if (_nativeCallHomes.any(path.startsWith)) continue;
+    for (final directive in directivesOf(_read(path))) {
+      for (final uri in directive.uris) {
+        if (uri == 'dart:ffi' || uri.startsWith('package:ffi/')) {
+          out.add(Breach('P9', path, 'imports $uri'));
+        }
+      }
+    }
+  }
+  return RuleRun(
+    'P9',
+    'native calls are imported only under os/ and by the tests of a binding',
+    files.length,
+    out,
+  );
+}
+
+final _bareCrc32 = RegExp(r'\bCrc32\(\)');
+
+final _ask = RegExp(r'LoopShare\s*\.\s*due');
+final _askedAndAwaited = RegExp(
+  r'if \(LoopShare\.due(At)?\((?:[^()]|\([^()]*\))*\) case final turn\?\) '
+  r'await turn;',
+);
+
+/// Whether every ask of the event loop's share in [source] awaits the turn it is
+/// given.
+bool asksAwaitTheirTurn(String source) =>
+    _ask.allMatches(source).length ==
+    _askedAndAwaited.allMatches(source).length;
+
+/// An ask whose turn is not awaited is counted by the law of asks and lets
+/// nothing else run.
+RuleRun _s4(List<String> files) {
+  final out = <Breach>[];
+  var checked = 0;
+  for (final path in files) {
+    final source = _read(path);
+    if (!_ask.hasMatch(source)) continue;
+    checked++;
+    if (!asksAwaitTheirTurn(source)) {
+      out.add(
+        Breach(
+          'S4',
+          path,
+          'asks in another form than '
+              '`if (LoopShare.due() case final turn?) await turn;`',
+        ),
+      );
+    }
+  }
+  return RuleRun(
+    'S4',
+    'an ask for a turn of the event loop awaits it, in one form',
+    checked,
+    out,
+  );
+}
+
+/// The filesystem store has a sum of the system's own. One that is made without
+/// it takes the tables and gives the same value, so nothing else tells.
+RuleRun _s3(List<String> files) {
+  const home = 'lib/src/backends/file_system/';
+  final out = <Breach>[];
+  var checked = 0;
+  for (final path in files.where((path) => path.startsWith(home))) {
+    checked++;
+    if (_bareCrc32.hasMatch(_read(path))) {
+      out.add(Breach('S3', path, 'makes a Crc32() without the system'));
+    }
+  }
+  return RuleRun(
+    'S3',
+    'the filesystem store makes a checksum by StoreContext.newCrc32',
+    checked,
+    out,
+  );
+}
+
 final _constInt = RegExp(r'\bconst int (\w+)');
 
-/// The `const int`s that are not OS numbers, each with its reason: a retry
-/// count, the byte a lock is taken on, a read's buffer size, and the message
-/// id of the helper's stop request.
+/// The `const int`s that are not OS numbers, each with its reason: two retry
+/// counts, the byte a lock is taken on, a read's buffer size, the message id of
+/// the helper's stop request, and how many bytes one sum is handed.
 const _notOsNumbers = {
   '_interruptedTries',
   '_lockedByte',
+  '_makeRounds',
   '_readChunk',
+  '_openRounds',
+  '_streamPiece',
+  'directLength',
+  'longCallsAtOnce',
   '_stopId',
+  '_sumBlock',
 };
 
 RuleRun _p6(List<String> files) {
@@ -712,7 +818,7 @@ const _mayLock = {
   'owners.dart',
   'volume_folders.dart',
 };
-final _lockFile = RegExp(r'\blockFile\(');
+final _lockFile = RegExp(r'\b(?:lockFile|openLockFile)\(');
 
 RuleRun _s2(List<String> files) {
   final out = <Breach>[];
@@ -729,6 +835,123 @@ RuleRun _s2(List<String> files) {
     'lockFile is called from the lock owners under store/ only',
     checked,
     out,
+  );
+}
+
+/// What a file does with a lock that may let it go early, or make it fail to
+/// compile.
+final class _LockHolders extends RecursiveAstVisitor<void> {
+  _LockHolders(CompilationUnit unit) {
+    for (final declaration in unit.declarations.whereType<ClassDeclaration>()) {
+      final implemented = declaration.implementsClause?.interfaces ?? [];
+      final names = {for (final type in implemented) type.name.lexeme};
+      final name = declaration.namePart.typeName.lexeme;
+      if (names.contains('StoreLock')) {
+        _locks.add(name);
+        for (final field
+            in declaration.body.members.whereType<FieldDeclaration>()) {
+          _behindLocks.add(field.fields.type?.toSource() ?? '');
+        }
+      }
+      if (names.contains('StoreLock') || names.contains('Finalizable')) {
+        _finalizable.add(name);
+      }
+    }
+  }
+
+  final Set<String> _locks = {};
+
+  /// The types of what a lock holds: a lock leads to it, so it lives as long.
+  final Set<String> _behindLocks = {};
+  final Set<String> _finalizable = {};
+  final List<String> breaches = [];
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) {
+    final name = node.namePart.typeName.lexeme;
+    final source = node.toSource();
+    if (_finalizable.contains(name) &&
+        RegExp('\\bconst $name(\\.\\w+)?\\(').hasMatch(source)) {
+      breaches.add('$name is Finalizable and has a constant constructor');
+    }
+    super.visitClassDeclaration(node);
+  }
+
+  @override
+  void visitFieldDeclaration(FieldDeclaration node) {
+    // A field that holds a function which answers a lock holds no lock.
+    final held = node.fields.type;
+    final type = held is GenericFunctionType ? '' : held?.toSource() ?? '';
+    if (RegExp(r'\bStoreLock\b').hasMatch(type)) {
+      final file = node.root.toSource();
+      for (final field in node.fields.variables) {
+        final name = field.name.lexeme;
+        // The release may go through a local variable that took the field.
+        final names = {
+          name,
+          for (final m in RegExp(
+            '\\b(\\w+) = (?:this\\.)?$name;',
+          ).allMatches(file))
+            m.group(1)!,
+        };
+        if (!names.any(
+          (n) => RegExp('\\b$n[?!]?\\.release\\(\\)').hasMatch(file),
+        )) {
+          breaches.add('$name holds a lock and nothing here releases it');
+        }
+      }
+    }
+    super.visitFieldDeclaration(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    super.visitMethodInvocation(node);
+    if (node.methodName.name != 'attach' ||
+        !node.root.toSource().contains('NativeFinalizer')) {
+      return;
+    }
+    final value = node.argumentList.arguments.first.toSource();
+    final body = node.thisOrAncestorOfType<FunctionBody>()?.toSource() ?? '';
+    final made = RegExp('\\b$value = (\\w+)(?:\\.\\w+)?\\(')
+        .firstMatch(body)
+        ?.group(1);
+    // An open file that is locked many times is what its locks hold.
+    final leads =
+        _locks.contains(made) ||
+        (_finalizable.contains(made) && _behindLocks.contains(made));
+    if (!leads || !RegExp('\\breturn $value;').hasMatch(body)) {
+      breaches.add('attaches $value, which is not the lock it returns');
+    }
+  }
+}
+
+/// How [source], a file of the filesystem backend, may lose a lock that is
+/// held: a finalizer on an object other than the lock its caller gets or the
+/// open file that its locks hold, a field
+/// that holds a lock nothing in the file releases (the compiler drops a field
+/// nobody reads, and the collector then closes the lock), or a constant
+/// constructor of a `Finalizable` class, which an incremental build refuses.
+List<String> lockBreaches(String source) {
+  final unit = _parse(source);
+  final holders = _LockHolders(unit);
+  unit.accept(holders);
+  return holders.breaches;
+}
+
+RuleRun _s5(List<String> files) {
+  final backend = [
+    for (final path in files)
+      if (path.startsWith('lib/src/backends/file_system/')) path,
+  ];
+  return RuleRun(
+    'S5',
+    'a lock is finalized as itself, and a field that holds one is released',
+    backend.length,
+    [
+      for (final path in backend)
+        for (final what in lockBreaches(_read(path))) Breach('S5', path, what),
+    ],
   );
 }
 
@@ -894,6 +1117,33 @@ RuleRun _t1(List<String> files) {
   );
 }
 
+const _limitHome = '${_os}shared/dart_io/call_limit.dart';
+final _limitNumber = RegExp(r'\b(directLength|longCallsAtOnce)\b');
+
+/// The numbers of the call limit that the code of [source] names. A comment may
+/// name them.
+List<String> limitNumbersIn(String source) => [
+  if (_limitNumber.hasMatch(source))
+    for (final m in _limitNumber.allMatches(_parse(source).toSource()))
+      m.group(1)!,
+];
+
+RuleRun _p10(List<String> files) {
+  final out = <Breach>[];
+  for (final path in files) {
+    if (path == _limitHome) continue;
+    for (final name in limitNumbersIn(_read(path))) {
+      out.add(Breach('P10', path, 'reads $name'));
+    }
+  }
+  return RuleRun(
+    'P10',
+    'the numbers of the call limit are read in call_limit.dart alone',
+    files.length,
+    out,
+  );
+}
+
 RuleRun _t2(List<String> files) {
   const kit = 'lib/src/testing/kit/';
   final out = <Breach>[];
@@ -957,8 +1207,13 @@ List<RuleRun> runLayoutRules() {
     _p7(files),
     _p7b(files),
     _p8(files),
+    _p9(files),
+    _p10(files),
     _s1(files),
     _s2(files),
+    _s3(files),
+    _s4(files),
+    _s5(files),
     _i1(files),
     _c1(files),
     _size(files),

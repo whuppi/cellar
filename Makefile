@@ -22,12 +22,21 @@ TEST_RESULTS_DIR ?= test-results
 SLOWDOWN ?= 1
 export SLOWDOWN
 TIMEOUT := --timeout=$(SLOWDOWN)x
+# What a compiled run does with the law of test/batteries/blocking_battery.dart, how
+# long one call may hold the isolate: judged, or printed, which writes how near each
+# call came to the limit and fails nothing. The rows of CI set printed: a shared
+# machine stops at times of its own.
+BLOCK_LAW ?= judged
+ifeq ($(filter judged printed,$(BLOCK_LAW)),)
+$(error BLOCK_LAW must be judged or printed, not $(BLOCK_LAW))
+endif
+export BLOCK_LAW
 VERBOSE := $(if $(CI),--verbose,)
 
 .PHONY: check hooks support support-write support-lock doc-samples doc-samples-write doc-samples-web \
         analyze analyze-example analyze-floor lint-shell platforms format test-guards words-guard \
         test test-unit test-web test-compat-long test-cross-version compat-fixtures compat-web-fixtures compat-sealed-fixtures compat-manifest test-device test-tools test-downgrade test-example test-byob verify-example \
-        test-archive test-headroom ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
+        archive archive-write test-headroom ask-mutation interface-members needs-write seal-vectors bench-seal migration-before migration-after migration-cases clean
 
 # ═══════════════════════════════════════════════════════════════════
 # § 1 — Gate
@@ -38,9 +47,8 @@ VERBOSE := $(if $(CI),--verbose,)
 #               Idempotent.
 # ═══════════════════════════════════════════════════════════════════
 
-# support:begin make-check
-check: lint-shell analyze analyze-floor platforms test-guards support test-unit test-tools test-downgrade analyze-example test-example test-byob test-web
-# support:end make-check
+# Written by hand: a new check of tool/support.yaml is added here too.
+check: lint-shell analyze analyze-floor platforms test-guards support archive test-unit test-tools test-downgrade analyze-example test-example test-byob test-web
 	@if [ -s $(NOT_RUN_LOG) ]; then echo "=== make check: not green, these did not run ==="; cat $(NOT_RUN_LOG); exit 1; fi
 
 # A target that uses cellar_ciphers cannot run where that package cannot be
@@ -176,10 +184,11 @@ lint-shell:
 #                    - package:web / dart:js_interop only under
 #                      test/platform/web/ or the web suite (the VM
 #                      suites must compile without a browser target)
-#                    - no dart:ffi in test/ outside
-#                      test/platform/native/win32_ffi/ — FFI stays behind
-#                      the FileSystemOs seam; tests drive the seam, not
-#                      the syscalls; that folder tests the Windows calls
+#                    - no dart:ffi outside the FileSystemOs seam in lib/ and
+#                      the two folders of test/platform/native/ that test a
+#                      binding itself, unix_ffi/ and win32_ffi/ — every
+#                      other test drives the seam, not the syscalls (rule P9
+#                      of test/guards/layout_rules.dart)
 #                    - dart:io in lib/src/backends/file_system/ only under
 #                      os/ (the backend may import FileSystemException
 #                      alone, to catch what the port throws)
@@ -263,10 +272,6 @@ test-guards: words-guard doc-samples doc-samples-web
 	if [ -n "$$bad" ]; then \
 	  echo "browser-only import outside test/platform/web/ or the web"; \
 	  echo "runner — everything else must compile without a browser:"; \
-	  echo "$$bad"; exit 1; fi
-	@bad=$$(grep -rln "dart:ffi" test/ --include="*.dart" | grep -v "^test/platform/native/win32_ffi/" || true); \
-	if [ -n "$$bad" ]; then \
-	  echo "dart:ffi in a test outside test/platform/native/win32_ffi/ — FFI stays behind the FileSystemOs seam; that folder tests the Windows calls themselves:"; \
 	  echo "$$bad"; exit 1; fi
 	@bad=$$(grep -rlE "import 'dart:io'" lib/src/backends/file_system --include="*.dart" \
 	  | grep -v "^lib/src/backends/file_system/os/" \
@@ -397,7 +402,10 @@ test-guards: words-guard doc-samples doc-samples-web
 #
 # make test        Unit (VM) + the same batteries in Chrome.
 # make test-unit   Every battery + conformance + the native-only
-#                  suites (real filesystem, OS seam) on the VM.
+#                  suites (real filesystem, OS seam) on the VM. How long a
+#                  call holds the isolate runs once more in a compiled
+#                  program, which alone is held to the law (the tag
+#                  `blocking`; BLOCK_LAW=printed judges nothing).
 # make test-web    The SAME batteries in real Chrome, plus the browser-
 #                  only suites (IndexedDB, Blob URLs) — `dart test`, NOT
 #                  `flutter test --platform chrome` (CanvasKit hang; see
@@ -559,6 +567,8 @@ test-unit:
 	@echo "=== Unit: VM (batteries + conformance + native suites) ==="
 	@mkdir -p $(TEST_RESULTS_DIR)
 	$(DART) test $(TIMEOUT) $(UNIT_TEST_DIRS) -p vm --exclude-tags=stress,cross-version,committed-stores --file-reporter json:$(TEST_RESULTS_DIR)/unit.json
+	@echo "=== Unit: how long a call holds the isolate, compiled (nothing beside it) ==="
+	$(DART) test $(TIMEOUT) test/runners/native_runner_test.dart test/runners/native_file_system_runner_test.dart -p vm -c exe --tags=blocking --concurrency=1 -r expanded --file-reporter json:$(TEST_RESULTS_DIR)/blocking.json
 	@echo "=== Unit: the committed stores of the releases (nothing beside them) ==="
 	$(DART) test $(TIMEOUT) test/runners/native_committed_stores_runner_test.dart -p vm --concurrency=1 --file-reporter json:$(TEST_RESULTS_DIR)/committed-stores.json
 	@echo "=== Unit: stress (one real folder, two writers) ==="
@@ -593,6 +603,8 @@ test-byob:
 # The suite uses nothing of cellar_ciphers, but pub resolves the whole app, so
 # where that package cannot be had it gets an empty one of that name. The tour, which
 # uses it, then does not run, and one line says so.
+# Both are one command with one report, test-results/device.json: on CI the Android
+# row is judged by it.
 DEVICE ?= $(or $(IOS_SIMULATOR_UDID),$(shell adb devices 2>/dev/null | awk 'NR > 1 && $$2 == "device" { print $$1; exit }'))
 
 test-device:
@@ -606,13 +618,14 @@ test-device:
 	  printf 'name: cellar_ciphers\nenvironment:\n  sdk: ^3.14.0\n' > example_flutter/.dart_tool/no_ciphers/pubspec.yaml; \
 	  printf 'dependency_overrides:\n  cellar_ciphers:\n    path: .dart_tool/no_ciphers\n' > example_flutter/pubspec_overrides.yaml ;; \
 	*) exit 1 ;; esac; \
-	rc=0; cd example_flutter && $(FLUTTER) test $(TIMEOUT) integration_test/suite_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json || rc=$$?; \
+	files=integration_test/suite_test.dart; \
 	if [ $$had -eq 0 ]; then \
-	  echo "=== Device: the example tour in example_flutter on $(DEVICE) ==="; \
-	  $(FLUTTER) test $(TIMEOUT) integration_test/tour_test.dart -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device-tour.json || rc=$$?; \
+	  files="$$files integration_test/tour_test.dart"; \
+	  echo "=== Device: and the example tour ==="; \
 	else \
-	  echo "=== Device: the example tour did not run. This run says something of cellar's suite only, and nothing of the example ==="; \
+	  echo "=== Device: the example tour does not run. This run says something of cellar's suite only, and nothing of the example ==="; \
 	fi; \
+	rc=0; cd example_flutter && $(FLUTTER) test $(TIMEOUT) $$files -d $(DEVICE) --file-reporter json:$(abspath $(TEST_RESULTS_DIR))/device.json || rc=$$?; \
 	rm -rf build/test; exit $$rc
 
 # The phone app's copy of the tour: a Flutter app cannot import example/main.dart
@@ -698,8 +711,8 @@ test-hung:
 interface-members:
 	@$(DART) run tool/interface_members.dart
 
-# make needs-write    Writes the generated blocks of README.md from
-#                     tool/needs.yaml. test-guards fails while they differ.
+# make needs-write    Writes the generated blocks of README.md and
+#                     docs/CAPABILITY_ROADMAP.md from tool/needs.yaml. test-guards fails while they differ.
 needs-write:
 	@$(DART) run tool/needs.dart
 
@@ -710,12 +723,15 @@ PYTHON ?= python3
 seal-vectors:
 	@$(PYTHON) tool/seal_vectors.py
 
-# make test-archive   What the published archive holds. test-guards runs the
-#                     same file; the release workflow runs it before it
-#                     publishes.
-test-archive:
-	@$(DART) pub get >/dev/null
-	@$(DART) test $(TIMEOUT) test/guards/archive_guard_test.dart
+# make archive        The archive that pub would upload, held to a list of its
+#                     files with a reason for each and to a size, in
+#                     tool/archive.tsv. The release uploads the file this
+#                     target checked.
+# make archive-write  Writes the size of that list again.
+archive:
+	@DART="$(DART)" bash tool/ci_tool.sh tool/check_archive.sh
+archive-write:
+	@DART="$(DART)" bash tool/ci_tool.sh tool/check_archive.sh --write-size
 
 # make test-headroom  Runs each runner file alone and names every test that uses
 #                     more than half of its bound. FILES picks the files. The

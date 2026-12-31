@@ -16,20 +16,56 @@ import 'chunk_drain_race_battery.dart'
 /// The error a removal raises that is no storage error.
 final StateError _fault = StateError('a fault that is no storage error');
 
-/// An old store whose chunk deletes raise `_fault` once `armed` is set.
+/// An old store whose chunk deletes raise `_fault` once `armed` is set, and wait
+/// for `held` before that when it is there.
 final class _FaultyDelete extends ForwardingBackend {
   _FaultyDelete(super.inner);
 
   bool armed = false;
+  Completer<void>? held;
+
+  /// Completes when the first delete is about to raise it.
+  final Completer<void> met = Completer();
 
   @override
   BackendCapabilities get capabilities => inner.capabilities;
 
   @override
   Future<void> delete(String key, {String? ifMatch}) async {
-    if (armed && key.endsWith('__g0__c0')) throw _fault;
+    if (armed && key.endsWith('__g0__c0')) {
+      if (!met.isCompleted) met.complete();
+      await held?.future;
+      throw _fault;
+    }
     await inner.delete(key, ifMatch: ifMatch);
   }
+}
+
+/// A layer whose drain is over and whose one key is deleted while a stream of it
+/// is open: the removal of its chunks is owed to the end of the stream.
+Future<({_FaultyDelete old, ChunkedBackendUpgrade up, PausedStream paused})>
+_owedRemoval(InMemoryBackend inner) async {
+  await writeOldTwoChunks(inner, 'k', 0);
+  final old = _FaultyDelete(inner);
+  final current = GatedStore(InMemoryBackend())..refuseWrites = true;
+  final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+  final paused = PausedStream(up.readStream('k'));
+  await paused.ready;
+  await up.delete('k');
+  await chunkedBackendUpgradeDrained(up);
+  return (old: old, up: up, paused: paused);
+}
+
+/// The next open of the old store [inner] removes all that is left in it.
+Future<void> _nextOpenFinishes(InMemoryBackend inner) async {
+  expect(await keysOf(inner), isNotEmpty);
+  final next = ChunkedBackendUpgrade(
+    oldStore: inner,
+    current: InMemoryBackend(),
+  );
+  await chunkedBackendUpgradeDrained(next);
+  expect(await keysOf(inner), isEmpty);
+  await next.dispose();
 }
 
 Future<void> _turns([int count = 60]) async {
@@ -38,10 +74,10 @@ Future<void> _turns([int count = 60]) async {
   }
 }
 
-/// The two proofs of the upgrade's background removals: a stream that ends
-/// after `dispose` began leaves the owed removal for the next open, and an
-/// error in a removal that is no storage error reaches the zone. Then its
-/// hearing callbacks: one that throws fails no upgrade and no write.
+/// The proofs of the upgrade's background work: a stream that ends after
+/// `dispose` began leaves the owed removal for the next open, and an error that is
+/// no storage error, in a removal or in the drain, is heard once. Then its hearing
+/// callbacks: one that throws fails no upgrade and no write.
 void runChunkGuardBattery() {
   group('a hearing callback of the upgrade that throws', () {
     test(
@@ -132,23 +168,89 @@ void runChunkGuardBattery() {
 
     test('an error that is no storage error, raised by a removal that a '
         'stream ended, reaches the zone', () async {
-      final errors = <Object>[];
       final inner = InMemoryBackend(keyLocks: MemoryKeyLocks());
-      await writeOldTwoChunks(inner, 'k', 0);
-      final old = _FaultyDelete(inner);
-      final current = GatedStore(InMemoryBackend())..refuseWrites = true;
-      await runZonedGuarded(() async {
-        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-        final paused = PausedStream(up.readStream('k'));
-        await paused.ready;
-        await up.delete('k');
+      final errors = await heardByZone(() async {
+        final (:old, :up, :paused) = await _owedRemoval(inner);
         old.armed = true;
         await paused.resumed();
         await _turns();
         await up.dispose();
-      }, (error, stack) => errors.add(error));
+      });
       expect(errors, hasLength(1));
       expect(identical(errors.single, _fault), isTrue);
+      await _nextOpenFinishes(inner);
+    }, timeout: t(30));
+
+    test('and is thrown by a dispose that waits for the removal, which the '
+        'zone then does not hear', () async {
+      final inner = InMemoryBackend(keyLocks: MemoryKeyLocks());
+      late final ChunkedBackendUpgrade layer;
+      final errors = await heardByZone(() async {
+        final (:old, :up, :paused) = await _owedRemoval(inner);
+        layer = up;
+        old
+          ..armed = true
+          ..held = Completer();
+        await paused.resumed();
+        await old.met.future;
+        final disposed = expectLater(up.dispose(), throwsA(same(_fault)));
+        await _turns();
+        old.held!.complete();
+        await disposed;
+        await _turns();
+      });
+      expect(errors, isEmpty);
+      expect(layer.isDisposed, isTrue);
+      await _nextOpenFinishes(inner);
+    }, timeout: t(30));
+  });
+
+  group('an error of the drain that is no storage error', () {
+    test('reaches the zone once, every call and the dispose work on, and the '
+        'next sweep moves what is left', () async {
+      final inner = InMemoryBackend(keyLocks: MemoryKeyLocks());
+      for (final key in ['k', 'z']) {
+        await writeOldTwoChunks(inner, key, 0);
+      }
+      final old = _FaultyDelete(inner)..armed = true;
+      final current = InMemoryBackend();
+      final errors = await heardByZone(() async {
+        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+        await old.met.future;
+        await _turns();
+        expect(await up.read('k'), [1, 2, 3, 4]);
+        expect(await up.read('z'), [1, 2, 3, 4]);
+        old.armed = false;
+        await up.capabilities.leftovers!.sweep();
+        expect(await keysOf(inner), isEmpty);
+        expect(await current.read('z'), [1, 2, 3, 4]);
+        await up.dispose();
+      });
+      expect(errors, [same(_fault)]);
+    }, timeout: t(30));
+
+    test('is thrown by a dispose that waits for the drain, which the zone then '
+        'does not hear, and the next open finishes the move', () async {
+      final inner = InMemoryBackend(keyLocks: MemoryKeyLocks());
+      await writeOldTwoChunks(inner, 'k', 0);
+      final old = _FaultyDelete(inner)
+        ..armed = true
+        ..held = Completer();
+      final errors = await heardByZone(() async {
+        final up = ChunkedBackendUpgrade(
+          oldStore: old,
+          current: InMemoryBackend(),
+        );
+        await old.met.future;
+        final disposed = expectLater(up.dispose(), throwsA(same(_fault)));
+        await _turns();
+        old.held!.complete();
+        await disposed;
+        await _turns();
+        expect(up.isDisposed, isTrue);
+      });
+      expect(errors, isEmpty);
+      await _nextOpenFinishes(inner);
     }, timeout: t(30));
   });
 }

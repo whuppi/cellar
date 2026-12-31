@@ -43,6 +43,7 @@ import 'package:cellar/src/backends/file_system/os/shared/dart_io/dart_io_file_s
 import 'package:cellar/src/backends/file_system/os/shared/dart_io/no_backup_exclusion.dart';
 import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/random_hex.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
@@ -84,18 +85,21 @@ String listingPath(String path) {
   return long.startsWith(r'\\') ? long : path;
 }
 
-/// The entry [listed], which a listing of [asked] gave in the form
-/// [listingPath] makes, in cellar's form. Throws a [StateError] when [listed]
-/// is not below [asked]: the system answered for another folder.
-String listedForm(String listed, String asked) {
+/// What gives an entry of a listing of [asked], which comes back in the form
+/// [listingPath] makes, in cellar's form. The folder's own path is resolved once,
+/// for however many names. The answer throws a [StateError] for an entry that is
+/// not below [asked]: the system answered for another folder.
+String Function(String listed) listedFormsOf(String asked) {
   final prefix = listingPath(asked).replaceAll('/', r'\');
   final stem = prefix.endsWith(r'\') ? prefix : '$prefix\\';
-  final native = listed.replaceAll('/', r'\');
-  if (!native.startsWith(stem)) {
-    throw StateError('a listing of $asked gives $listed, not below it');
-  }
-  final below = native.substring(stem.length).replaceAll(r'\', '/');
-  return asked.endsWith('/') ? '$asked$below' : '$asked/$below';
+  final folder = asked.endsWith('/') ? asked : '$asked/';
+  return (listed) {
+    final native = listed.replaceAll('/', r'\');
+    if (!native.startsWith(stem)) {
+      throw StateError('a listing of $asked gives $listed, not below it');
+    }
+    return '$folder${native.substring(stem.length).replaceAll(r'\', '/')}';
+  };
 }
 
 /// [path] with `.`, `..` and empty names resolved; the first [keep] names, the
@@ -122,6 +126,7 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   WindowsFileSystemOs({
     required this._calls,
     this.refusalWait = const Duration(seconds: 1),
+    super.longCalls,
   });
 
   final Win32Calls _calls;
@@ -146,6 +151,10 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
 
   @override
   String systemPath(String path) => windowsSeparators(path);
+
+  /// Windows documents no CRC-32 of its own for a program to call.
+  @override
+  SystemCrc32? get systemCrc32 => null;
 
   @override
   Uri fileUri(String path) => Uri.file(systemPath(path), windows: true);
@@ -237,32 +246,31 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
     bool shared = false,
   }) async {
     var created = false;
-    Future<StoreLock?> tryOpenAndLock() async {
-      final RandomAccessFile handle;
-      try {
-        handle = await File(path).open(mode: FileMode.append);
-      } on FileSystemException catch (error, stack) {
-        if (created) Error.throwWithStackTrace(error, stack);
-        created = true;
-        await createLockFile(path);
-        return tryOpenAndLock();
+    Future<StoreLock?> attempt() async {
+      for (var round = 1; ; round++) {
+        try {
+          return await _calls.tryLock(path, byte: _lockedByte, shared: shared);
+        } on LockOpenFailed catch (failed, stack) {
+          // Another instance can delete the file between its making and the
+          // open, as a sweep does with an owner's. It is made again then: the
+          // caller asked for a lock, and has it as soon as one file stays.
+          final gone = failed.error.osError?.errorCode == winErrorFileNotFound;
+          if (gone ? round > _makeRounds : created) {
+            Error.throwWithStackTrace(failed.error, stack);
+          }
+          created = true;
+          await createLockFile(path);
+        }
       }
-      try {
-        await handle.lock(
-          shared ? FileLock.shared : FileLock.exclusive,
-          _lockedByte,
-          _lockedByte + 1,
-        );
-      } on FileSystemException catch (error, stack) {
-        await handle.close();
-        if (error.osError?.errorCode == lockViolation) return null;
-        Error.throwWithStackTrace(error, stack);
-      }
-      return _WindowsLock(handle);
     }
 
-    return retryLock(path, wait, tryOpenAndLock);
+    return retryLock(path, wait, attempt);
   }
+
+  /// How often one attempt makes a lock file that is gone before its open. Each
+  /// time takes a delete in the moment between the two, so it is a bound for a
+  /// file that something else always deletes.
+  static const int _makeRounds = 16;
 
   @override
   Future<bool?> isLockFree(String path) async {
@@ -350,21 +358,20 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
   }
 
   /// A listing is always asked in the `\\?\` form (see [listingPath]), and each
-  /// entry comes back in cellar's form (see [listedForm]).
+  /// entry comes back in cellar's form (see [listedFormsOf]).
   @override
-  Stream<FolderEntry> listFolder(String path, {required bool recursive}) =>
-      super
-          .listFolder(listingPath(path), recursive: recursive)
-          .map(
-            (entry) => FolderEntry(
-              path: listedForm(entry.path, path),
-              isFile: entry.isFile,
-            ),
-          );
+  Stream<FolderEntry> listFolder(String path, {required bool recursive}) {
+    final form = listedFormsOf(path);
+    return super
+        .listFolder(listingPath(path), recursive: recursive)
+        .map(
+          (entry) => FolderEntry(path: form(entry.path), isFile: entry.isFile),
+        );
+  }
 
   @override
   Stream<String> linksUnder(String path) =>
-      super.linksUnder(listingPath(path)).map((link) => listedForm(link, path));
+      super.linksUnder(listingPath(path)).map(listedFormsOf(path));
 
   /// The name a delete renames [filePath] to before it removes it: in the same
   /// folder, the tombstone marker and a random stamp, so no clock can repeat a
@@ -540,27 +547,6 @@ class WindowsFileSystemOs extends DartIoFileSystemOs with NoBackupExclusion {
           wait: refusalWait,
         );
       }
-    }
-  }
-}
-
-final class _WindowsLock implements StoreLock {
-  _WindowsLock(this._handle);
-
-  final RandomAccessFile _handle;
-  bool _released = false;
-
-  @override
-  Future<void> release() async {
-    if (_released) return;
-    _released = true;
-    try {
-      await _handle.unlock(
-        WindowsFileSystemOs._lockedByte,
-        WindowsFileSystemOs._lockedByte + 1,
-      );
-    } finally {
-      await _handle.close();
     }
   }
 }

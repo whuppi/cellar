@@ -17,6 +17,7 @@ import 'package:cellar/src/backends/indexed_db/store/object_rows.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:web/web.dart' as web;
@@ -194,7 +195,7 @@ final class StoreHost implements OldObjectsHost {
       }
       final bytes = await part.read();
       onPart(bytes.length);
-      crc.add(bytes);
+      await addInTurns(crc, bytes);
       size += bytes.length;
     }
     return (size: size, crc: crc.value);

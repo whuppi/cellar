@@ -634,6 +634,7 @@ final class FileSystemBackend with DisposeGuard implements StorageBackend {
         ),
       );
     } finally {
+      await _clock.close();
       await helperIsolate.release();
     }
   }

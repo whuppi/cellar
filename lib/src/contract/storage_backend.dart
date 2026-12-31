@@ -162,6 +162,9 @@ abstract interface class StorageBackend {
   // ── Read ──
 
   /// Read as a byte stream. Primary read path.
+  ///
+  /// Each list it gives belongs to the caller, who may keep it or write over it:
+  /// the backend neither reads nor changes it afterwards.
   Stream<List<int>> readStream(String key);
 
   /// Read entire contents as bytes, held in memory: the bytes [readStream]

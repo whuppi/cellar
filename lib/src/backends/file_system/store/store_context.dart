@@ -4,6 +4,7 @@ import 'package:cellar/src/backends/file_system/os/spec_checked_os.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 
 /// What every part of one store reads: where the store is, how it was asked to
 /// behave, and the disk it lies on. Nothing here changes after the backend is
@@ -54,6 +55,9 @@ final class StoreContext {
 
   /// Whether the backend is disposed.
   bool get isDisposed => _isDisposed();
+
+  /// A checksum of no bytes yet, summed by the system where it can.
+  Crc32 newCrc32() => Crc32(os.systemCrc32);
 
   /// The names an earlier build left plain that could not be renamed, read and
   /// deleted under their old spelling until a later open renames them.

@@ -27,8 +27,8 @@ ranges:
   # each was measured. 2.28 is the oldest that was run, and the first of these
   # ranges holds cellar's own calls to it.
   linux-x64:         { stated: "glibc 2.28 and newer", arch: x64, source: "UPDATING.md#the-linux-versions", tracks: native/linux }
-  linux-arm64-dart-3.13: { stated: "glibc 2.28 and newer", arch: Arm64, source: "UPDATING.md#the-linux-versions" }
-  linux-arm64:       { stated: "glibc 2.34 and newer", arch: Arm64, source: "UPDATING.md#the-linux-versions" }
+  linux-arm64-dart-3.13: { stated: "glibc 2.28 and newer", arch: Arm64, source: "UPDATING.md#the-linux-versions", releases: linux }
+  linux-arm64:       { stated: "glibc 2.34 and newer", arch: Arm64, source: "UPDATING.md#the-linux-versions", releases: linux }
   # A browser's floor is the newest first version among the calls the seam
   # makes there and the calls of `needs`: the tool computes it, and nothing
   # here states it.
@@ -67,7 +67,7 @@ seams:
   web:    [lib/src/backends/indexed_db, lib/src/foundation/chunk_buffer, lib/src/foundation/event_loop, lib/src/foundation/monotonic]
   native: [lib/src/backends/file_system/os]
   runs_on:
-    - { files: [lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart, lib/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart], systems: [windows] }
+    - { files: [lib/src/backends/file_system/os/platform/windows/windows_file_system_os.dart, lib/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart, lib/src/backends/file_system/os/platform/windows/win32_nt_calls.dart, lib/src/backends/file_system/os/platform/windows/win32_nt_lock.dart], systems: [windows] }
     - { files: [lib/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart], systems: [ios, macos] }
     - { files: [lib/src/backends/file_system/os/shared/darwin/core_foundation_calls.dart, lib/src/backends/file_system/os/shared/darwin/xattr_calls.dart], systems: [ios, macos] }
     - { files: [lib/src/backends/file_system/os/platform/android/android_file_system_os.dart], systems: [android] }
@@ -77,7 +77,7 @@ seams:
     - { files: [lib/src/backends/file_system/os/platform/macos/macos_file_system_os.dart], systems: [macos] }
     - { files: [lib/src/backends/file_system/os/platform/ios/ios_file_system_os.dart], systems: [ios] }
     - { files: ["lib/src/backends/file_system/os/shared/unix/unix_*.dart", "lib/src/backends/file_system/os/shared/linux_kernel/*.dart"], systems: [android, ios, linux, macos] }
-    - { files: ["lib/src/backends/file_system/os/shared/darwin/xnu_fcntl_sync.dart", "lib/src/backends/file_system/os/shared/darwin/darwin_errno.dart"], systems: [ios, macos] }
+    - { files: ["lib/src/backends/file_system/os/shared/darwin/xnu_fcntl_sync.dart", "lib/src/backends/file_system/os/shared/darwin/darwin_errno.dart", "lib/src/backends/file_system/os/shared/darwin/apple_flush.dart", "lib/src/backends/file_system/os/shared/darwin/xnu_descriptor_path.dart"], systems: [ios, macos] }
 
 names:
   navigator: Navigator
@@ -110,7 +110,10 @@ exceptions:
     why: "looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor"
   - call: [native.fstat$INODE64, native.fstat]
     how: ignored
-    why: "read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there"
+    why: "read only by posixDeviceOf and posixLinksOf (unix_sync.dart), which run only on Apple systems, for the levels of a flush and for the lock file that stays open; Linux and Android flush with fsync alone, ask the kernel's /proc for an open file, and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there"
+  - call: [native.crc32]
+    how: ignored
+    why: "looked up only after the system's zlib has opened and providesSymbol says the name is there (unix_zlib.dart), and taken only when it gives the standard's check value; anywhere else the tables of crc32.dart sum, so no floor is set by it"
   - call: [FileSystemFileHandle.createWritable, "FileSystemWritableFileStream.*"]
     how: detected
     variant: no-writable-files
@@ -126,7 +129,10 @@ runners:
 
 unread:
   - .github/PULL_REQUEST_TEMPLATE.md
+  - CHANGELOG.md
+  - CHANGELOG.pre.md
   - CONTRIBUTING.md
+  - README.md
   - SECURITY.md
   - example_flutter/README.md
   - example_flutter/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md
@@ -157,7 +163,7 @@ checks:
       - { name: compat-manifest, kind: sync, subject: source, data: [test/fixtures/compat], write: compat-manifest }
       - { name: seal-vector-copies, kind: sync, subject: source, data: [test/vectors, lib/src/testing/seal_cipher/seal_vectors.dart], write: seal-vectors }
       - { name: example-tour, kind: sync, subject: source, data: [example/main.dart, example_flutter/lib/tour.dart], write: example-tour }
-      - { name: readme-needs, kind: sync, subject: doc, data: [README.md, tool/needs.yaml], write: needs-write }
+      - { name: readme-needs, kind: sync, subject: doc, data: [README.md, docs/CAPABILITY_ROADMAP.md, tool/needs.yaml], write: needs-write }
       - { name: guide-samples, kind: build, subject: doc, data: [docs/MIGRATION.md] }
       - { name: docs-and-changelog, kind: lint, subject: doc, data: [README.md, docs, example/README.md, CHANGELOG.md, CHANGELOG.pre.md, test/doc_samples] }
   support:
@@ -218,8 +224,18 @@ checks:
     not_in_check: "it needs a booted phone; the Checks run runs it on the emulator and the simulator"
     proves:
       - { name: suite-on-a-phone, kind: test, subject: product }
-  # No row: the release workflow runs it before it publishes.
-  test-archive:   { group: release, title: Archive, kind: lint, subject: artifact, data: [.pubignore, test/guards/archive_guard_test.dart], timeout_minutes: 10, not_in_check: "test-guards runs the same file" }
+  # The archive holds the README and the changelog, so its row keeps them. The
+  # release runs the same target on its stamped tree and uploads that file.
+  archive:
+    group: pkg
+    title: Archive
+    world: native
+    at: { system: linux, cpu: x64, sdk: pinned }
+    keys: { unread: keep }
+    timeout_minutes: 10
+    proves:
+      - { name: archive-list, kind: lint, subject: artifact, data: [.pubignore, tool/archive.tsv] }
+      - { name: archive-size, kind: budget, subject: artifact, data: [tool/archive.tsv], write: archive-write }
 
 worlds:
   native:
@@ -248,7 +264,7 @@ worlds:
       - at: { system: windows, cpu: arm64 }
         verdict: argued
         rests_on: { system: windows, cpu: x64 }
-        why: "Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU"
+        why: "Windows on arm64 makes the same calls of ntdll and kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU"
   web:
     view: [browser, host]
     factors:
@@ -375,7 +391,7 @@ worlds:
       phone:
         title_base: true
         values:
-          android: { title: Android emulator, keys: { android-emulator: true, hw-accel: true, api-level: "37.0", android-emulator-reconcile: false } }
+          android: { title: Android emulator, keys: { android-emulator: true, hw-accel: true, api-level: "37.0", report-json: test-results/device.json } }
           iphone:  { title: iPhone simulator, keys: { ios-simulator: true } }
       cpu:
         values: [x64, arm64, arm32]
@@ -410,6 +426,7 @@ rows:
   - { cell: native/platforms/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-guards/linux/x64/pinned,   runner: ubuntu-24.04 }
   - { cell: native/support/linux/x64/pinned,       runner: ubuntu-24.04 }
+  - { cell: native/archive/linux/x64/pinned,       runner: ubuntu-24.04 }
   - { cell: native/test-unit/linux/x64/pinned,     runner: ubuntu-24.04 }
   - { cell: native/test-downgrade/linux/x64/pinned, runner: ubuntu-24.04 }
   # Tests of 28 minutes, times 1.3, and a setup of 2: 82% and 86% of the default.

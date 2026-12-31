@@ -6,7 +6,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart';
-import 'package:cellar/cellar.dart' show BucketConfig, Cellar;
+import 'package:cellar/cellar.dart' show BucketConfig, Cellar, CellarEncryption;
 import 'package:cellar/src/format/specs/indexed_db/format_2_0.dart'
     show indexedDbObjectsRow2_0;
 import 'package:cellar/src/format/specs/part_store/format_1_0.dart'
@@ -20,7 +20,13 @@ import 'package:test/test.dart' show addTearDown;
 import '../../tool/compat/web/idb_io.dart' show deleteDatabases;
 import '../batteries/age_stamp_battery.dart';
 import '../batteries/ask_law_battery.dart';
+import '../batteries/asks_battery.dart';
+import '../batteries/blocking_battery.dart';
 import '../batteries/broken_fakes_battery.dart';
+import '../batteries/crc32_forms_battery.dart';
+import '../batteries/in_turns_battery.dart';
+import '../batteries/pause_battery.dart';
+import '../batteries/longest_block_battery.dart';
 import '../batteries/capability_law_battery.dart';
 import '../batteries/cellar_battery.dart';
 import '../batteries/cellar_dispose_open_battery.dart';
@@ -47,6 +53,7 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/encrypted_geometry_battery.dart';
 import '../batteries/encryption_asked_battery.dart';
 import '../batteries/encryption_types_battery.dart';
+import '../batteries/plaintext_left_battery.dart';
 import '../batteries/seal_cipher_battery.dart';
 import '../batteries/seal_format_battery.dart';
 import '../batteries/sealed_move_time_battery.dart';
@@ -118,9 +125,11 @@ import '../batteries/state_scope_battery.dart';
 import '../batteries/store_access_battery.dart';
 import '../batteries/stored_bytes_battery.dart';
 import '../batteries/stored_total_model_battery.dart';
+import '../batteries/stream_ownership_battery.dart';
 import '../batteries/testing_library_battery.dart';
 import '../batteries/callbacks_battery.dart';
 import '../batteries/cellar_names_stamp_battery.dart';
+import '../batteries/chunk_drain_blocking_battery.dart';
 import '../batteries/gate_refusal_battery.dart';
 import '../batteries/move_rewriting_battery.dart';
 import '../batteries/readme_encryption_claims_battery.dart';
@@ -153,6 +162,7 @@ import '../platform/web/indexed_db_helpers.dart';
 import '../platform/web/indexed_db_key_locks_battery.dart';
 import '../platform/web/indexed_db_metadata_rewrite_battery.dart';
 import '../platform/web/indexed_db_migrations_battery.dart';
+import '../platform/web/indexed_db_old_move_battery.dart';
 import '../platform/web/indexed_db_old_page_battery.dart';
 import '../platform/web/indexed_db_old_tab_battery.dart';
 import '../platform/web/indexed_db_other_writers_battery.dart';
@@ -258,9 +268,20 @@ void runWebBatteries() {
   runChunkBufferBattery();
   registerChunkBufferWebBattery();
   runEventLoopBattery();
+  runCrc32FormsBattery();
+  runLongestBlockBattery();
+  runPartStoreBlockingBattery();
+  runPartStoreAsksBattery();
+  runLoopAsksBattery();
+  runStreamOwnershipBattery('PartStoreBackend', partStoreOfTurns);
+  runOldStoreAsksBattery();
+  runInTurnsBattery();
+  runPartStorePauseBattery();
   runRethrowBattery();
   runWholeNumberBattery();
   runChunkRungBattery();
+  runChunkDrainInMemoryBattery();
+  runPlaintextLeftBattery();
   runChunkUncheckedCopyBattery();
   registerChunkShortBodyBattery();
   runChunkDrainRaceBattery();
@@ -401,6 +422,40 @@ void runWebBatteries() {
 
   // ── Browser-only: the substrate a VM cannot host ──
   var dbCounter = 0;
+  Future<BlockingStore> blockingStore() async {
+    final name = 'cellar_blocking_${dbCounter++}';
+    return ({CellarEncryption? encryption}) {
+      final cellar = Cellar(
+        name: name,
+        buckets: const {'default': blockingBucket},
+        encryption: encryption,
+      );
+      addTearDown(cellar.dispose);
+      return cellar;
+    };
+  }
+
+  // Chrome holds a page for 5 ms and more several times a second while a database
+  // works, with no cellar in it, so a listing here is a short one. The part store
+  // holds the long one to the law: it has the same loops, and no such gaps.
+  runBlockingBattery('IndexedDbBackend', blockingStore, listed: (64, 512));
+  runPauseBattery('IndexedDbBackend', blockingStore);
+  runStreamOwnershipBattery('IndexedDbBackend', blockingStore);
+  runAsksBattery(
+    'IndexedDbBackend',
+    blockingStore,
+    // The copy and the sum of each of the 4 parts of 4 MiB: 4 x 63.
+    write: (0, 252),
+    // The sum of each part, 4 x 63, and the join of the parts, 4 x (63 + 1).
+    read: (0, 508),
+  );
+  runLargeChunkDrainBattery(
+    'IndexedDbBackend',
+    () async => endsWithTest(
+      IndexedDbBackend(databaseName: 'cellar_drain_blocking_${dbCounter++}'),
+    ),
+    platformStep: blobOfOnePart,
+  );
   runMoveRewritingBattery(
     'IndexedDbBackend',
     () => endsWithTest(
@@ -881,6 +936,7 @@ void runWebBatteries() {
   runIndexedDbOtherWritersBattery();
   runIndexedDbStorageBattery();
   runIndexedDbMigrationsBattery();
+  runIndexedDbOldMoveBattery();
   runIndexedDbPersistenceBattery();
   runIndexedDbReservedSpaceBattery();
   registerIndexedDbSpecTests();

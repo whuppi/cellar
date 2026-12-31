@@ -1,4 +1,4 @@
-// The open changelog entry covers the change in the public names. A name the
+// The changelog entries since 1.0.0 cover the change in the public names. A name the
 // 1.0.0 release exports and HEAD does not is named in backticks in a Breaking or
 // Action bullet; a name HEAD exports and 1.0.0 did not is named in some bullet;
 // a new subtype of a class that 1.0.0 sealed is named in backticks in a Breaking
@@ -71,11 +71,13 @@ Set<String> _changed(Set<String> from, Set<String> other) {
 
 String _ownerOf(String name) => name.split(RegExp(r'[.(]')).first;
 
-/// The open entry of the pre-release changelog: the lines under its first `## `.
-List<String> _openEntry() {
+/// The entries of the pre-release changelog after 1.0.0, the open one and those a
+/// tag has released: together they tell of every change since the release that the
+/// names are compared with.
+List<String> _entriesSinceRelease() {
   final lines = File(_changelog).readAsLinesSync();
   final start = lines.indexWhere((l) => l.startsWith('## '));
-  final end = lines.indexWhere((l) => l.startsWith('## '), start + 1);
+  final end = lines.indexWhere((l) => l.startsWith('## 1.0.0'), start + 1);
   return lines.sublist(start + 1, end < 0 ? lines.length : end);
 }
 
@@ -120,7 +122,7 @@ void main() {
   final releaseRoot0 = releaseRoot();
   final release = _publicNames(releaseRoot0, _releaseLibraries);
   final head = _publicNames('.', _headLibraries);
-  final entry = _openEntry();
+  final entry = _entriesSinceRelease();
   final spans = _actionSpans(entry);
   final entryText = entry.join('\n');
 
@@ -139,21 +141,16 @@ void main() {
     },
   );
 
-  test(
-    'a name HEAD exports and 1.0.0 did not is in some bullet of the open entry',
-    () {
-      final findings = <String>[];
-      for (final name in _changed(head, release).toList()..sort()) {
-        final word = RegExp('\\b${RegExp.escape(_identifierOf(name))}\\b');
-        if (!word.hasMatch(entryText)) {
-          findings.add(
-            'added $name: its identifier is in no bullet of the open entry',
-          );
-        }
+  test('a name HEAD exports and 1.0.0 did not is in some bullet since', () {
+    final findings = <String>[];
+    for (final name in _changed(head, release).toList()..sort()) {
+      final word = RegExp('\\b${RegExp.escape(_identifierOf(name))}\\b');
+      if (!word.hasMatch(entryText)) {
+        findings.add('added $name: its identifier is in no bullet since 1.0.0');
       }
-      expect(findings, isEmpty, reason: findings.join('\n'));
-    },
-  );
+    }
+    expect(findings, isEmpty, reason: findings.join('\n'));
+  });
 
   test('a new subtype of a class 1.0.0 sealed is in a Breaking bullet', () {
     final releaseClasses = _classes(releaseRoot0);

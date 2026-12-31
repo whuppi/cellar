@@ -21,6 +21,9 @@ tags:
   # Opens the committed stores of the releases, whose time is the disk's: `make
   # test-unit` runs them with no other file beside them.
   committed-stores:
+  # How long a call holds the isolate: `make test-unit` runs these once more in a
+  # compiled program, which alone is held to the law.
+  blocking:
   # A release tag's real code on its own SDK, through run_tag.sh; `make
   # test-cross-version` runs it, `make check` leaves it out.
   cross-version:

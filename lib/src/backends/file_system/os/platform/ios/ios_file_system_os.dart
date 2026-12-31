@@ -17,13 +17,16 @@
 library;
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/apple_flush.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
-import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_fcntl_sync.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_descriptor_path.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_sync.dart';
+import 'package:cellar/src/backends/file_system/os/shared/unix/unix_zlib.dart';
 import 'package:cellar/src/contract/durability.dart';
+import 'package:cellar/src/foundation/crc32.dart';
 
 /// The 22 ASCII bytes `com.apple.MobileBackup` that iOS's property layer
 /// writes to the exclusion attribute, read back with `getxattr` after
@@ -55,6 +58,9 @@ const List<int> iosExclusionValue = [
 
 /// iOS: XNU's numbers and flush calls, and the exclusion's value on iOS.
 class IosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
+  /// Creates an iOS port using [helperIsolate] for synchronous native calls.
+  IosFileSystemOs({super.helperIsolate, super.longCalls});
+
   @override
   UnixNumbers get numbers => xnuNumbers;
 
@@ -65,29 +71,33 @@ class IosFileSystemOs extends UnixFileSystemOs with DarwinBackupExclusion {
   Future<HeldFile?> holdOpen(String path) async => null;
 
   @override
+  late final SystemCrc32? systemCrc32 = zlibCrc32('/usr/lib/libz.1.dylib');
+
+  @override
   bool get cacheRootIsCleanedFileByFile => true;
+
+  @override
+  Future<String?> pathOfDescriptor(int descriptor) async =>
+      xnuPathOfDescriptor(descriptor);
 
   /// `F_BARRIERFSYNC` orders the writes of one device and puts none on the
   /// media.
   @override
   Future<bool> keepsOrder(String first, {required String? then}) async =>
-      then != null && await onOneDevicePosix(first, then, numbers.errno);
+      then != null &&
+      await onOneDevicePosix(
+        first,
+        then,
+        numbers.errno,
+        helperIsolate: helperIsolatePort,
+      );
 
   @override
   Future<void> flush({
     required List<String> files,
     required List<String> folders,
     required Durability level,
-  }) {
-    final errno = numbers.errno;
-    return flushPosix(
-      files: files,
-      folders: folders,
-      how: level == Durability.strict
-          ? UnixSync.fullFsync
-          : UnixSync.barrierFsync,
-      errno: errno,
-      syncPath: (path, how) => xnuSyncPath(path, how, errno),
-    );
-  }
+  }) =>
+      AppleFlush.of(helperIsolatePort)
+          .flush(files: files, folders: folders, level: level);
 }

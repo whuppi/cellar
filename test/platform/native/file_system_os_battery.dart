@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:cellar/cellar.dart';
@@ -21,6 +22,7 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/win32_number
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_backup_exclusion.dart';
 import 'package:cellar/src/testing/kit/list_all.dart';
+import 'package:cellar/src/foundation/event_loop/event_loop.dart';
 import 'package:test/test.dart';
 
 import '../../harness/dart_io_win32_calls.dart';
@@ -244,6 +246,13 @@ class _CountedDeletes implements Win32Calls {
   @override
   Future<void> createHardLink(String existingPath, String linkPath) =>
       _real.createHardLink(existingPath, linkPath);
+
+  @override
+  Future<StoreLock?> tryLock(
+    String path, {
+    required int byte,
+    required bool shared,
+  }) => _real.tryLock(path, byte: byte, shared: shared);
 }
 
 void registerAppleBackupEncodingTest() {
@@ -1222,6 +1231,100 @@ void registerFileSystemOsTests() {
         );
       },
     );
+
+    test('a file and a range are read whole at every length around a slice, '
+        'and end where the file ends', () async {
+      final dir = await makeTempDir('os_seam_slices_');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}${Platform.pathSeparator}object';
+      const slice = 1024 * 1024;
+      final os = currentFileSystemOs();
+      for (final length in [0, 1, slice - 1, slice, slice + 1, 3 * slice + 5]) {
+        final written = Uint8List.fromList(
+          List<int>.generate(length, (i) => (i * 7 + 3) & 0xFF),
+        );
+        await File(path).writeAsBytes(written);
+        expect(await os.readFile(path), written, reason: '$length');
+        for (final (start, wanted) in [
+          (0, length),
+          (0, length + 10 * slice),
+          (length ~/ 2, 2 * slice),
+          (length, 2 * slice),
+          (length + 5, 2 * slice),
+        ]) {
+          expect(
+            await os.readFileRange(path, start: start, length: wanted),
+            written.sublist(min(start, length), min(start + wanted, length)),
+            reason: '$wanted from $start of $length',
+          );
+        }
+      }
+    }, timeout: t(15));
+
+    test(
+      'the path of a listed folder is resolved once, not for every name',
+      () {
+        const names = 20000;
+        final asked = 'C:/${List.filled(24, 'folder').join('/')}';
+        final listed = '${listingPath(asked)}\\000123';
+        int least(void Function() work) {
+          var least = 1 << 62;
+          for (var run = 0; run < 7; run++) {
+            final clock = Stopwatch()..start();
+            work();
+            least = min(least, clock.elapsedMicroseconds);
+          }
+          return least;
+        }
+
+        final form = listedFormsOf(asked);
+        expect(form(listed), '$asked/000123');
+        var length = 0;
+        final given = least(() {
+          for (var i = 0; i < names; i++) {
+            length += form(listed).length;
+          }
+        });
+        final resolved = least(() {
+          for (var i = 0; i < names; i++) {
+            length += listingPath(asked).length;
+          }
+        });
+        expect(length, isPositive);
+        print('listed: $names names $given us, as many resolves $resolved us');
+        expect(given, lessThan(resolved ~/ 2));
+      },
+      timeout: t(15),
+    );
+
+    test('a file that another program shortens while it is read ends with the '
+        'bytes that were there, and no error', () async {
+      final dir = await makeTempDir('os_seam_shortened_');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}${Platform.pathSeparator}object';
+      final written = Uint8List.fromList(
+        List<int>.generate(12 * 1024 * 1024, (i) => (i * 7 + 3) & 0xFF),
+      );
+      const kept = 1024 * 1024 + 5;
+      final os = currentFileSystemOs();
+      var shortened = 0;
+      for (var turns = 0; turns < 16; turns++) {
+        await File(path).writeAsBytes(written);
+        final reading = os.readFile(path);
+        for (var i = 0; i < turns; i++) {
+          await eventLoopTurn();
+        }
+        final file = File(path).openSync(mode: FileMode.append);
+        file
+          ..truncateSync(kept)
+          ..closeSync();
+        final read = await reading;
+        expect(read.length, inInclusiveRange(kept, written.length));
+        expect(read, Uint8List.sublistView(written, 0, read.length));
+        if (read.length < written.length) shortened++;
+      }
+      expect(shortened, isPositive, reason: 'no read met the shorter file');
+    }, timeout: t(30));
 
     test(
       'iOS exclusion round-trips through the CFURL resource layer',

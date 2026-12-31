@@ -1,5 +1,5 @@
-// Reads tool/needs.yaml and renders the generated blocks of README.md: the four
-// choosers and the list of promised rows. Shared by the needs guard test and
+// Reads tool/needs.yaml and renders its generated blocks: the four choosers of
+// README.md and the list of promised rows in docs/CAPABILITY_ROADMAP.md. Shared by the needs guard test and
 // tool/needs.dart. It runs no test itself.
 library;
 
@@ -26,11 +26,15 @@ class NeedsMap {
 /// The README blocks that are choosers: one table each, in README order.
 const List<String> choiceBlocks = ['write', 'read', 'list', 'delete'];
 
-/// The README block that lists the rows the design promises, as bullets.
+/// The block that lists the rows the design promises, as bullets.
 const String laterBlock = 'later';
 
-/// Every block tool/needs.dart writes, in README order.
+/// Every block tool/needs.dart writes, in README order, the later list last.
 const List<String> generatedBlocks = [...choiceBlocks, laterBlock];
+
+/// The file that holds [block].
+String fileOfBlock(String block) =>
+    block == laterBlock ? 'docs/CAPABILITY_ROADMAP.md' : 'README.md';
 
 String needsBegin(String block) => '<!-- needs:begin $block -->';
 
@@ -183,6 +187,6 @@ String renderLater(NeedsMap data) => [
 String _sentence(String need) =>
     '${need[0].toUpperCase()}${need.substring(1)}.';
 
-/// The text of the README block [block], without its markers.
+/// The text of the block [block], without its markers.
 String renderBlock(NeedsMap data, String block) =>
     block == laterBlock ? renderLater(data) : renderChoice(data, block);

@@ -8,24 +8,25 @@ None.
 
 ## Supported versions
 
-| Target | Architectures | Supported | Floor | Newest | Source |
-|---|---|---|---|---|---|
-| Android | x64, Arm32, Arm64 | 24 to 37 | 24 | 37 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| iOS | Arm64 | 15 to 27 | 15 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) | 12 | 27 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Windows | x64, Arm64 | 10, 11 | 10 | 11 | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e` |
-| Linux | x64 | glibc 2.28 and newer | 2.28 |  | [Linux](UPDATING.md#the-linux-versions) |
-| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer | 2.28 |  | [Linux, with Dart 3.13](UPDATING.md#the-linux-versions) |
-| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer | 2.34 |  | [Linux, with Dart 3.14 and newer](UPDATING.md#the-linux-versions) |
-| Chrome | JavaScript | 92 and newer | 92 |  | the package's own calls |
-| Chrome on Android | JavaScript | 109 and newer | 109 |  | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Firefox | JavaScript | 111 and newer | 111 |  | the package's own calls |
-| Safari | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls |
-| Safari on iPhone and iPad | JavaScript | 15.4 and newer | 15.4 |  | the package's own calls; WebKit 613.1.17 at its floor, the engine of Safari, whose rows run from WebKit 613.1.17 |
-| Edge | JavaScript | 92 and newer | 92 |  | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Opera | JavaScript | 78 and newer | 78 |  | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Samsung Internet | JavaScript | 21.0 and newer | 21.0 |  | the package's own calls; Blink 110 at its floor, the engine of Chrome, whose rows run from Blink 92 |
-| Android WebView | JavaScript | 109 and newer | 109 |  | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Target | Architectures | Oldest | Newest | Source |
+|---|---|---|---|---|
+| Android | x64, Arm32, Arm64 | 7.0, API 24 (2016) | 17, API 37 (2026) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [7.0, API 24](https://github.com/aosp-mirror/platform_frameworks_base/blob/de64764728a40109cfbf995dba843af11091ddb6/core/java/android/os/Build.java); [17, API 37](https://android-developers.googleblog.com/2026/06/Android-17.html) |
+| iOS | Arm64 | 15 (2021) | 27 (2026) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [15](https://support.apple.com/en-us/120989); [27](https://support.apple.com/en-us/100100) |
+| macOS | Arm64 | Monterey 12 (2021) | Golden Gate 27 (2026) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [Monterey 12](https://support.apple.com/en-us/120989); [Golden Gate 27](https://support.apple.com/en-us/100100) |
+| macOS | x64 | Monterey 12 (2021) | Tahoe 26 (2025) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [Monterey 12](https://support.apple.com/en-us/120989); [Tahoe 26](https://support.apple.com/en-us/100100) |
+| Windows | x64, Arm64 | 10 (2015) | 11 (2021) | Flutter's file at `080d98a0314d1ea7de80d9d9f577a4b6feb08f2e`; [10](https://learn.microsoft.com/en-us/windows/release-health/release-information); [11](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information) |
+| Linux | x64 | glibc 2.28 (2018): Debian 10, RHEL 8, Ubuntu 20.04 | newest | [Linux](UPDATING.md#the-linux-versions); [glibc 2.28](https://lists.gnu.org/archive/html/info-gnu/2018-08/msg00000.html) |
+| Linux, with Dart 3.13 | Arm64 | glibc 2.28 (2018): Debian 10, RHEL 8, Ubuntu 20.04 | newest | [Linux, with Dart 3.13](UPDATING.md#the-linux-versions); [glibc 2.28](https://lists.gnu.org/archive/html/info-gnu/2018-08/msg00000.html) |
+| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 (2021): Debian 12, RHEL 9, Ubuntu 22.04 | newest | [Linux, with Dart 3.14 and newer](UPDATING.md#the-linux-versions); [glibc 2.34](https://lists.gnu.org/archive/html/info-gnu/2021-08/msg00001.html) |
+| Chrome | JavaScript | 92 (2021) | newest | the package's own calls |
+| Chrome on Android | JavaScript | 109 (2023) | newest | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Firefox | JavaScript | 111 (2023) | newest | the package's own calls |
+| Safari | JavaScript | 15.4 (2022) | newest | the package's own calls |
+| Safari on iPhone and iPad | JavaScript | 15.4 (2022) | newest | the package's own calls; WebKit 613.1.17 at its floor, the engine of Safari, whose rows run from WebKit 613.1.17 |
+| Edge | JavaScript | 92 (2021) | newest | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Opera | JavaScript | 78 (2021) | newest | the package's own calls; Blink 92 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Samsung Internet | JavaScript | 21.0 (2023) | newest | the package's own calls; Blink 110 at its floor, the engine of Chrome, whose rows run from Blink 92 |
+| Android WebView | JavaScript | 109 (2023) | newest | the package's own calls; Blink 109 at its floor, the engine of Chrome, whose rows run from Blink 92 |
 
 ## Browser calls
 
@@ -204,22 +205,28 @@ Every call the code makes outside the package, and the first version that has it
 | `symbol CFURLCopyResourcePropertyForKey` |  |  | 4.0 | 10.6 |  |  |  |
 | `symbol CFURLCreateFromFileSystemRepresentation` |  |  | 15.0 | 12.0 |  |  |  |
 | `symbol CFURLSetResourcePropertyForKey` |  |  | 4.0 | 10.6 |  |  |  |
+| `symbol CloseHandle` |  |  |  |  | 5.0 |  |  |
 | `symbol GetFullPathNameW` |  |  |  |  | 5.1 |  |  |
 | `symbol NtClose` |  |  |  |  | 5.0 |  |  |
 | `symbol NtCreateFile` |  |  |  |  | 5.0 |  |  |
 | `symbol NtFlushBuffersFileEx` |  |  |  |  | 6.2 |  |  |
+| `symbol NtLockFile` |  |  |  |  | 6.1 |  |  |
 | `symbol NtQueryInformationFile` |  |  |  |  | 5.0 |  |  |
 | `symbol NtReadFile` |  |  |  |  | 5.0 |  |  |
 | `symbol NtSetInformationFile` |  |  |  |  | 5.0 |  |  |
+| `symbol NtUnlockFile` |  |  |  |  | 6.1 |  |  |
 | `symbol RtlNtStatusToDosError` |  |  |  |  | 5.1 |  |  |
 | `symbol __errno` |  | 9 |  |  |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol __errno_location` |  |  |  |  |  | 2.17 | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol __error` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after providesSymbol says the name is there (the errno readers in platform/linux/, platform/android/ and shared/darwin/); where it is not, the call takes another path and sets no floor |
 | `symbol close` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol crc32` |  |  | 15.0 | 12.0 |  |  | ignored: looked up only after the system's zlib has opened and providesSymbol says the name is there (unix_zlib.dart), and taken only when it gives the standard's check value; anywhere else the tables of crc32.dart sum, so no floor is set by it |
+| `symbol fclose` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol fcntl` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
+| `symbol fdopen` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol flock` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
-| `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
-| `symbol fstat$INODE64` |  |  | 15.0 | 12.0 |  |  | ignored: read only by posixDeviceOf, which runs only for the Apple levels (unix_sync.dart); Linux and Android flush with fsync alone and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
+| `symbol fstat` |  | 9 | 15.0 | 12.0 |  | 2.33 | ignored: read only by posixDeviceOf and posixLinksOf (unix_sync.dart), which run only on Apple systems, for the levels of a flush and for the lock file that stays open; Linux and Android flush with fsync alone, ask the kernel's /proc for an open file, and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
+| `symbol fstat$INODE64` |  |  | 15.0 | 12.0 |  |  | ignored: read only by posixDeviceOf and posixLinksOf (unix_sync.dart), which run only on Apple systems, for the levels of a flush and for the lock file that stays open; Linux and Android flush with fsync alone, ask the kernel's /proc for an open file, and never look fstat up, so no floor is set by it. The 64-bit name is looked up first, where providesSymbol says it is there |
 | `symbol fsync` |  | 9 | 15.0 | 12.0 |  | 2.17 |  |
 | `symbol getxattr` |  | 9 | 15.0 | 10.4 |  | 2.17 |  |
 | `symbol kCFBooleanTrue` |  |  | 15.0 | 12.0 |  |  |  |
@@ -247,7 +254,7 @@ The model states the name, kind and subject of each proof. What `make check` che
 | `compat-manifest` | sync | source | `test/fixtures/compat` | `compat-manifest` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `seal-vector-copies` | sync | source | `test/vectors` `lib/src/testing/seal_cipher/seal_vectors.dart` | `seal-vectors` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `example-tour` | sync | source | `example/main.dart` `example_flutter/lib/tour.dart` | `example-tour` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
-| `readme-needs` | sync | doc | `README.md` `tool/needs.yaml` | `needs-write` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
+| `readme-needs` | sync | doc | `README.md` `docs/CAPABILITY_ROADMAP.md` `tool/needs.yaml` | `needs-write` | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `guide-samples` | build | doc | `docs/MIGRATION.md` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `docs-and-changelog` | lint | doc | `README.md` `docs` `example/README.md` `CHANGELOG.md` `CHANGELOG.pre.md` `test/doc_samples` |  | `test-guards` | pkg: Guards (ubuntu-x64) |  |
 | `calls-and-floors` | outside | source | `tool/support.lock.json` `lib/src/backends` `lib/src/foundation` |  | `support` | pkg: Support file (ubuntu-x64) |  |
@@ -265,11 +272,12 @@ The model states the name, kind and subject of each proof. What `make check` che
 | `stores-of-releases-web` | outside | product | `test/fixtures/compat` |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
 | `seal-vectors-web` | outside | product | `test/vectors/seal_1.dart` `lib/src/testing/seal_cipher/seal_vectors.dart` `lib/src/testing/seal_cipher/seal_cipher_known_answers.dart` |  | `test-web` | pkg: Web Chrome (ubuntu-x64); pkg: Web Chrome (macos-arm64) [portability]; pkg: Web Chrome (windows-x64) [portability]; pkg: Web Firefox (ubuntu-x64); pkg: Web Firefox (macos-arm64) [portability]; pkg: Web Firefox (windows-x64) [portability]; pkg: Web Safari (macos-arm64); pkg: Web Chrome, 92 (ubuntu-x64); pkg: Web Firefox, 111 (ubuntu-x64); pkg: Web iPhone Safari (macos-arm64); pkg: Web iPhone Safari, 15.4 (macos-arm64); pkg: Web Android Chrome (ubuntu-x64); pkg: Web Android Firefox (ubuntu-x64); pkg: Web Chrome, dart2wasm (ubuntu-x64); pkg: Web Firefox, dart2wasm (ubuntu-x64); pkg: Web Chrome, no-writable-files (ubuntu-x64) [sample]; pkg: Web Firefox, no-writable-files (ubuntu-x64) [sample]; pkg: Web Safari, no-writable-files (macos-arm64) [sample]; pkg: Web iPhone Safari, no-writable-files (macos-arm64) [sample]; pkg: Web Chrome, Dart floor (ubuntu-x64); pkg: Web Firefox, Dart floor (ubuntu-x64); pkg: Web Safari, Dart floor (macos-arm64); pkg: Web iPhone Safari, Dart floor (macos-arm64); pkg: Web Chrome, 92, Dart floor (ubuntu-x64) [pairwise] |  |
 | `suite-on-a-phone` | test | product |  |  | `test-device` | pkg: Phone Android emulator (ubuntu-x64); pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise] |  |
-| `test-archive` | lint | artifact | `.pubignore` `test/guards/archive_guard_test.dart` |  | `test-archive` | no row and not in make check: what runs it is claimed, not checked | `.github/workflows/release.yml` |
+| `archive-list` | lint | artifact | `.pubignore` `tool/archive.tsv` |  | `archive` | pkg: Archive (ubuntu-x64) | `.github/workflows/release.yml` |
+| `archive-size` | budget | artifact | `tool/archive.tsv` | `archive-write` | `archive` | pkg: Archive (ubuntu-x64) | `.github/workflows/release.yml` |
 
 ## World: native
 
-240 combinations, 19 exist: tested 18, covered 1.
+270 combinations, 20 exist: tested 19, covered 1.
 
 ### `make analyze`: each place, normal and with one thing changed
 
@@ -324,6 +332,12 @@ The model states the name, kind and subject of each proof. What `make check` che
 |---|---|---|
 | linux / x64 | 🟩 tested |  |
 
+### `make archive`: each place, normal and with one thing changed
+
+| system / cpu | normal | Dart floor |
+|---|---|---|
+| linux / x64 | 🟩 tested |  |
+
 ### Rows that run
 
 | Row | Run it locally |
@@ -334,6 +348,7 @@ The model states the name, kind and subject of each proof. What `make check` che
 | pkg: Platforms (ubuntu-x64) | `make platforms` |
 | pkg: Guards (ubuntu-x64) | `make test-guards` with unread: keep |
 | pkg: Support file (ubuntu-x64) | `make support` with unread: keep |
+| pkg: Archive (ubuntu-x64) | `make archive` with unread: keep |
 | pkg: Unit (ubuntu-x64) | `make test-unit SLOWDOWN=6` |
 | pkg: Downgrade law (ubuntu-x64) | `make test-downgrade` |
 | pkg: Unit (macos-arm64) [portability] | `make test-unit SLOWDOWN=6` |
@@ -352,7 +367,7 @@ The model states the name, kind and subject of each proof. What `make check` che
 | Rule | Where | Verdict | Why | Cells |
 |---|---|---|---|---|
 | 1 | `system=macos, cpu=x64` | argued | an Intel Mac makes the same calls by the same names as an arm64 Mac, which runs; x64 runs on Linux and Windows; the seam has no code that reads the CPU | 0 |
-| 2 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same six calls of kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 0 |
+| 2 | `system=windows, cpu=arm64` | argued | Windows on arm64 makes the same calls of ntdll and kernel32 as Windows on x64, which runs; none of them is variadic; the seam has no code that reads the CPU | 0 |
 
 
 Rule 1 is argued by its `rests_on` cell; every pair of its cells is shown by a tested cell.
@@ -367,7 +382,7 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a t
 | `check=test-unit, system=android\|ios` | a phone has no Dart VM command line; its cells are test-device's |
 
 <details>
-<summary>All 19 cells of native</summary>
+<summary>All 20 cells of native</summary>
 
 | Cell | Verdict | From |
 |---|---|---|
@@ -390,6 +405,7 @@ Rule 2 is argued by its `rests_on` cell; every pair of its cells is shown by a t
 | `native/test-unit/windows/arm64/floor` | 🟩 tested | argued, sampled by pkg: Unit Dart floor (windows-arm64) [sample] |
 | `native/test-downgrade/linux/x64/pinned` | 🟩 tested | pkg: Downgrade law (ubuntu-x64) |
 | `native/test-byob/linux/x64/pinned` | 🟩 tested | pkg: Bring your own backend (ubuntu-x64) |
+| `native/archive/linux/x64/pinned` | 🟩 tested | pkg: Archive (ubuntu-x64) |
 
 </details>
 
@@ -673,7 +689,7 @@ Rule 12 is argued by its `rests_on` cell and assumes these pairs do not interact
 
 | Row | Run it locally |
 |---|---|
-| pkg: Phone Android emulator (ubuntu-x64) | `make test-device SLOWDOWN=6` with api-level: 37.0, android-emulator-reconcile: false |
+| pkg: Phone Android emulator (ubuntu-x64) | `make test-device SLOWDOWN=6` with api-level: 37.0, report-json: test-results/device.json |
 | pkg: Phone iPhone simulator, arm64 (macos-arm64) [pairwise] | `make test-device SLOWDOWN=6` |
 
 ### Rules for what does not run

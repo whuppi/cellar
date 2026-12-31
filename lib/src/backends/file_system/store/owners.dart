@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show parentOf;
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart'
+    show keptUntilReleased;
 import 'package:cellar/src/backends/file_system/store/store_context.dart';
 import 'package:cellar/src/backends/file_system/store/store_flush.dart';
 import 'package:cellar/src/backends/file_system/store/store_paths.dart';
@@ -180,7 +182,7 @@ final class Owners {
     }
     for (var round = 1; ; round++) {
       try {
-        _ownerLock = await _context.os.lockFile(_ownerPath);
+        _ownerLock = keptUntilReleased(await _context.os.lockFile(_ownerPath));
         // The owner file is flushed, with its folder chain, before any temp of
         // this instance is made. Where the folder flush is durable, a power cut
         // cannot keep a temp and lose its owner's entry. Where it is not (a

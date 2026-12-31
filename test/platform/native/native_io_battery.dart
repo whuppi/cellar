@@ -5,12 +5,17 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cellar/backend.dart' show WriteError;
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
+import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/helper_isolate.dart';
+import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/macos/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/win32_ffi_calls.dart';
 import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
+import '../../harness/dart_program.dart';
 import '../../harness/host_win32_calls.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
@@ -49,6 +54,33 @@ final class _RecordingHelperIsolate implements HelperIsolate {
   }
 }
 
+/// The shared helper, which dies in the next call once [dies] is set.
+final class _DyingHelper implements HelperIsolate {
+  bool dies = false;
+
+  @override
+  void acquire() => helperIsolate.acquire();
+
+  @override
+  Future<void> release() => helperIsolate.release();
+
+  @override
+  Future<void> killForTesting() => helperIsolate.killForTesting();
+
+  @override
+  Future<R> run<R>(R Function() call) {
+    if (!dies) return helperIsolate.run(call);
+    dies = false;
+    return helperIsolate.run<R>(Isolate.exit);
+  }
+}
+
+FileSystemOs _portOn(HelperIsolate helper) => Platform.isWindows
+    ? WindowsFileSystemOs(calls: Win32FfiCalls(helperIsolate: helper))
+    : Platform.isMacOS
+    ? MacosFileSystemOs(helperIsolate: helper)
+    : LinuxFileSystemOs(helperIsolate: helper);
+
 Future<void> _writeAndLeave(String root) =>
     FileSystemBackend(root).write('k', Uint8List.fromList([1, 2]));
 
@@ -77,11 +109,32 @@ void registerHelperIsolateTests() {
       helperIsolate.acquire();
       await expectLater(
         helperIsolate.run<void>(Isolate.exit),
-        throwsStateError,
+        throwsA(isA<HelperEnded>()),
       );
       await helperIsolate.release();
     },
   );
+
+  test('a helper that dies under a flush fails the write with a WriteError, '
+      'and the next write succeeds', () async {
+    final root = await makeTempDir('dying_helper_');
+    addTearDown(() => deleteTempDir(root));
+    final helper = _DyingHelper();
+    final backend = fileSystemBackendWithSeams(root.path, os: _portOn(helper));
+    addTearDown(backend.dispose);
+    await backend.write('k', Uint8List.fromList([1]));
+    helper.dies = true;
+    await expectLater(
+      backend.write('k', Uint8List.fromList([2])),
+      throwsA(
+        isA<WriteError>().having((e) => e.cause, 'cause', isA<HelperEnded>()),
+      ),
+    );
+    expect(helper.dies, isFalse, reason: 'the write reached the helper');
+    expect(await backend.read('k'), [1]);
+    await backend.write('k', Uint8List.fromList([3]));
+    expect(await backend.read('k'), [3]);
+  });
 
   test('two users share lifecycle and release the helper at zero', () async {
     final io = _RecordingHelperIsolate(helperIsolate);
@@ -137,13 +190,7 @@ void registerHelperIsolateTests() {
   test('a program that never disposes its Cellar ends', () async {
     final root = await makeTempDir('never_disposed_');
     addTearDown(() => root.delete(recursive: true));
-    final config = await Isolate.packageConfig;
-    final process = await Process.start(Platform.resolvedExecutable, [
-      '--packages=${config!.toFilePath()}',
-      '${Directory.current.path}/test/harness/never_disposed.dart',
-      root.path,
-    ]);
-    addTearDown(() => process.kill(ProcessSignal.sigkill));
+    final process = await startDartProgram('never_disposed', [root.path]);
     final said = process.stdout.transform(utf8.decoder).join();
     final failed = process.stderr.transform(utf8.decoder).join();
     final code = await process.exitCode.boundedStep(
@@ -160,9 +207,8 @@ void registerHelperIsolateTests() {
       try {
         await root.delete(recursive: true);
       } on FileSystemException {
-        // The isolate gave its lock file up without closing it: the system
-        // closes it when the memory of the isolate is collected, and Windows
-        // deletes no open file before that.
+        // The lock file of the isolate's store closes a moment after the end of
+        // the isolate is told, and Windows deletes no open file before that.
       }
     });
     final ended = ReceivePort();

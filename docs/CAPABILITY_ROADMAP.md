@@ -24,6 +24,20 @@ maintenance recipes see [`UPDATING.md`](UPDATING.md).
 
 ---
 
+## Planned calls
+
+The needs that the design promises and no code holds yet. Written from
+`tool/needs.yaml`.
+
+<!-- needs:begin later -->
+- A write that continues after your app restarts.
+- A reader for many ranges of one version of an object.
+- A URL that a video or audio player can read in ranges.
+- The same URL for another device on your network.
+<!-- needs:end later -->
+
+---
+
 ## The contract — `StorageBackend`
 
 | Capability | Status | Notes |

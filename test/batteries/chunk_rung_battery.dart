@@ -6,10 +6,9 @@ import 'package:cellar/backend.dart';
 import 'package:cellar/src/contract/object_info.dart' show UnboundObjectInfo;
 import 'package:cellar/src/decorators/chunked_upgrade/chunked_backend_upgrade.dart'
     show chunkedBackendUpgradeDrained;
-import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart'
-    show chunkedUpgradeSlice;
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/event_loop/event_loop.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 import 'package:cellar/src/rules/reserved_metadata.dart' show metaCarriedEtag;
 import 'package:test/test.dart';
 
@@ -118,7 +117,7 @@ final class _UnboundStore extends ForwardingBackend {
 }
 
 void runChunkRungBattery() {
-  tearDown(() => chunkedUpgradeSlice = const Duration(milliseconds: 8));
+  tearDown(() => debugEveryAskTurns = null);
 
   group('F12: the chunk rung keeps what it cannot prove is old', () {
     test(
@@ -399,31 +398,60 @@ void runChunkRungBattery() {
       await current.dispose();
     }, timeout: t(30));
 
-    test(
-      'lets the event loop turn after a slice, not after every object',
-      () async {
-        final old = InMemoryBackend();
-        for (var i = 0; i < 50; i++) {
-          await _oldObject(old, 'k$i', [i]);
+    test('lets the event loop turn before all is moved', () async {
+      final old = InMemoryBackend();
+      for (var i = 0; i < 50; i++) {
+        await _oldObject(old, 'k$i', [i]);
+      }
+      final current = InMemoryBackend();
+      var asks = 0;
+      debugEveryAskTurns = () => asks++;
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      await eventLoopTurn();
+      expect(
+        current.objectCount,
+        lessThan(50),
+        reason: 'the drain yielded before moving every old object',
+      );
+      await chunkedBackendUpgradeDrained(up);
+      expect(current.objectCount, 50);
+      expect(asks, greaterThanOrEqualTo(50), reason: 'it asks at every object');
+      await up.dispose();
+      await old.dispose();
+      await current.dispose();
+    }, timeout: t(30));
+
+    test('takes no turn for an object while none is due', () async {
+      final old = InMemoryBackend();
+      const count = 400;
+      for (var i = 0; i < count; i++) {
+        await _oldObject(old, 'k$i', [i]);
+      }
+      final current = InMemoryBackend();
+      var over = false;
+      var turns = 0;
+      Future<void> countTurns() async {
+        while (!over) {
+          await eventLoopTurn();
+          turns++;
         }
-        final current = InMemoryBackend();
-        chunkedUpgradeSlice = Duration.zero;
-        final up = ChunkedBackendUpgrade(oldStore: old, current: current);
-        await eventLoopTurn();
-        expect(
-          current.objectCount,
-          lessThan(50),
-          reason: 'the drain yielded before moving every old object',
-        );
-        chunkedUpgradeSlice = const Duration(milliseconds: 8);
-        await chunkedBackendUpgradeDrained(up);
-        expect(current.objectCount, 50);
-        await up.dispose();
-        await old.dispose();
-        await current.dispose();
-      },
-      timeout: t(30),
-    );
+      }
+
+      final clock = Stopwatch()..start();
+      final counting = countTurns();
+      final up = ChunkedBackendUpgrade(oldStore: old, current: current);
+      await chunkedBackendUpgradeDrained(up);
+      over = true;
+      await counting;
+      // One turn in a share at most, so the bound is right on any machine.
+      final shares =
+          clock.elapsedMicroseconds ~/ LoopShare.share.inMicroseconds;
+      expect(current.objectCount, count);
+      expect(turns, lessThanOrEqualTo(shares + 3));
+      await up.dispose();
+      await old.dispose();
+      await current.dispose();
+    }, timeout: t(30));
 
     test('walks the old store once per pass, not once per object', () async {
       final old = _WalkingStore();

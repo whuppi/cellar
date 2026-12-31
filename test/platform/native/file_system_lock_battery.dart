@@ -11,14 +11,29 @@ import 'dart:typed_data';
 import 'package:cellar/src/backends/file_system/os/current_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/platform/linux/linux_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/win32_calls.dart';
+import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/store_lock.dart';
 import 'package:test/test.dart';
 
+import '../../harness/dart_io_win32_calls.dart';
+import '../../harness/dart_program.dart';
+import '../../harness/host_win32_calls.dart';
 import '../../harness/real_time.dart';
+import '../../harness/resting_isolate.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
+import '../../harness/timeouts.dart';
 import '../../harness/volatile_file_system.dart';
 
 const _bound = Duration(seconds: 10);
+
+final bool _onPhone = Platform.isAndroid || Platform.isIOS;
+const _noProgram = 'a phone starts no program of the test';
+
+/// How long the lock of an isolate that is gone may stay held: a hang guard,
+/// far above the milliseconds it takes.
+const _afterHolder = Duration(seconds: 5);
 
 /// Whether a lock on [path] is refused within [wait]: run in an isolate of its
 /// own, which Dart's own file lock could not tell apart from this one.
@@ -33,7 +48,59 @@ Future<bool> _refusedElsewhere(String path, Duration wait) =>
       }
     });
 
+/// Takes the lock of a path and keeps it.
+Future<StoreLock> _take(String path) => currentFileSystemOs().lockFile(path);
+
+/// Takes the lock of a path, says so, and ends by itself with the lock held.
+Future<void> _takeAndEnd((SendPort, String) job) async {
+  final (held, path) = job;
+  await currentFileSystemOs().lockFile(path);
+  held.send(true);
+}
+
 List<int> _sixteen(int value) => List.filled(16, value);
+
+/// The Windows calls of this host, with a file that another instance deletes
+/// before each of the first [deletes] tries that find one.
+final class _DeletedBeforeOpen implements Win32Calls {
+  _DeletedBeforeOpen(this.deletes);
+
+  final Win32Calls _real = hostWin32Calls();
+  int deletes;
+  int tries = 0;
+
+  @override
+  Future<StoreLock?> tryLock(
+    String path, {
+    required int byte,
+    required bool shared,
+  }) async {
+    tries++;
+    if (deletes > 0 && File(path).existsSync()) {
+      deletes--;
+      File(path).deleteSync();
+    }
+    return _real.tryLock(path, byte: byte, shared: shared);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('${invocation.memberName} is not forwarded');
+}
+
+/// Says it is ready with a port, waits for a word on it, then takes the lock of
+/// each path, and answers how many it was granted.
+Future<void> _takeAll((SendPort, List<String>) job) async {
+  final (main, paths) = job;
+  final word = ReceivePort();
+  main.send(word.sendPort);
+  await word.first;
+  final os = currentFileSystemOs();
+  for (final path in paths) {
+    await (await os.lockFile(path, wait: _bound)).release();
+  }
+  main.send(paths.length);
+}
 
 /// The operating system's port, counting the files its lock creates.
 final class _CountingOs extends LinuxFileSystemOs {
@@ -134,15 +201,7 @@ void registerFileSystemLockTests() {
 
     test('is refused to another process, and dropped when its holder is '
         'killed', () async {
-      final config = await Isolate.packageConfig;
-      Process? child;
-      addTearDown(() => child?.kill(ProcessSignal.sigkill));
-      final process = child = await Process.start(Platform.resolvedExecutable, [
-        '--packages=${config!.toFilePath()}',
-        '${Directory.current.path}/test/harness/soak_worker.dart',
-        'lock',
-        lock,
-      ]);
+      final process = await startDartProgram('soak_worker', ['lock', lock]);
       final lines = process.stdout
           .transform(const SystemEncoding().decoder)
           .transform(const LineSplitter());
@@ -158,7 +217,69 @@ void registerFileSystemLockTests() {
       process.kill(ProcessSignal.sigkill);
       await process.exitCode;
       await (await os.lockFile(lock, wait: _bound)).release();
-    });
+    }, skip: _onPhone ? _noProgram : false);
+
+    // Under JIT a kill lands on a holder at rest alone, see RestingIsolate. The
+    // kills between any two calls of the lock are in held_locks_battery.dart.
+    test('ends with its holder: the lock of an isolate that is killed is '
+        'granted to another', () async {
+      for (var i = 0; i < 220; i++) {
+        final holder = await RestingIsolate.after(
+          _take,
+          '$lock$i',
+        ).boundedStep(_bound, 'the holder has the lock');
+        await expectLater(
+          os.lockFile('$lock$i', wait: Duration.zero),
+          throwsA(isA<FileSystemException>()),
+          reason: 'the holder is alive',
+        );
+        await holder.killAtRest().boundedStep(_bound, 'the holder is gone');
+        await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
+      }
+    }, timeout: t(20));
+
+    test('ends with its holder: the lock of an isolate that ends by itself is '
+        'granted to another', () async {
+      for (var i = 0; i < 20; i++) {
+        final held = ReceivePort();
+        final exit = ReceivePort();
+        await Isolate.spawn(
+          _takeAndEnd,
+          (held.sendPort, '$lock$i'),
+          onExit: exit.sendPort,
+          errorsAreFatal: true,
+        );
+        await held.first.boundedStep(_bound, 'the holder has the lock');
+        await exit.first.boundedStep(_bound, 'the holder ends');
+        await (await os.lockFile('$lock$i', wait: _afterHolder)).release();
+      }
+    }, timeout: t(20));
+
+    for (final how in ['killed', 'ended']) {
+      test(
+        'ends with its holder in a process that does nothing more: the '
+        'holder was $how',
+        () async {
+          // Another process asks. To ask from the holder's own makes garbage
+          // there, and its collection hides a lock that nothing else closes.
+          final process = await startDartProgram('soak_worker', [
+            'gone',
+            lock,
+            how,
+          ]);
+          final lines = process.stdout
+              .transform(const SystemEncoding().decoder)
+              .transform(const LineSplitter());
+          expect(
+            await lines.first.boundedStep(_bound, 'the holder is gone'),
+            'gone',
+          );
+          await (await os.lockFile(lock, wait: _afterHolder)).release();
+        },
+        timeout: t(20),
+        skip: _onPhone ? _noProgram : false,
+      );
+    }
 
     test('does not block the isolate while it waits', () async {
       final held = await os.lockFile(lock);
@@ -191,6 +312,70 @@ void registerFileSystemLockTests() {
       expect(counting.created, [lock], reason: 'a file that is there is not');
       // The order of open and create is the POSIX lock's; Windows has its own.
     }, skip: Platform.isWindows ? 'the POSIX lock' : false);
+
+    test('makes one file for instances that ask for a missing one at '
+        'once', () async {
+      final paths = [for (var i = 0; i < 100; i++) '$lock-new$i'];
+      final from = ReceivePort();
+      addTearDown(from.close);
+      final said = StreamIterator<Object?>(from);
+      const instances = 4;
+      for (var i = 0; i < instances; i++) {
+        await Isolate.spawn(_takeAll, (from.sendPort, paths));
+      }
+      Future<List<Object?>> next(String step) async => [
+        for (var i = 0; i < instances; i++)
+          if (await said.moveNext().boundedStep(_bound, step)) said.current,
+      ];
+      for (final word in await next('an instance is ready')) {
+        (word! as SendPort).send(true);
+      }
+      expect(await next('an instance has them all'), [100, 100, 100, 100]);
+      expect(paths.every((path) => File(path).existsSync()), isTrue);
+    }, timeout: t(30));
+
+    test('of the Windows port is granted when another instance deletes the '
+        'file between its making and the open', () async {
+      for (final deletes in [1, 3]) {
+        final path = '$lock-deleted$deletes';
+        final calls = _DeletedBeforeOpen(deletes);
+        final held = await WindowsFileSystemOs(calls: calls)
+            .lockFile(path, wait: Duration.zero);
+        expect(calls.deletes, 0, reason: 'each delete met the file');
+        expect(File(path).existsSync(), isTrue);
+        await held.release();
+      }
+      // One that is deleted every time is an error in the end, and no hang.
+      final always = _DeletedBeforeOpen(1 << 30);
+      await expectLater(
+        WindowsFileSystemOs(calls: always).lockFile('$lock-always'),
+        throwsA(isA<PathNotFoundException>()),
+      );
+      expect(always.tries, lessThan(40));
+    });
+
+    test('is asked of a missing file with the same answer by the Windows calls '
+        'and their imitation, and neither makes the file', () async {
+      await os.createFolder(folder.path);
+      for (final calls in [hostWin32Calls(), const DartIoWin32Calls()]) {
+        for (final (path, code) in [
+          ('${folder.path}/none', 2),
+          ('${folder.path}/no/folder', 3),
+        ]) {
+          await expectLater(
+            calls.tryLock(path, byte: 1 << 40, shared: false),
+            throwsA(
+              isA<LockOpenFailed>().having(
+                (e) => (e.error.runtimeType, e.error.osError?.errorCode),
+                'the failure of $path',
+                (PathNotFoundException, code),
+              ),
+            ),
+          );
+          expect(File(path).existsSync(), isFalse);
+        }
+      }
+    });
 
     test('overwrites the start of a file in place, never at its end and never '
         'after a truncate', () async {
@@ -247,21 +432,6 @@ void registerFileSystemLockTests() {
       expect(disk.mutations, 3);
       await (await disk.lockFile('/s/.cellar/locks/1')).release();
       expect(disk.mutations, 3);
-    });
-
-    test('overwrites the start of a file in one mutation, and fails for a '
-        'file that is missing', () async {
-      final disk = VolatileFileSystem();
-      await disk.createFolder('/s');
-      await disk.writeFile('/s/f', Uint8List.fromList([1, 2, 3, 4]));
-      final before = disk.mutations;
-      await disk.overwriteFile('/s/f', Uint8List.fromList([9, 9]));
-      expect(disk.mutations - before, 1);
-      expect(await disk.readFile('/s/f'), [9, 9, 3, 4]);
-      await expectLater(
-        disk.overwriteFile('/s/none', Uint8List(1)),
-        throwsA(isA<FileSystemException>()),
-      );
     });
 
     test('overwrites the start of a file in one mutation, and fails for a '

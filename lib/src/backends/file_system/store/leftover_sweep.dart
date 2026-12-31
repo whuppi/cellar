@@ -21,6 +21,7 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/backends/file_system/store/volume_tree_facts.dart';
 import 'package:cellar/src/contract/storage_notice.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// What kept a folder from being removed: the file at `path`, or the folder
@@ -402,7 +403,8 @@ final class LeftoverSweep {
       (files, _) = await _sweepWalk();
     }
     final onlyCopies = <String>[];
-    for (final path in files) {
+    for (final (i, path) in files.indexed) {
+      if (LoopShare.dueAt(i) case final turn?) await turn;
       if (_context.isDisposed) return;
       final isOlder = _context.os.isOlderWriteTemp(path);
       final isTemp = isOlder || _paths.isWriteTemp(path);

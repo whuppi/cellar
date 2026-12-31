@@ -92,47 +92,77 @@
     },
     "chrome": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "92": "2021-07-20"
+      }
     },
     "chrome-android": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "109": "2023-01-10"
+      }
     },
     "firefox": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "111": "2023-03-14"
+      }
     },
     "safari": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "15.4": "2022-03-14"
+      }
     },
     "safari-ios": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "15.4": "2022-03-14"
+      }
     },
     "edge": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "92": "2021-07-22"
+      }
     },
     "opera": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "78": "2021-08-03"
+      }
     },
     "samsung-internet": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "21.0": "2023-05-19"
+      }
     },
     "webview-android": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "109": "2023-01-10"
+      }
     },
     "firefox-android": {
       "phrase": "",
-      "arch": "JavaScript"
+      "arch": "JavaScript",
+      "released": {
+        "111": "2023-03-14"
+      }
     }
   },
   "sources": {
-    "bcd": "8.1.13"
+    "bcd": "8.1.14"
   },
   "calls": [
     {
@@ -191,6 +221,15 @@
       ]
     },
     {
+      "call": "native symbol CloseHandle",
+      "since": {
+        "windows": "5.0"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
       "call": "native symbol GetFullPathNameW",
       "since": {
         "windows": "5.1"
@@ -227,6 +266,15 @@
       ]
     },
     {
+      "call": "native symbol NtLockFile",
+      "since": {
+        "windows": "6.1"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
       "call": "native symbol NtQueryInformationFile",
       "since": {
         "windows": "5.0"
@@ -248,6 +296,15 @@
       "call": "native symbol NtSetInformationFile",
       "since": {
         "windows": "5.0"
+      },
+      "on": [
+        "windows"
+      ]
+    },
+    {
+      "call": "native symbol NtUnlockFile",
+      "since": {
+        "windows": "6.1"
       },
       "on": [
         "windows"
@@ -315,6 +372,34 @@
       ]
     },
     {
+      "call": "native symbol crc32",
+      "since": {
+        "ios": "15.0",
+        "macos": "12.0"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "call": "native symbol fclose",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
+        "macos"
+      ]
+    },
+    {
       "call": "native symbol fcntl",
       "since": {
         "android": "9",
@@ -324,6 +409,21 @@
       },
       "on": [
         "ios",
+        "macos"
+      ]
+    },
+    {
+      "call": "native symbol fdopen",
+      "since": {
+        "android": "9",
+        "ios": "15.0",
+        "macos": "12.0",
+        "linux": "2.17"
+      },
+      "on": [
+        "android",
+        "ios",
+        "linux",
         "macos"
       ]
     },
@@ -4230,6 +4330,10 @@
         "engine": "Blink",
         "engine_version": "161"
       },
+      "162": {
+        "engine": "Blink",
+        "engine_version": "162"
+      },
       "17": {
         "engine": "EdgeHTML",
         "engine_version": "17"
@@ -5132,7 +5236,11 @@
       },
       "27.3": {
         "engine": "WebKit",
-        "engine_version": "626.1.29"
+        "engine_version": "626.1.17"
+      },
+      "27.4": {
+        "engine": "WebKit",
+        "engine_version": "626.2.3"
       },
       "3": {
         "engine": "WebKit",
@@ -5378,7 +5486,11 @@
       },
       "27.3": {
         "engine": "WebKit",
-        "engine_version": "626.1.29"
+        "engine_version": "626.1.17"
+      },
+      "27.4": {
+        "engine": "WebKit",
+        "engine_version": "626.2.3"
       },
       "3": {
         "engine": "WebKit",

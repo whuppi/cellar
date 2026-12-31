@@ -12,6 +12,7 @@ import 'dart:isolate';
 import 'package:cellar/src/backends/file_system/file_system_backend_io.dart';
 import 'package:test/test.dart';
 
+import '../harness/dart_program.dart';
 import '../harness/real_time.dart';
 import '../harness/soak.dart';
 import '../harness/temp_dir.dart';
@@ -19,24 +20,10 @@ import '../harness/timeouts.dart';
 
 const _rounds = 500;
 
-Future<List<String>> _processArguments(List<String> arguments) async {
-  final config = await Isolate.packageConfig;
-  return [
-    '--packages=${config!.toFilePath()}',
-    '${Directory.current.path}/test/harness/soak_worker.dart',
-    ...arguments,
-  ];
-}
-
 /// A process of the worker program; completes with its output when it exits
 /// with 0, and fails with its error output otherwise.
 Future<String> _process(List<String> arguments) async {
-  Process? child;
-  addTearDown(() => child?.kill(ProcessSignal.sigkill));
-  final process = child = await Process.start(
-    Platform.resolvedExecutable,
-    await _processArguments(arguments),
-  );
+  final process = await startDartProgram('soak_worker', arguments);
   final out = process.stdout.transform(utf8.decoder).join();
   final err = process.stderr.transform(utf8.decoder).join();
   final code = await process.exitCode;

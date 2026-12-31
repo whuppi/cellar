@@ -4,12 +4,15 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 
 /// Every `.dart` file under `lib/`, with forward slashes, sorted.
-List<String> libDartFiles() =>
-    Directory('lib')
+List<String> libDartFiles() => dartFilesUnder('lib');
+
+/// Every `.dart` file under [root], with forward slashes, sorted.
+List<String> dartFilesUnder(String root) =>
+    Directory(root)
         .listSync(recursive: true)
         .whereType<File>()
         .map((f) => f.path.replaceAll(r'\', '/'))
-        .where((p) => p.endsWith('.dart'))
+        .where((p) => p.endsWith('.dart') && !p.contains('/.dart_tool/'))
         .toList()
       ..sort();
 

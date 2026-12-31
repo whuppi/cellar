@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:isolate';
 
 /// Runs synchronous native I/O away from the caller's isolate.
@@ -12,13 +13,14 @@ import 'dart:isolate';
 /// A program that never disposes its store ends when its own work ends, and the
 /// helper ends with the isolate that started it.
 ///
-/// Locks are the exception: a lock belongs to the isolate that holds it, so
-/// lock files are opened and locked by their owner.
+/// Locks are the exception: their calls never wait, so the caller's isolate
+/// makes them itself, and the lock ends with that isolate.
 abstract interface class HelperIsolate {
   /// Runs [call] on the helper isolate and answers its value or its error.
   ///
   /// [call] must be synchronous and capture only values that can be sent
-  /// between isolates of one group: paths, numbers, lists.
+  /// between isolates of one group: paths, numbers, lists. Fails with
+  /// [HelperEnded] when the helper ends before it answers.
   Future<R> run<R>(R Function() call);
 
   /// Adds one user: the helper stays up while any user holds it.
@@ -32,7 +34,16 @@ abstract interface class HelperIsolate {
   Future<void> killForTesting();
 }
 
-/// The process-wide native I/O helper.
+/// The helper of a call that waits is gone: it ended or was killed, and
+/// whether the call was made is not known. It is a failure of the disk's
+/// calls like any other, so the backend types it as one.
+final class HelperEnded extends FileSystemException {
+  /// [message] says how the helper ended.
+  const HelperEnded(super.message);
+}
+
+/// The native I/O helper of this isolate: each isolate that uses cellar starts
+/// one of its own.
 final HelperIsolate helperIsolate = _SharedHelperIsolate();
 
 final class _SharedHelperIsolate implements HelperIsolate {
@@ -146,8 +157,12 @@ final class _Helper {
     Isolate.current.addOnExitListener(requests, response: const [_stopId]);
     final helper = _Helper._(isolate, requests, ports, answers, exits, errors);
     answers.listen(helper._answer);
-    errors.listen((_) => helper._fail(StateError('native I/O helper failed')));
-    exits.listen((_) => helper._closed(StateError('native I/O helper exited')));
+    errors.listen(
+      (_) => helper._fail(const HelperEnded('native I/O helper failed')),
+    );
+    exits.listen(
+      (_) => helper._closed(const HelperEnded('native I/O helper exited')),
+    );
     helper._keepAlive();
     return helper;
   }
@@ -163,7 +178,7 @@ final class _Helper {
 
   Future<Object?> call(Object? Function() call) {
     if (gone) {
-      return Future.error(StateError('native I/O helper stopped'));
+      return Future.error(const HelperEnded('native I/O helper stopped'));
     }
     final id = _nextId++;
     final completer = Completer<Object?>();

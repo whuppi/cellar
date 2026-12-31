@@ -9,6 +9,8 @@ library;
 
 import 'dart:ffi';
 
+import 'package:cellar/src/backends/file_system/os/shared/darwin/apple_flush.dart';
+import 'package:cellar/src/backends/file_system/os/shared/darwin/darwin_errno.dart';
 import 'package:cellar/src/backends/file_system/os/shared/darwin/xnu_numbers.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_errno.dart';
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_fd.dart';
@@ -16,29 +18,50 @@ import 'package:cellar/src/backends/file_system/os/shared/unix/unix_numbers.dart
 import 'package:cellar/src/backends/file_system/os/shared/unix/unix_sync.dart';
 import 'package:ffi/ffi.dart';
 
-/// Flushes the file or folder at [path] with [how], on a descriptor opened
-/// read-only. [errno] is read right after each failed call.
-void xnuSyncPath(String path, UnixSync how, int Function() errno) {
-  final native = path.toNativeUtf8();
-  try {
-    final fd = openFd(native.cast<Char>(), openReadOnly);
-    if (fd < 0) throw posixFailure('open failed', path, errno());
+/// The calls of XNU, the kernel of macOS and iOS. Each error number is read
+/// right after its failed call.
+final class XnuFlushCalls implements AppleFlushCalls {
+  /// The real calls.
+  const XnuFlushCalls();
+
+  @override
+  int open(String path) {
+    final native = path.toNativeUtf8();
     try {
-      final failure = syncDescriptor(
-        how,
-        barrier: () => _fcntl(fd, xnuFcntlBarrierFsync, 0),
-        full: () => _fcntl(fd, xnuFcntlFullFsync, 0),
-        plain: () => fsyncFd(fd),
-        errno: errno,
-      );
-      if (failure != null) throw posixFailure(failure, path, errno());
+      final fd = openFd(native.cast<Char>(), openReadOnly);
+      if (fd < 0) throw posixFailure('open failed', path, darwinErrno());
+      return fd;
     } finally {
-      // A close error on a read-only descriptor says nothing about the data.
-      closeFd(fd);
+      calloc.free(native);
     }
-  } finally {
-    calloc.free(native);
   }
+
+  @override
+  void fsync(int descriptor, String path) {
+    if (fsyncFd(descriptor) != 0) {
+      throw posixFailure('fsync failed', path, darwinErrno());
+    }
+  }
+
+  @override
+  int deviceOf(int descriptor, String path) =>
+      posixDeviceOfDescriptor(descriptor, path, darwinErrno);
+
+  @override
+  LevelFailure? sync(int descriptor, UnixSync level) {
+    final message = syncDescriptor(
+      level,
+      barrier: () => _fcntl(descriptor, xnuFcntlBarrierFsync, 0),
+      full: () => _fcntl(descriptor, xnuFcntlFullFsync, 0),
+      plain: () => fsyncFd(descriptor),
+      errno: darwinErrno,
+    );
+    return message == null ? null : (message: message, code: darwinErrno());
+  }
+
+  /// A close error on a read-only descriptor says nothing about the data.
+  @override
+  void close(int descriptor) => closeFd(descriptor);
 }
 
 typedef _FcntlC = Int Function(

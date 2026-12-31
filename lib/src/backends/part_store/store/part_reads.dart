@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/capabilities/object_verifier.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/rules/error_rekeying.dart';
 
@@ -131,16 +132,16 @@ final class PartReads {
     final held = await _holds.holdRecord(key);
     try {
       final rec = held.rec;
-      final builder = BytesBuilder(copy: false);
+      final kept = verifyReads ? rec.crc32 : null;
+      final crc = Crc32();
+      final parts = <Uint8List>[];
       for (var i = 0; i < rec.partCount; i++) {
-        builder.add(await readPart(key, rec, i));
+        final part = await readPart(key, rec, i);
+        if (kept != null) await addInTurns(crc, part);
+        parts.add(part);
       }
-      final bytes = builder.takeBytes();
-      final kept = rec.crc32;
-      if (verifyReads && kept != null) {
-        _expectChecksum(key, kept, Crc32.of(bytes));
-      }
-      return bytes;
+      if (kept != null) _expectChecksum(key, kept, crc.value);
+      return await joinInTurns(parts);
     } finally {
       await held.release();
     }
@@ -157,7 +158,7 @@ final class PartReads {
       final crc = kept == null ? null : Crc32();
       for (var i = 0; i < rec.partCount; i++) {
         final part = await readPart(key, rec, i);
-        crc?.add(part);
+        if (crc != null) await addInTurns(crc, part);
         yield part;
       }
       if (kept != null) _expectChecksum(key, kept, crc!.value);
@@ -181,11 +182,11 @@ final class PartReads {
       if (end <= start) return Uint8List(0);
       final firstPart = start ~/ rec.partSize;
       final lastPart = (end - 1) ~/ rec.partSize;
-      final builder = BytesBuilder(copy: false);
+      final pieces = <Uint8List>[];
       for (var i = firstPart; i <= lastPart; i++) {
         final partStart = i * rec.partSize;
         final partLength = _partLength(rec, i);
-        builder.add(
+        pieces.add(
           await _readPiece(
             key,
             rec,
@@ -195,7 +196,7 @@ final class PartReads {
           ),
         );
       }
-      return builder.takeBytes();
+      return await joinInTurns(pieces);
     } finally {
       await held.release();
     }
@@ -212,7 +213,7 @@ final class PartReads {
       if (kept == null) return VerifyOutcome.noChecksum;
       final crc = Crc32();
       for (var i = 0; i < rec.partCount; i++) {
-        crc.add(await readPart(key, rec, i));
+        await addInTurns(crc, await readPart(key, rec, i));
       }
       _expectChecksum(key, kept, crc.value);
       return VerifyOutcome.verified;

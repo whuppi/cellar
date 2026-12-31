@@ -15,6 +15,8 @@ import '../platform/native/compat_driver_native.dart';
 import '../platform/native/crc32_battery.dart';
 import '../platform/native/encrypted_metadata_spec_battery.dart';
 import '../platform/native/file_system_backend_battery.dart';
+import '../platform/native/file_system_blocking_battery.dart';
+import '../platform/native/file_system_crc32_battery.dart';
 import '../platform/native/file_system_dispose_battery.dart';
 import '../platform/native/file_system_encrypted_one_commit_battery.dart';
 import '../platform/native/file_system_sealed_objects_battery.dart';
@@ -22,14 +24,19 @@ import '../platform/native/file_system_enforce_on_write_battery.dart';
 import '../platform/native/file_system_epoch_battery.dart';
 import '../platform/native/file_system_later_build_battery.dart';
 import '../platform/native/file_system_lifecycle_battery.dart';
+import '../platform/native/file_system_lock_battery.dart';
 import '../platform/native/file_system_mark_battery.dart';
 import '../platform/native/file_system_partial_state_battery.dart';
 import '../platform/native/file_system_persistence_battery.dart';
 import '../platform/native/file_system_spec_battery.dart';
 import '../platform/native/file_system_state_battery.dart';
 import '../platform/native/file_system_stranger_battery.dart';
+import '../platform/native/grouped_flush_battery.dart';
+import '../platform/native/key_locks_battery.dart';
+import '../platform/native/lock_file_battery.dart';
 import '../platform/native/posix_flush_battery.dart';
 import '../platform/native/sidecar_battery.dart';
+import '../platform/native/unix_ffi/zlib_crc32_battery.dart';
 
 /// Registers the device's file-system batteries. The contract runs over a
 /// filesystem store in [folder]: each check gets a store of its own under it,
@@ -65,6 +72,9 @@ void registerDeviceFileSystemBatteries(String folder) {
   registerCrc32Tests();
   registerEncryptedMetadataSpecTests();
   registerFileSystemBackendTests();
+  registerFileSystemBlockingTests();
+  registerFileSystemCrc32Tests();
+  registerZlibCrc32Tests();
   registerFileSystemDisposeTests();
   registerFileSystemEncryptedOneCommitTests();
   registerFileSystemSealedObjectsTests();
@@ -72,6 +82,12 @@ void registerDeviceFileSystemBatteries(String folder) {
   registerFileSystemEpochTests();
   registerFileSystemLaterBuildTests();
   registerFileSystemLifecycleTests();
+  // A phone has no compiler and starts no program of ours, so the compiled
+  // program of held_locks_battery.dart, which proves that no lock is let go
+  // early, runs on the computers alone.
+  registerFileSystemLockTests();
+  registerKeyLocksTests();
+  registerLockFileTests();
   registerFileSystemMarkTests();
   registerFileSystemPartialStateTests();
   registerFileSystemPersistenceTests();
@@ -79,5 +95,6 @@ void registerDeviceFileSystemBatteries(String folder) {
   registerFileSystemStateTests();
   registerFileSystemStrangerTests();
   registerPosixFlushTests();
+  registerGroupedFlushTests();
   registerSidecarTests();
 }

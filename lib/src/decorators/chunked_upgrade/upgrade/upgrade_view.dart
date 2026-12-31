@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/src/contract/errors.dart';
@@ -13,7 +14,9 @@ import 'package:cellar/src/decorators/chunked_upgrade/upgrade/key_changes.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/old_side.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_drain.dart';
 import 'package:cellar/src/decorators/chunked_upgrade/upgrade/upgrade_writes.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
 import 'package:cellar/src/foundation/key_queue.dart';
+import 'package:cellar/src/foundation/sort_in_turns.dart';
 
 /// A read opened under its pin: the object's info, its body, the old manifest
 /// the body reads when the object is an old one (null for a current object),
@@ -115,19 +118,28 @@ final class UpgradeView {
   /// that is not in the old pass has therefore moved before that pass, so the
   /// current pass, which starts later, sees it. A key is never missed.
   Future<List<String>> visibleKeys(String prefix) async =>
-      (await _visibleEntries(prefix)).keys.toList();
+      (await _visibleEntries(prefix)).keys;
 
-  /// [visibleKeys] in their order, each with the entry the current store listed
-  /// it by, or null for one that only the old layer has.
-  Future<Map<String, ObjectEntry?>> _visibleEntries(String prefix) async {
+  /// [visibleKeys] in their order, and for each of them the entry the current
+  /// store listed it by, or null for one that only the old layer has.
+  Future<({List<String> keys, Map<String, ObjectEntry?> listed})>
+  _visibleEntries(String prefix) async {
     final old = await _oldSide.oldKeys(prefix);
-    final found = <String, ObjectEntry?>{
-      for (final key in [...old.live, ...old.unreadable]) key: null,
-    };
+    final found = <String, ObjectEntry?>{};
+    for (final (i, key) in [...old.live, ...old.unreadable].indexed) {
+      found[key] = null;
+      if (LoopShare.dueAt(i) case final turn?) await turn;
+    }
+    var met = 0;
     await for (final entry in _current.walk(prefix)) {
+      if (LoopShare.dueAt(met++) case final turn?) await turn;
       if (!await _oldSide.isHiddenRecord(entry.key)) found[entry.key] = entry;
     }
-    return {for (final key in found.keys.toList()..sort()) key: found[key]};
+    final keys = await sortInTurns(
+      found.keys.toList(),
+      (a, b) => a.compareTo(b),
+    );
+    return (keys: keys, listed: found);
   }
 
   /// Ends one stream of [key] and gives back its shared pin. When it was the
@@ -325,12 +337,20 @@ final class UpgradeView {
     checkNotDisposed();
     validatePageLimit(limit);
     final after = cursorKey(cursor, 'u', prefix);
-    final all = await _visibleEntries(prefix);
-    final rest = [
-      for (final key in all.keys)
-        if (after == null || key.compareTo(after) > 0) key,
-    ];
-    final page = rest.take(limit).toList();
+    final (:keys, :listed) = await _visibleEntries(prefix);
+    // The first key behind the cursor, by halves: the keys are in order.
+    var from = 0;
+    var to = after == null ? 0 : keys.length;
+    while (from < to) {
+      final middle = (from + to) ~/ 2;
+      if (keys[middle].compareTo(after!) > 0) {
+        to = middle;
+      } else {
+        from = middle + 1;
+      }
+    }
+    final end = min(from + limit, keys.length);
+    final page = keys.sublist(from, end);
     final entries = <ObjectEntry>[];
     for (final key in page) {
       final ObjectInfo? info;
@@ -338,12 +358,12 @@ final class UpgradeView {
         info = await visibleInfo(key);
       } on StorageError catch (error, stack) {
         if (!isUnreadableInfo(error)) Error.throwWithStackTrace(error, stack);
-        final listed = all[key];
+        final entry = listed[key];
         entries.add(
           ObjectEntry(
             key: key,
-            storedBytes: listed?.storedBytes ?? 0,
-            lastModified: listed?.lastModified ?? unknownLastModified,
+            storedBytes: entry?.storedBytes ?? 0,
+            lastModified: entry?.lastModified ?? unknownLastModified,
           ),
         );
         continue;
@@ -360,7 +380,7 @@ final class UpgradeView {
     }
     return ListPage(
       entries: entries,
-      cursor: rest.length > page.length ? 'u${page.last}' : null,
+      cursor: end < keys.length ? 'u${page.last}' : null,
     );
   }
 }

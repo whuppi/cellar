@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:cellar/src/encryption/seal_cipher.dart';
 import 'package:cellar/src/encryption/wrapping_keys.dart' show ObjectPlace;
 
+import 'overwrite.dart';
 import 'seal_constants.dart';
 import 'seal_grant.dart';
 import 'seal_header.dart';
@@ -110,9 +111,9 @@ Future<Uint8List> openDataKey({
     sealCommitment(prk, header.head8),
     header.commitment,
   );
-  _overwrite(prk);
+  overwrite(prk);
   if (!matches) {
-    _overwrite(dataKey);
+    overwrite(dataKey);
     throw const SealCommitmentFailure();
   }
   return dataKey;
@@ -135,7 +136,7 @@ Future<Uint8List> _withGrantKey(
       key.dispose();
     }
   } finally {
-    _overwrite(keyBytes);
+    overwrite(keyBytes);
   }
 }
 
@@ -144,5 +145,3 @@ void _checkKey(Uint8List bytes, String name) {
     throw ArgumentError.value(bytes.length, name, 'a key is 32 bytes');
   }
 }
-
-void _overwrite(Uint8List bytes) => bytes.fillRange(0, bytes.length, 0);

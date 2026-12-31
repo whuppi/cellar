@@ -128,53 +128,7 @@ void registerPosixFlushTests() {
     });
   });
 
-  group('Linux and Android', () {
-    test('plain fsync has no fallback', () {
-      final ok = Calls();
-      expect(ok.run(UnixSync.fsync), isTrue);
-      expect(ok.made, ['plain']);
-      final failing = Calls(plain: -1);
-      expect(failing.run(UnixSync.fsync), isFalse);
-      expect(failing.made, ['plain']);
-    });
-  });
-
-  group('one full flush per device', () {
-    test('the level goes to the last path of a device, the rest get fsync', () {
-      expect(planFlushes(UnixSync.fullFsync, [1, 1, 1]), [
-        UnixSync.fsync,
-        UnixSync.fsync,
-        UnixSync.fullFsync,
-      ]);
-    });
-
-    test('a barrier goes last on its device, with fsync before it', () {
-      expect(planFlushes(UnixSync.barrierFsync, [7, 7]), [
-        UnixSync.fsync,
-        UnixSync.barrierFsync,
-      ]);
-    });
-
-    test('each device gets the level once, on its own last path', () {
-      expect(planFlushes(UnixSync.fullFsync, [1, 2, 1, 2]), [
-        UnixSync.fsync,
-        UnixSync.fsync,
-        UnixSync.fullFsync,
-        UnixSync.fullFsync,
-      ]);
-    });
-
-    test('a path alone on its device gets the level', () {
-      expect(planFlushes(UnixSync.fullFsync, [3]), [UnixSync.fullFsync]);
-    });
-
-    test('Linux and Android flush every path with fsync', () {
-      expect(planFlushes(UnixSync.fsync, [1, 1]), [
-        UnixSync.fsync,
-        UnixSync.fsync,
-      ]);
-    });
-
+  group('the paths of a flush', () {
     test('a file and its folder share a device, /dev/null does not', () async {
       final dir = await Directory.systemTemp.createTemp('posix_device_');
       try {
@@ -204,9 +158,7 @@ void registerPosixFlushTests() {
         await flushPosix(
           files: const [],
           folders: [Directory.systemTemp.path],
-          how: UnixSync.fsync,
           errno: linuxErrno,
-          syncPath: (path, _) => fsyncPath(path, linuxErrno),
         );
       } on ArgumentError {
         markTestSkipped('this system has no POSIX flush');
@@ -216,9 +168,7 @@ void registerPosixFlushTests() {
         flushPosix(
           files: const ['/no/such/cellar/file'],
           folders: const [],
-          how: UnixSync.fullFsync,
           errno: linuxErrno,
-          syncPath: (path, _) => fsyncPath(path, linuxErrno),
         ),
         throwsA(isA<FileSystemException>()),
       );

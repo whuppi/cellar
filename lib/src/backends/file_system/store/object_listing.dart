@@ -16,11 +16,41 @@ import 'package:cellar/src/backends/file_system/store/store_paths.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/list_page.dart';
 import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/foundation/event_loop/loop_share.dart';
+import 'package:cellar/src/foundation/sort_in_turns.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
 
 /// A key of a walk, and whether its sidecar is in the folder listing it came
 /// from.
 typedef WalkKey = ({String key, bool sidecar});
+
+/// What one folder holds, in order: the name of each file, and the name of each
+/// folder with a `/`, which no name can contain. So one string says the name, the
+/// kind and the place in the order.
+///
+/// All of it lives until the folder is walked, and two names stand for each
+/// object, so it is nothing but these strings: a garbage collection holds the
+/// isolate for as long as it copies them.
+typedef _Names = List<String>;
+
+/// Whether [entry], a name of a file or a name and `/`, is among [names].
+bool _holds(_Names names, String entry) {
+  var low = 0;
+  var high = names.length;
+  while (low < high) {
+    final middle = (low + high) ~/ 2;
+    final order = names[middle].compareTo(entry);
+    if (order == 0) return true;
+    if (order < 0) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return false;
+}
+
+int _inOrder(String a, String b) => a.compareTo(b);
 
 /// Walks the tree and answers its keys and entries.
 final class ObjectListing {
@@ -293,6 +323,32 @@ final class ObjectListing {
     );
   }
 
+  /// Lists [folder] and sorts what is in it.
+  ///
+  /// The names arrive in batches, so what is done for each of them is spread
+  /// over the listing: the runs are sorted as they fill up, and only their
+  /// merge is left for the end.
+  Future<_Names> _namesIn(String folder) async {
+    final runs = <List<String>>[];
+    var run = <String>[];
+    var met = 0;
+    await for (final entry in _context.os.listFolder(
+      folder,
+      recursive: false,
+    )) {
+      final name = nameOf(entry.path);
+      run.add(entry.isFile ? name : '$name/');
+      if (run.length == sortRunLength) {
+        runs.add(run..sort(_inOrder));
+        run = [];
+      }
+      // The disk is faster than this loop, and its batches would queue up.
+      if (LoopShare.dueAt(met++) case final turn?) await turn;
+    }
+    if (run.isNotEmpty) runs.add(run..sort(_inOrder));
+    return mergeInTurns(runs, _inOrder);
+  }
+
   /// The keys in [folder], which sits [level] names below the bucket and under
   /// the decoded key [keyHead] (null at the bucket), in the order of the names
   /// on disk (folders sort as their name and `/`).
@@ -316,54 +372,47 @@ final class ObjectListing {
     required List<String>? after,
     required List<String> pending,
   }) async* {
-    final entries = <(String, FolderEntry)>[];
+    final _Names names;
     try {
-      await for (final entry in _context.os.listFolder(
-        folder,
-        recursive: false,
-      )) {
-        entries.add((nameOf(entry.path), entry));
-      }
+      names = await _namesIn(folder);
     } on FileSystemException catch (error, stack) {
       // A folder removed since the walk reached it holds no keys.
       if (!await _context.os.folderExists(folder)) return;
       Error.throwWithStackTrace(error, stack);
     }
-    String sortKeyOf((String, FolderEntry) item) =>
-        item.$2.isFile ? item.$1 : '${item.$1}/';
-    entries.sort((a, b) => sortKeyOf(a).compareTo(sortKeyOf(b)));
-    // The sidecar of a body is in the same folder listing: its name is known
-    // here, so a listing never stats a sidecar to learn whether it exists.
-    final siblings = {for (final (name, _) in entries) name};
-    final files = {
-      for (final (name, entry) in entries)
-        if (entry.isFile) name,
-    };
-    // The cursor's sort key at this level: its name, or its name and `/` when
-    // the cursor lies below this name.
-    String? cursorKey;
+    // The bucket's own folder is named with its slash.
+    final within = folder.endsWith('/') ? folder : '$folder/';
+    // The cursor's entry at this level: its name, or its name and `/` when the
+    // cursor lies below this name.
+    String? cursorEntry;
     if (after != null && level < after.length) {
-      cursorKey = level < after.length - 1 ? '${after[level]}/' : after[level];
+      cursorEntry = level < after.length - 1
+          ? '${after[level]}/'
+          : after[level];
     }
-    for (final item in entries) {
-      final (name, entry) = item;
+    for (final (i, entry) in names.indexed) {
+      // A cursor near the end skips every name before it.
+      if (LoopShare.dueAt(i) case final turn?) await turn;
+      final isFile = !entry.endsWith('/');
+      final name = isFile ? entry : entry.substring(0, entry.length - 1);
       if (level == 0 && name == keys.reservedFolderName) continue;
       List<String>? below;
-      if (cursorKey != null) {
-        final order = sortKeyOf(item).compareTo(cursorKey);
+      if (cursorEntry != null) {
+        final order = entry.compareTo(cursorEntry);
         if (order < 0) continue;
         if (order == 0) {
           // The cursor's own name: a file was the cursor and is done; a folder
           // on the path to the cursor is entered and resumed inside.
-          if (entry.isFile) continue;
+          if (isFile) continue;
           below = after;
         }
       }
       final ended = pending.isEmpty ? [name] : [...pending, name];
-      if (entry.isFile) {
+      if (isFile) {
         // A metadata file beside its object, the common case, costs no look.
         if (name.endsWith(keys.sidecarSuffix) &&
-            files.contains(
+            _holds(
+              names,
               name.substring(0, name.length - keys.sidecarSuffix.length),
             )) {
           continue;
@@ -381,16 +430,17 @@ final class ObjectListing {
         }
         if (key == null || !key.startsWith(prefix)) continue;
         if (OwnFiles.mayBe(key) &&
-            await _ownFiles.whose(entry.path) != FileOf.caller) {
+            await _ownFiles.whose('$within$name') != FileOf.caller) {
           continue;
         }
+        final sidecar = '$name${keys.sidecarSuffix}';
         yield (
           key: key,
-          sidecar: siblings.contains('$name${keys.sidecarSuffix}'),
+          sidecar: _holds(names, sidecar) || _holds(names, '$sidecar/'),
         );
       } else if (fsnames.isSplitPiece(name)) {
         yield* _walkFolder(
-          entry.path,
+          '$within$name',
           prefix,
           level: level + 1,
           keyHead: keyHead,
@@ -405,7 +455,7 @@ final class ObjectListing {
         if (segment == null) continue;
         if (level == startDepth && !segment.startsWith(partial)) continue;
         yield* _walkFolder(
-          entry.path,
+          '$within$name',
           prefix,
           level: level + 1,
           keyHead: keyHead == null ? segment : '$keyHead/$segment',

@@ -2,8 +2,8 @@
   Banner stays <picture> for GitHub's dark/light rendering. pub.dev strips
   <picture> when sanitizing the README and falls back to the inner <img>
   (the light variant) — which renders fine there. The heavy *-3x.png
-  sources stay tracked in git; only the optimized *-web-min.webp files
-  ship in the pub archive (see .pubignore). Drop the <picture> wrapper
+  sources stay tracked in git; only the light *-web-min.webp ships in the
+  pub archive (see .pubignore). Drop the <picture> wrapper
   once pub.dev renders it. Tracking: dart-lang/pub-dev#5923.
 -->
 <p align="center">
@@ -42,7 +42,7 @@ cellar does what plain files leave to you. After a crash you find the old object
 | **Give to other code** | Get a real file path or URL. Give a database engine, such as SQLite, a place |
 | **Store elsewhere** | Choose your own folders, or store in a place of your own |
 
-cellar is not a database, not a store for small settings and not a file picker. [Not in the box](#not-in-the-box) says what to use for those.
+cellar works beside a database, a store for small settings and a file picker. [What to use beside cellar](#what-to-use-beside-cellar) names one for each.
 
 > like it? a [⭐ star](https://github.com/whuppi/cellar) or [👍 like](https://pub.dev/packages/cellar) is the entire marketing budget. [Bugs & features →](https://github.com/whuppi/cellar/issues)
 
@@ -70,11 +70,11 @@ cellar is not a database, not a store for small settings and not a file picker. 
   - [Give a database engine a place](#give-a-database-engine-a-place)
   - [Choose the folder of each bucket](#choose-the-folder-of-each-bucket)
 - [On the web](#on-the-web)
+- [Use your own storage](#use-your-own-storage)
 - [When something fails](#when-something-fails)
 - [What you can rely on](#what-you-can-rely-on)
 - [Where it runs](#where-it-runs)
-- [Not in the box](#not-in-the-box)
-- [Store somewhere else](#store-somewhere-else)
+- [What to use beside cellar](#what-to-use-beside-cellar)
 - [Docs](#docs)
 
 </details>
@@ -294,6 +294,8 @@ await cellar.patchMetadata(
 
 - A write replaces the object at the key. It is atomic: see [What you can rely on](#what-you-can-rely-on).
 - Do not start a metadata name with `cellar.`. cellar keeps those names for itself, and a write with one throws `ArgumentError`.
+- To compress an object, call `gzip.encode` before you write it. cellar encrypts after that, which is the right order.
+- To change several objects as one step, use [this pattern](#change-several-objects-as-one-step).
 
 ### Read
 
@@ -521,6 +523,7 @@ final buckets = {
 };
 ```
 
+- A limit holds for a whole bucket. For objects that must go after different times, make one bucket for each time.
 - Between two checks a bucket can be over its limit.
 - Call `runLifecycle()` to check now. Call `shrinkTo(bytes)` to make a bucket smaller now.
 - A bucket with `Lifecycle.scratch()` is cleared at every `open()`, also when another tab or process uses it.
@@ -604,7 +607,7 @@ await cellar.open();
 final outcome = await cellar.verify('episodes/planet-earth/s01e03');
 ```
 
-- `checksum: true` stores a checksum with every object that you write from now on.
+- `checksum: true` stores a checksum with every object that you write from now on. It is the checksum of the bytes that cellar stored, also when you change your buffer during the write.
 - `verifyReads: true` checks every `read` and every `readStream`. It does not check `readRange` and `materialize`.
 - `verifyReads` does not check the checksum of an encrypted object of at most one chunk. Its encryption checks those bytes anyway.
 - A checksum finds damage. It does not protect you from a person who changes the bytes.
@@ -960,6 +963,29 @@ Two things about your host: serve the app over https, and let the browser check 
 
 ---
 
+## Use your own storage
+
+You can store objects in a place that cellar does not know, such as a cloud store or a database. Write one class that implements `StorageBackend`, and give it to `Cellar.withBackends`. cellar gives you the tests that its own backends pass:
+
+```dart @example /test/doc_samples/run/conformance.dart#conformance
+import 'package:cellar/testing.dart';
+
+Future<void> main() async {
+  final report = await StorageBackendConformance(
+    create: (_) => MyBackend(),
+  ).run();
+  if (!report.passed) throw StateError(report.toString());
+}
+```
+
+`create` receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
+
+- Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/). They have every argument and every test suite.
+- A newer version of cellar can add checks to these tests. So a class of yours that passed can fail until it keeps the new promise.
+- To use a cipher of your own, implement `SealCipher`. Its tests are `SealCipherConformance`.
+
+---
+
 ## When something fails
 
 A failure of the store at run time is a `StorageError`. Catch the errors that you can handle, and catch `StorageError` for the others.
@@ -1026,13 +1052,16 @@ A mistake in your code is not a `StorageError`. It throws `ArgumentError`, `Stat
 | Two writes reach one key at the same time | One of them, complete: the one that commits last. |
 | Two isolates, processes or tabs use one store | cellar coordinates them with locks. |
 | A key is replaced or deleted while you read it | Your read gives you one complete version or an error, never a mix of two versions. |
+| You write, read or list a lot of data while your app draws | cellar pauses again and again while it works, so your app can draw in between. You need no isolate of your own for it. |
 | You install a newer version of cellar | Every key, every byte and every metadata entry is as you wrote it. |
 | An older build of your app opens a store that a newer build has used | It uses the store, or it tells your app that it cannot: the call throws `IncompatibleStoreError`. It never fails silently, and nothing is lost. |
 | Somebody reads or changes your stored files, and has no wrapping key | In a `required` bucket they cannot read an object, or make a read return bytes that you did not write under that name. [Its condition and its limits](#what-encryption-protects). |
 
 - To lose no finished write in a power failure, set `durability: Durability.strict` in the `BucketConfig`. Each write then costs more. In a browser this is a request, and the browser can ignore it.
+- cellar cannot pause inside one step of the system or of a cipher. `read` holds the whole object in memory, so use `readStream` for a very large one.
 - On a filesystem without a journal or a write barrier (FAT, exFAT, a network share), a power failure can damage an object, with either `durability`.
 - cellar cannot coordinate on a network filesystem that has no file locks. It tells your `onNotice` function once. Let only one process use such a store.
+- With a Dart version before 3.15, a debug run can crash, in rare cases, when the program ends while another isolate writes to a store on the filesystem. From the source of Flutter's tool, a hot restart can do the same. The cause is [a defect in the Dart VM](https://github.com/dart-lang/sdk/issues/64897), and the beta of Dart 3.15 has the fix. Our tests of compiled programs never crashed, but the author of that issue reports the crash from a released app that quits.
 
 From one version of cellar to the next:
 
@@ -1048,24 +1077,26 @@ From one version of cellar to the next:
 cellar runs on Android, iOS, macOS, Windows and Linux, and in the browsers below.
 
 <!-- support:begin readme -->
-| Target | Architectures | Supported versions |
-|---|---|---|
-| Android | x64, Arm32, Arm64 | 24 to 37 |
-| iOS | Arm64 | 15 to 27 |
-| macOS | x64, Arm64 | Monterey (12) to Golden Gate (27) |
-| Windows | x64, Arm64 | 10, 11 |
-| Linux | x64 | glibc 2.28 and newer |
-| Linux, with Dart 3.13 | Arm64 | glibc 2.28 and newer |
-| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 and newer |
-| Chrome | JavaScript | 92 and newer |
-| Chrome on Android | JavaScript | 109 and newer |
-| Firefox | JavaScript | 111 and newer |
-| Safari | JavaScript | 15.4 and newer |
-| Safari on iPhone and iPad | JavaScript | 15.4 and newer |
-| Edge | JavaScript | 92 and newer |
-| Opera | JavaScript | 78 and newer |
-| Samsung Internet | JavaScript | 21.0 and newer |
-| Android WebView | JavaScript | 109 and newer |
+| Target | Architectures | Oldest | Newest |
+|---|---|---|---|
+| Android | x64, Arm32, Arm64 | 7.0, API 24 (2016) | 17, API 37 (2026) |
+| iOS | Arm64 | 15 (2021) | 27 (2026) |
+| macOS | Arm64 | Monterey 12 (2021) | Golden Gate 27 (2026) |
+| macOS | x64 | Monterey 12 (2021) | Tahoe 26 (2025) |
+| Windows | x64, Arm64 | 10 (2015) | 11 (2021) |
+| Linux | x64 | glibc 2.28 (2018): Debian 10, RHEL 8, Ubuntu 20.04 | newest |
+| Linux, with Dart 3.13 | Arm64 | glibc 2.28 (2018): Debian 10, RHEL 8, Ubuntu 20.04 | newest |
+| Linux, with Dart 3.14 and newer | Arm64 | glibc 2.34 (2021): Debian 12, RHEL 9, Ubuntu 22.04 | newest |
+| Chrome | JavaScript | 92 (2021) | newest |
+| Chrome on Android | JavaScript | 109 (2023) | newest |
+| Firefox | JavaScript | 111 (2023) | newest |
+| Safari | JavaScript | 15.4 (2022) | newest |
+| Safari on iPhone and iPad | JavaScript | 15.4 (2022) | newest |
+| Edge | JavaScript | 92 (2021) | newest |
+| Opera | JavaScript | 78 (2021) | newest |
+| Samsung Internet | JavaScript | 21.0 (2023) | newest |
+| Android WebView | JavaScript | 109 (2023) | newest |
+
 Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/whuppi/cellar/blob/v0.0.0/docs/SUPPORT.md)
 <!-- support:end readme -->
 
@@ -1075,53 +1106,18 @@ Every cell, its verdict and its command: [docs/SUPPORT.md](https://github.com/wh
 
 ---
 
-## Not in the box
+## What to use beside cellar
 
-cellar keeps the jar closed: it stores bytes under names, and never reads what is inside an object. It has no index and no schema.
+cellar stores your files and bytes under keys, and never reads what is inside them. For these jobs, use another package beside it:
 
-**Use something else.** cellar will not do these:
-
-- Queries and indexes: use a database such as [`drift`](https://pub.dev/packages/drift), and keep the keys in it.
-- Small settings: use [`shared_preferences`](https://pub.dev/packages/shared_preferences).
-- Files that the user sees (Downloads, pickers, share sheets): use [`device_io`](https://pub.dev/packages/device_io).
-- Sync between devices: build it above cellar, or [store somewhere else](#store-somewhere-else).
-- Compression: call `gzip.encode` before you write. Compress first, then encrypt.
-- An expiry date for one object: use a bucket with `maxAge`.
-- A change of several keys in one step: use [this pattern](#change-several-objects-as-one-step).
-
-**May come later.** These are planned and not built:
-
-<!-- needs:begin later -->
-- A write that continues after your app restarts.
-- A reader for many ranges of one version of an object.
-- A URL that a video or audio player can read in ranges.
-- The same URL for another device on your network.
-<!-- needs:end later -->
+| You need | Use |
+|:---|:---|
+| to search or sort your data | a database such as [`drift`](https://pub.dev/packages/drift). Keep the keys of your objects in it |
+| to store small settings | [`shared_preferences`](https://pub.dev/packages/shared_preferences) |
+| to let the user pick, save or share files | [`device_io`](https://pub.dev/packages/device_io) |
+| to have the same data on several devices | your own sync above cellar, or [your own storage](#use-your-own-storage) on a server |
 
 Do you need something else? [Open an issue](https://github.com/whuppi/cellar/issues).
-
----
-
-## Store somewhere else
-
-You can store objects in a place that cellar does not know, such as a cloud store or a database. Write one class that implements `StorageBackend`, and give it to `Cellar.withBackends`. cellar gives you the tests that its own backends pass:
-
-```dart @example /test/doc_samples/run/conformance.dart#conformance
-import 'package:cellar/testing.dart';
-
-Future<void> main() async {
-  final report = await StorageBackendConformance(
-    create: (_) => MyBackend(),
-  ).run();
-  if (!report.passed) throw StateError(report.toString());
-}
-```
-
-`create` receives the name of the bucket that the backend is for. A backend without encryption can ignore the name.
-
-- Start with the libraries `backend` and `testing` in the [API reference](https://pub.dev/documentation/cellar/latest/). They have every argument and every test suite.
-- A newer version of cellar can add checks to these tests. So a class of yours that passed can fail until it keeps the new promise.
-- To use a cipher of your own, implement `SealCipher`. Its tests are `SealCipherConformance`.
 
 ---
 

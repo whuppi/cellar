@@ -17,6 +17,7 @@ import 'package:cellar/src/backends/indexed_db/format/standing_old_object.dart';
 import 'package:cellar/src/backends/indexed_db/indexed_db_connections.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/object_info.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:meta/meta.dart';
 import 'package:web/web.dart' as web;
@@ -501,12 +502,11 @@ final class OldObjectsEngine {
       }
 
       Future<void> addBytes(Uint8List bytes) async {
-        crc.add(bytes);
         size += bytes.length;
         var offset = 0;
         while (offset < bytes.length) {
           final take = min(partSize - fill, bytes.length - offset);
-          pieces.add(Uint8List.fromList(bytes.sublist(offset, offset + take)));
+          pieces.add(await copyInTurns(bytes, offset, offset + take, crc));
           fill += take;
           offset += take;
           if (fill == partSize) await flush();

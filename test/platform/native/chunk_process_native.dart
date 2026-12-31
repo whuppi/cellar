@@ -8,7 +8,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cellar/backend.dart' show KeyLockSpace;
@@ -19,6 +18,7 @@ import 'package:test/test.dart';
 
 import '../../batteries/chunk_drain_race_battery.dart'
     show keysOf, writeOldTwoChunks;
+import '../../harness/dart_program.dart';
 import '../../harness/step_log.dart';
 import '../../harness/temp_dir.dart';
 import '../../harness/timeouts.dart';
@@ -44,13 +44,7 @@ final class _Child {
 
   /// Starts the helper with [args], the mode and the folder.
   static Future<_Child> start(List<String> args) async {
-    final config = await Isolate.packageConfig;
-    final process = await Process.start(Platform.resolvedExecutable, [
-      '--packages=${config!.toFilePath()}',
-      '${Directory.current.path}/test/harness/chunk_upgrade_worker.dart',
-      ...args,
-    ]);
-    final child = _Child(process);
+    final child = _Child(await startDartProgram('chunk_upgrade_worker', args));
     _children.add(child);
     return child;
   }
@@ -80,7 +74,7 @@ final class _Child {
 
   /// Ends the helper with SIGKILL, which on Windows is the same call. Answers
   /// the exit code.
-  Future<int> kill() async {
+  Future<int> killProcess() async {
     Process.killPid(process.pid, ProcessSignal.sigkill);
     return exited();
   }
@@ -88,7 +82,7 @@ final class _Child {
   /// Ends the helper that is still running, after a test.
   Future<void> stop() async {
     if (_ended) return;
-    await kill();
+    await killProcess();
   }
 }
 
@@ -267,7 +261,7 @@ void registerChunkProcessTests() {
           isNotEmpty,
           reason: 'the live stream keeps the chunks of its object',
         );
-        await holder.kill();
+        await holder.killProcess();
         final mine = await _open(root.path);
         await chunkedBackendUpgradeDrained(mine.up)
             .boundedStep(_bound, 'the open drains once the holder is dead');
@@ -297,7 +291,7 @@ void registerChunkProcessTests() {
             await store.dispose();
             final helper = await _Child.start(['move', root.path, point]);
             await helper.expectSays('at $point');
-            await helper.kill();
+            await helper.killProcess();
 
             final mine = await _open(root.path);
             await chunkedBackendUpgradeDrained(mine.up)

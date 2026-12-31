@@ -25,6 +25,16 @@ close:
   source:
     ios: { page: "iPhoneOS27.2.sdk: usr/include/unistd.h", quote: "int\t close(int) __DARWIN_ALIAS_C(close);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
     macos: { page: "MacOSX27.2.sdk: usr/include/unistd.h", quote: "int\t close(int) __DARWIN_ALIAS_C(close);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
+fdopen:
+  since: { ios: "15.0", macos: "12.0" }
+  source:
+    ios: { page: "iPhoneOS27.3.sdk: usr/include/_stdio.h", quote: "FILE\t*fdopen(int, const char *) __DARWIN_ALIAS_STARTING(__MAC_10_6, __IPHONE_2_0, __DARWIN_ALIAS(fdopen));", note: "the mark names the first version of the UNIX 2003 variant of the call (sys/cdefs.h) and none of the call itself, so usable from the SDK's MinimumDeploymentTarget" }
+    macos: { page: "MacOSX27.3.sdk: usr/include/_stdio.h", quote: "FILE\t*fdopen(int, const char *) __DARWIN_ALIAS_STARTING(__MAC_10_6, __IPHONE_2_0, __DARWIN_ALIAS(fdopen));", note: "the mark names the first version of the UNIX 2003 variant of the call (sys/cdefs.h) and none of the call itself, so usable from the SDK's MinimumDeploymentTarget" }
+fclose:
+  since: { ios: "15.0", macos: "12.0" }
+  source:
+    ios: { page: "iPhoneOS27.3.sdk: usr/include/_stdio.h", quote: "int\t fclose(FILE *);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
+    macos: { page: "MacOSX27.3.sdk: usr/include/_stdio.h", quote: "int\t fclose(FILE *);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
 fcntl:
   since: { ios: "15.0", macos: "12.0" }
   source:
@@ -43,13 +53,13 @@ fsync:
 fstat:
   since: { ios: "15.0", macos: "12.0" }
   source:
-    ios: { page: "iPhoneOS27.3.sdk: usr/include/sys/stat.h", quote: "int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
-    macos: { page: "MacOSX27.3.sdk: usr/include/sys/stat.h", quote: "int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
+    ios: { page: "iPhoneOS27.3.sdk: usr/include/sys/stat.h", quote: "int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0); of its struct stat cellar reads st_dev (offset 0, 4 bytes) and st_nlink (offset 6, 2 bytes, unsigned), by offsetof and sizeof of this header in clang for arm64-apple-macos12, x86_64-apple-macos12, arm64-apple-ios15 and the simulators of both processors, where the struct has 144 bytes" }
+    macos: { page: "MacOSX27.3.sdk: usr/include/sys/stat.h", quote: "int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0); of its struct stat cellar reads st_dev (offset 0, 4 bytes) and st_nlink (offset 6, 2 bytes, unsigned), by offsetof and sizeof of this header in clang for arm64-apple-macos12, x86_64-apple-macos12, arm64-apple-ios15 and the simulators of both processors, where the struct has 144 bytes" }
 fstat$INODE64:
   since: { ios: "15.0", macos: "12.0" }
   source:
-    ios: { page: "iPhoneOS27.3.sdk: usr/include/sys/stat.h", quote: "int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);", note: "__DARWIN_INODE64(fstat) names the 64-bit-inode symbol fstat$INODE64 on x86_64; the declaration has no availability mark, so usable from the SDK's MinimumDeploymentTarget" }
-    macos: { page: "MacOSX27.3.sdk: usr/include/sys/stat.h", quote: "int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);", note: "__DARWIN_INODE64(fstat) names the 64-bit-inode symbol fstat$INODE64 on x86_64; the declaration has no availability mark, so usable from the SDK's MinimumDeploymentTarget" }
+    ios: { page: "iPhoneOS27.3.sdk: usr/include/sys/stat.h", quote: "int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);", note: "__DARWIN_INODE64(fstat) names the 64-bit-inode symbol fstat$INODE64 on x86_64; the declaration has no availability mark, so usable from the SDK's MinimumDeploymentTarget; of its struct stat cellar reads st_dev (offset 0, 4 bytes) and st_nlink (offset 6, 2 bytes, unsigned), by offsetof and sizeof of this header in clang for arm64-apple-macos12, x86_64-apple-macos12, arm64-apple-ios15 and the simulators of both processors, where the struct has 144 bytes" }
+    macos: { page: "MacOSX27.3.sdk: usr/include/sys/stat.h", quote: "int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);", note: "__DARWIN_INODE64(fstat) names the 64-bit-inode symbol fstat$INODE64 on x86_64; the declaration has no availability mark, so usable from the SDK's MinimumDeploymentTarget; of its struct stat cellar reads st_dev (offset 0, 4 bytes) and st_nlink (offset 6, 2 bytes, unsigned), by offsetof and sizeof of this header in clang for arm64-apple-macos12, x86_64-apple-macos12, arm64-apple-ios15 and the simulators of both processors, where the struct has 144 bytes" }
 link:
   since: { ios: "15.0", macos: "12.0" }
   source:
@@ -126,6 +136,18 @@ NtFlushBuffersFileEx:
   since: { windows: "6.2" }
   source:
     windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex", quote: "Minimum supported client | Windows 8" }
+NtLockFile:
+  since: { windows: "6.1" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntlockfile", quote: "Minimum supported client | Windows 7" }
+NtUnlockFile:
+  since: { windows: "6.1" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntunlockfile", quote: "Minimum supported client | Windows 7" }
+CloseHandle:
+  since: { windows: "5.0" }
+  source:
+    windows: { page: "https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-closehandle", quote: "Minimum supported client | Windows 2000 Professional [desktop apps | UWP apps]" }
 NtClose:
   since: { windows: "5.0" }
   source:
@@ -153,3 +175,8 @@ removexattr:
   source:
     ios: { page: "iPhoneOS27.3.sdk: usr/include/sys/xattr.h", quote: "int removexattr(const char *path, const char *name, int options);", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same SDK marks later calls, as openat: __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0)" }
     macos: { page: "man 2 removexattr, macOS 27.2.1 (Apple's manual page for removexattr(2), HISTORY section)", quote: "removexattr() and fremovexattr() first appeared in Mac OS X 10.4." }
+crc32:
+  since: { ios: "15.0", macos: "12.0" }
+  source:
+    ios: { page: "iPhoneOS27.3.sdk: usr/include/zlib.h", quote: "ZEXTERN uLong ZEXPORT crc32 OF((uLong crc, const Bytef *buf, uInt len));", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same header marks later calls, as deflatePending: __API_AVAILABLE(macos(10.10),ios(8.0))" }
+    macos: { page: "MacOSX27.3.sdk: usr/include/zlib.h", quote: "ZEXTERN uLong ZEXPORT crc32 OF((uLong crc, const Bytef *buf, uInt len));", note: "declared with no availability mark, so usable from the SDK's MinimumDeploymentTarget; the same header marks later calls, as deflatePending: __API_AVAILABLE(macos(10.10),ios(8.0))" }

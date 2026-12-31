@@ -11,6 +11,7 @@ import 'package:cellar/src/backends/file_system/os/platform/windows/windows_file
 import 'package:cellar/src/contract/durability.dart';
 
 import 'host_win32_calls.dart';
+import 'resting_isolate.dart';
 import 'soak.dart';
 
 /// The system's port with the flush left out: the clock test counts the revs
@@ -42,12 +43,53 @@ FileSystemBackend _noFlushBackend(String root) => fileSystemBackendWithSeams(
       : _NoFlushPosixOs(),
 );
 
+Future<StoreLock> _take(String path) => currentFileSystemOs().lockFile(path);
+
+Future<void> _takeAndEnd(String path) async => _take(path);
+
+/// Takes the lock of [path] in an isolate, and completes when it is gone.
+Future<void> _loseHolder(String path, {required bool killed}) async {
+  if (killed) {
+    final holder = await RestingIsolate.after(_take, path);
+    return holder.killAtRest();
+  }
+  final gone = ReceivePort();
+  await Isolate.spawn(_takeAndEnd, path, onExit: gone.sendPort);
+  await gone.first;
+}
+
+/// The byte every release of cellar locks on Windows.
+const int _windowsByte = 1 << 40;
+
+/// The files [_lockThroughIo] holds, for as long as the process lives.
+final List<RandomAccessFile> _ioLocks = [];
+
+Future<String> _lockThroughIo(String path, {required bool shared}) async {
+  final file = await File(path).open(mode: FileMode.append);
+  _ioLocks.add(file);
+  try {
+    await file.lock(
+      shared ? FileLock.shared : FileLock.exclusive,
+      _windowsByte,
+      _windowsByte + 1,
+    );
+    return 'held';
+  } on FileSystemException catch (error) {
+    return 'refused ${error.osError?.errorCode}';
+  }
+}
+
 /// `soak <root> <writer> <rounds> <seed>` runs one writer of the soak;
 /// `clock <root> <writer> <count>` runs one clock writer and prints the rev
 /// of each commit, one per line; `counter <root> <rounds> <attempts> <mode>`
 /// runs one counter writer (mode `conditional` or `plain`) and prints how many
 /// of its conditions failed; `lock <path>` takes the lock on a file,
-/// prints `held` and keeps it until the process is killed.
+/// prints `held` and keeps it until the process is killed;
+/// `gone <path> <killed or ended>` takes it in an isolate that is then killed
+/// or ends by itself, prints `gone` and does nothing more;
+/// `io-lock <path> <exclusive or shared>` takes the lock of the Windows port
+/// through `dart:io`, as earlier releases do, prints `held` or the code of the
+/// refusal, and stays.
 Future<void> main(List<String> args) async {
   switch (args.first) {
     case 'soak':
@@ -80,6 +122,18 @@ Future<void> main(List<String> args) async {
       await stdout.flush();
       // Holds the lock until the process is killed: an open port keeps the
       // process alive.
+      await ReceivePort().first;
+    case 'gone':
+      await _loseHolder(args[1], killed: args[2] == 'killed');
+      stdout.writeln('gone');
+      await stdout.flush();
+      // Nothing runs here from now on, so nothing is collected.
+      await ReceivePort().first;
+    case 'io-lock':
+      stdout.writeln(
+        await _lockThroughIo(args[1], shared: args[2] == 'shared'),
+      );
+      await stdout.flush();
       await ReceivePort().first;
     default:
       stderr.writeln('unknown mode ${args.first}');

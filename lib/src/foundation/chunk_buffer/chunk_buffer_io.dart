@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+/// Whether the platform made [bytes]: never, since every list here is Dart's.
+bool isPlatformMade(Uint8List bytes) => false;
+
 /// A new buffer for one chunk, [length] bytes long.
 Uint8List newChunkBuffer(int length) => Uint8List(length);
 

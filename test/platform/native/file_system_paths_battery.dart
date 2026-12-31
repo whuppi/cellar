@@ -170,16 +170,16 @@ void registerFileSystemPathsTests() {
     test(
       'an entry comes back in cellar form, and a foreign one is refused',
       () {
-        expect(listedForm(r'\\?\C:\x\a', 'C:/x'), 'C:/x/a');
-        expect(listedForm(r'\\?\C:\x\a\b', 'C:/x'), 'C:/x/a/b');
-        expect(listedForm(r'\\?\C:\', 'C:/'), 'C:/');
-        expect(listedForm(r'\\?\UNC\s\x\a', '//s/x'), '//s/x/a');
+        expect(listedFormsOf('C:/x')(r'\\?\C:\x\a'), 'C:/x/a');
+        expect(listedFormsOf('C:/x')(r'\\?\C:\x\a\b'), 'C:/x/a/b');
+        expect(listedFormsOf('C:/')(r'\\?\C:\'), 'C:/');
+        expect(listedFormsOf('//s/x')(r'\\?\UNC\s\x\a'), '//s/x/a');
         expect(
-          () => listedForm(r'\\?\C:\xy\a', 'C:/x'),
+          () => listedFormsOf('C:/x')(r'\\?\C:\xy\a'),
           throwsA(isA<StateError>()),
         );
         expect(
-          () => listedForm(r'\\?\C:\other\a', 'C:/x'),
+          () => listedFormsOf('C:/x')(r'\\?\C:\other\a'),
           throwsA(isA<StateError>()),
         );
       },

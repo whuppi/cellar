@@ -1,8 +1,30 @@
 # Prerelease Changelog
 
-The standard for this file: https://github.com/whuppi/ci/blob/v12.0.1/docs/CHANGELOG_STANDARD.md
+The standard for this file: https://github.com/whuppi/ci/blob/v17.0.0/docs/CHANGELOG_STANDARD.md
 
 <!-- Add new versions below, newest first. -->
+
+## 2.0.1-dev.0
+
+No API and no stored byte changes: large objects and large stores no longer freeze the app while cellar works.
+
+- Fixed an app that drops frames while a large object with a checksum is written or read — cellar now pauses between slices of the bytes, on native and on web
+- Fixed an app that drops frames while a large encrypted object is written or read — cellar now pauses between chunks and overwrites the plaintext it held much faster
+- Fixed a read of a large encrypted object that takes several times the object's size in memory — cellar now keeps one opened chunk beside the answer, where it kept all of them, so a garbage collection no longer holds the app for them either
+- Fixed a page compiled to WebAssembly that drops frames while a large object is written, read or decrypted — cellar copied each part between Dart and the browser in one slow step, and now does so in small slices
+- Fixed a freeze when a bucket on the filesystem with thousands of objects opens or is listed, also with `listPage` — the open and the listing now pause
+- Fixed a page that drops frames in the first open after the upgrade from 1.0.0, while cellar moves the objects that 1.0.0 stored — the move now pauses, between two objects and inside a large one
+- Fixed a page that drops frames when it asks for a large object that 1.0.0 stored and that has not moved yet — cellar no longer copies the whole body to learn its size, and a read of it pauses
+- Fixed writes that fail with `WriteBusyError` after a hot restart in the middle of a write — one key in sixteen could fail until the app ended; the lock of the stopped write now ends with its isolate, though with Dart before 3.15 a debug run can, in rare cases, crash there from [a defect in the Dart VM](https://github.com/dart-lang/sdk/issues/64897)
+- Fixed a key lock on Windows that ended by itself when an app took it and dropped the `KeyLock` — it now stays held until its release or the end of the isolate, as on every other system
+- Fixed the file of a `materialize` handle on Windows that another instance could delete while it was in use, when the app had dropped its `Cellar` without a `dispose` — the store now keeps its files until its isolate ends
+- Fixed many writes at once that take several times as long as they need on macOS and iOS, most of all with `Durability.strict` — writes that wait for the disk together now share one flush of it
+- Fixed an app that drops frames, for up to 0.2 seconds at a time, while large files are written on macOS and iOS — a store now keeps the file of its commit counter open, where opening and closing it for each write waited for the disk
+- Fixed a `head` or a small read that waits while many large objects are written, read, copied or listed at once — at most eight such calls now run at a time, and the small ones go past them
+- Fixed a write that fails with a `StateError` when the isolate that flushes for it ends — it now fails with a `WriteError`, like any other failure of the disk
+- Fixed slow checksums: a bucket with `checksum: true` or `verifyReads: true` writes and reads large objects several times faster, most of all in a browser and in files on Android, iOS, macOS and Linux, where the system's own zlib sums the bytes
+- Fixed an upgrade from 1.0.0 that stops until the next open when a storage backend of your own throws an error that is not a `StorageError` — the error is now reported once, `dispose` does not throw it a second time, and the next lifecycle run goes on with the move
+- Fixed an object that `verify` calls damaged when you change the buffer you gave to `write` or `writeStream` before the call completes — the checksum is now of the bytes that cellar stored
 
 ## 2.0.0-dev.0
 

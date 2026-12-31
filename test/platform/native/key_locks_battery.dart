@@ -201,10 +201,7 @@ void registerKeyLocksTests() {
         'process, until that isolate releases it', () async {
       final dir = freshStore();
       final ready = ReceivePort();
-      final spawned = await Isolate.spawn(_holdInIsolate, [
-        ready.sendPort,
-        dir,
-      ]);
+      await Isolate.spawn(_holdInIsolate, [ready.sendPort, dir]);
       final control = (await ready.first.boundedStep(
         _bound,
         'the holder isolate reports its port',
@@ -235,7 +232,6 @@ void registerKeyLocksTests() {
       expect(after, isNotNull, reason: 'the released lock is granted');
       await after!.release();
       ready.close();
-      spawned.kill();
     }, timeout: t(10));
   });
 }

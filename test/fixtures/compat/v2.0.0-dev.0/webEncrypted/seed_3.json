@@ -1,0 +1,38 @@
+{
+  "seed": 3,
+  "first": 0,
+  "answers": [
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "ok",
+      "defect": null
+    },
+    {
+      "text": "bytes size=1000 fnv=37b8cf17 mur=149cff0e",
+      "defect": null
+    }
+  ],
+  "interrupted": [
+    {
+      "key": "interrupted/new",
+      "error": "StateError"
+    },
+    {
+      "key": "g/x",
+      "error": "StateError"
+    }
+  ],
+  "maxBody": 200000,
+  "dump": "g/x size=1000 type=c/t meta={m=short} fnv=37b8cf17 mur=149cff0e\ng/y size=70000 type=- meta={} fnv=29e35f5a mur=4e93d54a\ng/z size=1000 type=c/t meta={m=short} fnv=37b8cf17 mur=149cff0e"
+}

@@ -398,16 +398,19 @@ lib/
           current_file_system_os.dart  ← the one runtime choice, currentFileSystemOs()
           helper_isolate.dart ← the helper isolate of the synchronous native
           calls; a lock's calls stay on the caller's
-          store_lock.dart, unsupported_system.dart, kept_names_os.dart, spec_checked_os.dart
+          store_lock.dart, lock_file.dart, grouped_flush.dart, unsupported_system.dart,
+          kept_names_os.dart, spec_checked_os.dart
           platform/linux/, platform/android/, platform/macos/, platform/ios/
                                        ← what one system alone does
           platform/windows/            ← Windows' rules (windows_file_system_os.dart), its
                                        Win32Calls (win32_calls.dart), the real calls through
                                        dart:ffi (win32_ffi_calls.dart: NT calls that return
                                        their status), its numbers and retry
-          shared/dart_io/              ← the behaviour dart:io shares: DartIoFileSystemOs, and
+          shared/dart_io/              ← the behaviour dart:io shares: DartIoFileSystemOs, the
+                                       places for long calls (call_limit.dart), and
                                        no_backup_exclusion.dart for a system with no backup exclusion
-          shared/unix/                 ← the POSIX calls and UnixFileSystemOs (abstract)
+          shared/unix/                 ← the POSIX calls, zlib's crc32, and UnixFileSystemOs
+                                       (abstract)
           shared/linux_kernel/         ← the asm-generic numbers and the proc fd of a held file
           shared/darwin/               ← XNU's numbers, the fcntl flushes, errno, and the backup
                                        attribute through core_foundation_calls.dart and xattr_calls.dart
@@ -509,7 +512,8 @@ them:
 sending any other to `unsupportedSystem()` (`os/unsupported_system.dart`),
 which throws `UnsupportedError`. The interface is the port for every file
 operation of `FileSystemBackend`, the OS quirk points (locks, flush,
-rename-over, tombstone sweep, backup exclusion, links, handles) among them;
+rename-over, tombstone sweep, backup exclusion, links, handles, the
+checksum) among them;
 a step that needs its own system's call is a method on it. It speaks paths
 and small value types, never a `dart:io` type, so an implementation needs no
 real file: a test can stand an in-memory disk behind it. `DartIoFileSystemOs`
@@ -529,7 +533,9 @@ on each file and folder, at both levels. macOS and iOS call `fsync` on each, and
 on the last path of each device `fcntl(F_BARRIERFSYNC)` at `relaxed` and
 `fcntl(F_FULLFSYNC)` at `strict` instead: one such call also covers what the
 same device was given by `fsync` before it (`man 2 fcntl`), so a list costs one
-device flush. Windows flushes each file with `NtFlushBuffersFileEx`, the last with
+device flush. A flush that is asked for while another is with the helper waits
+for it, and then all that waited go as one group with one device flush
+([below](#one-device-flush-for-all-that-wait)). Windows flushes each file with `NtFlushBuffersFileEx`, the last with
 a sync of the device for the whole call, and does nothing for a folder, because
 each rename is put on the disk by itself (see
 [Limits of the durability promise](#limits-of-the-durability-promise)). The POSIX calls go through `dart:ffi`
@@ -542,6 +548,60 @@ body's, and for the folder chain at the end. Without the first, a rename can
 reach the disk before its data and leave a short or empty object under the key.
 `writeFile` does not flush; the caller does.
 
+#### One device flush for all that wait
+
+A full flush of the device takes some milliseconds, whoever asks, and covers all
+that the device was given before it. So on macOS and iOS the flushes that wait
+for the disk together share one (`GroupedFlush` in `os/grouped_flush.dart`,
+`AppleFlush` in `os/shared/darwin/apple_flush.dart`). The group is the helper
+isolate's, so the buckets and stores of one isolate share it.
+
+- **Nobody waits for company.** A flush that is asked for while none runs goes at
+  once, alone, with the calls it always made. Those that come meanwhile are the
+  next group.
+- **The promise is the same.** Each write returns after the `fsync` of its own
+  paths and after a device flush that came later.
+- **A device gets the strongest level its group asks of it.** A `relaxed` request
+  waits for `F_FULLFSYNC` only beside a `strict` one in its own group.
+- **A failure stays with its owner where it can.** A path that is gone fails its
+  own request. A device flush that fails fails every request of the group on that
+  device, since the kernel may have dropped the data of any of them, and is not
+  made again. One answer is no such failure: a filesystem that says it has no
+  full flush has flushed nothing and dropped nothing. The `strict` requests fail
+  with that answer, as they do alone, and the `relaxed` ones get their barrier.
+
+Measured on a Mac: 200 `strict` writes at once take 0.5 s and took 2.6 s, and 200
+`relaxed` ones take 0.11 s and took 0.14 to 0.16 s. Writes one after another
+share nothing and cost what they did. Right after such a burst they can look
+slower (50 `relaxed` writes in 105 ms, before in 68 ms): many flushes in quick
+succession, also ones that no store makes, leave the Mac faster for a while, and
+a burst now makes fewer of them; whether macOS or the disk does this is not
+known.
+
+Linux and Android flush each path with its own `fsync`, so they have no one call
+to share. On Windows a group was measured and won nothing, since each rename
+there flushes the device by itself.
+`test/platform/native/grouped_flush_battery.dart` holds this.
+
+**Long file calls take one of eight places.** `dart:io` makes its asynchronous
+file calls on at most 32 threads, which every store of the process shares with
+the application. Forty streams could hold all of them, and a `head` then waited
+for a stream's piece to end. So a long call first takes a place in the
+`CallLimit` of its isolate (`os/shared/dart_io/call_limit.dart`), first come,
+first served, and the other threads answer the short calls. Two numbers decide
+it, and only that file reads them (`P10` of the layout guard):
+`longCallsAtOnce`, 8, is how many run at a time, and `directLength`, 256 KiB, is
+the size over which a read or a write of a whole file or a range is a long call.
+Each piece of a stream, the close of a file that was written in pieces, a copy, a
+recursive delete and a listing are long calls of any size. The close is one
+because it waits for the disk: beside 40 streams, 22 closes at once held most of
+the threads for up to 0.2 s. A place is held for one piece and never for a stream: `openRead` is
+a loop of reads of 64 KiB, each with its own place, and a listing gives its
+place back while its listener pauses, when at most one batch of names is still
+under way. What holds a place runs calls of `dart:io` alone and asks for no
+second place, so no two calls can wait for each other, also with a single place.
+On Windows the reads run on the helper isolate, so they take none.
+
 **The event loop seam** is the one place a turn of the event loop is asked
 for: `eventLoopTurn()` (`event_loop.dart`) completes on a later turn, after
 every microtask queued before it has run and everything those queued. Native
@@ -549,6 +609,46 @@ posts a message to a `RawReceivePort` and the web posts one through a
 `MessageChannel`; neither makes a timer, so a hidden page or one whose timers
 are throttled does not stretch the turn, and a long loop that yields through
 it lets the page draw and take input between slices.
+
+**No call holds the isolate longer for more data.** An `await` of something that
+is already there is no turn: it goes on before the event loop takes its next
+event. So a loop over the bytes or the names of a large store asks
+`LoopShare.due()` (`event_loop/loop_share.dart`) between two pieces of its work,
+and awaits a turn when the last one taken this way is older than half a
+millisecond: at most one turn in that time, needed or not. `bytes_in_turns.dart`
+and `sort_in_turns.dart` in `lib/src/foundation/` hold the loops that several
+layers need: the checksum, a copy, a join, a sort. On the filesystem a body with
+a checksum is written in slices of 256 KiB, each a copy that is summed and then
+written, so the checksum is of the bytes in the file also when the caller
+changes its buffer meanwhile; the part store and IndexedDB copy and sum a part
+the same way. One call of a `SealCipher` is one piece, and cellar cannot pause
+inside it. A file is read in slices of 1 MiB into one list, since one read of
+all of it arrives in one step. What still grows with the data is what a platform
+hands over in one piece: the value of a record of 1.0.0 in a browser, and in
+WebAssembly a new list of Dart's as long as the whole body. A garbage collection
+holds the isolate too, and every other isolate of its group, for as long as it
+copies what is live. So a loop keeps no more alive than its answer needs: a body
+that comes in chunks is put together by `GrowingBytes`, with one chunk alive
+beside it, and a listing holds names and no paths. Held by
+`test/batteries/asks_battery.dart`, which counts how often each loop asks for a
+turn, by numbers written out beside the loops they count;
+`test/batteries/blocking_battery.dart`, which in a compiled program compares one
+large call with many small ones that do the same work, and allows the large one
+twice their longest block and the half millisecond that every block may have; and
+`test/batteries/pause_battery.dart`, which changes,
+writes, deletes, cancels and disposes while a call pauses. `S4` of the layout
+guard refuses an ask whose turn is not awaited.
+
+**The filesystem sums by the system's zlib.** `FileSystemOs.systemCrc32` is
+`crc32` of the zlib that Android, iOS, macOS and Linux ship
+(`os/shared/unix/unix_zlib.dart`), and `StoreContext.newCrc32()` hands it to
+every checksum of the store. It uses the processor's own instructions, which
+Dart cannot reach, and it gives the value that the tables of `Crc32` give, so no
+stored byte tells which of the two summed it. The port answers null when the
+library does not open, has no such name, or fails the standard's check value, and
+always on Windows, which documents no such function; then the tables sum. The
+bytes go through one block of native memory of 64 KiB, allocated and freed within
+one synchronous call. The part store and the web builds have the tables only.
 
 ---
 
@@ -595,7 +695,7 @@ the facade.
 |---|---|---|
 | The OS seam, `lib/src/backends/file_system/os/` | the calls that differ between native systems | yes: it is the only code that does |
 | The event loop seam, `lib/src/foundation/event_loop/` | one turn of the event loop, by a port message on native and a MessageChannel on the web, never a timer | native against web |
-| The chunk buffer seam, `lib/src/foundation/chunk_buffer/` | the buffer the seal format gathers a chunk in: a plain list on native, and one the browser made on the web, which WebCrypto reads with no copy | native against web |
+| The chunk buffer seam, `lib/src/foundation/chunk_buffer/` | who made a list of bytes, and the quickest copy between two makers. Native has one maker. A page compiled to WebAssembly has two, Dart and the browser: a copy within one maker is a move of memory, one between them is over a hundred times slower, and WebCrypto and IndexedDB read only the browser's with no copy. The loops of `bytes_in_turns.dart` and the overwrite of a plaintext go through it | native against web |
 | The elapsed-time seam, `lib/src/foundation/monotonic/` | the reading behind `Clock.monotonic`: a `Stopwatch` on native, and `performance.now()` on the web, since a compiled `Stopwatch` reads the wall clock in a worker | native against web |
 | A backend, `lib/src/backends/` | one substrate; it says what it can do in `BackendCapabilities`, by need | its own substrate |
 | The switch, `lib/src/cellar/default_backend/` | the one choice between native and web, by conditional import; its functions return backends and nothing else | native against web |
@@ -1094,10 +1194,22 @@ own, opened with `O_CLOEXEC` so a process cellar's host starts never keeps a
 lock alive. The file is opened with two arguments, and a file that is not
 there (the open failed) is created through `dart:io` and opened once more:
 `open` is variadic in C, and a variadic call through a fixed `dart:ffi`
-signature passes its third argument wrongly on Apple arm64. On
-Windows the lock is `RandomAccessFile.lock(FileLock.exclusive)` on one byte
-far past the content, so the file stays readable and writable through other
-handles.
+signature passes its third argument wrongly on Apple arm64.
+
+On Windows the lock is one byte far past the content, so the file stays readable
+and writable through other handles. Up to 2.0.0-dev.0 it was taken by
+`RandomAccessFile.lock`. It is now taken by `NtLockFile`
+(`lib/src/backends/file_system/os/platform/windows/win32_nt_lock.dart`), on the
+same byte of a file opened the same way, so each excludes the other. `dart:io`
+gives such a file up only when the memory of its object is collected: the lock
+of an isolate that was gone stayed held for as long as its process had nothing
+to do. The NT call and not `LockFileEx`, because it answers its status itself.
+The code of a refused `LockFileEx` comes from `GetLastError`, a second call, and
+beside isolates that collect garbage about one answer in ten thousand was 0: a
+lock that is busy would then be a failed write. The call runs on the caller's
+isolate and opens only a file that is there. A missing one is made through
+`dart:io`, on a thread of its own, because to make a file takes Windows some
+milliseconds now and then.
 
 **The lock never blocks the isolate.** `FileSystemOs.lockFile` asks without
 waiting (`LOCK_NB`) and, while the lock is held, asks again after a pause that
@@ -1227,9 +1339,55 @@ steps, so a sweep can still delete the file between them: once an owner holds
 the lock it looks for the file's name, and makes the file again when the name is
 gone. Android may delete the files of a cache folder one at a time, the oldest
 first, and a bucket there has its lock files among them: two instances on such a
-bucket are then not coordinated, and nothing reports it. A descriptor whose isolate
-was killed in the middle of a commit stays open, and its lock with it, until
+bucket are then not coordinated, and nothing reports it.
+
+**A lock ends with its holder, and never before it.** An isolate can be killed
+in the middle of a commit (a hot restart does it), and nothing in Dart runs in
+it after that. On POSIX the lock's descriptor therefore belongs to a C stream
+(`fdopen`), and a `NativeFinalizer` calls `fclose` on that stream when the
+isolate ends. On Windows it calls `CloseHandle` on the lock's handle. The
+finalizer is attached before the lock is asked for, and
+detached after the lock is given up: a kill can land between any two calls, and
+in the other order about one kill in ten, aimed at those calls, left a lock that
+nothing closes.
+A kill in the middle of the open can still leave the file open, with a lock that
+nobody holds, and Windows then deletes neither that file nor its folder until
 the process ends.
+
+A finalizer can also run too early, when the program can no longer reach the
+lock, so each holder keeps the lock where the program reads it again. The object
+with the finalizer is the lock itself, or the open file that a lock of the commit
+counter holds, never a token beside it. `StoreLock` is
+`Finalizable`, so a local variable keeps its lock to the end of its block. A
+commit reads its list of locks to release them. Two locks promise more than the
+objects that lead to them, and stay in a top-level set until somebody releases
+them (`keptUntilReleased`). An app may take a key lock and drop the `KeyLock`,
+to keep the key for as long as it runs. It may also drop a store and use the
+path of a handle, and a sweep removes that file once the owner's lock is free. A
+store that is dropped without a `dispose` therefore keeps its owner's lock until
+its isolate ends. The set holds the system's lock and not an object that leads
+to it, because the compiler removes a field that the program never reads. Guard S5 checks the shape, and a compiled program that
+collects garbage checks the result
+(`test/platform/native/held_locks_battery.dart`).
+
+**Known limit: a defect of the Dart VM before 3.15.** `NativeFinalizer.attach`
+counts a new entry before it stores it. When a kill lands between the two, the
+VM reads the empty entry while the isolate shuts down, and the process crashes
+([dart-lang/sdk#64897](https://github.com/dart-lang/sdk/issues/64897), fixed in
+the 3.15 beta, not in 3.14.5). A program that ends kills its other isolates in
+the same way, and so does a hot restart by the source of Flutter's tool; we ran
+the first and not the second. Under JIT, a loop that does nothing but attach and
+detach crashed about once in 2,000 kills on Windows, 4,500 on macOS and 20,000 on
+Linux, and once in 470,000 on an Android emulator. A store that writes all the
+time did not crash in 190,000 kills on macOS.
+Compiled programs did not crash in two million kills of the loop, but the author
+of the issue reports the crash from production, when an app quits. cellar keeps the
+finalizer: without it, 4,939 of 6,000 kills of that store left a lock behind.
+
+So a test under JIT kills an isolate at rest alone, through
+`test/harness/resting_isolate.dart`, and the kills at random moments are in a
+compiled program, `test/harness/killed_locks.dart`.
+`test/guards/isolate_kill_guard_test.dart` refuses a kill anywhere else.
 
 **Where locks are not supported** (a network filesystem answers `EOPNOTSUPP` or
 `ENOSYS`, or `ENOLCK` to every call), `lockFile` answers a handle that holds
@@ -1260,7 +1418,9 @@ without them coordinates one instance only.
 
 Held by `test/platform/native/file_system_two_instances_battery.dart` (two
 backends on one fake disk, one held in the middle of its commit),
-`file_system_lock_battery.dart` (the port, across isolates and a killed process)
+`file_system_lock_battery.dart` (the port, across isolates, a killed isolate and
+a killed process), `held_locks_battery.dart` (no lock is let go early),
+`windows_lock_battery.dart` (the lock of Windows against `dart:io`'s)
 and `stress/file_system_soak_battery.dart` (two isolates, then two processes, on a real
 folder).
 
@@ -1277,6 +1437,36 @@ lock, without a flush. A counter file that is missing or short counts zero.
 Another instance asks through `commitToken()`, which answers the count less the
 commits that instance made itself (see [Other writers](#other-writers)); an
 answer that differs from its last one means another instance has written.
+
+**Its lock file stays open, and no other does.** The counter is locked through a
+`LockFile` (`FileSystemOs.openLockFile`), which a store opens at its first count
+and closes in `dispose`; between two counts it holds no lock. A lock's calls run
+on the caller's isolate, and they wait for nothing as long as nobody writes the
+file. The counter is the one lock file whose content is written, at every
+commit. Beside many large writes, macOS let the `open` and the `close` of it wait
+for the disk, for up to 0.4 s, and an app drops frames meanwhile; the lock and
+the unlock of an open file took 0.02 ms at the longest, and so did every call on
+the stripes, whose content nobody writes, within a millisecond.
+
+An open file is not its name. Another instance can find the counter gone and make
+it again, and a lock on the old file then excludes nobody. So the order is lock,
+look, trust (`StandingLockFile`, `os/lock_file.dart`): once the lock is granted
+the store asks whether the open file is the one at the path. If it is another,
+the lock is given up and the file is opened anew, at most sixteen times; the
+counter is read only after a look has passed. Per system:
+
+- Linux and Android: the text of the link `/proc/<pid>/fd/<n>`, which the kernel
+  writes: the file's path now, with ` (deleted)` behind it once it has no name.
+- macOS and iOS: the link count of `fstat`, zero for a deleted file, and the path
+  of `fcntl(F_GETPATH)`. The path alone would not do: of a deleted file it is
+  still the old one, which the new file has by now.
+- Then `dart:io` compares that path with the counter's
+  (`FileSystemEntity.identical`), on a thread of its own, since a look at a file
+  can wait for the disk.
+- Where a step has no answer, the store opens the file for each lock, as every
+  other lock does. So does Windows, where the measurement showed nothing to win.
+
+`test/platform/native/lock_file_battery.dart` holds it.
 
 The clock file is read once for each permission and once for each tick. A
 permission is asked by a commit under its stripes, by a fill before it makes
@@ -4399,7 +4589,7 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 | `test`, `test-unit`, `test-web` | Run the batteries: on the VM, in a real browser, or both. The browser is Chrome unless `BROWSER` names another (see **Browsers**). |
 | `support`, `support-write` | Check `tool/support.yaml` against the lists written from it (the jobs of `checks.yml`, the `check:` line, `docs/SUPPORT.md`); write them again. |
 | `analyze-example` | Analyze the example's two packages, which use `cellar_ciphers`. It fails, and says why, where that package cannot be had. |
-| `test-archive` | Hold what the published archive contains to a list. The release workflow runs it before it publishes. |
+| `archive`, `archive-write` | Hold the files and the size of the archive pub would upload to `tool/archive.tsv`; write the size again. The release uploads the file that `archive` checked. |
 | `needs-write`, `seal-vectors` | Write the README's blocks from `tool/needs.yaml`, and the seal format's test vectors with their Dart copies. |
 | `test-example` | Run the tests of `test/example`, which hold the output of `example/main.dart` to `test/example/expected_output.txt`. |
 | `verify-example` | Build `example/main.dart` as a release program with its native library, run it, and hold what it prints to the same file. |
@@ -4411,11 +4601,11 @@ repository, and the version a workflow uses is the tag in its `uses:` line.
 
 | Workflow | Trigger | Kind |
 |---|---|---|
-| `checks.yml` | Pull request to `dev` or `prod` opened, pushed, reopened or labelled; Mondays at 03:00 UTC and the 1st of each month on `dev`; manual dispatch | Generated by `make support-write` from `tool/support.yaml`: a `plan` job, the static jobs, one rows job per class, and the gate, `gate: Checks into <base>` on a pull request, one of its two required checks |
+| `checks.yml` | Pull request to `dev` or `prod` opened, pushed or reopened; Mondays at 03:00 UTC and the 1st of each month on `dev`; manual dispatch | Generated by `make support-write` from `tool/support.yaml`: a `plan` job, the static jobs, one rows job per class, and the gate, `gate: Checks into <base>` on a pull request, one of its two required checks |
 | `pull-request.yml` | Pull request to `dev` or `prod` opened, pushed, reopened or edited | Thin caller: the title, the commits' authors, the promotion chain and the rules of the base branch. Its gate, `gate: Pull request into <base>`, is the other required check |
 | `debug-ssh.yml` | Manual dispatch | Local: opens an SSH session to a runner through a `whuppi/ci` action |
 | `upgrade-check.yml` | Daily at 08:00 UTC; manual dispatch | Thin caller; its `pins` input keeps the Flutter pins (see `docs/UPDATING.md`, **Flutter version pinning**) |
-| `release.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; manual dispatch | A local `archive` job runs `make test-archive`; the release job, a thin caller, waits for it |
+| `release.yml` | A push to `dev` or `prod` that touches `CHANGELOG.pre.md` or `CHANGELOG.md`; manual dispatch | Thin caller: the shared workflow runs `make archive` on the stamped tree before the tag and uploads that file |
 | `triage.yml` | An issue opened; a pull request opened or pushed (`pull_request_target`) | Thin caller |
 | `retry.yml` | A `Checks` run completes (`workflow_run`) | Thin caller |
 | `unattended-failures.yml` | Daily at 09:00 UTC; manual dispatch | Thin caller: one issue labelled `ci-unattended-failure` while the newest scheduled `Checks` or `Cross-version` run is red |
@@ -4575,9 +4765,10 @@ bullet (the `test-guards` target in the `Makefile` holds each one):
 - Browser imports (`package:web/`, `dart:js_interop`) appear only in the web
   runners, in `test/platform/web/`, and in the two packages of their own
   `test/doc_samples/` and `test/downgrade_100/`.
-- No `dart:ffi` in `test/` outside `test/platform/native/win32_ffi/`, which
-  tests the Windows calls themselves: every other test drives the OS seam, not
-  syscalls.
+- No `dart:ffi` in `lib/` outside `file_system/os/`, and none in `test/` outside
+  `test/platform/native/unix_ffi/` and `win32_ffi/`, which test the zlib and the
+  Windows calls themselves: every other test drives the OS seam, not syscalls
+  (rule P9 of `test/guards/layout_rules.dart`).
 - `dart:io` in `lib/src/backends/file_system/` only under `os/`; the
   backend imports `FileSystemException` alone, to catch what the port
   throws.

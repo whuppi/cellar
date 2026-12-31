@@ -37,9 +37,9 @@ dependencies:
   # cipher
   crypto: ^3.0.0
 
-  # The FileSystemOs seam's FFI calls: the backup exclusion on iOS and macOS,
-  # file locks, hard links and flushes, and the Windows calls. Everything else
-  # is pure Dart.
+  # The FileSystemOs seam's FFI calls into libraries that every system has:
+  # locks, flushes, hard links, the backup exclusion, the checksum and the
+  # Windows calls. cellar builds and ships no native code.
   ffi: ^2.1.0
 
   # Annotations (@immutable, @visibleForTesting)

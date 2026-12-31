@@ -109,13 +109,15 @@ formats:
 
   - owner: file_system
     number: 2
-    tags: {}
+    tags: {0: v2.0.0-dev.0}
     mark: "<bucket>/.cellar/format"
     reason: >-
       The file-system store had no format mark (1.0.0 wrote none): the mark
       is a file in each bucket, neither a data field to add.
     reader: lib/src/backends/file_system/format
-    fixtures: []
+    fixtures:
+      - test/fixtures/compat/v2.0.0-dev.0/plain
+      - test/fixtures/compat/v2.0.0-dev.0/encrypted
     allowed_imports:
       - dart:*
       - package:meta/meta.dart
@@ -153,7 +155,7 @@ formats:
 
   - owner: indexed_db
     number: 2
-    tags: {}
+    tags: {0: v2.0.0-dev.0}
     schema: 2
     stores: [files, objects, parts, reserved]
     mark: the `reserved` store's `format` row in the IndexedDB database
@@ -161,7 +163,9 @@ formats:
       The body layout moved from one `files` record to an `objects` row with
       4 MiB parts in a new space; no added field carries a moved body layout.
     reader: lib/src/backends/indexed_db/format
-    fixtures: []
+    fixtures:
+      - test/fixtures/compat/v2.0.0-dev.0/webPlain
+      - test/fixtures/compat/v2.0.0-dev.0/webEncrypted
     allowed_imports:
       - dart:*
       - package:meta/meta.dart
@@ -187,7 +191,7 @@ formats:
 
   - owner: encryption
     number: 2
-    tags: {}
+    tags: {0: v2.0.0-dev.0}
     mark: >-
       `.cellar-state-encrypted` in the inner backend; an object is in the seal
       format when its record has the name `cellar.enc.seal`, whose text begins
@@ -205,6 +209,8 @@ formats:
       are and are read through the application's old encryptor.
     reader: null
     fixtures:
+      - test/fixtures/compat/v2.0.0-dev.0/encrypted
+      - test/fixtures/compat/v2.0.0-dev.0/webEncrypted
       - test/fixtures/compat/v2.0.0-dev.0/sealed
       - test/fixtures/compat/v2.0.0-dev.0/sealedParts
       - test/fixtures/compat/v2.0.0-dev.0/webSealed
@@ -212,25 +218,28 @@ formats:
 
   - owner: part_store
     number: 1
-    tags: {}
+    tags: {0: v2.0.0-dev.0}
     mark: the reserved record `.cellar/format` in the part store's record space
     reason: >-
       The part-store record space and its format mark are new in 2.0.0;
       1.0.0 kept each object in one record, not parts, so no added field
       carries the new record layout.
     reader: null
-    fixtures: []
+    fixtures:
+      - test/fixtures/compat/v2.0.0-dev.0/partStore
     allowed_imports: []
 
   - owner: cellar_state
     number: 1
-    tags: {}
+    tags: {0: v2.0.0-dev.0}
     mark: none
     reason: >-
       The lifecycle's saved state of one bucket: a record of its own, read
       back whole on open, so no added field carries its layout.
     reader: null
-    fixtures: []
+    fixtures:
+      - test/fixtures/compat/v2.0.0-dev.0/plain
+      - test/fixtures/compat/v2.0.0-dev.0/webPlain
     allowed_imports: []
 
   - owner: chunked

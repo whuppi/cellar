@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 
+import 'package:cellar/src/backends/file_system/store/body_slices.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/backends/file_system/file_system_paths.dart'
     show parentOf;
@@ -26,7 +27,6 @@ import 'package:cellar/src/contract/durability.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart' show Carried;
-import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
 import 'package:cellar/src/rules/key_validation.dart' as keys;
@@ -596,27 +596,21 @@ final class ObjectCommit {
       // upload would otherwise be served as complete.
       late final FilledBody streamed;
       streamed = FilledBody((fill, temp, {required wantCrc}) async {
-        final sink = await fill.os.openWrite(temp);
-        streamed.begun = true;
-        final crc = wantCrc ? Crc32() : null;
-        var bytesWritten = 0;
-        try {
+        final crc = wantCrc ? _context.newCrc32() : null;
+        await throughSink(fill, temp, (sink) async {
+          streamed.begun = true;
+          var bytesWritten = 0;
           await for (final chunk in source) {
-            await sink.add(chunk);
-            crc?.add(chunk);
+            await addSlices(
+              sink,
+              chunk,
+              crc,
+              checkGoesOn: _context.checkNotStopped,
+            );
             bytesWritten += chunk.length;
             tell(() => options.onProgress?.call(bytesWritten, null));
           }
-          await sink.close();
-        } catch (error, stack) {
-          try {
-            await sink.close();
-          } on FileSystemException {
-            // The sink may already be broken; removing the temp is what
-            // matters.
-          }
-          Error.throwWithStackTrace(error, stack);
-        }
+        });
         return crc?.value;
       });
       await replace(
@@ -654,10 +648,15 @@ final class ObjectCommit {
       await _backup.ensure();
       await replace(
         file,
-        FilledBody((fill, temp, {required wantCrc}) async {
-          await fill.os.writeFile(temp, bytes);
-          return wantCrc ? Crc32.of(bytes) : null;
-        }),
+        FilledBody(
+          (fill, temp, {required wantCrc}) => writeBody(
+            fill,
+            temp,
+            bytes,
+            wantCrc ? _context.newCrc32() : null,
+            checkGoesOn: _context.checkNotStopped,
+          ),
+        ),
         contentType: options.contentType,
         metadata: options.metadata,
         agedFrom: options.agedFrom,

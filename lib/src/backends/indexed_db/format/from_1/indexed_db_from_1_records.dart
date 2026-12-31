@@ -100,16 +100,14 @@ extension type _V1Record._(JSObject _) implements JSObject {
   external JSAny? get writtenAt;
 }
 
-/// The bytes of the record [record].
+/// The bytes of the record [record], in the browser's own buffer. Every look at a
+/// record comes here for the length, so nothing is copied: what is given on is
+/// copied by the reader, with a pause.
 Uint8List bodyOf(String key, JSAny record) {
   final body = (record as _V1Record).body;
-  // A copy: a view would keep the browser's own buffer, and a stream of
-  // parts must hold one part of the browser's values at a time.
-  if (body.isA<JSUint8Array>()) {
-    return Uint8List.fromList((body! as JSUint8Array).toDart);
-  }
+  if (body.isA<JSUint8Array>()) return (body! as JSUint8Array).toDart;
   if (body.isA<JSArrayBuffer>()) {
-    return Uint8List.fromList((body! as JSArrayBuffer).toDart.asUint8List());
+    return (body! as JSArrayBuffer).toDart.asUint8List();
   }
   throw CorruptedObjectError(key, cause: 'Unexpected record body format');
 }

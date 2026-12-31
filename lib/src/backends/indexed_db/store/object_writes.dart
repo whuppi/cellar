@@ -19,7 +19,9 @@ import 'package:cellar/src/backends/indexed_db/store/older_objects.dart';
 import 'package:cellar/src/backends/indexed_db/store/part_body.dart';
 import 'package:cellar/src/contract/write_options.dart';
 import 'package:cellar/src/format/record_check.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
+import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:cellar/src/foundation/crc32.dart';
 import 'package:cellar/src/foundation/rev.dart';
 import 'package:cellar/src/rules/encryption_asked.dart';
@@ -105,9 +107,16 @@ final class ObjectWrites {
         while (offset < chunk.length) {
           final take = min(bodyPartSize - fill, chunk.length - offset);
           // A copy: the source may fill its buffer again for the next chunk.
-          final piece = Uint8List(take)..setRange(0, take, chunk, offset);
-          pieces.add(piece);
-          crc?.add(piece);
+          // The browser's own list, which it stores with no copy in one step.
+          pieces.add(
+            await copyInTurns(
+              chunk,
+              offset,
+              offset + take,
+              crc,
+              into: newChunkBuffer(take),
+            ),
+          );
           fill += take;
           size += take;
           offset += take;

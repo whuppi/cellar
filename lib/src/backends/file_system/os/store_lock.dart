@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:ffi' show Finalizable;
 import 'dart:io' show FileSystemException;
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart'
@@ -31,14 +32,57 @@ final class LockBusy extends WriterAtWork {
       );
 }
 
+/// Thrown by one try of a lock when its file could not be opened, whatever the
+/// reason: the caller creates the file and tries once more.
+final class LockOpenFailed implements Exception {
+  /// The open of the file failed with [error].
+  const LockOpenFailed(this.error);
+
+  /// What the failed open reported.
+  final FileSystemException error;
+}
+
 /// What a lock request answers where the system has no file locks: it holds
 /// nothing.
 final class NoStoreLock implements StoreLock {
-  /// A lock that holds nothing.
-  const NoStoreLock();
+  /// A lock that holds nothing. Not a constant: the compiler gives the
+  /// constructor of a [Finalizable] class a body, and an incremental build (a
+  /// second `dart test`, a hot reload) refuses a constant one that has a body.
+  NoStoreLock();
 
   @override
   Future<void> release() async {}
+}
+
+/// [lock], held until its release or the end of its isolate, also when the
+/// program drops it: for a lock whose promise reaches further than the objects
+/// that lead to it. An app may take a key lock and drop the hold, to keep the
+/// key for as long as it runs. It may drop a store and keep the path of a
+/// handle, whose file another instance sweeps away once the owner's lock is
+/// free.
+StoreLock keptUntilReleased(StoreLock lock) {
+  _kept.add(lock);
+  return _KeptLock(lock);
+}
+
+/// The locks of [keptUntilReleased] that nobody has released. The system's
+/// locks themselves, and not an object that leads to one: the compiler drops a
+/// field that the program never reads.
+final Set<StoreLock> _kept = {};
+
+final class _KeptLock implements StoreLock {
+  _KeptLock(this._lock);
+
+  final StoreLock _lock;
+
+  @override
+  Future<void> release() async {
+    try {
+      await _lock.release();
+    } finally {
+      _kept.remove(_lock);
+    }
+  }
 }
 
 /// Asks [attempt] for the lock until it answers one or [wait] has passed. An

@@ -284,8 +284,11 @@ void registerFileSystemChecksumTests() {
         'meta',
         const WriteOptions(metadata: {'a': 'b'}),
       );
-      expect(plain, lessThan(withType));
-      expect(withType, withMetadata);
+      // The disk is given the caller's own list and walks it once. A body that
+      // is summed is copied first, by index, and the disk walks the copy.
+      expect(plain, 1);
+      expect(withType, 0);
+      expect(withMetadata, 0);
     });
 
     test(

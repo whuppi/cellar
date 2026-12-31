@@ -8,6 +8,7 @@ import 'package:cellar/src/backends/part_store/store/store_mark.dart';
 import 'package:cellar/src/contract/capabilities/stored_bytes.dart';
 import 'package:cellar/src/contract/errors.dart';
 import 'package:cellar/src/contract/write_options.dart';
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/callbacks.dart';
 import 'package:cellar/src/foundation/clock.dart';
 import 'package:cellar/src/foundation/crc32.dart';
@@ -56,7 +57,7 @@ final class PartWrites {
     _records.checkWriteConditions(key, options);
     _records.checkProjectedRecord(key, options.contentType, options.metadata);
     final leave = await _mark.mayChange(create: true);
-    final crc = checksum ? Crc32.of(bytes) : null;
+    final crc = checksum ? Crc32() : null;
     await writeChunkedStream(
       leave,
       key,
@@ -71,10 +72,17 @@ final class PartWrites {
           final end = offset + partSize > bytes.length
               ? bytes.length
               : offset + partSize;
-          await put(count, Uint8List.sublistView(bytes, offset, end));
+          // The sum has to be of what the store is given, and the caller may
+          // change its own list meanwhile: a part that is summed is a copy.
+          await put(
+            count,
+            crc == null
+                ? Uint8List.sublistView(bytes, offset, end)
+                : await copyInTurns(bytes, offset, end, crc),
+          );
           count++;
         }
-        return (partCount: count, size: bytes.length, crc32: crc);
+        return (partCount: count, size: bytes.length, crc32: crc?.value);
       },
     );
   }
@@ -101,26 +109,29 @@ final class PartWrites {
         var index = 0;
         var totalSize = 0;
         final crc = checksum ? Crc32() : null;
-        final buffer = BytesBuilder(copy: false);
+        var pieces = <Uint8List>[];
+        var fill = 0;
 
         Future<void> flush() async {
-          if (buffer.isEmpty) return;
-          await put(index, buffer.takeBytes());
+          if (fill == 0) return;
+          await put(index, await joinInTurns(pieces));
           index++;
+          pieces = [];
+          fill = 0;
         }
 
         await for (final chunk in byteStream) {
-          crc?.add(chunk);
           var offset = 0;
           while (offset < chunk.length) {
-            final remaining = partSize - buffer.length;
+            final remaining = partSize - fill;
             final take = (chunk.length - offset) < remaining
                 ? chunk.length - offset
                 : remaining;
-            buffer.add(chunk.sublist(offset, offset + take));
+            pieces.add(await copyInTurns(chunk, offset, offset + take, crc));
+            fill += take;
             offset += take;
             totalSize += take;
-            if (buffer.length == partSize) await flush();
+            if (fill == partSize) await flush();
           }
           tell(() => options.onProgress?.call(totalSize, null));
         }

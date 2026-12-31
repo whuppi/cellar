@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/foundation/bytes_in_turns.dart';
 import 'package:cellar/src/foundation/chunk_buffer/chunk_buffer.dart';
 import 'package:test/test.dart';
 
@@ -58,6 +59,18 @@ void runChunkBufferBattery() {
         expect(event, bytes, reason: 'the event is left as it was');
       }, timeout: t(10));
     }
+
+    test('a copy and a join are of the maker of what they copy', () async {
+      for (final list in [Uint8List.fromList(bytes), platformMade]) {
+        final made = isPlatformMade(list);
+        final copy = await copyInTurns(list, 3, 30, null);
+        expect(copy, bytes.sublist(3, 30));
+        expect(isPlatformMade(copy), made);
+        final joined = await joinInTurns([list, Uint8List.fromList(bytes)]);
+        expect(joined, [...bytes, ...bytes]);
+        expect(isPlatformMade(joined), made);
+      }
+    }, timeout: t(10));
 
     test('a fill keeps no hold of the event', () {
       for (final event in [Uint8List.fromList(bytes), newChunkBuffer(40)]) {

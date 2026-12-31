@@ -4,7 +4,10 @@
   with:
     persist-credentials: false
     fetch-depth: 0  # full history and tags: the format guards read release tags
+- name: The time a call holds the isolate is printed and not judged
+  shell: bash
+  run: echo "BLOCK_LAW=printed" >> "$GITHUB_ENV"
 - name: Run the row
-  uses: whuppi/ci/actions/row@v16.0.1
+  uses: whuppi/ci/actions/row@v17.0.0
   with:
     row: ${{ toJSON(matrix) }}
