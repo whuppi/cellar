@@ -47,7 +47,7 @@ jobs:
         with:
           persist-credentials: false
       - id: decide
-        uses: whuppi/ci/actions/plan@v17.0.0-try.1
+        uses: whuppi/ci/actions/plan@v17.0.0
         with:
           event: ${{ github.event_name }}
           action: ${{ github.event.action }}
@@ -121,7 +121,7 @@ jobs:
     name: "static: Pull request checks"
     permissions:
       contents: read
-    uses: whuppi/ci/.github/workflows/pr-checks.yml@v17.0.0-try.1
+    uses: whuppi/ci/.github/workflows/pr-checks.yml@v17.0.0
 
   # Every row of tool/support.yaml: each check on each system it serves, the way
   # a package runs a row. The jobs between the markers are generated whole by
@@ -177,7 +177,7 @@ jobs:
         shell: bash
         run: echo "BLOCK_LAW=printed" >> "$GITHUB_ENV"
       - name: Run the row
-        uses: whuppi/ci/actions/row@v17.0.0-try.1
+        uses: whuppi/ci/actions/row@v17.0.0
         with:
           row: ${{ toJSON(matrix) }}
   rows-base-unread-keep:
@@ -209,7 +209,7 @@ jobs:
         shell: bash
         run: echo "BLOCK_LAW=printed" >> "$GITHUB_ENV"
       - name: Run the row
-        uses: whuppi/ci/actions/row@v17.0.0-try.1
+        uses: whuppi/ci/actions/row@v17.0.0
         with:
           row: ${{ toJSON(matrix) }}
   rows-pairwise:
@@ -240,7 +240,7 @@ jobs:
         shell: bash
         run: echo "BLOCK_LAW=printed" >> "$GITHUB_ENV"
       - name: Run the row
-        uses: whuppi/ci/actions/row@v17.0.0-try.1
+        uses: whuppi/ci/actions/row@v17.0.0
         with:
           row: ${{ toJSON(matrix) }}
   rows-portability:
@@ -278,7 +278,7 @@ jobs:
         shell: bash
         run: echo "BLOCK_LAW=printed" >> "$GITHUB_ENV"
       - name: Run the row
-        uses: whuppi/ci/actions/row@v17.0.0-try.1
+        uses: whuppi/ci/actions/row@v17.0.0
         with:
           row: ${{ toJSON(matrix) }}
   rows-sample:
@@ -315,7 +315,7 @@ jobs:
         shell: bash
         run: echo "BLOCK_LAW=printed" >> "$GITHUB_ENV"
       - name: Run the row
-        uses: whuppi/ci/actions/row@v17.0.0-try.1
+        uses: whuppi/ci/actions/row@v17.0.0
         with:
           row: ${{ toJSON(matrix) }}
 # support:end rows
@@ -337,7 +337,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Judge the needed jobs
-        uses: whuppi/ci/actions/gate@v17.0.0-try.1
+        uses: whuppi/ci/actions/gate@v17.0.0
         with:
           needs: ${{ toJSON(needs) }}
           jobs: ${{ needs.plan.outputs.jobs }}
